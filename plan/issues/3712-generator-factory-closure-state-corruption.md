@@ -1,11 +1,12 @@
 ---
 id: 3712
 title: "Two generator instances created from the same closure-returning factory corrupt each other's captured state"
-status: blocked
+status: done
+completed: 2026-12-25
 sprint: current
 blocked_on: 1687
 created: 2026-07-27
-updated: 2026-07-27
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -105,3 +106,7 @@ genuinely architectural change to when/how generator bodies execute, not a
 local patch. Flagging as the highest-severity of the three sibling issues
 (silent correctness bug vs. #3710's wrong-value / #3711's trap) and a good
 canonical repro for that work's acceptance criteria.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3712.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

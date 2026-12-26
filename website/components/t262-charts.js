@@ -1113,6 +1113,12 @@ class T262EditionTimeline extends HTMLElement {
           left: 50%;
           transform: translateX(-50%);
         }
+        /* The last label ends at its line, so it stays inside the track. */
+        .marker:last-child .label {
+          left: auto;
+          right: 0;
+          transform: none;
+        }
         .marker.active .line {
           background: rgba(255, 255, 255, 0.42);
         }
@@ -1176,7 +1182,7 @@ class T262EditionTimeline extends HTMLElement {
   }
 
   _queueRender() {
-    if (this._renderQueued) return;
+    if (this._renderQueued || !this.hasAttribute("src")) return;
     this._renderQueued = true;
     queueMicrotask(async () => {
       this._renderQueued = false;
@@ -1184,9 +1190,9 @@ class T262EditionTimeline extends HTMLElement {
     });
   }
 
-  async _loadData() {
+  _loadData() {
     if (!this._dataPromise) {
-      const src = this.getAttribute("src") || "./benchmarks/results/test262-editions.json";
+      const src = this.getAttribute("src");
       this._dataPromise = (async () => {
         const editions = await loadT262Data(src, "editions");
         if (!Array.isArray(editions) || editions.length === 0) {
@@ -1239,8 +1245,13 @@ class T262EditionTimeline extends HTMLElement {
   }
 
   async _render() {
+    const loading = this._loadData();
+    // A new src starts a load of its own; the replaced one must not draw over it.
+    const isReplaced = () => loading !== this._dataPromise;
     try {
-      this._data = await this._loadData();
+      const data = await loading;
+      if (isReplaced()) return;
+      this._data = data;
       this._syncUI();
       this.dispatchEvent(
         new CustomEvent("edition-ready", {
@@ -1251,6 +1262,7 @@ class T262EditionTimeline extends HTMLElement {
       );
       this._emitChange(true);
     } catch {
+      if (isReplaced()) return;
       this._data = null;
       this._renderTimeline([]);
       this._root.slider.disabled = true;

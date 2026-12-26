@@ -76,10 +76,17 @@ export class LocalFacts {
   }
   /** Control may come back here after `body`, or leave it anywhere. */
   forgetAssigned(body: readonly NeutralInstr[]): void {
-    walkInstructionDag(body, (instr) => {
-      if (instr.op === "local.set" || instr.op === "local.tee") this.#state?.delete(instr.index);
-    });
+    for (const local of assignedIn(body)) this.#state?.delete(local);
   }
+}
+
+/** The variables that `body` gives a value. */
+export function assignedIn(body: readonly NeutralInstr[]): ReadonlySet<number> {
+  const assigned = new Set<number>();
+  walkInstructionDag(body, (instr) => {
+    if (instr.op === "local.set" || instr.op === "local.tee") assigned.add(instr.index);
+  });
+  return assigned;
 }
 
 /** What follows from an i32 operation, given what follows from its operands, in any order. */

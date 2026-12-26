@@ -21,9 +21,13 @@ import { throwRealmError } from "../functions/function-object-lowering.js";
 import { IrFunctionBuilder } from "../builder.js";
 import {
   emitFunctionDeclarationValues,
+  functionName,
   type FunctionDeclarationValue,
   type FunctionValueHost,
 } from "../functions/function-declaration-values.js";
+import { emitFreezeBuiltIns } from "../realm/compiler-calls.js";
+import { setEvalGlobalVar } from "../eval/literal-dynamic-code-lowering.js";
+import { disposing, opensResources, type DisposalContext } from "../dynamic/dynamic-disposal.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER, REALM_DRAIN_LAST_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
@@ -34,6 +38,7 @@ import { type AsyncModuleInit, lowerAsyncModuleInit } from "./async-module-evalu
 import { emitImportMeta } from "./import-meta.js";
 import { emitModuleNamespaceObject, type ModuleNamespaceObject } from "./module-namespace-objects.js";
 import { switchCompletion } from "../eval/switch-completion.js";
+import { isResourceStatement } from "../../shared/var-declaration-lists.js";
 import { irDynamic, type IrFuncRef, type IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
 import {
@@ -62,6 +67,8 @@ export interface ModuleInitResolver {
   asyncModuleInit?(): AsyncModuleInit | undefined;
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
+  /** (#9262) This initializer is the first of the program's own: it freezes the built-ins (`CompileOptions`). */
+  freezesBuiltIns?(): boolean;
   /** (#8071) The program may enqueue promise jobs, which run when its startup ends. */
   realmJobs?(): boolean;
   /** (#8722) No other initializer runs after this one: the queued jobs run after it (§9.5), not between two modules. */
@@ -73,13 +80,15 @@ export interface ModuleInitResolver {
    * `export default <expression>`, (#7840) a class declaration's.
    */
   declarationHome?(statement: ts.ExportAssignment | ts.ClassDeclaration): ModuleBindingGlobal | undefined;
+  /** Whether the binding of `declaration` is a property of the global object. */
+  ownsScriptVarProperty?(declaration: ts.VariableDeclaration | ts.FunctionDeclaration): boolean;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */
-export interface ModuleInitChunkHost extends LiftedFunctionHost {
+export interface ModuleInitChunkHost extends LiftedFunctionHost, DisposalContext {
   readonly builder: IrFunctionBuilder;
   /** (#7489) With the function values' code strictness (`FunctionValueHost`). */
-  readonly resolver?: NonNullable<FunctionValueHost["resolver"]> & ModuleInitResolver;
+  readonly resolver?: NonNullable<FunctionValueHost["resolver"]> & ModuleInitResolver & DisposalContext["resolver"];
 }
 
 /** What only from-ast can do for the initializer. */
@@ -93,8 +102,9 @@ export interface ModuleInitLowering<C> {
  * Lower the initializer's statements with `lowerStatement`: in place when they
  * fit one chunk, else one derived function per planned chunk plus the dispatch
  * calls. (#7354 F1b) The function declarations read as values are made first.
- * (#8722) The statements from the first one that awaits are a coroutine's body
- * (`startCoroutine`). Where no other module awaits, none waits for it, so its promise
+ * (#9653) The statements from the first one that awaits or declares a resource
+ * share one body, at whose end the resources are disposed; (#8722) it is a
+ * coroutine's (`startCoroutine`) if one of them awaits. Where no other module awaits, none waits for it, so its promise
  * is asked only for its outcome, after the last job; (#9209) else the graph's
  * evaluation decides when the body runs (`async-module-evaluation.ts`).
  */
@@ -109,31 +119,26 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   const restricted = cx.resolver?.restrictedGlobal?.();
   if (restricted !== undefined)
     throwRealmError("%SyntaxError%", "Identifier '" + restricted + "' has already been declared", cx.builder);
+  const { before, from, awaits } = splitAtScope(statements);
+  const lowerFrom = (body: C): void => lowerScope(from, body, lowerStatement);
+  const evaluate = (lower: (body: C) => void) => (awaits ? startCoroutine(lower, cx) : void lower(cx));
   const asyncModule = cx.resolver?.asyncModuleInit?.();
   if (asyncModule) {
     lowerAsyncModuleInit(cx.builder, asyncModule, {
       instantiate: () => emitModuleInstantiation(cx),
-      runStartup: (evaluate) => runningJobs(cx, evaluate),
-      body: () => {
-        const { before, from } = splitAtAwait(statements);
-        const lowerBefore = (body: C): void => lowerChunks(before, body, lowerStatement);
-        if (from.length === 0) return void lowerBefore(cx);
-        return startCoroutine((body) => {
-          lowerBefore(body);
-          for (const statement of from) lowerStatement(statement, body);
-        }, cx);
-      },
+      runStartup: (startup) => runningJobs(cx, startup),
+      body: () =>
+        evaluate((body) => {
+          lowerChunks(before, body, lowerStatement);
+          lowerFrom(body);
+        }),
     });
     return [];
   }
   if (!lowerCompletion) {
     runningJobs(cx, () => {
-      const { before, from } = splitAtAwait(statements);
       lowerModuleInitStatements(before, cx, lowerStatement);
-      if (from.length === 0) return undefined;
-      return startCoroutine((body) => {
-        for (const statement of from) lowerStatement(statement, body);
-      }, cx);
+      return evaluate(lowerFrom);
     });
     return [];
   }
@@ -155,11 +160,25 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   return [cx.builder.emitDynUndefined()];
 }
 
-/** The statements before the first one that awaits, and those from it on. */
-function splitAtAwait(statements: readonly ts.Statement[]) {
-  const awaiting = statements.findIndex(suspendsAtAwait);
-  const end = awaiting < 0 ? statements.length : awaiting;
-  return { before: statements.slice(0, end), from: statements.slice(end) };
+/** The statements before the first one that awaits or declares a resource, those from it on, and whether one awaits. */
+function splitAtScope(statements: readonly ts.Statement[]) {
+  const first = statements.findIndex((statement) => suspendsAtAwait(statement) || isResourceStatement(statement));
+  const end = first < 0 ? statements.length : first;
+  const from = statements.slice(end);
+  return { before: statements.slice(0, end), from, awaits: from.some(suspendsAtAwait) };
+}
+
+/** Lower the statements of one body, at whose end the resources they declare are disposed. */
+function lowerScope<C extends ModuleInitChunkHost>(
+  statements: readonly ts.Statement[],
+  cx: C,
+  lowerStatement: (statement: ts.Statement, cx: C) => void,
+): void {
+  const lower = (body: C): void => {
+    for (const statement of statements) lowerStatement(statement, body);
+  };
+  if (opensResources(statements, cx)) disposing(statements, cx, lower);
+  else lower(cx);
 }
 
 /**
@@ -196,12 +215,17 @@ function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
 
 /** What the initializer makes before the source's first statement runs. */
 function emitModuleInstantiation(cx: ModuleInitChunkHost): void {
-  emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? []);
+  emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? [], (declaration, object) => {
+    // (#8897) The binding of a declaration the global object owns is its property (`script-function-properties.ts`).
+    if (cx.resolver?.ownsScriptVarProperty?.(declaration))
+      setEvalGlobalVar(cx.builder, functionName(declaration), object);
+  });
   for (const namespace of cx.resolver?.moduleInitNamespaceObjects?.() ?? []) emitModuleNamespaceObject(cx, namespace);
   for (const home of cx.resolver?.moduleInitImportMetas?.() ?? []) emitImportMeta(cx.builder, home);
   const imported = cx.resolver?.importedNamespace?.();
   if (imported) endTdz(cx.builder, imported);
   if (cx.resolver?.realmBuiltinCaller?.() === true) emitRealmBuiltinCaller(cx);
+  if (cx.resolver?.freezesBuiltIns?.() === true) emitFreezeBuiltIns(cx.builder, false);
 }
 
 function lowerChunks<C extends ModuleInitChunkHost>(

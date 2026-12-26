@@ -1,10 +1,11 @@
 ---
 id: 4164
 title: "fix(standalone): borrowed String.prototype.<m> on a non-string receiver — case-conversion family + slice, and the transferred-closure dispatch arm"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-01
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -220,3 +221,7 @@ Upstream's modules win in the merge. Surviving from this branch:
 All 16 behavior tests pass on the merged tree. The +39/0 measurement above was
 taken on this branch's pre-merge implementation; the merged tree shares the
 mechanism, and the upstream merge_group re-validation is the final arbiter.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `8243cfff17` (2026-08-06).

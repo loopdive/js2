@@ -1,10 +1,10 @@
 ---
 id: 7848
 title: "IR standalone native generators on the Prepared path"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -296,3 +296,7 @@ Code quality:
 [#3527]: https://js2wasm.loopdive.com/dashboard/issue.html?slug=3527-ir-r7-ast-free-async-plan
 [#2864]: https://js2wasm.loopdive.com/dashboard/issue.html?slug=2864-standalone-generator-carrier
 [#7284]: https://js2wasm.loopdive.com/dashboard/issue.html?slug=7284-ir-async-harness-done-print-handle
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-12-06. The open points above are unchanged.

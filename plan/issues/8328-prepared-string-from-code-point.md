@@ -1,10 +1,11 @@
 ---
 id: 8328
 title: "Prepared path: String.fromCodePoint through the realm"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -97,3 +98,7 @@ the same way on main f7a235c5be (measured with the changed sources swapped out).
 main no longer has. Since this change edits that file, the pins are replaced by one agreement case for the
 programs that now answer as node does and one abort case that still holds; the two programs that fail emission are
 filed as #8357.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 8731 (`6e143a4f4e`, `tests/issue-8328.test.ts`).

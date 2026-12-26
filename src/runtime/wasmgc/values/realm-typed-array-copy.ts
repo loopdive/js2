@@ -13,6 +13,7 @@ import {
   type RealmBufferOperands,
   slotOf,
 } from "./realm-buffer-bodies.js";
+import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
 import { elementStart, liveElementCount } from "./realm-typed-array-bodies.js";
 
 const [TARGET, SOURCE, TARGET_BASE, SOURCE_BASE, START, END, KIND_OF_END] = [0, 1, 2, 3, 4, 5, 6];
@@ -23,7 +24,8 @@ const missUnless: NeutralInstr[] = [{ op: "i32.eqz" }, miss];
 /**
  * `js.object.typed-array-copy(target, source, targetBase, sourceBase, start, end, kindOfEnd) -> done`. The loop copies
  * elements one after the other, so a target that begins inside the source would read what it wrote: that is no copy.
- * Neither is one with a place that either array has not, or that is no integer.
+ * Neither is one with a place that either array has not, or that is no integer. (#9475) A copy through a clone of the
+ * source reads all of it first, as one copy of memory does.
  */
 export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definition {
   const { target, source, size, targetByte, sourceByte, bytes } = LOCALS;
@@ -83,6 +85,7 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
           slotOf(d, "element"),
           { op: "i32.ne" },
           miss,
+          ...whereViewsImmutable(d, [get(target)], [i32(0), { op: "return" }]),
           ...lengthAsEnd(TYPED_ARRAY_COPY_END["target length"], target),
           ...lengthAsEnd(TYPED_ARRAY_COPY_END["source length"], source),
           ...[TARGET_BASE, SOURCE_BASE, START, END].flatMap((local) => [...isInteger(local), ...missUnless]),
@@ -120,6 +123,10 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
           ...data(target),
           ...data(source),
           { op: "object.same" },
+          { op: "i32.and" },
+          get(KIND_OF_END),
+          i32(TYPED_ARRAY_COPY_END["count of a clone"]),
+          { op: "i32.ne" },
           { op: "i32.and" },
           miss,
           ...data(target),

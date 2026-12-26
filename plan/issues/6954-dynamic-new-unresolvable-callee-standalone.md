@@ -1,7 +1,8 @@
 ---
 id: 6954
 title: "standalone: `new <callee>(…)` whose callee is a local alias or member slot holding a user closure the compiler cannot resolve statically (nested function decl exported via `NS.g = g`, or the RESULT of `Class.create()`) never attempts [[Construct]] on the runtime closure — returns null or throws `is not a constructor` (Octane box2d init `new F` in `b2Mat22.FromVV`; raytrace `new Flog.RayTracer.Material.BaseMaterial()`)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/claude-session-d
 sprint: current
 created: 2026-10-10
@@ -172,3 +173,7 @@ measured on a throwaway local merge of this branch into `c-octane-integ`, base =
 - `b1.js` (`var Vector = Array; new Vector()`) fails on base AND head on `origin/main` ("dereferencing a null
   pointer"); the plan listed it as passing on `c-octane-integ`. Not touched here.
 - Runtime-argv base (step 3 above).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

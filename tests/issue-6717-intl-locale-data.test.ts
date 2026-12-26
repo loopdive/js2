@@ -55,7 +55,7 @@ describe("issue #6717 CLDR locale-data foundation", () => {
       path: "license/UNICODE-LICENSE-3.0.txt",
       sha256: "220ba0e1c43b99530d2d5bdb892a99dca0989414f51ab695ecd90163eaa1ec3b",
     });
-    expect(data.source.inputs).toHaveLength(13);
+    expect(data.source.inputs).toHaveLength(17);
   });
 
   it("derives generic aliases, Unicode extension keys, and non-sample locales from CLDR", () => {

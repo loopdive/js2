@@ -74,7 +74,7 @@ describe("#9106 the order of untyped values", () => {
       const source = `function lt(a, b) { return a < b; }
 function both(a, b) { return a < b || a >= b; }
 function sums(a, b, c) { return a + b < c + a; }
-var out = [sums(1, 2, "x"), lt(1, 2), lt("a", "b"), lt({}, 1), both(1, "x")].join();`;
+var out = [sums(1, 2, "x"), lt(1, 2), lt("a", "b"), lt({}, 1), both(1, "x"), both("x", 1)].join();`;
       const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
       const names = watFunctionNames(result.wat!);

@@ -1,10 +1,10 @@
 ---
 id: 4424
 title: "Structure-tree GVN — scoped value numbering over the ADR-0018 nested-buffer IR"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-08-15
-updated: 2026-08-15
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -123,3 +123,7 @@ anyway and quoting it would be exactly the extrapolation this project's
 measurement rules forbid. The "measured emitted-code improvement" AC therefore
 stays OPEN, blocked on IR coverage — revisit when the IR path carries a
 meaningful fraction of a perf workload, and flip the default only then.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-15. The open points above are unchanged.

@@ -1,10 +1,10 @@
 ---
 id: 2864
 title: "Standalone: no Wasm-native generator carrier — sync generators leak __create_generator/__gen_* host imports"
-status: in-progress
+status: ready
 assignee: ttraenkler/fable-es2015
 created: 2026-06-30
-updated: 2026-09-18
+updated: 2026-12-25
 priority: high
 feasibility: hard
 model: gpt-5.6-luna
@@ -2215,3 +2215,7 @@ Not done. S1 and S2 landed and are pinned; the row-carrying family
 (yield in a destructuring TARGET) and `for-of`/`for-in` with a yield in the loop
 head are untouched, and so is the untyped boxed-any-carrier resume-binding bail
 that dominates real test262 generator code. Left at `in-progress` on purpose.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-28. The open points above are unchanged.

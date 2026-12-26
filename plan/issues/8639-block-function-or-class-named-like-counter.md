@@ -1,10 +1,11 @@
 ---
 id: 8639
 title: "A class or function in a block with the name of the loop counter is read as the counter"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-12-22
-updated: 2026-12-23
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -76,3 +77,7 @@ All of these are right on Prepared where it takes the program, and wrong on the 
 
 - Both programs and the rows above give JavaScript's result on the ordinary path, because the IR takes the functions, and a
   test holds them.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/8639.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `149e277d70` (2026-12-23).

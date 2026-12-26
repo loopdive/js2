@@ -1,10 +1,11 @@
 ---
 id: 6700
 title: "standalone: Object.defineProperty(date, \"valueOf\", {value: Number.prototype.valueOf}); date.valueOf() no longer throws TypeError (#4482 F2 row regressed on main)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-26
-updated: 2026-09-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -51,3 +52,7 @@ pass` gate then required the file to be green, so this row is pinned there as
 
 - The row answers `1` standalone; `it.fails` pin removed.
 - Bisect the regressing commit and name it in `## Resolution`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6700.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the test262 file it names passes in the standalone baseline of 2026-12-25.

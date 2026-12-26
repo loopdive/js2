@@ -3,7 +3,7 @@
  * (#8990) `import.meta` (§13.3.12.1): a module's one ordinary object without a prototype. The module-init makes it before
  * the module's first statement and keeps it in the module's `*import.meta*` home. A program compiled ahead of time has no
  * file or URL of its own (HostGetImportMetaProperties adds nothing), so code that asks it for a member Node defines is
- * refused.
+ * refused where it stands (#9384): a function that is never called does not cost the program.
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
@@ -11,6 +11,7 @@ import { outermostTransparent } from "../../shared/transparent-expressions.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
+import { IrUnsupportedError } from "../outcomes.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 
 /** The statics that read the member of their first argument that their second names. */
@@ -51,7 +52,7 @@ type AskedKey = string | undefined;
  * member access, a pattern, `in`, a spread, a `for-in` head and the statics below count. A value that may be
  * the object (`const meta = import.meta`, an argument of the program's own function, `import.meta ?? {}`) is not followed.
  */
-export function hostImportMetaMember(meta: ts.MetaProperty): string | undefined {
+function hostImportMetaMember(meta: ts.MetaProperty): string | undefined {
   const asked = askedKeys(outermostTransparent(meta)).filter((key) => key === undefined || HOST_MEMBERS.has(key));
   return asked.length === 0 ? undefined : asked[0] === undefined ? "[computed]" : `.${asked[0]}`;
 }
@@ -108,6 +109,14 @@ export function lowerImportMeta(
   builder: IrFunctionBuilder,
   homeOf: (() => ModuleBindingGlobal | undefined) | undefined,
 ): IrValueId | undefined {
-  const home = isImportMeta(expr) ? homeOf?.() : undefined;
+  if (!isImportMeta(expr)) return undefined;
+  const member = hostImportMetaMember(expr);
+  if (member !== undefined)
+    throw new IrUnsupportedError(
+      "type-resolution-unsupported",
+      "build",
+      `import.meta${member}: a compiled module has no file`,
+    );
+  const home = homeOf?.();
   return home && builder.emitGlobalGet(home.globalRef, home.type);
 }

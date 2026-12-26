@@ -30,6 +30,7 @@ export const withoutNull = (type: ValType): ValType => (type.kind === "ref_null"
 
 export class DeclaredTypes {
   readonly #definitions: readonly Definition[];
+  readonly #objects: readonly number[];
   readonly #parents: readonly (number | undefined)[];
   /** Two declarations of one structure and role are one type and share a canonical number. */
   readonly #canonical: readonly number[];
@@ -45,6 +46,7 @@ export class DeclaredTypes {
   constructor(types: readonly TypeDef[], closed: boolean) {
     const flat = indexPhysicalTypes(types).entries.map((entry) => entry.definition);
     this.#definitions = flat.map((d) => (d.kind === "sub" ? d.type : d));
+    this.#objects = [...this.#definitions.keys()].filter((type) => this.definition(type).kind !== "func");
     this.#parents = flat.map((d) => {
       const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : undefined;
       return parent === null || parent === -1 ? undefined : parent;
@@ -94,7 +96,11 @@ export class DeclaredTypes {
 
   /** Every record and sequence type. */
   objects(): readonly number[] {
-    return [...this.#definitions.keys()].filter((type) => this.definition(type).kind !== "func");
+    return this.#objects;
+  }
+  /** One type for each number that a block can have. */
+  byNumber(): ReadonlyMap<number, number> {
+    return new Map(this.objects().map((type) => [this.range(type).first, type]));
   }
   definition(type: number): Definition {
     return this.#definitions[type]!;

@@ -1,7 +1,9 @@
 ---
 id: 4435
 title: "Marked upstream suite host-method and object-spread compatibility"
-status: in-review
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 created: 2026-08-14
 priority: high
@@ -302,3 +304,7 @@ As an adjacent-control check, the [#4530 import-alias suite](4530-clsx-variadic-
 is **10/11** on both this tree and clean base `f85b3bd520`: its pre-existing
 `default === named` case traps with `illegal cast`. The identical clean-base
 failure rules out the new dynamic-local-origin withdrawal as its cause.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4849 (`8f1bf39f8f`, 2026-08-26).

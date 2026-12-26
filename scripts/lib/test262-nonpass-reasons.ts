@@ -13,6 +13,8 @@
  *     refusal is followed by the same failure-transport tail;
  *   - no source position, no `[in f() ← g]` call chain, and the compilation
  *     unit (`<module-init>`, the unlowerable unit's name) as `<unit>`;
+ *   - a trap inside a runtime helper without a reason of its own is called by that helper, and one at a built-in the
+ *     realm does not model by that built-in (#9509);
  *   - a test's `returned N — assert #K at L: <source>` as the assertion called;
  *   - quoted names stay where they are the cause (`identifier "Array" is not
  *     in scope`, `'&'`); values (`got "abc"`, `«1»`, `Actual: …`, quoted
@@ -57,9 +59,19 @@ function assertionCalled(source: string): string {
     : `assertion failed: ${call[1]}(…)`;
 }
 
+/** What a bare trap says about itself: the runtime helper it fired in (`unreachable [in helper() ← caller]`). */
+function trapInHelper(text: string): string | undefined {
+  const helper = /^unreachable \[in ((?:native-realm:|__)\S+)\(\)/.exec(text)?.[1];
+  const builtin = helper && /:unmodelled:(%[^%]+%)/.exec(helper)?.[1];
+  if (builtin) return `the realm does not model ${builtin}`;
+  return helper && `unreachable in ${helper.replace(/:realm-\d+$/, "")}`;
+}
+
 export function nonPassReason(error: unknown): string {
   if (typeof error !== "string" || !error.trim()) return NO_MESSAGE;
-  const unit = /unlowerable unit (\S+?):/.exec(error)?.[1];
+  const trap = trapInHelper(error);
+  if (trap) return trap;
+  const unit = /unlowerable unit (\S+): /.exec(error)?.[1];
   const named = unit
     ? error.replace(new RegExp(`(?<![\\w$])${unit.replace(/[^\w]/g, "\\$&")}(?![\\w$])`, "g"), UNIT)
     : error;

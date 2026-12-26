@@ -1,10 +1,11 @@
 ---
 id: 7768
 title: "Read a function's internal slots after authenticating the receiver once"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -56,3 +57,7 @@ getPrototypeOf. Both integration compilers had the same 20 passes, nine compile
 errors and three failures. Twenty-three files changed binary size. On clean
 upstream main and the PR, the broad native-builtin suite had the same four
 failures in its two getter/reentry cases under both fixture layouts.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7806 (`68b21258cf`, 2026-12-04).

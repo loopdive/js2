@@ -1,10 +1,11 @@
 ---
 id: 7177
 title: "WASI IR: `.length` / `[i]` on a dynamic array or string returns undefined"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -89,3 +90,7 @@ this issue is fixed, retire the refusal.
    `String.prototype`, `Object.prototype`) on every lane.
 7. **Tests.** Cover `.length`, `[0]`, `[k]` and out-of-range reads on array, string, object and
    number inputs, on all three lanes, executed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7177.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

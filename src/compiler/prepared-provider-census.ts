@@ -36,7 +36,11 @@ import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
-import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  isProjected,
+  ownsNativeStrings,
+} from "../ir/program/native-string-value-demands.js";
 import { irNativeStringDemands, irStringConcatManyDemand } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
@@ -384,10 +388,7 @@ function literalUsesJoin(
   const demands = collectNativeStringValueDemands(program, projection);
   const literals = new Map(
     demands.literals.flatMap((demand, index) =>
-      demand.kind === "string.const" &&
-      demands.buffers[demands.occurrences[demand.occurrence]!.bufferIndex]!.view === "projection"
-        ? [[index, demand] as const]
-        : [],
+      demand.kind === "string.const" && isProjected(demands, demand.occurrence) ? [[index, demand] as const] : [],
     ),
   );
   const uses = setup.resources.literalUses;

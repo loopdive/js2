@@ -68,6 +68,7 @@ export function siteType(d: RecordLayout): StructTypeDef {
   return {
     kind: "struct",
     name: "$PropertySite",
+    role: "cache",
     final: true,
     superTypeIdx: -1,
     fields: [

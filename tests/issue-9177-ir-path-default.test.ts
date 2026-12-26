@@ -225,7 +225,7 @@ describe("#9177 the IR path is the default", () => {
     ],
     ["a constant enum", "declare const enum E { A = 3 } export function f(): number { return E.A; }"],
     ["a script's own name", `var name = "x"; console.log(name);`],
-    ["a date, whose clock stands still on both paths", "export function f(): number { return new Date().getTime(); }"],
+    ["a date, whose clock starts at 0 on both paths", "export function f(): number { return new Date().getTime(); }"],
     [
       "an own Date",
       "class Date { static now(): number { return 3; } } export function f(): number { return Date.now(); }",

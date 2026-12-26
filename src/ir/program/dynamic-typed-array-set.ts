@@ -2,30 +2,35 @@
 /**
  * (#8120) %TypedArray.prototype%'s methods that write a range of elements into the validated receiver, beside the
  * others (`dynamic-typed-array-methods.ts`): set, from an array-like or another TypedArray, and copyWithin, from the
- * receiver itself. A TypedArray source is copied through a clone (`copyThroughClone`), as it may share the receiver's
- * buffer.
+ * receiver itself. A TypedArray source may share the receiver's buffer (`copyTypedArray`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
-import { arrayLength, arrayLikeObject, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
+import {
+  arrayLength,
+  arrayLikeObject,
+  lengthOfArrayLike,
+  requireInBounds,
+  requireMutable,
+} from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { nonNegative, relativeMove, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { requireSameContentType } from "./dynamic-typed-array-content.js";
-import { copyElements, copyThroughClone, whereAny } from "./dynamic-typed-array-elements.js";
+import { copyBytes, copyElements, copyTypedArray, whereAny } from "./dynamic-typed-array-elements.js";
 import { moveWithin } from "./dynamic-typed-array-resize.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { isOrdinaryObject, toObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 /**
- * %TypedArray%.prototype.set (§23.2.3.26) of a TypedArray receiver: ToIntegerOrInfinity of the offset, the RangeError
- * where it is negative, (#8168) the TypeError where the receiver is out of bounds, then SetTypedArrayFromTypedArray of
- * a TypedArray source (the TypeError where it is out of bounds) and SetTypedArrayFromArrayLike of any other value,
- * ToObject first: each the RangeError where the source's length from the offset passes the receiver's end, else the
- * copy; the answer is `undefined`.
+ * %TypedArray%.prototype.set (§23.2.3.26) of a TypedArray receiver: (#9725) the TypeError where its buffer is
+ * immutable, ToIntegerOrInfinity of the offset, the RangeError where it is negative, (#8168) the TypeError where the
+ * receiver is out of bounds, then SetTypedArrayFromTypedArray of a TypedArray source (the TypeError where it is out of
+ * bounds) and SetTypedArrayFromArrayLike of any other value, ToObject first: each the RangeError where the source's
+ * length from the offset passes the receiver's end, else the copy; the answer is `undefined`.
  */
 export const typedArraySet =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
@@ -56,7 +61,7 @@ export const typedArraySet =
           ...requireSameContentType(b, receiver, object),
           arrayLength(object, length),
         ],
-        (count) => copyThroughClone(b, instr, "set index", object, [zero, count], receiver, at),
+        (count) => copyTypedArray(b, instr, object, count, receiver, at),
       );
     const fromArrayLike = (object: IrValueId): Arm =>
       fitting(
@@ -92,6 +97,7 @@ export const typedArraySet =
     };
     // ToIntegerOrInfinity, not ToIndex: an offset past 2^53 - 1 is the RangeError only after the source's length is read.
     return [
+      ...requireMutable(b, receiver),
       ...(offset === undefined ? [numberConst(0, whole)] : truncatedNumber(b, instr, offset, whole)),
       numberConst(0, zero),
       { kind: "binary", op: "f64.lt", lhs: whole, rhs: zero, result: negative, resultType: BOOLEAN },
@@ -110,18 +116,18 @@ export const typedArrayCopyWithin =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
   (r) => {
     const { instr, receiver, args } = call;
-    const length = b.fresh();
+    const [length, shift] = [b.fresh(), b.fresh()];
     const { to, from, count, last, instrs } = relativeMove(b, instr, args, length);
     return [
       arrayLength(receiver, length),
       ...instrs,
-      ...whereAny(
-        b,
-        count,
-        moveWithin(b, instr, receiver, { from, last, to }, (end) =>
-          copyThroughClone(b, instr, "copyWithin index", receiver, [from, end], receiver, to),
+      ...whereAny(b, count, [
+        ...requireInBounds(b, receiver),
+        { kind: "binary", op: "f64.sub", lhs: to, rhs: from, result: shift, resultType: F64 },
+        ...moveWithin(b, instr, receiver, { from, last, to }, (end) =>
+          copyBytes(b, "count of a clone", receiver, [from, end], receiver, shift, b.fresh()),
         ),
-      ),
+      ]),
       carried(receiver, r),
     ];
   };

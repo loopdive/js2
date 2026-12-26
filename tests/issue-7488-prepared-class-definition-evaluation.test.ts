@@ -2,7 +2,7 @@
 //
 // #7488 — the Prepared path's `<module-init>` lowers the script's statements, not its class definitions, so an
 // unreferenced top-level class's `extends` expression, computed keys and decorators never ran: the program compiled
-// and gave a wrong answer. The Prepared producer now refuses such a class at select, by name.
+// and gave a wrong answer. The class value now runs them (#8159, #8167, #9161: tests/issue-9161-decorators.test.ts).
 import { describe, expect, it } from "vitest";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { preparedOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
@@ -19,24 +19,11 @@ const refusal = async (source: string, unlowerableBodies: "abort" | "refuse", fi
   return { success: result.success, codes: result.errors.map((error) => error.code) };
 };
 
-describe("#7488 — Prepared path refuses a top-level class definition that runs code", () => {
-  // Each program's answer depends on code the class definition runs; on main each compiled and gave a wrong answer.
-  it.each([
-    ["a decorator", "var n = 0; function d() { n = 1; return () => {}; } @d() class C {} if (n !== 1) throw 0;"],
-  ])("%s", async (_label, source) => {
-    for (const policy of ["abort", "refuse"] as const)
-      expect(await refusal(source, policy)).toEqual({ success: false, codes: ["class-definition-evaluation"] });
-  });
-
-  // (#8167) A heritage the class value does not take is refused by the class value's rule.
-  it.each([["an extends built-in", "class S extends Proxy {}"]])("%s", async (_label, source) => {
+describe("#7488 — Prepared path runs a top-level class definition that runs code", () => {
+  // (#8167, #9161) A definition the class value does not take is refused by the class value's rule.
+  it.each([["a name in a decorator", "class S { @(() => () => S) static s = 1; }"]])("%s", async (_label, source) => {
     for (const policy of ["abort", "refuse"] as const)
       expect(await refusal(source, policy)).toEqual({ success: false, codes: ["class-value-unsupported"] });
-  });
-
-  it("names the class and what it evaluates", async () => {
-    const result = await compile("function d() {} @d class C {}", options(), undefined, "refuse");
-    expect(result.errors[0]?.message).toContain("class C evaluates a decorator at its definition");
   });
 
   // (#8159, #8167) The class value now evaluates a method's computed key and a heritage: the code runs.

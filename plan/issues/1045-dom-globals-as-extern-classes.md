@@ -1,9 +1,10 @@
 ---
 id: 1045
 title: "DOM globals as extern classes (DOM_HOST_GLOBALS, queueMicrotask, requestAnimationFrame)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 created: 2026-04-11
-updated: 2026-08-25
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -112,3 +113,7 @@ shadow classification is performed.
 - Depends on: **#1041** (pre-bundled single-file input)
 - Coordinate with: **#1044** (Node host imports — shares the module-specifier / global-identifier recognition hook; design together, implement twice)
 - Architecture: `plan/design/architecture/npm-stress-compiler-gaps.md` cross-cutting gap #4
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

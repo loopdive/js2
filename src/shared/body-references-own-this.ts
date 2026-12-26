@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { classDefinitionParts, definitionParts } from "./class-syntax.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -64,16 +65,9 @@ function forEachOwnThis<T>(node: ts.Node, visit: (use: ts.Expression) => T | und
   return forEachOwnScopeUse([node], isThisUse, visit);
 }
 
-/**
- * (#7713) The parts of a function or class its enclosing code evaluates, with the enclosing `this`: a method's or
- * accessor's computed name (§13.2.5.4), and a class's heritage clause and its members' computed names (§15.7.14).
- */
-function enclosingScopeParts(node: ts.FunctionLikeDeclaration | ts.ClassLikeDeclaration): readonly ts.Node[] {
-  const computedName = (member: ts.ClassElement | ts.FunctionLikeDeclaration): readonly ts.Node[] =>
-    member.name !== undefined && ts.isComputedPropertyName(member.name) ? [member.name] : [];
-  if (!ts.isClassLike(node)) return computedName(node);
-  return [...(node.heritageClauses ?? []), ...node.members.flatMap(computedName)];
-}
+/** (#7713) The parts of a function or class its enclosing code evaluates, with the enclosing `this`. */
+const enclosingScopeParts = (node: ts.FunctionLikeDeclaration | ts.ClassLikeDeclaration): readonly ts.Node[] =>
+  ts.isClassLike(node) ? classDefinitionParts(node) : definitionParts(node);
 
 /**
  * The inverse of {@link forEachOwnScopeUse}: the function, class (for a field's or a static block's code) or source file
@@ -188,10 +182,11 @@ function isStaticMemberObject(use: ts.Expression, globalAliases: ReadonlySet<str
   );
 }
 
-/** Whether any call-time parameter initializer reads this function's receiver. */
+/** Whether the call-time code of a parameter, its default or (#9666) its pattern, reads this function's receiver. */
 export function parametersReferenceOwnThis(parameters: readonly ts.ParameterDeclaration[]): boolean {
-  return parameters.some((parameter) =>
-    parameter.initializer === undefined ? false : bodyReferencesOwnThis(parameter.initializer),
+  return parameters.some(
+    ({ name, initializer }) =>
+      bodyReferencesOwnThis(name) || (initializer !== undefined && bodyReferencesOwnThis(initializer)),
   );
 }
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
-import { openCacheDirectory } from "./cli-cache-directory.js";
 import { openFunctionStore } from "./cli-function-store.js";
+import { openLibraryStore } from "./cli-library-store.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
@@ -79,6 +79,8 @@ Options:
                       linear  the linear-memory backend.
                     The JS host mode (web, node, deno, gc) left main with #8057
                     and lives on branch js-host-mode; naming it is an error.
+  --beside-linear   Write the program for linear memory too (<name>.linear.wasm),
+                    in one compile with --target standalone (#9824). IR path only.
   --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
                     no WASI). Forces nativeStrings: true and refuses to emit
                     wasm:js-string or env JS-host imports.
@@ -93,17 +95,34 @@ Options:
                     (--link, --wit, --utf8-storage, most of Node's modules).
   --ir              Compile a program on the IR path without what it does not
                     support: that code throws when it is reached (#8980).
+  --guard-keys      Let object[key] find only what the program stored, never
+                    __proto__, constructor or a member of a built-in, so that
+                    data cannot reach what all code shares (#9190). Always
+                    compiles on the IR path.
+  --freeze-built-ins Freeze Array.prototype, Object.prototype, Math and all other
+                    built-ins before the program runs, so that no code can
+                    change what all code shares (#9262). Always compiles on the
+                    IR path.
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
                     Faster for long strings, but the module then runs only in
                     an engine that has them. Off by default.
+  --hide-time       For code you do not trust: the program cannot measure how
+                    long its own code runs. Its clocks stand still while it
+                    runs, and it cannot use a web page. This makes Spectre
+                    attacks harder, it does not prevent them: keep secrets in
+                    another process.
   --native          Write a program for this machine in place of the .wasm file:
                     the IR path, linear memory, LLVM. Building needs clang 15 or
                     newer (CC names another one); running needs nothing. Linux
                     and macOS.
   --native-cpu <c>  The processor a native program is for, by clang's name, such
                     as x86-64-v2. The default is the one it is built on.
+  --native-webgpu <dir>
+                    Give a native program navigator.gpu for calculations on the
+                    graphics processor. <dir> is an unpacked release of
+                    wgpu-native, which the program needs beside it or there.
   --threads         With --target linear: let several threads run the iterations
                     of long loops that are independent (#9566). They help once
                     startHelpers from @loopdive/js2/threads has started them.
@@ -113,6 +132,8 @@ Options:
                     Utf8String for a cheaper Component Model boundary. Implies
                     nativeStrings on the WasmGC backend. Off by default
                     (byte-identical output when off).
+  --regexp-link <m> standalone IR, static (default) or separate
+                    Emit <name>.regexp.wasm only for runtime RegExp code.
   --host-bridge <m> JS-host inspection/interop export surface (#4035):
                     "auto" (default) publishes it for js-host targets and omits
                     it for standalone/wasi; "always" forces it on (what a JS
@@ -131,8 +152,10 @@ Options:
                     with --no-optimize.
   --no-performance-report
                     Leave out the performance report and its file.
-  --wat             Emit only WAT (no binary)
-  --no-wat          Skip WAT output
+  --emit-wat        Also write <name>.wat, the module as text. Off by default,
+                    because the text of a large program costs time and memory.
+  --wat             Print the text and write no files
+  --no-wat          Undo an earlier --emit-wat
   --no-dts          Skip .d.ts output
   --wit             Generate WIT interface file for Component Model
   --wit-package <p> Package name for --wit output (ns:name[@version]).
@@ -178,10 +201,10 @@ Options:
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
                     The exception is --ir with -O0: a program that prints
-                    objects is linked to a compiled console library, which
-                    the first such build makes in about a minute. Later
-                    builds take half the time. The file has about 3 MB and
-                    there is no .wat.
+                    objects and needs no clock, timer or WASI is linked to
+                    the compiled console library that ships with js2. The
+                    build takes about half the time and the file has about
+                    2 MB. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -218,7 +241,7 @@ Options:
 
 Output files:
   <name>.wasm       WebAssembly binary
-  <name>.wat        WebAssembly text format
+  <name>.wat        WebAssembly text format, with --emit-wat
   <name>.d.ts       TypeScript declarations
   <name>.imports.js createImports() / instantiateBytes() / wrapInstance()
                     helper — carries the export metadata wrapExports needs, so
@@ -231,7 +254,7 @@ Output files:
 let inputPath: string | undefined;
 let outDir: string | undefined;
 const emitWasm = true;
-let emitWat = true;
+let emitWat = false;
 let emitDts = true;
 let emitPerformanceReport = true;
 let cpuProfile: string | undefined;
@@ -240,6 +263,7 @@ let watOnly = false;
 // "host import not on the dual-mode allowlist" warnings into a one-line summary.
 // --verbose restores the full per-import listing.
 let verbose = false;
+let regExpLink: "static" | "separate" = "static";
 // (#4035) Host-bridge export policy; "auto" resolves per target in codegen.
 let hostBridge: "auto" | "always" | "off" = "auto";
 // #1950 — default-on optimization for the CLI. Binaryen wasm-opt does
@@ -259,11 +283,15 @@ let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
 let ir: boolean | undefined;
+let guardKeys = false;
+let freezeBuiltIns = false;
 let jsStringBuiltins = false;
+let hideTime = false;
+let besideLinear = false;
 let threads = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
-let nativeCpu: string | undefined;
+let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -327,8 +355,8 @@ for (let i = 0; i < args.length; i++) {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
     watOnly = true;
-  } else if (arg === "--no-wat") {
-    emitWat = false;
+  } else if (arg === "--emit-wat" || arg === "--no-wat") {
+    emitWat = arg === "--emit-wat";
   } else if (arg === "--no-dts") {
     emitDts = false;
   } else if (arg === "--wit") {
@@ -357,17 +385,29 @@ for (let i = 0; i < args.length; i++) {
     utf8Storage = true;
   } else if (arg === "--native") {
     native = true;
-  } else if (arg === "--native-cpu" || arg.startsWith("--native-cpu=")) {
-    nativeCpu = arg === "--native-cpu" ? args[++i] : arg.slice("--native-cpu=".length);
-    if (!nativeCpu || nativeCpu.startsWith("-")) {
-      console.error("error: --native-cpu requires the name of a processor, such as x86-64-v2");
+  } else if (/^--native-(cpu|webgpu)(=|$)/.test(arg)) {
+    const [option, given] = arg.split(/=(.*)/s);
+    const value = given ?? args[++i];
+    const isCpu = option === "--native-cpu";
+    if (!value || value.startsWith("-")) {
+      const wanted = isCpu ? "the name of a processor, such as x86-64-v2" : "the folder of a release of wgpu-native";
+      console.error(`error: ${option} requires ${wanted}`);
       process.exit(1);
     }
+    nativeOptions = { ...nativeOptions, [isCpu ? "cpu" : "webgpu"]: value };
     native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
+  } else if (arg === "--guard-keys") {
+    guardKeys = true;
+  } else if (arg === "--freeze-built-ins") {
+    freezeBuiltIns = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
+  } else if (arg === "--hide-time") {
+    hideTime = true;
+  } else if (arg === "--beside-linear") {
+    besideLinear = true;
   } else if (arg === "--threads") {
     threads = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
@@ -420,6 +460,13 @@ for (let i = 0; i < args.length; i++) {
     strictNoHostImports = true;
   } else if (arg === "--allow-host-imports") {
     strictNoHostImports = false;
+  } else if (arg === "--regexp-link" || arg.startsWith("--regexp-link=")) {
+    const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+    if (value !== "static" && value !== "separate") {
+      console.error("Error: --regexp-link expects static | separate");
+      process.exit(1);
+    }
+    regExpLink = value;
   } else if (arg === "--host-bridge" || arg.startsWith("--host-bridge=")) {
     // (#4035) Refuse an unknown mode loudly: silently falling back to "auto"
     // would let `--host-bridge=none` (a plausible typo for "off") ship the
@@ -509,7 +556,9 @@ if (allocator !== undefined && target !== "linear" && !native) {
 }
 
 if (native) {
-  const other = args.find((arg) => /^--(target|standalone|no-ir|wat|wit|link|host-bridge|package-linking)\b/.test(arg));
+  const other = args.find((arg) =>
+    /^--(target|standalone|no-ir|wat|emit-wat|wit|link|host-bridge|package-linking)\b/.test(arg),
+  );
   if (other || explainMode !== undefined) {
     console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
     process.exit(1);
@@ -553,21 +602,41 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
-if (jsStringBuiltins && ir === false) {
-  console.error("--js-string-builtins works on the IR path only, without --no-ir");
+const irOnly = jsStringBuiltins
+  ? "--js-string-builtins"
+  : hideTime
+    ? "--hide-time"
+    : besideLinear
+      ? "--beside-linear"
+      : undefined;
+if (irOnly && ir === false) {
+  console.error(`${irOnly} works on the IR path only, without --no-ir`);
   process.exit(1);
 }
 
 const compileOptions = {
+  regExpLink,
+  emitWat: emitWat || watOnly,
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
-  ...(native ? { target: "linear" as const, environment: "wasi" as const, laneWidth: "open" as const } : {}),
+  ...(native
+    ? {
+        target: "linear" as const,
+        environment: "wasi" as const,
+        laneWidth: "open" as const,
+        webgpu: nativeOptions.webgpu !== undefined,
+      }
+    : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
   ...(ir === undefined ? {} : { ir }),
+  ...(guardKeys ? { guardKeys: true } : {}),
+  ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
+  ...(hideTime ? { hideTime } : {}),
+  ...(besideLinear ? { besideLinear } : {}),
   ...(threads ? { threads } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
@@ -586,9 +655,9 @@ const compileOptions = {
 if (ir && packageCacheDir) {
   useFunctionStore(openFunctionStore(packageCacheDir));
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
-  if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
+  if (optimize === false && target !== "linear" && !compileOptions.emitWat && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-    useLibraryStore(openCacheDirectory(packageCacheDir, "libraries"));
+    useLibraryStore(openLibraryStore(packageCacheDir));
   }
 }
 
@@ -605,6 +674,15 @@ const result =
     ? await compileProject(absInput, compileOptions)
     : await compile(source, compileOptions);
 
+/** Waits until a pipe has taken the whole text: `process.exit` drops the rest. A reader such as `head` may close it early. */
+async function print(text: string): Promise<void> {
+  process.stdout.on("error", () => process.exit(0));
+  await new Promise<void>((done) => process.stdout.write(text, () => done()));
+}
+
+/** The program for linear memory, if one was asked for. */
+const { linear } = result;
+
 const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const severity = e.severity === "warning" ? "warning" : "error";
   // #1929 — prefer the diagnostic's own source file when present (multi-file
@@ -613,8 +691,9 @@ const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
 };
 
-if (!result.success) {
-  for (const e of result.errors) printDiagnostic(e);
+for (const { success, errors } of linear ? [result, linear] : [result]) {
+  if (success) continue;
+  for (const e of errors) printDiagnostic(e);
   process.exit(1);
 }
 
@@ -706,7 +785,7 @@ if (explainMode !== undefined) {
     console.error(`${absInput}: error: compiler did not produce an explanation record`);
     process.exit(1);
   }
-  process.stdout.write(
+  await print(
     explainMode === "json"
       ? `${JSON.stringify({ ...result.explanation, performance }, null, 2)}\n`
       : formatCompileExplanation(result.explanation) + (performance ? `\n${formatPerformanceReport(performance)}` : ""),
@@ -723,7 +802,7 @@ if (missingNode.length > 0) {
 }
 
 if (watOnly) {
-  process.stdout.write(result.wat);
+  await print(result.wat);
   process.exit(0);
 }
 
@@ -732,7 +811,7 @@ if (native) {
   const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
-    const { compiler } = buildExecutable(result.binary, programPath, { cpu: nativeCpu });
+    const { compiler } = buildExecutable(result.binary, programPath, nativeOptions);
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
   } catch (error) {
     if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;
@@ -749,18 +828,27 @@ if (emitWasm) {
   const wasmPath = resolve(dir, `${name}.wasm`);
   writeFileSync(wasmPath, result.binary);
   console.log(`${wasmPath}  (${result.binary.byteLength} bytes)`);
+  if (result.regExpModule) {
+    const enginePath = resolve(dir, `${name}.regexp.wasm`);
+    writeFileSync(enginePath, result.regExpModule);
+    console.log(`${enginePath}  (${result.regExpModule.byteLength} bytes)`);
+  }
   emittedWasmPath = wasmPath;
 }
 
-if (emitWat) {
+if (linear) {
+  const wasmPath = resolve(dir, `${name}.linear.wasm`);
+  writeFileSync(wasmPath, linear.binary);
+  console.log(`${wasmPath}  (${linear.binary.byteLength} bytes)`);
+  const helperPath = resolve(dir, `${name}.linear.imports.js`);
+  writeFileSync(helperPath, linear.importsHelper);
+  console.log(`${helperPath}  (${linear.importsHelper.length} chars)`);
+}
+
+if (result.wat) {
   const watPath = resolve(dir, `${name}.wat`);
-  if (result.wat) {
-    writeFileSync(watPath, result.wat);
-    console.log(`${watPath}  (${result.wat.length} chars)`);
-  } else {
-    rmSync(watPath, { force: true }); // An earlier build's would not be this module's.
-    console.log(`${watPath}  not written: a module on a compiled library has no text form`);
-  }
+  writeFileSync(watPath, result.wat);
+  console.log(`${watPath}  (${result.wat.length} chars)`);
 }
 
 if (emitDts) {
@@ -800,6 +888,10 @@ const toProvide = WebAssembly.Module.imports(new WebAssembly.Module(result.binar
   .map(({ module, name }) => `${module}.${name}`);
 if (toProvide.length > 0) {
   console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);
+} else if (!quiet && result.regExpModule) {
+  console.log(
+    `Pass the bytes of ${name}.regexp.wasm as options.regExpModule to instantiateBytes in ${name}.imports.js.`,
+  );
 } else if (!quiet && emittedWasmPath) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }

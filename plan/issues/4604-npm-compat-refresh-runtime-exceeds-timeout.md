@@ -1,9 +1,9 @@
 ---
 id: 4604
 title: "npm-compat refresh runtime exceeds its 180-min timeout — dashboard stale since 2026-08-20 18:45Z"
-status: in-progress
+status: ready
 created: 2026-08-21
-updated: 2026-08-22
+updated: 2026-12-25
 assignee: loopdive/claude
 priority: critical
 feasibility: medium
@@ -388,3 +388,7 @@ unreadable PR listing now fails CLOSED (skip the cycle) rather than pushing.
 Consequence accepted: a genuinely wedged PR freezes promotion rather than
 trampling it, and `npm-compat-staleness.yml` is the alarm. A frozen artifact
 that shouts beats the silent six-hour freeze this replaces.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-23. The open points above are unchanged.

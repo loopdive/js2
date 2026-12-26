@@ -1,10 +1,11 @@
 ---
 id: 7137
 title: "IR: preserve native i32/u32 class field domains"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-22
-updated: 2026-10-22
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -269,3 +270,7 @@ Residuals:
   does not yet cover the `constructor` member.
 - gc keeps main's wrong `u32` field value (`2147483647`); the JS-host lane is
   being sunset, so no gc fix is planned.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `1f7be2ea06` (2026-10-29).

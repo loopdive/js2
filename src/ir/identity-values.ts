@@ -4,6 +4,10 @@
 export {
   irIdentityComponent,
   canonicalIrIdentityNumber,
+  createDerivedIrClassId,
   createDerivedIrUnitId,
   createIrBindingId,
+  createIrClassId,
+  createIrSourceId,
+  createIrUnitId,
 } from "../shared/contracts/identity-values.js";

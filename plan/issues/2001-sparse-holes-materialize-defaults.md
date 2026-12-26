@@ -1,10 +1,11 @@
 ---
 id: 2001
 title: "sparse arrays: holes materialize as element-type defaults and HOFs visit them — [1,,3].forEach runs 3×, b[5]=9 join shows zeros"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-06-10
-updated: 2026-07-09
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 reasoning_effort: high
@@ -636,3 +637,7 @@ null]` widening verification. Risk: low-medium (the typed-binding `NaN`
   (S2) and three small/medium independently-landable slices.** Recommended
   landing order S1 → S2, with S3 and S4 parallel after S1. Each slice ships its
   own acceptance subset and its own typed-array no-regression guard.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/2001.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with `84fd5bd7a4` (2026-07-10); the test262 file it names passes in the standalone baseline of 2026-12-25.

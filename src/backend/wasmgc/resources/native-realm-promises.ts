@@ -35,6 +35,7 @@ const PROMISE_PROTOTYPE_ID = "%Promise.prototype%";
 const RECORDS = {
   "js.object.agent-waiters": "__agent_waiters",
   "js.object.rejection-watcher": "__rejection_watcher",
+  "js.object.async-context": "__async_context",
 } as const;
 
 /**
@@ -168,6 +169,7 @@ export const PROMISE_ROWS = {
   },
   "js.object.agent-waiters": recordRow("js.object.agent-waiters"),
   "js.object.rejection-watcher": recordRow("js.object.rejection-watcher"),
+  "js.object.async-context": recordRow("js.object.async-context"),
 } as const;
 
 /** Whether a realm that uses `features` holds promises: it calls one of {@link PROMISE_ROWS}' contracts. */

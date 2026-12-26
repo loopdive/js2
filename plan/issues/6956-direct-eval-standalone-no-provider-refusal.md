@@ -1,7 +1,8 @@
 ---
 id: 6956
 title: "standalone with `runtimeEvalProvider: false`: a direct `eval(nonConstant)` still imports `js2wasm:runtime-eval.{__runtime_direct_eval,__runtime_apply_interpreted}` (only `Function(...)` is refused) — module cannot instantiate (Octane earley-boyer `sc_jsNew`)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/senior-dev
 sprint: current
 created: 2026-10-10
@@ -143,3 +144,6 @@ Measured on a local merge of this branch into `c-octane-integ` (with #6950/#6955
   in-module cannot observe or replace any binding), then re-measure. Separately, `runtimeEvalConsumer`
   mode itself blows up on earley-boyer — a provider-present standalone bug.
 
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

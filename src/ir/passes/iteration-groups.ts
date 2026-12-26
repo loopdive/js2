@@ -106,8 +106,13 @@ export class IterationCopy extends RenamedCopy {
 }
 
 /** The group goes on while its last iteration would, and steps the counter as that one does. */
-export function groupLoop(loop: IrInstrForLoop, last: IterationCopy, body: () => IrInstr[]): IrInstrForLoop {
-  const cond = loop.cond.flatMap((instr) => last.of(instr));
+export function groupLoop(
+  loop: IrInstrForLoop,
+  last: IterationCopy,
+  body: () => IrInstr[],
+  test: (instr: IrInstr) => IrInstr[] = (instr) => last.of(instr),
+): IrInstrForLoop {
+  const cond = loop.cond.flatMap(test);
   const condValue = last.values.get(loop.condValue)!;
   return {
     ...loop,

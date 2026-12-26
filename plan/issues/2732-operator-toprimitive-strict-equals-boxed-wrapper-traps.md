@@ -1,7 +1,8 @@
 ---
 id: 2732
 title: "operators: unary +/-/~/>>> ToPrimitive(object) trap; strict-equals boxed-wrapper/funcref trap"
-status: blocked
+status: done
+completed: 2026-12-25
 sprint: Backlog
 goal: test262-conformance
 feasibility: hard
@@ -12,7 +13,7 @@ es_edition: ES3
 language_feature: operators
 task_type: bug
 created: 2026-06-26
-updated: 2026-06-27
+updated: 2026-12-25
 ---
 # #2732 — operator trapping residuals (split from #2707 (a)+(b))
 
@@ -155,3 +156,7 @@ substrate-blocked, (b) = 6 tests blocked on #2712. Neither half is independently
 dev-able. When the dynamic-ToPrimitive substrate lands, (a)'s 5 should close; when
 #2712 lands, (b)'s 6 should close. Re-open / re-scope per whichever lane lands
 first.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/2732.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); 7 of the 7 test262 files it names pass in the standalone baseline of 2026-12-25.

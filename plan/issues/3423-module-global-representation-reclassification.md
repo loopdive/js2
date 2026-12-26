@@ -1,7 +1,9 @@
 ---
 id: 3423
 title: "Module-global representation: top-level bindings read as undefined under literal harness — ~600 default reclassifications"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-18
 priority: medium
 feasibility: hard
@@ -203,3 +205,7 @@ was re-measured with the exact 11-row filter: host run `20260827-031536` and
 standalone run `20260827-031714` both pass 11/11 with zero failures, compile
 errors, compile timeouts, or skips. These final run IDs supersede the earlier
 combined-head measurements above.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5010 (`95eec5404a`, 2026-08-27); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

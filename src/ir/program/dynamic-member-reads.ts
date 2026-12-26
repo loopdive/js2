@@ -12,17 +12,16 @@ import {
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   OBJECT_OF_PRIMITIVE,
-  isFamilyPrimitive,
   primitivePrototypeMethod,
   realmStringKeys,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, TO_OBJECT, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { namedKey, realmCall, TO_OBJECT, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { symbolDescription } from "./dynamic-symbol.js";
 import { holdsObject } from "./dynamic-value-chains.js";
-import { article, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
+import { article, IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
@@ -95,8 +94,8 @@ interface PropertyGet {
 }
 
 /**
- * A [[Get]] of `key` for `recv`'s own property, which shadows an inherited one the realm lacks (`Object.prototype`'s
- * accessor, (#8812) `Function.prototype`'s `valueOf`); `missing` without one. [[Get]] invokes a user-defined getter.
+ * A [[Get]] of `key` for `recv`'s own property, which shadows an inherited one the realm lacks ((#8812)
+ * `Function.prototype`'s `valueOf`); `missing` without one. [[Get]] invokes a user-defined getter.
  */
 export function readOwnBeforeInherited(
   b: MemberAccessBuilders,
@@ -183,4 +182,17 @@ export function getV(
       CARRIER,
     ),
   ];
+}
+
+/** {@link getV} of the property `name`, whose key it writes, on any value. */
+export function getNamedV(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  name: string,
+  result: IrValueId,
+): IrInstr[] {
+  const { key, instrs } = namedKey(b, name);
+  const primitives = b.admitted.filter((kind) => !IS_OBJECT[kind]);
+  return [...instrs, ...getV(b, instr, value, { key, name }, primitives, result)];
 }

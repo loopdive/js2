@@ -1,10 +1,11 @@
 ---
 id: 7222
 title: "A failed guarded cast turns a non-matching object into null (`{}` passed as `C | null` reads as null)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -44,3 +45,7 @@ non-`C` object).
 
 Both change shared contracts, so this needs session A's agreement under the
 #6583 constraint (flagged there, comment 6547290241) before implementation.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7222.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 5142
 title: "ES2015 standalone: regexp conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-29
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -394,3 +395,7 @@ dead-exports) all green with this file's grants.
   issue supersedes its standalone-relevant scope.
 - #2723 — linear-matching perf path (ready): keep Step 1 loop structure
   compatible; no shared files expected beyond native-regex.ts.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `f5ada3b6b7` (2026-08-29); 12 of the 13 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

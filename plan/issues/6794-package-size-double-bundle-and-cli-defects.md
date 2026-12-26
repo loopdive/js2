@@ -1,10 +1,10 @@
 ---
 id: 6794
 title: "packaging/cli: 48.8 MB unpacked package (compiler bundled twice), `-v` means both --version and --verbose, error-severity diagnostics hidden on success, compile cache written into the user's source tree, raw stack on missing input, docs/flag drift"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-09-30
-updated: 2026-10-02
+updated: 2026-12-25
 assignee: "ttraenkler/claude-dev-6794"
 branch: "claude/issue-6794-packaging-cli"
 priority: high
@@ -194,3 +194,7 @@ in the brief, `check:ir-fallbacks`. No budget allowance needed.
 - **`< 100 files`**: 159 entry-reachable `.d.ts` + 50 `examples/` files
   remain. One rolled-up `index.d.ts` (vite-plugin-dts `rollupTypes`) needs
   `@microsoft/api-extractor`, which is not a dependency today.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

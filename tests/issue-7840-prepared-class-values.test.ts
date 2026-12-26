@@ -177,8 +177,7 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
-    ["a written binding", "class C { m() {} }\nC = 1;", "has a binding the program writes (#7842)"],
+    ["an auto-accessor that holds a function", "class C { accessor x = () => {}; }\nnew C();", "has an auto-accessor"],
   ])(
     "refuses %s at select",
     async (_label, source, detail) => {

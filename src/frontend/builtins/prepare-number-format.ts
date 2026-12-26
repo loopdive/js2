@@ -17,7 +17,7 @@ import { buildSelfHostedIrBody } from "./build-ir.js";
 
 /** Build the genuine radix body once, against the source preparation's allocation owner. */
 export function prepareNumberFormatRuntimeSupport(
-  source: IrProgramSourcePreparation,
+  source: Pick<IrProgramSourcePreparation, "inventory" | "ir" | "allocations">,
   policy: RuntimeManifestPolicy,
 ): IrRuntimeSupport | undefined {
   const demandOwners = irNumberFormatDemandOwners(source.ir.functions, source.inventory);

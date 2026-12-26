@@ -1,10 +1,10 @@
 ---
 id: 6835
 title: "Standalone find controls: borrowed length, undefined values, and view entry validation"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-10-02
-updated: 2026-10-03
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -1223,3 +1223,7 @@ was made. Normal unskipped commit/push hooks remain required after root GO.
 - [ ] Pure-host miss returns actual undefined (unchanged defect, deferred).
 - [ ] Borrowed prototype length / plain Array carrier / detached-entry slices.
 - [ ] Whole issue 6835 complete; frozen 11,778-original full goal achieved.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-03. The open points above are unchanged.

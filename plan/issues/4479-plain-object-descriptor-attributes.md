@@ -1,10 +1,11 @@
 ---
 id: 4479
 title: "ES5 standalone: plain-object property-descriptor attribute semantics — defineProperty/defineProperties/create/gOPD on $Object receivers (~90 rows)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-15
-updated: 2026-08-15
+updated: 2026-12-25
 loc-budget-allow:
   # +13. The bulk of this issue's `object-ops.ts` work was EXTRACTED to the new
   # `src/codegen/define-properties-map.ts` (the gate's own prescribed remedy),
@@ -561,3 +562,7 @@ the RequireObjectCoercible-on-a-builtin family (`Object.assign(null, …)`,
 integrity-level enforcement family (frozen/sealed/non-extensible writes plus
 `seal`/`freeze`/`preventExtensions`'s `throws-when-false`, ~12 rows). Both are
 larger than anything left in the 43-row map.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `d249016dde` (2026-08-23); 44 of the 44 test262 files it names pass in the standalone baseline of 2026-12-25.

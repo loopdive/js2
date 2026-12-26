@@ -20,7 +20,6 @@ const REFUSED = {
   hostBridge: "always",
   wit: true,
   link: ["node:fs"],
-  environment: "wasi",
   exceptionKindExport: true,
   hostServices: true,
   testRuntime: true,

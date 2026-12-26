@@ -1,9 +1,10 @@
 ---
 id: 7713
 title: "Prepared path: the global Symbol and Symbol.iterator keys in Script goal (acorn M1)"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -195,3 +196,7 @@ identical binaries, 505 failed on both, 0 differ); `check:prepared-bytes` 805 ro
 
 **Gates.** loc and func budgets against `origin` merge-base and `19f8c9ec`, coercion-sites, oracle-ratchet,
 dead-exports, compiler-boundaries inventory, import-cycles, typecheck: OK.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `2c1b96717a` (2026-12-05).

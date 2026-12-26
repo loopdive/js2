@@ -148,7 +148,8 @@ it("declines an alias, an unsupported initializer or distinct miss targets", () 
   const unknown = fixture();
   unknown.globals[0]!.init[2] = n(0);
   const exposed = fixture();
-  exposed.exports.push({ name: "cell", desc: { kind: "global", index: 0 } });
+  exposed.tags.push({ name: "thrown", typeIdx: exposed.types.push({ kind: "func", params: [eq], results: [] }) - 1 });
+  exposed.exports.push({ name: "thrown", desc: { kind: "tag", index: 0 } });
   const collision = fixture();
   const original = collision.types[entry]!;
   if (original.kind !== "struct") throw new Error("expected property entry");

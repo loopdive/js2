@@ -1,10 +1,11 @@
 ---
 id: 7204
 title: "`#x in Object.create(C.prototype)` returns true instead of false"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -39,3 +40,7 @@ initialisers.
    constructor, for example with a brand slot written by the field
    initialiser.
 3. Tests on all 3 lanes against node, including a subclass prototype.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7204.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

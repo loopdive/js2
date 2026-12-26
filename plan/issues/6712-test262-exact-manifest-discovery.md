@@ -1,10 +1,11 @@
 ---
 id: 6712
 title: "Test262 exact-manifest selection restores omitted conformance files"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-28
-updated: 2026-09-28
+updated: 2026-12-25
 assignee: ttraenkler/codex-es2015-manifest
 priority: high
 horizon: m
@@ -386,3 +387,7 @@ branch's historical index SHA256
 `f210201674b728743d61f60dad6aeaf036c1f55bdbec433f2180c076e6f49d52`. This is
 selection/completeness regression evidence only; it does not rerun the frozen
 corpus or claim its runtime outcomes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6210 (`2069d8df2a`, 2026-09-28); the test262 file it names passes in the standalone baseline of 2026-12-25.

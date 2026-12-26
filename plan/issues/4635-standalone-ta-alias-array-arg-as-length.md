@@ -1,10 +1,11 @@
 ---
 id: 4635
 title: "Standalone: declared-alias TypedArray ctor misreads an array argument as a length (var TA = Int8Array; new TA([5]))"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-08-23
-updated: 2026-08-23
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -61,3 +62,7 @@ lost.
    (`harness/testTypedArray-conversions.js` standalone), and a 15-test
    standalone sample over `built-ins/TypedArray*/**` baseline-pass tests
    shows 0 regressions; js-host lane untouched.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4635.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with PR 4784 (`7a40f6e6e3`, 2026-08-23); the test262 file it names passes in the standalone baseline of 2026-12-25.

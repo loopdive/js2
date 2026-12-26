@@ -306,6 +306,23 @@ describe("benchmark artifact lifecycle", () => {
     expect(() => packageFixture(root)).toThrow(/programs\[0\]\.coldWasmUs/);
   });
 
+  it("rejects an Octane history that is out of order or has no figures", () => {
+    const run = (day: number, wasmUs = 100) => ({
+      generatedAt: `2026-07-${day}T12:00:00.000Z`,
+      js2Commit: SOURCE_SHA,
+      programs: [{ name: "Richards", wasmUs, jsUs: 50 }],
+    });
+    const packageWith = (history: object[]) => () => {
+      const root = fixtureRoot();
+      mutateJson(resolve(root, "benchmarks/results/octane.json"), (document) => Object.assign(document, { history }));
+      return packageFixture(root);
+    };
+    expect(packageWith([run(27), run(28)])).not.toThrow();
+    expect(packageWith([run(28), run(27)])).toThrow(/history\[1\] is out of timestamp order/);
+    expect(packageWith([run(30)])).toThrow(/history\[0\] is out of timestamp order/);
+    expect(packageWith([run(28, 0)])).toThrow(/history\[0\]\.programs\[0\]\.wasmUs/);
+  });
+
   it("gives a published set no age while a file is missing, so that a new series is published at once", () => {
     const root = fixtureRoot();
     write(

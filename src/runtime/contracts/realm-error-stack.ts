@@ -6,7 +6,7 @@
  */
 import {
   accessor,
-  accessorFunction,
+  accessorPairRows,
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
@@ -19,15 +19,10 @@ import {
 import { unlistedProperties } from "./realm-unlisted-members.js";
 
 /** The accessor's functions, each held on its own. */
-export const ERROR_STACK_ROWS: readonly NativeRealmIntrinsic[] = (
-  [
-    ["get", ERROR_STACK_GETTER_ID, "RequireObject"],
-    ["set", ERROR_STACK_SETTER_ID, "SetterThatIgnoresPrototypeProperties"],
-  ] as const
-).map(([half, id, needs]) => ({
-  ...accessorFunction(half, id, ERROR_STACK, `Error.prototype.${ERROR_STACK}`, [needs], "native"),
-  heldWith: id,
-}));
+export const ERROR_STACK_ROWS = accessorPairRows("Error.prototype", ERROR_STACK, {
+  get: { id: ERROR_STACK_GETTER_ID, needs: ["RequireObject"] },
+  set: { id: ERROR_STACK_SETTER_ID, needs: ["SetterThatIgnoresPrototypeProperties"] },
+});
 
 /** The properties that `row`, Error's or Error.prototype's, leaves out, by the function whose holder has them. */
 const LEFT_OUT: Readonly<Record<string, { readonly by: string; readonly properties: readonly NativeRealmProperty[] }>> =

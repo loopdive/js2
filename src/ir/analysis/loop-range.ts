@@ -19,19 +19,18 @@ export interface LoopRange {
   readonly step: number;
 }
 
-/**
- * What answers the same wherever it runs in a loop that calls nothing and writes no global. A read of an element stays
- * out: the loop may store it.
- */
-export const REPEATABLE: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
+/** What only counts may do. A read of an element stays out: the body may store it. */
+export const COUNTING: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
   "const",
   "unary",
   "binary",
   "select",
   "slot.read",
   "vec.len",
-  "global.get",
 ]);
+
+/** What answers the same wherever it runs in a loop that calls nothing and writes no global. */
+export const REPEATABLE: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([...COUNTING, "global.get"]);
 
 const COMPARISONS: ReadonlyMap<string, boolean> = new Map([
   ["i32.lt_s", false],
@@ -66,12 +65,14 @@ export function loopRangeOf(loop: IrLoop, { defs, ssa }: SlotFacts): LoopRange |
   return step > 0 ? { slot, header, first: header.inputs[0]!, bound: test.rhs, inclusive, step } : undefined;
 }
 
-/** Beside its body, the loop only steps the counter in `slot` and compares it. */
-export function doesNothingButCount(loop: IrLoop, slot: number): boolean {
+/** Beside its body, the loop does nothing but step the counter in `slot`, compare it and `compute`. */
+export function onlyCounts(
+  loop: IrLoop,
+  { slot }: { readonly slot: number },
+  compute: ReadonlySet<IrInstr["kind"]> = COUNTING,
+): boolean {
   const besides = loop.kind === "for.loop" ? [...loop.cond, ...loop.update] : loop.cond;
-  return besides.every((instr) =>
-    instr.kind === "slot.write" ? instr.slotIndex === slot : REPEATABLE.has(instr.kind),
-  );
+  return besides.every((instr) => (instr.kind === "slot.write" ? instr.slotIndex === slot : compute.has(instr.kind)));
 }
 
 /** `continue` in a `while` leaves out what stands behind it, which may be the step. */

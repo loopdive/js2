@@ -30,7 +30,7 @@ export interface CompiledLibrary {
 
 const SECTION_NAME = "js2.library";
 /** Changes with the meaning of the section. */
-const FORMAT = 2;
+const FORMAT = 3;
 
 export function presentLibrary({
   prefix,

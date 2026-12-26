@@ -1,10 +1,11 @@
 ---
 id: 7438
 title: "`Math.atan()` and 30 other Math calls with a missing argument do not compile (`__get_builtin`)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-25
 priority: medium
 horizon: s
 task_type: bug
@@ -48,3 +49,7 @@ compile.
 1. Every function in the fail list compiles with zero arguments and with one argument too few, and returns node's
    value (missing arguments are `undefined`, i.e. NaN after ToNumber), on both targets.
 2. The red test above passes unchanged.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7438.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

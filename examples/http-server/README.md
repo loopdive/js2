@@ -5,6 +5,8 @@
 files of Node v24.24.0 (`lib/_http_server.js`, `lib/net.js`, streams, buffers and
 timers) to one WebAssembly module, whose only imports are the clock and the timers of its host.
 
+Try it in a browser: <https://js2.loopdive.com/demos/edge/>
+
 | File | What it is |
 | --- | --- |
 | `server.cjs` | the server; `node server.cjs` runs the same file |

@@ -13,15 +13,15 @@ import { planInvocationContext } from "./invocation-context-plan.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import { contextFields, extendSignature, selectedFields } from "./invocation-families.js";
 
-/** Apply only to the closed projection produced by internalGcCarriers: of its exports, only those JavaScript alone
- * reads (`javaScriptExports`) may hold a reference. */
+/** Apply only to the closed projection produced by internalGcCarriers, whose exports `closedScalarInterface` checked. */
 export function liftInvocationContext<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(mod: M, profile?: CallTargetPlan): M {
   const slots = mod.invocationContext;
   if (!slots) return mod;
   const plan = planInvocationContext(mod, slots, profile);
-  if (!plan || !plan.functionMasks.some(Boolean)) return mod;
+  // Where no function needs a field, an adapter with a private copy (`local`) still saves and restores it for nothing.
+  if (!plan || !(plan.functionMasks.some(Boolean) || plan.local.some(Boolean))) return mod;
   const { entries, privateMask, local, functionMasks, typeMasks, semanticTypeMasks, carriers } = plan;
   const signature = physicalFunctionSignatures(entries, "expected invocation function signature");
   const types = [...plan.types];

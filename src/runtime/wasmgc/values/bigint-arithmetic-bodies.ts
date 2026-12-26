@@ -196,22 +196,39 @@ export function compareMagnitudes(
   ];
 }
 
+/** The locals {@link canonicalCarrier} reads and writes. */
+export interface ResultSlots {
+  /** The result's limbs, its significant length and its sign. */
+  readonly OUT: number;
+  readonly N: number;
+  readonly NEG: number;
+  /** Scratch: the low 64 bits and the wide carrier's exact-length magnitude. */
+  readonly LOW: number;
+  readonly MAG: number;
+}
+
+/** The definitions of {@link ResultSlots}, for a function's {@link localSlotTable}. */
+export function resultLocals(types: BigIntCarrierTypes): { readonly [P in keyof ResultSlots]: LocalDef } {
+  const limbs: ValType = { kind: "ref_null", typeIdx: types.limbs };
+  return {
+    OUT: { name: "out", type: limbs },
+    MAG: { name: "mag", type: limbs },
+    N: { name: "n", type: I32 },
+    NEG: { name: "neg", type: I32 },
+    LOW: { name: "low", type: I64 },
+  };
+}
+
 /** The locals every function over two BigInt operands has, as {@link operandSlots} lays them out. */
-export interface OperandSlots {
+export interface OperandSlots extends ResultSlots {
   readonly NEG_A: number;
   readonly NEG_B: number;
   readonly MAG_A: number;
   readonly MAG_B: number;
   readonly LEN_A: number;
   readonly LEN_B: number;
-  /** The result's limbs, its significant length and its sign ({@link canonicalCarrier}). */
-  readonly OUT: number;
-  readonly N: number;
-  readonly NEG: number;
-  /** Scratch: two i64s and the wide carrier's exact-length magnitude. */
+  /** A scratch i64. */
   readonly T: number;
-  readonly LOW: number;
-  readonly MAG: number;
 }
 
 /**
@@ -227,12 +244,8 @@ export function operandSlots<K extends string>(types: BigIntCarrierTypes, extra:
     MAG_B: { name: "magB", type: limbs },
     LEN_A: { name: "lenA", type: I32 },
     LEN_B: { name: "lenB", type: I32 },
-    OUT: { name: "out", type: limbs },
-    N: { name: "n", type: I32 },
-    NEG: { name: "neg", type: I32 },
+    ...resultLocals(types),
     T: { name: "t", type: I64 },
-    LOW: { name: "low", type: I64 },
-    MAG: { name: "mag", type: limbs },
     ...extra,
   } as { readonly [P in keyof OperandSlots | K]: LocalDef });
 }
@@ -441,7 +454,7 @@ export function multiplyMagnitudes(
  * The canonical carrier of sign `NEG` and magnitude `OUT[0..N)`, as the function's `externref` answer. `N` is trimmed
  * first; zero is never negative; a magnitude of at most 2^63 - 1, or of 2^63 when negative, is narrow.
  */
-export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): NeutralInstr[] {
+export function canonicalCarrier(types: BigIntCarrierTypes, at: ResultSlots): NeutralInstr[] {
   const out: Magnitude = { limbs: at.OUT, length: at.N };
   const signedLow: NeutralInstr[] = [
     i64Const(0n),

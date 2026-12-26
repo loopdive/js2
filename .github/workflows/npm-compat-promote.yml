@@ -1,9 +1,14 @@
-# Reusable coordinator for npm-compat-refresh: assemble one LANE's partial
+# Reusable coordinator for npm-compat-refresh: assemble the run's partial
 # reports, sanity-check, and promote via the single reused PR branch. Extracted
 # from npm-compat-refresh.yml so the fast lane (22 quick packages) and the
 # long-pole lane (react-dom) can each promote the moment THEIR rows
 # finish — per-package independence means the dashboard must not wait for the
 # slowest package (stakeholder, 2026-08-23).
+#
+# (#9578) Each lane takes every report the run has so far, not only its own: the
+# lane that finishes first opens the promotion PR, and an open PR blocks the
+# other lane. With its own reports alone, react-dom kept the results of the 23
+# other packages off the page (2026-12-25).
 #
 # Cross-lane consistency: promotions from both lanes force-update the same
 # branch, so each assembly first overlays the branch's PENDING artifacts when
@@ -16,10 +21,6 @@ on:
     inputs:
       source_sha:
         description: "Immutable revision the lane's measure rows checked out"
-        required: true
-        type: string
-      partial_pattern:
-        description: "Artifact-name glob for this lane's partial reports"
         required: true
         type: string
       lane:
@@ -78,7 +79,7 @@ jobs:
         # an empty download abort the coordinator.
         continue-on-error: true
         with:
-          pattern: ${{ inputs.partial_pattern }}
+          pattern: npm-compat-partial-*
           path: ${{ runner.temp }}/npm-compat-partials
           merge-multiple: true
 

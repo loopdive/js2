@@ -16,7 +16,6 @@ import { emptyArray } from "./dynamic-array-like.js";
 import { callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isOrdinaryObject } from "./dynamic-value-kinds.js";
-import { carried } from "./dynamic-value-types.js";
 import { errorText } from "./error-text.js";
 
 /**
@@ -140,7 +139,7 @@ export const errorStackSetter: Algorithm = (b, call, result) => {
       instr,
       value!,
       (kind) => kind === "string",
-      prototypeIgnoringSetter(b, call, errorPrototype, ERROR_STACK, value!),
+      prototypeIgnoringSetter(b, call, errorPrototype, { name: ERROR_STACK, ...namedKey(b, ERROR_STACK) }, value!),
       () => (r) => typeErrorAnswer(b, instr, "The stack of an error must be a string", r),
       result,
       CARRIER,

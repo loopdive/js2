@@ -1,27 +1,29 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8527 — sums and differences of zoned date-times: dates are counted on the local calendar, times are exact.
-import { calendarDateAdd } from "./calendar-date.js";
+import { calendarDateAdd, calendarDateUntil } from "./calendar-date.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
 import { type DurationRecord, ZERO_DURATION, hasDatePart, negateDuration } from "./duration-record.js";
 import {
   type InternalDuration,
   type RelativeOrigin,
-  differenceISODateTime,
   roundRelativeDuration,
   totalRelativeDuration,
 } from "./duration-relative.js";
 import { type EpochNanoseconds, addInstant, timeDurationFromEpochDifference } from "./epoch.js";
 import { getOptionsObject } from "../shared/get-option.js";
 import { rangeError } from "../shared/intrinsics.js";
+import { addDaysToISODate, compareISODate } from "./iso-calendar.js";
 import { type Overflow, type RoundSettings, getDifferenceSettings } from "./options.js";
 import type { ZonedDateTimeSlots } from "./slots.js";
 import {
   compareTimeDuration,
   roundTimeDuration,
   timeDurationFromComponents,
+  timeDurationSign,
   totalTimeDuration,
 } from "./time-duration.js";
+import { differenceTime } from "./time-record.js";
 import { getEpochNanosecondsFor, getISODateTimeFor, timeZoneEquals } from "./time-zone.js";
 import { type TemporalUnit, type TimeUnit, temporalUnitCategory } from "./units.js";
 
@@ -39,11 +41,40 @@ export function addZonedDateTime(
   return addInstant(getEpochNanosecondsFor(timeZone, added, time), exactTime);
 }
 
-/** The local date and time of an exact time in the time zone and calendar of `zoned`. */
-function toLocalDateTime(zoned: ZonedDateTimeSlots, epochNanoseconds: EpochNanoseconds): RelativeOrigin {
+/** The local date and time of `zoned`. */
+function toOrigin(zoned: ZonedDateTimeSlots): RelativeOrigin {
+  const { isoDate, time } = getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds);
+  return { isoDate, time, calendar: zoned.calendar, zoned };
+}
+
+/** DifferenceZonedDateTime from `zoned`, whose local time is `origin`. The time counts from the last whole day. */
+function differenceZonedDateTime(
+  zoned: ZonedDateTimeSlots,
+  origin: RelativeOrigin,
+  destination: EpochNanoseconds,
+  largestUnit: TemporalUnit,
+): InternalDuration {
   const { timeZone, calendar } = zoned;
-  const { isoDate, time } = getISODateTimeFor(timeZone, epochNanoseconds);
-  return { isoDate, time, calendar, timeZone };
+  const { isoDate, time } = getISODateTimeFor(timeZone, destination);
+  const difference = timeDurationFromEpochDifference(destination, zoned.epochNanoseconds);
+  if (compareISODate(origin.isoDate, isoDate) === 0) return { date: ZERO_DURATION, time: difference };
+  const direction = timeDurationSign(difference);
+  // Where the time of day runs against the dates, the last day is not whole. A change of the clock can cost one more.
+  let days = timeDurationSign(differenceTime(origin.time, time)) === -direction ? 1 : 0;
+  for (;;) {
+    const lastDate = addDaysToISODate(isoDate, -days * direction);
+    const lastDay = getEpochNanosecondsFor(timeZone, lastDate, origin.time);
+    const rest = timeDurationFromEpochDifference(destination, lastDay);
+    if (timeDurationSign(rest) !== -direction) {
+      return { date: calendarDateUntil(calendar, origin.isoDate, lastDate, largestUnit), time: rest };
+    }
+    days++;
+  }
+}
+
+/** The largest unit of the time that is left beside whole days: with a time zone no number of hours is a day. */
+export function largestTimeUnit(largestUnit: TemporalUnit): TemporalUnit {
+  return temporalUnitCategory(largestUnit) === "date" ? "hour" : largestUnit;
 }
 
 /** DifferenceZonedDateTimeWithRounding from `zoned` to an exact time, with DifferenceInstant for a largest unit of time. */
@@ -59,8 +90,8 @@ export function differenceZonedDateTimeWithRounding(
     const time = roundTimeDuration(difference, roundingIncrement, smallestUnit as TimeUnit, roundingMode);
     return { date: ZERO_DURATION, time };
   }
-  const origin = toLocalDateTime(zoned, zoned.epochNanoseconds);
-  const difference = differenceISODateTime(origin, toLocalDateTime(zoned, destination), largestUnit);
+  const origin = toOrigin(zoned);
+  const difference = differenceZonedDateTime(zoned, origin, destination, largestUnit);
   if (smallestUnit === "nanosecond" && roundingIncrement === 1) return difference;
   return roundRelativeDuration(difference, destination, origin, largestUnit, rounding);
 }
@@ -74,8 +105,8 @@ export function differenceZonedDateTimeWithTotal(
   if (temporalUnitCategory(unit) === "time") {
     return totalTimeDuration(timeDurationFromEpochDifference(destination, zoned.epochNanoseconds), unit as TimeUnit);
   }
-  const origin = toLocalDateTime(zoned, zoned.epochNanoseconds);
-  const difference = differenceISODateTime(origin, toLocalDateTime(zoned, destination), unit);
+  const origin = toOrigin(zoned);
+  const difference = differenceZonedDateTime(zoned, origin, destination, unit);
   return totalRelativeDuration(difference, destination, origin, unit);
 }
 
@@ -94,7 +125,6 @@ export function differenceTemporalZonedDateTime(
   }
   if (compareTimeDuration(zoned.epochNanoseconds, other.epochNanoseconds) === 0) return ZERO_DURATION;
   const { date, time } = differenceZonedDateTimeWithRounding(zoned, other.epochNanoseconds, largestUnit, settings);
-  // With dates the specification names the hour here, lest the time make days. With a fixed offset it is below a day.
-  const difference = temporalDurationFromInternal(date, time, largestUnit);
+  const difference = temporalDurationFromInternal(date, time, largestTimeUnit(largestUnit));
   return operation === "since" ? negateDuration(difference) : difference;
 }

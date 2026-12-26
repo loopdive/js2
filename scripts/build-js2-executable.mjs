@@ -11,7 +11,6 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { inlineRealmLibraries } from "./lib/inline-realm-libraries.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(process.argv[2] ?? join(ROOT, "dist", "js2"));
@@ -57,7 +56,7 @@ try {
     format: "cjs",
     target: `node${major}`,
     external: ["binaryen", "typescript7", "typescript7/*"],
-    plugins: [inlineRealmLibraries, withoutOldPath],
+    plugins: [withoutOldPath],
     define: {
       JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version),
       TYPESCRIPT_LIBRARY: JSON.stringify(typescriptLibrary),

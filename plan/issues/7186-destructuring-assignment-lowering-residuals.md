@@ -1,10 +1,11 @@
 ---
 id: 7186
 title: "Destructuring-assignment lowering residuals: pattern defaults, TS wrapper targets, tuple rest"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -83,3 +84,7 @@ function, with node as the oracle.
   - Each row is right on 4/4 cells.
   - `tests/issue-4495.test.ts` gains the rows.
   - **Quality:** no lowering arm is duplicated per wrapper kind.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7186.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

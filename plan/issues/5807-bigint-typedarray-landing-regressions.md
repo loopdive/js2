@@ -1,9 +1,9 @@
 ---
 id: 5807
 title: "Bisect two BigInt TypedArray regressions blocking semantic-provider landing"
-status: in-progress
+status: ready
 created: 2026-09-09
-updated: 2026-09-10
+updated: 2026-12-25
 priority: critical
 feasibility: hard
 reasoning_effort: high
@@ -466,3 +466,7 @@ maximum24 new requests /30 total including the six preserved V1 requests.
 Keep both completed V1 outcomes, all raw files and the frozen V1 driver intact.
 This explicitly exceeds the former total24 cap; do not execute before user
 approval. No new migration scope, production reset, or Linux replay is implied.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-14. The open points above are unchanged.

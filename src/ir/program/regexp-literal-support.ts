@@ -3,6 +3,7 @@ import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef, IrFunction, IrInstr, IrInstrRegExpLiteral, IrValueId } from "../core/nodes.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
+import { functionContents } from "../analysis/function-contents.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
@@ -24,11 +25,11 @@ function constructorSelectors(functions: readonly IrFunction[], table: CompiledR
   const selectors: number[] = [];
   for (const fn of functions) {
     const calls: { readonly call: IrCall; readonly maker: IrFuncRef }[] = [];
-    forEachBodyInstruction(fn, (instruction) => {
-      if (instruction.kind !== "call" || instruction.target.binding.kind !== "intrinsic") return;
-      const maker = CONSTRUCTORS.get(instruction.target.binding.symbol);
-      if (maker) calls.push({ call: instruction, maker });
-    });
+    for (const call of functionContents(fn).ofKind("call")) {
+      if (call.target.binding.kind !== "intrinsic") continue;
+      const maker = CONSTRUCTORS.get(call.target.binding.symbol);
+      if (maker) calls.push({ call, maker });
+    }
     if (!calls.length) continue;
     const definitions = new Map<IrValueId, IrInstr>();
     forEachBodyInstruction(fn, (instruction) => {

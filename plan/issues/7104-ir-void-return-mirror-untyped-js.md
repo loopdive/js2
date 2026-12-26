@@ -1,10 +1,11 @@
 ---
 id: 7104
 title: "IR selector: mirror legacy's no-result registration for unannotated JS functions"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -87,3 +88,7 @@ IR-emitted on standalone.
 - `pnpm run check:ir-fallbacks` unchanged; selector suites unchanged
   (`issue-1231` and `issue-4612` fail identically on main — pre-existing).
 - `ir_only_pass` on the filtered standalone run does not regress.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `16f149ff1b` (2026-10-20).

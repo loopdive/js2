@@ -24,12 +24,25 @@ export function isPropertyKeyName(node: ts.Identifier): boolean {
   );
 }
 
+/**
+ * A candidate for a binding by name, including declarations, shorthand values and computed keys.
+ * Resolving a non-computed property name instead can force inference of its entire receiver.
+ */
+export const isNonPropertyIdentifier = (node: ts.Node): node is ts.Identifier =>
+  ts.isIdentifier(node) && !isPropertyKeyName(node);
+
+/** Whether `root` or any node under it, nested functions and classes included, is one `test` accepts. */
+export function anyNode(root: ts.Node, test: (node: ts.Node) => boolean): boolean {
+  const visit = (child: ts.Node): boolean => test(child) || (ts.forEachChild(child, visit) ?? false);
+  return visit(root);
+}
+
 /** Whether `node` is a label (`x:`, `break x`). */
 export const isLabelName = ({ parent }: ts.Identifier): boolean =>
   parent !== undefined && (ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent));
 
 const isArgumentsReference = (node: ts.Node): boolean =>
-  ts.isIdentifier(node) && node.text === "arguments" && !isPropertyKeyName(node) && !isLabelName(node);
+  isNonPropertyIdentifier(node) && node.text === "arguments" && !isLabelName(node);
 
 /**
  * ContainsArguments (§15.7.8) of `node`: a reference to `arguments` outside the functions in it that bind their own.
@@ -38,3 +51,8 @@ const isArgumentsReference = (node: ts.Node): boolean =>
  */
 export const containsArguments = (node: ts.Node): boolean =>
   forEachOwnScopeUse([node], isArgumentsReference, () => true) === true;
+
+/** Whether `node` is `ancestor` or stands in it. */
+export function isDescendantOf(node: ts.Node, ancestor: ts.Node): boolean {
+  return ts.findAncestor(node, (current) => current === ancestor) !== undefined;
+}

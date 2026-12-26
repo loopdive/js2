@@ -1,7 +1,9 @@
 ---
 id: 6644
 title: "standalone: a class extending a LINKED provider class inherits no statics, has no [[Prototype]] link to its parent class object, and `instanceof` across the link answers `false` even for a directly-constructed provider instance"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: high
 horizon: l
@@ -548,3 +550,7 @@ threw first.
 6. **`C["ownStatic"]()`** — unchanged; the computed arm still refuses any class
    with an own static, and the pre-existing local-class trap is neither caused
    nor widened.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `4b0b085561` (2026-09-20); 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25.

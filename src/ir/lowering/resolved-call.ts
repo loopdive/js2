@@ -22,18 +22,20 @@ export function emitResolvedCall<S>(
   }
   for (const a of instr.args) emitValue(a, out);
   const target = resolver.resolveFunc(instr.target);
-  if (
-    resolver.callTargetProfileUnit !== undefined &&
-    instr.target.binding.kind === "intrinsic" &&
-    (closureMethodArity(instr.target.binding.symbol) === 1 ||
-      (instr.prototypeMethod !== undefined && closureMethodArity(instr.target.binding.symbol) !== undefined)) &&
-    Array.isArray(out)
-  )
+  const unitId = resolver.callTargetProfileUnit;
+  const { binding } = instr.target;
+  const sharedMethodArity = emitter.backend === "wasmgc" ? instr.sharedMethodArity : undefined;
+  const arity = binding.kind === "intrinsic" && unitId !== undefined ? closureMethodArity(binding.symbol) : undefined;
+  const profile =
+    unitId !== undefined &&
+    (arity === 1 || ((arity !== undefined || sharedMethodArity !== undefined) && instr.prototypeMethod !== undefined));
+  if (Array.isArray(out) && (profile || sharedMethodArity !== undefined))
     (out as LoweredInstr[]).push({
       op: "call",
       funcIdx: target,
       ...(instr.prototypeMethod && { prototypeMethod: instr.prototypeMethod }),
-      callTargetProfile: { unitId: resolver.callTargetProfileUnit, value: instr.args[1]! },
+      ...(profile && { callTargetProfile: { unitId: unitId!, value: instr.args[1]! } }),
+      ...(sharedMethodArity !== undefined && { sharedMethodArity }),
     });
   else emitter.emitCall(target, out, instr.prototypeMethod);
   if (resolver.callResultAdapter?.(instr.target) === "native-string-from-externref") {

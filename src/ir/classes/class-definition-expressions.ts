@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7488) The expressions a class's ClassDefinitionEvaluation may run: decorators, heritage clauses and computed keys.
-// The inventory scans every one of them; the Prepared path refuses a class with a decorator, which its class value does
-// not run (`prepared-class-refusals.ts`).
+// The inventory scans every one of them.
 
-import { isErasedField } from "../../shared/class-syntax.js";
+import { decoratorsOf, isErasedField } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 
 export interface ClassDefinitionExpression {
@@ -12,11 +11,8 @@ export interface ClassDefinitionExpression {
   readonly expression: ts.Expression;
 }
 
-function decorators(node: ts.Node): ClassDefinitionExpression[] {
-  return ts.canHaveDecorators(node)
-    ? (ts.getDecorators(node) ?? []).map((decorator) => ({ kind: "decorator", expression: decorator.expression }))
-    : [];
-}
+const decorators = (node: ts.Node): ClassDefinitionExpression[] =>
+  decoratorsOf(node).map(({ expression }) => ({ kind: "decorator", expression }));
 
 /**
  * In the inventory's scan order: class decorators, heritage types, then per member its decorators, its parameter

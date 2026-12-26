@@ -21,10 +21,6 @@
 // callers can decide whether to bail or fall back to the legacy path.
 
 import type {
-  IrInstrBufferGet,
-  IrInstrBufferSet,
-  IrInstrVecGet,
-  IrInstrVecSet,
   IrBlock,
   IrInstr,
   IrInstrClassCall,
@@ -59,12 +55,12 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain } from "../core/tag-domain.js";
 import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
-import { binopOperandKind, binopResultKind, unopOperandKind, unopResultKind } from "./operator-kinds.js";
 import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
-import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
+import { NUMBER_OPERATORS } from "../core/number-operators.js";
+import { memoryOperandMismatches } from "./verify-memory.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -76,6 +72,8 @@ import { parseIrCountedStringAppendSiteId } from "../../shared/contracts/ir-coun
 // #4418 — shared, cached dominance analysis (formerly a private set-based
 // computation in this file, #1850).
 import { crossCheckDominance, dominanceOf, type DominanceInfo } from "../analysis/dominance.js";
+import { describeKind, valKindOf } from "./value-kinds.js";
+import { sequenceAsStruct, vectorProblems } from "./vector-verification.js";
 
 /**
  * #1850 — map every SSA value (instruction result or block arg) to the id of
@@ -661,12 +659,6 @@ function returnTypeAssignable(actual: IrType, declared: IrType, stringIsExternre
   // `extern.convert_any` re-tags any anyref subtype into externref, and an
   // externref result accepts every reference IrType.
   return true;
-}
-
-function describeKind(t: IrType): string {
-  const v = asVal(t);
-  if (v) return v.kind;
-  return t.kind;
 }
 
 /**
@@ -1598,14 +1590,6 @@ function checkBranchArgTypes(
 // legacy path (integration.ts), so the bar for firing is "provably wrong".
 // ───────────────────────────────────────────────────────────────────────────
 
-/** ValType.kind of a value, or null if unknown / not a single `val` IrType. */
-function valKindOf(typeOf: ReadonlyMap<IrValueId, IrType>, v: IrValueId): ValType["kind"] | null {
-  const t = typeOf.get(v);
-  if (!t) return null;
-  const av = asVal(t);
-  return av ? av.kind : null;
-}
-
 /**
  * (#4603) The Wasm scalar kind a `const` literal materializes, or `null` when
  * the literal is reference-shaped and carries its own IrType.
@@ -1720,8 +1704,14 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "vec.new_fixed": "checked",
   "vec.set": "checked",
   "vec.set_length": "checked",
+  "buffer.value": "checked",
   "buffer.get": "checked",
   "buffer.set": "checked",
+  "buffer.matches": "checked",
+  "memory.load": "checked",
+  "memory.store": "checked",
+  "memory.bulk": "checked",
+  "memory.grow": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
@@ -1805,6 +1795,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   // transform). The mid-end cannot derive the expected type to compare against.
   "raw.wasm": { skip: "resolver-typed: opaque backend op sequence; only stackDelta is mid-end-visible" },
   "object.get": { skip: "resolver-typed: field type comes from the receiver's shape at lowering, not from the instr" },
+  "object.temporary": { skip: "carrier-opaque: a mark; its backend tests at run time what the value is (#9568)" },
   "object.set": { skip: "resolver-typed: field type comes from the receiver's shape at lowering, not from the instr" },
   "closure.cap": { skip: "resolver-typed: capture slot type comes from the closure signature at lowering" },
   "closure.call": { skip: "resolver-typed: callee signature is resolved from the closure value at lowering" },
@@ -2133,10 +2124,10 @@ function checkCallableProjection(
     closureSignatureEquals(input.signature, result.signature)
   )
     return;
+  const isExternal = input?.kind === "val" && !input.typeRef && input.val.kind === "externref";
+  if (isExternal && instr.isKnownCallable) return;
   if (
-    input?.kind === "val" &&
-    !input.typeRef &&
-    input.val.kind === "externref" &&
+    isExternal &&
     definition?.kind === "call" &&
     definition.args.length === 3 &&
     definition.target.binding.kind === "intrinsic" &&
@@ -2554,40 +2545,6 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCt
   }
 }
 
-/** (#8495) Two numbers of an array side by side. */
-const areLanes = (instr: IrInstr, accessed: IrType, element: IrType): boolean =>
-  "vec" in instr && irTypeEquals(accessed, irVal({ kind: "v128" })) && irTypeEquals(element, irVal({ kind: "f64" }));
-
-/** The index is an i32, and the element read or stored has the type the array has them in. */
-function elementAccessMismatches(
-  instr: IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet,
-  typeOf: ReadonlyMap<IrValueId, IrType>,
-): string[] {
-  const mismatches: string[] = [];
-  const indexKind = valKindOf(typeOf, instr.index);
-  if (indexKind !== null && indexKind !== "i32") mismatches.push(`${instr.kind} index must be i32, got ${indexKind}`);
-  const arrayType = "vec" in instr ? typeOf.get(instr.vec) : undefined;
-  const elementType =
-    "buffer" in instr
-      ? irVal({ kind: BUFFER_LAYOUTS[instr.buffer.element].value })
-      : arrayType?.kind === "vec"
-        ? arrayType.elementType
-        : undefined;
-  const [role, accessed] =
-    "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
-  if (
-    elementType &&
-    accessed &&
-    !irTypeEquals(accessed, elementType) &&
-    !isUnpackedElement(accessed, elementType) &&
-    !areLanes(instr, accessed, elementType)
-  )
-    mismatches.push(
-      `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
-    );
-  return mismatches;
-}
-
 function verifyInstrTypeRules(
   func: IrFunction,
   typeOf: ReadonlyMap<IrValueId, IrType>,
@@ -2624,6 +2581,8 @@ function verifyInstrTypeRules(
 
   const checkInstr = (instr: IrInstr, blockId: number): void => {
     checkSupportRefFlow(instr, blockId, roadmap);
+    const misuse = sequenceAsStruct(instr, typeOf);
+    if (misuse) roadmapError(roadmap, blockId, misuse);
     if (checkRoadmapRule(instr, blockId, roadmap)) return;
     switch (instr.kind) {
       case "intrinsic": {
@@ -2632,80 +2591,29 @@ function verifyInstrTypeRules(
         }
         break;
       }
-      case "binary": {
-        const want = binopOperandKind(instr.op);
-        for (const [label, v] of [
-          ["lhs", instr.lhs],
-          ["rhs", instr.rhs],
-        ] as const) {
-          if (isDynamicValue(v)) {
-            errors.push({
-              message: `${instr.op} ${label} is dynamic — scalar ops require an explicit unbox (#2949) (value ${v})`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        if (want) {
-          for (const [label, v] of [
-            ["lhs", instr.lhs],
-            ["rhs", instr.rhs],
-          ] as const) {
-            const k = valKindOf(typeOf, v);
-            if (k !== null && k !== want) {
-              errors.push({
-                message: `${instr.op} ${label} must be ${want}, got ${k} (value ${v})`,
-                func: func.name,
-                block: blockId,
-              });
-            }
-          }
-        }
-        // resultType must match the op's fixed result kind, when both known.
-        const rk = binopResultKind(instr.op);
-        if (rk !== null && instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== rk) {
-            errors.push({
-              message: `${instr.op} resultType must be ${rk}, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
+      case "binary":
       case "unary": {
-        // #2949 R4 — see the binary case; unary scalar ops (and ref.is_null,
-        // conservatively, until a slice needs it) reject dynamic operands.
-        if (isDynamicValue(instr.rand)) {
-          errors.push({
-            message: `${instr.op} operand is dynamic — requires an explicit unbox (#2949) (value ${instr.rand})`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        const want = unopOperandKind(instr.op);
-        if (want) {
-          const k = valKindOf(typeOf, instr.rand);
-          if (k !== null && k !== want) {
-            errors.push({
-              message: `${instr.op} operand must be ${want}, got ${k} (value ${instr.rand})`,
-              func: func.name,
-              block: blockId,
-            });
+        const { operand, result } = NUMBER_OPERATORS[instr.op];
+        const operands =
+          instr.kind === "unary"
+            ? ([["operand", instr.rand]] as const)
+            : ([
+                ["lhs", instr.lhs],
+                ["rhs", instr.rhs],
+              ] as const);
+        const mismatches: string[] = [];
+        for (const [label, value] of operands) {
+          const kind = valKindOf(typeOf, value);
+          if (isDynamicValue(value)) {
+            mismatches.push(`${label} is dynamic — scalar ops require an explicit unbox (#2949) (value ${value})`);
+          } else if (operand && kind !== null && kind !== operand) {
+            mismatches.push(`${label} must be ${operand}, got ${kind} (value ${value})`);
           }
         }
-        const rk = unopResultKind(instr.op);
-        if (rk !== null && instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== rk) {
-            errors.push({
-              message: `${instr.op} resultType must be ${rk}, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
+        const got = instr.result === null || !instr.resultType ? null : asVal(instr.resultType)?.kind;
+        if (result && got && got !== result) mismatches.push(`resultType must be ${result}, got ${got}`);
+        for (const mismatch of mismatches) {
+          errors.push({ message: `${instr.op} ${mismatch}`, func: func.name, block: blockId });
         }
         break;
       }
@@ -2786,49 +2694,21 @@ function verifyInstrTypeRules(
       }
       case "vec.get":
       case "vec.set":
+      case "vec.set_length":
+      case "vec.new_fixed":
+      case "buffer.value":
       case "buffer.get":
-      case "buffer.set": {
-        for (const message of elementAccessMismatches(instr, typeOf))
+      case "buffer.set":
+      case "buffer.matches": {
+        for (const message of vectorProblems(instr, typeOf)) errors.push({ message, func: func.name, block: blockId });
+        break;
+      }
+      case "memory.load":
+      case "memory.store":
+      case "memory.bulk":
+      case "memory.grow": {
+        for (const message of memoryOperandMismatches(instr, (value) => valKindOf(typeOf, value)))
           errors.push({ message, func: func.name, block: blockId });
-        break;
-      }
-      case "vec.set_length": {
-        const lengthKind = valKindOf(typeOf, instr.length);
-        if (lengthKind !== null && lengthKind !== "i32") {
-          errors.push({
-            message: `vec.set_length length must be i32, got ${lengthKind}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        break;
-      }
-      case "vec.new_fixed": {
-        const capacity = instr.capacity ?? instr.elements.length;
-        if (!Number.isSafeInteger(capacity) || capacity < instr.elements.length) {
-          errors.push({
-            message: `vec.new_fixed capacity ${capacity} is smaller than logical length ${instr.elements.length}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        if (instr.resultType?.kind === "vec" && !irTypeEquals(instr.resultType.elementType, instr.elementType)) {
-          errors.push({
-            message: `vec.new_fixed result element type ${describeKind(instr.resultType.elementType)} does not match instruction element type ${describeKind(instr.elementType)}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        for (const element of instr.elements) {
-          const elementType = typeOf.get(element);
-          if (elementType && !irTypeEquals(elementType, instr.elementType)) {
-            errors.push({
-              message: `vec.new_fixed element type ${describeKind(elementType)} does not match ${describeKind(instr.elementType)}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
         break;
       }
       // Slot discipline: read/write indices must be within `func.slots` bounds.

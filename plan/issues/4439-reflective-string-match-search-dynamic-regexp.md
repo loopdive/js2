@@ -1,11 +1,12 @@
 ---
 id: 4439
 title: "Reflective String.prototype.match/search + dynamic-pattern residual — borrowed-method and runtime-pattern regexp shapes in standalone"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 assignee: ttraenkler/claude-es5-standalone
 created: 2026-08-15
-updated: 2026-08-15
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -343,3 +344,7 @@ Character classes and counted quantifiers are still uncompilable at runtime;
 they now fail at first MATCH instead of at construction. Extending the subset
 is real engine work (runtime class table + bytecode) and is deliberately not
 attempted here — see "Implementation notes §3".
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `f215ae942a` (2026-08-15); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

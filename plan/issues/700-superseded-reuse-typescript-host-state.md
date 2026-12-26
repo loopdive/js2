@@ -1,9 +1,10 @@
 ---
 id: 700
 title: "Reuse TypeScript Program and checker state across incremental builds"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-03-20
-updated: 2026-07-26
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -230,3 +231,7 @@ several had previously asserted properties on unresolved Promises.
 
 PR #3645 is merged. Merge PR #3650, then transition this issue from
 `in-review` to `done`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `bdca9b9dc0` (2026-03-20).

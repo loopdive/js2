@@ -90,7 +90,7 @@ describe("#9336 import defer", () => {
     );
   });
 
-  it("leaves a startup module its turn, and aborts at a use before that", async () => {
+  it("evaluates a startup module at a use before its turn, unless it has begun", async () => {
     await modulesPrint(
       {
         "late.mjs": `console.log("late runs"); export const x = 1;`,
@@ -98,13 +98,12 @@ describe("#9336 import defer", () => {
         "first.mjs": `
           import defer * as ns from "./late.mjs";
           import defer * as waiting from "./waiting.mjs";
-          export const late = () => ns.x;
           try { waiting.y; } catch (error) { console.log(error instanceof TypeError); }
+          console.log(String(ns.x));
         `,
-        "entry.mjs": `import { late } from "./first.mjs"; import "./late.mjs"; console.log(String(late()));`,
+        "entry.mjs": `import "./first.mjs"; import "./late.mjs"; console.log("entry runs");`,
       },
-      ["true", "late runs", "1"],
-      ["startupModuleBeforeItsTurn"],
+      ["true", "late runs", "1", "entry runs"],
     );
   });
 
@@ -203,18 +202,159 @@ describe("#9336 import.defer()", () => {
   });
 });
 
+describe("#9542 a deferred module that awaits", () => {
+  const FILES = {
+    "tla.mjs": `console.log("tla starts"); await 0; console.log("tla ends"); export const y = 2;`,
+    "dep.mjs": `import { y } from "./tla.mjs"; console.log("dep runs"); export const x = y;`,
+  };
+
+  it("runs before the module that defers it, and what requests it at the first use", async () => {
+    await modulesPrint(
+      {
+        ...FILES,
+        "entry.mjs": `import defer * as ns from "./dep.mjs"; console.log("entry runs"); console.log(String(ns.x));`,
+      },
+      ["tla starts", "tla ends", "entry runs", "dep runs", "2"],
+    );
+  });
+
+  it("runs at import.defer(), whose promise waits for it", async () => {
+    await modulesPrint(
+      {
+        ...FILES,
+        "entry.mjs": `
+          console.log("entry runs");
+          const ns = await import.defer("./dep.mjs");
+          console.log("loaded");
+          console.log(String(ns.x));
+        `,
+      },
+      ["entry runs", "tla starts", "tla ends", "loaded", "dep runs", "2"],
+    );
+  });
+
+  it("throws a TypeError at a use while it waits", async () => {
+    await modulesPrint(
+      {
+        "tla.mjs": `
+          import defer * as self from "./tla.mjs";
+          const use = () => { try { self.y; } catch (error) { console.log(error instanceof TypeError); } };
+          use();
+          await 0;
+          use();
+          export const y = 1;
+        `,
+        "entry.mjs": `import defer * as ns from "./tla.mjs"; console.log(String(ns.y));`,
+      },
+      ["true", "true", "1"],
+    );
+  });
+});
+
+describe("#9542 where the run time decides", () => {
+  it("throws the error of a module below the deferred one at every use", async () => {
+    await modulesPrint(
+      {
+        "fails.mjs": `throw "boom"; export {};`,
+        "dep.mjs": `import "./fails.mjs"; export const x = 1;`,
+        "entry.mjs": `
+          import defer * as ns from "./dep.mjs";
+          for (let i = 0; i < 2; i++) try { ns.x; } catch (error) { console.log(String(error)); }
+        `,
+      },
+      ["boom", "boom"],
+    );
+  });
+
+  it("throws a TypeError where a deferred import closes the cycle of an evaluated module", async () => {
+    await modulesPrint(
+      {
+        "done.mjs": `import defer * as a from "./tla.mjs"; export const x = 1; export const use = () => a;`,
+        "tla.mjs": `import "./done.mjs"; import defer * as ns from "./done.mjs"; await 0;
+          try { ns.x; } catch (error) { console.log(error instanceof TypeError); }`,
+        "entry.mjs": `import "./tla.mjs";`,
+      },
+      ["true"],
+    );
+  });
+
+  it("evaluates what awaits below a deferred import from wherever the program enters the cycle", async () => {
+    await modulesPrint(
+      {
+        "tla.mjs": `
+          import defer * as z from "./z.mjs"; import "./q.mjs";
+          await 0; console.log("tla runs"); export const y = 1;
+        `,
+        "z.mjs": `export {};`,
+        "q.mjs": `import defer * as tla from "./tla.mjs"; console.log("q runs"); export const use = () => tla.y;`,
+        "entry.mjs": `const { use } = await import("./q.mjs"); console.log(String(use()));`,
+      },
+      ["tla runs", "q runs", "1"],
+    );
+  });
+
+  it("throws a TypeError where a module behind another deferred import is being evaluated", async () => {
+    await modulesPrint(
+      {
+        "m.mjs": `import defer * as x from "./x.mjs"; export const foo = 1;`,
+        "x.mjs": `
+          import defer * as m from "./m.mjs";
+          try { m.foo; } catch (error) { console.log(error instanceof TypeError); }
+        `,
+        "entry.mjs": `import "./x.mjs";`,
+      },
+      ["true"],
+    );
+  });
+
+  it("throws a TypeError where the cycle of an evaluated module below is still being evaluated", async () => {
+    await modulesPrint(
+      {
+        "m.mjs": `import "./r.mjs"; export const k = 1;`,
+        "r.mjs": `import "./m.mjs"; import "./tla.mjs";`,
+        "d.mjs": `import "./m.mjs"; console.log("d runs"); export const x = 1;`,
+        "tla.mjs": `
+          import defer * as ns from "./d.mjs";
+          await 0;
+          try { ns.x; } catch (error) { console.log(error instanceof TypeError); }
+        `,
+        "entry.mjs": `import "./r.mjs";`,
+      },
+      ["true"],
+    );
+  });
+
+  it("starts all that import.defer() waits for before it waits", async () => {
+    await modulesPrint(
+      {
+        "a.mjs": `console.log("a0"); await 0; console.log("a1");`,
+        "b.mjs": `console.log("b0"); await 0; console.log("b1");`,
+        "d.mjs": `import "./a.mjs"; import "./b.mjs"; export const x = 1;`,
+        "entry.mjs": `const ns = await import.defer("./d.mjs"); console.log(String(ns.x));`,
+      },
+      ["a0", "b0", "a1", "b1", "1"],
+    );
+  });
+
+  it("rejects import.defer() of a module that awaits and has failed", async () => {
+    await modulesPrint(
+      {
+        "tla.mjs": `await 0; throw "boom"; export {};`,
+        "entry.mjs": `
+          for (let i = 0; i < 2; i++) await import.defer("./tla.mjs").catch((error) => console.log(String(error)));
+        `,
+      },
+      ["boom", "boom"],
+    );
+  });
+});
+
 describe("#9336 the added module", () => {
   it("does not hide the error of a deferred import with a default one", async () => {
     const importableModules = { "dep.mjs": `export default 1; export const x = 1;` };
     const entry = `import defer x, * as ns from "./dep.mjs";`;
     const { errors } = await compileAfterRpc(entry, { ...runnerOptions(), importableModules });
     expect(errors.map(({ message }) => message).join()).toContain("A deferred import takes a namespace only");
-  });
-
-  it("cannot wait for a module that awaits (#9209), which is refused by name", async () => {
-    const entry = `import defer * as ns from "./dep.mjs"; console.log(String(ns.x));`;
-    const files = { "dep.mjs": `export const x = await 1;`, "entry.mjs": entry };
-    expect(await modulesRefusal(files)).toContain("a module awaits in a program that defers one");
   });
 
   it("alone may write import.evaluate()", async () => {

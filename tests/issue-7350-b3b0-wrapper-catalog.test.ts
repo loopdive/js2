@@ -17,7 +17,6 @@ import {
 const row = (id: string): NativeRealmIntrinsic => NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!;
 const host = { String, Number, Boolean } as const;
 // The global functions themselves (§21.1.2.12-13): rows once `parseFloat` / `parseInt` are.
-const DEFERRED_STATICS = new Set(["parseFloat", "parseInt"]);
 
 describe("#7350 B3b-0 wrapper catalog rows", () => {
   for (const name of NATIVE_WRAPPER_CONSTRUCTORS) {
@@ -29,7 +28,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
     it(`${name}: the constructor's own properties are the host's`, () => {
       expect(ctor.callable).toMatchObject({ initialName: name, length: 1, implementation: "native" });
       expect(ctor.constructible).toBe(true);
-      const keys = Object.getOwnPropertyNames(hostCtor).filter((key) => !DEFERRED_STATICS.has(key));
+      const keys = Object.getOwnPropertyNames(hostCtor);
       expect([...realmStringKeys(ctor.id)].sort()).toEqual(keys.sort());
       expect(ctor.properties.find(({ key }) => key.value === "prototype")).toMatchObject({
         kind: "data",
@@ -97,15 +96,22 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
         ...(name === "String" ? ["%String.fromCharCode%", "%String.fromCodePoint%", "%String.raw%"] : []),
         ...(name === "String"
           ? [
+              "%String.prototype.at%",
               "%String.prototype.charAt%",
               "%String.prototype.charCodeAt%",
+              "%String.prototype.codePointAt%",
               "%String.prototype.concat%",
               "%String.prototype.endsWith%",
               "%String.prototype.includes%",
               "%String.prototype.indexOf%",
+              "%String.prototype.isWellFormed%",
               "%String.prototype.lastIndexOf%",
+              "%String.prototype.localeCompare%",
               "%String.prototype.match%",
               "%String.prototype.matchAll%",
+              "%String.prototype.normalize%",
+              "%String.prototype.padEnd%",
+              "%String.prototype.padStart%",
               "%String.prototype.repeat%",
               "%String.prototype.replace%",
               "%String.prototype.replaceAll%",
@@ -120,16 +126,26 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
             ]
           : []),
         ...(name === "Number"
-          ? ["%Number.isFinite%", "%Number.isInteger%", "%Number.isNaN%", "%Number.isSafeInteger%"]
+          ? [
+              "%Number.isFinite%",
+              "%Number.isInteger%",
+              "%Number.isNaN%",
+              "%Number.isSafeInteger%",
+              // (#8826) the global functions themselves
+              "%parseFloat%",
+              "%parseInt%",
+            ]
           : []),
         // (#7007, #8588) the decimal formats
         ...(name === "Number"
           ? ["%Number.prototype.toExponential%", "%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"]
           : []),
         `%${name}.prototype.toString%`,
-        // (#8697) trimEnd and trimStart
+        // (#8697) trimEnd and trimStart, (#8903) toWellFormed
         ...(name === "String"
-          ? ["toUpperCase", "trim", "trimEnd", "trimStart"].map((method) => `%String.prototype.${method}%`)
+          ? ["toUpperCase", "toWellFormed", "trim", "trimEnd", "trimStart"].map(
+              (method) => `%String.prototype.${method}%`,
+            )
           : []),
         `%${name}.prototype.valueOf%`,
         // Annex B's members follow the standard ones: substr, (#8588) the HTML methods, trimLeft and trimRight.
@@ -187,6 +203,8 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "isInteger",
       "isNaN",
       "isSafeInteger",
+      "parseFloat",
+      "parseInt",
       "prototype",
     ]);
     expect(row("%String%").identityOnly).toEqual([

@@ -430,8 +430,13 @@ function proveGroup(
       const value = flow.stack.pop();
       if (!value) return;
       flow.stack.push({ bit: op.op === "i32.eqz" && value.bit !== undefined ? (value.bit === 0 ? 1 : 0) : value.bit });
-    } else if (op.op === "if" && (op.blockType.kind === "empty" || op.blockType.kind === "val")) {
-      const cond = flow.stack.pop();
+    } else if (
+      (op.op === "if" && (op.blockType.kind === "empty" || op.blockType.kind === "val")) ||
+      (op.op === "block" && op.blockType.kind === "empty")
+    ) {
+      // A plain block takes no condition or operands. Its one arm shares
+      // the same effect and stack checks as a known-taken branch.
+      const cond: Value | undefined = op.op === "if" ? flow.stack.pop() : { bit: 1 };
       if (!cond) return;
       const run = (arm: NeutralInstr[], bit: 0 | 1) => {
         if (shared.has(arm)) return;
@@ -446,10 +451,10 @@ function proveGroup(
         if (part.stack.length === Number(op.blockType.kind === "val")) return part;
       };
       const count = sites.length;
-      const left = cond.bit !== 0 ? run(op.then, 1) : undefined;
+      const left = cond.bit !== 0 ? run(op.op === "block" ? op.body : op.then, 1) : undefined;
       if (sites.length === 4) return i + 1;
       if (!left) sites.length = count;
-      const right = cond.bit !== 1 ? run(op.else ?? [], 0) : undefined;
+      const right = op.op === "if" && cond.bit !== 1 ? run(op.else ?? [], 0) : undefined;
       if (sites.length === 4) return i + 1;
       if ((cond.bit !== 0 && !left) || (cond.bit !== 1 && !right)) return;
       const selected = (left ?? right)!;

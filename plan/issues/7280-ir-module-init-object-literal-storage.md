@@ -1,10 +1,11 @@
 ---
 id: 7280
 title: "IR module-init: script-var object literals (`var obj = {}`, `{0: …}`, `{length: …}`) as the open `$Object` carrier"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -186,3 +187,6 @@ None of the three occurs in the 1,110 files.
 **Nit 2:** the box in `lowerObjectLiteral` applies to every admitted
 open-carrier literal stored into a dynamic slot; its comment now says so.
 
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `4056cef032` (2026-11-07); the test262 file it names passes in the standalone baseline of 2026-12-25.

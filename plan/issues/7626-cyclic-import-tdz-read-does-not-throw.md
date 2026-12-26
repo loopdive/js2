@@ -1,10 +1,11 @@
 ---
 id: 7626
 title: "A read of a cyclic import before its binding is initialized does not throw"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-28
-updated: 2026-11-29
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -213,3 +214,7 @@ Compile time: one SCC walk per `compileMulti`, O(modules + edges), memoized. Sin
 ## Handover (2026-11-29, lane C8, budget stop)
 
 No code was written. The plan above is unchanged, and only the module-import-graph path was updated after #7558/#7530 landed. Nothing is claimed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7628 (`a79e35772c`, 2026-11-29); 9 of the 9 test262 files it names pass in the standalone baseline of 2026-12-25.

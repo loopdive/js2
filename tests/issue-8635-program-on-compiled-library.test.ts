@@ -50,6 +50,7 @@ const LIBRARY = `
     Bad,
     error: new Bad("bad"),
     fail() { throw new Bad("bad") },
+    prepare(f) { Error.prepareStackTrace = f },
     make: (C, x) => new C(x),
     get seven() { return 7 },
     get shared() { return shared },
@@ -88,6 +89,11 @@ const CASES: readonly (readonly [string, string])[] = [
   [`/${"abcdefghij".repeat(280)}/.test("${"abcdefghij".repeat(281)}")`, "true"],
   ["typeof L.make(Number, 2) + L.make(RegExp, 'a+').test('aa')", "'objecttrue'"],
   ["[1, 2].map(String).join('-')", "'1-2'"],
+  // (#9724) One helper joins each number of texts from three to eight, and this library itself joins at most five.
+  ...[3, 4, 5, 6, 7, 8].map((count): readonly [string, string] => [
+    `(() => { const t = String(L.text); return (${Array(count).fill("t").join(" + ")}).length })()`,
+    String(6 * count),
+  ]),
   ["unread + globalThis.unread + typeof unread", "'14number'"],
   // What the library changed of a built-in, by each route that takes the built-in where nothing changes it.
   ["' x '.trim() + 'abc'.charCodeAt(0)", "'trimmedc'"],
@@ -169,6 +175,13 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     ["the library's names", "if (this.shared !== 1) throw 1; shared = 2; if (Math.L.shared !== 2) throw 2;", "passes"],
   ] as const)("reads %s off the global object", async (_, source, expected) => {
     expect(await outcome(source, library)).toBe(expected);
+  });
+
+  // V8's hook is in the body that answers an unheld key and in the one that reads `stack`.
+  it("shares V8's hook for `stack`, whichever of the two names it", async () => {
+    const reads = 'if (new Error("a").stack !== "Ha" || Math.L.make(Error, "b").stack !== "Hb") throw 1;';
+    expect(await outcome(`Math.L.prepare((error) => "H" + error.message); ${reads}`, library)).toBe("passes");
+    expect(await outcome(`Error.prepareStackTrace = (error) => "H" + error.message; ${reads}`, library)).toBe("passes");
   });
 
   it("constructs in the library what only the program names", async () => {

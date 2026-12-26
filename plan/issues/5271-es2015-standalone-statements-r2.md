@@ -1,10 +1,10 @@
 ---
 id: 5271
 title: "ES2015 standalone: statements + language semantics — r2 residual pass (68 rows)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-02
-updated: 2026-09-02
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -1058,3 +1058,7 @@ Two low findings are recorded as genuine gaps, neither introduced here:
   lane, but the host throw is not a JS `Error` there (`e.name` is null,
   `e instanceof ReferenceError` false). Standalone is correct. So B3 is fixed on
   standalone only; a host-lane `assert.throws(ReferenceError, …)` still fails.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-02. The open points above are unchanged.

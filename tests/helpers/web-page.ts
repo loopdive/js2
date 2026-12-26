@@ -29,5 +29,10 @@ export function run(result: CompileResult, pageGlobals: PageGlobals = {}, page?:
   );
   imports.setInstance!(instance);
   (instance.exports.__module_init as (() => void) | undefined)?.();
-  return { root, window, api: wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => any> };
+  return {
+    root,
+    window,
+    instance,
+    api: wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => any>,
+  };
 }

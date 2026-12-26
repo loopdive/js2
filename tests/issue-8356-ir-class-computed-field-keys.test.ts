@@ -130,8 +130,8 @@ if (log.join() !== "static,instance,field,a") throw new Error(log.join());`;
 it(
   "refuses an auto-accessor beside a computed key at select",
   async () =>
-    expect(await refusal("var k = 'x';\nclass C { [k] = 1; accessor p = 2; }\nnew C();", runnerOptions())).toContain(
-      "an auto-accessor",
-    ),
+    expect(
+      await refusal("var k = 'x';\nclass C { [k] = 1; accessor p = () => {}; }\nnew C();", runnerOptions()),
+    ).toContain("an auto-accessor"),
   SLOW,
 );

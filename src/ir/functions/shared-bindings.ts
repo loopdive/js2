@@ -5,7 +5,9 @@
  * made where the binding is. from-ast asks it wherever it binds a local: a declaration, a pattern's leaf, a parameter, a
  * `for-of` head and a catch parameter.
  */
+import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
+import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { hasDynamicScope, identifierValueSymbol, identifierWritesOf } from "../../shared/binding-writes.js";
 import { perChecker } from "../../shared/per-checker.js";
 import { argumentsUsePlan } from "../analysis/ast-scope.js";
@@ -115,7 +117,7 @@ export const ownsBindings = (node: ts.Node): boolean =>
 const namedSymbols = perChecker((checker: ts.TypeChecker, region: ts.Node): NamedSymbols => {
   const [nested, written] = [new Map<ts.Symbol, ts.Identifier[]>(), new Set<ts.Symbol>()];
   const visit = (node: ts.Node, inside: boolean): void => {
-    const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
+    const symbol = isNonPropertyIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     if (symbol !== undefined) {
       if (inside) {
         const references = nested.get(symbol);
@@ -137,10 +139,10 @@ const namedSymbols = perChecker((checker: ts.TypeChecker, region: ts.Node): Name
 
 /**
  * Whether `part` runs as a function of its own: a child of a function, a class field (§15.7.10) or a static block, but
- * not a computed key, which the code around the definition evaluates.
+ * not a computed key or a decorator, which the code around the definition evaluates.
  */
 export const runsLater = (part: ts.Node, node: ts.Node): boolean =>
-  !ts.isComputedPropertyName(part) &&
+  !isDefinitionPart(part) &&
   (ts.isFunctionLike(node) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node));
 
 /** Whether the arguments object of `fn` may write its parameters: any use of it but its length. */

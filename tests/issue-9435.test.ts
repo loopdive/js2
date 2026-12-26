@@ -29,7 +29,7 @@ describe("cold runs", () => {
 
 describe("published Octane series", () => {
   it("refuses a run that left programs out", () => {
-    expect(() => publishedOctane({ rows: [] })).toThrow("left programs out");
+    expect(() => publishedOctane({ rows: [] }, { programs: [] })).toThrow("left programs out");
   });
 });
 
@@ -38,7 +38,7 @@ describe("rows of the website", () => {
     { program: "a", build: "WasmGC", warm: 0.4, cold: 0.2 },
     { program: "a", build: "Linear memory", warm: 0.5, cold: null },
     { program: "b", build: "WasmGC", warm: 0.1, cold: 0.1 },
-    { program: "c", build: "WasmGC", warm: null, cold: null, problem: "Not measured yet" },
+    { program: "c", build: "WasmGC", warm: null, cold: null, problem: "Does not run yet: x" },
     { program: "d", build: "WasmGC", warm: 2, cold: 0.6 },
   ];
 

@@ -1,10 +1,11 @@
 ---
 id: 7412
 title: "Standalone RegExp: `replace` with a global sticky RegExp does not stop at the first failed match"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -44,3 +45,7 @@ it is filed as #7414 row 16. The reviewer's case 2 matches item 1 above: `"aaba"
 
 - `"aaba".replace(/a/gy, "x")` answers `"xxba"` on standalone and wasi; pinned against node, with a wrong answer that
   throws.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7412.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

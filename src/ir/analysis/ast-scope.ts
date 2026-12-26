@@ -37,7 +37,6 @@ import {
   annexBDeclaringRange,
   isScriptVarFunction,
 } from "../../shared/annexb-block-functions.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import {
   hasDynamicScope,
   identifierWritesOf,
@@ -47,10 +46,12 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
+import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isAsyncFunction, isGeneratorFunction } from "../async/generator-selection.js";
+import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
 /** Collect every identifier a binding pattern binds, at any depth, into `names`. */
@@ -110,13 +111,17 @@ export function collectFunctionOwnLocals(
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
   for (const p of decl.parameters ?? []) addBindingNames(p.name, out);
-  // Body var/function/class decls. Concise arrow bodies are expressions — no decls.
-  const body = (decl as { body?: ts.Node | undefined }).body;
-  if (body && ts.isBlock(body)) {
-    for (const stmt of body.statements) {
-      collectVarAndTopLevelDecls(stmt, out, /*atTopLevel=*/ true, stopsAt);
-    }
-  }
+  collectBodyLocals(funcLike, out, stopsAt);
+}
+
+/** The `var`, function and class declarations of its body alone. A concise arrow body is an expression: it has none. */
+export function collectBodyLocals(
+  { body }: VarScope,
+  out: Set<string>,
+  stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
+): void {
+  if (body && ts.isBlock(body))
+    for (const statement of body.statements) collectVarAndTopLevelDecls(statement, out, true, stopsAt);
 }
 
 // (#2103) Back the shared binding-info oracle with the own-locals collector
@@ -448,9 +453,24 @@ export const bindsBelow = (identifier: ts.Identifier, boundary: ts.Node): boolea
 
 /** {@link bindsBelow} of a name that code at `node` would use. */
 export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node): boolean {
-  for (let scope = node.parent; scope !== boundary; scope = scope.parent) if (scopeNames(scope).has(name)) return true;
+  for (let child = node, scope = child.parent; scope !== boundary; child = scope, scope = child.parent)
+    if (ts.isParameter(child) ? headBinds(child.parent, name) : scopeNames(scope).has(name)) return true;
   return false;
 }
+
+/**
+ * Whether code at `node` reaches no `name` of the variable environment of `owner` past a scope in between. The block of
+ * a function's body is none for the functions at its top: they are of that environment (§10.2.11).
+ */
+export function isHiddenBelow(node: ts.Node, name: string, owner: ts.Node): boolean {
+  const body = opensVarScope(owner) && owner.body && ts.isBlock(owner.body) ? owner.body : undefined;
+  return nameBoundBelow(node, name, body && ts.findAncestor(node, (around) => around === body) ? body : owner);
+}
+
+/** Whether `name` in a parameter of `fn` is one of its parameters or its own name: a default sees no body (§10.2.11). */
+const headBinds = (fn: ts.SignatureDeclaration, name: string): boolean =>
+  (ts.isFunctionExpression(fn) && fn.name?.text === name) ||
+  fn.parameters.some((parameter) => [...collectPatternBindingNames(parameter.name)].includes(name));
 
 /** Names that could bind a reference between this call site and the shared script environment. */
 export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
@@ -567,9 +587,9 @@ function bindingScope(identifier: ts.Identifier): ts.Node | undefined {
 const bindsArgumentsObject = (scope: ts.Node, child: ts.Node, name: string): scope is ArgumentsFrameOwner =>
   name === "arguments" && isArgumentsObjectScope(scope, child);
 
-/** Whether `child` of `scope` is code of a function with an arguments object: not a method's computed name (§13.2.5.4). */
+/** Whether `child` of `scope` is code of a function with an arguments object: not a method's computed name or decorator. */
 const isArgumentsObjectScope = (scope: ts.Node, child: ts.Node): scope is ArgumentsFrameOwner =>
-  hasArgumentsFrame(scope) && !ts.isComputedPropertyName(child);
+  hasArgumentsFrame(scope) && !isDefinitionPart(child);
 
 /**
  * The names `scope` binds itself; empty for a node that opens no scope. A function, a class static block or the file
@@ -655,7 +675,7 @@ interface ArgumentsUsePlan {
   extras: ReadonlySet<number>;
   /** (#7717) Some read's key is evaluated at run time. */
   computedReads: boolean;
-  /** (#8269) A `var` declarator or a plain `=` names the binding itself (`argumentsBindingWrite`). */
+  /** (#8269) A `var` declarator, a plain `=` or a pattern names the binding itself (`argumentsBindingWrite`). */
   rebinds: boolean;
   /** (#8900) An arrow names the object. */
   inArrow: boolean;
@@ -699,9 +719,6 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (!hasArgumentsFrame(fn) || !fn.body || !needsArgumentsObject(fn)) return false;
-  const { inArrow, rebinds } = argumentsUsePlan(fn);
-  // An arrow captures the object, not a binding that is written.
-  if (inArrow && rebinds) return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
   // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22), and none in class code.
@@ -857,9 +874,9 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
  * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
  * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an
  * unparenthesized target of `=`, of an assignment pattern or of a loop head, the forms the lowering stores; `"other"`
- * for any other write: a compound or update target, a parenthesized target, a declaration in a loop head. `undefined`
- * when the binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of a
- * declarative binding answers `false` for (strict code rejects the form early).
+ * for any other write: a compound or update target, a parenthesized one outside a pattern, a declaration in a loop head.
+ * `undefined` when the binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of
+ * a declarative binding answers `false` for (strict code rejects the form early).
  */
 function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefined {
   const { parent } = node;
@@ -869,7 +886,9 @@ function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefi
   const readsFirst = ts.isBinaryExpression(parent)
     ? parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
     : ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent);
-  return readsFirst || ts.isParenthesizedExpression(parent) ? "other" : "rebind";
+  // A parenthesized element of a pattern is its target all the same (#9215).
+  const isLoneTarget = ts.isParenthesizedExpression(parent) && !isAssignmentPatternPart(node);
+  return readsFirst || isLoneTarget ? "other" : "rebind";
 }
 
 /**
@@ -900,6 +919,9 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
   const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
   if (new Set(names).size !== names.length) return undefined;
   const key = access.argumentExpression;
+  // `arguments[Symbol.iterator]` is no position; the object answers it, and any other value a shadowed `Symbol` gives.
+  if (ts.isPropertyAccessExpression(key) && ts.isIdentifier(key.expression) && key.expression.text === "Symbol")
+    return undefined;
   if (!ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return "computed";
   const index = Number(key.text);
   if (

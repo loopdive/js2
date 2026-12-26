@@ -8,8 +8,8 @@ import {
   observePreparedFrontendJobResult,
 } from "./test262-prepared-request.mjs";
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 import { compiledSupplies, takesCompiledLibraries } from "./test262-realm-library.mjs";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 /**
  * Unified test262 worker — compiles AND executes a test in one process.
  * Uses child_process.fork for full memory isolation.
@@ -157,10 +157,19 @@ function buildOriginalHarnessSandbox(consoleProxy) {
 }
 
 requireTest262CompilerPath(process.env.TEST262_COMPILER_PATH);
-/** (#8759) From their text, or as `prewarm-test262-realm-library.mjs` compiled them. The run says which. */
+/** (#8759) The compiler has their text. A run may take them as `prewarm-test262-realm-library.mjs` compiled them. */
 const REALM_LIBRARIES = takesCompiledLibraries(process.env.TEST262_REALM_LIBRARY)
-  ? compiledSupplies(TEST262_REALM_LIBRARIES, compilerBundle.decodeLibrary)
-  : TEST262_REALM_LIBRARIES;
+  ? compiledSupplies(await wholeRealmLibraries(compilerBundle), compilerBundle.decodeLibrary)
+  : [];
+
+/** (#9668) The program of job `id` for linear memory, which the job behind it runs. */
+let compiledBeside;
+/** Undefined where that job has to compile its program itself. */
+function takeCompiledBeside({ compiledWith }) {
+  const beside = compiledBeside;
+  compiledBeside = undefined;
+  return compiledWith !== undefined && beside?.id === compiledWith ? beside.result : undefined;
+}
 
 let incrementalCompiler = null;
 function createFreshCompiler() {
@@ -806,7 +815,7 @@ function readWorkerThrown(
   instance,
   observation = currentNativeEvalBoundaryObservation?.reader("negative-match"),
 ) {
-  return readThrownValue(err, { instance, peers: currentLinkedPeers, abortBodies: currentAbortBodies, observation });
+  return readThrownValue(err, { instance, peers: currentLinkedPeers, ...currentAborts, observation });
 }
 
 /**
@@ -816,8 +825,8 @@ function readWorkerThrown(
  */
 let currentLinkedPeers = [];
 
-/** (#7354 U) The abort-body functions of the Prepared row being executed, for trap rendering. Empty elsewhere. */
-let currentAbortBodies = [];
+/** What the aborts of the Prepared row being executed stand for (#7354 U, #7486), for trap rendering. Empty elsewhere. */
+let currentAborts = {};
 
 function extractWasmFuncName(err) {
   // (#2962) guarded stringify — same #2870 hazard: `String(err)` on an exotic
@@ -1014,10 +1023,12 @@ process.on("message", async (msg) => {
     if (preparedRequest) {
       for (const capability of [
         "instantiatePreparedArtifact",
+        "linearResult",
         "preparedRuntimeExecutionJobObservation",
         "requiredPreparedEmission",
         "requiredPreparedFrontendFailure",
         "requiredPreparedAbortBodies",
+        "requiredPreparedAbortSites",
         "setPreparedValidation",
       ]) {
         if (typeof compilerBundle[capability] !== "function")
@@ -1130,7 +1141,7 @@ process.on("message", async (msg) => {
   let result;
   try {
     preparedCompilationAttempted = true;
-    result = await doCompile(
+    result = takeCompiledBeside(msg) ?? await doCompile(
       source,
       msg.sourceMapUrl,
       target,
@@ -1147,9 +1158,12 @@ process.on("message", async (msg) => {
       preparedRequest && {
         ...preparedRequest,
         ...preparedJobOptions(msg, fixtureGraph),
-        realmLibraries: REALM_LIBRARIES,
+        // What the prewarm compiles is for WasmGC. Elsewhere the compiler takes its own text of them.
+        realmLibraries: target === "linear" ? [] : REALM_LIBRARIES,
+        besideLinear: msg.besideLinear === true,
       },
     );
+    if (msg.besideLinear === true) compiledBeside = { id, result: compilerBundle.linearResult(result) };
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);
     if (linkedHarness?.fellBack) noteLinkedFallback(linkedHarness.fallbackReason);
@@ -1474,7 +1488,10 @@ process.on("message", async (msg) => {
             : { dynamicCode: TEST262_DYNAMIC_CODE_POLICY },
         );
     currentLinkedPeers = [];
-    currentAbortBodies = compilerBundle.requiredPreparedAbortBodies(result) ?? [];
+    currentAborts = {
+      abortBodies: compilerBundle.requiredPreparedAbortBodies(result),
+      abortSites: compilerBundle.requiredPreparedAbortSites(result),
+    };
     try {
       // (#4162) The ONE shared instantiate seam. Standalone goes module-first
       // (import list inspectable → #2928 E6 provider attachment); the host lane

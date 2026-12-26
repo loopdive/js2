@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8394) A `for` over an `i32` counter that starts at a constant and that only its update steps, by a positive one. */
-import { collectUses, forEachInstrDeep, type IrInstrForLoop, type IrValueId } from "../core/nodes.js";
+import { collectUses, forEachInstrDeep, type IrInstr, type IrInstrForLoop, type IrValueId } from "../core/nodes.js";
 import type { SlotFacts } from "./affine-index.js";
-import { doesNothingButCount, loopRangeOf } from "./loop-range.js";
+import { loopRangeOf } from "./loop-range.js";
 import type { SlotDef } from "./slot-ssa.js";
 
 export interface CountedLoop {
@@ -42,11 +42,10 @@ export function hasFullGroup({ first, last, step }: CountedLoop, copies: number)
   return last + group < 2 ** 31 && first + group - step <= last;
 }
 
-/** The condition and the update, which run once for a whole group, do nothing but count, and the body uses no test. */
-export function onlyCounts(loop: IrInstrForLoop, { slot }: CountedLoop): boolean {
-  const tested = new Set(loop.cond.map((instr) => instr.result));
-  const usesTest = loop.body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
-  return doesNothingButCount(loop, slot) && !usesTest;
+/** The condition computes for the last iteration of a group what the others would need of their own. */
+export function usesTest({ cond, body }: IrInstrForLoop, varies: (instr: IrInstr) => boolean = () => true): boolean {
+  const tested = new Set(cond.filter(varies).map((instr) => instr.result));
+  return body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
 }
 
 export function slotsWrittenIn(loop: IrInstrForLoop): ReadonlySet<number> {

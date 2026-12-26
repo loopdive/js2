@@ -1,10 +1,11 @@
 ---
 id: 8920
 title: "IR path: a compiled program has no input or output, so linear memory programs can only return numbers"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -99,3 +100,7 @@ Open:
 - A timer or a promise reaction that an exported call starts never runs: only `_start` drains the jobs.
 - An exception in a timer callback does not end the program, whose exit code stays 0; node ends it with 1.
 - A trap (not an exception) loses what was printed since the last wait.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `aea422c2f0` (2026-12-24).

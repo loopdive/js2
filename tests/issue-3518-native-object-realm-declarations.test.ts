@@ -62,9 +62,9 @@ describe("authentic full-catalog request issuer", () => {
     expect(f.requests.intrinsics.some((row) => row.intrinsic.heldWith !== undefined)).toBe(false);
     // (#7615) `%Object%` and its prototype's conversion methods are held with Object as a value; this program does not
     // use it, so the four are not declared. (#8589) Nor is Function.prototype[@@hasInstance], held only where the source
-    // reads `Symbol.hasInstance`.
-    expect(f.requests.intrinsics).toHaveLength(39);
-    expect(f.requests.requests).toHaveLength(78);
+    // reads `Symbol.hasInstance`. (#9155) Nor are the two functions of `__proto__`, held only where the source names it.
+    expect(f.requests.intrinsics).toHaveLength(37);
+    expect(f.requests.requests).toHaveLength(74);
     expect(requireNativeBuiltinFunctionRequestIssuer(f.tx, f.requests)).toBe(f.requests);
     expect(() => requireNativeBuiltinFunctionRequests(f.tx, asAny(f.requests))).toThrow(
       "foreign or copied request issuer",
@@ -291,7 +291,7 @@ describe("pending full catalog population", () => {
       const f = publicRealmFoundation(displaced),
         c = publicRealmDeclarations(f),
         p = c.declarations;
-      expect(p.entries).toHaveLength(39);
+      expect(p.entries).toHaveLength(37);
       expect(p.entries.map((row) => row.request.intrinsic.id)).toEqual(
         f.requests.intrinsics.map((row) => row.intrinsic.id),
       );
@@ -300,8 +300,8 @@ describe("pending full catalog population", () => {
       expect(p.entries.find((row) => row.request.intrinsic.id === "%Function.prototype%")!.singleton).toBe(
         f.pack.anchors.functionPrototype,
       );
-      expect(new Set(p.entries.map((row) => row.metadata.metadataOrdinal)).size).toBe(39);
-      expect(new Set(p.entries.map((row) => row.singleton)).size).toBe(39);
+      expect(new Set(p.entries.map((row) => row.metadata.metadataOrdinal)).size).toBe(37);
+      expect(new Set(p.entries.map((row) => row.singleton)).size).toBe(37);
       // (#7615) `%Object%` is held only with Object as a value, so its Construct slot is absent here.
       expect(p.entries.filter((row) => row.construct).map((row) => row.request.intrinsic.id)).toEqual(["%Function%"]);
       const table = indexPhysicalTypes(f.module.types);
@@ -336,9 +336,9 @@ describe("pending full catalog population", () => {
       // (#7615) Four fewer held callables than before: 4 fewer types and singleton globals, and 9 fewer functions
       // (an algorithm and a lifted function per callable, and `%Object%`'s Construct slot).
       // (#8589) One callable fewer again: Function.prototype[@@hasInstance] is held only where the source reads its key.
-      expect(inventory.types).toHaveLength(39);
-      expect(inventory.functions).toHaveLength(80);
-      expect(inventory.globals).toHaveLength(41);
+      expect(inventory.types).toHaveLength(37);
+      expect(inventory.functions).toHaveLength(76);
+      expect(inventory.globals).toHaveLength(39);
       expect(inventory.globals).not.toContain(f.pack.anchors.realm);
       expect(inventory.globals).not.toContain(f.pack.anchors.functionPrototype);
       expect(requireNativeObjectRealmDeclarations(f.tx, p, c.dependencies)).toBe(p);
@@ -350,7 +350,7 @@ describe("pending full catalog population", () => {
       expect(f.realm.source).toBeUndefined();
       expect(f.realm.access.uses.length).toBeGreaterThan(0);
       expect(c.source).toBeUndefined();
-      expect(c.closures.metadata).toHaveLength(39);
+      expect(c.closures.metadata).toHaveLength(37);
       expect(c.closurePlan.requirements.requests).toEqual(f.requests.requests);
       expect(c.declarations.completionScope).toBe("public-realm-declarations-only");
     });
@@ -442,7 +442,7 @@ describe("pending full catalog population", () => {
       "foreign expected dependencies",
     );
     expect(population(f)).toEqual(before);
-    expect(publicRealmDeclarations(f, c).declarations.entries).toHaveLength(39);
+    expect(publicRealmDeclarations(f, c).declarations.entries).toHaveLength(37);
   });
   it("does not promote caller-filled algorithm slots to a completed public realm", () => {
     const f = publicRealmFoundation(),
@@ -453,7 +453,7 @@ describe("pending full catalog population", () => {
     fillNativeObjectRealmDeclarations(f.tx, c.declarations);
     // Fault injection only: these bodies are never emitted, executed or installed as standard methods.
     for (const slot of inventory.functions) f.tx.fillFunction(slot, { locals: [], body: [{ op: "unreachable" }] });
-    expect(inventory.functions).toHaveLength(80);
+    expect(inventory.functions).toHaveLength(76);
     expect(() => requireCompletedNativeObjectRealm(f.tx, c.declarations)).toThrow(
       "full Object/Function algorithms and runtime population remain incomplete",
     );

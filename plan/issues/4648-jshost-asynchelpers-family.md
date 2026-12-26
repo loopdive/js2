@@ -1,7 +1,8 @@
 ---
 id: 4648
 title: "js-host: asyncHelpers harness self-tests — 6 failures (asyncTest/throwsAsync family)"
-status: in-progress
+status: wont-fix
+completed: 2026-12-25
 assignee: ttraenkler/senior-dev
 loc-budget-allow:
   - src/codegen/expressions/call-identifier.ts
@@ -21,7 +22,7 @@ func-budget-allow:
   - src/codegen/index.ts::generateMultiModule
 sprint: current
 created: 2026-08-23
-updated: 2026-08-23
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -331,3 +332,7 @@ issue — the fix belongs to the `.constructor` carrier precedence
 
 `test262/test/harness/asyncHelpers-asyncTest-rejects-non-callable.js` (js-host
 lane, `tests/test262-runner.ts` `runTest262File(..., undefined)`).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

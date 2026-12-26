@@ -1,10 +1,11 @@
 ---
 id: 4206
 title: "`with` statement, ES5 standalone: 73-row residue reduced to 51; first IR closure-environment slice converts 22/39 legacy gate rows"
-status: suspended
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-07
-updated: 2026-08-25
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -1056,3 +1057,7 @@ All 15 went from compile error on fcce6b96 to verified standalone WasmGC
 passes. All are ES5. Each JS-host and direct-path comparison produced the
 same binary as its control. Nested var initializers and general assignment
 right-hand sides remain separate work.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `606cccce33` (2026-08-21); 13 of the 13 test262 files it names pass in the standalone baseline of 2026-12-25.

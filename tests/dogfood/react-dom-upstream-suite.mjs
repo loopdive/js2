@@ -44,7 +44,6 @@ import { compileProjectInWorker } from "./upstream-suite-runner.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPORT_PATH = join(HERE, "report", "react-dom-upstream-suite.json");
 const PROJECT_ROOT = join(HERE, ".react-dom-upstream-suite-project");
-const PROVIDER_CACHE_DIR = join(PROJECT_ROOT, ".provider-cache");
 let nativeContextFile = "<setup>";
 let nativeContextTest = "<setup>";
 
@@ -1077,7 +1076,6 @@ async function runServerHarness({
         }),
         timeoutMs: compileTimeoutMs,
         workerEnv: {
-          DOGFOOD_PACKAGE_CACHE_DIR: PROVIDER_CACHE_DIR,
           DOGFOOD_UPSTREAM_TEST_TIMEOUT_MS: String(testTimeoutMs()),
           ...(fizzPlatform === "node" ? { DOGFOOD_PLATFORM: "node" } : {}),
         },
@@ -1322,7 +1320,6 @@ async function compileImplementationOnly({ reactSource, sharedSource, clientSour
     entryFile: "entry.ts",
     files: buildProjectFiles({ reactSource, sharedSource, clientSource, tests: [] }),
     timeoutMs,
-    workerEnv: { DOGFOOD_PACKAGE_CACHE_DIR: PROVIDER_CACHE_DIR },
   });
   const compile = result?.compile;
   if (!compile) return { validates: false, compileMs: 0, error: "compile worker returned no result" };
@@ -1383,7 +1380,6 @@ async function runProjectHarness({
           files: buildProjectFiles({ reactSource, sharedSource, clientSource, tests: attemptTests }),
           timeoutMs,
           workerEnv: {
-            DOGFOOD_PACKAGE_CACHE_DIR: PROVIDER_CACHE_DIR,
             DOGFOOD_UPSTREAM_TEST_TIMEOUT_MS: String(testTimeoutMs()),
             DOGFOOD_REACT_DOM_ACT: "1",
           },

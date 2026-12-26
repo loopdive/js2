@@ -17,6 +17,7 @@ import {
   type AddedVariable,
   declarePrimitives,
   isParsedAsJs,
+  namesIn,
   type Primitive,
   PRIMITIVES,
   type Split,
@@ -381,12 +382,7 @@ function splitOf(
 ): Split {
   const names = new Map<number, string>();
   const variables = new Map<number, Map<string, AddedVariable>>();
-  const taken = new Set<string>();
-  const collect = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) taken.add(node.text);
-    forEachChild(node, collect);
-  };
-  collect(file);
+  const taken = namesIn(file);
   const visit = (node: ts.Node): void => {
     const type = ts.isIdentifier(node) ? types.get(node.end) : undefined;
     if (type) {

@@ -1,10 +1,11 @@
 ---
 id: 5198
 title: "ES2015 standalone regexp — r2 residual pass"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-29
-updated: 2026-09-20
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -1946,3 +1947,6 @@ Its two unfixed cases stay open here rather than pinned as failing tests: a
 shadowed `undefined` parameter passed as flags, and an abrupt receiver before
 an invalid literal.
 
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `d60aa0a41a` (2026-09-24); 48 of the 48 test262 files it names pass in the standalone baseline of 2026-12-25.

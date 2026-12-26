@@ -1,10 +1,11 @@
 ---
 id: 7837
 title: "perf(ir): batch initial writes to fresh ordinary records"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -113,3 +114,7 @@ labels and spans matched. In four interleaved processes the paired median
 thread CPU improvement for the warm Acorn 8.16.0 self-parse was 3.57%.
 Absolute medians were 34.95 ms for this change, 35.95 and 36.09 ms for two
 identical controls, and 3.16 ms for stock V8.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `970251167a` (2026-12-06).

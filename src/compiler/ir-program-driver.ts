@@ -1,20 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  acceptPreparedIrProgram,
-  emitAcceptedIrProgram,
-  emittedModulePrefix,
-  verifyEmittedLayout,
-} from "../ir/prepared-program/program-consumer.js";
+import { emittedModulePrefix } from "../ir/prepared-program/program-consumer.js";
 import {
   prepareWholeIrProgram,
   type IrWholeProgramPreparationInput,
 } from "../ir/prepared-program/program-preparation.js";
 import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
-import { validatePreparedStage } from "../ir/program/prepared-validator.js";
 import { PreparedIrProgramInvariantError } from "../ir/program/errors.js";
 import { libraryRole, type LibraryLink } from "../ir/prepared-program/program-startup-adapter.js";
 import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
-import { assertPhysicalModule } from "../wasm/physical/validate-module.js";
+import { emitPreparedProgram } from "./prepared-emission.js";
 import {
   IrProgramDriverInvariantError,
   type IrLibraryDriverResult,
@@ -69,15 +63,5 @@ function transact(
   if (prepared.kind === "unsupported") {
     return Object.freeze({ kind: "unsupported", phase: "preparation", failure: prepared });
   }
-  const accepted = acceptPreparedIrProgram(prepared.program, backendOptions);
-  if (accepted.kind === "invariant") throw new IrProgramDriverInvariantError(accepted);
-  if (accepted.kind === "unsupported")
-    return Object.freeze({ kind: "unsupported", phase: "acceptance", failure: accepted });
-  // C authenticates and consumes this exact token once. Exceptions stay fatal.
-  const emission = emitAcceptedIrProgram(accepted, link);
-  validatePreparedStage("physical module", () => {
-    assertPhysicalModule(emission.module);
-    verifyEmittedLayout(emission);
-  });
-  return Object.freeze({ kind: "emitted", program: prepared.program, emission });
+  return emitPreparedProgram(prepared.program, backendOptions, link);
 }

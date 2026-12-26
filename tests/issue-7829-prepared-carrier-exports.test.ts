@@ -52,7 +52,7 @@ function exportTypes(wat: string): Record<string, string> {
 
 describe("#7829 — carrier exports on the standalone Prepared path", () => {
   it(
-    "exports each non-numeric binding as its live externref global, keeps numeric exports, and runs as node does",
+    "exports each non-numeric binding as its live carrier global, keeps numeric exports, and runs as node does",
     async () => {
       const expected = nodeAnswer();
       await yieldToRpc();
@@ -61,7 +61,7 @@ describe("#7829 — carrier exports on the standalone Prepared path", () => {
       const module = new WebAssembly.Module(result.binary);
       expect(WebAssembly.Module.imports(module)).toEqual([]);
       const types = exportTypes(result.wat!);
-      const carrier = "(mut externref)";
+      const carrier = "(mut eqref)";
       expect(types).toMatchObject({
         o: carrier,
         s: carrier,

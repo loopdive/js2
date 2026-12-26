@@ -79,7 +79,7 @@ optimizer. There, `npm install -g binaryen` makes the output smaller.
 Compile a file:
 
 ```bash
-js2wasm input.ts --target standalone          # writes input.wasm (+ .wat, .d.ts, .imports.js) into the current directory
+js2wasm input.ts --target standalone          # writes input.wasm (+ .d.ts, .imports.js) into the current directory
 js2wasm input.ts --target standalone -o dist  # -o is an existing output DIRECTORY, not a file
 ```
 
@@ -149,6 +149,7 @@ The imports a module needs depend on the compile target:
   available. A plain call to an export carries numbers (a boolean arrives as 0 or 1).
   Strings, arrays and objects cross through the generated `.imports.js` loader, or
   through `wrapCompiledExports` from `@loopdive/js2/runtime` when you compile from JavaScript.
+  These also show on the console what the program prints with `console.log`.
 - **`--target wasi`** emits WasmGC that reads and writes through WASI Preview 1,
   for runtimes such as Wasmtime.
 - **`--target linear`** emits a linear-memory module without WasmGC.

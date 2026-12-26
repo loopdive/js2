@@ -1,10 +1,10 @@
 ---
 id: 7195
 title: "IR: test-body callback closures as call arguments (closure-return-type) — plan the call-argument site"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-10-29
-updated: 2026-10-29
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -173,3 +173,7 @@ No blocking finding. The member-assignment site behaves exactly as before, and
   - check-standalone-arms, import-cycles;
   - `check:ir-fallbacks`;
   - typecheck.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-29. The open points above are unchanged.

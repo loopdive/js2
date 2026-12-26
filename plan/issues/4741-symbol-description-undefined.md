@@ -1,10 +1,11 @@
 ---
 id: 4741
 title: "ES2015 standalone Symbol.prototype.description returns null for an absent description"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -110,3 +111,7 @@ Symbol storage, property dispatch, or host import path changed.
   180-LOC cap. Function budget: **+17** in `coerceType`, explicitly allowed.
 - Issue/ID/spec-coverage/done-status/IR-retirement checks: pass (the issue
   scripts retain their existing warnings for unrelated ready issues).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4974 (`e0464b46b2`, 2026-08-26); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

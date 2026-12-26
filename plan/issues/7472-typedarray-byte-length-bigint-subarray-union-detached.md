@@ -1,10 +1,11 @@
 ---
 id: 7472
 title: "TypedArray byteLength wrong on BigInt64Array, subarray and TypedArray unions; ?.length on a detached TypedArray reads 8 (legacy)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -40,3 +41,7 @@ The `any`-typed case is #7468 and is not part of this issue.
   (`tryBufferViewAttributeReads`, `src/codegen/property-access.ts`) and adds
   no second arm.
 - Output bytes are unchanged for programs without these reads.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7472.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

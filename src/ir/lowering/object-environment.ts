@@ -24,6 +24,7 @@ import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-w
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { isPrivateName } from "../eval/written-names.js";
 import { globalBindingProperty } from "../eval/literal-dynamic-code-lowering.js";
 import { lowerUnresolvableRead } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -186,7 +187,7 @@ export function consultingNames<Scope>(root: ts.Node, environment: ObjectEnviron
 
 /**
  * The records a reference form's name consults, innermost first (outer parentheses skipped): none for an operand that
- * is no name, and none past a closer `let`, `const`, class or catch binding, which answers it.
+ * is no name or that js2 wrote, and none past a closer `let`, `const`, class or catch binding, which answers it.
  */
 export function referenceRecords<Scope>(
   operand: ts.Expression,
@@ -194,7 +195,7 @@ export function referenceRecords<Scope>(
 ): readonly ObjectEnvironment<Scope>[] {
   const name = skipOuterExpressions(operand);
   const records: ObjectEnvironment<Scope>[] = [];
-  if (!ts.isIdentifier(name)) return records;
+  if (!ts.isIdentifier(name) || isPrivateName(name.text)) return records;
   for (let record: ObjectEnvironment<Scope> | undefined = environment; record; record = record.outer) {
     if (bindsBelow(name, record.statement)) break;
     records.push(record);

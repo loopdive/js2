@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
+import type { CopyingConcatSlots, LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
 import { recordTruthinessCarrier } from "./truthiness-profile.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
@@ -21,6 +21,9 @@ import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
 import {
+  occurrenceAt,
+  isProjected,
+  occurrenceBuffer,
   collectNativeStringValueDemands,
   type NativeStringValueDemands,
   type NativeStringValueLiteralDemand,
@@ -100,7 +103,7 @@ import {
   type NativeBooleanBoxReservations,
 } from "../resources/native-booleans.js";
 import { GENERATOR_RUNNING_MESSAGE } from "./native-generator-frames.js";
-import { isProjected, selectNativeValueResources } from "./native-value-selection.js";
+import { selectNativeValueResources } from "./native-value-selection.js";
 import {
   declareNativeDynamicValueResources,
   reserveNativeDynamicValueResources,
@@ -120,6 +123,7 @@ import { planNativeStringOutputResources, type NativeStringOutputPhysicalPlan } 
 import {
   reserveNativeStringOutputResources,
   nativeStringOutputReservationInventory,
+  copyingConcatSlots,
   fillNativeStringOutputResources,
   requireCompletedNativeStringOutput,
   publishNativeStringOutput,
@@ -199,8 +203,7 @@ function same(a: unknown, b: unknown, detail: string) {
   if (preparedIrDataMismatch(a, b) !== undefined) fail(detail);
 }
 function located(demands: NativeStringValueDemands, occurrence: number, detail: string): PreparedIrProgramFailure {
-  const use = demands.occurrences[occurrence];
-  const id = use && demands.buffers[use.bufferIndex]?.ownerUnitId;
+  const id = occurrenceBuffer(demands, occurrence).ownerUnitId;
   const program = demands.program;
   const derived = program.derivedUnits.find((row) => row.id === id);
   const sourceUnit = program.inventory.allUnits.find((row) => row.id === id);
@@ -236,7 +239,7 @@ function tuple(
 function demandTuple(demands: NativeStringValueDemands, index: number) {
   const demand = demands.literals[index]!;
   if (demand.kind !== "string.const") fail("regex is not a literal binding");
-  const occurrence = demands.occurrences[demand.occurrence]!;
+  const occurrence = occurrenceAt(demands, demand.occurrence)!;
   const owner = demands.buffers[occurrence.bufferIndex]!.ownerUnitId;
   const i = demand.instruction;
   return tuple(owner, i.value, i.alloc, i.storage, i.materializer);
@@ -729,8 +732,12 @@ export function fillNativeStringValueResources(
         readonly bigints: NativeBigIntReservations;
       }
     | undefined,
-  module?: { types: TypeDef[]; literalStringEquality?: LiteralStringEqualitySlots },
-  options?: { readonly mapTruthinessSites?: boolean; readonly backend?: string },
+  module?: {
+    types: TypeDef[];
+    literalStringEquality?: LiteralStringEqualitySlots;
+    copyingConcat?: CopyingConcatSlots;
+  },
+  options?: { readonly mapTruthinessSites?: boolean },
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
@@ -754,8 +761,9 @@ export function fillNativeStringValueResources(
       );
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
-  if (pack.output) fillNativeStringOutputResources(tx, pack.output, options?.backend !== "linear");
+  if (pack.output) fillNativeStringOutputResources(tx, pack.output);
   if (module) {
+    if (pack.output) module.copyingConcat = copyingConcatSlots(tx, pack.output);
     const strictEq = pack.number?.dynamicValues?.strictEq;
     if (owner.input.plan.dynamicValues?.strictEqStrings && strictEq && pack.equality) {
       module.literalStringEquality = {

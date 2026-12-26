@@ -23,12 +23,12 @@ import {
   resolveIrPreparationControlsFromEnv,
   runHygienePasses,
 } from "../src/ir/prepared-program/program-middleend.js";
-import { runHygienePassesIr } from "../src/ir/prepared-program/function-passes.js";
 import {
   optimizePreparedIrProgramIr,
   type IrPreparationControls,
 } from "../src/ir/prepared-program/program-middleend-ir.js";
 import {
+  cleanedUp,
   duplicateFunction,
   evaluateNumeric,
   f64,
@@ -89,12 +89,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
       const historical = runHygienePasses(fn);
       expect(legacy).toHaveBeenCalled();
       const calls = legacy.mock.calls.length;
-      const resolved = runHygienePassesIr(
-        fn,
-        undefined,
-        resolveIrPreparationControlsFromEnv().gvnMode,
-        core.createGvnCounters(),
-      );
+      const resolved = cleanedUp(fn, resolveIrPreparationControlsFromEnv().gvnMode, core.createGvnCounters());
       expect(resolved).toEqual(historical);
       expect(evaluateNumeric(resolved)).toBe(mode === "poison" ? 424247 : 10);
       expect(legacy).toHaveBeenCalledTimes(calls);
@@ -123,7 +118,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
         return fn;
       });
       const fn = identityFunction();
-      const result = runHygienePassesIr(fn, undefined, "on", core.createGvnCounters());
+      const result = cleanedUp(fn, "on", core.createGvnCounters());
       expect(events).toEqual(Array.from({ length: changing ? 10 : 1 }, () => ["fold", "gvn", "dead", "cfg"]).flat());
       expect(result === fn).toBe(!changing);
     },
@@ -146,8 +141,8 @@ describe("resolved middle-end controls and historical compatibility", () => {
       expect(result.ir.functions).toHaveLength(1);
       expect(evaluateNumeric(result.ir.functions[0]!)).toBe(mode === "poison" ? 424247 : 10);
       expect(counters).toEqual({
-        // One round of two iterations; the later rounds skip a function no pass changes any more (#8730).
-        functions: mode === "off" ? 0 : 2,
+        // The round after it only looks for constants (#9544), later calls skip a function no pass changes (#8730).
+        functions: mode === "off" ? 0 : 1,
         merged: mode === "on" ? 1 : 0,
         poisoned: mode === "poison" ? 1 : 0,
       });
@@ -338,7 +333,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
     }
     expect(caught).toBe(sentinel);
     expect(record).toHaveBeenCalledTimes(1);
-    expect(record.mock.calls[0]![0]).toEqual({ functions: 2, merged: 1, poisoned: 0 });
+    expect(record.mock.calls[0]![0]).toEqual({ functions: 1, merged: 1, poisoned: 0 });
     try {
       run();
     } catch {

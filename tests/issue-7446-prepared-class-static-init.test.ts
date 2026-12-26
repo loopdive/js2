@@ -46,9 +46,15 @@ describe("#7446 — Prepared path runs class static initialization", () => {
     expect(await runPrepared("class C { static { throw 1; } }")).toBe("threw");
   });
 
-  // (#8336) An auto-accessor is refused by the class's own rule, not by the module-init's.
-  it("refuses a static accessor field", async () => {
+  // (#9341) A static auto-accessor's initializer runs with the class.
+  it("runs a static accessor field", { timeout: 120_000 }, async () => {
     const source = "var n = 0; class C { static accessor x = (n = 3); } if (n !== 3) throw 0;";
+    expect(await runPrepared(source)).toBe("returned");
+  });
+
+  // (#8336) An auto-accessor that stays one is refused by the class's own rule, not by the module-init's.
+  it("refuses a static accessor field that holds a function", async () => {
+    const source = "var n = 0; class C { static accessor x = () => (n = 3); }";
     expect(await refusal(source, "refuse")).toEqual({ success: false, codes: ["class-value-unsupported"] });
   });
 

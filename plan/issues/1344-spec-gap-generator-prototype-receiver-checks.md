@@ -1,10 +1,10 @@
 ---
 id: 1344
 title: "spec gap: Generator return/throw abrupt completion through try/catch/finally (31 GeneratorPrototype fails; receiver-checks landed in Slice 1)"
-status: in-progress
+status: ready
 assignee: ttraenkler/sd-2651
 created: 2026-05-08
-updated: 2026-06-25
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 reasoning_effort: high
@@ -376,3 +376,7 @@ candidate gate. (The isolated-vs-harness divergence is the tell.)
   backend/state-machine work.** sd-2651 paused here per the lead's "checkpoint
   before S-B/S-C" instruction — mechanism fully traced (above + the loci section);
   awaiting go/no-go on solo-continue vs architect-spec pass.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-06-26. The open points above are unchanged.

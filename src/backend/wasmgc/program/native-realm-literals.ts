@@ -15,6 +15,7 @@ import {
   regexpGetterId,
   TYPED_ARRAY_PROTOTYPE_ID,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { IMMUTABLE_BUFFER_IDS, IMMUTABLE_BUFFER_MESSAGE } from "../../../runtime/contracts/realm-buffer-family.js";
 import { REALM_BUFFER_LITERALS } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 import { realmTypedArrayLiterals } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
@@ -71,6 +72,7 @@ export function planNativeRealmLiterals(
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
       ...(heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
+      ...(IMMUTABLE_BUFFER_IDS.some((id) => heldIds.has(id)) ? [IMMUTABLE_BUFFER_MESSAGE] : []),
       // (#7978) The TypedArray bodies' messages and tags, where the realm holds the TypedArrays.
       ...(heldIds.has(TYPED_ARRAY_PROTOTYPE_ID)
         ? realmTypedArrayLiterals(

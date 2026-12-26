@@ -4,6 +4,7 @@ import {
   DATE_COMPONENT_SETTERS,
   DATE_COMPONENTS,
   DATE_LEGACY_YEAR_BASE,
+  DATE_LOCALE_TEXTS,
   DATE_PART_TEXTS,
   DATE_SET_YEAR,
   DATE_TO_ISO_STRING,
@@ -11,6 +12,7 @@ import {
   type DateComponentGetter,
   type DateComponentSetter,
   type DateFieldMethod,
+  type DateLocaleText,
   type DatePartText,
 } from "../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
@@ -18,7 +20,7 @@ import { CLOCK_NOW } from "../../shared/contracts/host-time.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
 import { branded, receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -35,6 +37,9 @@ import { argumentString } from "./string-operands.js";
 
 /** (#8154) The current time, which `new Date()` and `Date.now()` read. */
 const currentTime = (result: IrValueId): IrInstr => realmCall(CLOCK_NOW, [], result);
+
+/** A method's call, by its receiver and arguments alone. */
+type DateCall = InPlaceCall & Pick<BuiltinCall, "argumentVector">;
 
 /** The components a time value is made of, in `js.object.date-utc`'s operand order. */
 const CALENDAR_COMPONENTS = DATE_COMPONENTS.slice(0, DATE_UTC_DEFAULTS.length);
@@ -148,7 +153,7 @@ export function dynamicDateConstruction(
  * the text as NaN (`number`).
  */
 function valueTime(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     value,
     result,
@@ -185,7 +190,7 @@ const thisTimeValue = (
 /** ThisTimeValue of a built-in call's receiver (`thisTimeValue`). */
 const thisTimeValueOfCall = (
   b: ChainBuilders,
-  { instr, receiver, detached }: BuiltinCall,
+  { instr, receiver, detached }: InPlaceCall,
   access: Arm,
   result: IrValueId,
 ): IrInstr[] => thisTimeValue(b, instr, receiver, receiverKinds(b, receiver, detached), access, result);
@@ -264,7 +269,7 @@ function getterValue(
  */
 function setComponents(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: DateCall,
   time: IrValueId,
   name: DateComponentSetter | typeof DATE_SET_YEAR,
   result: IrValueId,
@@ -317,14 +322,16 @@ function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, res
 const isGetter = (name: DateFieldMethod): name is DateComponentGetter => name in DATE_COMPONENT_GETTERS;
 const isPartText = (name: DateFieldMethod): name is DatePartText =>
   (DATE_PART_TEXTS as readonly DateFieldMethod[]).includes(name);
+const isLocaleText = (name: DateFieldMethod): name is DateLocaleText =>
+  (DATE_LOCALE_TEXTS as readonly DateFieldMethod[]).includes(name);
 
 /**
  * (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, (#8713) `toISOString`, or
- * (#9406) a text of the day, the time of day or both in UTC.
+ * (#9406, #9605) a text of the day, the time of day or both, in UTC or as people of the United States write it.
  */
 export function dateFieldMethod(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: DateCall,
   name: DateFieldMethod,
   result: IrValueId,
 ): IrInstr[] {
@@ -337,6 +344,8 @@ export function dateFieldMethod(
       if (name === DATE_TO_ISO_STRING) return [read, ...isoString(b, call.instr, time, r)];
       if (isPartText(name))
         return [read, ...b.selectorCall("js.object.date-part-text", [time], DATE_PART_TEXTS.indexOf(name), r)];
+      if (isLocaleText(name))
+        return [read, ...b.selectorCall("js.object.date-locale-text", [time], DATE_LOCALE_TEXTS.indexOf(name), r)];
       return [
         read,
         ...(isGetter(name) ? getterValue(b, time, name, value) : setComponents(b, call, time, name, value)),

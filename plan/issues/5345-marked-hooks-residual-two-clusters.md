@@ -1,10 +1,10 @@
 ---
 id: 5345
 title: "marked Hooks residual (9/30): a dynamic read narrowed to `i32` reports an absent property as `false`, and a computed-key read of any class prototype method answers null"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-05
-updated: 2026-09-06
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -213,3 +213,7 @@ invisible in the headline and in `results.tests` (those entries carry
   parameter traps with `illegal cast` on the parent commit too — unrelated to
   this issue, and it is very likely the `RuntimeError: illegal cast` in
   marked's `should process tokens before walkTokens`.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-06. The open points above are unchanged.

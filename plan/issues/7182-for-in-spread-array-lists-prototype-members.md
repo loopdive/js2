@@ -1,10 +1,11 @@
 ---
 id: 7182
 title: "Static for-in unroll over `{...arr, z}` lists Array.prototype members"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -46,3 +47,7 @@ The static for-in unroll (`src/codegen/statements/for-in-static-unroll.ts`, keys
 4. Bytes: only programs that spread an array inside a for-in receiver change.
 
 Acceptance: `0,1,z` on all three lanes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7182.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

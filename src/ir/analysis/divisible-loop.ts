@@ -35,7 +35,7 @@ import {
   substitute,
 } from "./integer-polynomial.js";
 import { calledBy, costOf, type NumberFunctions, onlyComputes, UNKNOWN_PASSES } from "./number-functions.js";
-import { doesNothingButCount, type LoopRange, loopRangeOf, REPEATABLE } from "./loop-range.js";
+import { type LoopRange, loopRangeOf, onlyCounts, REPEATABLE } from "./loop-range.js";
 import { isWrittenFirst, seesLoop } from "./loop-slots.js";
 import { type IrLoop, isIrLoop, type SlotDef, unguarded } from "./slot-ssa.js";
 
@@ -87,7 +87,7 @@ export function divisibleLoop(
   costOfCall: NumberFunctions,
 ): DivisibleLoop | undefined {
   const range = loopRangeOf(loop, facts);
-  if (!range || !doesNothingButCount(loop, range.slot)) return undefined;
+  if (!range || !onlyCounts(loop, range, REPEATABLE)) return undefined;
   if (!onlyStoresElements(loop, costOfCall) || !passesStartAfresh(loop, range, facts)) return undefined;
   return new Division(loop, range, facts, types, costOfCall).answer();
 }

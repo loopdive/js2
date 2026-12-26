@@ -1,10 +1,11 @@
 ---
 id: 7493
 title: "A `bigint[]` array HOF callback receives a wrong element (parameter, arrow and `arguments[0]`)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -70,3 +71,7 @@ Found in the same review (RV7431); not part of this issue:
 
 - `reduce` with two formals reads `arguments[2]` and `arguments.length` wrong (node 12324, ours 6024).
 - `forEach` visits holes in a sparse array.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7493.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

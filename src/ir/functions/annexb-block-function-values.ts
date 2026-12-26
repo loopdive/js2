@@ -28,6 +28,7 @@ import { annexBBlockFunctions, scopeBindsName, type AnnexBBlockFunction } from "
 import type { ScriptVarTarget } from "./annexb-block-function-lowering.js";
 import {
   declarationValueBindings,
+  globalObjectBinding,
   moduleInitDynamicHome,
   type FunctionValueGlobal,
   type ValueDeclaration,
@@ -136,9 +137,7 @@ export function blockFunctionBindings(
 ): IrModuleInitBindingIntent[] {
   const vars = freshVars(functions);
   return declarationValueBindings(sourceFile, sourceId, vars, firstOrdinal).map((binding, index) =>
-    ownsVar(vars[index]!)
-      ? Object.freeze({ ...binding, objectProperty: true as const, globalBindingId: null })
-      : binding,
+    ownsVar(vars[index]!) ? globalObjectBinding(binding) : binding,
   );
 }
 

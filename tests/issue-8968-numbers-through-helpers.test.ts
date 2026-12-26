@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { callsInSight } from "../src/ir/functions/calls-in-sight.js";
+import { entryLexicals } from "../src/ir/functions/entry-lexicals.js";
+import { rootFamiliesRead } from "../src/ir/objects/inherited-member-reads.js";
 import { provenNumbers } from "../src/ir/functions/number-parameters.js";
 import { foldsBuiltinMember } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
@@ -168,6 +170,101 @@ const asking = (answer: string): NumberProgram => [
   `${DATA}function tells(v) { return v === undefined ? 1 : 2; }\nfunction ask(v) { return ${answer}; }`,
   "X[2] = 6; let i = 9; i += 0; return ask(X[i]) * 10 + ask(X[2]) + tells(X[1]);",
 ];
+
+describe("#9751 property names beside a direct function", () => {
+  const local = "function length(x: number) { return x; }";
+
+  it("does not ask for the types of unrelated property receivers or destructuring keys", () => {
+    const { checker, sourceFiles, entryFile } = analyzeMultiSource(
+      {
+        "./entry.ts": `${local}
+        export function run(input: {length: number}) {
+          const {length: size} = input;
+          return length(size + input.length);
+        }`,
+      },
+      "./entry.ts",
+    );
+    const keys: string[] = [];
+    const tracked = Object.create(checker) as ts.TypeChecker;
+    tracked.getSymbolAtLocation = (node) => {
+      if (
+        ts.isIdentifier(node) &&
+        node.text === "length" &&
+        (ts.isPropertyAccessExpression(node.parent) || ts.isBindingElement(node.parent))
+      )
+        keys.push(node.parent.getText());
+      return checker.getSymbolAtLocation(node);
+    };
+    const calls = callsInSight(tracked, sourceFiles, entryFile);
+    expect(keys).toEqual([]);
+    expect(calls.get(entryFile.statements[0] as ts.FunctionDeclaration)?.map((call) => call.getText())).toEqual([
+      "length(size + input.length)",
+    ]);
+  });
+
+  it("does not mistake a property for an early call of a hoisted closure", () => {
+    const { checker, entryFile } = analyzeMultiSource(
+      {
+        "./entry.ts": `export function run(input: {length: number}) {
+          input.length;
+          function length() { return x; }
+          let x = 1;
+          return length();
+        }`,
+      },
+      "./entry.ts",
+    );
+    const tracked = Object.create(checker) as ts.TypeChecker;
+    tracked.getSymbolAtLocation = (node) => {
+      if (ts.isIdentifier(node) && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
+        throw new Error(node.parent.getText());
+      return checker.getSymbolAtLocation(node);
+    };
+    const body = (entryFile.statements[0] as ts.FunctionDeclaration).body!;
+    expect([...entryLexicals(body, tracked).values()]).toEqual([{ checked: false }]);
+  });
+
+  it("only asks about receiver types for names the root prototype can supply", () => {
+    const source = ts.createSourceFile(
+      "a.js",
+      "obj.flags; obj.toString; obj.constructor;",
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const queries: string[] = [];
+    const families = source.statements.map((statement) => {
+      const access = (statement as ts.ExpressionStatement).expression as ts.PropertyAccessExpression;
+      return rootFamiliesRead(access, access.name, (key) => {
+        queries.push(key.text);
+        return key.text === "constructor";
+      });
+    });
+    expect(queries).toEqual(["toString", "constructor"]);
+    expect(families).toEqual([[], [], ["object", "function"]]);
+  });
+
+  it.each(["{length}", "{key: length}", "{[length]: 1}", "length.name"])("keeps the escape in %s", (value) => {
+    const { checker, sourceFiles, entryFile } = analyzeMultiSource(
+      {
+        "./entry.ts": `${local} export const value = ${value};`,
+      },
+      "./entry.ts",
+    );
+    expect(callsInSight(checker, sourceFiles, entryFile).size).toBe(0);
+  });
+
+  it("keeps namespace and script properties open", () => {
+    const entry = "./entry.ts";
+    for (const files of [
+      { [entry]: 'import * as ns from "./lib"; ns.length(2);', "./lib.ts": "export " + local },
+      { [entry]: "function helper() {} globalThis.helper();" },
+    ] as Record<string, string>[]) {
+      const { checker, sourceFiles, entryFile } = analyzeMultiSource(files, entry);
+      expect(callsInSight(checker, sourceFiles, entryFile).size).toBe(0);
+    }
+  });
+});
 
 describe("what the analysis answers", () => {
   it.each(Object.entries(DIRECT))("Math is the built-in beside %s", (_name, program) => {

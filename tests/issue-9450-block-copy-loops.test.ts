@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunctionVersions } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 
@@ -198,7 +198,7 @@ describe.each(["wasmgc", "linear"] as const)("#9450 loops that copy on %s", (bac
 async function tryingIn(source: string, names: readonly string[]): Promise<readonly string[]> {
   const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-  const calls = (name: string) => watCallTargets(result.wat!, watFunction(result.wat!, name));
+  const calls = (name: string) => watCallTargets(result.wat!, watFunctionVersions(result.wat!, name));
   return names.filter((name) => calls(name).some((target) => target.includes("typed-array-copy")));
 }
 

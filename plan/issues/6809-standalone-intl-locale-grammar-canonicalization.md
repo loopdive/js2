@@ -1,7 +1,7 @@
 ---
 id: 6809
 title: "codegen: generic Unicode BCP 47 locale grammar and canonicalization kernel for a future standalone Intl.getCanonicalLocales"
-status: in-progress
+status: ready
 assignee: "ttraenkler/codex-intl-locale-parser"
 branch: "codex/6809-intl-locale-canonicalization"
 sprint: current
@@ -16,7 +16,7 @@ goal: standalone-gap
 parent: 6717
 related: [6717, 6712, 5206, 6442]
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-25
 ---
 
 # #6809 — generic locale grammar and canonicalization kernel
@@ -320,3 +320,7 @@ Provenance note: the original kernel commit
 `78c8bba2da42990222e6be0dd5184b12310fee63` carries only `Model: Codex
 Unreported Unreported`. The actual model and configured reasoning effort are
 not exposed here and are not inferred by this receipt.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-12. The open points above are unchanged.

@@ -244,6 +244,31 @@ function specialize(caller: IrFunction, callees: IrFunction[], profile = false) 
   return result.blocks[0]!.instrs;
 }
 
+it.each([false, true])("never folds through the miss helper of a shared call (profile=%s)", (profile) => {
+  const b = new IrFunctionBuilder(ids.next("dispatch"), [ref]);
+  b.addParam("receiver", ref);
+  b.addParam("closure", ref);
+  b.openBlock();
+  const fallback = finish(b, b.emitIntrinsic("js.number.box", [lit(b, 5)]));
+  const test = new IrFunctionBuilder(ids.next("check"), [i32]);
+  const input = test.addParam("input", ref);
+  test.openBlock();
+  const predicate = finish(test, test.emitIntrinsic("js.value.is_number", [input]));
+  const c = new IrFunctionBuilder(ids.next("caller"), [i32]);
+  const recv = c.addParam("receiver", ref),
+    fn = c.addParam("method", ref);
+  c.openBlock();
+  const value = c.emitCall(irUnitFuncRef(fallback), [recv, fn], ref, "method");
+  const caller = finish(c, c.emitCall(irUnitFuncRef(predicate), [value], i32));
+  const block = caller.blocks[0]!;
+  const [first, ...rest] = block.instrs;
+  if (first?.kind !== "call") throw new Error("Missing dispatch");
+  const shared = { ...caller, blocks: [{ ...block, instrs: [{ ...first, sharedMethodArity: 0 }, ...rest] }] };
+  const run = (fn: IrFunction) => specialize(fn, [fallback, predicate], profile).at(-1);
+  expect(run(caller)).toMatchObject({ kind: "const", value: { value: true } });
+  expect(run(shared)).toMatchObject({ kind: "intrinsic", id: "js.value.is_number" });
+});
+
 it.each([false, true])(
   "folds only the bounded copy after an exact call and preserves its argument evaluation (profile=%s)",
   (profile) => {
@@ -262,7 +287,8 @@ it.each([false, true])(
     const other = b.emitCall(irUnitFuncRef(target), [input], i32);
     const caller = finish(b, b.emitBinary("i32.and", known, other, i32));
     const ops = specialize(caller, [target, inc], profile);
-    expect(ops.filter((i) => i.kind === "call").map((i) => i.target)).toEqual([irUnitFuncRef(inc), irUnitFuncRef(inc)]);
+    // Callees come first (#9110), so `inc` is in the copy already.
+    expect(ops.some((i) => i.kind === "call")).toBe(false);
     const last = ops.at(-1);
     expect(ops.filter((i) => i.kind === "const" && i.value.kind === "i32").map((i) => i.result)).toEqual([
       last?.kind === "binary" ? last.lhs : -1,
@@ -356,8 +382,10 @@ it.each([false, true])(
     call(unknown);
     const ops = specialize(finish(b, positive), [target, identity], profile);
     expect(ops.filter((i) => i.kind === "intrinsic" && i.id === "js.value.is_number")).toHaveLength(3);
-    expect(ops.filter((i) => i.kind === "call")).toHaveLength(4);
-    expect(ops.filter((i) => i.kind === "const" && i.value.kind === "i32")).toMatchObject([{ value: { value: 1 } }]);
+    expect(ops.some((i) => i.kind === "call")).toBe(false);
+    expect(ops.filter((i) => i.kind === "const" && i.value.kind === "bool")).toMatchObject([
+      { value: { value: true } },
+    ]);
   },
 );
 it("never treats a generic carrier bitwise result as an authenticated Number", () => {

@@ -85,15 +85,14 @@ function branching(funcKind: "async" | "generator", suspend: (operand: number, r
 describe("#8038 a suspension-free `if` in a generator body", () => {
   it("is one helper, whether it is a value or a statement `if`", () => {
     // (#8125) The function object the start suspend hands out is a parameter of the body unit; the last helper is
-    // the body's `undefined` completion. (#8128) A helper defines the constants it reads.
+    // the body's `undefined` completion. (#8128) A helper defines the constants it reads, and (#9474) runs what
+    // stands next to each other.
     expect(helperKinds("function* g(n: number) { const m = n > 1 ? n + 1 : 0; yield m; return; }")).toEqual([
-      "const+binary",
-      "if",
+      "const+binary+if",
       "intrinsic",
     ]);
     expect(helperKinds("function* g(n: number) { if (n > 1) { Math.sqrt(n); } yield n; return; }")).toEqual([
-      "const+binary",
-      "if.stmt",
+      "const+binary+if.stmt",
       "intrinsic",
     ]);
   });
@@ -126,8 +125,9 @@ describe("#8038 a suspension-free `if` in a generator body", () => {
     const helper = prepareLinearSuspendingIrFunction(generator, GENERATOR_SUSPENSION)!.stateFunctions.find(
       (fn) => fn.blocks[0]!.instrs.at(-1)!.kind === "if",
     )!;
-    // The helper takes the `if`'s outer reads, not the values its branches define; (#8128) it defines the constant.
-    expect(helper.params.map(({ value }) => value)).toEqual([asValueId(2), asValueId(0)]);
+    // The helper takes the outer reads, not the values its branches or (#9474) the test before it define; (#8128) it
+    // defines the constant.
+    expect(helper.params.map(({ value }) => value)).toEqual([asValueId(0)]);
     expect(prepareLinearSuspendingIrFunction(async, ASYNC_SUSPENSION)).toBeNull();
   });
 

@@ -1,9 +1,10 @@
 ---
 id: 4719
 title: "ES2015 assignment destructuring throws for nested array element undefined"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -100,3 +101,7 @@ focused `tests/issue-4719.test.ts` suite passed 16/16 tests (8 rows in each
 host and standalone lane). TS5 and TS7 typechecks, full Biome lint, full
 Prettier format-check, and the repository pre-push hook all passed; the hook's
 numeric-local regression gate also passed 18/18 tests.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4974 (`e0464b46b2`, 2026-08-26).

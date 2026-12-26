@@ -1,9 +1,10 @@
 ---
 id: 1719
 title: "Array destructuring ignores overridden Array.prototype[Symbol.iterator] ('items[Symbol.iterator] must be a function', 71 fails)"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-05-29
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -1324,3 +1325,7 @@ generator proof, guarded multi-source finalizer parity, source-order matrix,
 mutation proof, and test262 denominator remain the next checkpoints. The issue
 therefore stays `in-progress`; #1750 and the broader array object-value model
 remain out of scope.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/1719.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `aa205d4698` (2026-05-30); 6 of the 6 test262 files it names pass in the standalone baseline of 2026-12-25.

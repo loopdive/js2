@@ -1,10 +1,10 @@
 ---
 id: 5318
 title: "ES2015 standalone class — r4: computed accessor names, definition semantics, restricted ids, subclass residue"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-04
-updated: 2026-09-04
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -1442,3 +1442,7 @@ the cluster from 1 to 10 passing of 19; its record names the mechanism of each
 remaining row (same-name static/instance accessor slot collision,
 %ThrowTypeError% on method values, runtime-keyed statics). This issue keeps the
 computed-property-name work it actually did.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-30. The open points above are unchanged.

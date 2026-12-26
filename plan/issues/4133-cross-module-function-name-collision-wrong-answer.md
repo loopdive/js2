@@ -2,9 +2,9 @@
 horizon: xl
 id: 4133
 title: "Same-named top-level functions in different modules share one slot and silently compute the wrong answer"
-status: in-progress
+status: ready
 created: 2026-08-02
-updated: 2026-08-04
+updated: 2026-12-25
 assignee: unassigned  # authoring lane stood down after PR #4074 landed the first slice
 priority: critical
 feasibility: hard
@@ -366,3 +366,7 @@ hoisting (#165) and lodash #1303 (see :1006-1011).
 - `ensureFuncClosureSingleton` trampoline / allocator-locator per-owner
   discriminator (`src/codegen/closures/method-trampolines.ts`).
 - `ref.func` / re-export chains / two-package-version audit.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-04. The open points above are unchanged.

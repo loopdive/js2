@@ -1,10 +1,11 @@
 ---
 id: 5154
 title: "ES2015 standalone: lang-semantics conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -360,3 +361,7 @@ the missing quickjs artifact).
 - **K** (eval/`with`, 8): out of scope by instruction (Lane A).
 - 13 of the remaining failures cannot be evaluated in this container at all —
   they need the quickjs eval provider artifact, which is not built here.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `2ccf9f6323` (2026-08-28); 2 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

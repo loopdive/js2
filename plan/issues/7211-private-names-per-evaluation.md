@@ -1,10 +1,11 @@
 ---
 id: 7211
 title: "Private names are shared between evaluations of one class expression"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: low
 horizon: l
 feasibility: hard
@@ -49,3 +50,7 @@ The fix has to cover fields, methods and statics together.
    keep it free there.
 3. Tests on 3 lanes against node: fields, methods, accessors and statics,
    each across two evaluations.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7211.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

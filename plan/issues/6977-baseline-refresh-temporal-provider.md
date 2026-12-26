@@ -1,7 +1,10 @@
 ---
 id: 6977
 title: "Provision standalone Temporal in baseline refresh to prevent the 87.2% to 78.3% regression"
-status: in-progress
+status: done
+task_type: ci
+completed: 2026-12-25
+updated: 2026-12-25
 assignee: ttraenkler/codex-temporal-baseline
 priority: high
 horizon: s
@@ -72,3 +75,7 @@ configured hybrid and execution unknown. No IR score is inferred.
 
 The workflow YAML parses and all job dependency names resolve. Prettier and
 `git diff --check` pass. Full refresh/publication acceptance remains pending.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6661 (`104a8691b9`, 2026-10-13).

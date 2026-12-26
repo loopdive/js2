@@ -1,11 +1,12 @@
 ---
 id: 4647
 title: "runtime-eval: provider-minted Function(...).call/.apply lose this-binding writes and argument marshalling; Function.prototype.bind unimplemented in standalone — 16-row built-ins/Function/prototype block"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: dev-4647
 sprint: current
 created: 2026-08-23
-updated: 2026-08-23
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -343,3 +344,7 @@ sides, not a stale cache.
   a declared one does. Blocks `S15.3.5.2_A1_T1`, which additionally needs
   `prototype` non-configurable and `delete f.prototype === false`. Owner:
   function-instance own properties (#4436/#4437).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `831173085c` (2026-08-26); 17 of the 17 test262 files it names pass in the standalone baseline of 2026-12-25.

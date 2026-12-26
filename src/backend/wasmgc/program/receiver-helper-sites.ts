@@ -4,7 +4,7 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -13,6 +13,7 @@ import { literalPropertyKey } from "./literal-property-key.js";
 
 export type HelperSites = WeakMap<NeutralInstr[], Map<number, { key: number; owner?: number; proven?: boolean }>> & {
   readonly provenKeys: ReadonlyMap<number, number>;
+  readonly hasMethodPair?: boolean;
   readonly storeKey?: (ops: NeutralInstr[], at: number) => number | undefined;
 };
 interface Probe {
@@ -121,11 +122,13 @@ function collectProbes(
 ) {
   const probes: Probe[] = [];
   const parents = new Map<number, number>();
+  const uncertain = new Set<number>();
   const object = (local: number) => {
     const type = params[local] ?? fn.locals[local - params.length]?.type;
     return (type?.kind === "ref_null" || type?.kind === "ref") && type.typeIdx === slots.object;
   };
   inspectReceiverSites(fn, (ops, i, op) => {
+    if ((op.op === "local.set" || op.op === "local.tee") && op.index < params.length) uncertain.add(op.index);
     if (op.op === "local.set") {
       const field = ops[i - 1],
         owner = ops[i - 2];
@@ -151,7 +154,7 @@ function collectProbes(
       return;
     probes.push({ ops, start: i - 3, parameter: key.index, owner: parents.get(base.index) });
   });
-  return probes;
+  return { probes, uncertain };
 }
 
 /**
@@ -169,13 +172,43 @@ export function literalLocals(fn: WasmFunction<NeutralInstr>) {
   return locals;
 }
 
+/** The global that a key operand of `fn` loads, itself or through a local; see {@link literalLocals}. */
+export function literalOperands(fn: WasmFunction<NeutralInstr>) {
+  let locals: ReturnType<typeof literalLocals> | undefined;
+  return (key: NeutralInstr | undefined): number | undefined =>
+    key?.op === "global.get"
+      ? key.index
+      : key?.op === "local.get"
+        ? (locals ??= literalLocals(fn)).get(key.index)
+        : undefined;
+}
+
+/**
+ * The literal property key that an operand of a function of `mod` loads: {@link literalOperands}, where the function's
+ * writes say all.
+ */
+export function literalKeyOperands(mod: PhysicalModuleStorage<NeutralInstr>, hashedString: number) {
+  const signatures = indexPhysicalTypes(mod.types).entries;
+  return (fn: WasmFunction<NeutralInstr>) => {
+    const { params } = signatures[fn.typeIdx]!.definition as FuncTypeDef;
+    const literalOf = literalOperands(fn);
+    return (key: NeutralInstr | undefined): number | undefined => {
+      // A parameter can hold another key than the function's writes to it say.
+      if (key?.op === "local.get" && key.index < params.length) return;
+      const global = literalOf(key);
+      return global !== undefined && literalPropertyKey(mod.globals[global], hashedString) ? global : undefined;
+    };
+  };
+}
+
 function observeCalls(
   mod: PhysicalModuleStorage<NeutralInstr>,
   fn: WasmFunction<NeutralInstr>,
   helpers: Map<number, Helper>,
+  calls: typeof inspectReceiverSites,
 ) {
   let locals: ReturnType<typeof literalLocals> | undefined;
-  inspectReceiverSites(fn, (ops, i, op) => {
+  calls(fn, (ops, i, op) => {
     if (op.op === "function.value") {
       helpers.delete(physicalFunctionIndex(mod, op.function));
       return;
@@ -252,6 +285,7 @@ export function receiverHelperSites(
   slots: NativeReceiverSlots,
   indices: ReadonlyMap<number, number>,
   reserve?: (key: number, parent: boolean) => void,
+  calls = inspectReceiverSites,
 ): Map<number, HelperSites> {
   const sites = new Map<number, HelperSites>();
   if (mod.imports.length || !indices.size) return sites;
@@ -260,12 +294,8 @@ export function receiverHelperSites(
   for (const [i, fn] of mod.functions.entries()) {
     const sig = types[fn.typeIdx]?.definition;
     if (fn.exported || sig?.kind !== "func" || !sig.params.some((t) => t.kind === "anyref")) continue;
-    const probes = collectProbes(mod, slots, fn, sig.params);
+    const { probes, uncertain } = collectProbes(mod, slots, fn, sig.params);
     if (probes.length >= (i === slots.cursor?.arrayScan ? 1 : 2)) {
-      const uncertain = new Set<number>();
-      inspectReceiverSites(fn, (_ops, _i, op) => {
-        if (op.op === "local.set" || op.op === "local.tee") uncertain.add(op.index);
-      });
       helpers.set(i, { arity: sig.params.length, probes, keys: new Map(), uncertain });
     }
   }
@@ -277,12 +307,13 @@ export function receiverHelperSites(
     for (const op of g.init) if (op.op === "function.value") helpers.delete(physicalFunctionIndex(mod, op.function));
   }
   if (!helpers.size) return sites;
-  for (const fn of mod.functions) observeCalls(mod, fn, helpers);
+  for (const fn of mod.functions) observeCalls(mod, fn, helpers, calls);
   for (const [index, helper] of helpers) {
     const { probes, keys, uncertain } = helper;
     const provenKeys = new Map<number, number>();
     const storeKeys = slots.cursor?.functions.includes(index) ? new Map<number, number>() : undefined;
     const byArray: HelperSites = Object.assign(new WeakMap(), { provenKeys });
+    let inherited = 0;
     for (const { ops, start, parameter, owner } of probes) {
       const key = keys.get(parameter);
       if (key == null) continue;
@@ -292,6 +323,7 @@ export function receiverHelperSites(
         if (indices.has(key) || index === slots.cursor?.wordDispatch) provenKeys.set(parameter, key);
       }
       if (!indices.has(key)) continue;
+      if (owner !== undefined && !uncertain.has(parameter)) inherited++;
       const matches = byArray.get(ops) ?? new Map();
       byArray.set(
         ops,
@@ -304,6 +336,7 @@ export function receiverHelperSites(
       sites.set(index, byArray);
       reserve?.(key, owner !== undefined);
     }
+    if (inherited >= 2) Object.assign(byArray, { hasMethodPair: true });
     if (storeKeys?.size && sites.has(index))
       Object.assign(byArray, { storeKey: cursorStoreKeys(mod.functions[index]!, slots, helper, storeKeys) });
   }

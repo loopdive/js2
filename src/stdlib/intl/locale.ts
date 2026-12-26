@@ -3,9 +3,10 @@
 // #8843 — Intl.Locale.
 import { toLowercase } from "../shared/ascii.js";
 import { type PropertyBag, getOption, getStringOption } from "../shared/get-option.js";
-import { createObject, rangeError, requireSlots, setSlots } from "../shared/intrinsics.js";
+import { rangeError, requireSlots, setSlots } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
-import { toObject } from "./intrinsics.js";
+import { createFromConstructor, nullClassBase } from "./construct.js";
+import { toOptions } from "./intrinsics.js";
 import {
   type BaseSubtags,
   type LanguageId,
@@ -19,6 +20,15 @@ import {
 import { likelySubtags, minimalSubtags } from "./likely-subtags.js";
 import { toTag } from "./locale-list.js";
 import { type LocaleId, canonicalKeywordValue, localeIdToString, parseLocaleId } from "./locale-id.js";
+import {
+  calendarsOf,
+  collationsOf,
+  hourCyclesOf,
+  numberingSystemsOf,
+  textDirectionOf,
+  timeZonesOf,
+  weekInfoOf,
+} from "./locale-info.js";
 import { type LocaleSlots, localeSlots } from "./slots.js";
 import {
   type Field,
@@ -36,11 +46,6 @@ const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /** RequireInternalSlot(value, [[InitializedLocale]]). */
 function requireLocale(value: object): LocaleSlots {
   return requireSlots(localeSlots, value, "Intl.Locale");
-}
-
-/** CoerceOptionsToObject. */
-function toOptions(options: unknown): PropertyBag {
-  return options === undefined ? createObject(null) : toObject(options);
 }
 
 /** The option `name` in lower case if it is a subtag of the kind, or `fallback` where it is absent. */
@@ -144,12 +149,9 @@ function toSubtag(subtag: string): string | undefined {
   return subtag === "" ? undefined : subtag;
 }
 
-/**
- * A class of the language: where `new.target` has no object as `prototype`, a new locale gets `Object.prototype` and not
- * `Intl.Locale.prototype`, as with the types of Temporal.
- */
-export class Locale {
+export class Locale extends nullClassBase {
   constructor(tag: unknown, options: unknown = undefined) {
+    const locale = createFromConstructor(new.target, Locale.prototype);
     // Before the syntax of the tag is checked, both arguments are converted.
     const text = toTag(tag);
     const resolved = toOptions(options);
@@ -161,7 +163,8 @@ export class Locale {
       extensions,
       privateUse,
     };
-    setSlots(localeSlots, this, { id, tag: localeIdToString(id) });
+    setSlots(localeSlots, locale, { id, tag: localeIdToString(id) });
+    return locale;
   }
 
   maximize(): Locale {
@@ -224,5 +227,33 @@ export class Locale {
 
   get variants(): string | undefined {
     return toSubtag(withoutHyphen(withFields("", requireLocale(this).id.languageId.variants)));
+  }
+
+  getCalendars(): string[] {
+    return calendarsOf(requireLocale(this).id);
+  }
+
+  getCollations(): string[] {
+    return collationsOf(requireLocale(this).id);
+  }
+
+  getHourCycles(): string[] {
+    return hourCyclesOf(requireLocale(this).id);
+  }
+
+  getNumberingSystems(): string[] {
+    return numberingSystemsOf(requireLocale(this).id);
+  }
+
+  getTextInfo(): { direction: string } {
+    return { direction: textDirectionOf(requireLocale(this).id) };
+  }
+
+  getTimeZones(): string[] | undefined {
+    return timeZonesOf(requireLocale(this).id);
+  }
+
+  getWeekInfo(): { firstDay: number; weekend: number[] } {
+    return weekInfoOf(requireLocale(this).id);
   }
 }

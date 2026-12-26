@@ -19,6 +19,7 @@ import { isBoundFunction } from "./builtin-function-bodies.js";
 import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
+import { answerAtProxy, carrierLink } from "./proxy-link-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
@@ -26,7 +27,7 @@ import {
   branchIfShape,
   buildAccessorCall,
   findInStorage,
-  ifSameValue,
+  ifSameObject,
   testEachKey,
   type AccessorCallOperands,
   type StorageLookupOperands,
@@ -163,11 +164,12 @@ export function buildFunctionPrototypeLinkDefinition(objectTypeIdx: TypeHandle):
  * (`create-default`, `create-with-prototype`, `set-prototype-link`) and the last one is null, so the walk meets no
  * other layout; (#8130) but where the realm holds an object linked to an entry (`linksEntries`), the
  * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]]. So does (#9020) the chain of
- * a function (`fromFunction`), `js.object.function-inherits`.
+ * a function (`fromFunction`), `js.object.function-inherits`. (#9723) `js.object.closes-cycle` (`endsAtProxy`) is
+ * §10.1.2.1 step 8: it follows the link of a proxy carrier and ends at a proxy, where the others abort.
  */
 export function buildSourceObjectInheritsDefinition(
   d: BuiltinFunctionPrototypeOperands,
-  fromFunction = false,
+  { fromFunction = false, endsAtProxy = false } = {},
 ): SourceObjectDefinition {
   const cursor = 2;
   const ordinaryLink: NeutralInstr[] = [
@@ -203,7 +205,7 @@ export function buildSourceObjectInheritsDefinition(
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...link,
+          ...(endsAtProxy ? carrierLink(d.proxyLink!, cursor, link) : link),
           { op: "local.tee", index: cursor },
           { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
@@ -344,6 +346,8 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
           { op: "call", funcIdx: d.sameValue },
           { op: "if", blockType: { kind: "empty" }, then: answer(1) },
           ...buildBuiltinFunctionParentStep(d, cursor, next, [{ op: "unreachable" }], []),
+          // (#9723) The proxy answers the key itself: the access that follows asks it, or stops there.
+          ...(d.proxyLink ? answerAtProxy(d.proxyLink, next, 0) : []),
           { op: "local.get", index: next },
           { op: "local.tee", index: cursor },
           { op: "object.is_null" },
@@ -381,6 +385,7 @@ type SourceObjectSetOperands = Pick<
   | "bag"
   | "isExtensible"
   | "nonExtensibleObjects"
+  | "freezesBuiltIns"
   | "unmodelled"
 > &
   StorageLookupOperands &
@@ -388,13 +393,14 @@ type SourceObjectSetOperands = Pick<
 /**
  * A found property of an OrdinarySet whose value is local 2 and whose receiver is local 3: (#7354 O1) an accessor
  * without a setter answers false, (#7354 O2) one with a setter calls it and answers true; a read-only data property
- * answers false, and a writable one goes on.
+ * answers false, and one with an attribute of `allowed` goes on.
  */
 function refuseUnlessWritable(
   d: Pick<SourceObjectSetOperands, "entryTypeIdx"> & AccessorCallOperands,
   entry: number,
   setter: number,
   vector: number,
+  allowed: number = flags.writable,
 ): NeutralInstr[] {
   const entryFlag = (flag: number): NeutralInstr[] => [
     { op: "local.get", index: entry },
@@ -422,7 +428,7 @@ function refuseUnlessWritable(
         { op: "return" },
       ],
     },
-    ...entryFlag(flags.writable),
+    ...entryFlag(allowed),
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
@@ -476,6 +482,10 @@ export function buildSourceObjectSetDefinition(
 ): SourceObjectDefinition {
   const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
   const requireWritable = refuseUnlessWritable(d, entry, setter, vector);
+  // (#9262) What a frozen prototype holds, `toString` say, does not keep the receiver from having its own.
+  const mayOverride = d.freezesBuiltIns
+    ? refuseUnlessWritable(d, entry, setter, vector, flags.writable | flags.frozenBuiltIn)
+    : requireWritable;
   // The define on the receiver's storage with descriptor word `word`, answering true; (#7354 A1) an array's answers
   // whether ArrayDefineOwnProperty accepted it (a new index past a read-only `length` is rejected, not thrown).
   const ordinaryDefine = (word: number): NeutralInstr[] => [
@@ -532,7 +542,7 @@ export function buildSourceObjectSetDefinition(
     storage,
     entry,
     vector + 1,
-    lookupWritable(d, status, entry, requireWritable),
+    lookupWritable(d, status, entry, mayOverride),
   );
   return {
     locals: [
@@ -655,7 +665,8 @@ function isOneOf(local: number, constants: readonly number[]): NeutralInstr[] {
  * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
  * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
  * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`,
- * and `stack`, an accessor), and a delete and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's
+ * and `stack`, an accessor; (#9249) every one where the object may be frozen, which makes them read-only), and a delete
+ * and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's
  * keys of %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype
  * in the realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel
  * cannot follow aborts.
@@ -679,6 +690,10 @@ export function buildSourceObjectUnheldDefinition(
     { op },
   ];
   const abort: NeutralInstr[] = [{ op: "unreachable" }];
+  // The realm cannot tell a frozen object from another one that is not extensible: its left-out keys have no attributes.
+  const orFrozen: NeutralInstr[] = d.nonExtensibleObjects
+    ? [{ op: "local.get", index: cursor }, { op: "call", funcIdx: d.isExtensible }, { op: "i32.eqz" }, { op: "i32.or" }]
+    : [];
   return {
     locals: [
       { name: "cursor", type: { kind: "externref" } },
@@ -718,10 +733,10 @@ export function buildSourceObjectUnheldDefinition(
             unheld.error,
           ),
           ...unheld.objects.flatMap(({ object, keys, blocking }) =>
-            ifSameValue(d.sameValue, cursor, object, [
+            ifSameObject(cursor, object, [
               ...tests(keys.slice(0, blocking)),
               // Every key counts at `object`, or for a read.
-              ...testsWhere([{ op: "local.get", index: allKeys }], keys.slice(blocking)),
+              ...testsWhere([{ op: "local.get", index: allKeys }, ...orFrozen], keys.slice(blocking)),
             ]),
           ),
           // A delete and `own` stop at `object`.

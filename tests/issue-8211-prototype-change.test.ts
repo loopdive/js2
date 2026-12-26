@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { runInNewContext } from "node:vm";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -209,3 +209,15 @@ var out = Object.prototype.toString.call(1);`,
   },
   180000,
 );
+
+it("(#8903) refuses to convert an object whose chain lost the root, however the prototype changed", async () => {
+  await agreesWithNode(
+    `var set = Reflect.setPrototypeOf, out = "";
+function text(o) { try { return o + ""; } catch (e) { return e.name; } }
+var n = { a: 1 }; Object.setPrototypeOf(n, null); out += text(n);
+var m = { a: 1 }; set(m, null); out += text(m) + text({}) + text(Object.create({})) + text(Object.create(null));`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180000);

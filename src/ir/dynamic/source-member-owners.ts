@@ -9,6 +9,7 @@ import type { NativeWrapperConstructor } from "../../runtime/contracts/native-re
 import { ts } from "../../ts-api.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+import type { MemberAccess } from "../objects/inherited-member-reads.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS, realmConstructorId } from "../program/builtin-prototype-keys.js";
 
 const isLibDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().hasNoDefaultLib;
@@ -69,12 +70,16 @@ const PRIMITIVE_FLAGS: Readonly<Record<NativeWrapperConstructor, ts.TypeFlags>> 
 const ANY_PRIMITIVE = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable | ts.TypeFlags.Intersection;
 
 /**
- * (#9167) The wrappers of the primitives `value` may be: `programObjects`' `wrappersOf`. An assertion around the value
- * says nothing about it.
+ * (#9167) The wrappers of the primitives the receiver of `access` may be: `programObjects`' `wrappersOf`. An assertion
+ * around the receiver says nothing about it. (#9149) None where the key's type is a number, on trust: a primitive's
+ * member under a key of another type is the run-time abort by name.
  */
 const wrappersOf =
   (checker: ts.TypeChecker) =>
-  (value: ts.Expression): readonly NativeWrapperConstructor[] => {
+  (access: MemberAccess): readonly NativeWrapperConstructor[] => {
+    const key = ts.isElementAccessExpression(access) && checker.getTypeAtLocation(access.argumentExpression);
+    if (key && (key.flags & ts.TypeFlags.NumberLike) !== 0) return [];
+    const value = access.expression;
     if (!holdsItsType(checker, value)) return NATIVE_WRAPPER_CONSTRUCTORS;
     const type = checker.getTypeAtLocation(skipOuterExpressions(value));
     const flags = (type.isUnion() ? type.types : [type]).reduce((all, member) => all | member.flags, 0);
@@ -119,6 +124,9 @@ function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression, asked:
     const base = heritageOf(node);
     return base === undefined || (!asked.includes(node) && holdsItsType(checker, base.expression, [...asked, node]));
   };
+  // (#9182) The program may write a class declaration's name.
+  const keepsItsClass = (node: ts.ClassDeclaration): boolean =>
+    inherits(node) && !(node.name && preparedBindingRewritten(checker, node.name));
   if (ts.isClassExpression(value)) return inherits(value);
   if (ts.isNewExpression(value)) return holds(value.expression);
   if (!ts.isIdentifier(value))
@@ -131,9 +139,9 @@ function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression, asked:
   if (checker.getTypeOfSymbol(symbol!) === checker.getAnyType()) {
     const made = checker.getTypeAtLocation(value).getSymbol()?.valueDeclaration;
     if (made === undefined || !ts.isClassLike(made)) return true;
-    return ts.isClassDeclaration(made) ? inherits(made) : isOnlyValueOfItsName(made, holds);
+    return ts.isClassDeclaration(made) ? keepsItsClass(made) : isOnlyValueOfItsName(made, holds);
   }
-  if (ts.isClassDeclaration(declaration)) return inherits(declaration);
+  if (ts.isClassDeclaration(declaration)) return keepsItsClass(declaration);
   if (!ts.isVariableDeclaration(declaration) && !ts.isParameter(declaration)) return false;
   // A script's `var Error` merges with the lib's declaration.
   if (symbol!.declarations!.some(isLibDeclaration) && !symbol!.declarations!.every(isLibDeclaration)) return false;

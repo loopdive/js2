@@ -1,10 +1,11 @@
 ---
 id: 4015
 title: "The singular __defineProperty_desc still has the undefined->null `value` bug fixed in the plural — needs its own measurement first"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-01
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -47,3 +48,7 @@ So the required order is:
 Good small follow-up, but it is a measurement task before it is a fix task.
 
 Found by `L-descriptor` 2026-08-01. Unowned.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4015.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

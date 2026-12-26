@@ -1,10 +1,11 @@
 ---
 id: 4352
 title: "#4313 is blocked by a reproducible oob trap-ratchet growth on Temporal/PlainDateTime/from/limits.js, plus a 221 > 200 catastrophic-guard trip on a net-POSITIVE diff"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-10
-updated: 2026-08-11
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -235,3 +236,7 @@ prose here. Caught by running the parser rather than by eye.
 `hold` removed once the declaration was pushed. If the PR re-parks, the run will
 say which condition failed — that is a fact about the declaration, not a reason
 to re-litigate the diagnosis.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4313 (`9268d5a5da`, 2026-08-11); the test262 file it names passes in the standalone baseline of 2026-12-25; covered by `test262/test/built-ins/Temporal/PlainDateTime/from/limits.js`.

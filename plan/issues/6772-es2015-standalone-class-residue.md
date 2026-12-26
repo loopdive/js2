@@ -1,11 +1,11 @@
 ---
 id: 6772
 title: "ES2015 standalone class residue: this-before-super() ordering, return-override, class-ctor [[Call]] via call/apply, super() extras, computed-key side effects, `new`-named methods, static `constructor` accessors, comma heritage, RegExp `lastIndex` gOPD, heritage `prototype` getter, static/instance accessor slots"
-status: in-progress
+status: ready
 assignee: ttraenkler/opus-6772
 sprint: current
 created: 2026-09-30
-updated: 2026-10-02
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -1093,3 +1093,7 @@ check-func-budget (bare and `LOC_GATE_BASE=ce6631272c`), check-coercion-
 sites, check:oracle-ratchet, check:dead-exports, check-compiler-boundaries
 `--mode inventory`, check-import-cycles (SCC 697), check-flat-dir-budget
 (829/829), check:ir-fallbacks, typecheck — all exit 0.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

@@ -1,10 +1,11 @@
 ---
 id: 4494
 title: "IR: claim-widening breaks prepared-component partitioning — restore selector-claim ⇔ PREPARABILITY parity"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-15
-updated: 2026-08-15
+updated: 2026-12-25
 assignee: ttraenkler/opus-4494
 priority: high
 horizon: m
@@ -176,3 +177,7 @@ enforced for the other dependency codes that
 `derivePreparedComponentDependencies` can raise (`source-global-outside-component`,
 module-binding readers, host-provider bindings). Manifestations 2 and 3 live
 there and want their own edge kinds fed into the same fixpoint.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `411bd5b15e` (2026-08-15).

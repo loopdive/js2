@@ -1,7 +1,8 @@
 ---
 id: 3621
 title: "Audit: representation assertions derived from checker queries — the systemic form of #3610/#3620 (`ref.cast` justified by a static type)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/opus-3621
 sprint: current
 priority: high
@@ -221,3 +222,7 @@ Highest-suspicion first, by whether the receiver can be reflectively bound or
       68-site bound is corrected where it under-covers.
 - [x] Slice 1: `delete this.x` on a reflectively-bound receiver no longer traps.
 - [ ] Remaining RAW-ASSERT sites hand-verified and fixed or marked safe.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-25. The open points above are unchanged.

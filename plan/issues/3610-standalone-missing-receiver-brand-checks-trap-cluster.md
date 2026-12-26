@@ -1,7 +1,8 @@
 ---
 id: 3610
 title: "Standalone builtins are missing receiver brand checks — 65-test trap cluster (illegal_cast/null_deref/oob) unmasked by the #3592 de-vacuification"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/opus-3610
 sprint: current
 priority: high
@@ -282,3 +283,7 @@ the two big rocks).
 5. **Non-trap correctness gaps found while measuring** (wrong value, no trap):
    `RegExp.prototype.exec()`, `Symbol.prototype.{toString,valueOf,description}`
    on the prototype return a value instead of throwing.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-25. The open points above are unchanged.

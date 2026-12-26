@@ -88,14 +88,11 @@ out += ("Object" in globalThis) + Object.keys(q).join();`,
     SLOW,
   );
 
-  it.each([
-    ["an initialized var", `var Map = 5; out = typeof own(this, "Map").value;`],
-    ["a var written by key", `var JSON = 5; set(globalThis, "JSON", 6); out = JSON;`],
-    ["a pattern's var", `var { Map } = { Map: 3 }; out = typeof own(this, "Map").value;`],
-  ])(
-    "refuses %s of a name the object stores",
-    async (_label, body) => {
-      expect(await refusal(HELPERS + body, runnerOptions())).toMatch(/script var '\w+' binds the global's existing/);
+  it(
+    "refuses a valueless var written by key",
+    async () => {
+      const source = `${HELPERS}var JSON; set(globalThis, "JSON", 6); out = "a";`;
+      expect(await refusal(source, runnerOptions())).toMatch(/script var '\w+' binds the global's existing/);
     },
     SLOW,
   );
@@ -108,11 +105,12 @@ function f() { var JSON = 3; return JSON; } out += f() + typeof own(this, "JSON"
     SLOW,
   );
 
+  // (#8897) The object stores no built-in for a name the Script declares with a value.
   it.each([
-    [
-      "a write by a name it does not see beside the object",
-      `(function (g) { set(g, "JSON", 5); })(globalThis); out = typeof JSON;`,
-    ],
+    ["an initialized var", `var Map = 5; out = typeof own(this, "Map").value;`],
+    ["a var written by key", `var JSON = 5; set(globalThis, "JSON", 6); out = JSON;`],
+    ["a pattern's var", `var { Map } = { Map: 3 }; out = typeof own(this, "Map").value;`],
+    ["a write by a name it does not see beside the object", `set(globalThis, "JS" + "ON", 5); out = 1;`],
     ["a computed read beside a var of a built-in", `var k = "JSON"; var JSON = 5; out = typeof globalThis[k];`],
   ])(
     "aborts for %s",

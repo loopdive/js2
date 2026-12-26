@@ -72,5 +72,10 @@ function jam(
     };
   };
 
-  return groupLoop(outer, copies[last]!, () => copyForAll(outer.body));
+  return groupLoop(
+    outer,
+    copies[last]!,
+    () => copyForAll(outer.body),
+    (instr) => (varies(instr) ? copies[last]!.of(instr) : copyForAll([instr])),
+  );
 }

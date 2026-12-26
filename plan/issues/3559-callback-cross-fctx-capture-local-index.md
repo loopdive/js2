@@ -1,7 +1,9 @@
 ---
 id: 3559
 title: "Nested-lifted-fn call from a method-call-arg callback bakes the DECLARING fctx's local index (invalid Wasm) — #2043-class cross-fctx capture hole in call-identifier.ts"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-23
 priority: high
 feasibility: hard
@@ -388,3 +390,7 @@ binding identity, so treat them as a starting point rather than a fix.
 - The 14-line repro above returns **103**, not 3, on the JS-host lane — a
   wrong-**value** criterion, not a compiles/validates one. A fix that only
   restores emission validity does not satisfy this.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3559.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25.

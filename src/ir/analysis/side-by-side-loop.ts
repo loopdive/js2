@@ -21,8 +21,9 @@ import {
 } from "../core/nodes.js";
 import { irTypeEquals } from "../core/types.js";
 import type { SlotFacts } from "./affine-index.js";
-import { type CountedLoop, countedLoopOf, hasFullGroup, onlyCounts, slotsWrittenIn } from "./counted-loop.js";
+import { type CountedLoop, countedLoopOf, hasFullGroup, slotsWrittenIn, usesTest } from "./counted-loop.js";
 import { accessesOf, elementsAreApart, type LoopScope } from "./element-dependence.js";
+import { onlyCounts } from "./loop-range.js";
 
 /** What a machine computes side by side. */
 export interface Lanes {
@@ -57,7 +58,8 @@ export function sideBySideLoop(
   types: ReadonlyMap<IrValueId, IrType>,
 ): SideBySideLoop | undefined {
   const counter = countedLoopOf(loop, facts);
-  if (counter?.step !== 1 || !hasFullGroup(counter, lanes.count) || !onlyCounts(loop, counter)) return undefined;
+  if (counter?.step !== 1 || !hasFullGroup(counter, lanes.count)) return undefined;
+  if (!onlyCounts(loop, counter) || usesTest(loop)) return undefined;
   const wide = wideInstructions(loop, counter, lanes, types);
   if (!wide) return undefined;
   const scope: LoopScope = { outer: loop, counter, written: slotsWrittenIn(loop), facts };

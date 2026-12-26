@@ -1,10 +1,10 @@
 ---
 id: 3603
 title: "verifyProperty is vacuous on BOTH lanes — two distinct root causes (standalone: object literals have no runtime own-property table; host: uncurried __push is a silent no-op)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-07-25
-updated: 2026-08-31
+updated: 2026-12-25
 assignee: ttraenkler/opus-loop-a
 loc-budget-allow:
   - src/runtime.ts
@@ -902,3 +902,7 @@ uncurried-call/vector-mirror surface the issue owns.
       compiled vector observing the committed mutation.
 - [ ] Normal return, failed assertion, and non-vector controls preserve their
       current identity/exception behavior.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-31. The open points above are unchanged.

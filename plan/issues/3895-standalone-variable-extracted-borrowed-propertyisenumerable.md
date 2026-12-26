@@ -1,10 +1,11 @@
 ---
 id: 3895
 title: "standalone: a variable-extracted borrowed Object.prototype.propertyIsEnumerable returns false for a plainly enumerable own property"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-31
-updated: 2026-07-31
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -96,3 +97,7 @@ Two candidate directions, not yet chosen:
    it. Reaching the closed-struct arm before that return would fix every
    spelling at once, and is the more durable fix if the prologue can supply the
    enumerability bit as well as presence.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3895.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

@@ -18,19 +18,26 @@ export function isRecord(value: Holder): boolean {
 
 export const tagOf = (value: Holder): string => Object.prototype.toString.call(value).slice(8, -1);
 
-export const isError = (value: Holder): boolean => tagOf(value) === "Error" || tagOf(value) === "DOMException";
+/** Objects that keep a value under any name. */
+const STORES = new Set(["Storage", "DOMStringMap"]);
 
-/** The bytes of a buffer, a character each. */
-export function textOfBytes(value: Holder): string | undefined {
-  const tag = tagOf(value);
-  if (tag !== "ArrayBuffer" && tag !== "Uint8Array") return undefined;
-  const bytes = tag === "ArrayBuffer" ? new Uint8Array(value as ArrayBuffer) : (value as Uint8Array);
-  return Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+/** Whether `holder` has the method `member`, and no property such as `onclick` that holds a function. */
+function hasMethod(holder: Holder, member: string): boolean {
+  let at = holder;
+  while (!Object.hasOwn(at, member)) at = Object.getPrototypeOf(at);
+  return typeof Object.getOwnPropertyDescriptor(at, member)!.value === "function";
 }
 
-export function bytesOf(text: string, tag: string): ArrayBuffer | Uint8Array {
-  const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0));
-  return tag === "ArrayBuffer" ? bytes.buffer : bytes;
+/** Whether a value written to `member` is the page's. Under a new name or a method's only the program sees it. */
+export const takesValue = (holder: Holder, member: string): boolean =>
+  STORES.has(tagOf(holder)) || (member in holder && !hasMethod(holder, member));
+
+/** Copy the bytes before the page can change them. A transferred buffer throws here. */
+export function bytesOf(value: Holder, tag = tagOf(value)): { b: ArrayBuffer | Uint8Array } | null {
+  if (tag !== "ArrayBuffer" && tag !== "Uint8Array") return null;
+  const bytes = value as ArrayBuffer | Uint8Array;
+  // An overridden slice can distinguish no arguments from an explicit zero.
+  return { b: ArrayBuffer.isView(bytes) ? bytes.slice() : bytes.slice(0) };
 }
 
-export const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));
+export const isPageList = (tag: string): boolean => LISTS.has(tag);

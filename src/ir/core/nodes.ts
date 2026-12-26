@@ -13,9 +13,12 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
-import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
+import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
+import type { MachineBinop, MachineUnop } from "./machine-operators.js";
+import type { MemoryAccess, MemoryAlias } from "./memory-access.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -108,7 +111,7 @@ export {
 } from "./types.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { IrDomCallbackAuthority } from "./capability-provenance.js";
-import type { IrCallableBinding, IrFuncRef, IrGlobalBinding, IrGlobalRef } from "./value-references.js";
+import type { IrFuncRef, IrGlobalRef } from "./value-references.js";
 export type { IrDomCallbackAuthority } from "./capability-provenance.js";
 export type { IrCallableBinding, IrFuncRef, IrGlobalBinding, IrGlobalRef } from "./value-references.js";
 
@@ -203,31 +206,9 @@ export type IrConst =
   | { readonly kind: "null"; readonly ty: IrType }
   | { readonly kind: "undefined" };
 
-// ---------------------------------------------------------------------------
-// Instructions (pure, side-effecting, and memory ops)
-// ---------------------------------------------------------------------------
-//
-// An IrInstr defines zero or one SSA values (`result`). Multi-result support
-// (for destructuring / tuple returns) is deferred to Phase 2.
-//
-// `site` carries source-location info for diagnostics and source maps: the
-// file, the line from 1 and the column from 0. It is optional so Phase 1
-// builders can omit it without the verifier complaining.
+// Each instruction defines at most one SSA value.
 
-export type IrSiteId =
-  | { readonly line: number; readonly column: number; readonly file?: string; readonly origin?: never }
-  | {
-      readonly line: number;
-      readonly column: number;
-      readonly file?: never;
-      readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }>;
-    }
-  | {
-      readonly line?: never;
-      readonly column?: never;
-      readonly file?: never;
-      readonly origin: Extract<IrSourceMapOrigin, { kind: "generated" }>;
-    };
+export type { IrSiteId } from "./site-id.js";
 
 export interface IrInstrBase {
   /** SSA def produced by this instr. `null` for void instrs. */
@@ -254,6 +235,8 @@ export interface IrInstrConst extends IrInstrBase {
 
 /** Call a function by symbolic reference. Return value (if any) is `result`. */
 export interface IrInstrCall extends IrInstrBase {
+  /** The shared fallback takes receiver and callee before this many source arguments. */
+  readonly sharedMethodArity?: number;
   readonly prototypeMethod?: string;
   readonly kind: "call";
   readonly target: IrFuncRef;
@@ -335,7 +318,7 @@ export type IrBinop =
   | "i32.or"
   // Exact-bit comparison used by the numeric default-parameter sentinel.
   | "i64.eq"
-  // The i64 beside an index variable (#9313).
+  // The i64 beside an index variable (#9313), and integers past int32, as long as f64 holds them exactly (#8964).
   | "i64.add"
   | "i64.lt_u"
   // (#3758) Native i32 arithmetic — WRAPS modulo 2^32 on overflow, matching
@@ -359,7 +342,7 @@ export type IrBinop =
   | "i32.add"
   | "i32.sub"
   | "i32.mul"
-  // Only by a constant of at least 2, so it never traps.
+  // Only by a number that is known to be positive, so they never trap where they stand (#9224).
   | "i32.div_s"
   // Guarded JS Number remainder fast path. The AST-to-IR lowerer emits this
   // only after proving or checking that both f64 operands are exact signed-i64
@@ -381,10 +364,8 @@ export type IrBinop =
   | "i32.ge_u"
   // Slice 11 (#1169n) — JS bitwise ops on f64 operands.
   // Each lowers to: ToInt32(lhs); ToInt32(rhs); i32.<op>; convert back to f64.
-  // The `js.*` prefix marks them as composite (multi-Wasm-instr) ops; the
-  // lowerer's `case "binary"` arm dispatches on this prefix to emit the
-  // ToInt32 / convert dance using a per-function shared scratch local.
-  // Result type is f64 for all.
+  // The `js.*` prefix marks them as composite (multi-Wasm-instr) ops; `word`
+  // in number-operators.ts names the i32 op.
   //
   // #1126 Stage 3 — when BOTH operands' IrTypes are already i32-shaped,
   // the lowerer emits the native `i32.*` op directly and skips the
@@ -397,8 +378,12 @@ export type IrBinop =
   | "js.shl"
   | "js.shr_s"
   | "js.shr_u"
+  // (#9569) `Math.imul`, as `math-operators.ts` writes it.
+  | "js.imul"
   // (#9151) Whether two references to structs are the same one, or both null.
-  | "ref.eq";
+  | "ref.eq"
+  // Of languages whose numbers have a width.
+  | MachineBinop;
 
 /**
  * Typed unary primitive. `f64.neg` negates a number. `i32.eqz` implements
@@ -447,7 +432,8 @@ export type IrUnop =
   // valid for `ref` / `ref_null` / externref / funcref operands; the IR
   // type carrier on `IrInstrUnary.rand` must be a `val`-kind IrType
   // wrapping one of those.
-  | "ref.is_null";
+  | "ref.is_null"
+  | MachineUnop;
 
 export interface IrInstrBinary extends IrInstrBase {
   readonly kind: "binary";
@@ -622,6 +608,8 @@ export interface IrInstrStringConst extends IrInstrBase {
   readonly kind: "string.const";
   /** Raw JS string; the lowerer treats `value.length` as UTF-16 code units. */
   readonly value: string;
+  /** (#9555) `value` is an error's message and may name a source line: no pass over one function may read it. */
+  readonly message?: true;
   /**
    * Exact immutable storage selected during final program preparation.
    *
@@ -772,6 +760,15 @@ export interface IrInstrObjectSet extends IrInstrBase {
   readonly newValue: IrValueId;
 }
 
+/**
+ * (#9568) Nothing reaches the object that `value` is any more when the function that runs this ends, so a backend that
+ * manages memory itself can use its block again. It need not be an object. Void result.
+ */
+export interface IrInstrObjectTemporary extends IrInstrBase {
+  readonly kind: "object.temporary";
+  readonly value: IrValueId;
+}
+
 // ---------------------------------------------------------------------------
 // Closure + ref-cell operations (#1169c — IR Phase 4 Slice 3)
 // ---------------------------------------------------------------------------
@@ -917,6 +914,8 @@ export interface IrInstrRefCellSet extends IrInstrBase {
 export interface IrInstrClassNew extends IrInstrBase {
   readonly kind: "class.new";
   readonly shape: IrClassShape;
+  /** (#9205) Nothing reaches the instance any more when the function that runs this ends. */
+  readonly isTemporary?: true;
   readonly target?: IrFuncRef;
   readonly args: readonly IrValueId[];
 }
@@ -1177,12 +1176,72 @@ export interface IrInstrBufferGet extends IrInstrBase {
   readonly index: IrValueId;
 }
 
+/**
+ * (#9110) How many elements in turn of a buffer of int32 are in `relation` to the i32 `value`, up to
+ * `MATCHED_ELEMENTS`: the one at `index`, and the ones behind it, or before it for the `direction` -1. All of them lie
+ * in the buffer.
+ */
+export interface IrInstrBufferMatches extends IrInstrBase {
+  readonly kind: "buffer.matches";
+  readonly relation: OrderRelation;
+  readonly direction: 1 | -1;
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+  readonly value: IrValueId;
+}
+
 /** (#8886) Store an i32, of which a packed element keeps the low bits, or an f64 into element `index`, as `buffer.get`. */
 export interface IrInstrBufferSet extends IrInstrBase {
   readonly kind: "buffer.set";
   readonly buffer: IrNumberBuffer;
   readonly index: IrValueId;
   readonly newValue: IrValueId;
+}
+
+/**
+ * Read what lies `offset` bytes behind `address` (i32) in the memory that the program addresses itself. An address
+ * outside of the memory is a fault of the program. It traps, maybe before what the program did last.
+ */
+export interface IrInstrMemoryLoad extends IrInstrBase {
+  readonly kind: "memory.load";
+  readonly access: MemoryAccess;
+  readonly alias: MemoryAlias;
+  readonly address: IrValueId;
+  readonly offset: number;
+}
+
+/** Store a number there, of which a narrow place keeps the low bits. */
+export interface IrInstrMemoryStore extends IrInstrBase {
+  readonly kind: "memory.store";
+  readonly access: MemoryAccess;
+  readonly alias: MemoryAlias;
+  readonly address: IrValueId;
+  readonly offset: number;
+  readonly newValue: IrValueId;
+}
+
+/**
+ * On a stretch of `length` bytes (all i32): `copy` from address `source`, also where the two overlap; `fill` with the low
+ * byte of `source`.
+ */
+export interface IrInstrMemoryBulk extends IrInstrBase {
+  readonly kind: "memory.bulk";
+  readonly operation: "copy" | "fill";
+  readonly address: IrValueId;
+  readonly source: IrValueId;
+  readonly length: IrValueId;
+}
+
+/** Add `pages` (i32) of 64 KiB, and answer the number there was before, or -1 where there is no more memory. */
+export interface IrInstrMemoryGrow extends IrInstrBase {
+  readonly kind: "memory.grow";
+  readonly pages: IrValueId;
+}
+
+/** (#9472) The vector whose elements are the buffer's: always the same one. */
+export interface IrInstrBufferValue extends IrInstrBase {
+  readonly kind: "buffer.value";
+  readonly buffer: IrNumberBuffer;
 }
 
 /** Update the logical length of an already-allocated vector. */
@@ -1319,6 +1378,8 @@ export interface IrInstrForOfVec extends IrInstrBase {
 export interface IrInstrCoerceToExternref extends IrInstrBase {
   readonly kind: "coerce.to_externref";
   readonly value: IrValueId;
+  /** (#9173) `value` is a function of the result's signature: every one that can reach here was made with it. */
+  readonly isKnownCallable?: true;
   /**
    * (#8348) The result is the view a native frame holds of a reference (`frame-forms.ts`), read only by
    * {@link IrInstrCoerceFromExternref}: it is no value of the language, so no carrier kind has to admit it.
@@ -1701,7 +1762,7 @@ export interface IrInstrLabeledBlock extends IrInstrBase {
  *
  *   block $exit            ;; breakLabel — `break` inside a case brs here
  *     block $b(N-1) … block $b0
- *       <dispatch: eq-chain (or br_table for dense-i32 disc) br k;
+ *       <dispatch: eq-chain (or tables for an i32 disc) br k;
  *        no-match: br to default clause's block, or $exit if none>
  *     end $b0
  *     <bodies[0]>          ;; falls into bodies[1]
@@ -1834,6 +1895,7 @@ export type IrInstr =
   | IrInstrObjectNew
   | IrInstrObjectGet
   | IrInstrObjectSet
+  | IrInstrObjectTemporary
   | IrInstrClosureNew
   | IrInstrClosureCap
   | IrInstrClosureCall
@@ -1856,7 +1918,13 @@ export type IrInstr =
   | IrInstrVecSetLength
   | IrInstrVecNewFixed
   | IrInstrBufferGet
+  | IrInstrBufferValue
   | IrInstrBufferSet
+  | IrInstrBufferMatches
+  | IrInstrMemoryLoad
+  | IrInstrMemoryStore
+  | IrInstrMemoryBulk
+  | IrInstrMemoryGrow
   | IrInstrForOfVec
   | IrInstrCoerceToExternref
   | IrInstrCoerceFromExternref
@@ -1899,6 +1967,7 @@ export type IrInstr =
   | IrInstrAwait
   | IrInstrAsyncReturn
   | IrInstrAsyncThrow;
+export type IrMemoryInstr = Extract<IrInstr, { kind: `memory.${string}` }>;
 
 // ---------------------------------------------------------------------------
 // Slot definitions (#1169e — IR Phase 4 Slice 6)
@@ -2035,6 +2104,8 @@ export interface IrFunction extends IrFunctionIdentity {
       readonly publicLength: number;
     };
     readonly hostOneShot?: boolean;
+    /** (#9173) Every call of it is a `closure.call` of its signature: the dispatcher need not find it. */
+    readonly isOnlyCalledDirectly?: true;
     readonly domCallbackAuthority?: IrDomCallbackAuthority;
   };
   /**
@@ -2181,8 +2252,8 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
-export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
-  const mapped = values.map((value) => map(value));
+export function mapArray<T>(values: readonly T[], map: (value: T, index: number) => T): readonly T[] {
+  const mapped = values.map((value, index) => map(value, index));
   return mapped.every((value, index) => value === values[index]) ? values : mapped;
 }
 
@@ -2302,10 +2373,9 @@ export function mapTerminatorUses(t: IrTerminator, mapUse: (use: IrValueId) => I
 /**
  * Collect the SSA-value uses of `instr`. Shallow by default (== `directUses`);
  * with `{ deep: true }` it also walks every nested buffer via
- * `forEachNestedBuffer`, surfacing buffer-interior uses too. The deep form is
- * what DCE needs so values referenced only inside a loop/if/for-of/try buffer
- * survive liveness — the exact bug (#1922) the per-kind ad-hoc walkers caused
- * for `while.loop`/`for.loop`.
+ * `forEachNestedBuffer`, surfacing buffer-interior uses too: who asks what an
+ * instruction needs from outside must not miss a value that only a buffer reads
+ * (#1922).
  */
 export function collectUses(instr: IrInstr, opts?: { readonly deep?: boolean }): readonly IrValueId[] {
   if (!opts?.deep) return directUses(instr);

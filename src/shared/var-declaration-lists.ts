@@ -30,9 +30,20 @@ export function isResourceDeclarationList(list: ts.VariableDeclarationList): boo
   return (list.flags & ts.NodeFlags.Using) !== 0;
 }
 
+/** Whether `node` declares resources of the statement list it is in. */
+export function isResourceStatement(node: ts.Node): node is ts.VariableStatement {
+  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
+}
+
 /** A list whose bindings are immutable: `const`, `using` or `await using`. */
 export function isConstantDeclarationList(list: ts.VariableDeclarationList): boolean {
   return (list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Using)) !== 0;
+}
+
+/** How the names of `list` are bound: those of resources as `const` binds them. */
+export function declarationListKind(list: ts.VariableDeclarationList): "const" | "let" | "var" {
+  if (isConstantDeclarationList(list)) return "const";
+  return isVarDeclarationList(list) ? "var" : "let";
 }
 
 /**
@@ -186,8 +197,22 @@ export function isTopLevelVarList(list: ts.VariableDeclarationList | undefined):
  * file (a labelled `var` statement is registered by the hoisting walk).
  */
 export function isTopLevelStatementDeclaration(declaration: ts.Node): boolean {
-  const statement = ts.isVariableDeclaration(declaration) ? declaration.parent.parent : undefined;
-  return statement !== undefined && ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent);
+  return ts.isVariableDeclaration(declaration) && isTopLevelStatementList(declaration.parent);
+}
+
+/** Whether `list` is a top-level `VariableStatement`'s. It has no declaration after a syntax error (`var const = 1`). */
+export function isTopLevelStatementList({ parent }: ts.VariableDeclaration["parent"]): boolean {
+  return ts.isVariableStatement(parent) && ts.isSourceFile(parent.parent);
+}
+
+/** Whether `declaration` is a declarator without a type of a top-level `var` statement ({@link isTopLevelStatementDeclaration}). */
+export function isUntypedTopLevelVar(declaration: ts.Node): declaration is ts.VariableDeclaration {
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    !declaration.type &&
+    isTopLevelStatementDeclaration(declaration) &&
+    isVarDeclarationList(declaration.parent as ts.VariableDeclarationList)
+  );
 }
 
 /**

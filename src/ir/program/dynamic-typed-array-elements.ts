@@ -4,13 +4,14 @@
  * prototype's methods share, below all of them: a new TypedArray of a length or a view on a buffer, the element type
  * of a realm TypedArray constructor, the Set of one element and (#8120) the copy of a range of elements.
  */
+import { TYPED_ARRAY_COPY_END } from "../../runtime/contracts/realm-buffer-family.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { elementConversion, ELEMENT_CONSTRUCTORS, heldElementConstructors } from "./dynamic-typed-array-content.js";
+import { elementConversion, heldElementConstructors } from "./dynamic-typed-array-content.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -76,28 +77,53 @@ export function setTypedArrayElement(
 
 /**
  * Each element of `source` from `from` below `to`, Get then Set on the TypedArray `target` at its index less `from`
- * plus `at`, in order: the copy of the constructor's array-like source, of slice and filter, and (#8120) of set's.
+ * plus `at`, in order: the copy of the constructors, of slice and filter, and (#8120) of set's array-like. (#9475) Any
+ * `source` may turn out to be a TypedArray, so the bytes are tried first.
  */
 export function copyElements(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   name: string,
   source: IrValueId,
-  [from, to]: readonly [IrValueId, IrValueId],
+  range: readonly [IrValueId, IrValueId],
   target: IrValueId,
   at: IrValueId,
 ): IrInstr[] {
-  const shift = b.fresh();
+  const [shift, copied] = [b.fresh(), b.fresh()];
+  const oneByOne = indexLoop(b, name, ...range, (index) => {
+    const [value, written] = [b.fresh(), b.fresh()];
+    return [
+      ...getIndex(b, source, index, value),
+      { kind: "binary", op: "f64.add", lhs: index, rhs: shift, result: written, resultType: F64 },
+      ...setTypedArrayElement(b, instr, target, written, value),
+    ];
+  });
   return [
-    { kind: "binary", op: "f64.sub", lhs: at, rhs: from, result: shift, resultType: F64 },
-    ...indexLoop(b, name, from, to, (index) => {
-      const [value, written] = [b.fresh(), b.fresh()];
-      return [
-        ...getIndex(b, source, index, value),
-        { kind: "binary", op: "f64.add", lhs: index, rhs: shift, result: written, resultType: F64 },
-        ...setTypedArrayElement(b, instr, target, written, value),
-      ];
-    }),
+    { kind: "binary", op: "f64.sub", lhs: at, rhs: range[0], result: shift, resultType: F64 },
+    ...copyBytes(b, "count", source, range, target, shift, copied),
+    statementIf(copied, [], oneByOne),
+  ];
+}
+
+/**
+ * (#9475) The elements of `source` in the range as one copy of bytes to their index plus `shift` in `target`, which
+ * keeps the bits of a NaN. `copied` is 0, with nothing done, where the two are no TypedArrays of one element type, one
+ * of them has not all of the places, there are none, or a `count` begins inside the source and would read what it wrote.
+ */
+export function copyBytes(
+  b: ObjectStaticBuilders,
+  end: "count" | "count of a clone",
+  source: IrValueId,
+  [from, to]: readonly [IrValueId, IrValueId],
+  target: IrValueId,
+  shift: IrValueId,
+  copied: IrValueId,
+): IrInstr[] {
+  const [zero, kindOfEnd] = [b.fresh(), b.fresh()];
+  return [
+    numberConst(0, zero),
+    i32Const(TYPED_ARRAY_COPY_END[end], kindOfEnd),
+    realmCall("js.object.typed-array-copy", [target, source, shift, zero, from, to, kindOfEnd], copied),
   ];
 }
 
@@ -112,86 +138,32 @@ export function whereAny(b: ObjectStaticBuilders, count: IrValueId, steps: IrIns
 }
 
 /**
- * (#8120) {@link copyElements} of the TypedArray `source` through a new TypedArray that takes the range first, as
- * `source` and `target` may share a buffer: SetTypedArrayFromTypedArray's clone of the source (§23.2.3.26.1) and
- * copyWithin's overlapping move (§23.2.3.6). No program code runs between the two copies, so the clone is
- * unobservable. Where both have one element type the copy is of the two ranges' bytes, which keeps each element's bit
- * pattern (a NaN's payload), as both steps require.
+ * (#8120) SetTypedArrayFromTypedArray (§23.2.3.26.1): the first `count` elements of the TypedArray `source` to `at` in
+ * `target`. Both have all of these places, and may share a buffer. Other element types go through a clone of the source,
+ * which no program code can observe.
  */
-export function copyThroughClone(
+export function copyTypedArray(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  name: string,
   source: IrValueId,
-  [from, to]: readonly [IrValueId, IrValueId],
+  count: IrValueId,
   target: IrValueId,
   at: IrValueId,
 ): IrInstr[] {
-  const [element, targetElement, same, count, last, zero, uint8] = Array.from({ length: 7 }, b.fresh);
-  const [sourceBytes, targetBytes] = [byteView(b, source, [from, to], uint8), byteView(b, target, [at, last], uint8)];
+  const [zero, clone, copied] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    realmCall("js.object.typed-array-element", [source], element),
-    realmCall("js.object.typed-array-element", [target], targetElement),
-    { kind: "binary", op: "i32.eq", lhs: element, rhs: targetElement, result: same, resultType: BOOLEAN },
+    numberConst(0, zero),
+    ...copyBytes(b, "count of a clone", source, [zero, count], target, at, copied),
     statementIf(
-      same,
+      copied,
+      [],
       [
-        { kind: "binary", op: "f64.sub", lhs: to, rhs: from, result: count, resultType: F64 },
-        { kind: "binary", op: "f64.add", lhs: at, rhs: count, result: last, resultType: F64 },
-        i32Const(ELEMENT_CONSTRUCTORS.indexOf("Uint8Array"), uint8),
-        numberConst(0, zero),
-        ...sourceBytes.instrs,
-        ...targetBytes.instrs,
-        ...viaClone(
-          b,
-          instr,
-          `${name} byte`,
-          [sourceBytes.view, uint8],
-          [zero, sourceBytes.count],
-          targetBytes.view,
-          zero,
-        ),
+        ...ofSameType(b, source, allocated(count))(clone),
+        ...copyElements(b, instr, "set clone index", source, [zero, count], clone, zero),
+        ...copyElements(b, instr, "set index", clone, [zero, count], target, at),
       ],
-      viaClone(b, instr, name, [source, element], [from, to], target, at),
     ),
   ];
-}
-
-/** {@link copyThroughClone}'s two copies, through a new TypedArray of the source's element type `element`. */
-function viaClone(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  name: string,
-  [source, element]: readonly [IrValueId, IrValueId],
-  [from, to]: readonly [IrValueId, IrValueId],
-  target: IrValueId,
-  at: IrValueId,
-): IrInstr[] {
-  const [count, clone, zero] = Array.from({ length: 3 }, b.fresh);
-  return [
-    { kind: "binary", op: "f64.sub", lhs: to, rhs: from, result: count, resultType: F64 },
-    ...allocated(count)(element)(clone),
-    numberConst(0, zero),
-    ...copyElements(b, instr, `${name} clone index`, source, [from, to], clone, zero),
-    ...copyElements(b, instr, name, clone, [zero, count], target, at),
-  ];
-}
-
-/** A Uint8 view (`uint8`, the element type) of the bytes of the TypedArray's elements from `from` below `to`. */
-function byteView(b: ObjectStaticBuilders, typedArray: IrValueId, [from, to]: readonly IrValueId[], uint8: IrValueId) {
-  const [buffer, start, end, count, view] = Array.from({ length: 5 }, b.fresh);
-  return {
-    view,
-    count,
-    instrs: [
-      realmCall("js.object.typed-array-buffer", [typedArray], buffer),
-      realmCall("js.object.typed-array-byte-offset", [typedArray, from!], start),
-      realmCall("js.object.typed-array-byte-offset", [typedArray, to!], end),
-      { kind: "binary", op: "f64.sub", lhs: end, rhs: start, result: count, resultType: F64 },
-      realmCall("js.object.create-typed-array-view", [buffer, start, uint8], view),
-      realmCall("js.object.typed-array-length", [view, count]),
-    ] satisfies IrInstr[],
-  };
 }
 
 /**

@@ -1,10 +1,11 @@
 ---
 id: 3790
 title: "IR dynamic method calls and numeric loop coercion"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-30
-updated: 2026-07-30
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -109,3 +110,7 @@ call-graph residual.
       operations in this issue.
 - [ ] Focused tests, typecheck, IR fallback ratchet, function budget,
       equivalence gate, and merge-group Test262 pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3820 (`4e3e0c4168`, 2026-07-30).

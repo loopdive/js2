@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8375 — the identifiers of the calendars. Only iso8601 has arithmetic; the others are accepted and kept as names.
+// #8375 — the identifiers of the calendars.
 import { toLowercase } from "../shared/ascii.js";
+import { findCalendar } from "./calendars/registry.js";
 import { type PropertyBag, isObject } from "../shared/get-option.js";
 import { getSlots, rangeError, typeError } from "../shared/intrinsics.js";
 import { parseTemporalCalendarString } from "./iso-parse.js";
-import { indexOf } from "../shared/lists.js";
 import {
   plainDateSlots,
   plainDateTimeSlots,
@@ -14,32 +14,14 @@ import {
   zonedDateTimeSlots,
 } from "./slots.js";
 
-/** AvailableCalendars, without the two aliases below. */
-const CALENDARS = [
-  "iso8601",
-  "buddhist",
-  "chinese",
-  "coptic",
-  "dangi",
-  "ethioaa",
-  "ethiopic",
-  "gregory",
-  "hebrew",
-  "indian",
-  "islamic-civil",
-  "islamic-tbla",
-  "islamic-umalqura",
-  "japanese",
-  "persian",
-  "roc",
-];
-
 /** CanonicalizeCalendar. */
 function canonicalizeCalendar(identifier: string): string {
   const lowercase = toLowercase(identifier);
   if (lowercase === "ethiopic-amete-alem") return "ethioaa";
   if (lowercase === "islamicc") return "islamic-civil";
-  if (indexOf(CALENDARS, lowercase) < 0) throw rangeError(`${identifier} is not a calendar`);
+  if (lowercase !== "iso8601" && findCalendar(lowercase) === undefined) {
+    throw rangeError(`${identifier} is not a calendar`);
+  }
   return lowercase;
 }
 
@@ -79,9 +61,4 @@ export function getTemporalCalendarIdentifierWithISODefault(item: PropertyBag): 
   if (slot !== undefined) return slot;
   const calendarLike = item.calendar;
   return calendarLike === undefined ? "iso8601" : toTemporalCalendarIdentifier(calendarLike);
-}
-
-/** Every calendar operation starts here: of the calendars, only iso8601 has arithmetic. */
-export function requireISOCalendar(calendar: string): void {
-  if (calendar !== "iso8601") throw rangeError(`the calendar ${calendar} is not supported`);
 }

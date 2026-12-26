@@ -94,6 +94,14 @@ export const DATE_TO_ISO_STRING = "toISOString";
 export const DATE_PART_TEXTS = ["toDateString", "toTimeString", "toUTCString"] as const;
 export type DatePartText = (typeof DATE_PART_TEXTS)[number];
 
+/** (#9605) The texts in the conventions of en-US, whatever the arguments: a language
+ * and options are the matter of the Intl library, whose methods replace these (§21.4.4.38 to .40). By position. */
+export const DATE_LOCALE_TEXTS = ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"] as const;
+export type DateLocaleText = (typeof DATE_LOCALE_TEXTS)[number];
+
+/** (#8903) §21.4.4.37: `toISOString` of any object whose primitive is no non-finite Number (`date-to-json.ts`). */
+export const DATE_TO_JSON = "toJSON";
+
 /** (#8297) ToDateString's method, which ToPrimitive of a Date calls (`valueOf` is a time method). */
 export const DATE_TO_STRING_METHOD = "toString";
 
@@ -107,6 +115,7 @@ export const DATE_CONTRACTS = Object.freeze([
   "js.object.date-iso-string",
   "js.object.date-to-string",
   "js.object.date-part-text",
+  "js.object.date-locale-text",
   "js.object.date-parse",
 ] as const);
 export type DateContract = (typeof DATE_CONTRACTS)[number];
@@ -117,6 +126,7 @@ export const DATE_FIELD_METHODS = [
   DATE_SET_YEAR,
   DATE_TO_ISO_STRING,
   ...DATE_PART_TEXTS,
+  ...DATE_LOCALE_TEXTS,
   ...(Object.keys(DATE_COMPONENT_SETTERS) as DateComponentSetter[]),
 ] as const;
 export type DateFieldMethod = (typeof DATE_FIELD_METHODS)[number];
@@ -124,4 +134,4 @@ export type DateFieldMethod = (typeof DATE_FIELD_METHODS)[number];
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 
 /** Every Date.prototype method the realm models with an algorithm. */
-export const DATE_METHODS = [...DATE_TIME_METHODS, DATE_TO_STRING_METHOD, ...DATE_FIELD_METHODS] as const;
+export const DATE_METHODS = [...DATE_TIME_METHODS, DATE_TO_STRING_METHOD, ...DATE_FIELD_METHODS, DATE_TO_JSON] as const;

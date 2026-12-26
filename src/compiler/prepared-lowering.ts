@@ -2,12 +2,15 @@
 //
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
+import type { CompileOptions } from "../index.js";
 import { type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
 import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
+import { askedPosition } from "../runtime/platform/host-functions.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
+import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
@@ -15,11 +18,14 @@ import { bundleArtifactHash } from "../bundle-manifest.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { emitBinary } from "../emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
+import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
+import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
 /** The hashes of the bodies a profile names, by function index. */
@@ -34,32 +40,25 @@ function profiledBodies(profile: ColdRegionProfile, raw: WasmModule): Map<number
   return hashes;
 }
 
-/** `started`: whether the program's top-level code ran to its end just now, so that the module begins behind it. */
-export interface LoweredPreparedProgram {
-  readonly module: WasmModule;
-  readonly started: boolean;
+type NeutralProgram = ReturnType<typeof neutralProgram<WasmModule>>;
+
+/** The objects of linear memory have no texts that grow in shared data. */
+function withCopyingConcat(program: NeutralProgram): NeutralProgram {
+  if (!program.copyingConcat) return program;
+  const { concat, ...definition } = program.copyingConcat;
+  const place = physicalFunctionIndex(program, concat);
+  const functions = program.functions.map((fn, index) => (index === place ? { ...fn, ...definition } : fn));
+  return { ...program, functions };
 }
 
-export function lowerPreparedProgram(
-  mod: WasmModule,
-  { backend, environment }: CompileTargetProfile,
+/** The passes over the closed program. `finish` answers the module that a profile names its places in. */
+function optimizeProgram(
+  program: NeutralProgram,
+  backend: CompileTargetProfile["backend"],
   options: PreparedProfileOptions,
   relocatableObject: boolean,
-  onLibrary: boolean,
-): LoweredPreparedProgram {
-  const program = neutralProgram(mod);
-  const command = environment === "wasi";
-  const lower = (neutral: typeof program, start?: StartModule): WasmModule => {
-    if (backend === "linear")
-      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start }));
-    const lowered = gcProgram(neutral);
-    return start ? evaluateStartup(lowered, start) : lowered;
-  };
-  // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
-  const finish = (passed: typeof program, start?: StartModule): WasmModule =>
-    lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start);
-  // The passes are for a closed module, and a library (#8635) is finished already.
-  if (onLibrary) return { module: finish(program), started: false };
+  finish: (passed: NeutralProgram) => WasmModule,
+): NeutralProgram {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
     program,
@@ -77,13 +76,60 @@ export function lowerPreparedProgram(
     options.truthinessProfiling?.mode !== "map"
   )
     passed = orderProfiledFields(passed, fieldOrderProfile);
+  return passed;
+}
+
+/** `started`: whether the program's top-level code ran to its end just now, so that the module begins behind it. */
+export interface LoweredPreparedProgram {
+  readonly module: WasmModule;
+  readonly started: boolean;
+  readonly regExpModule?: Uint8Array;
+}
+
+export function lowerPreparedProgram(
+  mod: WasmModule,
+  { backend, environment }: CompileTargetProfile,
+  options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
+  relocatableObject: boolean,
+  onLibrary: boolean,
+  regExpSlots?: readonly number[],
+): LoweredPreparedProgram {
+  if (backend === "linear" && onLibrary) throw new Error("a compiled library is for WasmGC only");
+  const emitted = neutralProgram(mod);
+  const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
+  const command = environment === "wasi";
+  const separate = options.regExpLink === "separate";
+  if (separate && (command || onLibrary || relocatableObject || !regExpSlots))
+    throw new Error("Separate RegExp needs a standalone Prepared program.");
+  const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
+  const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
+    if (backend === "linear")
+      return withTextMemory(
+        lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start, nestedCalls }),
+      );
+    const lowered = gcProgram(neutral);
+    return start ? evaluateStartup(lowered, start) : lowered;
+  };
+  // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
+  const { optimizes } = buildLimits(options.prefer);
+  // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
+  const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
+    optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
+  // The passes are for a closed module, and a library (#8635) is finished already.
+  if (onLibrary) return { module: finish(program), started: false };
+  // What a caller asked to be told about property reads comes from those passes too.
+  const passes = optimizes || options.propertyReadProfiling !== undefined;
+  const passed = passes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
+  const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
-  if (command) return { module: toWasiCommand(finish(passed)), started: false };
+  if (command) return { module: toWasiCommand(finish(passed), hidesTime), started: false };
   const services = options.hostServices;
   const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
-  const started = passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
-  return { module: services ? withHostServices(module) : module, started };
+  const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
+  const finished = services ? withHostServices(module, hidesTime) : module;
+  if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
+  return { module: finished, started };
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */
