@@ -79,6 +79,8 @@ Options:
                       linear  the linear-memory backend.
                     The JS host mode (web, node, deno, gc) left main with #8057
                     and lives on branch js-host-mode; naming it is an error.
+  --beside-linear   Write the program for linear memory too (<name>.linear.wasm),
+                    in one compile with --target standalone (#9824). IR path only.
   --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
                     no WASI). Forces nativeStrings: true and refuses to emit
                     wasm:js-string or env JS-host imports.
@@ -281,6 +283,7 @@ let guardKeys = false;
 let freezeBuiltIns = false;
 let jsStringBuiltins = false;
 let hideTime = false;
+let besideLinear = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
@@ -398,6 +401,8 @@ for (let i = 0; i < args.length; i++) {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
     hideTime = true;
+  } else if (arg === "--beside-linear") {
+    besideLinear = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -590,7 +595,13 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
-const irOnly = jsStringBuiltins ? "--js-string-builtins" : hideTime ? "--hide-time" : undefined;
+const irOnly = jsStringBuiltins
+  ? "--js-string-builtins"
+  : hideTime
+    ? "--hide-time"
+    : besideLinear
+      ? "--beside-linear"
+      : undefined;
 if (irOnly && ir === false) {
   console.error(`${irOnly} works on the IR path only, without --no-ir`);
   process.exit(1);
@@ -618,6 +629,7 @@ const compileOptions = {
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
+  ...(besideLinear ? { besideLinear } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -660,6 +672,9 @@ async function print(text: string): Promise<void> {
   await new Promise<void>((done) => process.stdout.write(text, () => done()));
 }
 
+/** The program for linear memory, if one was asked for. */
+const { linear } = result;
+
 const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const severity = e.severity === "warning" ? "warning" : "error";
   // #1929 — prefer the diagnostic's own source file when present (multi-file
@@ -668,8 +683,9 @@ const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
 };
 
-if (!result.success) {
-  for (const e of result.errors) printDiagnostic(e);
+for (const { success, errors } of linear ? [result, linear] : [result]) {
+  if (success) continue;
+  for (const e of errors) printDiagnostic(e);
   process.exit(1);
 }
 
@@ -810,6 +826,15 @@ if (emitWasm) {
     console.log(`${enginePath}  (${result.regExpModule.byteLength} bytes)`);
   }
   emittedWasmPath = wasmPath;
+}
+
+if (linear) {
+  const wasmPath = resolve(dir, `${name}.linear.wasm`);
+  writeFileSync(wasmPath, linear.binary);
+  console.log(`${wasmPath}  (${linear.binary.byteLength} bytes)`);
+  const helperPath = resolve(dir, `${name}.linear.imports.js`);
+  writeFileSync(helperPath, linear.importsHelper);
+  console.log(`${helperPath}  (${linear.importsHelper.length} chars)`);
 }
 
 if (result.wat) {

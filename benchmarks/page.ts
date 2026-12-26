@@ -40,8 +40,8 @@ class MockDocument {
 export const mockDocument = new MockDocument() as MockDocument & Document;
 
 /** An instance of a module that was compiled with `usesPage`. */
-export function startOnPage(module: WebAssembly.Module): WebAssembly.Instance {
-  const page = new PageHost({ domRoot: mockDocument }, () => instance.exports as Record<string, Function>);
+export function startOnPage(module: WebAssembly.Module, domRoot: Document = mockDocument): WebAssembly.Instance {
+  const page = new PageHost({ domRoot }, () => instance.exports as Record<string, Function>);
   const instance: WebAssembly.Instance = new WebAssembly.Instance(module, {
     [EMBEDDER_PAGE.module]: { [EMBEDDER_PAGE.name]: page.exchange },
   });
