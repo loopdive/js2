@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * A sloppy text that an indirect eval runs for a strict caller, whose code cannot hold it: a call of the function that
- * the built-in `Function` makes of the text at the script's start, before code can replace it. Both run in the global scope with the global object as `this`. A function
- * has an `arguments` of its own, so the stores into a global of that name are written as stores into the property.
+ * the built-in `Function` makes of the text at the script's start, before code can replace it. Both run in the global
+ * scope with the global object as `this`. A function has an `arguments` of its own, so the stores into a global of that
+ * name are written as stores into the property.
  */
 import { isNonReferenceName, isPlainAssignmentTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
@@ -12,13 +13,19 @@ import type { TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { callMadeAtScriptStart, type EvalRewrite } from "./eval-rewrite.js";
+import { hasFunctionText } from "./function-site-texts.js";
+import { propertiesBeside } from "./function-text-scope.js";
 import type { EvalTextSite } from "./literal-eval-site.js";
 import { storedByScript } from "./script-stores.js";
 
-/** The call; undefined where the script's own `Function` hides the built-in from its start. */
+/**
+ * The call; undefined where the script's own `Function` hides the built-in from its start, or where the program cannot
+ * hold the function.
+ */
 export function sloppyFunctionCall(script: ts.SourceFile, rewrite: EvalRewrite, body: string): string | undefined {
-  if (hidesGlobal(script, "Function")) return undefined;
-  return callMadeAtScriptStart(rewrite, `Function(${JSON.stringify(storedByScript(script, rewrite.atScript, body))})`);
+  const text = storedByScript(script, rewrite.atScript, body);
+  if (hidesGlobal(script, "Function") || !hasFunctionText([text], propertiesBeside(script))) return undefined;
+  return callMadeAtScriptStart(rewrite, `Function(${JSON.stringify(text)})`);
 }
 
 /** Whether a declaration of `script` stands for the built-in global `name` from the script's start. */
