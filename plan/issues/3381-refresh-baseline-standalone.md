@@ -1,10 +1,11 @@
 ---
 id: 3381
 title: "refresh-baseline.yml refreshes HOST only, never standalone — public standalone number strands stale"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-17
-updated: 2026-07-17
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -119,3 +120,7 @@ below).
 - **Trap-growth gate stays host-only.** `promote-baseline` runs the #3335
   trap-growth check on the host JSONL only; refresh-baseline already does the
   same. Standalone is not added to that gate, preserving parity.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `7d9b4e4238` (2026-07-17).

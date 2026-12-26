@@ -1,10 +1,11 @@
 ---
 id: 7515
 title: "`(void 0 as any) === (void 0)` is false on the IR default lane"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 task_type: bug
@@ -83,3 +84,7 @@ It is still a wrong value on the IR lane, so it is fixed (lead, 2026-11-26).
   - the 13 playground examples × default/standalone: 26/26 hashes identical;
   - `prepared-byte-identity.mts`: 804/804 identical.
 - 40 related test files (grep: `void 0`, undefined-compare): the failure set is the same with and without the change (81 pre-existing failures in 20 files), so this change adds none.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `4d2701dfc4` (2026-11-26).

@@ -202,7 +202,8 @@ function generateDts(
 
 // ── Imports helper generation ────────────────────────────────────────
 
-function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1): string {
+function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, separateRegExp = false): string {
+  const link = separateRegExp ? ["  linkRegExpModule(result.instance, options?.regExpModule);"] : [];
   const manifestJson = JSON.stringify(adapterManifest, null, 2);
   const hasOwnProtoKey =
     Object.prototype.hasOwnProperty.call(adapterManifest.exportSignatures, "__proto__") ||
@@ -219,6 +220,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1): st
     "// typed arrays, native strings). Reach for the raw `instance.exports` only",
     "// when you want the opaque WasmGC handles.",
     "",
+    ...(separateRegExp ? ['import { linkRegExpModule } from "@loopdive/js2/runtime";'] : []),
     'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "@loopdive/js2/runtime";',
     "",
     `const adapterManifest = ${manifestExpression};`,
@@ -244,6 +246,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1): st
     "export async function instantiateBytes(wasmBytes, deps, options) {",
     "  const imports = createImports(deps, options);",
     "  const result = await instantiateWasm(wasmBytes, imports.env, imports.string_constants, imports.string_constants16);",
+    ...link,
     "  if (imports.setInstance) imports.setInstance(result.instance);",
     "  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };",
     "}",
@@ -251,6 +254,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1): st
     "export async function instantiateFromResponse(response, deps, options) {",
     "  const imports = createImports(deps, options);",
     "  const result = await instantiateWasmStreaming(response, imports.env, imports.string_constants, imports.string_constants16);",
+    ...link,
     "  if (imports.setInstance) imports.setInstance(result.instance);",
     "  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };",
     "}",

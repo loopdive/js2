@@ -19,11 +19,11 @@ import {
   type Uint8ArrayTextAlphabet,
 } from "../../shared/contracts/uint8-array-text.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
+import { NATIVE_STRING_MAX_LENGTH, STRING_TOO_LONG } from "../../shared/contracts/longest-string.js";
 import type { IrType } from "../core/types.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
-import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
+import { arrayLength, requireInBounds, requireWriteAccess } from "./dynamic-array-like.js";
 import { incompatibleReceiver, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -35,6 +35,7 @@ import {
   typeErrorThen,
 } from "./dynamic-realm-calls.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
+import { byLiteral } from "./string-operands.js";
 import { allocated } from "./dynamic-typed-array-elements.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
@@ -66,18 +67,8 @@ const oneOf = (name: string, values: readonly string[]): OptionValue => ({
   absent: (result) => i32Const(0, result),
   of: (b, instr, value, result) => {
     const invalid = typeErrorSelection(b, instr, `The ${name} option must be one of: ${values.join(", ")}`, I32);
-    const matched = values.reduceRight<Arm>(
-      (otherwise, text, position) => (r) => {
-        const [native, candidate, same] = [b.fresh(), b.fresh(), b.fresh()];
-        return [
-          b.text(text, native),
-          carried(native, candidate),
-          b.intrinsic(instr, "js.value.strict_eq", [value, candidate], same),
-          b.branch(same, (s) => [i32Const(position, s)], otherwise, r, I32),
-        ];
-      },
-      invalid,
-    );
+    const positions = values.map((text, position): [string, Arm] => [text, (r) => [i32Const(position, r)]]);
+    const matched = byLiteral(b, instr, value, positions, invalid, I32);
     return b.answeringProxies.kindChain(
       instr,
       value,
@@ -184,7 +175,8 @@ function whereString(b: ObjectStaticBuilders, instr: IrInstr, text: IrValueId | 
 
 /**
  * ValidateUint8Array (§23.3.2) of the receiver of `call` to `method`, then `whole`: RequireInternalSlot
- * ([[TypedArrayName]]) and the TypeError where the name is not "Uint8Array".
+ * ([[TypedArrayName]]), the TypeError where the name is not "Uint8Array" and (#9725) for a method that writes, where its
+ * buffer is immutable.
  */
 function validateUint8Array(
   b: ObjectStaticBuilders,
@@ -194,13 +186,14 @@ function validateUint8Array(
   result: IrValueId,
 ): IrInstr[] {
   const other: Arm = (r) => typeErrorAnswer(b, call.instr, incompatibleReceiver("Uint8Array", method), r);
+  const valid: Arm = (r) => [...requireWriteAccess(b, call.receiver, method), ...whole(r)];
   const uint8Array: Arm = (r) => {
     const [element, uint8, same] = [b.fresh(), b.fresh(), b.fresh()];
     return [
       realmCall("js.object.typed-array-element", [call.receiver], element),
       i32Const(UINT8, uint8),
       booleanOf("i32.eq", element, uint8, same),
-      b.branch(same, whole, other, r, CARRIER),
+      b.branch(same, valid, other, r, CARRIER),
     ];
   };
   return requireReceiverBrand(b, call, REALM_BRAND.typedArray, "Uint8Array", method, uint8Array, result);
@@ -324,7 +317,7 @@ const to =
           booleanOf("f64.lt", longest, length, tooLong),
           b.branch(
             tooLong,
-            (s) => rangeErrorAnswer(b, instr, "Invalid string length", s),
+            (s) => rangeErrorAnswer(b, instr, STRING_TOO_LONG, s),
             (s) => [realmCall("js.object.uint8-array-encode", [receiver, alphabet, omitPadding], s)],
             r,
             CARRIER,

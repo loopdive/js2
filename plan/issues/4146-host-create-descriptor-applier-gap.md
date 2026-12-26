@@ -1,10 +1,11 @@
 ---
 id: 4146
 title: "Object.create's dynamic descriptor route neither honours nor validates accessors in the JS-host lane (mirror gap in standalone defineProperty)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-04
-updated: 2026-08-04
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -71,3 +72,7 @@ than encoding the bug in a host-lane assertion.
 - [ ] The eight standalone-only cases in `tests/issue-4061.test.ts` move back
       into the both-lanes loop, and the host-gap note there is deleted.
 - [ ] Report test262 flips with denominators, per lane.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

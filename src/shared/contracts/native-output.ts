@@ -15,14 +15,14 @@ function numberFunction(exports: Exports | undefined, name: string): NumberFunct
   return typeof value === "function" ? (value as NumberFunction) : undefined;
 }
 
-function textOf(unitAt: NumberFunction, length: number): string {
+function textOf(unitAt: NumberFunction, length: number, from = 0): string {
   let text = "";
-  for (let index = 0; index < length; index++) text += String.fromCharCode(unitAt(index) & 0xffff);
+  for (let index = from; index < length; index++) text += String.fromCharCode(unitAt(index) & 0xffff);
   return text;
 }
 
-/** Everything the module printed. A module without a text sink of its own printed nothing here. */
-export function printedText(exports: Exports | undefined): string {
+/** Everything the module printed, or what follows the first `from` code units of it. A module without a text sink of its own printed nothing here. */
+export function printedText(exports: Exports | undefined, from = 0): string {
   const prepare = numberFunction(exports, "__stdout_prepare");
   const unitAt = numberFunction(exports, "__stdout_char");
   if (!prepare || !unitAt) return "";
@@ -32,7 +32,7 @@ export function printedText(exports: Exports | undefined): string {
   } catch {
     return "";
   }
-  return textOf(unitAt, length);
+  return textOf(unitAt, length, from);
 }
 
 /** The thrown value as the module's own `String(x)` spells it; null: the module cannot, or the text is empty. */

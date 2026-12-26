@@ -170,6 +170,17 @@ export const accessorFunction = (
     implementation,
     legacy,
   );
+/** The functions of the native accessor property `key` of `parent`, each held on its own; `legacy`: an Annex B member's. */
+export const accessorPairRows = (
+  parent: string,
+  key: string,
+  halves: Readonly<Record<"get" | "set", { readonly id: string; readonly needs: readonly string[] }>>,
+  legacy = false,
+): readonly NativeRealmIntrinsic[] =>
+  (["get", "set"] as const).map((half) => {
+    const { id, needs } = halves[half];
+    return { ...accessorFunction(half, id, key, `${parent}.${key}`, needs, "native", legacy), heldWith: id };
+  });
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const methodProperties = (parent: string, rows: readonly RealmMethod[], enumerable = false) =>
   rows.map(([name]) => reference(name, realmMethodId(parent, name), true, true, enumerable));

@@ -1,10 +1,11 @@
 ---
 id: 7221
 title: "Compound assignment on fields: remaining wrong results after #7214"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -37,3 +38,7 @@ same on main:
 2. Fix in `src/codegen/expressions/operator-assignment.ts` and the static-field
    path, reusing binary-operator lowering for the value.
 3. One test row per bullet.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7221.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

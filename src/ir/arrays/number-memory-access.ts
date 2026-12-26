@@ -6,9 +6,8 @@
 import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
-import { irVec } from "../core/types.js";
 import type { NumberMemory } from "../dynamic/source-number-buffers.js";
-import { type IrType, irVal, type IrValueId } from "../nodes.js";
+import { irVal, type IrValueId } from "../nodes.js";
 import { i32 } from "./place-loops.js";
 
 /** Reads and stores elements whose places are in range. */
@@ -27,10 +26,6 @@ export interface NumberMemoryHost {
 }
 
 const IN_BOUNDS = { inBounds: true } as const;
-
-/** The type of a typed array that is a value. */
-export const typedArrayType = ({ element }: Pick<NumberMemory, "element">): IrType =>
-  irVec(irVal({ kind: BUFFER_LAYOUTS[element].storage }), true);
 
 /** The memory `array` evaluates to. */
 export function accessMemory(array: ts.Expression, memory: NumberMemory, host: NumberMemoryHost): NumberMemoryAccess {

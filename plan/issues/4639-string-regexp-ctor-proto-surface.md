@@ -1,10 +1,11 @@
 ---
 id: 4639
 title: "ES5 standalone: String/RegExp constructor+prototype surface — new String(obj) ToPrimitive, proto.constructor as ctor, RegExp flags as proto accessors, builtin static expando CE (~37 rows)"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-23
-updated: 2026-08-25
+updated: 2026-12-25
 assignee: dev-4639
 priority: high
 horizon: m
@@ -548,3 +549,7 @@ them constructs a callable in a `[[Prototype]]` slot. Run
 `tests/issue-4637.test.ts` too (verified present on their branch
 `issue-4637`, head `7ea2a1bcb`). A merger who runs only this lane's pins and
 sees green has checked one direction of a two-directional interaction.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `240fdcd86e` (2026-08-25).

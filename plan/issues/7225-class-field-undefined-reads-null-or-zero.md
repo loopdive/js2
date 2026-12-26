@@ -1,10 +1,11 @@
 ---
 id: 7225
 title: "A class field that holds `undefined` reads back as `null` / `0` / `false`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -39,3 +40,7 @@ old (field-less) path; fixing this lifts that exclusion.
    externref/dynamic carrier, or a presence bit) and measure JSON/keys/`in`.
 2. Apply it to explicit fields first, then drop the #7215 exclusion.
 3. Tests on 3 lanes against node, including JSON and `Object.keys`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7225.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

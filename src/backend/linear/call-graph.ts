@@ -7,6 +7,8 @@ import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 
+type DirectCall = Extract<NeutralInstr, { op: "call" }>;
+
 export interface Calls {
   readonly functions: ReadonlySet<number>;
   /** It calls a function value. */
@@ -18,9 +20,12 @@ export class CallGraph {
   readonly #callers: readonly number[][];
   /** The functions that call a function value. */
   readonly #callingAny: readonly number[];
+  readonly #follows: (call: DirectCall) => boolean;
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>) {
+  /** `follows` tells the calls that count, by default all. */
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, follows: (call: DirectCall) => boolean = () => true) {
     this.#program = program;
+    this.#follows = follows;
     this.#callers = program.functions.map(() => []);
     this.#callingAny = program.functions.flatMap(({ body }, index) => {
       const { functions, any } = this.calls(body);
@@ -34,19 +39,20 @@ export class CallGraph {
     const functions = new Set<number>();
     let any = false;
     walkInstructionDag(code, (instr) => {
-      if (instr.op === "call" || instr.op === "return_call")
-        functions.add(physicalFunctionIndex(this.#program, instr.funcIdx));
-      else any ||= instr.op === "function.call" || instr.op === "function.tail_call";
+      if (instr.op === "call" || instr.op === "return_call") {
+        if (instr.op === "return_call" || this.#follows(instr))
+          functions.add(physicalFunctionIndex(this.#program, instr.funcIdx));
+      } else any ||= instr.op === "function.call" || instr.op === "function.tail_call";
     });
     return { functions, any };
   }
 
-  /** The `targets` and every function whose calls may lead to one of them. */
-  reaching(targets: readonly number[]): ReadonlySet<number> {
+  /** The `targets` and every function whose calls may lead to one of them. None of `except` is one, nor leads to one. */
+  reaching(targets: readonly number[], except: ReadonlySet<number> = new Set()): ReadonlySet<number> {
     const reaching = new Set<number>();
     const pending = targets.length ? [...targets, ...this.#callingAny] : [];
     for (let index = pending.pop(); index !== undefined; index = pending.pop()) {
-      if (reaching.has(index)) continue;
+      if (reaching.has(index) || except.has(index)) continue;
       reaching.add(index);
       pending.push(...this.#callers[index]!);
     }

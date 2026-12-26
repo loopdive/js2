@@ -1,10 +1,10 @@
 ---
 id: 2527
 title: "Core-wasm module linking (shared store + canonical rec-group) for host-API shims and the shared runtime — CHOSEN approach"
-status: in-progress
+status: ready
 sprint: 67
 created: 2026-06-20
-updated: 2026-08-27
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 reasoning_effort: high
@@ -514,3 +514,7 @@ Split from the #389-driven modularization discussion. The Component Model + WIT
 alternative is #2525 (deferred). Corrects an earlier framing that called GC
 cross-module sharing "blocked" — it is not; runtimes canonicalize identical
 structs.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-06. The open points above are unchanged.

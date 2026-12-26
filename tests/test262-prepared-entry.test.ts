@@ -29,8 +29,8 @@ const GRAPH = Object.freeze({
   "./fixture.ts": "export function twice(x: number): number { return x * 2; }\n",
   "./entry.ts":
     'import { twice } from "./fixture"; export function answer(x: number): number { return twice(x) + 1; }\n',
-  // An additional provided root must be analyzed/prepared, too.
-  "./extra.ts": "export function extra(): number { return 9; }\n",
+  // An additional provided root must be analyzed/prepared, too. (#9577) Its call keeps the function in the program.
+  "./extra.ts": "export function extra(): number { return 9; }\nextra();\n",
 });
 const options = (target: "standalone" | "linear" = "standalone"): Test262CompileOptions => ({
   wholeProgram: REQUEST,

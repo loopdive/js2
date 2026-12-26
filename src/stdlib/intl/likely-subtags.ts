@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — the algorithms "Add Likely Subtags" and "Remove Likely Subtags" of UTS 35.
-import { sliceText } from "../shared/intrinsics.js";
+import { positionOf, sliceText } from "../shared/intrinsics.js";
 import type { BaseSubtags } from "./language-id.js";
 import { LIKELY_SUBTAGS } from "./locale-data.js";
-import { positionOf } from "./intrinsics.js";
-import { lookup } from "./table.js";
+import { lookup } from "../shared/table.js";
 
 /** The most specific entry of the table for the subtags, or the empty text. */
 function likelyTag(language: string, script: string, region: string): string {

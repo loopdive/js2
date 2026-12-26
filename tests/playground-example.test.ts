@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateStandalone } from "../website/playground/standalone-embedder.js";
+
+// The playground names no compiler path, so these tests take the default of a user.
+beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
 
 // Follow the raw import used by the editor so this test cannot silently keep
 // exercising an old example after the playground's default changes.
@@ -21,14 +24,14 @@ function price(year: number, month: number, day: number): number {
 
 describe.each(["standalone", "linear"] as const)("playground default example on %s", (target) => {
   it("compiles, renders the calendar, and runs its date-selection and navigation callbacks", async () => {
-    const result = await compile(source, { ir: true, target, deferTopLevelInit: true });
+    const result = await compile(source, { target, deferTopLevelInit: true });
     expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
 
     const { window } = new JSDOM("<body><p>stale</p></body>");
     const { body } = window.document;
     const logs: string[] = [];
     // As Run in the playground, with the clock stopped at one instant.
-    const { exports, flushStdout } = await instantiateStandalone(result, {
+    const { exports } = await instantiateStandalone(result, {
       page: body,
       dateNow: () => Date.parse("2026-12-15T12:00:00Z"),
       onStdout: (line) => logs.push(line),
@@ -68,7 +71,6 @@ describe.each(["standalone", "linear"] as const)("playground default example on 
     expect(total.textContent).toBe(`${price(2026, 11, 10) + price(2026, 11, 11) + price(2026, 11, 12)} €`);
     expect(dayCell(11).style.background).toBe("rgb(51, 51, 51)");
     fire(totalFooter!.children[1]!, "click");
-    flushStdout();
     expect(logs).toEqual(["saved 10-13"]);
 
     fire(footer!.children[0]!, "click");

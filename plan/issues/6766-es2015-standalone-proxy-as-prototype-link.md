@@ -1,10 +1,10 @@
 ---
 id: 6766
 title: "ES2015 standalone: a Proxy as [[Prototype]] — link carrier in `$Object.$proto`, per-hop trap dispatch, receiver-threaded [[Set]]"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-30
-updated: 2026-09-30
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -548,3 +548,7 @@ not this change. One further row
 (`built-ins/JSON/stringify/replacer-array-proxy-revoked-realm.js`) first
 failed on "quickjs provider is not built"; after
 `npx tsx scripts/build-quickjs-eval-provider.mjs` it passes.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-30. The open points above are unchanged.

@@ -6,6 +6,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { subtypesOf } from "./canonical-gc-types.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 /** Only the authenticated native dispatch can carry a checked parent into a nested
@@ -67,13 +68,7 @@ export function asciiDispatchParent(
     initialized.then[0]?.op !== "return"
   )
     return;
-  const descendants = new Set([canonical[slots.object]!]);
-  for (const { typeIndex, definition } of indexPhysicalTypes(mod.types).entries) {
-    const base =
-      definition.kind === "sub" ? definition.superType : definition.kind === "struct" ? definition.superTypeIdx : null;
-    if (typeof base === "number" && base >= 0 && descendants.has(canonical[base]!))
-      descendants.add(canonical[typeIndex]!);
-  }
+  const objects = subtypesOf(indexPhysicalTypes(mod.types).entries, canonical, slots.object);
   // Both locals are initialized in the native entry block, never in a
   // shared child array or a loop that could assign them after the proof.
   const writes = (op: NeutralInstr, local: number) =>
@@ -108,9 +103,7 @@ export function asciiDispatchParent(
           op.op === "function.call" ||
           op.op === "function.tail_call" ||
           (op.op === "global.set" && op.index === slots.state) ||
-          (op.op === "record.set" &&
-            descendants.has(canonical[op.type]!) &&
-            (op.field === O.proto || op.field === O.flags))
+          (op.op === "record.set" && objects.has(op.type) && (op.field === O.proto || op.field === O.flags))
         )
           safe = false;
       },

@@ -601,10 +601,13 @@ function entries(
   const { values } = owner.dependencies;
   const selected = [
     ...anyCallableSignatures(callables),
-    ...callables.entries.map((row) => ({
-      binding: row.signature,
-      returnType: row.source.closureSubtype?.signature.returnType,
-    })),
+    // (#9173) No dispatcher gets a closure whose calls are all known.
+    ...callables.entries
+      .filter(({ source }) => !source.closureSubtype?.isOnlyCalledDirectly)
+      .map(({ signature, source }) => ({
+        binding: signature,
+        returnType: source.closureSubtype?.signature.returnType,
+      })),
   ];
   const arms = selected.map(({ binding, returnType }): NativeClosureMethodEntry => {
     const info = binding.info;

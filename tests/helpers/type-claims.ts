@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
+import { wrappedSource } from "../../scripts/lib/wrapped-source.mts";
 import { typeName } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { isStoreTarget } from "../../src/shared/binding-writes.ts";
@@ -78,22 +79,6 @@ function calledWith(node: ts.Expression, value: unknown): { call: ts.CallExpress
     : undefined;
 }
 
-/** `source` with a call of `check` around each expression. */
-function instrument(source: string, stated: readonly { readonly node: ts.Node }[]): string {
-  const marks = stated.flatMap(({ node }, index) => [
-    { at: node.getStart(), length: node.getWidth(), text: `(__check(${index},(` },
-    { at: node.end, length: -node.getWidth(), text: ")))" },
-  ]);
-  // Where one ends, the next begins; and the longer one is outside.
-  marks.sort((a, b) => a.at - b.at || Math.sign(a.length) - Math.sign(b.length) || b.length - a.length);
-  let [out, from] = ["", 0];
-  for (const { at, text } of marks) {
-    out += source.slice(from, at) + text;
-    from = at;
-  }
-  return out + source.slice(from);
-}
-
 /** What an object has that its layout does not say; before its constructor is done, fields can still be missing. */
 export function differsFrom({ fields }: SealedLayout, value: object, isDone: boolean): string | undefined {
   const own = Object.getOwnPropertyDescriptors(value);
@@ -164,7 +149,8 @@ export async function checkClaims(source: string): Promise<Checked> {
     return value;
   };
   // The exports are not needed to run a module.
-  const code = instrument(source, stated).replace(/^export (?:default |\{.*)?/gm, "");
+  const wraps = stated.map(({ node }, index) => ({ node, before: `(__check(${index},(`, after: ")))" }));
+  const code = wrappedSource(source, wraps).replace(/^export (?:default |\{.*)?/gm, "");
   const AsyncFunction = (async () => {}).constructor as FunctionConstructor;
   const names = ["__check", "require", "module", "exports"];
   const run = ts.isExternalModule(entryFile)

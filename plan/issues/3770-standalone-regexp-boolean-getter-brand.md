@@ -1,11 +1,12 @@
 ---
 id: 3770
 title: "Standalone RegExp flag getters lose the boolean value brand"
-status: in-review
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/codex-es5-regexp-boolean-getters
 sprint: current
 created: 2026-07-28
-updated: 2026-07-28
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: easy
@@ -52,3 +53,7 @@ getter brand checks, cross-realm behavior, or UnicodeSets matching semantics.
   IR class discovery before reaching RegExp lowering.
 - Typecheck, Prettier, scoped Biome lint, oracle, LOC/function budgets, IR
   fallback/IR-only/adoption, codegen fallback, and issue-integrity gates pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3768 (`10dbe3c96f`, 2026-07-28).

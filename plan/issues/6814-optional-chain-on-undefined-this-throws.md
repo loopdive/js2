@@ -1,10 +1,11 @@
 ---
 id: 6814
 title: "codegen: `this?.x` with no receiver (extracted method, strict module) throws a TypeError on the host lane — JS short-circuits to `undefined`"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: easy
@@ -51,3 +52,7 @@ and `this.x` throws at the access site, which is also spec-exact).
   `String(m())`) on both lanes; `this.x` without `?.` still throws a catchable
   TypeError.
 - Row added to `tests/issue-6789.test.ts`.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

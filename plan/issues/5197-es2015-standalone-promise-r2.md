@@ -1,10 +1,11 @@
 ---
 id: 5197
 title: "ES2015 standalone promise — r2 residual pass"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-29
-updated: 2026-09-30
+updated: 2026-12-25
 loc-budget-allow:
   # 2026-09-30 (r3 plan, Steps 1-7 — Fable lane; Opus implements): the heavy
   # bodies (SpeciesConstructor ladder, NewPromiseCapability(S) through the
@@ -2784,3 +2785,7 @@ count 613, expected 612): step 4 had imported `BFN_STATE_FIELD_IDX` from
 `closure-layouts` into `resolution-bodies.ts`; the index is now a local
 constant (the layout `buildPromiseSettleClosureValue` already asserts), which
 keeps main's edge count.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `0f136faea1` (2026-09-30); 28 of the 28 test262 files it names pass in the standalone baseline of 2026-12-25.

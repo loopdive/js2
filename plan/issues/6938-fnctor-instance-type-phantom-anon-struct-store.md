@@ -1,10 +1,10 @@
 ---
 id: 6938
 title: "Octane richards: `next.link = this` throws/traps on a non-null receiver — a JSDoc `@param {Packet}` on a function declaration mints a phantom `__anon_N` struct for the fnctor instance type, and the member-store path pins to it"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-10-10
-updated: 2026-10-10
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -305,3 +305,7 @@ overlap check: `src/codegen/index.ts` — `ensureStructForType` (13388) and the
   none touch `ensureStructForType`, `resolveStructName` or fnctor instance
   registration; no PR adds a `plan/issues/6938-*` file.
 - #874 is the Octane umbrella; this is its first richards finding.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

@@ -16,7 +16,7 @@ export interface ObjectType {
   readonly kind: "struct" | "array";
   /** An array has one slot here for all its elements. */
   readonly slots: readonly Slot[];
-  /** Whether its slots begin as null again, whatever the start put there. */
+  /** Whether its references begin as null again, whatever the start put there. */
   readonly isCache: boolean;
   /** How many types it extends. */
   readonly depth: number;

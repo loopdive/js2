@@ -1,10 +1,10 @@
 ---
 id: 5199
 title: "ES2015 standalone generators — r2 residual pass"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-29
-updated: 2026-09-13
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -626,3 +626,7 @@ do not mark it ready solely from these local checks.
 
 Full resumption details and exact local commands are in
 [the 2026-09-12 rescue handoff](../log/2026-09-12-es2015-generator-protocol-rescue-handoff.md).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-13. The open points above are unchanged.

@@ -1,7 +1,8 @@
 ---
 id: 3623
 title: "The `collectDeclarations` allow-list is a vacuity generator: make the silent fall-through loud, and enumerate what it still drops"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 priority: high
 horizon: l
@@ -152,3 +153,7 @@ Doing that flip in the same window as the enumeration would be exactly the
 - [x] The step is byte-neutral (records only; nothing new collected)
 - [x] What else is dropped today is **enumerated**, observable vs inert
 - [ ] Part 2: flip `unhandled` to compiled, with the measured/declared landing
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-06. The open points above are unchanged.

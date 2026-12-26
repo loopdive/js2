@@ -398,7 +398,7 @@ export class LinearEmitter implements BackendEmitter {
   }
 
   emitUnary(op: IrUnop, out: LoweredInstr[]): void {
-    out.push({ op });
+    out.push({ op } as Instr);
   }
 
   emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {

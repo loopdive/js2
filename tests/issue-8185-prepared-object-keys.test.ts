@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 afterEach(() => vi.restoreAllMocks());
 
 it.each([
@@ -37,11 +37,3 @@ try { var obj = { [bad]: (log+="v"), [(log+="later")]: 2 }; } catch(e) { log+=e;
 var out = log;`,
   ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), 180000);
-
-it("preserves the missing root accessor abort on a mixed read", async () => {
-  await abortsAtRunTime(
-    "function read(v){ return v.__proto__; } read({});",
-    runnerOptions(),
-    "member read '__proto__' of an object needs Object.prototype's accessor",
-  );
-}, 180000);

@@ -2,9 +2,10 @@
 id: 3887
 slug: proto-member-refusal-never-raises
 title: "Standalone: body-less prototype members answer null instead of raising TypeError, across brands"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-07-31
-updated: 2026-07-31
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -202,3 +203,7 @@ movement discovered in `merge_group` is a park.
   TypeError. Same "TypeError never raised" family, separate defect.
 - **#3877** — the assigned-`String.prototype`-method matrix that surfaced this.
 - **#3885** — the instrument-control rule that made the measurement trustworthy.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3887.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

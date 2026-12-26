@@ -1,10 +1,11 @@
 ---
 id: 6856
 title: "standalone: a TS class overriding `get(k: any)` on a Map subclass makes every `Map#get(...) === <number>` fold to false"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-05
-updated: 2026-10-05
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -39,3 +40,7 @@ source as JS (`allowJs`) answers correctly once #6754's `super.get` fix is in.
 
 Both functions return the Node answers on the standalone lane. Add a
 regression test that fails on the parent commit.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6856.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

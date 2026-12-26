@@ -2,6 +2,7 @@
 //
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import type ts from "typescript";
+import { decoratorsOf } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
@@ -106,9 +107,7 @@ export class Definitions {
   /** A decorator can put anything in the place of what it stands on. */
   #decorated(node: ts.ClassLikeDeclaration, objects: Known): Known {
     const { flow, names } = this.evaluation;
-    const decorators = [node, ...node.members].flatMap((each) =>
-      api.canHaveDecorators(each) ? (api.getDecorators(each) ?? []) : [],
-    );
+    const decorators = [node, ...node.members].flatMap(decoratorsOf);
     if (decorators.length === 0) return NONE;
     const replaced = open("class with a decorator", node);
     flow.outside.handOutLoose(
@@ -130,9 +129,13 @@ export class Definitions {
 
   /** Creates a property with its object; `isAlways` where nothing can see the object without it. */
   define(target: Known, keys: readonly Key[], value: Known, isAlways: boolean): void {
-    for (const key of keys) this.evaluation.flow.store(target, key, value);
-    const [name] = keys;
-    if (isAlways && keys.length === 1 && typeof name === "string")
-      for (const object of objectsOf(target)) object.always(name);
+    for (const key of keys) this.evaluation.flow.define(target, key, value);
+    const names = keys.filter((key) => typeof key === "string");
+    const isCertain = keys.length === 1;
+    for (const object of objectsOf(target))
+      for (const name of names) {
+        object.definesItself(name, isCertain);
+        if (isAlways && isCertain) object.always(name);
+      }
   }
 }

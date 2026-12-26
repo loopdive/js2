@@ -393,7 +393,7 @@ passes (#6486 P3e, run 35178155322).
   - `HANGING_TESTS` (an explicit per-path set — compiler hangs)
   - `language/import/import-defer/` (proposal, no harness), off the IR path only (#9306)
   - anything `classifyTestScope` calls a **proposal**, unless `TEST262_INCLUDE_PROPOSALS=1`
-  - one **feature** skip only: `IsHTMLDDA`. (`top-level-await` was listed here
+  - no **feature** (#9722: `IsHTMLDDA` runs too). (`top-level-await` was listed here
     until 2026-08-15 but is NOT skipped — `shouldSkip` has no such branch;
     `tests/test262-runner.ts` ~L3269 explicitly HANDLES those files via the
     #1612 synchronous TLA wrapper, so they run and count. The stale line

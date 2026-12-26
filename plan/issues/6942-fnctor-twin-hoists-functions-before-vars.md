@@ -1,11 +1,11 @@
 ---
 id: 6942
 title: "fnctor constructor twin hoists nested function declarations before `var` locals exist — a ctor local captured by a nested function reads as null/0 (Octane regexp)"
-status: in-progress
+status: ready
 assignee: ttraenkler/claude-session-c-octane-fnctor-twin-hoist-20261010
 sprint: current
 created: 2026-10-10
-updated: 2026-10-10
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -235,3 +235,7 @@ and standalone — calls still reach the native RNG. With regexp.js's RNG routed
 through a plain global, standalone reproduces node's checksum exactly (every
 per-block sum matches). Status stays `in-progress` until that defect lands and
 the full benchmark passes; it needs its own issue.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

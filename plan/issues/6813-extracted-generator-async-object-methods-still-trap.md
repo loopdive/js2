@@ -1,10 +1,11 @@
 ---
 id: 6813
 title: "codegen: an extracted object-literal generator or async method (`const g = obj.gen; g()`) still traps uncatchably — #6789 only gave the plain-method trampoline a catchable null-receiver arm"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -59,3 +60,7 @@ returned promise's rejection, not a synchronous throw.
 - The probe prints `"gen-caught,async-ok"` and a second export called after
   the catches still works (instance survives).
 - Rows added to `tests/issue-6789.test.ts`; `pnpm run -s test:guard` unchanged.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6813.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

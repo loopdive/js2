@@ -12,7 +12,7 @@
 // `any` sink. This step adds two HI guards (mirroring #2766 / #2780 / #2781's
 // prove-then-specialize shape) that reuse #2781's `classifyPrimitiveProof`:
 //
-//   - DECLARATION gate (`proveUnboxedNumberLocal`): keep the local unboxed only
+//   - DECLARATION gate (`src/legacy/ir-bridge/scalar-local-proof.ts`, #9382): keep the local unboxed only
 //     when its TS type is provably a pure number; otherwise demote to the SAFE
 //     boxed legacy lowering. Scoped to the `f64` representation ONLY — `boolean`
 //     (the intrinsic `true | false` union) is `unprovable` by design, so gating

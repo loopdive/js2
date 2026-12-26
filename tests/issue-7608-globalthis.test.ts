@@ -6,15 +6,8 @@
 // without storing it, the read ends at the run-time abort. A
 // source that binds or writes the name keeps its binding. Each agreement also runs with a wrong answer, which must
 // throw.
-import { runInNewContext } from "node:vm";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, it, vi } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -51,10 +44,13 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "ends the read of a function declaration, whose value it does not store, at the run-time abort",
+    "reads a function declaration off a parameter that takes the object (#9730)",
     () =>
-      abortsAtRunTime("function f() {} var v = globalThis.f;", runnerOptions(), undefined, (body) =>
-        runInNewContext(body, {}),
+      agreesWithNode(
+        "function f() {} function read(g) { return g.f; } var out = String(read(globalThis) === f);",
+        true,
+        runnerOptions(),
+        scriptRealmOut,
       ),
     SLOW,
   );
@@ -72,14 +68,8 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "makes the realm hold the global object when only globalThis names it (its toString tag aborts, as this's)",
-    () =>
-      abortsAtRunTime(
-        "var t = Object.prototype.toString.call(globalThis);",
-        runnerOptions(),
-        "Object.prototype.toString of the global object",
-        (body) => runInNewContext(body, {}),
-      ),
+    "makes the realm hold the global object when only globalThis names it",
+    () => agreesWithNode("var out = Object.prototype.toString.call(globalThis);", true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 
@@ -96,10 +86,13 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "refuses a write of the name by name",
-    async () =>
-      expect(await refusal("globalThis = 1; var out = 'w';", runnerOptions())).toContain(
-        'assignment to undeclared identifier "globalThis"',
+    "(#9254) stores a write of the name on the object",
+    () =>
+      agreesWithNode(
+        "var before = globalThis; globalThis = 1; var out = typeof globalThis + typeof before;",
+        true,
+        runnerOptions(),
+        freshRealmOut,
       ),
     SLOW,
   );

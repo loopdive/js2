@@ -260,7 +260,7 @@ function test() {
 
   it("gives up after a number of rounds that no program needs", () => {
     const isPossible = whileLayoutsArePossible();
-    const flow = { growth: { count: 0 } } as Parameters<typeof isPossible>[0];
+    const flow = { growth: { values: 0 } } as Parameters<typeof isPossible>[0];
     const rounds = Array.from({ length: 1000 }, () => isPossible(flow, true));
     expect(rounds.indexOf(false)).toBe(200);
     expect(rounds.lastIndexOf(true)).toBe(199);
@@ -275,7 +275,7 @@ function test() {
   });
 
   it("ends the program where a receiver is not what the analysis says", async () => {
-    const program = `${POINT} function get(o) { return o.x; } function test() { var o = { x: "wrong" }; return get(new P(1, 2)) + get(o); }`;
+    const program = `${POINT} function get(o) { return o.x; } function test() { var o = { ["x"]: "wrong" }; return get(new P(1, 2)) + get(o); }`;
     const failure = await run(program, "wrong").catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(WebAssembly.RuntimeError);
     expect((failure as Error).stack).toContain("__js_value_unsupported");

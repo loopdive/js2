@@ -1,9 +1,10 @@
 ---
 id: 7833
 title: "Prepared standalone: non-primitive `export function` / `export default function` (generators included) as carrier exports"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -205,3 +206,7 @@ The 8 #3518 tests that fail on base and pass on head are all in
 `issue-3518-promise-settlement-source-preservation.test.ts` ("executes … using exactly the recorded instantiated
 bytes"). The base tree is a `git archive` without `.git`, which those tests likely depend on; they are not
 attributed to this change.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `6c3d2582f1` (2026-12-08); 1 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

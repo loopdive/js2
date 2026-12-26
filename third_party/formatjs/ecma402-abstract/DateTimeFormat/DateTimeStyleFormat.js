@@ -4,7 +4,7 @@ import { RangePatternType } from "#packages/ecma402-abstract/types/date-time.js"
 import { invariant } from "#packages/ecma402-abstract/utils.js";
 import { BestFitFormatMatcher } from "#packages/ecma402-abstract/DateTimeFormat/BestFitFormatMatcher.js";
 import { DATE_TIME_PROPS } from "#packages/ecma402-abstract/DateTimeFormat/utils.js";
-import { expandFallbackRangePattern, setDateTimePatternFields, splitRangePattern } from "#packages/ecma402-abstract/DateTimeFormat/skeleton.js";
+import { completeFormat, expandFallbackRangePattern, setDateTimePatternFields, splitRangePattern } from "#packages/ecma402-abstract/DateTimeFormat/skeleton.js";
 const styleRangeKeys = Object.keys;
 const styleIndexOf = Function.prototype.call.bind(String.prototype.indexOf);
 const styleSlice = Function.prototype.call.bind(String.prototype.slice);
@@ -161,7 +161,7 @@ export function DateTimeStyleFormat(dateStyle, timeStyle, dataLocaleData, format
 			for (let index = 0; index < formats.length; index++) {
 				const candidate = formats[index];
 				if (candidate.skeleton === "yMd") {
-					pattern = candidate.pattern || pattern;
+					pattern = completeFormat(candidate).pattern || pattern;
 					break;
 				}
 			}

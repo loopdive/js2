@@ -1,9 +1,10 @@
 ---
 id: 7481
 title: "Ordinary pipeline: calling a recursive function declaration through a value throws TypeError"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -46,3 +47,7 @@ self-referencing declaration is broken at entry, not in the recursion.
 - Every row answers like node on both targets, including the reassigned rows (101: the inner call reads the live
   binding).
 - A test pins the rows; the non-recursive and direct-call rows keep their bytes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7481.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

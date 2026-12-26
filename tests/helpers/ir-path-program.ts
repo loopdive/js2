@@ -16,5 +16,6 @@ export async function runOnIrPath(source: string): Promise<{ printed: string; er
   const { stdout } = await promisify(execFile)(process.execPath, flags, {
     env: { ...process.env, JS2WASM_VALIDATE_PREPARED: "0" },
   });
-  return JSON.parse(stdout) as { printed: string; errors: unknown[] };
+  // Before the report come the lines that a program with timers shows on its own.
+  return JSON.parse(stdout.trimEnd().split("\n").at(-1)!) as { printed: string; errors: unknown[] };
 }

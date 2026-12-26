@@ -1,10 +1,10 @@
 ---
 id: 2934
 title: "Standalone: invalid-Wasm heterogeneous tail after #2878 (test/__closure_*/__cb_0 — distinct codegen bugs)"
-status: in-progress
+status: ready
 assignee: ttraenkler/dev-2934f
 created: 2026-07-02
-updated: 2026-07-02
+updated: 2026-12-25
 priority: medium
 feasibility: medium
 task_type: bug
@@ -329,3 +329,7 @@ shared construct, fix the emitter. Each slice ships independently.
 - Each named cluster: standalone invalid → valid module for its repros.
 - 0 test262 regressions; full `merge_group` + standalone floor.
 - Pure correctness (invalid binary → valid) — no host-mode path touched.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-02. The open points above are unchanged.

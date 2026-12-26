@@ -214,7 +214,14 @@ export const RUNNER_KILL_MAX_MS = 35 * 60 * 1000;
 // shard exists in the run, this step's failure carries no independent verdict
 // and must not veto the infra classification. When NO runner kill exists, it
 // is judged like any other step (i.e. non-infra -> park).
-const DERIVATIVE_AGGREGATE_STEPS = [/^Fail if required test262 shards did not succeed$/];
+//
+// The two collecting jobs of CI count a cancelled job as a failed one, so they
+// also go red when the queue cancels a run to rebuild the entry (#9548).
+export const DERIVATIVE_AGGREGATE_STEPS = [
+  /^Fail if required test262 shards did not succeed$/,
+  /^Verify issue-test jobs completed$/,
+  /^Verify every equivalence shard passed its baseline gate$/,
+];
 function isDerivativeAggregateStep(name) {
   return typeof name === "string" && DERIVATIVE_AGGREGATE_STEPS.some((re) => re.test(name.trim()));
 }
@@ -1042,7 +1049,13 @@ function selfCheck() {
   eq(["identical", "ahead"].map(baseLanded), [true, true], "#8545: base is main, or main moved on from it");
   eq(["behind", "diverged"].map(baseLanded), [false, false], "#8545: base is another queue entry");
   eq(eligible([]), false, "plain cancellation");
-  eq(eligible([{ failedSteps: ["Every quality lane succeeded"] }]), false, "aggregate alone");
+  const collecting = [
+    "Every quality lane succeeded",
+    "Verify issue-test jobs completed",
+    "Verify every equivalence shard passed its baseline gate",
+  ].map((step) => ({ failedSteps: [step] }));
+  eq(eligible(collecting), false, "#9548: a cancelled run with only collecting jobs red");
+  eq(eligible([...collecting, ...verdict]), true, "#9548: a genuine failure beside them");
 
   if (failures) {
     console.error(`\n${failures} self-check(s) failed`);

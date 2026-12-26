@@ -112,6 +112,14 @@ const answers = (imports: string, result: string, declarations = "") =>
 describe("#8825 classes across modules on the Prepared path", () => {
   it.each<[string, string, Files]>([
     [
+      "whose binding its module writes (#9182)",
+      `import { A, w, make } from "./a.mjs";
+export function run() { const before = make().m(); w(); return before + typeof A + attempt(make).slice(0, 9); }`,
+      {
+        "a.mjs": `export class A { m() { return "m"; } }\nexport function w() { A = 1; }\nexport const make = () => new A();`,
+      },
+    ],
+    [
       "a new.target another module reads",
       `import { A } from "./a.mjs"; class B extends A {} export function run() { return new B().n; }`,
       { "a.mjs": `export class A { constructor() { this.n = new.target.name; } }` },
@@ -355,15 +363,9 @@ export class A {
 
   it.each<[string, string, Files, string]>([
     [
-      "a written binding",
-      `import { A, w } from "./a.mjs"; export function run() { w(); return typeof A; }`,
-      { "a.mjs": `export class A {}\nexport function w() { A = 1; }` },
-      "class A has a binding the program writes (#7842)",
-    ],
-    [
       "a member the class value does not define",
       `import { A } from "./a.mjs"; export function run() { return new A().x; }`,
-      { "a.mjs": `export class A { accessor x = 1; }` },
+      { "a.mjs": `export class A { accessor x = () => {}; }` },
       "class A has an auto-accessor",
     ],
     [

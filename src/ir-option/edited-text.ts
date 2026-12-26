@@ -2,6 +2,7 @@
 /** (#9194) The way back from a place in a text the compiler edited to the user's text. Lines and columns count from 1. */
 import { applyDefineSubstitutionsWithMap } from "../compiler/define-substitution.js";
 import type { CompileError } from "../index.js";
+import { lineStarts } from "../ir/program/source-map-position.js";
 import { PositionMap, type SourceEdit } from "../position-map.js";
 import { ts } from "../ts-api.js";
 
@@ -19,10 +20,14 @@ export interface EditedText {
 function locator(original: string, text: string, positions: PositionMap): EditedText["locate"] {
   if (positions.isIdentity) return undefined;
   // TypeScript reads only the text and keeps the line starts it computes.
-  const [from, to] = [{ text }, { text: original }] as [ts.SourceFileLike, ts.SourceFileLike];
+  const to = { text: original } as ts.SourceFileLike;
+  let starts: readonly number[] | undefined;
   return (row) => {
     if (!row.line) return row;
-    const offset = ts.getPositionOfLineAndCharacter(from, row.line - 1, (row.column ?? 1) - 1);
+    starts ??= lineStarts(text);
+    // (#9571) The compiler can have put code of its own in a line, which is then longer than here.
+    const lineEnd = (starts[row.line] ?? text.length + 1) - 1;
+    const offset = Math.min((starts[row.line - 1] ?? text.length) + (row.column ?? 1) - 1, lineEnd);
     const place = ts.getLineAndCharacterOfPosition(to, Math.min(positions.toInputOffset(offset), original.length));
     return { ...row, line: place.line + 1, column: place.character + 1 };
   };

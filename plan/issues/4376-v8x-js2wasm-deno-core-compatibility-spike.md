@@ -1,9 +1,9 @@
 ---
 id: 4376
 title: "Spike v8x as a rusty_v8-compatible js2wasm backend for a compiler-free Deno runtime"
-status: in-progress
+status: ready
 created: 2026-08-12
-updated: 2026-10-06
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: max
@@ -4359,3 +4359,7 @@ Root finishes normal quality/signing/publication and fresh exact-head/base prote
 ### Callback/EH delivery verified, 2026-10-07
 
 The finite PR6341 checkpoint is delivered on main as `116f04dab983cbe05e2515921a804e8e03269368` (2026-10-06T22:04:46Z), reviewed headf4 ancestry and zero source/test differences verified. All six protected actual merge-group checks and102/102 Test262 shards succeeded. Three finite composition/metadata/EH claims completed; this broader issue remains open. Exact evidence and executable-first continuation are appended to `plan/log/ir6341-main-composition-20261006.md`; the next owned IR slice is recorded in issue3525.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-01. The open points above are unchanged.

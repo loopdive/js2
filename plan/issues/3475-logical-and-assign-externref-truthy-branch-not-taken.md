@@ -1,10 +1,11 @@
 ---
 id: 3475
 title: "defineProperty-added (externref/dynamic-shape) property: ALL writes silently dropped — general write-persistence bug (NOT a logical-assignment branch bug)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-20
-updated: 2026-07-21
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -193,3 +194,7 @@ but out of scope for #3430 (whose acceptance criteria is about
 integrity-level TypeError throwing, not `&&=` branch-taking correctness).
 [[RE-SCOPE NOTE: re-classified as feasibility:hard, horizon:m — a write-path
 substrate fix, not a narrow branch fix.]]
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3475.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

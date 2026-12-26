@@ -4,8 +4,9 @@ import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { i32Const, i64Const, ifEmpty, localGet, localSet, whileLoopInstrs } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
 import { CLOCK, waitForTime } from "./host-wait.js";
+import type { StillTime } from "../still-time.js";
 
-const NANOSECONDS = 1e6;
+export const NANOSECONDS = 1e6;
 
 /** `[] -> [f64]`: the milliseconds the clock shows. */
 const read = (clock: number, clockTimeGet: number): Instr[] => [
@@ -21,14 +22,27 @@ const read = (clock: number, clockTimeGet: number): Instr[] => [
   { op: "f64.div" },
 ];
 
+/** `[] -> [f64]`: the milliseconds since the epoch. */
+export const hostTime = (clockTimeGet: number): Instr[] => read(CLOCK.realtime, clockTimeGet);
+
 /** The body of `CLOCK_NOW`: a time value is a whole number. */
-export const clockNowBody = (clockTimeGet: number): Instr[] => [
-  ...read(CLOCK.realtime, clockTimeGet),
-  { op: "f64.floor" },
-];
+export const clockNowBody = (clockTimeGet: number): Instr[] => [...hostTime(clockTimeGet), { op: "f64.floor" }];
 
 /** The body of `AGENT_NOW`. */
 export const agentNowBody = (clockTimeGet: number): Instr[] => read(CLOCK.monotonic, clockTimeGet);
+
+/** `[] -> [i64]`: the nanoseconds in the `milliseconds` of a wait. */
+const nanosecondsIn = (milliseconds: Instr[]): Instr[] => [
+  ...milliseconds,
+  { op: "f64.const", value: NANOSECONDS },
+  { op: "f64.mul" },
+  { op: "f64.ceil" },
+  { op: "i64.trunc_sat_f64_s" },
+];
+
+/** (#9503) The code of `AGENT_WAIT` where the clock stands still: a host that cannot wait lets the time pass at once. */
+export const stillWait = (time: StillTime, pollOneoff: number, beforeWait: Instr[]) =>
+  time.wait((milliseconds) => [...beforeWait, ...waitForTime(nanosecondsIn(milliseconds), pollOneoff), { op: "drop" }]);
 
 /** The body of `AGENT_WAIT`: `beforeWait` runs before the host suspends the program. */
 export function agentWaitBody(
@@ -36,15 +50,7 @@ export function agentWaitBody(
   beforeWait: Instr[],
 ): { locals: LocalDef[]; body: Instr[] } {
   const [deadline, now] = [1, 2];
-  const remaining: Instr[] = [
-    localGet(deadline),
-    localGet(now),
-    { op: "f64.sub" },
-    { op: "f64.const", value: NANOSECONDS },
-    { op: "f64.mul" },
-    { op: "f64.ceil" },
-    { op: "i64.trunc_sat_f64_s" },
-  ];
+  const remaining = nanosecondsIn([localGet(deadline), localGet(now), { op: "f64.sub" }]);
   return {
     locals: [{ name: "now", type: { kind: "f64" } }],
     body: [

@@ -139,6 +139,11 @@
       "path": "tests/issue-8657-prepared-checks-on-test262.test.ts",
       "guards": "the Prepared self-checks (JS2WASM_VALIDATE_PREPARED=1) hold on real Test262 files: every Test262 worker of the queue compiles with them off, so this is the queue's only run of all of them on such programs",
       "broken_by": "nothing yet, a stated exception to criterion 1: #8657 moved checks behind the switch that until then also ran in the Test262 workers. About 15 s per file, 45 s in all (2026-12-23, 4 cores)"
+    },
+    {
+      "path": "tests/issue-9559-test262-worker-bundle.test.ts",
+      "guards": "the npm package builds: the test262 worker bundles and holds no copy of the compiler",
+      "broken_by": "#9316 made scripts/test262-native-drain.mjs read src/shared/contracts/native-output.ts, and `pnpm run build`, which the publish workflow runs, stopped with an error for a day without a red check. Under 1 s"
     }
   ]
 }

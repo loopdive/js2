@@ -20,7 +20,7 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.js";
+import { type inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -73,6 +73,7 @@ export function planGroups(
   indices: ReadonlyMap<number, number>,
   replacements: Map<number, readonly number[]>,
   copies: Map<number, readonly number[]>,
+  calls: typeof inspectReceiverSites,
 ) {
   if (!slots.records) return;
   const prologue = receiverPrologue(mod, slots);
@@ -81,7 +82,7 @@ export function planGroups(
   for (const [index, fn] of mod.functions.entries()) {
     const receiver = prologue?.(fn)?.index;
     if (receiver === undefined) continue;
-    inspectReceiverSites(fn, (ops, i, op) => {
+    calls(fn, (ops, i, op) => {
       const site = match(mod, slots, receiver, ops, i, op);
       // Paired writes may share existing keys, never widen the per-object layout.
       if (!site || !site.keys.every((key) => indices.has(key))) return;

@@ -35,12 +35,11 @@ import { emitCachedFuncClosureAccess } from "../closures/method-trampolines.js";
 import { compileAndEmitToString } from "../coercion-engine.js";
 import { emitThrowJsError } from "./helpers.js";
 import { reportError } from "../context/errors.js";
-import { isStrictContext } from "../../shared/is-strict-function.js";
+import { hasUseStrictPrologue, isStrictContext } from "../../shared/is-strict-function.js";
 import { evalAnnexBDeclarationsInlineSupported, hasScriptScopeAnnexBFunction } from "./eval-annexb.js";
 import { EVAL_SOURCE_FILENAME } from "../../frontend/eval/script.js";
 import { addFoldedEvalBindingNames, foldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { foldedEvalStaticSyntaxError } from "../../frontend/eval/script.js";
-import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { parseEvalScript, providerOwnsEvalDeclarations } from "./eval-script.js";
 import { ensureRuntimeEvalGlobalCall, runtimeEvalProviderLinkable } from "./runtime-eval-provider.js";
 import { RUNTIME_EVAL_IMPORT_MODULE } from "../../shared/contracts/runtime-eval-abi.js";
@@ -1505,7 +1504,7 @@ function synthesizeStaticNewFunction(
   // (#2923 park-fix parity) A `"use strict"` directive prologue in the
   // synthesized body switches on strict early-errors (`function f(eval){}`, duplicate params, …) the splice does
   // NOT enforce — keep such bodies on the existing fallback path.
-  if (fnDecl.body && evalBodyHasUseStrictDirective(fnDecl.body.statements)) return undefined;
+  if (fnDecl.body && hasUseStrictPrologue(fnDecl.body.statements)) return undefined;
 
   // (#2924 park fix) A SLOPPY dynamic function's bare call must see
   // `this === globalThis` (§10.4.3 OrdinaryCallBindThis with a non-strict

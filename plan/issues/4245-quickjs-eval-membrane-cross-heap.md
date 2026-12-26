@@ -1,11 +1,11 @@
 ---
 id: 4245
 title: "QuickJS eval membrane — live cross-heap object access both directions + cycle-safe lifetimes (gc_mark), replacing slice-2's copy/box tier"
-status: in-progress
+status: ready
 assignee: ttraenkler/opus-membrane
 sprint: current
 created: 2026-08-08
-updated: 2026-08-10
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -1136,3 +1136,7 @@ constraint says to report before touching `src/`.
 - [x] box 4 — the lane covers the outward cases; the default path is
       byte-identical by construction (no `src/` change at all).
 - [~] box 5 — residuals above; the lifetime ones are slice 3's.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-11. The open points above are unchanged.

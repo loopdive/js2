@@ -1,10 +1,11 @@
 ---
 id: 2185
 title: "mutually-recursive const-arrow pair traps with runtime `illegal cast` (forward-reference closure boxing)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-06-17
-updated: 2026-06-17
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 model: fable
@@ -78,3 +79,7 @@ This is the architect-level "recursive closure environment typing" noted in
 
 Extend `tests/issue-2118.test.ts` (or a new `tests/issue-2185.test.ts`) with
 the mutual pair and a 3-cycle case.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/2185.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

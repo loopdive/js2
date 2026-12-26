@@ -1,10 +1,11 @@
 ---
 id: 7180
 title: "WASI: holes in a nested array literal read as an object / NaN"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -34,3 +35,7 @@ The inner literal's hole is not lowered as a hole on wasi. It reaches ToString a
 2. Make the nested literal's hole use the same hole representation standalone uses. Check this against #7170 first, so the work isn't done twice.
 3. Tests: a wasi lane covering nested holes in `String`, `join` and `length` and an indexed read, compared with node.
 4. Bytes: gc native-first and standalone must stay byte-identical.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7180.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

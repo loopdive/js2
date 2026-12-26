@@ -1,10 +1,11 @@
 ---
 id: 6812
 title: "host lane: `for await` over a sync iterable whose element is a rejected promise completes normally (result 0) instead of throwing at the loop head"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -61,3 +62,7 @@ reported twice.
   `target: "standalone"`.
 - Rows added to `tests/issue-6791-promise-reject-unhandled.test.ts` (array
   element and struct-iterable element).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

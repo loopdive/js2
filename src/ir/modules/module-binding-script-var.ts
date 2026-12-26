@@ -22,6 +22,7 @@
  * invariant (a host `eval` runs there), so {@link scriptVarWrites}, which its certifiers share, still declines under
  * `with` / direct `eval`.
  */
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
 import {
   hasDynamicScope,
@@ -38,7 +39,12 @@ import {
 } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { functionVarStores, isRedeclaredScriptFunction } from "./script-function-bindings.js";
-import { isTopLevelStatementDeclaration, isTopLevelVarList } from "../../shared/var-declaration-lists.js";
+import {
+  isResourceDeclarationList,
+  isTopLevelStatementDeclaration,
+  isTopLevelVarList,
+  isVarDeclarationList,
+} from "../../shared/var-declaration-lists.js";
 
 /**
  * Every write of the script var `declaration` anywhere in its source (its own initializer included), or `undefined`
@@ -187,6 +193,40 @@ export function scriptVarReadsFollowInitializer(
 }
 
 /**
+ * A module's own variable, which every read finds with the value of its initializer (#8886): the module exports it
+ * nowhere here and has no code that finds names at run time. A `let` or `const` read too early throws; a `var` must not
+ * be read then, nor be declared again. Its functions have other names in a module that imports itself; a longer cycle
+ * of imports is refused where it reads too early (`early-module-reads.ts`). Writes are the caller's question.
+ */
+export function isInitializedInModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
+  const { name, parent: list } = declaration;
+  const file = declaration.getSourceFile();
+  if (
+    !ts.isIdentifier(name) ||
+    !isTopLevelStatementDeclaration(declaration) ||
+    !ts.isVariableDeclarationList(list) ||
+    isResourceDeclarationList(list) ||
+    (list.parent as ts.VariableStatement).modifiers?.length ||
+    !ts.isExternalModule(file) ||
+    hasDynamicScope(file)
+  )
+    return false;
+  if (!isVarDeclarationList(list)) return true;
+  return (
+    checker.getSymbolAtLocation(name)?.declarations?.length === 1 &&
+    !importsItself(file, checker) &&
+    scriptVarReadsFollowInitializer(checker, declaration as NamedVariableDeclaration)
+  );
+}
+
+function importsItself(file: ts.SourceFile, checker: ts.TypeChecker): boolean {
+  const own = checker.getSymbolAtLocation(file);
+  return file.statements.some(
+    (statement) => ts.isImportDeclaration(statement) && checker.getSymbolAtLocation(statement.moduleSpecifier) === own,
+  );
+}
+
+/**
  * (#7372) Whether the declarator's list is a top-level statement's or a top-level `for (;;)` head's: either runs
  * once, before every later top-level statement and, for a head, before the loop's test, body and update.
  */
@@ -259,10 +299,6 @@ function isHoistedFunction(node: ts.Node): node is ts.FunctionDeclaration {
   let statement: ts.Node = node;
   while (ts.isLabeledStatement(statement.parent)) statement = statement.parent;
   return ts.isSourceFile(statement.parent);
-}
-
-function isDescendantOf(node: ts.Node, ancestor: ts.Node): boolean {
-  return ts.findAncestor(node, (current) => current === ancestor) !== undefined;
 }
 
 function isPlainAssignment(expression: ts.BinaryExpression): boolean {

@@ -4,11 +4,12 @@
 //
 // A module names each service it needs from its platform (`result.capabilityRequirements`). This embedder has
 // the clocks (clock@1, monotonic-clock@1), timers (wake@1) and a page (page@1), which is one element. A module that needs
-// any other import is refused before it is instantiated. console output needs no import: the module keeps it in a sink that `flushStdout` reads through
-// `__stdout_prepare` and `__stdout_char`.
+// any other import is refused before it is instantiated. console output
+// needs no import: `wrapCompiledExports` hands over what the program printed whenever its code has run.
 
 import type { CompileResult } from "../../src/index.js";
 import { buildCompiledImports, moduleExceptionToHost, wrapCompiledExports } from "../../src/runtime.js";
+import { printConsoleOutput } from "../../src/runtime/console-output.js";
 import { EMBEDDER_WAKE } from "../../src/shared/contracts/host-time.js";
 
 const PROVIDED_CAPABILITIES: ReadonlySet<string> = new Set(["clock", "monotonic-clock", "page", "wake"]);
@@ -25,8 +26,6 @@ export interface EmbedderCapabilities {
 export interface StandaloneInstance {
   /** The program's exports, which take and answer JavaScript values and throw JavaScript errors. */
   readonly exports: Record<string, unknown>;
-  /** Forward the complete lines printed since the last flush to `onStdout`. */
-  flushStdout(): void;
   /** Cancel the program's timers, so that nothing enters it again on its own. */
   stop(): void;
 }
@@ -39,21 +38,6 @@ export function unsupportedImports(result: CompileResult): string[] {
       .flatMap(({ imports }) => imports.map(({ module, name }) => `${module}::${name}`)),
   );
   return result.imports.map(({ module, name }) => `${module}::${name}`).filter((key) => !owned.has(key));
-}
-
-/** Answers a function that hands the complete lines printed since its last call to `onLine`. */
-function stdoutReader(exports: WebAssembly.Exports, onLine: ((line: string) => void) | undefined): () => void {
-  const prepare = exports.__stdout_prepare as (() => number) | undefined;
-  const charAt = exports.__stdout_char as ((index: number) => number) | undefined;
-  if (!prepare || !charAt || !onLine) return () => {};
-  let consumed = 0;
-  let pending = "";
-  return () => {
-    for (const length = prepare(); consumed < length; consumed++) pending += String.fromCharCode(charAt(consumed));
-    const lines = pending.split("\n");
-    pending = lines.pop()!;
-    lines.forEach(onLine);
-  };
 }
 
 /**
@@ -79,8 +63,8 @@ export async function instantiateStandalone(
   ) as WebAssembly.Imports;
   const { instance } = await WebAssembly.instantiate(binary as BufferSource, namespaces);
   imports.setInstance?.(instance);
-  const exports = wrapCompiledExports(result, instance) as Record<string, unknown>;
-  const flushStdout = stdoutReader(instance.exports, onStdout);
+  const print = (text: string): void => text.split("\n").forEach((line) => onStdout?.(line));
+  const exports = wrapCompiledExports(result, instance, { print }) as Record<string, unknown>;
   const wakeAfter = namespaces[EMBEDDER_WAKE.module]?.[EMBEDDER_WAKE.name] as ((ms: number) => void) | undefined;
   const stop = (): void => wakeAfter?.(Infinity);
   try {
@@ -89,7 +73,7 @@ export async function instantiateStandalone(
     stop(); // The caller gets no program that it could stop.
     throw moduleExceptionToHost(error, instance.exports as Record<string, Function>);
   } finally {
-    flushStdout();
+    printConsoleOutput(instance.exports);
   }
-  return { exports, flushStdout, stop };
+  return { exports, stop };
 }

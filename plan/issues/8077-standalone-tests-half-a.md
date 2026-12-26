@@ -1,9 +1,10 @@
 ---
 id: 8077
 title: "Root tests half A run on the standalone target (slice 2 of #8057)"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -152,3 +153,7 @@ case times out at 35 s on this loaded box, on main too).
   `compileToObject` refuses `target: "standalone"`;
   `error-reporting-catchpaths` "anchors object emit throws in compileToObject"
   stays on `target: "gc"` explicitly.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 8180 (`62213fe0da`, 2026-12-16).

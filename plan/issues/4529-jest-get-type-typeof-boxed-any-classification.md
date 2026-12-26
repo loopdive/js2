@@ -1,10 +1,10 @@
 ---
 id: 4529
 title: "jest-get-type: typeof/classification on boxed any returns 'object' for every primitive — 16/32 upstream tests fail"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-16
-updated: 2026-08-21
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -112,3 +112,7 @@ carrier family (#4531/#4526), not a typeof defect. getType residual 1/14 is
 the `date` arm (constructor identity through the bridge, as predicted in the
 plan). The date/bigint constructor-identity residual and the each-array
 carrier stay open here and in #4531 respectively.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-23. The open points above are unchanged.

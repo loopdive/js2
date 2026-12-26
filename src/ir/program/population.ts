@@ -3,11 +3,11 @@
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { forEachInstrDeep } from "../core/nodes.js";
 import { irCallableBindingKey, irUnitCallableBindingId, irUnitFuncRef } from "../core/callable-bindings.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
+import { functionContents } from "../analysis/function-contents.js";
 import type { ProgramAbiDerivedUnitRecord } from "./abi.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { PreparedIrAbiSnapshot, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
@@ -149,17 +149,6 @@ export function assertPreparedIrProgramPopulation(input: Population, abi?: Prepa
       invalid(`body ${owner} references missing body ${reference.binding.unitId}`);
     }
   };
-  for (const fn of functions.values()) {
-    const buffers = [
-      ...fn.blocks.map((block) => block.instrs),
-      ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-    ];
-    for (const buffer of buffers) {
-      for (const root of buffer)
-        forEachInstrDeep(root, (instruction) => {
-          if (instruction.kind === "call") checkReference(fn.unitId, instruction.target);
-          if (instruction.kind === "closure.new") checkReference(fn.unitId, instruction.liftedFunc);
-        });
-    }
-  }
+  for (const fn of functions.values())
+    for (const { ref } of functionContents(fn).callables) checkReference(fn.unitId, ref);
 }

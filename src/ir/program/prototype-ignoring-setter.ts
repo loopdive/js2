@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8686) SetterThatIgnoresPrototypeProperties(this, home, p, v) (§7.3.35), the setter of an accessor that lets an
- * object that inherits it have a property of its own: Error.prototype's `stack`. Its steps are the `Object` statics'
+ * object that inherits it have a property of its own: Error.prototype's `stack`, and
+ * %IteratorPrototype%'s `constructor` and @@toStringTag. Its steps are the `Object` statics'
  * and PutValue's, so a proxy `this` answers them by its traps.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -9,7 +10,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { dataObject, namedKey, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { dataObject, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
 
@@ -45,18 +46,17 @@ export function createDataProperty(
   ];
 }
 
-/** `home`: the object that owns the accessor `name`. */
+/** `home`: the object that owns the accessor `name`, whose property key is `key`. */
 export function prototypeIgnoringSetter(
   b: ObjectStaticBuilders,
   { instr, receiver, detached }: BuiltinCall,
   home: Arm,
-  name: string,
+  { name, key, instrs: keyInstrs }: { readonly name: string; readonly key: IrValueId; readonly instrs: IrInstr[] },
   value: IrValueId,
 ): Arm {
   const kinds = receiverKinds(b, receiver, detached);
   const [object, homeObject, isHome] = [b.fresh(), b.fresh(), b.fresh()];
   b.kinds.learn(object, objectKinds(kinds));
-  const { key, instrs: keyInstrs } = namedKey(b, name);
   const unread = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
   const create: Arm = (r) => [...createDataProperty(b, instr, object, key, value, true), unread(r)];
   const assign: Arm = (r) =>

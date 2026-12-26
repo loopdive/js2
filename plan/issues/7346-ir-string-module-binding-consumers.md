@@ -1,10 +1,11 @@
 ---
 id: 7346
 title: "IR: a string module binding is an ordinary string value at its uses"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-15
-updated: 2026-11-15
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -459,3 +460,7 @@ claimed by the IR and answers wrong. So does the `String` twin; legacy answers w
 | operator matrix (945 cases × 2) | output byte-identical to round 2 |
 | 969-file census | identical routing: 0 gained, 0 lost, 0 newly legacy, post-claim 31 → 31 |
 | JS-environment bytes (232 files) | 232/232 identical to main |
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `b187aed35f` (2026-11-16).

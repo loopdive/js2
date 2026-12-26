@@ -1,10 +1,11 @@
 ---
 id: 3949
 title: "Host lane: object-literal method parameter defaults are silently ignored — `{ m(a = 5) }.m()` evaluates to 0 in the DEFAULT target, no generator involved"
-status: in-progress
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-01
+updated: 2026-12-25
 priority: high
 horizon: s
 complexity: S
@@ -97,3 +98,7 @@ value.
 - Do **not** confuse this with #1451 (done), which covered method parameter
   _destructuring_ with non-trivial defaults. This is the plain identifier /
   optional parameter, and its mechanism is the call-site `__argc` metadata.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

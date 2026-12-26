@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { TypeHandle } from "../../../wasm/model/instructions.js";
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { buildOrdinaryObjectNewDataEntry } from "./ordinary-object-descriptor-data.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { FROZEN_OBJECT, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 import { withPlaceForHash } from "./string-literal-bodies.js";
 
@@ -59,6 +60,7 @@ export function inheritedSetCheck(
     | "flatStringType"
     | "hashKey"
     | "objGrowIdx"
+    | "freezesBuiltIns"
   >,
   stringWrapperType: TypeHandle | undefined,
   storage: number,
@@ -92,6 +94,8 @@ export function inheritedSetCheck(
     n(1),
     { op: "return" },
   ];
+  // A prototype with one of these flags has no other properties than its map's. (#9262) A frozen one, too.
+  const plainFlags = flags.nullPrototype | (d.freezesBuiltIns ? FROZEN_OBJECT | REALM_BRAND.hardened : 0);
   const uncertain = (depth: number): PlainInstr => ({ op: "br_if", depth });
   const excludeString = (depth: number): NeutralInstr[] =>
     stringWrapperType === undefined
@@ -163,7 +167,7 @@ export function inheritedSetCheck(
                   ...excludeString(1),
                   get(cursor),
                   objectField(OBJECT_FIELD.flags),
-                  n(~flags.nullPrototype),
+                  n(~plainFlags),
                   { op: "i32.and" },
                   uncertain(1),
                   get(cursor),

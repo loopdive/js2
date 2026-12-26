@@ -1,10 +1,11 @@
 ---
 id: 6898
 title: "S3-k: the native regime runs the #3418 dead-binding elision in a JS environment"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/opus-6880
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -173,3 +174,7 @@ against the regime before-state: 5.
   for the ES5 ratchet `exceptions`. This PR waits for #6913.
 
 `check:host-import-policy`: 0 legacy / 0 unknown.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `cb3438659f` (2026-10-07).

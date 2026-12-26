@@ -1,10 +1,11 @@
 ---
 id: 7229
 title: "Class instances: `Object.values`/`entries` empty on wasi, `Object.assign({}, inst)` reads null, JSON of entries gives `[null]`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -34,3 +35,7 @@ Found while implementing #7216 (PR #7051). All exist on main:
 2. Fix the wasi values/entries gate together with its byte impact, and the
    assign/entries carriers.
 3. Tests on 3 lanes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7229.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

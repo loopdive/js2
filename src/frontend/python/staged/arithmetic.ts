@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Python's arithmetic on two numbers that are known. */
+import { refuse } from "../diagnostics.js";
+import type { ArithmeticOperator, Node } from "../syntax.js";
+import { raise } from "./errors.js";
+import { type Constant, float, int } from "./values.js";
+
+export type NumberConstant = Exclude<Constant, { kind: "str" }>;
+
+/** An integer, if it is one that this compiler can represent. */
+export const exact = (value: number, at: Node): Constant =>
+  Number.isSafeInteger(value) ? int(value + 0) : refuse("an int beyond 2**53 - 1 is not supported", at);
+
+/** What `int`, `math.floor` and the like make of a float, whose digits `cut` drops. */
+export function toInteger(value: number, cut: (value: number) => number, at: Node): Constant {
+  if (Number.isNaN(value)) return raise("ValueError", "cannot convert float NaN to integer", at);
+  if (!Number.isFinite(value)) return raise("OverflowError", "cannot convert float infinity to integer", at);
+  return exact(cut(value), at);
+}
+
+/** Python's `left operator right` for two known numbers. */
+export function calculatedNow(
+  operator: ArithmeticOperator,
+  one: NumberConstant,
+  two: NumberConstant,
+  at: Node,
+): Constant {
+  const left = Number(one.value);
+  const right = Number(two.value);
+  const isFloat = one.kind === "float" || two.kind === "float";
+  const number = (value: number): Constant => (isFloat ? float(value) : exact(value, at));
+  switch (operator) {
+    case "+":
+      return number(left + right);
+    case "-":
+      return number(left - right);
+    case "*":
+      return number(left * right);
+    case "**":
+      return isFloat || right < 0 ? float(power(left, right, at)) : exact(integerPower(left, right), at);
+    case "@":
+      return refuse("'@' of numbers is not supported", at);
+  }
+  if (right === 0) return raise("ZeroDivisionError", BY_ZERO[operator][isFloat ? 0 : 1], at);
+  if (operator === "/") return float(left / right);
+  const remainder = left % right;
+  const isOther = remainder !== 0 && remainder < 0 !== right < 0;
+  if (operator === "%") return number(isOther ? remainder + right : withSign(remainder, right));
+  if (!isFloat) return exact(Math.round((left - remainder) / right) - (isOther ? 1 : 0), at);
+  const quotient = (left - remainder) / right - (isOther ? 1 : 0);
+  return float(quotient !== 0 ? Math.round(quotient) : withSign(0, left / right));
+}
+
+/** As the prelude raises them: for floats, and for integers. */
+const BY_ZERO = {
+  "/": ["float division by zero", "division by zero"],
+  "//": ["float floor division by zero", "integer division or modulo by zero"],
+  "%": ["float modulo by zero", "integer modulo by zero"],
+} as const;
+
+/** A zero takes the sign of `like`. */
+const withSign = (value: number, like: number): number =>
+  value !== 0 ? value : like < 0 || Object.is(like, -0) ? -0 : 0;
+
+const integerPower = (base: number, exponent: number): number =>
+  Math.abs(base) > 1 && exponent > 53 ? Infinity : Number(BigInt(base) ** BigInt(exponent));
+
+/** The largest exponent whose power is calculated digit by digit. */
+const MAX_EXPONENT = 5000;
+
+/** A power of floats, rounded once: JavaScript's own can be off in the last digit. */
+function power(base: number, exponent: number, at: Node): number {
+  if (exponent === 0 || base === 1) return 1;
+  if (Number.isNaN(base) || Number.isNaN(exponent)) return NaN;
+  if (base === 0 && exponent < 0) return raise("ZeroDivisionError", "zero to a negative power", at);
+  if (base === -1 && !Number.isFinite(exponent)) return 1;
+  if (base === 0 || !Number.isFinite(base) || !Number.isFinite(exponent)) return base ** exponent;
+  if (base < 0 && !Number.isInteger(exponent)) return refuse("a complex number is not supported", at);
+  if (exponent === 0.5) return Math.sqrt(base);
+  if (!Number.isInteger(exponent) || Math.abs(exponent) > MAX_EXPONENT)
+    return refuse("a power with this exponent is not supported", at);
+  const result = wholePower(base, exponent);
+  if (!Number.isFinite(result)) return raise("OverflowError", "(34, 'Numerical result out of range')", at);
+  return Math.abs(result) < 2 ** -1022 ? refuse("a power so close to zero is not supported", at) : result;
+}
+
+function wholePower(base: number, exponent: number): number {
+  const [digits, shift] = fraction(base);
+  const size = digits ** BigInt(Math.abs(exponent));
+  if (exponent > 0) return scaled(size, shift * exponent);
+  // Enough binary digits for one rounding; the last one tells whether there are more.
+  const bits = size.toString(2).length + 64;
+  const quotient = (1n << BigInt(bits)) / (size < 0n ? -size : size);
+  return scaled((quotient | 1n) * (size < 0n ? -1n : 1n), shift * exponent - bits);
+}
+
+/** `value` as an integer times a power of two. */
+function fraction(value: number): readonly [bigint, number] {
+  let shift = 0;
+  while (!Number.isInteger(value)) {
+    value *= 2;
+    shift--;
+  }
+  return [BigInt(value), shift];
+}
+
+function scaled(size: bigint, shift: number): number {
+  const spare = Math.max(0, size.toString(2).length - 60);
+  // An odd digit stands for all that are cut off, which a tie depends on.
+  const cut = size / (1n << BigInt(spare));
+  const kept = spare && cut << BigInt(spare) !== size ? cut | 1n : cut;
+  const total = shift + spare;
+  const half = Math.trunc(total / 2);
+  return Number(kept) * 2 ** half * 2 ** (total - half);
+}
+
+/** Python's `sum` of floats and integers, which carries what each addition loses (Neumaier). */
+export function summed(values: readonly NumberConstant[], at: Node): Constant {
+  let total = values[0]!;
+  let index = 1;
+  for (; index < values.length && total.kind !== "float"; index++)
+    total = calculatedNow("+", total, values[index]!, at) as NumberConstant;
+  let sum = Number(total.value);
+  let lost = 0;
+  for (; index < values.length; index++) {
+    const { kind, value } = values[index]!;
+    const next = sum + Number(value);
+    if (kind === "float") {
+      const [large, small] =
+        Math.abs(sum) >= Math.abs(value as number) ? [sum, value as number] : [value as number, sum];
+      lost += large - next + small;
+    }
+    sum = next;
+  }
+  if (total.kind !== "float") return total;
+  return float(lost && Number.isFinite(lost) ? sum + lost : sum);
+}

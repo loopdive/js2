@@ -1,10 +1,10 @@
 ---
 id: 2663
 title: "feat: `with` statement Tier 2 — dynamic-scope fallback (de-skip the 294 test262 WithStatement tests; landing page shows unsupported)"
-status: in-progress
+status: ready
 assignee: ttraenkler/dev-conformance
 created: 2026-06-25
-updated: 2026-08-04
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 model: fable
@@ -679,3 +679,7 @@ mechanism — keep the two separate when slicing.
 
 **Not verified by repro** — counts from the published baselines; no compiler was
 built for this re-measure.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-06. The open points above are unchanged.

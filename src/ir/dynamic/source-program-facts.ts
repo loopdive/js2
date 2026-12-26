@@ -41,8 +41,7 @@ import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 export interface ProgramFacts {
   /**
    * What the program's realm and objects hold: a consumer takes its library's. `ProgramObjects` also says what the
-   * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer
-   * answers for itself.
+   * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer answers for itself.
    */
   readonly held: ProgramObjects;
   /**
@@ -177,7 +176,8 @@ export function programFacts({
   );
   if (wholeRuntime)
     return {
-      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS },
+      // (#9595) The library holds promises that wait, so the host of each program on it is asked to wake that.
+      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS, ...(lane.yieldsToHost ? { yieldsToHost: true } : {}) },
       costs: WHOLE_RUNTIME_COSTS,
       absent: { ...absent, ambientThisMayBeGlobal: true },
     };

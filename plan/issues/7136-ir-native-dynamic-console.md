@@ -1,10 +1,11 @@
 ---
 id: 7136
 title: "IR: native dynamic console arguments and output providers"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-22
-updated: 2026-10-22
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -215,3 +216,7 @@ files pass 84/84; the six console-touching equivalence files pass 92/92. The two
 - **Disclosed: BigInt renders by target.** `out(10n)` through
   `__ir_console_format_value` prints `10` on standalone and `[object Object]`
   on WASI; node prints `10n`, legacy WASI printed `[object]`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `0cea45f09d` (2026-10-29).

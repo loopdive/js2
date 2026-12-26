@@ -1,10 +1,10 @@
 ---
 id: 4533
 title: "lodash: expand original QUnit fixture adapter and track remaining modular parity failures"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-16
-updated: 2026-08-21
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -112,3 +112,7 @@ console.log(JSON.stringify(await runHarness({ quiet: true, packageName: 'lodash-
       lanes without changing the upstream callback source.
 - [ ] Resolve the remaining 11 lodash and 18 lodash-es compiled-runtime
       mismatches, or split them into focused compiler/runtime issues.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-21. The open points above are unchanged.

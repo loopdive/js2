@@ -1,10 +1,11 @@
 ---
 id: 7516
 title: "JS host: boundary gaps left after #7504 (nested args, host throws, callback strings, returned closures)"
-status: backlog
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -92,3 +93,7 @@ acceptance case is in #7520's file.
 - A host string passed into a Wasm callback reads as a string (gap 3).
 - One injection seam for the converter (gap 4).
 - A closure returned through `wrapCompiledExports` is callable from JS (gap 5).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

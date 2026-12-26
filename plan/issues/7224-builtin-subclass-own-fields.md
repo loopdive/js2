@@ -1,10 +1,11 @@
 ---
 id: 7224
 title: "Own fields on a builtin subclass (`extends Error`/`Object`) are never stored"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -38,3 +39,7 @@ builtin subclass byte-identical to base on purpose.
    there.
 2. Tests on 3 lanes against node: Error, TypeError, Map, Array, Object
    parents, with initialisers and parameter properties.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7224.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

@@ -1,7 +1,8 @@
 ---
 id: 2906
 title: "Standalone: generalize the async drive layer → multi-state, CFG-aware CPS resume machine (unlocks try/finally-across-await, for-await, multi-await)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: claude/es6-team-generators
 created: 2026-07-01
 priority: high
@@ -1228,3 +1229,7 @@ one abrupt), await-in-finally, destructured catch params, awaited try/catch
 inside a CATCH block (lowerChunk bails it). **D4 (#2864 sync-generator
 convergence) is now UNBLOCKED** per the alignment decision there — the
 catch-region routing + completion replay it needs exist on the async lane.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-15. The open points above are unchanged.

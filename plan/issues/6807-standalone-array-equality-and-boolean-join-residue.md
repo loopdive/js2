@@ -1,10 +1,11 @@
 ---
 id: 6807
 title: "standalone: `\"1,2\" == arr` is false, `[1] == [1]` is true, `String(boolArr)` is \"1,0\""
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-01
-updated: 2026-10-01
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -47,3 +48,7 @@ not run standalone modules); re-verify with the standalone harness used in
   unchanged.
 - Rows added to the standalone block of
   `tests/issue-6788-array-carrier-toprimitive.test.ts`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6807.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

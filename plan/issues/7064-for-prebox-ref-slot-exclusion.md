@@ -1,10 +1,11 @@
 ---
 id: 7064
 title: "codegen: `for` loops still do not pre-box a captured NON-NULL `ref` slot (objects on both lanes, strings on standalone), so a closure built in a `for` body that captures an object/string variable written in the loop keeps a stale copy — measured: dropping the `ref` exclusion in `preBoxLoopCapturedBindings` fixes the remaining object/standalone-string post-loop cases (#6991 leftover)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-18
-updated: 2026-10-18
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -34,3 +35,7 @@ export function test2(): number { let o = { v: 1 }; const fs: (() => number)[] =
 
 
 > Filed from the 2026-10-15 compiler audit follow-ups (surfaced by the #6991–#7001 implementation PRs). Under `plan/method/ir-only-development-freeze.md` a direct-AST semantic fix needs a specific user disposition; IR/shared-runtime work does not.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7064.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

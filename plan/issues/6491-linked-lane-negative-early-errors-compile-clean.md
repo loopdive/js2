@@ -1,10 +1,10 @@
 ---
 id: 6491
 title: "Linked lane: 36 negative early-error rows compile with no diagnostic (honest lane reports the SyntaxError)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-16
-updated: 2026-09-17
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -458,3 +458,7 @@ Per-row: all 36 agree except `import/import-attributes/json-invalid.js` and
 34 of 36 agree; 48 of the 50 bucket rows overall. The 2 remaining are the
 import-attributes pair and are not an early-error problem, so `status` stays
 `in-progress` pending #1288 rather than being closed on a manufactured pass.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-18. The open points above are unchanged.

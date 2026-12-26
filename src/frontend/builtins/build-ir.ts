@@ -7,9 +7,7 @@ import type { IrFunction } from "../../ir/core/nodes.js";
 import { irTypeEquals } from "../../ir/core/types.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irBindingKey } from "../../ir/declared-types.js";
-import { constantFold } from "../../ir/passes/constant-fold.js";
-import { deadCode } from "../../ir/passes/dead-code.js";
-import { simplifyCFG } from "../../ir/passes/simplify-cfg.js";
+import { cleanUp } from "../../ir/passes/clean-up.js";
 import { verifyIrFunction } from "../../ir/verify.js";
 import type { SelfHostedFuncDef } from "./contracts.js";
 
@@ -95,15 +93,7 @@ export function buildSelfHostedIrBody(input: SelfHostedIrBuildInput): IrFunction
     throw new Error(`stdlib-selfhost: IR verify failed for ${def.name}: ${buildErrors[0]!.message}`);
   }
 
-  // Same hygiene pipeline integration.ts runs (constantFold → deadCode →
-  // simplifyCFG to fixpoint; each pass returns the same reference when it
-  // makes no change).
-  let ir = main;
-  for (let iter = 0; iter < 10; iter++) {
-    const next = simplifyCFG(deadCode(constantFold(ir)));
-    if (next === ir) break;
-    ir = next;
-  }
+  const ir = cleanUp(main);
 
   const postErrors = verifyIrFunction(ir, undefined, declarations);
   if (postErrors.length > 0) {

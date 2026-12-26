@@ -1,10 +1,10 @@
 ---
 id: 6796
 title: "repo hygiene: 259 MB tracked — an 18 MB jsonl CLAUDE.md says is no longer committed, `binaryen.js` twice (28 MB), 29 npm tarballs (22 MB), 437 stale ci-status JSONs, `.tmp/` files despite .gitignore, a raw NUL byte in a source file; 3 critical audit advisories; 23 devDeps with zero src imports"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-09-30
-updated: 2026-10-02
+updated: 2026-12-25
 assignee: "ttraenkler/claude-dev-6796"
 branch: "claude/issue-6796-repo-hygiene"
 priority: medium
@@ -193,3 +193,7 @@ Deliberately left out — follow-ups:
 - Raw NUL bytes remain in `tests/issue-3176.test.ts`,
   `tests/issue-6430-fromcharcode-spread.test.ts` and three `scripts/` files
   (outside this issue's `src/` acceptance).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

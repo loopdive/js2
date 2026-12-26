@@ -1,10 +1,10 @@
 ---
 id: 3982
 title: "Run react-dom's own unit tests against compiled react-dom"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-01
-updated: 2026-08-22
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -871,3 +871,7 @@ here:
 Neither can be judged from a unit test: it needs a full react-dom row (3-4 h)
 before and after, comparing wall clock AND the admitted/passed denominators.
 Do not land it on a green harness test alone.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-23. The open points above are unchanged.

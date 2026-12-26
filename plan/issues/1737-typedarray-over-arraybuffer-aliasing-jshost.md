@@ -1,9 +1,10 @@
 ---
 id: 1737
 title: "Uint8Array(arrayBuffer) does not alias the ArrayBuffer's backing store (JS-host)"
-status: backlog
+status: wont-fix
+completed: 2026-12-25
 created: 2026-05-29
-updated: 2026-05-29
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 task_type: bugfix
@@ -55,3 +56,7 @@ needs an architect pass.
 ## Source
 
 Filed from #1717 implementation findings, 2026-05-29.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

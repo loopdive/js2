@@ -1,10 +1,11 @@
 ---
 id: 7524
 title: "A typeof-narrowed wide BigInt still loses its bits in a template literal, `[t]`, `t ? t : 0` and `k = t`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -56,3 +57,7 @@ local. The fix is the same as #7497's: those sites pass the reference expectatio
 - Pins fail on main and pass after; bytes unchanged where no narrowed BigInt reaches these consumers.
 - The runtime-eval fallback reads either forward `expectedType` with a repro that fails before, or the item is closed
   as unreachable with the reason.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7524.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

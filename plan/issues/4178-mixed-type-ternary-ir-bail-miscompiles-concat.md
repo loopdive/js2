@@ -1,11 +1,12 @@
 ---
 id: 4178
 title: "Mixed-type ternary: the IR path BAILS on differing arm types, and the legacy fallback then miscompiles string-concat of the result (§13.15.3) — sometimes it fails to compile at all"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/W3-runtime-eval-ternary
 sprint: current
 created: 2026-08-06
-updated: 2026-08-06
+updated: 2026-12-25
 loc-budget-allow:
   # +35 lines in `coerceType`'s `ref -> ref_null` arm: the missing `$AnyValue`
   # UNBOX case, which its three sibling arms (`ref_null->ref_null`,
@@ -276,3 +277,7 @@ current behaviour so the boundary is visible.
 - The `## RESIDUAL BLOCKER` section in
   `plan/issues/3251-array-descriptor-overlay-substrate.md` should be replaced by
   a pointer here once this lands — it records the refuted framing.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4178.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `d086a97f59` (2026-08-06).

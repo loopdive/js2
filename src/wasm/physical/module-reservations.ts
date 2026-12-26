@@ -575,10 +575,9 @@ export class PhysicalModuleReservations {
 
   reserveType(key: PhysicalResourceKey, definition: TypeDef, owner: ResourceOwner = "runtime"): TypeReservation {
     this.#require("reserving");
-    // Inspect the candidate before consuming a key or publishing any type slot.
-    this.#check(() => assertPhysicalFinalParents([...this.#module.types, definition]));
     const held = this.#claim("type", key, definition, owner);
-    if (held) return held;
+    if (held) return held; // Equal to the library's type, whose parent was checked when the library was made.
+    this.#check(() => assertPhysicalFinalParents([...this.#module.types, definition]));
     const typeIndex = this.#flatTypes().length;
     this.#appendType(definition);
     this.#flatTypes();

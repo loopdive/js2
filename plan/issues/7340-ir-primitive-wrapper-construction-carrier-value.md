@@ -1,11 +1,12 @@
 ---
 id: 7340
 title: "IR: `new String(x)` / `new Number(x)` / `new Boolean(x)` as a carrier value stored in a script var"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/senior-dev
 sprint: current
 created: 2026-11-12
-updated: 2026-11-15
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -803,3 +804,7 @@ Re-measured on main `36e87d6dc7`:
 | census, 1,076 files | 2 gained / 0 lost / 0 units newly legacy / post-claim 1 → 1 |
 | wrapper probes, 222 | 0 lost / 0 head-only post-claim / 0 wrong |
 | `new Object` probes, 1,450 | 0 / 0 / 0 |
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `04169c0eb0` (2026-11-15); the test262 file it names passes in the standalone baseline of 2026-12-25.

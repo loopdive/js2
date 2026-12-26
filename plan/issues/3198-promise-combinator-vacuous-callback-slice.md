@@ -1,9 +1,10 @@
 ---
 id: 3198
 title: "default lane: Promise combinator callbacks never execute — vacuous slice (218 fails)"
-status: blocked
+status: wont-fix
+completed: 2026-12-25
 created: 2026-07-12
-updated: 2026-07-12
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 task_type: bug
@@ -147,3 +148,7 @@ much of the 218 likely flips for free alongside #3197's for-await bucket.
 ## Audit cross-link
 
 `plan/log/2026-07-12-fable-codebase-audit.md` §F1.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

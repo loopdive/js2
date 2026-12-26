@@ -1,13 +1,11 @@
 ---
 id: 9294
 title: "Development builds put programs with Node's modules on one compiled library"
-status: in-progress
-# 2026-12-25: one line, `moduleBindings` beside its siblings; to be trimmed before the pull request.
-loc-budget-allow:
-  - src/backend/wasmgc/program/native-realm.ts
+status: done
+completed: 2026-12-26
 assignee: ttraenkler/claude-node-path
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
 priority: high
 horizon: m
 feasibility: medium
@@ -18,73 +16,66 @@ language_feature: node-builtins
 goal: node-compatibility
 sprint: current
 parent: 9038
-depends_on: [9263, 9468]
-related: [8635, 9188, 9227, 9366]
+depends_on: [9468, 9482, 9580, 9595]
+related: [8635, 9188, 9227, 9263, 9366]
 ---
 
-# #9294 — a program that imports a module of Node compiles Node's library every time
+# A program that imports a module of Node compiles Node's library every time
 
 ## Problem
 
 `import { Buffer } from "node:buffer"` joins thousands of lines of Node's own library to the program (#9227, #9468), and each
-build compiles them again: 70 to 100 s. A development build with a cache directory already puts programs that print objects on one
-compiled library (#9263).
-
-Such a program also gets a wrong time (main 552b9ba5a3): `console.log([new Date().getFullYear()])` prints `[ 1970 ]` with
-`--cache-dir`. A library is finished Wasm without imports, so it cannot ask the host for the time or to be entered again.
+build compiles them again: one to two minutes. A development build (`-O0` with a cache directory) already puts programs that
+print objects on a compiled library (#9263).
 
 ## Implementation Plan
 
 | Part | Where |
 |---|---|
-| Every shipped module as one realm library, whose own global loads a module. The console, the timers and the text encoders come with it, because a program can be on one library only | `src/ir-option/whole-node-library.ts` |
-| The one place that chooses a library for a program, for printing (#9263) and for Node's modules | `src/ir-option/on-compiled-library.ts`, before `on-compiled-console.ts` |
-| The program's file with Node's library becomes one line that reads that global | `LOAD_FROM_LIBRARY` |
-| A program whose own text asks for the time or waits is compiled as ever, with a warning | `asksHost` in the same file |
-| A compiled library can hold others, whose texts then do not join the program | `demandedLibraries` in `src/compiler/realm-library-supply.ts` |
-| A library is not the whole program, so the proof that takes it for one (`object-flow`) does not run on it | `provenTypes` with `isLibrary` |
+| Every module that a program without a system can import, compiled as one image (#9482) with the console, the timers and the web classes, because a program is on one library only | `src/compiler/node-image.ts`; `imageWith` in `library-image.ts` makes it and `HOST_IMAGE` |
+| The program's file with Node's library becomes two lines that take the loader from a global and delete it | `FILES_ON_IMAGE` |
+| The one place that chooses an image for a program, for printing (#9263) and for Node's modules | `src/ir-option/on-stored-image.ts` |
+| A program that does not fit is compiled as ever, with a warning: its files are others then, so that compile begins anew | `needsImage` in `src/test262/test262-prepared-entry.ts` |
+| Node's modules pick built-ins by a value and read the time unasked, so such a program carries the whole library and asks its host for everything | `actsUnasked` |
+| The library is never compiled in a user's build, only read: that takes minutes and more memory than a process has | `storedLibrary` |
+| The package holds it | `scripts/build-compiled-libraries.mts` |
 
-**The module as an object.** `import * as path` did not fit: a program that makes a module namespace object needs another
-`ownDescriptor` in the realm, and that was decided by the program's own uses. It is now a requirement of the realm beside its
-siblings (`moduleBindings` next to `forInKeys`), read from the described features, of which a library has all.
+What a library lacked for these programs:
 
-Acceptance: the tests below; a program that is not on a library stays byte-identical; one choice of a library, not two.
+- **The module as an object.** `import * as path` needs another `ownDescriptor` in the realm, which was decided by the program's
+  own uses. It is a mode of the realm's objects now, beside its siblings (`moduleBindings` in `realm-object-modes.ts`).
+- **Random numbers**: a fourth slot of the library (#9595), and a library's text counts as the compiler's own, whose
+  `__js2b_random_bits()` is a call of the host (`isCompilerSource`).
+- **Calls with 16 arguments**, as `uuid` makes one for its 16 bytes (`WHOLE_RUNTIME_ARITIES`).
+- **A wait that only the library begins** (`deprecate`): such a program always exports what wakes it (`waits`).
+
+Quality: one choice of an image, not two; one description of how an image is put together. A program that is on no library stays
+byte-identical.
 
 ## Result
 
-2026-12-25, Node 22, 4 cores, other work on the machine; the library holds the 19 modules of #9468:
+2026-12-26 on main `64ecbe033b5` with #9595, Node 22, a 4-core cloud container. The library holds 28 modules and compiles in 355 s
+with 9.3 GB of memory; it has 55.6 MB, 3.1 MB with Brotli (quality 9). Compile times of one program, two or three at once:
 
-| | Time | Size |
+| A program with | without the library | on it |
 |---|---|---|
-| The library, once for each version of the compiler | 406 to 421 s, 9 GB of memory | 42 MB |
-| A program that uses `util`, without and with it | 104 and 8 s | 0.2 and 15 MB |
-| `buffer` | 69 and 10 s | 0.2 and 15 MB |
-| `stream` with `pipeline` and `for await` | 16 s with it | 15 MB |
-| `url`, `querystring`, `string_decoder`, `punycode` | 10 s with it | 15 MB |
+| `string_decoder` | 63 s | 14 s |
+| `stream` | 138 s | 16 s |
+| `zlib` | 154 s | 8 s |
+| `os` and `tty` | 72 s | 7 s |
+| `perf_hooks` and `timers` | 122 s | 10 s |
+| `util.inspect` | 63 s | 7 s |
+| `createHash` | 79 s | 9 s |
+| the npm package `uuid` 14.0.3 | 98 to 123 s | 16 s |
 
-These four programs print what they print without the library or in Node; `inspect` of an error without a stack prints `[Error: boom]`
-in both builds.
+Such a program has 17 to 18 MB. 22 programs over the modules and over many forms of the language printed what they print in
+Node 22. The 805 proving programs keep their bytes.
 
-`tests/issue-9294-program-on-node-library.test.ts` uses a library of `path` alone, which compiles in 80 s: named and default
-imports beside printed objects and global functions, the namespace as an object, a global of js2's own, a type-only import, which
-asks for no library, and the command line. `tests/issue-9263-compiled-console.test.ts` has the time.
+`tests/issue-9294-program-on-node-library.test.ts` uses a library of `path` alone, because all modules compile too long for a test.
 
 Not covered:
 
-- The first program after an update of the compiler waits for the library, and needs 9 GB for it.
-- A program on the library carries all of it. `onlyReached` (#9366) would need a proof about the names that Node's own library puts
-  together.
-- Programs that ask for the time or wait. A library could keep its first functions free for the host's.
-
-## State when this was paused (2026-12-25)
-
-New pull requests are paused, so this is a branch without one. It works as described above, on top of PR 9316. Before a pull request:
-
-1. #9595 (branch `claude/library-asks-host`) lands first. Then `asksHost`, `givesTime` and `asksHostAt` in
-   `src/ir-option/on-compiled-library.ts` go away. They look for words, so they miss `new Date(...a)`, `globalThis["Date"]`,
-   `d.constructor` and waits inside a module of Node (`debounce`, `throttle`), and reject programs that only use such a word.
-2. Findings of the review with fresh context: a WASI command gets no library (solved in #9595); `fittingLibrary` belongs inside the
-   `try`; an exception serves as a branch; the filter of the sources repeats `ownSources` of `javascript-program.ts`; a comment
-   in `src/ir/functions/proven-types.ts` is unclear; no warning where the build on the library fails; the realm shows names of
-   the library on the global object; tests for the date forms above, a wait inside a module, and an exported function called later.
-3. The library is compiled again with `hostServices`. `--max-semi-space-size=128` makes that about 30 % faster, with less memory.
+- WASI commands (`fs`, `http`, `net`), pages, linear memory, `freezeBuiltIns`, `guardKeys` and `hideTime` get no library (#9263).
+- A program on the library carries all of it that a value can lead to. To leave out more (#9366) needs a proof about the names that
+  Node's own library puts together.
+- Its host must give it a clock, a wake-up and random numbers, also where the program's own text asks for none.

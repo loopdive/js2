@@ -1,9 +1,10 @@
 ---
 id: 7798
 title: "Run forEach and every with the Prepared realm's callback dispatcher"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -28,3 +29,7 @@ Filter also needs ArraySpeciesCreate and CreateDataProperty. The concat work in 
 Four executable differential tests compare the compiled code with Node, including wrong-answer sentinels. They exercise inherited indices, late insertion, the captured length, a supplied receiver, early termination, throwing callbacks, non-callable arguments, and replacement methods.
 
 The 11 callback fixtures from the December experiment emit byte-identical Wasm on the JS-host target before and after this change.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7848 (`afa0e0d90d`, 2026-12-06); covered by `tests/prepared-array-callback.test.ts`.

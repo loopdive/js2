@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8886) Number buffers: memory for a fixed count of numbers that a program allocates once, when it starts, and only
- * ever reads and stores by index. The buffer is no value: an instruction names it, and the backend lays it out at
- * compile time.
+ * ever reads and stores by index. An instruction names it, and the backend lays it out at compile time, with the vector
+ * that is its value where the program passes it on.
  */
-import { asVal, type IrType } from "./types.js";
+import { asVal, type IrType, irVal, irVec } from "./types.js";
 
 /** What an element is, named like the JavaScript array with such elements. */
 export type NumberBufferElement = "int8" | "uint8" | "int16" | "uint16" | "int32" | "uint32" | "float32" | "float64";
@@ -17,6 +17,8 @@ export interface IrNumberBuffer {
   readonly length: number;
   /** What the elements start with, as the element type holds it; zeros where absent. */
   readonly contents?: readonly number[];
+  /** (#9472) The program has a vector of these elements too (`buffer.value`), which reads and stores them unseen. */
+  readonly isValue?: boolean;
 }
 
 export interface BufferElementLayout {
@@ -40,6 +42,10 @@ export const BUFFER_LAYOUTS: Readonly<Record<NumberBufferElement, BufferElementL
   float32: { storage: "f32", bytes: 4, value: "f64" },
   float64: { storage: "f64", bytes: 8, value: "f64" },
 };
+
+/** The type of a typed array that is a value: a vector that never grows. */
+export const typedArrayType = ({ element }: Pick<IrNumberBuffer, "element">): IrType =>
+  irVec(irVal({ kind: BUFFER_LAYOUTS[element].storage }), true);
 
 export function holdsIntegers({ element }: Pick<IrNumberBuffer, "element">): boolean {
   return BUFFER_LAYOUTS[element].value === "i32";

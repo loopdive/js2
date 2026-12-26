@@ -1,10 +1,11 @@
 ---
 id: 5146
 title: "ES2015 standalone: assignment conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -357,3 +358,7 @@ the baseline the table compares against.
 - **`obj-prop-elem-target-obj-literal-prop-ref-init{,-active}` (2)** — member
   target with an initializer over an object-literal receiver; needs the
   step-2 lref-first ordering to compose with the default check.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `a2e14ef478` (2026-08-28).

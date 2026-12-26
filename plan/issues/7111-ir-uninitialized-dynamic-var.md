@@ -1,10 +1,11 @@
 ---
 id: 7111
 title: "IR: `var x;` (no initializer) as the dynamic undefined; a planned member closure's own var proof"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: hard
@@ -82,3 +83,7 @@ scope here. Two separate gaps caused it:
   through a dynamic parameter (`expr-local-call-target`). This is not covered
   by #6821's `bodyCallsDynamicParamCallee`, which handles calls TO local
   functions that have dynamic parameters. It is the next slice.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `a8dfaafb7d` (2026-10-21).

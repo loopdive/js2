@@ -1,10 +1,10 @@
 ---
 id: 7274
 title: "IR: native ArrayBuffer / DataView / SharedArrayBuffer surface on standalone — adapter family over the legacy native providers"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -668,3 +668,7 @@ adapters are covered by compile, validation and imports only.
 - **The 7 closure / object-literal files.** They need planned-closure bodies
   that can capture script vars and construct intrinsics (#7271 piece 1, lane
   R9), plus object-literal method closures.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-07. The open points above are unchanged.

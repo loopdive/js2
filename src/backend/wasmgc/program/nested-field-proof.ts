@@ -8,6 +8,8 @@ import {
   nullableRef,
   globalGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
+import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { isTailCall, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
@@ -32,6 +34,65 @@ export interface NestedProof {
   active: number;
   predicates: Set<number>;
   live: Set<number>;
+  // One bit per check site, valid only for the exact active view. Multiple
+  // sites reading the same slot can require different expected methods.
+  methods?: { bits: number; root: number; keys: Map<number, number>; groups: number };
+}
+
+function reserveProof(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots, plan: NestedReceiverPlan) {
+  if (!plan.proof) {
+    const view = receiverViewType(slots);
+    plan.proof = { active: mod.globals.length, predicates: new Set(), live: new Set() };
+    mod.globals.push({
+      name: "checkedNestedView",
+      mutable: true,
+      type: nullableRef(view),
+      init: [{ op: "object.null", type: view }],
+    });
+  }
+  return plan.proof;
+}
+
+// Reuse only the payload checks. The receiver, parent and shadowing guards
+// stay live. The active view is null until all write barriers are installed.
+export function checkedMethodGroup(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  plan: NestedReceiverPlan | undefined,
+  view: number,
+  root: number,
+  entries: { slot: number; key: number }[],
+  checks: NeutralInstr[],
+  restore: NeutralInstr[],
+): NeutralInstr[] {
+  if (!plan || slots.fieldTest?.falseGlobal === undefined) return checks;
+  const proof = reserveProof(mod, slots, plan);
+  if (!proof.methods) {
+    proof.methods = { bits: mod.globals.length, root, groups: 0, keys: new Map() };
+    mod.globals.push({ name: "checkedMethods", type: i32, mutable: true, init: [n(0)] });
+  }
+  const methods = proof.methods;
+  if (methods.root !== root || methods.groups >= 32) return checks;
+  const group = methods.groups++;
+  for (const { slot, key } of entries) methods.keys.set(slot, key);
+  const read = globalGet(methods.bits);
+  // ref.eq returns zero or one, so AND with it also isolates the low bit.
+  // The straight-line payload checks exit the containing block on failure.
+  const validate = checks.map((op): NeutralInstr => (op.op === "br_if" ? { ...op, depth: op.depth + 1 } : op));
+  const publish: NeutralInstr[] = [read, n(1 << group), { op: "i32.or" }, { op: "global.set", index: methods.bits }];
+  return [
+    ...proofHit(proof, view),
+    read,
+    n(group),
+    { op: "i32.shr_u" },
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: restore,
+      else: [...validate, ...proofHit(proof, view), ifEmpty(publish)],
+    },
+  ];
 }
 
 // The original view load already requires a non-null view. A null proof always misses.
@@ -46,17 +107,7 @@ export function checkedNestedPredicates(
 ): NeutralInstr[] {
   if (!plan || slots.fieldTest?.falseGlobal === undefined || !keys.every((key) => plan.fields.has(key)))
     return original;
-  if (!plan.proof) {
-    const view = receiverViewType(slots);
-    plan.proof = { active: mod.globals.length, predicates: new Set(), live: new Set() };
-    mod.globals.push({
-      name: "checkedNestedView",
-      mutable: true,
-      type: nullableRef(view),
-      init: [{ op: "object.null", type: view }],
-    });
-  }
-  const proof = plan.proof;
+  const proof = reserveProof(mod, slots, plan);
   for (const key of keys) proof.predicates.add(key);
   return [
     ...proofHit(proof, view),
@@ -85,7 +136,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   const proof = plan.proof;
   const boxedFalse = slots.fieldTest?.falseGlobal;
   if (!proof || plan.refill === undefined || !proof.predicates.size || boxedFalse === undefined) return mod;
-  const { active, predicates, live } = proof;
+  const { active, predicates, live, methods } = proof;
   const refill = plan.refill;
   const view = receiverViewType(slots),
     entry = slots.propEntry;
@@ -97,19 +148,18 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   if (!marker || marker.kind !== "ref_null" || marker.typeIdx !== slots.object) return mod;
 
   const names = new Set<string>();
-  for (const key of [plan.root, ...predicates]) {
+  for (const key of [plan.root, ...predicates, ...(methods?.keys.values() ?? [])]) {
     const name = literalName(mod.globals[key], slots);
     if (name === undefined) return mod;
     names.add(name);
   }
   const watched = [plan.rootSlot, ...Array.from(predicates, (key) => plan.fields.get(key)!)];
   const cells = new Set([...watched, ...Array.from(live, (key) => plan.fields.get(key)!)]);
+  const closures = methods && subtypesOf(types, canonicalTypes(mod.types, new Map(), { id: 0 }), methods.root);
+  const reset: NeutralInstr[] = methods ? [n(0), { op: "global.set", index: methods.bits }] : [];
   const read = (index: number) => recordGet(view, index);
   const payload = recordGet(entry, PROP_ENTRY_FIELD.value);
-  const clear: NeutralInstr[] = [
-    { op: "object.null", type: view },
-    { op: "global.set", index: active },
-  ];
+  const clear: NeutralInstr[] = [...reset, { op: "object.null", type: view }, { op: "global.set", index: active }];
   const check: NeutralInstr[] = [];
   for (const slot of cells) {
     check.push(
@@ -169,6 +219,20 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   };
   const ifActive = (body: NeutralInstr[]): NeutralInstr[] => [globalGet(active), nil, zero, ifEmpty(body)];
 
+  // On a cache hit the old value must still be a closure. The alias may
+  // be unknown, so test the old payload before overwriting it. Changes to
+  // descriptor flags always retire method proofs, even for the same value.
+  function descriptorGuard(flagsWrite: boolean) {
+    const guards: NeutralInstr[] = [];
+    if (methods) {
+      if (flagsWrite) guards.push(...reset);
+      else guards.push(get(0), payload, { op: "object.is", type: methods.root }, ifEmpty(reset));
+    }
+    for (const slot of flagsWrite ? cells : watched)
+      guards.push(globalGet(active), read(slot), get(0), equal, ifEmpty([...clear, { op: "br", depth: 1 }]));
+    return ifActive(guards);
+  }
+
   const subclasses = objectSubclasses(types, slots.object);
   subclasses.add(slots.object);
   const exposed = new Set<number>();
@@ -187,18 +251,15 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
       for (const op of ops) {
         if (op.op === "record.set") {
           const { field: f, type: t } = op;
+          if ((f === CLOSURE_BAG_FIELD_IDX && closures?.has(t)) || (t === view && methods?.keys.has(f))) {
+            out.push(op, ...reset);
+            continue;
+          }
           if (t === entry && (f === PROP_ENTRY_FIELD.flags || f === PROP_ENTRY_FIELD.value)) {
             const key = descriptorStoreKey(mod, op, slots);
             if (key === undefined || names.has(key)) {
-              const group = f === PROP_ENTRY_FIELD.flags ? [...cells] : watched;
-              const guards: NeutralInstr[] = group.flatMap((slot) => [
-                globalGet(active),
-                read(slot),
-                get(0),
-                equal,
-                ifEmpty([...clear, { op: "br", depth: 1 }]),
-              ]);
-              out.push(write(op, f === PROP_ENTRY_FIELD.flags ? i32 : { kind: "anyref" }, ifActive(guards)));
+              const flagsWrite = f === PROP_ENTRY_FIELD.flags;
+              out.push(write(op, flagsWrite ? i32 : { kind: "anyref" }, descriptorGuard(flagsWrite)));
               continue;
             }
           }

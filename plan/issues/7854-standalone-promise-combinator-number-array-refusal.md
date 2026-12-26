@@ -1,10 +1,11 @@
 ---
 id: 7854
 title: "Promise combinators over number[] fall through to the retired env.Promise_* host import; refuse by name (and the pending 4110 retarget)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/T-main-red2
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: high
 feasibility: easy
 reasoning_effort: high
@@ -102,3 +103,7 @@ already boxes f64 slots (`boxF64Elements`, `__box_number`). The ordinary vector 
 - gc sample byte A/B (`scripts/byte-diff-corpus.mts --corpus sample`): IDENTICAL, 2,731 rows, 0 differ.
 - `check:prepared-bytes`: 805 rows identical, base `3751db78` vs head.
 - The 4110 retarget stays a pending step (above), so this issue stays `in-progress` after the PR lands.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `aad3afbb81` (2026-12-06).

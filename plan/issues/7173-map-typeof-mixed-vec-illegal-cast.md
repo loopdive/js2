@@ -1,10 +1,11 @@
 ---
 id: 7173
 title: "Native lanes: .map(v => typeof v) on a vec filled with mixed push values traps with an illegal cast"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -33,3 +34,7 @@ console.log(g.map(v => typeof v).join());   // traps "illegal cast"   (node "str
 3. Tests: `tests/issue-7173-map-typeof-mixed-vec.test.ts` with `map`, `forEach`, `filter` on mixed vecs on the three native lanes vs node.
 
 Acceptance: node output on all three lanes; host-assisted gc bytes unchanged; equivalence gate no new regressions.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7173.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 7036
 title: "JS host: defineProperty partial accessor redefinition / gOPD of accessor halves regressed on compiled objects (issue-2992-accessor-merge, issue-3316 red)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -45,3 +46,7 @@ property instead of keeping the live setter.
 
 - [ ] both files green
 - [ ] no test262 regression in the scoped dirs
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

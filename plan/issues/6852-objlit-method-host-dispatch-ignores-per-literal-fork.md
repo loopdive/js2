@@ -1,10 +1,11 @@
 ---
 id: 6852
 title: "Host `__call_<method>` dispatch on an object-literal struct calls the shared shape method, not the instance's per-literal fork — its promoted captures read null"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-10-05
-updated: 2026-10-05
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -71,3 +72,7 @@ as every `it(...)` body of a test file does.
 - [ ] Both Redux observable integration rows pass; Redux suite does not drop.
 - [ ] No new host import; standalone lane unchanged (scoped test262 on
       `language/expressions/object/method-definition`).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

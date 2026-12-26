@@ -1,10 +1,10 @@
 ---
 id: 5157
 title: "ES2015 standalone: modules-eval-with conformance wave 1"
-status: in-review
+status: ready
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -2223,3 +2223,7 @@ with the frozen source/artifact receipts above. Producer is INACTIVE; original
 integration/census remain open. Root accepted publication and released heavy
 lease at actual push terminal; this append is source-only until a later normal
 documentation commit/push lease. No extra runtime/build/watch was started.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-04. The open points above are unchanged.

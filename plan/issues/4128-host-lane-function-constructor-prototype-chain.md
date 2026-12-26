@@ -1,10 +1,11 @@
 ---
 id: 4128
 title: "JS-host lane: function-constructor prototype chain appears unsupported — `K.prototype.k = fn` reportedly fails for EVERY receiver shape, class methods fine"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-03
-updated: 2026-08-03
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -74,3 +75,7 @@ reason.
       standalone-only workaround and use `assertEquivalent`.
 - [ ] Determine whether this and #4123 share a root cause or are two
       independent prototype-chain gaps in the two lanes.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

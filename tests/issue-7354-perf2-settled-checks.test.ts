@@ -161,7 +161,12 @@ describe("#7354 Perf2 — output requirements", () => {
     const first = collectNativeStringValueDemands(program, program.runtime[0]!);
     const options = Object.freeze({ emptyIdentity: true });
     expect("demands" in deriveNativeStringOutputRequirements(first, options)).toBe(true);
-    const forged = { ...first, occurrences: [...first.occurrences].reverse() };
+    const { bufferIndices, instructionIndices } = first.occurrences;
+    const occurrences = {
+      bufferIndices: bufferIndices.toReversed(),
+      instructionIndices: instructionIndices.toReversed(),
+    };
+    const forged = { ...first, occurrences };
     expect(() => deriveNativeStringOutputRequirements(forged as typeof first, options)).toThrow(/census/);
   });
 });

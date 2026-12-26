@@ -11,7 +11,11 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import type { RealmConstructor } from "../program/builtin-prototype-keys.js";
 import { literalFieldName } from "./literal-field-name.js";
+import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
+import { UNDEFINED_EMULATION } from "../realm/undefined-emulation-entry.js";
+import { mayReflectNewTarget } from "./new-target-survey.js";
 
 /**
  * The static that `node` names as a member: `create` of `Object.create`, or of a pattern that takes it from `Object`, a
@@ -34,8 +38,12 @@ function instancePrototype(node: ts.Node): ts.Expression | undefined {
   return memberName(skipOuterExpressions(node.left)) === "prototype" ? assignedValue(node) : undefined;
 }
 
-/** A function, or a call or `new` of `Function`, `Function.prototype`, or the prototype of another value. */
+/**
+ * A function, (#9722) the host's function that emulates `undefined`, or a call or `new` of
+ * `Function`, `Function.prototype`, or the prototype of another value.
+ */
 function spellsFunction(value: ts.Expression): boolean {
+  if (memberName(value) === UNDEFINED_EMULATION) return true;
   if (ts.isFunctionExpression(value) || ts.isArrowFunction(value) || ts.isClassExpression(value)) return true;
   const isFunction = (object: ts.Expression) => ts.isIdentifier(object) && object.text === "Function";
   if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
@@ -45,14 +53,28 @@ function spellsFunction(value: ts.Expression): boolean {
   return memberName(value) === "prototype" && isFunction((value as ts.PropertyAccessExpression).expression);
 }
 
-/** Reads the nodes of a program one by one, then answers. `created` is the first argument of an `Object.create` call. */
-export function functionPrototypeSurvey() {
+const isFunctionConstructor = ({ family }: RealmConstructor): boolean => family === "function";
+
+/**
+ * Reads the nodes of a program one by one, then answers. `byName` are the constructors that the program reads off the
+ * global object.
+ */
+export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   const functionNames = new Set<string>();
   const givenNames = new Set<string>();
-  let [givesFunction, readsPrototypes, createIsValue] = [false, false, false];
+  let [givesFunction, readsPrototypes, createIsValue, reflectsNewTarget] = [false, false, false, false];
+  let [setsLiterals, changesInstances] = [false, false];
+  let functionIsValue = byName.some(isFunctionConstructor);
   return {
-    note(node: ts.Node, created: ts.Expression | undefined): void {
-      const given = created ?? instancePrototype(node);
+    /** `objectStatic` is the static of `Object` that `node` calls, `value` the realm constructor it reads as a value. */
+    note(node: ts.Node, objectStatic: string | undefined, value: RealmConstructor | undefined): void {
+      functionIsValue ||= value !== undefined && isFunctionConstructor(value);
+      reflectsNewTarget ||= mayReflectNewTarget(node);
+      const ofInstances = instancePrototype(node);
+      const ofLiteral = setsLiteralPrototype(node) ? node.initializer : undefined;
+      setsLiterals ||= ofLiteral !== undefined;
+      changesInstances ||= ofInstances !== undefined;
+      const given = objectStatic === "create" ? (node as ts.CallExpression).arguments[0] : (ofInstances ?? ofLiteral);
       if (given) {
         const value = skipOuterExpressions(given);
         givesFunction ||= spellsFunction(value);
@@ -72,8 +94,19 @@ export function functionPrototypeSurvey() {
         !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
         !(ts.isExpression(node) && isStoreOnlyTarget(node));
     },
-    /** Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. */
+    /**
+     * Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. (#9567) What
+     * `Reflect.construct(F, [], Function)` makes has `Function.prototype`, which is a function, as its prototype.
+     */
     mayLinkFunction: (): boolean =>
-      givesFunction || (createIsValue && readsPrototypes) || [...givenNames].some((name) => functionNames.has(name)),
+      givesFunction ||
+      (createIsValue && readsPrototypes) ||
+      (functionIsValue && reflectsNewTarget) ||
+      [...givenNames].some((name) => functionNames.has(name)),
+    /**
+     * (#9722) Whether the prototype of an object that a literal or a class makes may be a function or a proxy: only where
+     * the source gives a literal one, or a class can have a parent whose `prototype` it replaced.
+     */
+    linksFresh: (derivedClasses: boolean): boolean => setsLiterals || (derivedClasses && changesInstances),
   };
 }

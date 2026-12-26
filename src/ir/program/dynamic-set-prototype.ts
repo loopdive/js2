@@ -8,6 +8,7 @@ import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-rea
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { whereSourceClosure } from "./dynamic-function-operations.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { withProxies } from "./proxy-dispatch.js";
 
 /** The TypeError of a new prototype that is neither an object nor null. */
 export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
@@ -55,27 +56,28 @@ export const unsupportedChange =
     b.abortAs(instr, "a prototype change of or to an object that is no ordinary one", r, BOOLEAN);
 
 /** How the realm changes the [[Prototype]] of one kind of target. */
-interface PrototypeLink {
+export interface PrototypeLink {
   /** Whether a new prototype inherits from the target, which would close a cycle. */
   readonly inherits: "js.object.inherits" | "js.object.function-inherits";
   readonly store: "js.object.set-prototype-link" | "js.object.link-constructor-heritage";
   /** Whether the link can hold a function. */
   readonly holdsFunction: boolean;
 }
-const OBJECT_LINK: PrototypeLink = {
+export const OBJECT_LINK: PrototypeLink = {
   inherits: "js.object.inherits",
   store: "js.object.set-prototype-link",
   holdsFunction: false,
 };
 /** (#9020) A source function's link: the bag that a derived class's constructor keeps its heritage in. */
-const FUNCTION_LINK: PrototypeLink = {
+export const FUNCTION_LINK: PrototypeLink = {
   inherits: "js.object.function-inherits",
   store: "js.object.link-constructor-heritage",
   holdsFunction: true,
 };
 
-/** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object or null, and (#9020) for a source
- * function a function. The current link wins even on a non-extensible object. Every check precedes the single mutation. */
+/** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object, (#9401) a proxy or null, and
+ * (#9020) for a source function a function. The current link wins even on a non-extensible object. Every check precedes
+ * the single mutation. */
 export function ordinarySetPrototype(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -93,6 +95,8 @@ export function ordinarySetPrototype(
         | "js.object.same-value"
         | "js.object.is-extensible"
         | "js.object.is-ordinary-carrier"
+        | "js.object.closes-cycle"
+        | "js.object.link-proxy"
         | PrototypeLink["inherits"],
       args: IrValueId[],
       yes: Arm,
@@ -116,14 +120,29 @@ export function ordinarySetPrototype(
       );
   const link = ({ inherits, store, holdsFunction }: PrototypeLink): Arm => {
     const write: Arm = (r) => [realmCall(store, [target, proto]), booleanConst(true, r)];
-    const acyclic = guard(
-      "js.object.same-value",
-      [target, proto],
-      denied,
-      guard(inherits, [proto, target], denied, write),
-    );
+    const unlessCycle = (search: Parameters<typeof guard>[0], change: Arm): Arm =>
+      guard("js.object.same-value", [target, proto], denied, guard(search, [proto, target], denied, change));
+    const acyclic = unlessCycle(inherits, write);
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
-    return whereKind(proto, "null", write, holdsFunction ? whereKind(proto, "function", acyclic, object) : object);
+    if (holdsFunction) return whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object));
+    // (#9401) An object whose prototypes end at a proxy is a record that the link holds, or none (`link-proxy`).
+    const linkProxy = unlessCycle(
+      "js.object.closes-cycle",
+      guard(
+        "js.object.is-ordinary-carrier",
+        [proto],
+        write,
+        guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
+      ),
+    );
+    return withProxies(
+      b,
+      instr,
+      proto,
+      () => linkProxy,
+      () => whereKind(proto, "null", write, object),
+      BOOLEAN,
+    );
   };
   const unlessCurrent =
     (change: Arm): Arm =>
@@ -157,17 +176,6 @@ export function ordinarySetPrototype(
   );
 }
 
-/**
- * [[SetPrototypeOf]] of the object `target`, a TypeError where it answers false: the step `Object.setPrototypeOf` and
- * (#9372) the root's `__proto__` setter share. The answer is `target`.
- */
-export const setPrototypeOrThrow = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  target: IrValueId,
-  proto: IrValueId,
-): Arm => orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
-
 /** §20.1.2.22. RequireObjectCoercible precedes the prototype check. */
 export function objectSetPrototype(
   b: ObjectStaticBuilders,
@@ -177,7 +185,7 @@ export function objectSetPrototype(
   result: IrValueId,
 ): IrInstr[] {
   const answer: Arm = (r) => [carried(target, r)];
-  const set = setPrototypeOrThrow(b, instr, target, proto);
+  const set = orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
   const valid: Arm = (r) =>
     b.splitKinds(
       instr,

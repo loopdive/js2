@@ -8,10 +8,24 @@ import {
   interpretTemporalDateTimeFields,
   mergeCalendarFields,
   prepareCalendarFields,
+  toDateFields,
 } from "./calendar-fields.js";
 import {
+  dateOf,
+  dayOfWeekOf,
+  dayOfYearOf,
+  daysInMonthOf,
+  daysInYearOf,
+  eraOf,
+  eraYearOf,
+  inLeapYearOf,
+  monthCodeOf,
+  monthsInYearOf,
+  weekOfYearOf,
+  yearOfWeekOf,
+} from "./calendar-getters.js";
+import {
   getTemporalCalendarIdentifierWithISODefault,
-  requireISOCalendar,
   toAnnotatedCalendar,
   toConstructorCalendar,
   toTemporalCalendarIdentifier,
@@ -30,17 +44,7 @@ import { type DurationRecord, negateDuration, toTemporalDurationRecord } from ".
 import { differencePlainDateTimeWithRounding } from "./duration-relative.js";
 import { getOptionsObject, isObject } from "../shared/get-option.js";
 import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
-import {
-  type ISODate,
-  isLeapYear,
-  isValidISODate,
-  isoDateTimeWithinLimits,
-  isoDayOfWeek,
-  isoDayOfYear,
-  isoDaysInMonth,
-  isoDaysInYear,
-  isoWeekOfYear,
-} from "./iso-calendar.js";
+import { isValidISODate, isoDateTimeWithinLimits } from "./iso-calendar.js";
 import {
   addDurationToISODateTime,
   compareISODateTime,
@@ -48,10 +52,11 @@ import {
   requireISODateTimeWithinLimits,
   roundISODateTime,
 } from "./iso-date-time.js";
-import { AUTO_PRECISION, createMonthCode, temporalDateTimeToString } from "./iso-format.js";
+import { AUTO_PRECISION, temporalDateTimeToString } from "./iso-format.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
+import { monthCodeToString } from "./month-code.js";
 import {
-  checkTemporalDisambiguationOption,
+  getTemporalDisambiguationOption,
   getDateTimeRoundSettings,
   getDifferenceSettings,
   getSecondsStringSettings,
@@ -71,13 +76,6 @@ function requirePlainDateTime(value: object): PlainDateTimeSlots {
   return requireSlots(plainDateTimeSlots, value, "Temporal.PlainDateTime");
 }
 
-/** The date of the receiver of a getter, whose calendar must have arithmetic. */
-function requireISODateOf(value: object): ISODate {
-  const { isoDate, calendar } = requirePlainDateTime(value);
-  requireISOCalendar(calendar);
-  return isoDate;
-}
-
 /** ToTemporalDateTime, up to the creation of the object. The options are read even where no overflow is possible. */
 function toTemporalDateTime(item: unknown, options: unknown): PlainDateTimeSlots {
   if (!isObject(item)) {
@@ -93,7 +91,7 @@ function toTemporalDateTime(item: unknown, options: unknown): PlainDateTimeSlots
     return requireISODateTimeWithinLimits(slots);
   }
   const calendar = getTemporalCalendarIdentifierWithISODefault(item);
-  const fields = prepareCalendarFields(item, DATE_TIME_FIELDS);
+  const fields = prepareCalendarFields(calendar, item, DATE_TIME_FIELDS);
   const overflow = getTemporalOverflowOption(getOptionsObject(options));
   const { isoDate, time } = interpretTemporalDateTimeFields(calendar, fields, overflow);
   return requireISODateTimeWithinLimits({ isoDate, time, calendar });
@@ -170,30 +168,28 @@ export class PlainDateTime {
     return requirePlainDateTime(this).calendar;
   }
 
-  get era(): undefined {
-    requireISODateOf(this);
-    return undefined;
+  get era(): string | undefined {
+    return eraOf(requirePlainDateTime(this));
   }
 
-  get eraYear(): undefined {
-    requireISODateOf(this);
-    return undefined;
+  get eraYear(): number | undefined {
+    return eraYearOf(requirePlainDateTime(this));
   }
 
   get year(): number {
-    return requireISODateOf(this).year;
+    return dateOf(requirePlainDateTime(this)).year;
   }
 
   get month(): number {
-    return requireISODateOf(this).month;
+    return dateOf(requirePlainDateTime(this)).month;
   }
 
   get monthCode(): string {
-    return createMonthCode(requireISODateOf(this).month);
+    return monthCodeToString(monthCodeOf(requirePlainDateTime(this)));
   }
 
   get day(): number {
-    return requireISODateOf(this).day;
+    return dateOf(requirePlainDateTime(this)).day;
   }
 
   get hour(): number {
@@ -221,42 +217,40 @@ export class PlainDateTime {
   }
 
   get dayOfWeek(): number {
-    return isoDayOfWeek(requireISODateOf(this));
+    return dayOfWeekOf(requirePlainDateTime(this));
   }
 
   get dayOfYear(): number {
-    return isoDayOfYear(requireISODateOf(this));
+    return dayOfYearOf(requirePlainDateTime(this));
   }
 
-  get weekOfYear(): number {
-    return isoWeekOfYear(requireISODateOf(this)).week;
+  get weekOfYear(): number | undefined {
+    return weekOfYearOf(requirePlainDateTime(this));
   }
 
-  get yearOfWeek(): number {
-    return isoWeekOfYear(requireISODateOf(this)).year;
+  get yearOfWeek(): number | undefined {
+    return yearOfWeekOf(requirePlainDateTime(this));
   }
 
   get daysInWeek(): number {
-    requireISODateOf(this);
+    requirePlainDateTime(this);
     return 7;
   }
 
   get daysInMonth(): number {
-    const { year, month } = requireISODateOf(this);
-    return isoDaysInMonth(year, month);
+    return daysInMonthOf(requirePlainDateTime(this));
   }
 
   get daysInYear(): number {
-    return isoDaysInYear(requireISODateOf(this).year);
+    return daysInYearOf(requirePlainDateTime(this));
   }
 
   get monthsInYear(): number {
-    requireISODateOf(this);
-    return 12;
+    return monthsInYearOf(requirePlainDateTime(this));
   }
 
   get inLeapYear(): boolean {
-    return isLeapYear(requireISODateOf(this).year);
+    return inLeapYearOf(requirePlainDateTime(this));
   }
 
   add(temporalDurationLike: unknown, options: unknown = undefined): PlainDateTime {
@@ -274,13 +268,13 @@ export class PlainDateTime {
   }
 
   with(temporalDateTimeLike: unknown, options: unknown = undefined): PlainDateTime {
-    const { isoDate, time, calendar } = requirePlainDateTime(this);
+    const dateTime = requirePlainDateTime(this);
+    const { calendar } = dateTime;
     if (!isPartialTemporalObject(temporalDateTimeLike)) {
       throw typeError("expected an object with date or time properties and neither calendar nor timeZone");
     }
-    requireISOCalendar(calendar);
-    const current = createCalendarFields(isoDate, time, undefined);
-    const fields = mergeCalendarFields(current, temporalDateTimeLike, DATE_TIME_FIELDS);
+    const current = createCalendarFields(toDateFields(dateTime, "date"), dateTime.time, undefined);
+    const fields = mergeCalendarFields(calendar, current, temporalDateTimeLike, DATE_TIME_FIELDS);
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
     const changed = interpretTemporalDateTimeFields(calendar, fields, overflow);
     return createTemporalDateTime(changed.isoDate, changed.time, calendar);
@@ -343,8 +337,8 @@ export class PlainDateTime {
   toZonedDateTime(temporalTimeZoneLike: unknown, options: unknown = undefined): ZonedDateTime {
     const { isoDate, time, calendar } = requirePlainDateTime(this);
     const timeZone = toTemporalTimeZoneIdentifier(temporalTimeZoneLike);
-    checkTemporalDisambiguationOption(getOptionsObject(options));
-    const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time);
+    const disambiguation = getTemporalDisambiguationOption(getOptionsObject(options));
+    const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time, disambiguation);
     return createTemporalZonedDateTime({ epochNanoseconds, timeZone, calendar });
   }
 

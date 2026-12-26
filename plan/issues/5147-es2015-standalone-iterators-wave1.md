@@ -1,10 +1,11 @@
 ---
 id: 5147
 title: "ES2015 standalone: iterators conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -414,3 +415,7 @@ in this container, so it was run as that subset.
   helper semantics, host mode).
 - **#681 / #2860** — standalone iterator-protocol / standalone-gap
   umbrellas.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `10adff001e` (2026-08-29); 5 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25.

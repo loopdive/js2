@@ -1,7 +1,9 @@
 ---
 id: 4394
 title: "Test262 harness self-tests: drive the 116-test cohort to 100% (GC lane)"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: high
 horizon: xl
@@ -1304,3 +1306,7 @@ Still failing out of these buckets, with owners:
 - Everything identity-shaped (`sta.js`, `deepEqual-primitives`,
   `verifyProperty-same-value`/`value-error`, `asyncTest-*` overlaps) — owned by
   the test262error-identity bucket, still in flight.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `bfa54f375c` (2026-08-14); 20 of the 20 test262 files it names pass in the standalone baseline of 2026-12-25.

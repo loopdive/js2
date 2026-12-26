@@ -19,29 +19,36 @@ export function useLibraryStore(next: LibraryStore | undefined): void {
   store = next;
 }
 
-export const libraryStore = (): LibraryStore | undefined => store;
-
-/** A damaged file is no answer: the library is compiled again and written over it. */
+/** A damaged file is no answer, nor is a library that cannot ask the host for the time: the library is compiled again and written over it. */
 function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined {
   try {
-    return compiled && decodeLibrary(compiled);
+    const library = compiled && decodeLibrary(compiled);
+    return library?.slots === undefined ? undefined : library;
   } catch {
     return undefined;
   }
 }
 
+/** A library for programs that may ask their host for the time (#9595). */
+export const compileForStore = (text: string): Promise<Uint8Array> => compileRealmLibrary(text, { hostServices: true });
+
+export const hasLibraryStore = (): boolean => store !== undefined;
+
+/** The library of the Module `text`, where the store has it. */
+export const storedLibrary = (text: string): CompiledLibrary | undefined => decoded(store?.read(text));
+
 /**
- * The library of the Module `text`, compiled now unless `kept` has it. A test brings its own `compile`, because the whole
- * runtime needs more memory than a test worker has.
+ * The library of the Module `text`, compiled now unless the store has it; undefined without a store. A test brings its
+ * own `compile`, because the whole runtime needs more memory than a test worker has.
  */
 export async function compiledLibrary(
   text: string,
-  kept: LibraryStore,
-  compile: (text: string) => Promise<Uint8Array> = compileRealmLibrary,
-): Promise<CompiledLibrary> {
-  const known = decoded(kept.read(text));
+  compile: (text: string) => Promise<Uint8Array> = compileForStore,
+): Promise<CompiledLibrary | undefined> {
+  if (!store) return undefined;
+  const known = storedLibrary(text);
   if (known) return known;
   const compiled = await compile(text);
-  kept.write(text, compiled);
+  store.write(text, compiled);
   return decodeLibrary(compiled);
 }

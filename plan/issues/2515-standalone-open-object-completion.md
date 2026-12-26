@@ -1,7 +1,8 @@
 ---
 id: 2515
 title: "host-independence: complete the standalone Wasm-native open-object/property runtime (residual of #1472)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/sd-6
 sprint: 64
 created: 2026-06-19
@@ -555,3 +556,7 @@ subclass-receiver dispatch) — the **#2193/#2158/#49** epic, out of scope here.
   `*.prototype` / `Symbol.iterator` static-read cluster)
 - #1910 / #1900 (ToPrimitive family — S5 lands as a sub-slice there)
 - #2036 (array generic borrowed-receiver — separate)
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-06-21. The open points above are unchanged.

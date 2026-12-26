@@ -11,10 +11,10 @@ export const REALM_LIBRARY_OPTIONS: Test262CompileOptions = {
   allowJs: true,
   target: "standalone",
   scriptGoal: false,
+  sharesRealm: true,
   skipSemanticDiagnostics: true,
   sourceMap: false,
   emitWat: false,
-  isLibrary: true,
   wholeProgram: { kind: "prepared-program-required", version: 1 },
 };
 

@@ -1,10 +1,10 @@
 ---
 id: 6783
 title: "ci: ~4,100 test files run under no required check, and main is red (2 of 8 random files fail on a clean checkout)"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-09-30
-updated: 2026-10-06
+updated: 2026-12-25
 assignee: "ttraenkler/claude-dev-6783"
 branch: "claude/issue-6783-known-failures-gate"
 priority: critical
@@ -207,3 +207,7 @@ its new `issue-tests-select` / `issue-tests-changed` / `issue-tests`
 aggregator jobs were kept and the `issue-tests-shard` / `issue-tests-gate`
 jobs of this change appended after them; this change's edit of the old
 "issue tests this PR touched" step was dropped with that step.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-07. The open points above are unchanged.

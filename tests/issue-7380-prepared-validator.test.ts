@@ -32,7 +32,7 @@ import { gcModule } from "./helpers/gc-module.js";
 
 // One program reaches every stage input the seeds change: a call (f), a source global (x), a runtime function
 // (`%` calls __fmod), an intrinsic with a provider (the thrown number is boxed).
-const SOURCE = "var x = 7; function f() { return x % 3; } x = f() + 1; if (x !== 2) throw 1;";
+const SOURCE = "var x = 7.5; function f() { return x % 3; } x = f() + 1; if (x !== 2.5) throw 1;";
 const OPTIONS: PreparedIrBackendOptions = {
   backend: "wasmgc",
   target: "standalone",

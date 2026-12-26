@@ -3,6 +3,9 @@
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../../src/ir/nodes.js";
 import type { IrSourceId, IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { IrTerminalUnitRecord } from "../../src/ir/identity.js";
+import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
+import type { GvnCounters, IrGvnMode } from "../../src/ir/passes/gvn-core.js";
+import { functionPasses } from "../../src/ir/prepared-program/function-passes.js";
 import type { PreparedIrProgramProducerInput } from "../../src/ir/prepared-program/program.js";
 
 export const f64 = irVal({ kind: "f64" });
@@ -147,4 +150,20 @@ export function oneAwaitFunction(): IrFunction {
       },
     ],
   };
+}
+
+/** `fn` after the clean-up of the Prepared middle end. */
+export function cleanedUp(fn: IrFunction, gvnMode: IrGvnMode, counters: GvnCounters): IrFunction {
+  const choices = {
+    standalone: true,
+    nativeNumbers: true,
+    nativeBoolean: true,
+    gvnMode,
+    jamsLoops: false,
+    batch: "off",
+    verifyDominanceNaive: false,
+    verifyIntermediateAllocations: false,
+    validatesSteps: false,
+  } as const;
+  return functionPasses(choices, { allocations: new AllocSiteRegistry(), counters, finished: new Set() }).hygiene(fn);
 }

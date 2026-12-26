@@ -1,10 +1,11 @@
 ---
 id: 5153
 title: "ES2015 standalone: super conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -411,3 +412,7 @@ Measured with `npx tsx .tmp/run-standalone.mts --list
   F extend.
 - #1054 — derived-class indirect-eval supercall (done); prior art for the
   eval-tier super plumbing in step B.4.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5e8d2dfd32` (2026-08-29); 3 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

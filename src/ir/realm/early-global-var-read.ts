@@ -3,11 +3,8 @@ import { isNonReferenceName, isPlainAssignmentTarget } from "../../shared/bindin
 import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
-import {
-  isAssignedByPatternOrForOfHead,
-  isAssignmentPatternPart,
-  isForInHeadName,
-} from "../bindings/destructuring-pattern-shape.js";
+import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
+import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { isGlobalConstantVar, moduleInitBindings } from "../modules/module-init-vars.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 

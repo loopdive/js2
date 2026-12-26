@@ -1,10 +1,11 @@
 ---
 id: 4620
 title: "ES5 standalone: sloppy-this boxing + primitive expando + arguments-object surface — function-code 10.4.3-1-* family, arguments descriptors, callee rows (~30 rows)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-16
-updated: 2026-08-22
+updated: 2026-12-25
 assignee: ttraenkler/dev-4620
 priority: high
 horizon: m
@@ -287,3 +288,7 @@ non-empty block type to `buildStandardTryTable`/`buildTargetTaggedTry`:
   the shape is *reachable*, but both callers in `src/ir/lower.ts:3042,3076`
   pass `{ kind: "empty" }`. **No live exposure today**; a future IR try/catch
   that yields a value must not pass a concrete ref type.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `c37a5cc52e` (2026-08-22).

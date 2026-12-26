@@ -8,6 +8,7 @@ export function expressionIsDefinitelyBoolean(expression: ts.Expression): boolea
   if (ts.isPrefixUnaryExpression(candidate) && candidate.operator === ts.SyntaxKind.ExclamationToken) return true;
   if (ts.isBinaryExpression(candidate)) {
     const op = candidate.operatorToken.kind;
+    if (op === ts.SyntaxKind.CommaToken) return expressionIsDefinitelyBoolean(candidate.right);
     return (
       op === ts.SyntaxKind.LessThanToken ||
       op === ts.SyntaxKind.LessThanEqualsToken ||

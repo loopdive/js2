@@ -1,10 +1,11 @@
 ---
 id: 4136
 title: "REGRESSION (#4013): defineProperty/defineProperties write null values and wrong writable attrs — 41 standalone + 5 host files that were passing"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-03
-updated: 2026-08-03
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -101,3 +102,7 @@ curl -sLO https://raw.githubusercontent.com/loopdive/js2wasm-baselines/main/test
 grep -c 'actually null' test262-standalone-current.jsonl              # 61
 grep -c 'to be writable, but was not' test262-standalone-current.jsonl # 73
 ```
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, 10 of the 10 test262 files it names pass in the standalone baseline of 2026-12-25; covered by `test262/test/built-ins/Object/defineProperties/15.2.3.7-6-a-208.js`.

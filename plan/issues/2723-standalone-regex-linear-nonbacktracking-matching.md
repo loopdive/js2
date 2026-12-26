@@ -1,11 +1,11 @@
 ---
 id: 2723
 title: "standalone RegExp: linear (non-backtracking) matching path — retire the step-limit band-aid + ReDoS (arXiv:2311.17620)"
-status: in-progress
+status: ready
 sprint: current
 priority: medium
 horizon: l
-updated: 2026-10-28
+updated: 2026-12-25
 loc-budget-allow:
   # 2026-10-28 (#2723 Slice A): +7 lines — the two seams where __regex_run /
   # __regex_search hand an exhausted search to the linear PikeVM. The PikeVM
@@ -603,3 +603,7 @@ handoff wrong-answer blocker in the delivered source. That source judgment is
 separate from the actual retained 55-case receiving qualification and normal
 hook results, and is not a new test execution or universal regex-conformance
 claim. Historical author measurements above retain their original epochs.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-31. The open points above are unchanged.

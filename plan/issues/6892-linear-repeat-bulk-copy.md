@@ -1,9 +1,10 @@
 ---
 id: 6892
 title: "Linear string.repeat provider: replace bytewise remainder loop with bounded bulk copies"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 sprint: Backlog
 priority: medium
 horizon: s
@@ -833,3 +834,7 @@ any batch (0 cases/0 batches), with explicit incomplete records. Original
 capture logs, comparison, replay and negatives are retained losslessly under
 `plan/log/6892-linear-repeat-20261007/`; see the updated Session B handoff
 for exact commands and source epochs. No old fixture, result or log is changed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6563 (`ac3493d764`, 2026-11-08).

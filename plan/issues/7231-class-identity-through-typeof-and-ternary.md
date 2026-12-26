@@ -1,10 +1,11 @@
 ---
 id: 7231
 title: "`new K()` with `K: typeof P` bound to a subclass constructs `P`; virtual calls through a ternary-returned instance pick the wrong method"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -37,3 +38,7 @@ console.log(pick(true).who());            // node: Q — reported wrong
    a value whose static type is the base).
 2. Dispatch on the runtime tag / class value.
 3. Tests against node.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7231.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

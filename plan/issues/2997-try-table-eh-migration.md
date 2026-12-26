@@ -1,7 +1,9 @@
 ---
 id: 2997
 title: "Migrate legacy Wasm EH (try/catch 0x06/0x07) to try_table so binaries run under modern wasmtime/wasmer"
-status: in-review
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: Backlog
 created: 2026-07-02
 priority: medium
@@ -427,3 +429,7 @@ Focused coverage now proves:
 
 The broader host-lane conversion to `exnref`/`throw_ref` remains the separately
 scoped slice 2 and is not required by the Deno/Wasmtime prototype.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4664 (`febf2cef96`, 2026-08-20).
