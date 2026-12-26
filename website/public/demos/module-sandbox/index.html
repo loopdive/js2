@@ -85,6 +85,20 @@
           has no way to write there: its source cannot name the array, and an accessor only reads.
         </p>
         <div id="loop"></div>
+        <p>
+          The same holds for lists and for classes. The table shows four loops over 1,000 amounts that another file
+          keeps to itself. An element of a list costs more than one of a typed array, because the list can grow and can
+          hold other values than numbers. Only an index outside the list still leads to a call. Cold is the time from
+          the program in memory to the first sum, for a module with all four loops.
+        </p>
+        <div id="accessors"></div>
+        <p>
+          The program:
+          <a href="./accessors/store.js">store.js</a>
+          keeps the amounts, and
+          <a href="./accessors/reader.js">reader.js</a>
+          reads them.
+        </p>
       </section>
 
       <section>
@@ -108,8 +122,8 @@
             copies of plain data cross, and no functions or instances of classes.
           </li>
           <li>
-            The compiler does not put every accessor into the caller yet. Functions that return a number do well. A
-            getter of a class is still a call.
+            The compiler does not put every accessor into the caller. A function with default parameters, for example,
+            is still a call.
           </li>
         </ul>
         <p>

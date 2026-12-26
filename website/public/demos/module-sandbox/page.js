@@ -1,4 +1,4 @@
-import { figuresTable, load, pressesOf, sourcePanes, table } from "../../shared/demo.js";
+import { duration, figuresTable, load, pressesOf, sourcePanes, table } from "../../shared/demo.js";
 import { element } from "../../shared/element.js";
 
 const BUILDS = [
@@ -48,6 +48,14 @@ const ATTACKS = [
   { call: "neverAnswers", title: "Never return", about: "An endless loop:" },
 ];
 
+/** The loops of accessors/reader.js, one for each kind of accessor. */
+const ACCESSORS = [
+  { loop: "sumNumbers", title: "Element of a typed array", about: "numberAt(i)" },
+  { loop: "sumList", title: "Element of a list", about: "elementAt(i)" },
+  { loop: "sumSales", title: "Getter of a class", about: "saleAt(i).amount" },
+  { loop: "sumPayments", title: "Getter of a private field", about: "paymentAt(i).amount" },
+];
+
 const LIMIT = 1000;
 const byId = (id) => document.getElementById(id);
 
@@ -90,6 +98,30 @@ async function attack(cell, index, build, { call, good, show = String }) {
   }
 }
 
+/** The times of every kind of accessor. A loop reads 1,000 amounts: its microseconds are the nanoseconds of a read. */
+function accessorsTable({ times }) {
+  const columns = [
+    { title: "JavaScript, cold" },
+    { title: "Merged, cold" },
+    { title: "JavaScript, one read" },
+    { title: "Merged, one read" },
+  ];
+  const { node, cells } = table("The package reads", columns, ACCESSORS);
+  ACCESSORS.forEach(({ loop }, row) => {
+    const { javascript, merged } = times[loop];
+    const texts = [
+      duration(javascript.cold),
+      duration(merged.cold),
+      `${javascript.warm.toPrecision(2)} ns`,
+      `${merged.warm.toPrecision(2)} ns`,
+    ];
+    texts.forEach((text, column) => {
+      cells[row][column].textContent = text;
+    });
+  });
+  return node;
+}
+
 async function main() {
   const index = await (await load("./index.json")).json();
   const texts = await Promise.all(PROGRAM.map(async ({ title }) => (await load(`./program/${title}`)).text()));
@@ -111,6 +143,8 @@ async function main() {
       },
     ]),
   );
+
+  byId("accessors").append(accessorsTable(index.accessors));
 
   const onPress = pressesOf(byId("attack"), byId("measure"));
   const attacks = table("The package tries to …", BUILDS, ATTACKS);

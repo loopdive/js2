@@ -55,7 +55,7 @@ describe("#9505 highlighted source texts", () => {
   it("keeps the texts of the programs on the pages", () => {
     const demos = new URL("../website/public/demos/", import.meta.url);
     const files = readdirSync(demos, { recursive: true, encoding: "utf8" }).filter((path) =>
-      /program\/[^/]+$/.test(path),
+      /(program|accessors)\/[^/]+$/.test(path),
     );
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
