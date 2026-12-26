@@ -13,6 +13,7 @@ import { literalPropertyKey } from "./literal-property-key.js";
 
 export type HelperSites = WeakMap<NeutralInstr[], Map<number, { key: number; owner?: number; proven?: boolean }>> & {
   readonly provenKeys: ReadonlyMap<number, number>;
+  readonly hasMethodPair?: boolean;
   readonly storeKey?: (ops: NeutralInstr[], at: number) => number | undefined;
 };
 interface Probe {
@@ -312,6 +313,7 @@ export function receiverHelperSites(
     const provenKeys = new Map<number, number>();
     const storeKeys = slots.cursor?.functions.includes(index) ? new Map<number, number>() : undefined;
     const byArray: HelperSites = Object.assign(new WeakMap(), { provenKeys });
+    let inherited = 0;
     for (const { ops, start, parameter, owner } of probes) {
       const key = keys.get(parameter);
       if (key == null) continue;
@@ -321,6 +323,7 @@ export function receiverHelperSites(
         if (indices.has(key) || index === slots.cursor?.wordDispatch) provenKeys.set(parameter, key);
       }
       if (!indices.has(key)) continue;
+      if (owner !== undefined && !uncertain.has(parameter)) inherited++;
       const matches = byArray.get(ops) ?? new Map();
       byArray.set(
         ops,
@@ -333,6 +336,7 @@ export function receiverHelperSites(
       sites.set(index, byArray);
       reserve?.(key, owner !== undefined);
     }
+    if (inherited >= 2) Object.assign(byArray, { hasMethodPair: true });
     if (storeKeys?.size && sites.has(index))
       Object.assign(byArray, { storeKey: cursorStoreKeys(mod.functions[index]!, slots, helper, storeKeys) });
   }
