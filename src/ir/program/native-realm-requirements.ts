@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { occurrenceRows } from "./native-string-value-demands.js";
 import {
   type PrimitiveObjectConstructor,
@@ -807,6 +808,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
           holdsMathProperties((selector) => usesSelector(uses, selector))
             ? pinDataMethods(uses)(MATH_ID, "static")
             : [],
+      };
+    if (name === "console")
+      return {
+        members,
+        contracts: new Set(),
+        // (#9761) The library installs createTask over its slot. Output alone needs only the native methods.
+        base: [id, ...CONSOLE_METHODS.map((method) => realmMethodId(name, method))],
+        pinned: (uses) => pinDataMethods(uses)(id, "static"),
       };
     return { members, contracts: new Set(), base: members };
   }),
