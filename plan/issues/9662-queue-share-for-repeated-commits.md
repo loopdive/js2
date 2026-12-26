@@ -8,7 +8,7 @@ completed: 2026-12-26
 priority: high
 feasibility: easy
 reasoning_effort: low
-task_type: bugfix
+task_type: ci
 area: ci
 goal: ci-hardening
 ---
@@ -35,4 +35,4 @@ the older ones belong to groups that GitHub has replaced.
 
 ## Result
 
-The new test fails without the change (nothing is deferred) and passes with it.
+The new test in `scripts/queue-test262-batch.test.mjs` fails without the change (nothing is deferred) and passes with it.
