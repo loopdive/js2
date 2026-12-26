@@ -57,7 +57,7 @@ function layoutsOf(source: string, file = "./source.js"): string[] {
 
 /** By the name of the program in `fixtures/type-view/programs/layouts.js`. */
 const LAYOUTS: Record<string, string[]> = {
-  "layout-accessor": ["Watched: `a` can change in the prototype"],
+  "layout-accessor": ["Watched { b int32?, seen int32? }"],
   "layout-branches": ["Either { a int32, b string, late boolean? }"],
   "layout-callback": [],
   "layout-class": [

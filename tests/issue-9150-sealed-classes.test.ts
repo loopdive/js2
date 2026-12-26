@@ -155,7 +155,7 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       "an accessor",
       `class A { constructor(a) { this.a = a; } get two() { return this.a * 2; } }`,
       "[new A(3).two]",
-      [],
+      ["A"],
     ],
   ] as const)("%s", async (_name, code, answer, sealed) => {
     const found = await agrees(

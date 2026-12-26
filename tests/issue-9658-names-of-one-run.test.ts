@@ -38,7 +38,7 @@ describe("#9658 direct calls in code that runs once", TIMEOUT, () => {
           Object.defineProperty = function (o, k, d) { o.__defineGetter__(k, d.get); }; })();
       function Q() {} Object.defineProperty(Q.prototype, "twice", { get: function () { return 2; } });
       function test() { return new P(3).plus(new P(4)).x + new Q().twice; }`,
-      ["P"],
+      ["P", "Q"],
     );
   });
 

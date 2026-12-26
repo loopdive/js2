@@ -185,7 +185,6 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
 
   it.each([
     ["a field", `class A { n = 2; constructor(v) { this.v = v; } get2() { return this.v + this.n; } }`],
-    ["an accessor", `class A { constructor(v) { this.v = v; } get w() { return this.v; } get2() { return this.w; } }`],
     ["a private field", `class A { #n; constructor(v) { this.#n = v; this.v = v; } get2() { return this.#n; } }`],
     ["a computed name", `class A { constructor(v) { this.v = v; } ["get" + 2]() { return this.v; } }`],
     ["super", `class A { constructor(v) { this.v = v; } get2() { return typeof super.toString + this.v; } }`],
