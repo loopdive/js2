@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
+import { hidesNameByBlockFunction } from "../../shared/annexb-block-functions.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
+import { isInside } from "../analysis/loop-shape.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isNonReferenceName, isLexicalBindingWrite } from "../../shared/binding-writes.js";
@@ -20,10 +22,12 @@ export function readsForHeadTdz(id: ts.Identifier, cx: Resolution): boolean {
   return !!id.parent && !isLexicalBindingWrite(id) && namesForHeadTdz(id, cx);
 }
 
+const declarationOf = (id: ts.Identifier, { oracle, checker }: Resolution): ts.Declaration | undefined =>
+  (oracle ?? (checker ? checkerOracleOf(checker) : undefined))?.valueDeclarationOf(id);
+
 /** Whether `id`, in the right-hand side of a loop, names a `let` or `const` its head declares. */
 function namesForHeadTdz(id: ts.Identifier, cx: Resolution): boolean {
-  const oracle = cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined);
-  const decl = oracle?.valueDeclarationOf(id);
+  const decl = declarationOf(id, cx);
   if (!decl || !(ts.isVariableDeclaration(decl) || ts.isBindingElement(decl))) return false;
   const list = bindingDeclarationList(decl);
   if (!list || !(list.flags & ts.NodeFlags.BlockScoped)) return false;
@@ -35,6 +39,12 @@ function namesForHeadTdz(id: ts.Identifier, cx: Resolution): boolean {
     if (n === loop.expression) return true;
   }
   return false;
+}
+
+/** Whether `id` names a binding of a scope inside `rhs`, which hides the name around it. */
+function isDeclaredIn(rhs: ts.Expression, id: ts.Identifier, cx: Resolution): boolean {
+  const declaration = declarationOf(id, cx);
+  return declaration !== undefined && isInside(declaration, rhs);
 }
 
 function refuseHeadName(funcName: string): never {
@@ -61,11 +71,12 @@ export function forHeadShadowNames(
   let readsHead = false;
   for (const name of names) {
     const refs = ts.isIdentifier(rhs) ? (rhs.text === name.text ? [rhs] : []) : referencesNamed(name, rhs);
-    for (const id of refs) {
-      if (isNonReferenceName(id)) continue;
-      if (isLexicalBindingWrite(id) || !readsForHeadTdz(id, cx)) refuseHeadName(cx.funcName);
-      readsHead = true;
-    }
+    const reads = refs.filter((id) => !isNonReferenceName(id) && !isDeclaredIn(rhs, id, cx));
+    if (reads.length === 0) continue;
+    // The oracle takes a read of the `var` that a block's function makes for one of the head's name.
+    if (hidesNameByBlockFunction(rhs, (text) => text === name.text) || reads.some((id) => !readsForHeadTdz(id, cx)))
+      refuseHeadName(cx.funcName);
+    readsHead = true;
   }
   if (!readsHead && !names.some((id) => cx.scope.has(id.text))) return [];
   if (!ts.isIdentifier(head) && !orderedDefaults(head, names))
