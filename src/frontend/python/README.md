@@ -159,6 +159,11 @@ C of libraries that the program imports is read. `standard/` has the modules of 
 raised when the next result is read. The numbers are as close to PyTorch's as `torch.testing.assert_close` asks for.
 A result that has to be infinite or NaN can be another number, since WGSL promises neither.
 
+`compile` has the same as `webgpu: true` for a Python program
+([#9890](../../../plan/issues/9890-pytorch-with-webgpu-in-the-playground.md)). A program that uses the device then asks for
+the capability `webgpu-kernels`; the playground provides it and shows what was printed whenever the program waits.
+`time` asks the host for its clocks. It measures what is left to do at run time, not what the compiler has done.
+
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
 - `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.

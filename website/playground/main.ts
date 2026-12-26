@@ -16,11 +16,12 @@ import { isPythonFile } from "../../src/compiler/python-files.js";
 import type { CompileResult } from "../../src/index.js";
 import { optimizeBinaryAsync } from "../../src/optimize.js";
 import { renderBackendSwitch, selectedBackend } from "./backend-switch.js";
-import { instantiateStandalone, type StandaloneInstance } from "./standalone-embedder.js";
+import { instantiateStandalone, type StandaloneInstance, usesDevice } from "./standalone-embedder.js";
 import { WasmTreemap, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
 import type { WasmData, WasmSection, WasmFunctionBody, ByteSpan } from "./wasm-treemap.js";
 import { LayoutManager, clearSavedLayout, getDefaultLayout, getMobileDefaultLayout } from "./layout.js";
 import { AstExplorer } from "./ast-explorer.js";
+import { deviceFor, graphicsDevice, runNote } from "./graphics-device.js";
 import {
   benchmarkExample,
   type Example,
@@ -4101,7 +4102,9 @@ async function compileOnly() {
   syncT262FailureAnnotations();
 
   const t0 = performance.now();
-  const result = await program.compile({ target: selectedBackend().target, deferTopLevelInit: true });
+  const { target } = selectedBackend();
+  const webgpu = isPythonFile(program.entry) && target !== "linear" && (await graphicsDevice()) !== undefined;
+  const result = await program.compile({ target, deferTopLevelInit: true, ...(webgpu && { webgpu }) });
   const compileTime = performance.now() - t0;
 
   lastResult = result;
@@ -4180,13 +4183,15 @@ function endRun(): (() => void)[] {
  * (#8059): `page` stands in for `document.body`, plus the browser's clocks and
  * timers. The embedder refuses any other import.
  */
-function instantiateInPlayground(
+async function instantiateInPlayground(
   result: CompileResult,
   page: HTMLElement,
   onStdout: (line: string) => void,
   binary: Uint8Array = result.binary,
+  signal?: AbortSignal,
 ): Promise<StandaloneInstance> {
-  return instantiateStandalone(result, { page, dateNow: () => Date.now(), onStdout }, binary);
+  const device = await deviceFor(result);
+  return instantiateStandalone(result, { page, dateNow: () => Date.now(), device, signal, onStdout }, binary);
 }
 
 async function runOnly() {
@@ -4210,6 +4215,9 @@ async function runOnly() {
   }
 
   const usesPage = (result.capabilityRequirements ?? []).some(({ id }) => id === "page");
+  const waiting = new AbortController();
+  cleanups.push(() => waiting.abort());
+  const compileNote = timingSpan.textContent!.replace(/ · .*/, "");
   const lines: string[] = [];
   const log = (line: string): void => {
     if (isOver()) return;
@@ -4219,9 +4227,15 @@ async function runOnly() {
 
   try {
     // This runs the top-level code too (#907).
-    const instance = await instantiateInPlayground(result, previewPanel as HTMLElement, log);
+    if (usesDevice(result)) showOutputPanel("console"); // It prints while it runs.
+    const start = performance.now();
+    const { binary } = result;
+    const instance = await instantiateInPlayground(result, previewPanel as HTMLElement, log, binary, waiting.signal);
     if (isOver()) return instance.stop();
     const wasmExports = instance.exports;
+    if (isPythonFile(program.entry)) {
+      timingSpan.textContent = `${compileNote} · ${runNote(result, performance.now() - start)}`;
+    }
     showOutputPanel(usesPage && hasMain ? "preview" : "console");
     cleanups.push(instance.stop);
 
