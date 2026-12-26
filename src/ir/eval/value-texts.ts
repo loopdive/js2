@@ -12,8 +12,8 @@ import { FUNCTION_HEADS, type FunctionKind } from "../realm/realm-texts.js";
 import { REALM_CODE_ARGUMENTS } from "../program/dynamic-realm-code.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
 import { functionOfGuess, functionOfKeyword } from "./function-at-script-start.js";
-import type { FunctionKeyword } from "./function-kinds.js";
-import { rejectsFunctionTexts, sourceTextOfTexts } from "./function-site-texts.js";
+import { type FunctionKeyword, sourceTextOfTexts } from "./function-kinds.js";
+import { rejectsFunctionTexts } from "./function-site-texts.js";
 import { thrownSyntaxError } from "./invalid-text.js";
 import { type ReachedRun, reachedInFile } from "./reached-texts.js";
 

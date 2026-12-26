@@ -7,12 +7,11 @@
  * What it finds are guesses, and it takes the liberties of one. Where a condition is not known both branches run, one
  * after the other. A `throw` ends the function it is in and nothing around that. A `catch` runs after every `try`.
  */
-import { sloppyScriptCertainlyThrows } from "../../../frontend/eval/script.js";
 import { foldedEvalDeclarationNames } from "../../../shared/eval-declaration-names.js";
 import { ts } from "../../../ts-api.js";
 import { builtInGlobal, type Caller, iterated } from "./built-ins.js";
-import type { FunctionKeyword } from "../function-kinds.js";
-import { sourceTextOfTexts } from "../function-site-texts.js";
+import { type FunctionKeyword, sourceTextOfTexts } from "../function-kinds.js";
+import { validSloppyScript } from "../literal-eval-site.js";
 import { Expressions, type Run } from "./expressions.js";
 import { MAX_DEPTH, MAX_ROUNDS, MAX_STEPS } from "./limits.js";
 import { Scope } from "./scope.js";
@@ -99,8 +98,7 @@ class TrialRun implements Run {
   private parsed(text: string): ts.SourceFile | undefined {
     if (!this.texts.has(text)) {
       this.step(text.length);
-      const file = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-      this.texts.set(text, sloppyScriptCertainlyThrows(file) ? undefined : file);
+      this.texts.set(text, validSloppyScript(text));
     }
     return this.texts.get(text);
   }

@@ -5,13 +5,12 @@ import { textMark } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { fitsProgram } from "./expected-texts.js";
-import type { FunctionKeyword } from "./function-kinds.js";
+import { type FunctionKeyword, sourceTextOfTexts } from "./function-kinds.js";
 import {
   certainDeclaration,
   declarationOfTexts,
   functionLeavingItsScope,
   hasFunctionText,
-  sourceTextOfTexts,
 } from "./function-site-texts.js";
 import { leavesOwnScope, propertiesBeside } from "./function-text-scope.js";
 import { ABORT } from "./guarded-eval-call.js";
