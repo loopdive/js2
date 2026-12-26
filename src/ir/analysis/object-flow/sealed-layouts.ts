@@ -8,7 +8,7 @@ import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import { type AbstractObject, canNameSlot } from "./objects.js";
+import { type AbstractObject, canNameSlot, type OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { ArrayKind, ProvenArrays } from "./proven-arrays.js";
 
@@ -49,8 +49,6 @@ export interface SealedLayouts {
   readonly all: readonly (SealedLayout | Refusal)[];
   /** The same, by what stands for the instances of a constructor, and that of each plain object literal. */
   readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
-  /** What stands for the instances that have a layout. */
-  readonly sealed: readonly AbstractObject[];
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
   /** The one function of the file that a call of `value` runs: no class, which only throws. */
@@ -59,19 +57,45 @@ export interface SealedLayouts {
   typeOfValue(value: Known): FieldType;
 }
 
-/** Objects that the language makes with more than a prototype and properties. */
-const isPlainBelow = (object: AbstractObject): boolean =>
+/** The language makes some objects with more than a prototype and properties. The object neither is nor inherits from one. */
+export const isPlainBelow = (object: AbstractObject): boolean =>
   [...object.chain()].every(
     (above) => !above.code && !above.isIterable && (!above.isBuiltIn || isObjectPrototype(above)),
   );
 
-const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
+export const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
+
+/** What the object can have itself: a store does not create a property where it always finds an accessor above. */
+export const fieldNames = (object: AbstractObject): readonly string[] | undefined =>
+  object.names()?.filter((name) => object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name));
+
+/** The accessors that every instance finds under `name` on its prototypes, and the prototype that has them. */
+export function accessorsAbove(
+  instance: AbstractObject,
+  name: string,
+): { readonly holder: AbstractObject; readonly accessors: OnlyAccessors } | undefined {
+  const holder = settledPrototypes(instance, name)?.find((above) => above.offers(name));
+  // What a class defines is there before the instances.
+  const accessors = holder?.isDefinedForCertain(name) ? holder.onlyAccessors(name) : undefined;
+  return accessors && { holder: holder!, accessors };
+}
+
+/**
+ * The prototypes on which every instance looks for `key`, the closest first: always the same ones, which only the file's
+ * code changes, and none deletes it.
+ */
+export function settledPrototypes(instance: AbstractObject, key: string): readonly AbstractObject[] | undefined {
+  const [, ...above] = instance.chain();
+  return instance.hasOneChain && above.every((each) => !each.isHandedOut && !each.listed && !each.isRemoved(key))
+    ? above
+    : undefined;
+}
 
 /** Why the fields of `object` are not fixed. */
 function refusalOf(object: AbstractObject): string | undefined {
   if (object.isHandedOut) return "code outside the file gets it";
   if (object.listed) return object.listed.reason;
-  const names = object.names();
+  const names = fieldNames(object);
   if (!names) return "properties that the file does not name";
   if (object.prototypes.open) return "unknown prototype";
   if (!isPlainBelow(object)) return "built-in parent";
@@ -134,7 +158,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     const fields: Field[] = [];
     layouts.set(object, { declaration, name, fields });
     pending.push(() => {
-      for (const field of object.names()!) {
+      for (const field of fieldNames(object)!) {
         const isInherited = !object.isAlways(field) && inheritedFrom(object, field).length > 0;
         const value = isInherited ? flow.read({ types: new Set([object]) }, field, declaration) : object.own(field);
         fields.push({ name: field, type: typeOf(value), isInherited });
@@ -152,7 +176,6 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   return {
     all: instances.map((instance) => layouts.get(instance)!),
     ofInstance: layouts,
-    sealed: instances.filter((instance) => layout(instance) !== undefined),
     target: ({ expression }) => functionOf(known.expression(expression))?.origin.at as ts.Node | undefined,
     functionOf,
     typeOf: (expression) => typeOf(known.expression(expression)),
@@ -181,7 +204,8 @@ export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside
   };
 }
 
-const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
+/** What the constructors of the program make, one for each kind. */
+export const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter((object) => flow.madeWith(object, "instance") === object);
 
 /** The objects of literals that name their properties and give each a value, once. */

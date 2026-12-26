@@ -245,7 +245,7 @@ export function derivedResult(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
   const [result, bound, record] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
   const boundThis: Arm = (r) =>
-    f.splitKinds(
+    b.answeringProxies.splitKinds(
       instr,
       bound,
       (kind) => kind === "undefined",

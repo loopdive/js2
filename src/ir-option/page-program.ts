@@ -89,13 +89,60 @@ function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
   return type.getStringIndexType() !== undefined && type.symbol?.declarations?.some(isDomDeclaration) === true;
 }
 
-/** Whether `node` reads a member of a class of the page: `HTMLInputElement.prototype` or `x.constructor.prototype`. */
-function isClassOfPage(node: ts.Node, checker: ts.TypeChecker): boolean {
-  if (!ts.isPropertyAccessExpression(node)) return false;
+/** Whether `node` reads a member of `x.constructor`, which may be a class of the page. */
+const isOfConstructor = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) &&
+  node.expression.name.text === "constructor";
+
+/** The class whose own member `node` reads, as the class's name: `Node.ELEMENT_NODE` or `window.Node.ELEMENT_NODE`. */
+function classOf(node: ts.Node): ts.Identifier | undefined {
+  if (!ts.isPropertyAccessExpression(node)) return undefined;
   const { expression } = node;
-  return ts.isPropertyAccessExpression(expression)
-    ? expression.name.text === "constructor"
-    : checker.getSymbolAtLocation(expression)?.declarations?.some(isDomDeclaration) === true;
+  const name = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
+  return ts.isIdentifier(name) && /^[A-Z]/.test(name.text) ? name : undefined;
+}
+
+/** `'name' in X.prototype`, which asks whether the page's class X has a member. */
+function probeOf(node: ts.Node): { readonly ofClass: ts.Identifier; readonly name: string } | undefined {
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.InKeyword) return undefined;
+  const ofClass = classOf(node.right);
+  return ofClass && ts.isStringLiteralLike(node.left) ? { ofClass, name: node.left.text } : undefined;
+}
+
+/** Whether a call in `node` gives a listener options that are no object written there: a function may hold them. */
+const passesOptions = (node: ts.Node): boolean =>
+  ts.isCallExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) &&
+  node.expression.name.text.endsWith("EventListener") &&
+  node.arguments.length > 2 &&
+  !ts.isObjectLiteralExpression(node.arguments[2]!);
+
+/** Whether the value of `name`, or of `x.name`, may become the superclass of a class, also under another name. */
+function mayBeExtended(name: ts.Identifier): boolean {
+  let value: ts.Node = name;
+  if (ts.isPropertyAccessExpression(name.parent) && name.parent.name === name) value = name.parent;
+  const { parent } = value;
+  if (ts.isPropertyAccessExpression(parent) || ts.isTypeOfExpression(parent)) return false;
+  if (ts.isNewExpression(parent)) return parent.expression !== value;
+  return !(ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword);
+}
+
+/** Whether one of `files` has a class that may extend one of the page's, which `isPageClass` knows by their names. */
+function extendsPageClass(files: readonly ts.SourceFile[], isPageClass: (name: ts.Identifier) => boolean): boolean {
+  let extendsAny = false;
+  let mayExtendPage = false;
+  const visit = (node: ts.Node): void => {
+    extendsAny ||= ts.isHeritageClause(node) && ts.isClassLike(node.parent);
+    mayExtendPage ||= ts.isIdentifier(node) && /^[A-Z]/.test(node.text) && mayBeExtended(node) && isPageClass(node);
+    if (!(extendsAny && mayExtendPage)) ts.forEachChild(node, visit);
+  };
+  files.forEach(visit);
+  return extendsAny && mayExtendPage;
+}
+
+function addTo(sets: Map<string, Set<string>>, key: string, value: string): void {
+  sets.set(key, (sets.get(key) ?? new Set()).add(value));
 }
 
 const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "Uint8Array";
@@ -104,32 +151,49 @@ const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "U
 export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const { checker } = ast;
   const own = ownSources(ast);
-  const { files, globals, declarationOf, library, warnings } = pageReads(own, checker, forPage);
+  const { files, globals, mirrored, declarationOf, library, warnings } = pageReads(own, checker, forPage);
   if (!library) return { warnings };
 
   const all = pageMembers(library);
   const members = new Map<string, MemberKind>();
   const realm = new Set<string>();
   const parts = new Set<LibraryPart>();
+  const statics = new Map<string, Set<string>>();
+  const probed = new Map<string, Set<string>>();
+  /** Whether `name` is a class of the page, by itself or as a member of its window. */
+  const isPageClass = (name: ts.Identifier): boolean =>
+    declarationOf(name.text) !== undefined &&
+    (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
   const needsNames = runTimeNames(checker, (name) => all.has(name));
   const visit = (node: ts.Node): void => {
     const name = memberName(node)?.text;
     if (name !== undefined) {
       // The name says what the member is, also where the checker does not know the object.
       const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
+      const ofClass = classOf(node);
+      const isOfPageClass = ofClass !== undefined && isPageClass(ofClass);
+      if (isOfPageClass && name !== "prototype") addTo(statics, ofClass.text, name);
       if (kind) members.set(name, kind);
       else if (isRealmGlobal(name) && isOfWindow(node)) realm.add(name);
-      else if (name === "prototype" && isClassOfPage(node, checker)) parts.add("prototypes");
+      else if (name === "prototype" && (isOfPageClass || isOfConstructor(node))) parts.add("prototypes");
     }
     if (!parts.has("names") && needsNames(node)) parts.add("names");
+    const probe = probeOf(node);
+    if (probe && isPageClass(probe.ofClass)) addTo(probed, probe.name, probe.ofClass.text);
+    if (passesOptions(node)) parts.add("listeners");
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
-    if (ts.isIdentifier(node) && isUint8(node.text)) parts.add("bytes");
+    if (ts.isIdentifier(node)) {
+      if (isUint8(node.text)) parts.add("bytes");
+      if (node.text === "handleEvent") parts.add("listeners");
+    }
     ts.forEachChild(node, visit);
   };
   own.forEach(visit);
+  if (statics.size > 0) parts.add("statics");
+  if (extendsPageClass(own, isPageClass)) parts.add("subclasses");
   for (const name of members.keys()) addParts(parts, all.get(name)?.declared ?? "");
   for (const name of globals) addParts(parts, declarationOf(name)!.getText());
-  return { warnings, joined: { files, globals, members, realm, parts } };
+  return { warnings, joined: { files, globals, members, realm, statics, probed, mirrored, parts } };
 }
 
 /** Joins the page library to the program. */

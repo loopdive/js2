@@ -3,6 +3,7 @@
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { textMark } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
+import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { fitsProgram } from "./expected-texts.js";
 import { type FunctionKeyword, sourceTextOfTexts } from "./function-kinds.js";
@@ -16,12 +17,23 @@ import { leavesOwnScope, propertiesBeside } from "./function-text-scope.js";
 import { ABORT } from "./guarded-eval-call.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import { sloppyFunctionCall } from "./sloppy-function-call.js";
+import { declarationOf, holdsTemplate, parsedText, withoutTemplates } from "./templates-of-run.js";
 import { holdsDirectEval } from "./text-at-call.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /** The function that `Function(…texts)` makes. */
 export const functionOfTexts = (texts: readonly string[], rewrite: EvalRewrite): string =>
-  placedFunction(texts, rewrite) ?? callOfFunction(texts);
+  functionWithTemplates(texts, rewrite) ?? placedFunction(texts, rewrite) ?? callOfFunction(texts);
+
+/**
+ * One whose text holds a tagged template stands in the program, which gives each run of `Function` its template objects.
+ * Undefined where a template is left, which all runs would share.
+ */
+function functionWithTemplates(texts: readonly string[], rewrite: EvalRewrite): string | undefined {
+  if (!rewrite.facts.isOnlyScript || !holdsTemplate(sourceTextOfTexts(texts, "function"))) return undefined;
+  const made = functionOfKeyword("function", texts, rewrite);
+  return made === undefined || made === "error" || holdsTemplate(made) ? undefined : made;
+}
 
 /** The same for texts that are a guess: undefined where the program has no such function, and cannot refuse them. */
 export const functionOfGuess = (texts: readonly string[], rewrite: EvalRewrite): string | undefined =>
@@ -59,7 +71,7 @@ function uncallableFunction(texts: readonly string[], { facts }: EvalRewrite): s
   const declaration = certainDeclaration(texts, facts.isValidScript);
   if (!declaration) return undefined;
   const { parameters } = declaration;
-  const optional = parameters.findIndex(({ initializer, dotDotDotToken }) => initializer ?? dotDotDotToken);
+  const optional = parameters.findIndex(endsExpectedArguments);
   const names = parameters.slice(0, optional < 0 ? undefined : optional).map((_, at) => `${WRITTEN_NAME_PREFIX}${at}`);
   const mark = textMark(sourceTextOfTexts(texts, "function"));
   return `({ anonymous: function ${mark}(${names.join(", ")}) { ${ABORT}; } }).anonymous`;
@@ -93,10 +105,12 @@ function functionExpression(
   keyword: FunctionKeyword,
   rewrite: EvalRewrite,
 ): string | undefined {
-  const code = withOwnEvals(declaration.getText(), rewrite, "function");
-  if (hasDirectEval(code)) return undefined;
+  const written = withoutTemplates(withOwnEvals(declaration.getText(), rewrite, "function"), rewrite, "function");
+  if (hasDirectEval(written.text)) return undefined;
   const mark = textMark(sourceTextOfTexts(texts, keyword));
-  return `({ anonymous: ${code.replace(`${keyword} anonymous`, () => `${keyword} ${mark}`)} }).anonymous`;
+  const code = written.text.replace(`${keyword} anonymous`, () => `${keyword} ${mark}`);
+  const made = `({ anonymous: ${code} }).anonymous`;
+  return written.names.length > 0 ? `(() => { ${declarationOf(written)}return ${made}; })()` : made;
 }
 
 /** `texts` whose body has its evals written; undefined where one has no lowering or the parameters hold one. */
@@ -113,6 +127,3 @@ function textsWithOwnEvals(
 }
 
 const hasDirectEval = (text: string): boolean => holdsDirectEval(parsedText(text));
-
-const parsedText = (text: string): ts.SourceFile =>
-  ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);

@@ -68,6 +68,8 @@ defineMember(intl, 'supportedValuesOf', supportedValuesOf)`,
   "DateTimeFormat.calendars": `${localeImports(["calendars"])}
 import '#packages/intl-datetimeformat/calendar-dates.js'`,
   ...Object.fromEntries(Object.entries(LOCALE_METHODS).map(([name, entry]) => [name, methodsModule(entry)])),
+  // The last, because it reads the types that the others define.
+  "Intl.realms": `import './src/stdlib/intl/other-realms.js'`,
 };
 
 /** What stands around the parsed data of a locale. */

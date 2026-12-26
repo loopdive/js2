@@ -206,12 +206,7 @@ export type IrConst =
   | { readonly kind: "null"; readonly ty: IrType }
   | { readonly kind: "undefined" };
 
-// ---------------------------------------------------------------------------
-// Instructions (pure, side-effecting, and memory ops)
-// ---------------------------------------------------------------------------
-//
-// An IrInstr defines zero or one SSA values (`result`). Multi-result support
-// (for destructuring / tuple returns) is deferred to Phase 2.
+// Each instruction defines at most one SSA value.
 
 export type { IrSiteId } from "./site-id.js";
 
@@ -240,6 +235,8 @@ export interface IrInstrConst extends IrInstrBase {
 
 /** Call a function by symbolic reference. Return value (if any) is `result`. */
 export interface IrInstrCall extends IrInstrBase {
+  /** The shared fallback takes receiver and callee before this many source arguments. */
+  readonly sharedMethodArity?: number;
   readonly prototypeMethod?: string;
   readonly kind: "call";
   readonly target: IrFuncRef;
@@ -761,6 +758,15 @@ export interface IrInstrObjectSet extends IrInstrBase {
   readonly value: IrValueId;
   readonly name: string;
   readonly newValue: IrValueId;
+}
+
+/**
+ * (#9568) Nothing reaches the object that `value` is any more when the function that runs this ends, so a backend that
+ * manages memory itself can use its block again. It need not be an object. Void result.
+ */
+export interface IrInstrObjectTemporary extends IrInstrBase {
+  readonly kind: "object.temporary";
+  readonly value: IrValueId;
 }
 
 // ---------------------------------------------------------------------------
@@ -1889,6 +1895,7 @@ export type IrInstr =
   | IrInstrObjectNew
   | IrInstrObjectGet
   | IrInstrObjectSet
+  | IrInstrObjectTemporary
   | IrInstrClosureNew
   | IrInstrClosureCap
   | IrInstrClosureCall

@@ -88,7 +88,7 @@ import { gap } from "./dynamic-value-gap.js";
 import {
   dynamicMemberDelete,
   dynamicMemberRead,
-  dynamicMemberWrite,
+  namedReadFunction,
   MEMBER_ACCESS_ALGORITHMS,
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
@@ -127,6 +127,7 @@ import {
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
   CREATE_INDEX_HELPER,
+  START_COROUTINE_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
   CONSTRUCT_LIST_HELPER,
@@ -175,7 +176,9 @@ import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-h
 import { carrierKindFlow } from "./carrier-kind-flow.js";
 import { directStringCalls } from "./direct-string-calls.js";
 import { numberSlots } from "./number-slots.js";
-import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
+import { dynamicPrototypeMethodCall, sharedMethodCall } from "./dynamic-prototype-methods.js";
+import { dynamicMemberWrite, NAMED_WRITE_ALGORITHMS } from "./dynamic-member-writes.js";
+import { namedAccessOfHelper } from "./dynamic-shared-named-access.js";
 import { forwardedArguments } from "./forwarded-arguments.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
@@ -236,6 +239,7 @@ import {
   sourceRealmSelector,
   globalObjectSelector,
 } from "./dynamic-realm-calls.js";
+import { requireCallable } from "./dynamic-builtin-methods.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
@@ -259,6 +263,7 @@ import {
   asyncFunction,
   asyncFunctionRejected,
   asyncFunctionStart,
+  sharedStartCoroutine,
   asyncOutcome,
   settledPromise,
 } from "./dynamic-async-functions.js";
@@ -439,6 +444,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
+  [START_COROUTINE_HELPER, sharedStartCoroutine],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
@@ -448,6 +454,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   ...OBJECT_OPERATION_ALGORITHMS,
   ...ELEMENT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
+  ...NAMED_WRITE_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
   ...ITERATION_ALGORITHMS,
   ...AGENT_ENTRY_ALGORITHMS,
@@ -547,6 +554,7 @@ export function legalizeDynamicValues(
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
     sharesComputedAccess: sharesConverting(program),
+    sharedNames: program.sharedNames,
     guardsKeys: program.guardsKeys === true,
     freezesBuiltIns: program.freezesBuiltIns === true,
     sharedPropertyErrors: program.sharedToPrimitive === true,
@@ -697,6 +705,9 @@ export function legalizeDynamicValues(
         const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
+        const named = symbol === undefined ? undefined : namedAccessOfHelper(symbol);
+        if (named?.access === "call") return sharedMethodCall(objectStatics, instr, definitions, named.name);
+        if (named !== undefined) return namedReadFunction(memberAccess, instr, named.name);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
         const defaultOf = symbol === undefined ? undefined : defaultPrototypeOfHelper(symbol);
         if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);
@@ -720,10 +731,18 @@ export function legalizeDynamicValues(
           forwarded.creations,
         );
         if (method !== undefined) return method;
-        // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
-        // (G1) a built-in's run-time abort.
+        // (#7354 F2) Without a source function no dispatcher exists: a call through a value is the TypeError, or (G1) a
+        // built-in's run-time abort.
         if (dispatched && !program.objects.functions)
-          return gap(`${instr.target.name} in a program that creates no function value`);
+          return requireCallable(
+            objectStatics,
+            instr,
+            instr.args[1]!,
+            "Value is not callable",
+            (result) =>
+              builders.abort(instr, `${instr.target.name} in a program that creates no function value`, result),
+            instr.result!,
+          );
         // (#8720) A spread's list asks the realm's caller for each element. An abort, for a gap in a class member refuses
         // the program.
         if (instr.target.name === IR_CLOSURE_ARGUMENT_LIST && !program.sharedBuiltinCaller)

@@ -5,6 +5,7 @@
 import { JSDOM } from "jsdom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { compileApart } from "./helpers/child-compile.js";
 import { build, run } from "./helpers/web-page.js";
 
 // A compile keeps the worker busy for seconds; its reports need a turn.
@@ -82,7 +83,7 @@ describe.each(["standalone", "linear"] as const)("#9298 the globals of a page on
   const localStorage = new JSDOM("", { url: "https://example.test" }).window.localStorage;
   let page: ReturnType<typeof run>;
   beforeAll(async () => {
-    page = run(await build(PROGRAM, target), {
+    page = run(await compileApart(PROGRAM, { ir: true, target }), {
       fetch,
       localStorage,
       TextDecoder,
@@ -202,14 +203,16 @@ it("#9298 leaves a script the names it declares, and a type its name", async () 
 it("#9298 says which uses of a page's global it does not have", async () => {
   const source = `export function f(): number {
     location = "#x" as string & Location;
-    globalThis.document;
+    globalThis.innerWidth;
+    globalThis.onresize = null;
     document.body.click();
     return innerWidth;
   }`;
   const { errors } = await compile(source, { ir: true, target: "standalone" });
   expect(errors.map(({ message, line }) => `${line}: ${message}`)).toEqual([
     "2: This assignment does not reach the page. Write 'window.location' for the page's 'location'.",
-    "3: The IR path does not support 'globalThis.document' yet. Write 'document'.",
-    "5: The IR path does not support 'innerWidth' yet. Write 'window.innerWidth'.",
+    "4: This assignment does not reach the page. Write 'window.onresize' for the page's 'onresize'.",
+    "6: The IR path does not support 'innerWidth' yet. Write 'window.innerWidth'.",
+    "3: The IR path does not support 'innerWidth' yet. Write 'window.innerWidth'.",
   ]);
 });

@@ -62,6 +62,11 @@ class ProvenArray {
     return this.elements.hole();
   }
 
+  /** The element at `index`, which the vector has at any time. */
+  readPresent(index: number): IrValueId {
+    return this.get(word(this.builder, index));
+  }
+
   /** The index that `key` names, and whether the vector has it. */
   protected present(key: IrValueId) {
     return indexBelow(this.builder, key, (at) =>
@@ -120,6 +125,11 @@ class GrowingArray extends ProvenArray {
 
   #set(index: IrValueId, content: IrValueId): void {
     this.builder.emitVecSet(this.vector, index, this.elements.stored(content), IN_BOUNDS);
+  }
+
+  /** The same for a store. */
+  writePresent(index: number, content: IrValueId): void {
+    this.#set(word(this.builder, index), content);
   }
 
   write({ number: key, generic }: ElementKey, content: IrValueId): void {

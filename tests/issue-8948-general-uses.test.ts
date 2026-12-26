@@ -22,9 +22,9 @@ describe("#8948 uses that keep a constructor from having a struct", { timeout: 1
     ["valueOf of every object", N, "new N(1).valueOf().x"],
     ["concat", N, "[0].concat(new N(1)).length"],
     ["a getter", `${N} N.prototype = { get twice() { return this.x * 2; } };`, "new N(4).twice"],
-    ["an object pattern", N, "(function () { var { x } = new N(1); return x; })()"],
-    ["a parameter's pattern", N, "(function ({ x }) { return x; })(new N(1))"],
-    ["an inner pattern", N, "(function () { var { a: { x } } = { a: new N(1) }; return x; })()"],
+    ["a rest of a pattern", N, "(function () { var { x, ...rest } = new N(1); return x; })()"],
+    ["a rest of a parameter's pattern", N, "(function ({ x, ...rest }) { return x; })(new N(1))"],
+    ["a rest of an inner pattern", N, "(function () { var { a: { x, ...rest } } = { a: new N(1) }; return x; })()"],
     ["an assigned pattern", N, "(function () { var x; ({ x } = new N(1)); return x; })()"],
     [
       "an iteration",
@@ -60,7 +60,7 @@ describe("#8948 uses that keep a constructor from having a struct", { timeout: 1
   ])("makes no structs of a constructor with %s", async (what, declaration, value) => {
     await check(
       `${POINT}${declaration} function test() { var n = new N(3), p = new P(1, 2); return n.x + " " + ${value} + p.who() + p.x; }`,
-      what === "an inner pattern" ? [] : what === "an instance as a prototype" ? ["M", "P"] : ["P"],
+      what === "an instance as a prototype" ? ["M", "P"] : ["P"],
     );
   });
 });

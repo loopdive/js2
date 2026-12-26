@@ -27,7 +27,13 @@ import {
   set,
   xor,
 } from "./regexp-pattern-compiler/dsl.js";
-import { BACKREF_CODE_POINTS, BACKREF_FOLDS, INSTR_WIDTH, ReOp } from "../../contracts/regexp-bytecode.js";
+import {
+  BACKREF_CODE_POINTS,
+  BACKREF_FOLDS,
+  INSTR_WIDTH,
+  LOOKAROUND_READ_ONLY,
+  ReOp,
+} from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
@@ -180,14 +186,14 @@ function frameStorage(operands: Operands, fresh: NeutralInstr[]): NeutralInstr[]
   ];
 }
 
-const needsSnapshot = (): NeutralInstr[] => [
-  { op: "local.get", index: NSLOTS },
+const needsSnapshot = (slots: NeutralInstr[]): NeutralInstr[] => [
+  ...slots,
   { op: "i32.const", value: 2 },
   { op: "i32.gt_s" },
 ];
 
 // Assertions save their own private snapshot across a recursive VM entry.
-function snapshotCaps(operands: Operands, storage: "frame" | "fresh"): NeutralInstr[] {
+function snapshotCaps(operands: Operands, storage: "frame" | "fresh", slots = get(NSLOTS)): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr, capsDummyGlobalIdx, typedLocalJoins } = operands;
   const copy: NeutralInstr[] = [
     // array.copy(dst=SNAP, dstIdx=0, src=CAPS, srcIdx=0, len=NSLOTS)
@@ -204,7 +210,7 @@ function snapshotCaps(operands: Operands, storage: "frame" | "fresh"): NeutralIn
   ];
   if (!typedLocalJoins)
     return [
-      ...needsSnapshot(),
+      ...needsSnapshot(slots),
       {
         op: "if",
         blockType: { kind: "empty" },
@@ -217,7 +223,7 @@ function snapshotCaps(operands: Operands, storage: "frame" | "fresh"): NeutralIn
     ];
   const buffer = storage === "frame" ? frameStorage(operands, fresh) : fresh;
   return [
-    ...needsSnapshot(),
+    ...needsSnapshot(slots),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "ref", typeIdx: i32Arr } },
@@ -230,10 +236,10 @@ function snapshotCaps(operands: Operands, storage: "frame" | "fresh"): NeutralIn
 
 // Restore CAPS <- snapshot SNAP (copy back). No-op when nSlots <= 2
 // (the snapshot was the dummy).
-export function restoreCaps(operands: Operands, fromLocal: number): NeutralInstr[] {
+export function restoreCaps(operands: Operands, fromLocal: number, slots = get(NSLOTS)): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr } = operands;
   return [
-    ...needsSnapshot(),
+    ...needsSnapshot(slots),
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -1028,15 +1034,19 @@ const negatedAssertion = (): NeutralInstr[] => and(get(B), c(1));
 
 /** A private stack makes the assertion atomic. Only positive success keeps sub-captures. */
 function recursiveLookaround(operands: Operands): NeutralInstr[] {
-  const args = [PROG, CTAB, NSLOTS, SDATA, SOFF, SLEN, SP, CAPS, A].map(get);
+  // Passing zero slots suppresses snapshots inside the assertion too. The VM keeps its own
+  // stack and budget and reads the original subject at the original position.
+  const readOnly = and(get(B), c(LOOKAROUND_READ_ONLY));
+  const slots = operands.inlineLiteralAssertions === false ? get(NSLOTS) : sel(I32, readOnly, c(0), get(NSLOTS));
+  const args = [get(PROG), get(CTAB), slots, ...[SDATA, SOFF, SLEN, SP, CAPS, A].map(get)];
   const direction = sel(I32, lookBehind(), c(-1), c(1));
   return [
-    ...snapshotCaps(operands, "fresh"),
+    ...snapshotCaps(operands, "fresh", slots),
     ...set(TMPI, call(operands.runFuncIdx, ...args, direction)),
     ...if_(
       xor(get(TMPI), negatedAssertion()),
-      [...if_(negatedAssertion(), restoreCaps(operands, SNAP)), ...inc(PC)],
-      [...restoreCaps(operands, SNAP), ...set(FAILED, c(1))],
+      [...if_(negatedAssertion(), restoreCaps(operands, SNAP, slots)), ...inc(PC)],
+      [...restoreCaps(operands, SNAP, slots), ...set(FAILED, c(1))],
     ),
   ];
 }

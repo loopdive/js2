@@ -40,6 +40,7 @@ import {
   argumentsFrom,
   Cell,
   INDEX,
+  isIndex,
   isIndexName,
   type Key,
   type Run,
@@ -245,13 +246,18 @@ export class ProgramFlow implements Machine {
   }
 
   store(into: Known, key: Key, value: Known): void {
+    this.#put(into, key, value, (self) => (setter) => this.call(setter, self, { listed: [value] }, this.source));
+  }
+
+  /** The same for a property that code creates, which runs no setter. */
+  define(into: Known, key: Key, value: Known): void {
+    this.#put(into, key, value, () => () => NONE);
+  }
+
+  #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run): void {
     if (into.open) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
-    const runOn =
-      (self: Known): Run =>
-      (setter) =>
-        this.call(setter, self, { listed: [value] }, this.source);
     for (const each of this.#aboveOpen(into)) each.runSetters(key, runOn(openPart(into)));
     for (const object of this.outside.changed(into, key)) {
       if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);
@@ -261,6 +267,7 @@ export class ProgramFlow implements Machine {
         key === "__proto__" ||
         (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
+      if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn(self));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
@@ -301,7 +308,8 @@ export class ProgramFlow implements Machine {
         if (type.isIterable) values.push(awaited(this.elements(iterable, at)));
         const method = this.read(iterable, SYMBOL, at);
         const known = objectsOf(method);
-        const isOwn = ownObjects(method).length > 0;
+        // A value that the file stores on the prototype of a built-in is not listed next to the open part.
+        const isOwn = ownObjects(method).length > 0 || ownObjects(type.added(SYMBOL)).length > 0;
         if (type.isIterable && !isOwn && !delegate) continue;
         // Next to the method that iterates a built-in, the open part stands for other symbols.
         const isBuiltIn = known.length > 0 && !isOwn;

@@ -31,9 +31,29 @@ function dynamic(part) {
 dynamic("^c");
 dynamic("c");
 dynamic("^d|^e|^f|^g|^h|^i|^j|^k|^l|^m|^n|^o|^p|^q|c");
+// #9767 A literal with a lookbehind and a runtime-compiled counterpart.
+check(/x|(?<!b)()(c)|d/g, "bcbc--c", 0);
+// Force bytecode even for alternatives that have a direct literal matcher.
+function alternatives(pattern, text, flags, start) {
+  check(new RegExp(pattern, flags), text, start);
+}
+alternatives("x|(y)|z", "----z", "g", 1);
+alternatives("[!_?]|&(?!b)", "-----&b_?", "g", 2);
+alternatives("x|(?<!b)()(c)|d", "bcbc--c", "g", 0);
+alternatives("x|(?=b)b|y", "aaab", "y", 1);
+alternatives("x|(?=b)b|y", "aaab", "y", 3);
+alternatives("x|[abc]", "----b", "g", 0);
+alternatives("x|[^xy]", "yyy!", "g", 0);
+alternatives("x|a?", "bbb", "g", 1);
+alternatives("x|$", "bbb", "g", 3);
+alternatives("x|y", "aaY", "gi", 0);
+alternatives("x|a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|!", "--!", "g", 0);
+// Same low five bits, including bit 31. The VM must still compare the full unit.
+alternatives("A|_", "a?--_", "g", 0);
+alternatives("x|雪", "aa雪", "g", 0);
 `;
 
-describe("#9728 anchored alternatives", () => {
+describe("#9728 #9767 start positions of alternatives", () => {
   for (const backend of ["wasmgc", "linear"] as const) {
     it(backend, async () => {
       await agreesWithNode(body, true, { ...runnerOptions(), ...laneOptions(backend) }, freshRealmOut);
