@@ -19,6 +19,7 @@ import { specializePreparedKindTests } from "../program/dynamic-value-chains.js"
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { projectStringLengths } from "../passes/project-string-length.js";
 import { guessParameters } from "../passes/guess-parameters.js";
+import { localCallbacks } from "../passes/inline-callbacks.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
@@ -69,7 +70,7 @@ export function optimizePreparedIrProgramIr(
   const nativeBoolean = input.policy.booleanBoundary?.box === "native";
   // A number stored into a field of a record that is gone needs no box.
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
-    const scalar = scalarizeRecords(fn, standalone);
+    const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const { optimizes, groupsIterations, recursionLevels, guessesParameters, lengthVersionValues } = buildLimits(
@@ -128,10 +129,11 @@ export function optimizePreparedIrProgramIr(
     }),
   };
   assertPreparedIrProgramPopulation({ ...input, ir: inlined });
+  const expanded = standalone ? localCallbacks(inlined.functions, allocations) : undefined;
   const mono = monomorphize(
     {
       ...inlined,
-      functions: inlined.functions.map((fn, index) => {
+      functions: (expanded?.functions ?? inlined.functions).map((fn, index) => {
         const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
         const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validateStep(next);
@@ -141,11 +143,10 @@ export function optimizePreparedIrProgramIr(
   );
   // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
   const truthTells = !mono.module.functions.some(makesUndefinedEmulation);
-  const foldTests = (functions: readonly IrFunction[]) =>
-    truthTells ? specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native") : functions;
+  const unboxBoolean = input.policy.booleanBoundary?.unbox === "native";
   const guessed =
     nativeNumbers && guessesParameters && truthTells
-      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(foldTests(functions)), allocations)
+      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(functions, unboxBoolean), allocations)
       : { functions: mono.module.functions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];
   const ownerOf = preparedIrProgramOwners(input);
@@ -157,7 +158,8 @@ export function optimizePreparedIrProgramIr(
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
   const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
-  const planned = standalone ? foldTests(tagged.functions) : tagged.functions;
+  const planned =
+    standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions;
   const folded = planned.map((fn) =>
     // The tests of a copy bound its variables too, so it is made before the tested values are split.
     splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),

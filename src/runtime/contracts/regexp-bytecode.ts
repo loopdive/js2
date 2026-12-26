@@ -159,6 +159,9 @@ export enum ReOp {
 
 /** LOOKAROUND operand b, bit 2. The complete assertion body preserves capture and progress slots. */
 export const LOOKAROUND_READ_ONLY = 4;
+/** Upper bits of a forward LOOKAROUND's flags. Zero means no first-unit filter.
+ * Low three residues always pass because they share the assertion flags. */
+export const LOOKAROUND_STARTS = ~7;
 
 /** The bits of a BACKREF's operand b. */
 export const BACKREF_FOLDS = 1;

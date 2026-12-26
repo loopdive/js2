@@ -50,6 +50,12 @@ Measured on 2026-12-26.
   slowest other lane took 6 min 2 s. So eight slow files were dropped or replaced by quick ones, which saves about 35 s
   on 4 cores.
 
-Left out because they are red on main b9e4d8837 for other faults of the same day. Add each once it is green:
-`issue-8530-local-records`, `issue-3518-native-realm-requirements`, `issue-9263-compiled-console` and
-`issue-8456-linear-program-passes`.
+In the queue (run of PR 9561) `library` took 4 min 28 s and `library-tests` 3 min 58 s; the slowest other lane 7 min 48 s.
+
+Added in a second PR, once their repairs were on main, for other faults of the same day: `issue-9765-typed-arrays` (typed
+arrays on both backends), `issue-9788-exported-functions-without-a-result` (`setTimeout`), `issue-8530-local-records`
+and `issue-3518-native-realm-requirements`.
+
+Still red on main 108535604, so left out: `issue-8456-linear-program-passes`, `issue-8891-integer-words`,
+`issue-8963-integers-between-functions` and `issue-9091-typed-array-values`. The PRs that repair them can add their line.
+`issue-9263-compiled-console` is red for its size limit and takes 160 s, too long for the lane.
