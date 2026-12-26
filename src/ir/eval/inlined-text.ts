@@ -52,7 +52,7 @@ export function inlinedText(
   const site = siteOfRun(call, given, rewrite);
   if (!site) return undefined;
   const { script, text, direct } = site;
-  const { facts, fresh, late, ownEval, declaring } = rewrite;
+  const { facts, fresh, pastWith, late, ownEval, declaring } = rewrite;
   const isEval = kind !== "script";
   const isAtCall = kind === "eval" || kind === "guess";
   // Whatever gives the realm's `eval` the text may use the value.
@@ -81,7 +81,7 @@ export function inlinedText(
     );
   if (!declarations) return undefined;
   const namesAt = (wanted: NamePlace) => [...places].filter(([, place]) => place === wanted).map(([name]) => name);
-  const [freshNames, lateNames] = [namesAt("fresh"), namesAt("late")];
+  const [freshNames, lateNames, storedNames] = [namesAt("fresh"), namesAt("late"), namesAt("past-with")];
   const givesOwnEval = namesAt("own-eval").length > 0;
   if (freshNames.length + lateNames.length > 0 || givesOwnEval) {
     // The caller would have its own `eval` whichever of the texts runs.
@@ -89,6 +89,7 @@ export function inlinedText(
     declaring.add(call);
   }
   if (freshNames.length > 0) fresh.set(body!, new Set([...freshBefore, ...freshNames]));
+  if (storedNames.length > 0) pastWith.set(body!, new Set([...(pastWith.get(body!) ?? []), ...storedNames]));
   if (givesOwnEval) ownEval.add(body!);
   if (lateNames.length > 0) {
     const statement = statementRunningOnce(body!.parent, call)!;

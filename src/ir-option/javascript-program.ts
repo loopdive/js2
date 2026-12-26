@@ -4,7 +4,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
+import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";

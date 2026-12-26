@@ -111,13 +111,17 @@ export function collectFunctionOwnLocals(
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
   for (const p of decl.parameters ?? []) addBindingNames(p.name, out);
-  // Body var/function/class decls. Concise arrow bodies are expressions — no decls.
-  const body = (decl as { body?: ts.Node | undefined }).body;
-  if (body && ts.isBlock(body)) {
-    for (const stmt of body.statements) {
-      collectVarAndTopLevelDecls(stmt, out, /*atTopLevel=*/ true, stopsAt);
-    }
-  }
+  collectBodyLocals(funcLike, out, stopsAt);
+}
+
+/** The `var`, function and class declarations of its body alone. A concise arrow body is an expression: it has none. */
+export function collectBodyLocals(
+  { body }: VarScope,
+  out: Set<string>,
+  stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
+): void {
+  if (body && ts.isBlock(body))
+    for (const statement of body.statements) collectVarAndTopLevelDecls(statement, out, true, stopsAt);
 }
 
 // (#2103) Back the shared binding-info oracle with the own-locals collector
@@ -715,9 +719,6 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (!hasArgumentsFrame(fn) || !fn.body || !needsArgumentsObject(fn)) return false;
-  const { inArrow, rebinds } = argumentsUsePlan(fn);
-  // An arrow captures the object, not a binding that is written.
-  if (inArrow && rebinds) return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
   // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22), and none in class code.
@@ -918,6 +919,9 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
   const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
   if (new Set(names).size !== names.length) return undefined;
   const key = access.argumentExpression;
+  // `arguments[Symbol.iterator]` is no position; the object answers it, and any other value a shadowed `Symbol` gives.
+  if (ts.isPropertyAccessExpression(key) && ts.isIdentifier(key.expression) && key.expression.text === "Symbol")
+    return undefined;
   if (!ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return "computed";
   const index = Number(key.text);
   if (

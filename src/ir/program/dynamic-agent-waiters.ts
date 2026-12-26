@@ -34,6 +34,7 @@ import {
   booleanConst,
   booleanOf,
   carried,
+  difference,
   nullConst,
   numberConst,
   statementIf,
@@ -442,6 +443,18 @@ function agentTime(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   return [...headAndNow(b, instr, now).instrs, b.intrinsic(instr, "js.number.box", [now], instr.result!)];
 }
 
+/** (#9576) `__js2wasm_agent_next_timeout()`: the milliseconds until the first wait is over; Infinity where none has an end. */
+function agentNextTimeout(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [now, deadline, rest] = Array.from({ length: 3 }, b.fresh);
+  const { head, instrs } = headAndNow(b, instr, now!);
+  return [
+    ...instrs,
+    ...(head === undefined ? [numberConst(Infinity, deadline!)] : earliestDeadline(b, instr, head, deadline!)),
+    difference(deadline!, now!, rest!),
+    b.intrinsic(instr, "js.number.box", [rest!], instr.result!),
+  ];
+}
+
 /** `__js2wasm_agent_cannot_block()`: a program that names it cannot block (`ProgramObjects.cannotBlock`); undefined. */
 const agentCannotBlock = (b: ObjectStaticBuilders, instr: Call): IrInstr[] => undefinedAnswer(b, instr)(instr.result!);
 
@@ -451,6 +464,7 @@ export const AGENT_ENTRY_ALGORITHMS: readonly EntryAlgorithm[] = [
   [AGENT_ENTRIES.woken, agentWoken],
   [AGENT_ENTRIES.scheduler, agentScheduler],
   [AGENT_ENTRIES.time, agentTime],
+  [AGENT_ENTRIES.nextTimeout, agentNextTimeout],
   [AGENT_ENTRIES.cannotBlock, agentCannotBlock],
 ];
 
