@@ -13,7 +13,7 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { fusePropertyConsumers } from "./fused-property-numbers.js";
 import { type GlobalVariableSlots, readVariablesFromCells } from "./global-variable-cells.js";
 import type { NativeNumberSlots } from "./number-projection.js";
-import { passReceiverArguments } from "./receiver-arguments.js";
+import { inlineReceiverPredicates, passReceiverArguments } from "./receiver-arguments.js";
 import { combineBoundStores } from "./bound-store-regions.js";
 import { passReceiverWrittenValues } from "./receiver-written-values.js";
 import { specializeTypedContextCalls } from "./typed-context-calls.js";
@@ -445,6 +445,7 @@ export function fusePropertyReads<
           moved.pairTransfers,
         )
       : undefined;
+  const folded = moved && inlineReceiverPredicates(complete, moved.direct);
   const fieldPredicates =
     moved && layout && receivers && identity !== undefined
       ? specializeGuardedFieldPredicates(
@@ -463,7 +464,7 @@ export function fusePropertyReads<
   // original sites off adapters, then cover each actual copy independently.
   if (owners && moved) {
     for (const [original, body] of moved.entries) if (owners.delete(original)) owners.add(body);
-    for (const [wrapper, body] of moved.inlined) if (owners.has(body)) owners.add(wrapper);
+    for (const [wrapper, body] of folded ?? []) if (owners.has(body)) owners.add(wrapper);
     if (written) for (const [original, body] of written) if (owners.delete(original)) owners.add(body);
     if (readPairs) for (const [original, body] of readPairs) if (owners.delete(original)) owners.add(body);
     if (fieldPredicates)
