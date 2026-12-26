@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8886, #8968, #9065) The functions all of whose calls the source spells, and what those pass for a parameter. */
+import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { hasDynamicScope, identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import { aliasedSymbol, exportedValues } from "../../shared/aliased-symbol.js";
 import { hidesNameByBlockFunction } from "../../shared/annexb-block-functions.js";
@@ -47,7 +48,7 @@ export function callsInSight(
   }
   const visit = (node: ts.Node): void => {
     if (calledFromOutside && passesNamesOn(node)) return;
-    if (ts.isIdentifier(node) && names.has(node.text)) {
+    if (isNonPropertyIdentifier(node) && names.has(node.text)) {
       const declaration = declarationRead(checker, node);
       const known = declaration && calls.get(declaration);
       if (known && (declaration as NamedFunction).name !== node) {
