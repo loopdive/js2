@@ -18,6 +18,7 @@ import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { guessParameters } from "../passes/guess-parameters.js";
+import { localCallbacks } from "../passes/inline-callbacks.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
@@ -68,7 +69,7 @@ export function optimizePreparedIrProgramIr(
   const nativeBoolean = input.policy.booleanBoundary?.box === "native";
   // A number stored into a field of a record that is gone needs no box.
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
-    const scalar = scalarizeRecords(fn, standalone);
+    const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const { optimizes, groupsIterations, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
@@ -125,10 +126,11 @@ export function optimizePreparedIrProgramIr(
     }),
   };
   assertPreparedIrProgramPopulation({ ...input, ir: inlined });
+  const expanded = standalone ? localCallbacks(inlined.functions, allocations) : undefined;
   const mono = monomorphize(
     {
       ...inlined,
-      functions: inlined.functions.map((fn, index) => {
+      functions: (expanded?.functions ?? inlined.functions).map((fn, index) => {
         const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
         const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validateStep(next);
