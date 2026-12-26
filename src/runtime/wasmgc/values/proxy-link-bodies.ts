@@ -97,39 +97,82 @@ const hasSlots = (
   ];
 };
 
+/** Whether the value in the local `value` is an object of `type`. */
+const isType = (value: number, type: number): NeutralInstr[] => [
+  get(value),
+  { op: "value.to_object" },
+  { op: "object.is", type },
+];
+
+/** Moves the local `cursor` along the links of proxy carriers, to a value of another type: null after a proxy. */
+const passCarriers = ({ proxyTypeIdx }: ProxyLinkOperands, cursor: number): NeutralInstr => ({
+  op: "loop",
+  blockType: { kind: "empty" },
+  body: [
+    ...isType(cursor, proxyTypeIdx),
+    when([
+      get(cursor),
+      { op: "value.to_object" },
+      { op: "object.as", type: proxyTypeIdx },
+      { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD.link },
+      { op: "local.set", index: cursor },
+      { op: "br", depth: 1 },
+    ]),
+  ],
+});
+
 /**
- * (#9723) Answers 0 where the prototypes of param 1, a value of the proxy kind, go on at a function before a proxy. No
- * other chain of one leads back to an ordinary object: it ends at a proxy, or at an object that inherits from one.
+ * (#9723) Answers 0 where the prototypes of param 1, a value of the proxy kind, go on at a function before a proxy. Any
+ * other chain of one ends at a proxy, or at an ordinary object that inherits from one.
  */
-const refuseFunctionLink = (d: ProxyLinkOperands, cursor: number): NeutralInstr[] => {
-  const isType = (type: number): NeutralInstr[] => [get(cursor), { op: "value.to_object" }, { op: "object.is", type }];
-  return [
-    get(1),
-    { op: "local.set", index: cursor },
-    {
-      op: "loop",
-      blockType: { kind: "empty" },
-      body: [
-        ...isType(d.proxyTypeIdx),
-        when([
-          get(cursor),
-          { op: "value.to_object" },
-          { op: "object.as", type: d.proxyTypeIdx },
-          { op: "record.get", type: d.proxyTypeIdx, field: PROXY_FIELD.link },
-          { op: "local.set", index: cursor },
-          { op: "br", depth: 1 },
-        ]),
-      ],
-    },
-    get(cursor),
+const refuseFunctionLink = (d: ProxyLinkOperands, cursor: number): NeutralInstr[] => [
+  get(1),
+  { op: "local.set", index: cursor },
+  passCarriers(d, cursor),
+  get(cursor),
+  { op: "value.to_object" },
+  { op: "object.is_null" },
+  ...isType(cursor, d.objectTypeIdx),
+  { op: "i32.or" },
+  { op: "i32.eqz" },
+  when(answer(0)),
+];
+
+/**
+ * (#9748) `(object, prototype) -> i32`: whether the ordinary object param 0 is param 1, a value of the proxy kind, or one of
+ * its prototypes before a proxy, where the search for a cycle ends (§10.1.2.1 step 8.c.i).
+ */
+export function buildClosesCycleDefinition(d: ProxyLinkOperands): Definition {
+  const cursor = 1;
+  const record = (local: number): NeutralInstr[] => [
+    get(local),
     { op: "value.to_object" },
-    { op: "object.is_null" },
-    ...isType(d.objectTypeIdx),
-    { op: "i32.or" },
-    { op: "i32.eqz" },
-    when(answer(0)),
+    { op: "object.as", type: d.objectTypeIdx },
   ];
-};
+  return {
+    locals: [],
+    body: [
+      {
+        op: "loop",
+        blockType: { kind: "empty" },
+        body: [
+          passCarriers(d, cursor),
+          ...isType(cursor, d.objectTypeIdx),
+          { op: "i32.eqz" },
+          when(answer(0)),
+          ...record(cursor),
+          ...record(0),
+          { op: "object.same" },
+          when(answer(1)),
+          ...linkedProxy(d, [get(cursor)], [...linkOf(d, [get(cursor)]), { op: "value.from_object" }]),
+          { op: "local.set", index: cursor },
+          { op: "br", depth: 0 },
+        ],
+      },
+      { op: "unreachable" },
+    ],
+  };
+}
 
 /**
  * `(object, proxy) -> i32`: links the ordinary extensible object param 0 to param 1, a value of the proxy kind. It

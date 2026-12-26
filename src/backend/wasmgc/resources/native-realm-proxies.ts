@@ -12,7 +12,11 @@ import {
   createProxyCarrierType,
   type ProxyOperand,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
-import { buildLinkProxyDefinition, type SlottedTypes } from "../../../runtime/wasmgc/values/proxy-link-bodies.js";
+import {
+  buildClosesCycleDefinition,
+  buildLinkProxyDefinition,
+  type SlottedTypes,
+} from "../../../runtime/wasmgc/values/proxy-link-bodies.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type {
@@ -104,6 +108,12 @@ function carrier({ proxies }: ProxyCarrier, tx: PhysicalModuleReservations): num
 const links = ({ kernel }: RealmKernel, tx: PhysicalModuleReservations) =>
   nativeBuiltinFunctionOperands(tx, kernel).proxyLink;
 
+function linkOperands(d: RealmKernel, tx: PhysicalModuleReservations) {
+  const operands = links(d, tx);
+  if (!operands) throw new Error("native realm proxies: missing the stand-in of a linked proxy");
+  return operands;
+}
+
 const slotRow = (field: "target" | "handler" | "link") => ({
   signature: { params: [EXT], results: [EXT] },
   body: (d: ProxyDependencies & RealmKernel, tx: PhysicalModuleReservations) =>
@@ -119,7 +129,8 @@ const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModul
   );
 
 /**
- * The rows of `js.object.is-proxy`, `js.object.proxy-*`, `js.object.create-linked` and `js.object.link-proxy`, and
+ * The rows of `js.object.is-proxy`, `js.object.proxy-*`, `js.object.create-linked`, `js.object.closes-cycle` and
+ * `js.object.link-proxy`, and
  * (#9116) of the key list a for-in over a proxy fills.
  */
 export const PROXY_ROWS = {
@@ -139,13 +150,15 @@ export const PROXY_ROWS = {
     body: createBody(true),
   },
   "js.object.proxy-link": slotRow("link"),
+  "js.object.closes-cycle": {
+    signature: { params: [EXT, EXT], results: [I32] },
+    body: (d: RealmKernel, tx: PhysicalModuleReservations) => buildClosesCycleDefinition(linkOperands(d, tx)),
+  },
   [LINK_PROXY]: {
     signature: { params: [EXT, EXT], results: [I32] },
     body: (d: ProxyDependencies & SlottedDependencies & RealmKernel, tx: PhysicalModuleReservations) => {
-      const operands = links(d, tx);
-      if (!operands) throw new Error("native realm proxies: missing the stand-in of a linked proxy");
       const createNull = d.storage.createNull.handle;
-      return buildLinkProxyDefinition({ ...operands, createNull }, slottedTypes(d, tx));
+      return buildLinkProxyDefinition({ ...linkOperands(d, tx), createNull }, slottedTypes(d, tx));
     },
   },
   "js.object.proxy-revoke": {

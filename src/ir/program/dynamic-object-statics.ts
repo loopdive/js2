@@ -30,7 +30,7 @@ import { mayBeProxy } from "./proxy-target-checks.js";
 import { sharedCall } from "./shared-function-family.js";
 import { CREATE_INDEX_HELPER } from "./to-primitive-variants.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
-import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
+import { byPrototypeHolder, NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
@@ -451,7 +451,8 @@ export function objectStatic(
   if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
-  return withProxies(
+  const dispatch = name === "setPrototypeOf" ? byPrototypeHolder : withProxies;
+  return dispatch(
     b,
     instr,
     first,

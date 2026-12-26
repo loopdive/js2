@@ -20,9 +20,10 @@ import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, realmCall, TO_OBJECT, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { symbolDescription } from "./dynamic-symbol.js";
-import { holdsObject } from "./dynamic-value-chains.js";
+import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { article, IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
+import { getFromPrimitiveBase } from "./prototype-chain-links.js";
 
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
 export type Abort = (reason: string, result: IrValueId) => IrInstr[];
@@ -149,9 +150,10 @@ export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: P
       ? [b.intrinsic(instr, "js.value.undefined", [], r)]
       : b.realmIntrinsic(objectPrototypeMethodId(method), r);
   const base = b.fresh();
+  const ordinary: Arm = (s) => objectRead(b, { ...access, base, prototype }, s, (why, t) => b.abort(instr, why, t));
   return [
     ...b.realmIntrinsic(prototype, base),
-    ...objectRead(b, { ...access, base, prototype }, r, (why, s) => b.abort(instr, why, s)),
+    ...getFromPrimitiveBase(b, { instr, recv: access.recv, key: access.key, base }, ordinary)(r),
   ];
 }
 

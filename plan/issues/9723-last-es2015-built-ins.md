@@ -68,7 +68,6 @@ pass on this branch.
 
 What still stops, never with a wrong answer:
 
-- a read of a primitive through a proxy, a wrapper object with a proxy above it, and `Number.prototype` itself after the
-  change (`sm/strict/primitive-this-getter.js` needs the read, and a second proxy for one object);
+- a wrapper object with a proxy above it, and `Number.prototype` itself after the change (reads of a primitive: #9748);
 - `eval` of a string through a value in a program without realm texts;
 - a function between the new prototype and the proxy.

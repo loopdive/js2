@@ -8,7 +8,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
-import type { MemberAccessBuilders, ProxyArms } from "./dynamic-member-access.js";
+import type { MemberAccessBuilders, MemberSite, ProxyArms, ThrowTypeError } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
@@ -49,18 +49,24 @@ export function byLink(
   };
 }
 
+/** A primitive's read or write of `key` on `base`, the object it inherits from. */
+interface PrimitiveAccess extends Pick<MemberSite, "instr" | "recv" | "key"> {
+  readonly mode: Exclude<MemberSite["mode"], { kind: "delete" }>;
+  readonly base: IrValueId;
+}
+
 /**
- * (#9723) `proxied` of the prototype of `base`, an object whose heir a primitive is, where that is a proxy and `base` has no
- * own `key`; else `ordinary`, which the realm answers.
+ * (#9723) The access of a primitive where a program may give `base` a prototype that is a proxy: the proxy's [[Get]] or
+ * [[Set]] with the primitive as receiver where `base` has no own `key`, else `ordinary`, which the realm answers.
  */
-export function byProxyAbove(
+export function throughProxyAbove(
   b: MemberAccessBuilders,
-  instr: IrInstr,
-  base: IrValueId,
-  key: IrValueId,
-  proxied: (proxy: IrValueId) => Arm,
+  { instr, recv, key, mode, base }: PrimitiveAccess,
   ordinary: Arm,
+  throwTypeError: ThrowTypeError,
 ): Arm {
+  const { proxies } = b;
+  if (proxies === undefined || !b.objects.setsPrototypeOf) return ordinary;
   return (r) => {
     const [parent, proxy, isProxy, passes] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
     b.kinds.learn(proxy, ["proxy"]);
@@ -71,11 +77,25 @@ export function byProxyAbove(
         { kind: "unary", op: "i32.eqz", rand: own, result: s, resultType: BOOLEAN },
       ];
     };
+    const proxied: Arm = (s) => [
+      carried(parent, proxy),
+      ...proxies.access({ instr, recv: proxy, key, mode: { ...mode, receiver: recv } }, s, throwTypeError),
+    ];
     return [
       realmCall("js.object.get-prototype-of", [base], parent),
       ...b.anyKind(instr, ["proxy"], parent, isProxy),
       b.branch(isProxy, lacksKey, (s) => [booleanConst(false, s)], passes, BOOLEAN),
-      b.branch(passes, (s) => [carried(parent, proxy), ...proxied(proxy)(s)], ordinary, r, b.carrier),
+      b.branch(passes, proxied, ordinary, r, b.carrier),
     ];
   };
 }
+
+/** [[Get]] of `key` on `base`, the object the primitive `recv` inherits from ({@link throughProxyAbove}). */
+export const getFromPrimitiveBase = (
+  b: MemberAccessBuilders,
+  access: Omit<PrimitiveAccess, "mode">,
+  ordinary: Arm = (r) => [realmCall("js.object.get", [access.base, access.key, access.recv], r)],
+): Arm =>
+  throughProxyAbove(b, { ...access, mode: { kind: "read" } }, ordinary, () => {
+    throw new Error("a [[Get]] refuses nothing");
+  });

@@ -128,9 +128,6 @@ var out = [run(function (o, p) { o.__proto__ = p; }), run(Object.setPrototypeOf)
 // The primitive's own prototype is an object with an internal slot, which the sites that read one cannot see behind a proxy.
 const LINKED = "var out = 0; Object.setPrototypeOf(Number.prototype, new Proxy({ z: 4 }, {}));";
 it.each([
-  ["a read through the proxy", `${LINKED} (5).z;`],
-  ["a read of a well-known Symbol key", `${LINKED} try { (5)[Symbol.iterator]; } catch (e) {}`],
-  ["a read of a Symbol key", `var y = Symbol("q"); ${LINKED} try { (5)[y]; } catch (e) {}`],
   ["the prototype's own value", `${LINKED} Number.prototype.valueOf();`],
   ["a wrapper object", `var held = new Number(5); ${LINKED} held + 1;`],
 ])(
