@@ -22,14 +22,10 @@ export const flagsThroughProxy =
         const none = b.fresh();
         let flags = none;
         const reads = RE_FLAGS.flatMap(([name, letter]) => {
-          const [value, truth, more] = [b.fresh(), b.fresh(), b.fresh()];
+          const [value, truth, text, more] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
           const before = flags;
           flags = more;
           const { key, instrs } = namedKey(b, name);
-          const withLetter: Arm = (s) => {
-            const text = b.fresh();
-            return [b.text(letter, text), b.concat(before, text, s)];
-          };
           return [
             ...instrs,
             ...computedMemberAccess(
@@ -38,7 +34,14 @@ export const flagsThroughProxy =
               value,
             ),
             b.intrinsic(instr, "js.value.to_boolean", [value], truth),
-            b.branch(truth, withLetter, (s) => [carried(before, s)], more, STRING),
+            b.branch(
+              truth,
+              (s) => [b.text(letter, s)],
+              (s) => [b.text("", s)],
+              text,
+              STRING,
+            ),
+            b.concat(before, text, more),
           ];
         });
         return [b.text("", none), ...reads, carried(flags, r)];
