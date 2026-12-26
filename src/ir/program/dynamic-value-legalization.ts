@@ -139,8 +139,9 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
+import { exchangeAsyncContext } from "./dynamic-async-context.js";
 import { trackRejections } from "./dynamic-host-callbacks.js";
-import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -184,7 +185,6 @@ import {
 } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
-import { protoAccessorOf } from "./dynamic-proto-accessor.js";
 import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { CREATE_REALM_ENTRY, hostCreateRealm } from "./host-realm-entry.js";
@@ -392,6 +392,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [ASYNC_CONTEXT_ENTRY, exchangeAsyncContext],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
   [REALM_RESUME_HELPER, resumeAgent],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
@@ -569,7 +570,6 @@ export function legalizeDynamicValues(
         typedArrayElementWrite(objectStatics, ...args),
     }),
     ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics, proxyTag),
-    protoAccessor: protoAccessorOf((): ObjectStaticBuilders => objectStatics),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -597,6 +597,7 @@ export function legalizeDynamicValues(
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
+    ordinaryPrimitive: conversions.ordinaryPrimitive,
     numberOfNumeric: numerics.numberOfNumeric,
     program,
     definitions,

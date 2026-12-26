@@ -1,10 +1,11 @@
 ---
 id: 6499
 title: "SCRIPT_FUNCTION_BINDING_FLAGS = 0x03 carries no presence bits — the seed creates a frozen `undefined`, not a binding"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-17
-updated: 2026-09-17
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -68,3 +69,7 @@ riding along inside a host-lane linked-parity change.
 - A test asserts the `__defineProperty_value` flag word round-trips to the
   intended descriptor, so the next constant cannot be written value-bits-only
   again.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6499.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

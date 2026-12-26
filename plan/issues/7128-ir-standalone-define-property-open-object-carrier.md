@@ -1,10 +1,10 @@
 ---
 id: 7128
 title: "IR: standalone Object.defineProperty(o, k, d) via an open-object ($Object) carrier for escaping object literals"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-10-22
-updated: 2026-10-28
+updated: 2026-12-25
 assignee: ttraenkler/opus-7128-s1
 priority: high
 horizon: m
@@ -504,3 +504,7 @@ Review round 4 (PR #6957, 2026-10-30, head `00ba5fdf`): the shadowed
 - **D6(b).** Function-local bindings need no D6 work. The module-scope refusal
   of bindings referenced by a non-claimed unit stays open with the
   module-init step.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-30. The open points above are unchanged.

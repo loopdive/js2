@@ -9,7 +9,7 @@ import { openFunctionStore } from "../src/cli-function-store.js";
 import { compile } from "../src/index.js";
 import type { IrFunction } from "../src/ir/core/nodes.js";
 import { type FunctionStore, useFunctionStore } from "../src/ir/function-objects/function-stage.js";
-import { FunctionSymbols, relocatableText, relocated } from "../src/ir/function-objects/relocatable-function.js";
+import { FunctionSymbols, relocatableBytes, relocated } from "../src/ir/function-objects/relocatable-function.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 
 const checksItself = preparedValidationEnabled();
@@ -20,17 +20,18 @@ afterEach(() => {
 });
 
 function memoryStore() {
-  const texts = new Map<string, string>();
+  const kept = new Map<string, Uint8Array>();
+  const nameOf = (question: Uint8Array) => Buffer.from(question).toString("base64");
   const asked = { hits: 0, misses: 0 };
   const store: FunctionStore = {
     read(question) {
-      const answer = texts.get(question);
+      const answer = kept.get(nameOf(question));
       asked[answer === undefined ? "misses" : "hits"]++;
       return answer;
     },
-    write: (question, answer) => void texts.set(question, answer),
+    write: (question, answer) => void kept.set(nameOf(question), answer),
   };
-  return { store, texts, asked };
+  return { store, kept, asked };
 }
 
 /** A function is asked for once before inlining, once for unrolling, once after it and once at the end. */
@@ -52,11 +53,11 @@ async function build(source: string, target?: "linear"): Promise<Uint8Array> {
   return result.binary;
 }
 
-describe("#9188 the text of a function", () => {
+describe("#9188 the bytes of a function", () => {
   const roundTrip = (value: object) => {
     const symbols = new FunctionSymbols();
-    const text = relocatableText(value as IrFunction, symbols);
-    return { text, back: text && (relocated(text, symbols) as unknown) };
+    const bytes = relocatableBytes(value, value as IrFunction, symbols);
+    return { bytes, back: bytes && relocated(bytes, symbols) };
   };
 
   it("says every value, and the function read from it cannot change", () => {
@@ -73,16 +74,16 @@ describe("#9188 the text of a function", () => {
 
   it("is the same whatever the identities and sites of the program are", () => {
     const fn = (id: string, site: number) => ({ unitId: `ir-unit:v1:${id}`, body: [{ alloc: site }, { alloc: site }] });
-    expect(roundTrip(fn("a", 3)).text).toBe(roundTrip(fn("b", 900)).text);
+    expect(roundTrip(fn("a", 3)).bytes).toStrictEqual(roundTrip(fn("b", 900)).bytes);
     expect(roundTrip(fn("b", 900)).back).toStrictEqual(fn("b", 900));
   });
 
   it("is the same wherever its instructions stand in the source (#9476)", () => {
     const at = (line: number) => ({ site: { file: "$m.js", line, column: 4 } });
     const fn = (line: number) => ({ body: [at(line), at(line), at(line + 1)] });
-    expect(roundTrip(fn(3)).text).toBe(roundTrip(fn(70)).text);
+    expect(roundTrip(fn(3)).bytes).toStrictEqual(roundTrip(fn(70)).bytes);
     expect(roundTrip(fn(70)).back).toStrictEqual(fn(70));
-    expect(roundTrip({ body: [at(3), at(3), at(3)] }).text).not.toBe(roundTrip(fn(3)).text);
+    expect(roundTrip({ body: [at(3), at(3), at(3)] }).bytes).not.toStrictEqual(roundTrip(fn(3)).bytes);
   });
 
   it("is the same after an edit that moves it in its file or adds a function before it (#9376)", () => {
@@ -102,21 +103,42 @@ describe("#9188 the text of a function", () => {
         },
       ],
     });
-    expect(roundTrip(fn(3, 70)).text).toBe(roundTrip(fn(4, 95)).text);
+    expect(roundTrip(fn(3, 70)).bytes).toStrictEqual(roundTrip(fn(4, 95)).bytes);
     expect(roundTrip(fn(4, 95)).back).toStrictEqual(fn(4, 95));
   });
 
   it("keeps the names and ordinals that mean something (#9376)", () => {
-    const text = (part: object) => roundTrip({ name: "f", ordinal: 0, body: [part] }).text;
+    const bytes = (part: object) => roundTrip({ name: "f", ordinal: 0, body: [part] }).bytes;
     const runtime = (name: string) => ({ kind: "func", name, binding: { kind: "intrinsic", symbol: "js.get" } });
-    expect(text(runtime("a"))).not.toBe(text(runtime("b")));
-    expect(text({ kind: "object.get", name: "x" })).not.toBe(text({ kind: "object.get", name: "y" }));
-    expect(text({ name: "field", ordinal: 1 })).not.toBe(text({ name: "field", ordinal: 2 }));
+    expect(bytes(runtime("a"))).not.toStrictEqual(bytes(runtime("b")));
+    expect(bytes({ kind: "object.get", name: "x" })).not.toStrictEqual(bytes({ kind: "object.get", name: "y" }));
+    expect(bytes({ name: "field", ordinal: 1 })).not.toStrictEqual(bytes({ name: "field", ordinal: 2 }));
+  });
+
+  it("is the same whether equal types are one object or several, and has them once", () => {
+    const type = () => ({ kind: "ref", fields: [{ name: "x", type: "f64" }] });
+    const shared = type();
+    const body = (a: object, b: object) => ({ body: [{ resultType: a }, { resultType: b }, { resultType: null }] });
+    const { bytes, back } = roundTrip(body(shared, shared));
+    expect(bytes).toStrictEqual(roundTrip(body(type(), type())).bytes);
+    expect(back).toStrictEqual(body(type(), type()));
+    const [first, second] = (back as { body: { resultType: object }[] }).body;
+    expect(first!.resultType).toBe(second!.resultType);
+  });
+
+  it("has room for long arrays, long texts and every character", () => {
+    const value = {
+      a: Array.from({ length: 200_000 }, (_, i) => i / 2),
+      b: "\ud800\u0000ä€".repeat(50_001),
+      c: 2 ** 28,
+    };
+    expect(roundTrip(value).back).toStrictEqual(value);
   });
 
   it("is refused for what it cannot say", () => {
-    expect(roundTrip({ a: new Map() }).text).toBeUndefined();
-    expect(roundTrip({ a: { [Symbol("s")]: 1 } }).text).toBeUndefined();
+    expect(roundTrip(JSON.parse('{ "__proto__": 1 }')).bytes).toBeUndefined();
+    expect(roundTrip({ a: new Map() }).bytes).toBeUndefined();
+    expect(roundTrip({ a: { [Symbol("s")]: 1 } }).bytes).toBeUndefined();
   });
 });
 
@@ -166,23 +188,30 @@ describe("#9188 a program built from stored functions", { timeout: 120_000 }, ()
 
   it.each([false, true])("makes a function again whose answer is damaged (self-check: %s)", async (checked) => {
     const program = "export function run(a) { return a + 1; }";
-    const { store, texts } = memoryStore();
+    const { store, kept } = memoryStore();
     useFunctionStore(store);
     setPreparedValidation(checked);
     const plain = await build(program);
-    const kept = new Map(texts);
-    for (const question of texts.keys()) texts.set(question, "");
+    const whole = new Map(kept);
+    const damages = [
+      () => new Uint8Array(),
+      (answer: Uint8Array) => answer.slice(0, -4),
+      (answer: Uint8Array) => answer.with(answer.length >> 1, answer[answer.length >> 1]! ^ 1),
+    ];
+    let next = 0;
+    for (const [question, answer] of whole) kept.set(question, damages[next++ % damages.length]!(answer));
     expect(await build(program)).toStrictEqual(plain);
-    expect(texts).toStrictEqual(kept);
+    expect(kept).toStrictEqual(whole);
   });
 
   it("finds a wrong answer out where the compiler checks itself", async () => {
-    const { store, texts } = memoryStore();
+    const { store, kept } = memoryStore();
     useFunctionStore(store);
     setPreparedValidation(true);
     await build(FIRST);
     await build(FIRST);
-    for (const question of texts.keys()) texts.set(question, "{}");
+    const wrong = relocatableBytes({}, {} as IrFunction, new FunctionSymbols())!;
+    for (const question of kept.keys()) kept.set(question, wrong);
     await expect(build(FIRST)).rejects.toThrow("has another result");
   });
 });
@@ -190,6 +219,7 @@ describe("#9188 a program built from stored functions", { timeout: 120_000 }, ()
 describe("#9188 the store of the command line", () => {
   it("keeps a function for the next process, and not for another compiler", () => {
     const directory = mkdtempSync(join(tmpdir(), "js2-functions-"));
+    const bytes = (text: string) => Buffer.from(text);
     try {
       const compiler = (name: string, text: string) => {
         mkdirSync(join(directory, name));
@@ -198,10 +228,10 @@ describe("#9188 the store of the command line", () => {
         return join(directory, name, "cli.js");
       };
       const [first, same, other] = [compiler("a", "1"), compiler("b", "1"), compiler("c", "2")];
-      openFunctionStore(directory, first).write("question", "answer");
-      expect(openFunctionStore(directory, same).read("question")).toBe("answer");
-      expect(openFunctionStore(directory, same).read("another")).toBeUndefined();
-      expect(openFunctionStore(directory, other).read("question")).toBeUndefined();
+      openFunctionStore(directory, first).write(bytes("question"), bytes("answer"));
+      expect(openFunctionStore(directory, same).read(bytes("question"))).toEqual(bytes("answer"));
+      expect(openFunctionStore(directory, same).read(bytes("another"))).toBeUndefined();
+      expect(openFunctionStore(directory, other).read(bytes("question"))).toBeUndefined();
     } finally {
       rmSync(directory, { recursive: true });
     }

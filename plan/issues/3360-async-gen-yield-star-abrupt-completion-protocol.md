@@ -1,7 +1,8 @@
 ---
 id: 3360
 title: "default lane: async-generator `yield*` delegation drops iterator-protocol abrupt completions (690 honest fails, oracle-7 #3227 S5)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 priority: high
 horizon: l
@@ -15,7 +16,7 @@ language_feature: async-generators, yield-star, iterator-protocol
 depends_on: [3227]
 related: [3227, 1259, 1346]
 created: 2026-07-17
-updated: 2026-07-17
+updated: 2026-12-25
 origin: "2026-07-17 /harvest-errors against the FRESH oracle-7 baseline (loopdive/js2wasm-baselines run 20260717-111717, host 32,138/43,106). Default (JS-host) lane. This is the concrete feature-fix that #3227's slice plan names as its 'S5+ feature-fix clusters' — the abrupt-completion delegation bugs that #3227 S4's honest CI scoring newly exposes."
 ---
 
@@ -118,3 +119,7 @@ Dominant honest-fail assertion shapes (from `error_signature`):
 - Spec: §27.6.3.8 (AsyncGenerator yield* / AsyncGeneratorYield), §7.4 iterator
   abstract operations, §7.4.1 GetIterator.
 </content>
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

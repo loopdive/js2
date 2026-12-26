@@ -31,7 +31,7 @@ import {
 } from "./binding-pattern-plan.js";
 import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
-import { sourceMayPatchPrototype } from "../../shared/intrinsic-prototype-writes.js";
+import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 
 /** A position in the literal source. */
 type SourceNode =
@@ -73,7 +73,8 @@ interface RealmPatches {
 /** The plan of `pattern = source`, or null when `source` is not a literal the plan can decompose. */
 export function planLiteralPattern(pattern: ts.BindingPattern, source: ts.Expression): PatternPlan | null {
   const file = source.getSourceFile();
-  const missingKey = sourceMayPatchPrototype(file, "Object");
+  // (#9155) `({}).__proto__` and `Object.getPrototypeOf([])` reach a prototype without its name.
+  const missingKey = sourceMayPatchPrototype(file, "Object") || sourceNamesReflectiveRoute(file);
   const patches = { arraySource: missingKey || sourceMayPatchPrototype(file, "Array"), missingKey };
   return planOver(pattern, source, new Set(collectPatternBindingNames(pattern)), !programBindsUndefined(file), patches);
 }
@@ -81,14 +82,24 @@ export function planLiteralPattern(pattern: ts.BindingPattern, source: ts.Expres
 /** What a leaf binds: an expression (its source position or its default), `undefined`, or an array's length. */
 export type LiteralLeafSource = ts.Expression | "undefined" | "length";
 
+type LeafSources = Map<ts.BindingElement, LiteralLeafSource>;
+
+const declarationLeafSources = new WeakMap<ts.VariableDeclaration, LeafSources>();
+
 /** The source of `leaf` when its declaration takes the literal plan; undefined otherwise. */
 export function literalLeafSource(leaf: ts.BindingElement): LiteralLeafSource | undefined {
   const declaration = patternRootDeclaration(leaf);
   if (!ts.isVariableDeclaration(declaration) || !declaration.initializer || ts.isIdentifier(declaration.name)) {
     return undefined;
   }
-  const plan = planLiteralPattern(declaration.name, declaration.initializer);
-  return plan ? sourceOfLeaf(plan, leaf) : undefined;
+  let sources = declarationLeafSources.get(declaration);
+  if (sources === undefined) {
+    sources = new Map();
+    const plan = planLiteralPattern(declaration.name, declaration.initializer);
+    if (plan) collectLeafSources(plan, sources);
+    declarationLeafSources.set(declaration, sources);
+  }
+  return sources.get(leaf);
 }
 
 /**
@@ -118,20 +129,16 @@ export function patternLeafReadsElement(
   return readsElement;
 }
 
-function sourceOfLeaf(plan: PatternPlan, leaf: ts.BindingElement): LiteralLeafSource | undefined {
+function collectLeafSources(plan: PatternPlan, sources: LeafSources): void {
   for (const step of plan.steps) {
-    if (step.kind === "nested") {
-      const nested = sourceOfLeaf(step.plan, leaf);
-      if (nested !== undefined) return nested;
-    } else if (step.kind === "default" && step.leaf === leaf) {
-      return step.initializer;
-    } else if (step.kind === "bind" && step.leaf === leaf) {
-      const value = step.value;
-      if (value.kind === "read") return value.read;
-      return value.kind === "evaluated" ? plan.evaluations[value.index] : value.kind;
+    if (step.kind === "nested") collectLeafSources(step.plan, sources);
+    else if (step.kind === "default") sources.set(step.leaf, step.initializer);
+    else if (step.kind === "bind") {
+      const { value } = step;
+      if (value.kind === "evaluated") sources.set(step.leaf, plan.evaluations[value.index]!);
+      else sources.set(step.leaf, value.kind === "read" ? value.read : value.kind);
     }
   }
-  return undefined;
 }
 
 const programsBindingUndefined = new WeakMap<ts.SourceFile, boolean>();
