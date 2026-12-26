@@ -182,7 +182,7 @@ export function declaredNames({ script: { sourceFile }, names }: EvalTextSite): 
 }
 
 /** A `var` keeps its value from one run of the text to the next: of a loop, or of a function that calls a global text. */
-const mayRunAgain = (call: ts.Node, owner: ts.Node): boolean =>
+export const mayRunAgain = (call: ts.Node, owner: ts.Node): boolean =>
   ts.findAncestor(call, (node) =>
     node === owner ? "quit" : ts.isIterationStatement(node, false) || ts.isFunctionLike(node),
   ) !== undefined;
