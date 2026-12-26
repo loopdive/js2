@@ -67,4 +67,8 @@ container on 2026-12-26. All rows are the same: 53 pass for each target.
   whole library and its checks. A finished library for linear memory would save them, and needs fixed type numbers,
   table slots and addresses for what the library has.
 - With `--max-old-space-size=1024`, nine compiles in one process keep 527 MB of heap.
-- The library's file grows from 28 to 63 MB. It is an artifact of the run and not part of the package.
+- The library's file grows from 28 to 53 MB. It is an artifact of the run and not part of the package.
+- The library's text names `Temporal` and `Intl` itself, so its compile brought both a second time, as the sources that
+  a program with these names gets. The prewarm step now tells the compile that the library holds them. The file has
+  53 instead of 63 MB, and its build takes 96 instead of 149 s (both at the same time in one container). The 53 files
+  again, one run after the other: 801 instead of 930 s, all rows the same. The table above is from before this.
