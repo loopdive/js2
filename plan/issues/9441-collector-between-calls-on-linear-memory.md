@@ -142,14 +142,19 @@ After the merge of main on 2026-12-26, where a program that ran out of stack mus
 - The stack could end in the middle of a collection. The objects were half moved then, and every later call trapped. The
   collector's own calls have a fixed depth, so it now tests first whether 256 calls inside each other fit, and stops the
   program before anything has moved. The new test calls a program again and again where the stack is full; it fails
-  without that. The test takes 0.1 µs, once per 8 MB at most.
+  without that. The test takes 0.1 µs, once per 8 MB at most. The optimized code of V8 14.1 needs the room of 80 to 96 such
+  calls, its first compiler's that of fewer.
+- JavaScript printed what a program had logged (#9396), or ran the jobs after a timer (#9257), before it read the error that
+  the program threw. Both call the module, and the error was gone when that collected: "The program threw a value that
+  JavaScript cannot read". Both now read the error first, with a test for each.
 - The host's source of random numbers (#9387) may not call the program, like its clock.
 
 ## Limits, and what comes next
 
 - One call that takes the heap above 2 GB ends the collections for good, even if it keeps little: the copies have no room.
 - If the page's import throws, which it does only on a full stack or for an error it cannot describe, the call counts as
-  waiting forever and nothing is collected any more. The program then runs as without a collector.
+  waiting forever and nothing is collected any more. The program then runs as without a collector: 60 calls that leave
+  100,000 objects each end at 50 MB before that and at 1,008 MB after it.
 - An embedder's clock must not call the program (`host-time.ts`).
 - Nothing is collected inside of a call. A call that never ends needs the same for the passes of a loop.
 - The heap needs room for a copy of all it holds, so nothing is collected above 2 GB. The addresses a program
