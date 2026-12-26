@@ -14,7 +14,7 @@ import {
   putValue,
   type Access,
   type MemberAccessBuilders,
-  type SiteOf,
+  type MemberSite,
   type ThrowTypeError,
 } from "./dynamic-member-access.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
@@ -31,13 +31,10 @@ import { isStringOwnKey, stringIndexWrite } from "./string-own-properties.js";
 type MemberSet = Extract<IrInstr, { kind: "dyn.member_set" }>;
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-const writeSite = ({ guardsKeys }: MemberAccessBuilders, instr: MemberSet): SiteOf<"write"> => ({
-  instr,
-  guarded: guardsKeys,
-  recv: instr.recv,
-  key: instr.key,
-  mode: { kind: "write", value: instr.value, failure: instr.sloppy === true ? "ignore" : "throw" },
-});
+/** A write whose `false` answer sloppy code ignores and strict code throws for: PutValue's. */
+type WriteSite = MemberSite & {
+  readonly mode: { readonly kind: "write"; readonly value: IrValueId; readonly failure: "ignore" | "throw" };
+};
 
 const notOrdinary = (kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
   kinds.filter((kind) => kind !== "object");
@@ -51,10 +48,12 @@ const notOrdinary = (kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
  * (§10.1.9.2, §B.2.2.1.2).
  */
 export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): IrInstr[] {
-  const site = writeSite(b, member);
+  const { recv, key, value, sloppy } = member;
+  const mode = { kind: "write", value, failure: sloppy === true ? "ignore" : "throw" } as const;
+  const site: WriteSite = { instr: member, recv, key, mode };
   const constant = constantKey(b, site);
   const result = b.fresh();
-  if (constant === undefined) return computedMemberAccess(b, site, result);
+  if (constant === undefined) return computedMemberAccess(b, { ...site, guarded: b.guardsKeys }, result);
   const { property, instrs } = constantProperty(b, constant);
   const access = writeAccess(b, site, constant.name, property);
   const kinds = b.kindsOf(site.recv);
@@ -73,9 +72,9 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
  * The call of the shared write off a receiver that is no ordinary object; none for a property that a string or a function
  * has of its own (`length`, an index, `arguments`), which only the site knows by its name.
  */
-function sharedWrite({ instr, recv, mode }: SiteOf<"write">, name: string, property: PropertyName): Arm | undefined {
-  if ("index" in property || name === "arguments" || isStringOwnKey("string", name)) return undefined;
-  const helper = SHARED_NAMED_WRITE.helperOf(mode.failure === "ignore" ? "ignore" : "throw");
+function sharedWrite({ instr, recv, mode }: WriteSite, name: string, property: PropertyName): Arm | undefined {
+  if ("index" in property || name === "arguments" || name === "length") return undefined;
+  const helper = SHARED_NAMED_WRITE.helperOf(mode.failure);
   return (r) => [sharedCall(instr, helper, [recv, property.key, mode.value], r, CARRIER)];
 }
 
@@ -86,7 +85,7 @@ export const NAMED_WRITE_ALGORITHMS = SHARED_NAMED_WRITE.members.map(
       SHARED_NAMED_WRITE.helperOf(failure),
       ({ memberAccess: b }: { readonly memberAccess: MemberAccessBuilders }, instr: Call): IrInstr[] => {
         const [recv, key, value] = instr.args as [IrValueId, IrValueId, IrValueId];
-        const site: SiteOf<"write"> = { instr, recv, key, mode: { kind: "write", value, failure } };
+        const site: WriteSite = { instr, recv, key, mode: { kind: "write", value, failure } };
         const access = writeAccess(b, site, key, { key, known: undefined });
         return memberAccess(b, site, access, instr.result!, notOrdinary(b.kindsOf(recv)));
       },
@@ -99,7 +98,7 @@ export const NAMED_WRITE_ALGORITHMS = SHARED_NAMED_WRITE.members.map(
  */
 function writeAccess(
   b: MemberAccessBuilders,
-  site: SiteOf<"write">,
+  site: WriteSite,
   name: PropertyError["name"],
   property: PropertyName,
 ): Access {

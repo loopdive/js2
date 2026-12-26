@@ -53,8 +53,8 @@ export function sharedNamedAccess(symbol: string): SharedFunction | undefined {
 }
 
 /**
- * (#9600) Whether a site leaves the receivers of an access by `name` that are no ordinary object to a shared function:
- * where one may be a proxy, the read base and the [[Set]] that keep a site short elsewhere do not apply. What the site
+ * (#9600) Whether a site leaves the receivers of a read or a call of `name` that are no ordinary object to a shared function:
+ * where one may be a proxy, the read base that keeps a read short elsewhere does not apply. What the site
  * knows of a built-in constructor is shorter still.
  */
 export const sharesNamed = (b: MemberAccessBuilders, recv: IrValueId, name: string): boolean => {

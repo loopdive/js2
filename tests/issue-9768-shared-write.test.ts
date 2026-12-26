@@ -45,6 +45,22 @@ var out = ["text", 5, true, null, undefined, {}, function () {}].map(tried).join
   ])("%s", (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
 
   it(
+    "is no guarded key's: the source spells it, off a proxy too",
+    () =>
+      agreesWithNode(
+        `function known(target, base) { var p = new Proxy(target, {}); p.__proto__ = base; return Object.getPrototypeOf(target) === base; }
+function set(o, v) { o.__proto__ = v; }
+var base = { hi: 1 }, target = {};
+[new Proxy(target, {}), {}, 1].forEach(function (o) { set(o, base); });
+var out = String(Object.getPrototypeOf(target) === base) + known({}, base);`,
+        true,
+        { ...runnerOptions(), guardKeys: true },
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  it(
     "calls the shared function off a receiver that is no ordinary object",
     async () => {
       const source = `function set(o, v) { "use strict"; o.foo = v; }\n${writes(".foo", RECEIVERS)} set({}, 1);`;

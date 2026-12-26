@@ -39,4 +39,14 @@ Acceptance: node's answers for every kind of receiver; Acorn's IR at least a qua
 
 ## Result (2026-12-26)
 
-RESULT
+Four cores, Node 24, against the branch of #9600:
+
+| | before | after |
+| --- | --- | --- |
+| Acorn, IR instructions | 178,519 | 119,077 |
+| Acorn, compile | 28.5 s | 23.7 s |
+| hono bundle (44 KB), IR instructions | 286,461 | 276,310 |
+| hono bundle, compile | 41.2 s | 39.0 s |
+
+Both compilers ran beside another compile, so the times compare with each other only. `check:speed`: Acorn (WasmGC, Linear),
+crypto, richards, deltablue, raytrace and navier-stokes within 3 %, splay no slower.

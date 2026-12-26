@@ -242,7 +242,7 @@ export interface MemberSite {
   readonly mode: AccessMode;
 }
 /** A site whose mode is `kind`. */
-export type SiteOf<K extends AccessMode["kind"]> = MemberSite & { readonly mode: Extract<AccessMode, { kind: K }> };
+type SiteOf<K extends AccessMode["kind"]> = MemberSite & { readonly mode: Extract<AccessMode, { kind: K }> };
 const readSite = ({ guardsKeys }: MemberAccessBuilders, instr: MemberGet): SiteOf<"read"> => ({
   instr,
   guarded: guardsKeys,
@@ -254,7 +254,7 @@ const readSite = ({ guardsKeys }: MemberAccessBuilders, instr: MemberGet): SiteO
 /** A thrown TypeError, the arm's unread answer into `result`. */
 export type ThrowTypeError = (error: AccessError, result: IrValueId) => IrInstr[];
 /** An access's TypeError: its whole message, or (#8853) the sentence around the property's name. */
-export type AccessError = string | PropertyError;
+type AccessError = string | PropertyError;
 
 /** The TypeError `error` of the access `instr`, then `answer`: the value of an arm that ends in the throw. */
 const accessErrorThen = (b: MemberAccessBuilders, instr: IrInstr, error: AccessError, answer: IrInstr): IrInstr[] =>
@@ -312,7 +312,7 @@ function boxedOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrV
 }
 
 /** A constant key: its text, the key as a value, and what writes that. */
-export interface ConstantKey {
+interface ConstantKey {
   readonly name: string;
   readonly prelude: IrInstr[];
   readonly key: IrValueId;
