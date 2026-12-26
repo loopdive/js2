@@ -2,7 +2,7 @@
 /** How far a trial run goes, so that the time of a compile does not depend on what the program computes. */
 
 /** Statements and expressions of one file, and the sizes of what they make. */
-export const MAX_STEPS = 2_000_000;
+export const MAX_STEPS = 3_000_000;
 /** Runs of one loop's body. */
 export const MAX_ROUNDS = 2_000;
 /** Calls within calls. */
