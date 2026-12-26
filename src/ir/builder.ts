@@ -66,7 +66,8 @@ import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
-import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer, typedArrayType } from "./core/number-buffers.js";
+import { MEMORY_ACCESSES, type MemoryAccess, type MemoryAlias } from "./core/memory-access.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
 
@@ -506,11 +507,11 @@ export class IrFunctionBuilder {
 
   // --- string ops (#1169a) ------------------------------------------------
 
-  emitStringConst(value: string): IrValueId {
+  emitStringConst(value: string, message?: true): IrValueId {
     const resultType: IrType = { kind: "string" };
     const result = this.freshValue(resultType);
     const alloc = this.allocId("string", resultType);
-    this.pushInstr({ kind: "string.const", value, result, resultType, alloc });
+    this.pushInstr({ kind: "string.const", value, ...(message && { message }), result, resultType, alloc });
     this.constantTexts.add(result);
     return result;
   }
@@ -1887,7 +1888,7 @@ export class IrFunctionBuilder {
 
   /** Read `vec.length` (returned as f64 to match JS Number semantics). */
   emitVecLen(vec: IrValueId): IrValueId {
-    const resultType: IrType = irVal({ kind: "f64" });
+    const resultType = irVal({ kind: "f64" });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "vec.len", vec, result, resultType });
     return result;
@@ -1895,7 +1896,7 @@ export class IrFunctionBuilder {
 
   /** Read a proven vector length without the JavaScript-number promotion. */
   emitVecLenI32(vec: IrValueId): IrValueId {
-    const resultType: IrType = irVal({ kind: "i32" });
+    const resultType = irVal({ kind: "i32" });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "vec.len", vec, integer: true, result, resultType });
     return result;
@@ -1913,15 +1914,7 @@ export class IrFunctionBuilder {
 
   /** Store one value into a planned dense-vector element. */
   emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
-    this.pushInstr({
-      kind: "vec.set",
-      vec,
-      index: indexI32,
-      newValue,
-      ...access,
-      result: null,
-      resultType: null,
-    });
+    this.pushInstr({ kind: "vec.set", vec, index: indexI32, newValue, ...access, result: null, resultType: null });
   }
 
   /** Read an element the number buffer has. */
@@ -1932,42 +1925,64 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** The number buffer as a value. */
+  emitBufferValue(buffer: IrNumberBuffer): IrValueId {
+    const resultType = typedArrayType(buffer);
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "buffer.value", buffer, result, resultType });
+    return result;
+  }
+
   /** Store into an element the number buffer has. */
   emitBufferSet(buffer: IrNumberBuffer, index: IrValueId, newValue: IrValueId): void {
     this.pushInstr({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null });
   }
 
-  /** Update the logical i32 length of an already-allocated vector. */
-  emitVecSetLength(vec: IrValueId, lengthI32: IrValueId): void {
-    this.pushInstr({
-      kind: "vec.set_length",
-      vec,
-      length: lengthI32,
-      result: null,
-      resultType: null,
-    });
+  /** Read a number `offset` bytes behind `address` in the memory that the program addresses itself. */
+  emitMemoryLoad(access: MemoryAccess, address: IrValueId, offset = 0, alias: MemoryAlias = "any"): IrValueId {
+    const resultType = irVal({ kind: MEMORY_ACCESSES[access].value });
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "memory.load", access, alias, address, offset, result, resultType });
+    return result;
   }
 
-  /** Construct a fixed vec whose result uses the resolver's `vecRefType`, so
-   * downstream `vec.get`/`.length`/`for-of` reads retain the same identity. */
+  emitMemoryStore(
+    access: MemoryAccess,
+    address: IrValueId,
+    newValue: IrValueId,
+    offset = 0,
+    alias: MemoryAlias = "any",
+  ): void {
+    this.pushInstr({ kind: "memory.store", access, alias, address, offset, newValue, result: null, resultType: null });
+  }
+
+  emitMemoryBulk(operation: "copy" | "fill", address: IrValueId, source: IrValueId, length: IrValueId): void {
+    this.pushInstr({ kind: "memory.bulk", operation, address, source, length, result: null, resultType: null });
+  }
+
+  emitMemoryGrow(pages: IrValueId): IrValueId {
+    const resultType = irVal({ kind: "i32" });
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "memory.grow", pages, result, resultType });
+    return result;
+  }
+
+  /** Update the logical i32 length of an already-allocated vector. */
+  emitVecSetLength(vec: IrValueId, lengthI32: IrValueId): void {
+    this.pushInstr({ kind: "vec.set_length", vec, length: lengthI32, result: null, resultType: null });
+  }
+
+  /** `resultType` is the resolver's, so that reads downstream retain the same identity. */
   emitVecNewFixed(
     elements: readonly IrValueId[],
     elementType: IrType,
-    vecRefType: IrType,
+    resultType: IrType,
     capacity = elements.length,
   ): IrValueId {
-    const resultType = vecRefType;
     const result = this.freshValue(resultType);
     const alloc = this.allocId("array", resultType);
-    this.pushInstr({
-      kind: "vec.new_fixed",
-      elements: [...elements],
-      elementType,
-      capacity,
-      result,
-      resultType,
-      alloc,
-    });
+    const kind = "vec.new_fixed";
+    this.pushInstr({ kind, elements: [...elements], elementType, capacity, result, resultType, alloc });
     return result;
   }
 

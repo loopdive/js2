@@ -5,6 +5,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import {
+  directlyWrittenIdentifier,
   identifierValueSymbol,
   isAssignmentOperator,
   isExpandoSymbol,
@@ -34,6 +35,7 @@ import {
 import { liveGlobalFunctionNames } from "./global-function-values.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 import { memberWrites } from "./realm-member-writes.js";
+import { isRealmCode } from "./realm-code.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
 
@@ -173,7 +175,8 @@ export function scriptVarProperties({
           implicit.add(name.text);
           createdSymbols.add(identifierValueSymbol(checker, name)!);
         } else if (
-          !updatesName(node) &&
+          // (#9218) A name that a text given to another realm updates may be a property the Script creates there.
+          (!updatesName(node) || ts.findAncestor(node, isRealmCode) !== undefined) &&
           !isOwnRealmKey(name.text) &&
           (startup.includes(name.getSourceFile()) || scriptReceiverWrites) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.

@@ -104,9 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
-  | { type: "page_exchange" }
-  | { type: "monotonic_now" }
-  | { type: "wake_after" }
+  | { type: "page_exchange" | "random_bits" | "monotonic_now" | "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -1248,6 +1246,7 @@ import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { failResult } from "./compiler/output.js";
 import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
+import { printConsoleOutput } from "./runtime/console-output.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
 import { refusedOnDirectPath } from "./compiler/python-modules.js";
@@ -1313,7 +1312,9 @@ function buildHostImportObject(result: CompileResult): WebAssembly.Imports {
     !result.success ||
     (result.imports.length === 0 && result.stringPool.length === 0 && (result.linkedModules?.length ?? 0) === 0)
   ) {
-    return {};
+    const imports: WebAssembly.Imports = {};
+    defineHook(imports, "__setInstance", (instance: WebAssembly.Instance) => printConsoleOutput(instance.exports));
+    return imports;
   }
   const built = buildCompiledImportsRuntime(result);
   const imports = {
@@ -1322,36 +1323,22 @@ function buildHostImportObject(result: CompileResult): WebAssembly.Imports {
     string_constants: built.string_constants,
     string_constants16: built.string_constants16,
   } as unknown as WebAssembly.Imports;
-  // (#1712) Expose the runtime's exports hook. Without it, the host runtime's
-  // callback state is never wired on this convenience path. Non-enumerable so
-  // WebAssembly.instantiate never treats these helpers as import namespaces.
-  if (built.setExports) {
-    Object.defineProperty(imports, "__setExports", {
-      value: built.setExports,
-      enumerable: false,
-      configurable: true,
-    });
-  }
-  if (built.setInstance) {
-    Object.defineProperty(imports, "__setInstance", {
-      value: built.setInstance,
-      enumerable: false,
-      configurable: true,
-    });
-  }
+  // (#1712) Without the exports hooks the host runtime's callback state is never wired on this convenience path.
+  if (built.setExports) defineHook(imports, "__setExports", built.setExports);
+  defineHook(imports, "__setInstance", (instance: WebAssembly.Instance) => {
+    built.setInstance?.(instance);
+    printConsoleOutput(instance.exports);
+  });
   if (built.startImportCounting && built.takeImportCounts) {
-    Object.defineProperty(imports, "__startImportCounting", {
-      value: built.startImportCounting,
-      enumerable: false,
-      configurable: true,
-    });
-    Object.defineProperty(imports, "__takeImportCounts", {
-      value: built.takeImportCounts,
-      enumerable: false,
-      configurable: true,
-    });
+    defineHook(imports, "__startImportCounting", built.startImportCounting);
+    defineHook(imports, "__takeImportCounts", built.takeImportCounts);
   }
   return imports;
+}
+
+/** Non-enumerable, so that `WebAssembly.instantiate` never takes a hook for an import namespace. */
+function defineHook(imports: WebAssembly.Imports, name: string, value: Function): void {
+  Object.defineProperty(imports, name, { value, enumerable: false, configurable: true });
 }
 
 function withImportObject(result: CompileResult): CompileResult {

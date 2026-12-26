@@ -2,7 +2,7 @@
 /** (#8846) The one record of the program's agent (`js.object.agent-waiters`). */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { realmRecord } from "./dynamic-realm-calls.js";
 import { nullConst, numberConst } from "./dynamic-value-types.js";
 
 /**
@@ -18,7 +18,7 @@ export const holdsRejections = ({ isCommand, yieldsToHost }: ObjectStaticBuilder
 
 /** The agent's head into `head`; it has the last elements only in a program that needs them. */
 export function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {
-  const [none, zero, start, initial] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const [none, zero, start] = [b.fresh(), b.fresh(), b.fresh()];
   const { schedulesAgents } = b.program.objects;
   const rejections = holdsRejections(b.program.objects);
   const elements = [none, start, ...(schedulesAgents || rejections ? [none] : []), ...(rejections ? [none] : [])];
@@ -26,7 +26,6 @@ export function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValue
     nullConst(none),
     numberConst(0, zero),
     b.intrinsic(instr, "js.number.box", [zero], start),
-    ...vectorOf(b, elements, initial),
-    realmCall("js.object.agent-waiters", [initial], head),
+    ...realmRecord(b, "js.object.agent-waiters", elements, head),
   ];
 }

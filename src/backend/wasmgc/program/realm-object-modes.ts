@@ -3,6 +3,7 @@ import { STRING_KEY_LISTS } from "../resources/native-realm-arrays.js";
 
 /** What the objects of a realm must do beyond storing properties, each for the features of the program that ask it. */
 const ASKED_BY = {
+  makesRealms: ["js.object.create-realm"],
   completeOwnNames: ["js.object.own-names"],
   completeOwnKeys: [
     "js.object.set-integrity",

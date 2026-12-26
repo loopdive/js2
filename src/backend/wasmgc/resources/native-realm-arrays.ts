@@ -7,6 +7,7 @@
  */
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
+import { denseArrayFieldIndex } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildDenseElements,
@@ -95,6 +96,25 @@ export interface NativeRealmArrays {
 }
 
 const EXTERNREF = { kind: "externref" } as const;
+
+/** What the reads of an array need: the type every array but %Array.prototype% has, and its field of `length`'s entry. */
+export interface ArrayReadSlots {
+  readonly type: number;
+  readonly lengthEntry: number;
+  readonly prototype?: number;
+}
+export function arrayReadSlots(
+  tx: PhysicalModuleReservations,
+  { dense }: NativeRealmArrays,
+  objects: readonly { readonly id: string; readonly global: GlobalReservation }[],
+): ArrayReadSlots {
+  const prototype = objects.find(({ id }) => id === "%Array.prototype%");
+  return {
+    type: dense.type.typeIndex,
+    lengthEntry: denseArrayFieldIndex(dense.types, "lengthEntry"),
+    ...(prototype && { prototype: tx.physicalIndex(prototype.global) }),
+  };
+}
 
 export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,

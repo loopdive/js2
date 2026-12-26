@@ -112,6 +112,8 @@ export interface NativeBuiltinFunctionRequirements {
   readonly completeOwnKeys?: true;
   /** (#9011) The program lists the string keys of any object, the global object's too. */
   readonly listsStringKeys?: true;
+  /** (#9218) The program makes further realms, whose functions this realm's lookups can meet. */
+  readonly makesRealms?: true;
   /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
@@ -213,6 +215,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
   const flags = [
+    "makesRealms",
     "completeOwnNames",
     "completeOwnKeys",
     "listsStringKeys",
