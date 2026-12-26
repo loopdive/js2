@@ -2,7 +2,12 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
-import { moduleBesideScript, moduleFile, typedModuleName } from "../../shared/contracts/typed-module.js";
+import {
+  isJsonFileModule,
+  moduleBesideScript,
+  moduleFile,
+  typedModuleName,
+} from "../../shared/contracts/typed-module.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "./module-binding-script-var.js";
@@ -85,15 +90,12 @@ export function programModuleOf(checker: ts.TypeChecker, sourceFiles: readonly t
     const module = specifier && checkedModule(checker, specifier);
     if (!module || programSources.get(module.fileName) !== module) return undefined;
     const type = requestedType(specifier);
-    // A project's loader supplies a `.json` file under its own name, with the source of its value.
-    if (type === "other" || (type === "json" && isJsonFile(module.fileName))) return module;
+    if (type === "other" || (type === "json" && isJsonFileModule(module.fileName))) return module;
     const file = moduleFile(module.fileName);
     if (type !== "javascript") return programSources.get(typedModuleName(file, type));
     return programSources.get(moduleBesideScript(file)) ?? programSources.get(file);
   };
 }
-
-const isJsonFile = (name: string): boolean => /\.json(\.ts)?$/.test(name);
 
 /** `resolvedDependencies`: the import edges the driver resolved on disk, which the checker may not know. */
 export function createModuleExports(

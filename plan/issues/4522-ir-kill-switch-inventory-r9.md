@@ -1,10 +1,10 @@
 ---
 id: 4522
 title: "Inventory and retirement plan for IR/direct env kill-switches"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-16
-updated: 2026-08-31
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -411,3 +411,7 @@ gate. The `TEST_*` / debug families (~120 vars) are out of scope as a class,
 with one exception worth carrying forward: **`TEST_POISON_DIRECT_*_BODY`
 becomes meaningless once the direct front end is deleted**, so it is R10
 cleanup, not R9.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-03. The open points above are unchanged.

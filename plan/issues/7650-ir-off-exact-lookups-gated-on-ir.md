@@ -1,10 +1,11 @@
 ---
 id: 7650
 title: "IR off reads a shadowed script binding and drops a .call receiver, while IR off + trackIrOutcomes answers correctly"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -93,3 +94,7 @@ IR-off answer and removes those two gates.
 - An IR-off byte diff of the #7622 corpora lists only programs that use one of
   the two shapes. The diff includes the runtime-eval interpreter.
 - No equivalence-gate regression, and no standalone test262 regression.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7650.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

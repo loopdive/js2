@@ -10,7 +10,7 @@ import { emitNumberRemainder } from "../../ir/numeric/remainder-fast-path.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { IntRange, PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
-import type { ArithmeticOperator, ComparisonOperator, Expression } from "./syntax.js";
+import type { ArithmeticOperator, ComparisonOperator, Expression, NumberComparison } from "./syntax.js";
 import { F64, isNumeric } from "./types.js";
 
 export const MAX_INT = Number.MAX_SAFE_INTEGER;
@@ -87,7 +87,11 @@ export function calculated(
   const left = numberOf(body, given[0]);
   const right = numberOf(body, given[1]);
   if (left.type === "int" && right.type === "int")
-    return operator === "**" ? power(body, left, right, at) : INT_OPERATIONS[operator](body, left, right);
+    return operator === "**" || operator === "@"
+      ? operator === "@"
+        ? refuse("'@' of numbers is not supported", at)
+        : power(body, left, right, at)
+      : INT_OPERATIONS[operator](body, left, right);
   const float = (id: IrValueId): PythonValue => ({ type: "float", id });
   switch (operator) {
     case "+":
@@ -100,6 +104,8 @@ export function calculated(
       return body.callPrelude("_float_floor_division", float(left.id), float(right.id));
     case "%":
       return body.callPrelude("_float_modulo", float(left.id), float(right.id));
+    case "@":
+      return refuse("'@' of numbers is not supported", at);
     case "**":
       return refuse("'**' is only supported for integers: write a product or math.sqrt", at);
   }
@@ -109,7 +115,7 @@ const BINARY = { "+": "f64.add", "-": "f64.sub", "*": "f64.mul" } as const;
 
 type IntOperation = (body: PythonBody, left: PythonValue, right: PythonValue) => PythonValue;
 
-const INT_OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "**">, IntOperation>> = {
+const INT_OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "**" | "@">, IntOperation>> = {
   "+": (body, left, right) => {
     const [a, b] = [rangeOf(left), rangeOf(right)];
     const id = body.builder.emitBinary("f64.add", left.id, right.id, F64);
@@ -198,7 +204,7 @@ function power(body: PythonBody, base: PythonValue, exponent: PythonValue, at: E
   return result;
 }
 
-const COMPARISONS: Readonly<Record<ComparisonOperator, IrBinop>> = {
+const COMPARISONS: Readonly<Record<NumberComparison, IrBinop>> = {
   "==": "f64.eq",
   "!=": "f64.ne",
   "<": "f64.lt",
@@ -207,25 +213,16 @@ const COMPARISONS: Readonly<Record<ComparisonOperator, IrBinop>> = {
   ">=": "f64.ge",
 };
 
+/** The comparison of two numbers. */
 export function compared(
   body: PythonBody,
-  operator: ComparisonOperator,
+  operator: NumberComparison,
   left: PythonValue,
   right: PythonValue,
-  at: Expression,
 ): PythonValue {
-  const { builder } = body;
-  if (isNumeric(left.type) && isNumeric(right.type)) {
-    const [a, b] = [numberOf(body, left).id, numberOf(body, right).id];
-    return {
-      type: "bool",
-      id: builder.emitBinary(COMPARISONS[operator], a, b, irBool()),
-    };
-  }
-  if (left.type === "str" && right.type === "str" && (operator === "==" || operator === "!="))
-    return {
-      type: "bool",
-      id: builder.emitStringEq(left.id, right.id, operator === "!="),
-    };
-  return refuse(`'${operator}' between ${left.type} and ${right.type} is not supported`, at);
+  const [a, b] = [numberOf(body, left).id, numberOf(body, right).id];
+  return { type: "bool", id: body.builder.emitBinary(COMPARISONS[operator], a, b, irBool()) };
 }
+
+export const isNumberComparison = (operator: ComparisonOperator): operator is NumberComparison =>
+  Object.hasOwn(COMPARISONS, operator);

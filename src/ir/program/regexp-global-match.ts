@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, namedKey, realmCall, typeError } from "./dynamic-realm-calls.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
+import { namedKey, typeError } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { INDEX, readSlot } from "./dynamic-index-loop.js";
@@ -14,7 +15,7 @@ import { codePointWidth, holdsLiteral } from "./string-operands.js";
 export function setLastIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
   const ok = b.fresh();
   return [
-    realmCall("js.object.set", [regexp, key, value, regexp], ok),
+    objectOperation(b, "set", [regexp, key, value, regexp], ok),
     statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, "Cannot assign to read only property 'lastIndex'")),
   ];
 }
@@ -22,7 +23,7 @@ export function setLastIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: Ir
 /** ToString(Get(`regexp`, "flags")) into the string carrier `result`: what @@match and @@replace read their flags from. */
 export function flagsString(b: ObjectStaticBuilders, instr: IrInstr, regexp: IrValueId, result: IrValueId): IrInstr[] {
   const [flags, text] = [b.fresh(), b.fresh()];
-  const read = getNamed(b, regexp, "flags", flags);
+  const read = getNamedOf(b, regexp, "flags", flags);
   return [...read.instrs, read.get, ...b.stringOf(instr, flags, text), carried(text, result)];
 }
 
@@ -35,7 +36,7 @@ function advance(
   unicode: IrValueId,
 ): IrInstr[] {
   const [value, index, text, next, boxed] = Array.from({ length: 5 }, b.fresh);
-  const last = getNamed(b, regexp, "lastIndex", value);
+  const last = getNamedOf(b, regexp, "lastIndex", value);
   const body: IrInstr[] = [
     ...last.instrs,
     last.get,

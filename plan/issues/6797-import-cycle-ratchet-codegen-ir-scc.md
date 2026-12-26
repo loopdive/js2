@@ -1,10 +1,10 @@
 ---
 id: 6797
 title: "arch: codegen, ir and frontend form one 693-file strongly-connected component (40 % of src, 3,083 circular chains) — add an import-cycle ratchet and cut the 74 ir→codegen edges first"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-09-30
-updated: 2026-10-06
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -253,3 +253,7 @@ baseline-scoped behaviour PR 6430 landed: growth is now measured against the
 change-set's own base and granted by `import-cycles-allow:` /
 `flat-dir-budget-allow:` frontmatter entries, so other PRs' growth can no
 longer park a PR (the 2026-10-02 collateral parks of 6431 and 6419).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-06. The open points above are unchanged.

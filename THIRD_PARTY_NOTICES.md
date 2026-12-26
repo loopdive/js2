@@ -99,10 +99,11 @@ SOFTWARE.
 
 ## Unicode CLDR 48.2.0
 
-Used by: `src/stdlib/intl/locale-data.ts` — the tag aliases and likely subtags
+Used by: `src/stdlib/intl/locale-data.ts` and `locale-info-data.ts` — the tag aliases, likely subtags and the customs of regions
 that `Intl.getCanonicalLocales` and `Intl.Locale` need. The tables hold part of
 the data in `assets/intl/pinned-input/` in a shorter form. Also `third_party/formatjs/data/`, the data of `Intl` for languages, currencies
-and sorting.
+and sorting. `src/stdlib/intl/break-data.ts`, where characters, words and sentences end, comes from the Unicode Character Database 17.0.0
+under the same license.
 
 ```
 UNICODE LICENSE V3
@@ -151,8 +152,8 @@ SPDX-License-Identifier: Unicode-3.0
 ## Node.js `lib/`
 
 Used by: `src/node-library/generated/node-files.ts` — files of Node's own
-JavaScript library, cut down to what the modules that js2 offers reach. They are
-compiled into every program that imports one of those modules (`node:path`).
+JavaScript library, without comments and cut down to what the modules that js2
+offers reach. They are compiled into every program that imports one of those modules (`node:path`).
 
 Node.js is licensed as follows:
 

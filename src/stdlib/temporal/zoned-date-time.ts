@@ -1,14 +1,29 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8527 — Temporal.ZonedDateTime. The time zones are UTC and the fixed offsets.
+// #8527 — Temporal.ZonedDateTime.
 import { isPartialTemporalObject } from "./abstract-ops.js";
 import {
   DATE_TIME_AND_OFFSET_FIELDS,
   createCalendarFields,
   interpretTemporalDateTimeFields,
   mergeCalendarFields,
+  toDateFields,
 } from "./calendar-fields.js";
-import { requireISOCalendar, toConstructorCalendar, toTemporalCalendarIdentifier } from "./calendar-id.js";
+import {
+  dateOf,
+  dayOfWeekOf,
+  dayOfYearOf,
+  daysInMonthOf,
+  daysInYearOf,
+  eraOf,
+  eraYearOf,
+  inLeapYearOf,
+  monthCodeOf,
+  monthsInYearOf,
+  weekOfYearOf,
+  yearOfWeekOf,
+} from "./calendar-getters.js";
+import { toConstructorCalendar, toTemporalCalendarIdentifier } from "./calendar-id.js";
 import {
   constructors,
   createTemporalDate,
@@ -22,30 +37,25 @@ import type { Duration } from "./duration.js";
 import { negateDuration, toTemporalDurationRecord } from "./duration-record.js";
 import {
   type EpochNanoseconds,
+  addInstant,
   epochNanosecondsToBigInt,
   epochNanosecondsToMilliseconds,
   roundTemporalInstant,
+  timeDurationFromEpochDifference,
   toEpochNanoseconds,
 } from "./epoch.js";
 import { getOptionsObject } from "../shared/get-option.js";
 import type { Instant } from "./instant.js";
 import { requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
-import {
-  type ISODate,
-  addDaysToISODate,
-  isLeapYear,
-  isoDayOfWeek,
-  isoDayOfYear,
-  isoDaysInMonth,
-  isoDaysInYear,
-  isoWeekOfYear,
-} from "./iso-calendar.js";
-import { type ISODateTime, roundISODateTime } from "./iso-date-time.js";
-import { AUTO_PRECISION, createMonthCode } from "./iso-format.js";
+import { addDaysToISODate } from "./iso-calendar.js";
+import { roundISODateTime } from "./iso-date-time.js";
+import { AUTO_PRECISION } from "./iso-format.js";
+import { min } from "../shared/mathematical.js";
+import { monthCodeToString } from "./month-code.js";
 import {
   type RoundSettings,
-  checkDirectionOption,
   getDateTimeRoundSettings,
+  getDirectionOption,
   getRoundingModeOption,
   getTemporalFractionalSecondDigitsOption,
   getTemporalOverflowOption,
@@ -58,14 +68,17 @@ import {
 import type { PlainDate } from "./plain-date.js";
 import type { PlainDateTime } from "./plain-date-time.js";
 import type { PlainTime } from "./plain-time.js";
-import { type ZonedDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
-import { compareTimeDuration } from "./time-duration.js";
-import { MIDNIGHT } from "./time-record.js";
+import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
+import { type PlainDateTimeSlots, type ZonedDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
+import { type TimeDuration, compareTimeDuration, totalTimeDuration } from "./time-duration.js";
 import {
-  formatOffsetTimeZoneIdentifier,
+  type OffsetRules,
+  formatOffset,
   getEpochNanosecondsFor,
   getISODateTimeFor,
   getOffsetNanosecondsFor,
+  getStartOfDay,
+  getTimeZoneTransition,
   interpretISODateTimeOffset,
   timeZoneEquals,
   toConstructorTimeZone,
@@ -82,15 +95,14 @@ function requireZonedDateTime(value: object): ZonedDateTimeSlots {
   return requireSlots(zonedDateTimeSlots, value, "Temporal.ZonedDateTime");
 }
 
-function getLocalDateTime(zoned: ZonedDateTimeSlots): ISODateTime {
-  return getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds);
+/** The date and time of the time zone, in the calendar of `zoned`. */
+function getLocalDateTime({ epochNanoseconds, timeZone, calendar }: ZonedDateTimeSlots): PlainDateTimeSlots {
+  const { isoDate, time } = getISODateTimeFor(timeZone, epochNanoseconds);
+  return { isoDate, time, calendar };
 }
 
-/** The local date of the receiver of a getter, whose calendar must have arithmetic. */
-function requireISOLocalDate(value: object): ISODate {
-  const zoned = requireZonedDateTime(value);
-  requireISOCalendar(zoned.calendar);
-  return getLocalDateTime(zoned).isoDate;
+function getOffset({ epochNanoseconds, timeZone }: ZonedDateTimeSlots): number {
+  return getOffsetNanosecondsFor(timeZone, epochNanoseconds);
 }
 
 /** The receiver with another exact time. */
@@ -98,10 +110,23 @@ function createWithEpoch(zoned: ZonedDateTimeSlots, epochNanoseconds: EpochNanos
   return createTemporalZonedDateTime({ epochNanoseconds, timeZone: zoned.timeZone, calendar: zoned.calendar });
 }
 
-/** Both ends of a day must be exact times, also where only one of them is the result. */
-function requireDayWithinLimits(timeZone: string, isoDate: ISODate): void {
-  getEpochNanosecondsFor(timeZone, isoDate, MIDNIGHT);
-  getEpochNanosecondsFor(timeZone, addDaysToISODate(isoDate, 1), MIDNIGHT);
+/** The start of the local day of `zoned`, and the length of that day. */
+function getLocalDay(zoned: ZonedDateTimeSlots): { readonly start: EpochNanoseconds; readonly length: TimeDuration } {
+  const { isoDate } = getLocalDateTime(zoned);
+  const start = getStartOfDay(zoned.timeZone, isoDate);
+  const end = getStartOfDay(zoned.timeZone, addDaysToISODate(isoDate, 1));
+  return { start, length: timeDurationFromEpochDifference(end, start) };
+}
+
+/** The start of the local day or that of the next one. */
+function roundToDay(zoned: ZonedDateTimeSlots, roundingMode: RoundingMode): EpochNanoseconds {
+  const { start, length } = getLocalDay(zoned);
+  const progress = timeDurationFromEpochDifference(zoned.epochNanoseconds, start);
+  const dayNanoseconds = length.seconds * 1e9;
+  // Where the clock goes back over midnight, a date goes on after the next one has begun.
+  const passed = min(progress.seconds * 1e9 + progress.nanoseconds, dayNanoseconds - 1);
+  const rounded = roundNumberToIncrement(passed, dayNanoseconds, roundingMode);
+  return rounded === 0 ? start : addInstant(start, length);
 }
 
 /** The exact time that Temporal.ZonedDateTime.prototype.round computes. */
@@ -109,11 +134,13 @@ function roundZonedDateTime(zoned: ZonedDateTimeSlots, settings: RoundSettings<T
   const { epochNanoseconds, timeZone } = zoned;
   const { smallestUnit, roundingIncrement, roundingMode } = settings;
   if (smallestUnit === "nanosecond" && roundingIncrement === 1) return epochNanoseconds;
+  if (smallestUnit === "day") return roundToDay(zoned, roundingMode);
   const { isoDate, time } = getISODateTimeFor(timeZone, epochNanoseconds);
-  if (smallestUnit === "day") requireDayWithinLimits(timeZone, isoDate);
   const rounded = roundISODateTime(isoDate, time, roundingIncrement, smallestUnit, roundingMode);
-  const offset = getOffsetNanosecondsFor(timeZone);
-  return interpretISODateTimeOffset(rounded.isoDate, rounded.time, offset, timeZone, "prefer");
+  const offsetNanoseconds = getOffsetNanosecondsFor(timeZone, epochNanoseconds);
+  const clock = { time: rounded.time, offsetNanoseconds, isToTheMinute: false };
+  const rules: OffsetRules = { disambiguation: "compatible", offsetOption: "prefer" };
+  return interpretISODateTimeOffset(rounded.isoDate, clock, timeZone, rules);
 }
 
 export class ZonedDateTime {
@@ -142,30 +169,28 @@ export class ZonedDateTime {
     return requireZonedDateTime(this).timeZone;
   }
 
-  get era(): undefined {
-    requireISOLocalDate(this);
-    return undefined;
+  get era(): string | undefined {
+    return eraOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
-  get eraYear(): undefined {
-    requireISOLocalDate(this);
-    return undefined;
+  get eraYear(): number | undefined {
+    return eraYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get year(): number {
-    return requireISOLocalDate(this).year;
+    return dateOf(getLocalDateTime(requireZonedDateTime(this))).year;
   }
 
   get month(): number {
-    return requireISOLocalDate(this).month;
+    return dateOf(getLocalDateTime(requireZonedDateTime(this))).month;
   }
 
   get monthCode(): string {
-    return createMonthCode(requireISOLocalDate(this).month);
+    return monthCodeToString(monthCodeOf(getLocalDateTime(requireZonedDateTime(this))));
   }
 
   get day(): number {
-    return requireISOLocalDate(this).day;
+    return dateOf(getLocalDateTime(requireZonedDateTime(this))).day;
   }
 
   get hour(): number {
@@ -201,56 +226,52 @@ export class ZonedDateTime {
   }
 
   get dayOfWeek(): number {
-    return isoDayOfWeek(requireISOLocalDate(this));
+    return dayOfWeekOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get dayOfYear(): number {
-    return isoDayOfYear(requireISOLocalDate(this));
+    return dayOfYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
-  get weekOfYear(): number {
-    return isoWeekOfYear(requireISOLocalDate(this)).week;
+  get weekOfYear(): number | undefined {
+    return weekOfYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
-  get yearOfWeek(): number {
-    return isoWeekOfYear(requireISOLocalDate(this)).year;
+  get yearOfWeek(): number | undefined {
+    return yearOfWeekOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get hoursInDay(): number {
-    const zoned = requireZonedDateTime(this);
-    requireDayWithinLimits(zoned.timeZone, getLocalDateTime(zoned).isoDate);
-    return 24;
+    return totalTimeDuration(getLocalDay(requireZonedDateTime(this)).length, "hour");
   }
 
   get daysInWeek(): number {
-    requireISOLocalDate(this);
+    requireZonedDateTime(this);
     return 7;
   }
 
   get daysInMonth(): number {
-    const { year, month } = requireISOLocalDate(this);
-    return isoDaysInMonth(year, month);
+    return daysInMonthOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get daysInYear(): number {
-    return isoDaysInYear(requireISOLocalDate(this).year);
+    return daysInYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get monthsInYear(): number {
-    requireISOLocalDate(this);
-    return 12;
+    return monthsInYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get inLeapYear(): boolean {
-    return isLeapYear(requireISOLocalDate(this).year);
+    return inLeapYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get offsetNanoseconds(): number {
-    return getOffsetNanosecondsFor(requireZonedDateTime(this).timeZone);
+    return getOffset(requireZonedDateTime(this));
   }
 
   get offset(): string {
-    return formatOffsetTimeZoneIdentifier(getOffsetNanosecondsFor(requireZonedDateTime(this).timeZone));
+    return formatOffset(getOffset(requireZonedDateTime(this)));
   }
 
   with(temporalZonedDateTimeLike: unknown, options: unknown = undefined): ZonedDateTime {
@@ -258,22 +279,25 @@ export class ZonedDateTime {
     if (!isPartialTemporalObject(temporalZonedDateTimeLike)) {
       throw typeError("expected an object with date or time properties and neither calendar nor timeZone");
     }
-    requireISOCalendar(zoned.calendar);
     const local = getLocalDateTime(zoned);
-    const ownFields = createCalendarFields(local.isoDate, local.time, getOffsetNanosecondsFor(zoned.timeZone));
-    const fields = mergeCalendarFields(ownFields, temporalZonedDateTimeLike, DATE_TIME_AND_OFFSET_FIELDS);
-    const { offsetOption, overflow } = getZonedDateTimeOptions(options, "prefer");
-    const { isoDate, time } = interpretTemporalDateTimeFields(zoned.calendar, fields, overflow);
-    return createWithEpoch(
-      zoned,
-      interpretISODateTimeOffset(isoDate, time, fields.offset, zoned.timeZone, offsetOption),
+    const ownFields = createCalendarFields(toDateFields(local, "date"), local.time, getOffset(zoned));
+    const fields = mergeCalendarFields(
+      zoned.calendar,
+      ownFields,
+      temporalZonedDateTimeLike,
+      DATE_TIME_AND_OFFSET_FIELDS,
     );
+    const rules = getZonedDateTimeOptions(options, "prefer");
+    const { isoDate, time } = interpretTemporalDateTimeFields(zoned.calendar, fields, rules.overflow);
+    const clock = { time, offsetNanoseconds: fields.offset, isToTheMinute: false };
+    return createWithEpoch(zoned, interpretISODateTimeOffset(isoDate, clock, zoned.timeZone, rules));
   }
 
   withPlainTime(plainTimeLike: unknown = undefined): ZonedDateTime {
     const zoned = requireZonedDateTime(this);
     const { isoDate } = getLocalDateTime(zoned);
-    const time = plainTimeLike === undefined ? MIDNIGHT : toTemporalTime(plainTimeLike, undefined);
+    if (plainTimeLike === undefined) return createWithEpoch(zoned, getStartOfDay(zoned.timeZone, isoDate));
+    const time = toTemporalTime(plainTimeLike, undefined);
     return createWithEpoch(zoned, getEpochNanosecondsFor(zoned.timeZone, isoDate, time));
   }
 
@@ -360,16 +384,17 @@ export class ZonedDateTime {
   startOfDay(): ZonedDateTime {
     const zoned = requireZonedDateTime(this);
     const { isoDate } = getLocalDateTime(zoned);
-    return createWithEpoch(zoned, getEpochNanosecondsFor(zoned.timeZone, isoDate, MIDNIGHT));
+    return createWithEpoch(zoned, getStartOfDay(zoned.timeZone, isoDate));
   }
 
-  getTimeZoneTransition(directionParam: unknown): null {
-    requireZonedDateTime(this);
+  getTimeZoneTransition(directionParam: unknown): ZonedDateTime | null {
+    const zoned = requireZonedDateTime(this);
     if (directionParam === undefined) throw typeError("options or a direction are required");
-    checkDirectionOption(
+    const direction = getDirectionOption(
       typeof directionParam === "string" ? { direction: directionParam } : getOptionsObject(directionParam),
     );
-    return null;
+    const transition = getTimeZoneTransition(zoned.timeZone, zoned.epochNanoseconds, direction);
+    return transition === undefined ? null : createWithEpoch(zoned, transition);
   }
 
   toInstant(): Instant {

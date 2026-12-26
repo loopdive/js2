@@ -4,8 +4,8 @@
  * passes one.
  *
  * On the Prepared path such a parameter is the dynamic value, since a caller may pass anything: `mul32(a, b)` boxes both
- * numbers at each call and takes them apart in each operator. A function of a module that is only ever called by its name
- * has no other callers, so the arguments decide.
+ * numbers at each call and takes them apart in each operator. A function whose calls are all in sight
+ * (`calls-in-sight.ts`) has no other callers, so the arguments decide.
  *
  * Asked before the program is prepared, because the checker types every use of the parameter: the answer becomes the
  * parameter's type (`checker/declared-types.ts`). So this proof stands on its own, on the syntax and on which binding a name

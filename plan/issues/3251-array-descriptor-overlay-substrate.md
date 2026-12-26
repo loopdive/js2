@@ -1,7 +1,8 @@
 ---
 id: 3251
 title: "standalone: array-descriptor OVERLAY substrate — $Vec receivers have no per-index/expando property-descriptor storage (blocks array-exotic defineProperty + Array generic-method-over-accessor-index)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/L2-fable-array-exotic
 sprint: current
 s1_completed: 2026-07-18
@@ -609,3 +610,7 @@ sequence for a PR that is already fully superseded (its four slices landed as
 
 **Action for whoever resolves #4124:** once it closes or renumbers, lift this
 section into a real issue via `claim-issue.mjs --allocate` and drop it from here.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-09. The open points above are unchanged.

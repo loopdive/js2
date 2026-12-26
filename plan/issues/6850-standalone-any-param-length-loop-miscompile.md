@@ -1,10 +1,11 @@
 ---
 id: 6850
 title: "standalone: loop bounded by `.length` of an any-typed parameter returns the pre-loop value (silent miscompile)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-05
-updated: 2026-10-05
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -59,3 +60,7 @@ a numeric second parameter as the bound, a constant bound.
 
 `src/intl-listformat-prelude.ts` coerces every helper input with a template
 literal and compares `| 0`-typed numbers; remove those once this is fixed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6850.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with `a270e0b7ae` (2026-10-24).

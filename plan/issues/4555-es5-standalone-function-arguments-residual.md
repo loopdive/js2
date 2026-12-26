@@ -1,10 +1,11 @@
 ---
 id: 4555
 title: "ES5 standalone: Function builtins / function-code / arguments-object residual (75 rows, 2026-08-19 census)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-19
-updated: 2026-08-20
+updated: 2026-12-25
 assignee: ttraenkler/es5-standalone-push
 priority: high
 horizon: m
@@ -219,3 +220,7 @@ of a **35**-row locally-decidable pool.
 - **`arguments.length` is modelled as an ARRAY-EXOTIC length**, so writes coerce
   and `defineProperty` raises "Invalid array length" — 3 rows.
 - **A getter reached through a PRIMITIVE receiver gets `this === null`** — 3 rows.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `7b28483cfe` (2026-08-19); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

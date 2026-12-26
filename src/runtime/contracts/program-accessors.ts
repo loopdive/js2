@@ -3,7 +3,7 @@
 import { ITERATOR_PROTOTYPE_ACCESSORS, iteratorAccessorId } from "../../shared/contracts/iterator-members.js";
 import { accessorPairRows } from "./realm-catalog-rows.js";
 import { ERROR_STACK_GETTER_ID, ERROR_STACK_SETTER_ID } from "./realm-error-family.js";
-import { REGEXP_LEGACY_ACCESSORS } from "./realm-regexp-legacy.js";
+import { REGEXP_INPUT_SETTER_IDS } from "./realm-regexp-legacy.js";
 
 /** Object.prototype's one accessor property (§20.1.3.8) and its functions' ids, held where a key names it. */
 export const PROTO_KEY = "__proto__";
@@ -23,8 +23,7 @@ export const PROTO_ACCESSOR_ROWS = accessorPairRows(
 const PROGRAM_ACCESSORS: readonly { readonly get?: string; readonly set?: string }[] = [
   { get: ERROR_STACK_GETTER_ID, set: ERROR_STACK_SETTER_ID },
   { get: PROTO_GETTER_ID, set: PROTO_SETTER_ID },
-  // (#9215) The legacy statics of RegExp.
-  ...REGEXP_LEGACY_ACCESSORS.values(),
+  ...REGEXP_INPUT_SETTER_IDS.map((set) => ({ set })),
   ...ITERATOR_PROTOTYPE_ACCESSORS.map(([name]) => ({ set: iteratorAccessorId("set", name) })),
 ];
 

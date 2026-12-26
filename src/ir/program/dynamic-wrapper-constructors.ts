@@ -45,7 +45,7 @@ export function dynamicWrapperConstruction(
 function stringOfValue(b: WrapperBuilders, instr: RealmConstruction, value: IrValueId, result: IrValueId): IrInstr[] {
   const kinds = b.kinds.kindsOf(value);
   if (instr.kind === "dyn.construct" || !kinds.includes("symbol")) return b.stringOf(instr, value, result);
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     value,
     result,

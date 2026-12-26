@@ -1,10 +1,10 @@
 ---
 id: 4517
 title: "#3931 char-read loop keeps an f64 loop condition — 5.4x wasmtime-x64 regression on the landing string-hash warm lane"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-16
-updated: 2026-08-16
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -192,3 +192,7 @@ a substring view with a non-zero `.off`.
   radius; file separately if the post-merge x64 refresh still shows a gap.
 - **x64 confirmation is post-merge.** The first landing refresh after this
   merges answers it; #4505's AC tracks that question.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-16. The open points above are unchanged.

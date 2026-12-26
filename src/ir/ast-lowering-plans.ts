@@ -52,6 +52,7 @@ import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import type { ClassValueResolver } from "./classes/class-values.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
 import type { SealedProgram } from "./classes/sealed-program.js";
+import type { LocalDeclaration } from "./dynamic/source-dynamic-locals.js";
 import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import type { VectorMethodResolver } from "./arrays/vector-method-lowering.js";
 import type { NumberBufferResolver } from "./arrays/number-buffer-lowering.js";
@@ -858,7 +859,9 @@ export interface IrFromAstResolver
    */
   ensureNativeMapStorageType?(): IrType | undefined;
   /** Shared binding inference, settled before the initializer is lowered. */
-  localNeedsDynamicCarrier?(declaration: ts.VariableDeclaration): boolean;
+  localNeedsDynamicCarrier?(declaration: LocalDeclaration): boolean;
+  /** (#9382) A later store may be of another type than `first`, the type of the lowered initializer. */
+  localStoresOther?(declaration: LocalDeclaration, first: "number" | "boolean"): boolean;
   /**
    * The backend's plan for a `String.prototype` call (`string-method-surface.ts`),
    * the helper picked for the receiver's proven encoding. `null`: the backend
@@ -1061,6 +1064,7 @@ export interface IrFromAstResolver
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
   readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
+  readonly temporaryConstructions?: ReadonlySet<ts.Node>; // (#9568) `SealedFacts` in `classes/sealed-facts.ts`
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

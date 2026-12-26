@@ -1,9 +1,10 @@
 ---
 id: 4304
 title: "Include Test262 harness self-tests in the canonical CI census"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-08-09
-updated: 2026-08-09
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -124,3 +125,7 @@ Added a regression test that independently enumerates the upstream directory,
 requires a floor of at least 116 files, and proves `findTestFiles("harness")`
 returns the complete set. This fails loudly if the corpus is missing or if
 future Test262 updates add files that discovery does not include.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4315 (`25f8999dc8`, 2026-08-09); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

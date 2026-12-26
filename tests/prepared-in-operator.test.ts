@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
@@ -110,7 +110,19 @@ var out = trace;
 );
 
 it(
-  "finds the inherited __proto__, also where the answer is discarded",
-  () => agrees('var object = {}; "__proto__" in object; var out = "" + ("__proto__" in object);'),
+  "finds the __proto__ accessor of Object.prototype, and misses it without a prototype (#9058)",
+  () => agrees('var out = ["__proto__" in {}, "__proto__" in Object.create(null)].join();'),
+  300_000,
+);
+
+it(
+  "refuses a miss that could hide an unpopulated built-in even when the answer is discarded",
+  () =>
+    abortsAtRunTime(
+      'var out = ""; var error = new Error("x"); var bound = TypeError.bind(null); "prepareStackTrace" in bound;',
+      runnerOptions(),
+      "property presence can depend on unpopulated realm properties",
+      freshRealmOut,
+    ),
   300_000,
 );

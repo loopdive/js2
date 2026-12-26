@@ -1,9 +1,10 @@
 ---
 id: 7963
 title: "Mapped arguments objects for sloppy Prepared function expressions"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: hard
@@ -28,3 +29,7 @@ The final comparison used the signed entry-deletion predecessor `908e3a98256d` (
 For 154 primary and strict harness variants, the JS-environment compiler produced identical outputs on both arms: 106 byte-identical Wasm artifacts and 48 matching compile diagnostics. Typed source captures carry the private parameter cell through nested closures. The runtime keeps the data entry stable across hash table growth and breaks both private references when ordinary property validation accepts detachment. Objects and descriptors retain their existing layouts.
 
 The focused suite additionally covers descriptor reflection, a receiver inheriting a mapped index, a missing rightmost duplicate formal, explicit undefined, hoisted var/function bindings, and freezing after a rehash. A compound right-hand side can detach the property after the old parameter value has been read. One assertion directly follows ECMA-262 §10.4.4.2 step 7.b: defining an explicit value and writable false on a nonconfigurable mapped index first sets the parameter, then disconnects it. Node 25.9.0 disagrees in this particular case.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 8025 (`2006d7d2e2`, 2026-12-12).

@@ -1,7 +1,7 @@
 ---
 id: 4016
 title: "standalone: String.prototype search-value methods refuse the spec's plain-ToString path"
-status: in-progress
+status: ready
 sprint: current
 priority: high
 horizon: l
@@ -10,7 +10,7 @@ reasoning_effort: max
 goal: standalone-gap
 assignee: ttraenkler/M-regexp
 created: 2026-08-01
-updated: 2026-09-20
+updated: 2026-12-25
 oracle-ratchet-allow: []
 loc-budget-allow:
   - src/codegen/regexp-standalone.ts
@@ -832,3 +832,7 @@ SKIPPED, not implicitly passed. Exact failed-job head_sha matched each PR head.
 No PR in this six-item snapshot is certified ready for publication by this
 audit. Root/assigned shepherd retains follow-up ownership; there is no watcher,
 scheduled recheck, rerun, comment, review resolution or external write here.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-04. The open points above are unchanged.

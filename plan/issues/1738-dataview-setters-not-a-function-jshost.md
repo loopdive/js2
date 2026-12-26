@@ -1,9 +1,10 @@
 ---
 id: 1738
 title: "DataView.prototype.set* (setUint8 etc.) 'not a function' in JS-host mode"
-status: backlog
+status: wont-fix
+completed: 2026-12-25
 created: 2026-05-29
-updated: 2026-05-29
+updated: 2026-12-25
 priority: medium
 feasibility: medium
 task_type: bugfix
@@ -49,3 +50,7 @@ mode-agnostic) should make `set*`/`get*` callable in JS-host mode.
 ## Source
 
 Filed from #1717 implementation findings, 2026-05-29.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

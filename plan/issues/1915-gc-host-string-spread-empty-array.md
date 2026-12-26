@@ -1,9 +1,10 @@
 ---
 id: 1915
 title: "gc JS-host mode: [...str] / Array.from(str) returns empty array (externref-spread gap)"
-status: backlog
+status: wont-fix
+completed: 2026-12-25
 created: 2026-06-10
-updated: 2026-06-10
+updated: 2026-12-25
 priority: medium
 feasibility: medium
 reasoning_effort: medium
@@ -64,3 +65,7 @@ semantics to mirror on the host path.
   behavior delivered in #1470.
 - A `tests/` case covering host-lane string spread (the existing #1470 tests
   cover the standalone path only).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

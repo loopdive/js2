@@ -36,12 +36,7 @@ import {
   negateTimeDuration,
   timeDurationFromComponents,
 } from "./time-duration.js";
-import {
-  formatOffsetTimeZoneIdentifier,
-  getISODateTimeFor,
-  getOffsetNanosecondsFor,
-  toTemporalTimeZoneIdentifier,
-} from "./time-zone.js";
+import { formatOffsetAt, getISODateTimeFor, toTemporalTimeZoneIdentifier } from "./time-zone.js";
 import { NANOSECONDS_PER_DAY, nanosecondsPerUnit } from "./units.js";
 import type { ZonedDateTime } from "./zoned-date-time.js";
 
@@ -80,7 +75,7 @@ function temporalInstantToString(
   const { isoDate, time } = getISODateTimeFor(timeZone === undefined ? "UTC" : timeZone, epoch);
   const text = isoDateTimeToString(isoDate, time, precision);
   if (timeZone === undefined) return text + "Z";
-  return text + formatOffsetTimeZoneIdentifier(getOffsetNanosecondsFor(timeZone));
+  return text + formatOffsetAt(timeZone, epoch);
 }
 
 export class Instant {

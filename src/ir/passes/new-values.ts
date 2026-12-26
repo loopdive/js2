@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a pass emits to compute with numbers in a function that it rewrites (#8891, #9313, #9356). */
+import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import {
   asValueId,
   type IrInstr,
   type IrInstrBinary,
   type IrInstrConst,
   type IrInstrIf,
+  type IrInstrIntrinsic,
   type IrInstrSelect,
   type IrInstrUnary,
   type IrInstrVecLen,
@@ -28,6 +30,17 @@ export type Computation =
   | Pick<IrInstrVecLen, "kind" | "vec" | "integer">;
 
 type Placed = Pick<IrInstr, "site">;
+
+/** `result`, which the operation `id` of the runtime answers for `value`. */
+export function intrinsicOf(
+  id: IrInstrIntrinsic["id"],
+  value: IrValueId,
+  result: IrValueId,
+  { site }: Placed,
+): IrInstrIntrinsic {
+  const { version, result: resultType } = INTRINSIC_DEFINITIONS[id].signature;
+  return { kind: "intrinsic", id, version, args: [value], result, resultType, site };
+}
 
 /** Emits what computes new values, each for the instruction whose place in the source it gets. */
 export class NewValues {
@@ -61,6 +74,13 @@ export class NewValues {
 
   constantNumber(value: number, user: Placed, out: IrInstr[]): IrValueId {
     return this.number({ kind: "const", value: { kind: "f64", value } }, user, out);
+  }
+
+  /** What the operation `id` of the runtime answers for `value`. */
+  intrinsic(id: IrInstrIntrinsic["id"], value: IrValueId, user: Placed, out: IrInstr[]): IrValueId {
+    const result = this.next();
+    out.push(intrinsicOf(id, value, result, user));
+    return result;
   }
 
   define(computation: Computation, resultType: IrType, { site }: Placed, out: IrInstr[]): IrValueId {

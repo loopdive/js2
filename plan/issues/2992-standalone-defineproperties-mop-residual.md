@@ -1,7 +1,8 @@
 ---
 id: 2992
 title: "Standalone defineProperties MOP residual (~250: array/arguments own-prop MOP + accessor-attribute fidelity + destructive verifyProperty/tombstone survival)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: Backlog
 priority: high
 horizon: l
@@ -293,3 +294,7 @@ lane byte-identical (4/4 SHA probes).
 - Object/property sweep (`object-define-property*`, `object-keys`,
   `object-mutability`, `hasownproperty-call`, `empty-object-widening`,
   `numeric-key-object`): 52/52 pass.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-18. The open points above are unchanged.

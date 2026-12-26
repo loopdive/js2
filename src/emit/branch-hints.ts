@@ -14,7 +14,7 @@ import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
 import { customName } from "./cold-arm-types.js";
 import { OP } from "./opcodes.js";
-import { staticBranchDirections } from "./static-branch-hints.js";
+import { referenceBranchDirection, staticBranchDirections } from "./static-branch-hints.js";
 import {
   BRANCH_HINT_SECTION,
   type BranchHint,
@@ -51,9 +51,10 @@ function sections(bytes: Uint8Array) {
 export function inspectWasmCode(bytes: Uint8Array, branches = true) {
   const names = functionNames(standaloneModule(bytes, branches));
   const code = decodeCode(bytes, branches, names);
-  const functions = code.functions.filter(({ body }) => !isUncalledBody(body));
-  if (functions.some((f) => !f.name)) throw new Error("missing function name");
-  return { ...code, functions };
+  // Rewriters need every physical slot, including the unnamed trailing
+  // functions added for the inlining budget. Only profile samples omit them.
+  if (code.functions.some((f) => !f.name && !isUncalledBody(f.body))) throw new Error("missing function name");
+  return code;
 }
 
 function standaloneModule(bytes: Uint8Array, branches: boolean) {
@@ -323,14 +324,21 @@ export function applyWasmBranchContexts(binary: Uint8Array, profile: WasmBranchC
 
 /** Hints for an optimized module without a trained profile. Imports and names do not matter. What the module already
  * says about a branch stays: the compiler knew it, or an earlier optimizer run left it. */
-export function applyStaticBranchHints(binary: Uint8Array) {
+export function applyStaticBranchHints(binary: Uint8Array, target: "linear" | "wasmgc" = "linear") {
   const mod = new WebAssembly.Module(Uint8Array.from(binary));
   const imported = WebAssembly.Module.imports(mod).filter(({ kind }) => kind === "function").length;
   const known = readBranchHints(mod);
   const plain = withoutBranchHints(binary);
   const directionsFor = (fn: WasmCode["functions"][number]): Direction[] => {
-    const guesses = staticBranchDirections(fn);
-    for (const { offset, usually } of known.get(imported + fn.j) ?? []) guesses[fn.offsets.indexOf(offset)] = usually;
+    const guesses =
+      target === "wasmgc"
+        ? centers(fn).map((i) => referenceBranchDirection(fn.opcodes, i))
+        : staticBranchDirections(fn);
+    const prior = known.get(imported + fn.j);
+    if (prior) {
+      const byOffset = new Map(prior.map(({ offset, usually }) => [offset, usually]));
+      return fn.offsets.map((offset, i) => byOffset.get(offset) ?? guesses[i]!);
+    }
     return guesses;
   };
   return writeBranchHints(plain, decodeCode(plain, true), directionsFor, imported);

@@ -1,10 +1,11 @@
 ---
 id: 7031
 title: "standalone: `o.p = yield x` now compiles but evaluates the target reference AFTER the resume — a write lands on the object `o` names at resume time, not the one it named before the yield (§13.15.2)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -50,3 +51,7 @@ the suspension, or spill the evaluated base (and computed key) into the
 generator state before the yield and write through the spilled reference on
 resume. Then turn the boundary test into a value test with the rebinding
 repro above.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7031.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 7027
 title: "standalone: `(C as any).staticMethod(x)` returns the wrong value — the closed-method dispatcher treats a static-only `<Class>_<name>` as an instance method and passes the class object as the first argument"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -59,3 +60,7 @@ receiver lands in `value` and 42 is dropped.
 - The repro returns 1 standalone; `C.put` with a static private field
   (`tests/issue-1051.test.ts` shapes) works standalone.
 - An instance call on an instance of the same class is unchanged.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7027.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 5179
 title: "A heterogeneous polymorphic return narrows to null at the consumer, so the property read throws"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-29
-updated: 2026-08-29
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -87,3 +88,7 @@ and blanket-widening would cost the struct fast path everywhere.
 * The reduction above answers the same number as node.
 * No new failures in `class-*`, `issue-1299`, `issue-1917`-adjacent coercion
   tests, or the equivalence suite.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5179.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 5141
 title: "ES2015 standalone: generators conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-09-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -468,3 +469,7 @@ the same way and are likewise pre-existing.
   current run).
 - **#5139** — sibling class wave 1; independently flagged the cluster-B head
   regression.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5c9dc77681` (2026-08-29); 25 of the 26 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

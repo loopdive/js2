@@ -1,11 +1,11 @@
 ---
 id: 6770
 title: "ES2015 standalone built-ins/Object + built-ins/Reflect residue — 49 rows: closed-struct literals under reflective builtins, own-key order, @@toStringTag on builtin prototypes, Proxy [[OwnPropertyKeys]] surfaces, lazy trap lookup"
-status: in-progress
+status: ready
 assignee: ttraenkler/opus-6770
 sprint: current
 created: 2026-09-30
-updated: 2026-10-02
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -1054,3 +1054,7 @@ Source counting matches current main's existing arm counts; actual gate, runtime
 qualification, normal hooks and refreshed CI remain pending. Existing 24-case
 controls, both complete originals and the retained one-pass/one-fail outcome are
 not rewritten or credited as new results.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-04. The open points above are unchanged.

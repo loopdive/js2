@@ -1,9 +1,9 @@
 ---
 id: 7188
 title: "IR-only test262 lane: present non-numeric programs — internal declarations, string-concat provider, untyped parameter contracts, dynamic globals"
-status: in-progress
+status: ready
 created: 2026-10-29
-updated: 2026-10-29
+updated: 2026-12-25
 assignee: ttraenkler/js2-17
 priority: critical
 horizon: l
@@ -134,3 +134,6 @@ resolves, and the refusal moves to two deeper gates:
 Order: physical dynamic carrier first (it gates every harness helper), then
 the S2 fallback, then operand lowering.
 
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-30. The open points above are unchanged.

@@ -23,14 +23,20 @@ import {
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
+import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
-import { regExpGlobalBody, regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
+import {
+  regExpGlobalBody,
+  type RegExpReplaceOperands,
+  regExpReplaceResult,
+} from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
 import { newArray } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import { knownDataEntry } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { knownPropertyTable } from "../../../runtime/wasmgc/values/known-property-table.js";
 import { heldPrototype } from "./native-builtin-functions.js";
 import { denseArrayOperations } from "./native-dense-arrays.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
+import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { NativeRegExpPatternCompiler } from "./native-regexp-pattern-compiler.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
@@ -348,13 +354,23 @@ export function reserveNativeRealmRegExpMatch(
     readonly replace: boolean;
     readonly global: boolean;
   },
+  /** (#9545) Where the realm holds a legacy static of %RegExp%. */
+  record?: NativeRealmRegExpLegacy["record"],
 ) {
   const { layout, types } = flatten.stringPack;
   const text = types.find((type) => type.typeIndex === layout.nativeStrDataTypeIdx);
   if (!text) throw new Error("native RegExp matcher requires UTF-16 storage");
   // A pattern made at run time may need the linear search; a literal's program tells.
   const linearSearch = regexp.construct !== undefined || literals.programs.some(mayNeedLinearSearch);
-  const vm = reserveNativeStaticRegExpVm(tx, key, text, words, literals.programs, linearSearch);
+  const vm = reserveNativeStaticRegExpVm(
+    tx,
+    key,
+    text,
+    words,
+    literals.programs,
+    linearSearch,
+    regexp.construct === undefined,
+  );
   const EXT = { kind: "externref" } as const;
   const I32 = { kind: "i32" } as const;
   const matchSignature = (result: ValType) => ({ params: [EXT, EXT, { kind: "f64" } as const], results: [result] });
@@ -398,10 +414,12 @@ export function reserveNativeRealmRegExpMatch(
       >;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly NeutralInstr[];
+    /** Read where the realm holds `replace`, whose rows hold its text. */
+    readonly longestString: () => RegExpReplaceOperands["longest"];
     /** (#8847) Whether `exec` builds the match indices. */
     readonly indices: boolean;
   }): void {
-    const { kernel, arrays, stepCapThrow, indices } = dependencies;
+    const { kernel, arrays, stepCapThrow, longestString, indices } = dependencies;
     const indexedWords = regexp.construct !== undefined;
     vm.fill(stepCapThrow, indexedWords, indexed?.handle);
     if (indexed) tx.fillFunction(indexed, buildIndexedBooleanTest(words.typeIndex, layout.nativeStrDataTypeIdx));
@@ -423,6 +441,7 @@ export function reserveNativeRealmRegExpMatch(
             array: words.typeIndex,
             search: vm.search.handle,
             undefinedValue: builtinUndefined(kernel),
+            ...(record && { record }),
           },
         ),
       );
@@ -488,6 +507,7 @@ export function reserveNativeRealmRegExpMatch(
               replacement: flat(params.length),
               units: layout.nativeStrDataTypeIdx,
               position: LAST_INDEX_PARAM,
+              longest: longestString(),
             },
             core,
             allocate,
@@ -507,12 +527,7 @@ export function reserveNativeRealmRegExpMatch(
   }
   /** The flat string of the string parameter `index`. */
   function flat(index: number): NeutralInstr[] {
-    return [
-      { op: "local.get", index },
-      { op: "value.to_object" },
-      { op: "object.as", type: layout.anyStrTypeIdx },
-      { op: "call", funcIdx: flatten.flatten.handle },
-    ];
+    return flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle, index);
   }
   /**
    * One realm function of `parameters` parameters: brand cast and flatten, then `tail`, which places the shared
@@ -572,6 +587,7 @@ export function reserveNativeRealmRegExpMatch(
           core.push(...captureArray, { op: "local.set", index: captures });
           return captures;
         },
+        ...(record && { matchedFrom: (start) => record({ matcher, subject, start }) }),
         lastIndex: {
           read: () => [{ op: "local.get", index: LAST_INDEX_PARAM }, { op: "f64.const", value: 0 }, { op: "f64.max" }],
           write: (next) => [
@@ -603,7 +619,9 @@ export function reserveNativeRealmRegExpMatch(
       words: words.typeIndex,
       flatString: layout.nativeStrTypeIdx,
       test: indexed.handle,
+      ...(record && { record }),
     },
+    search: vm.search,
     exec,
     split,
     replace,

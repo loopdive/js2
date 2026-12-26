@@ -1,10 +1,11 @@
 ---
 id: 7176
 title: "WASI: `.length` of a `$AnyValue`-typed string reads `undefined`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-25
 task_type: bugfix
 area: codegen
 goal: correctness
@@ -47,3 +48,7 @@ string case (tag 5) to the native string length on wasi as on standalone, then
 check the pass-through form on all three lanes. Test:
 `tests/equivalence/issue-7176-*.test.ts` with the three programs above, gc
 native-first / standalone / wasi vs node.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7176.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

@@ -1,9 +1,10 @@
 ---
 id: 4760
 title: "ES2015 Promise.prototype.then Test262 residuals"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-08-26
-updated: 2026-08-26
+updated: 2026-12-25
 priority: critical
 horizon: m
 feasibility: medium
@@ -149,3 +150,7 @@ On the combined worktree, `check:host-import-policy` now passes at
 18,268/18,275 lines and `tests/issue-4760.test.ts` passes 20/20 (the eight
 poisoned/non-thenable rows in both lanes plus four host constructor/species
 pins).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5035 (`8e1f12c2e7`, 2026-08-27); 16 of the 16 test262 files it names pass in the standalone baseline of 2026-12-25.

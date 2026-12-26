@@ -1,58 +1,5 @@
-:root {
-  --bg: #060a14;
-  --surface: rgba(255, 255, 255, 0.05);
-  --surface-hover: rgba(255, 255, 255, 0.08);
-  --line: rgba(255, 255, 255, 0.12);
-  --line-strong: rgba(255, 255, 255, 0.22);
-  --fg: #ffffff;
-  --fg-soft: rgba(255, 255, 255, 0.68);
-  --accent: #6c8aff;
-  --red: #f87171;
-  --nav: rgba(6, 10, 20, 0.45);
-  --font: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --mono: "JetBrains Mono", "SF Mono", SFMono-Regular, Consolas, monospace;
-}
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-body {
-  min-height: 100vh;
-  padding: 96px clamp(16px, 4vw, 48px) 32px;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--font);
-  font-size: 14px;
-  line-height: 1.5;
-}
-a {
-  color: var(--accent);
-}
-header,
-main,
-footer {
-  max-width: 1200px;
-  margin: 0 auto;
-}
-header p,
-footer p {
-  max-width: 80ch;
-  margin-top: 8px;
-  color: var(--fg-soft);
-}
-h1 {
-  font-size: 26px;
-  letter-spacing: -0.02em;
-}
-h2 {
-  font-size: 20px;
-  letter-spacing: -0.02em;
-}
-h3 {
-  margin: 28px 0 8px;
-  font-size: 14px;
-}
+@import "../shared/page.css";
+
 main {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
@@ -82,77 +29,9 @@ main {
 #packages span {
   display: block;
 }
-#packages span,
-.facts {
+#packages span {
   color: var(--fg-soft);
   font-size: 12px;
-}
-.facts {
-  margin-top: 4px;
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-button,
-.download {
-  min-height: 38px;
-  padding: 8px 16px;
-  border: 1px solid var(--line-strong);
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-button:hover,
-.download:hover {
-  background: var(--surface-hover);
-}
-button[aria-pressed="true"],
-button.run {
-  background: var(--fg);
-  color: var(--bg);
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-label {
-  display: block;
-  margin-top: 12px;
-  color: var(--fg-soft);
-  font-size: 12px;
-}
-textarea,
-pre {
-  display: block;
-  width: 100%;
-  margin-top: 4px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--fg);
-  font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.5;
-}
-textarea {
-  resize: vertical;
-}
-pre[hidden] {
-  display: none;
-}
-pre {
-  max-height: 420px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-pre.error {
-  color: var(--red);
 }
 form .actions {
   align-items: center;
@@ -165,6 +44,53 @@ h4 {
 code {
   font-family: var(--mono);
   font-size: 12px;
+}
+.shares {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  margin: 4px 0;
+}
+.share-row {
+  --proven: #34d399;
+  --guessed: #fbbf24;
+  --dynamic: #f87171;
+}
+.shares .proven {
+  background: var(--proven);
+}
+.shares .guessed {
+  background: var(--guessed);
+}
+.shares .dynamic {
+  background: var(--dynamic);
+}
+.share-row > span {
+  display: inline-block;
+  margin-right: 20px;
+}
+.share-row > span::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+}
+.share-row > .proven::before {
+  background: var(--proven);
+}
+.share-row > .guessed::before {
+  background: var(--guessed);
+}
+.share-row > .dynamic::before {
+  background: var(--dynamic);
+}
+.types ul {
+  padding: 12px 0 0 20px;
+}
+.types p {
+  max-width: 80ch;
+  margin-top: 8px;
 }
 .performance details {
   border-bottom: 1px solid var(--line);
@@ -189,12 +115,6 @@ code {
 }
 .performance ul {
   padding: 0 0 12px 20px;
-}
-footer {
-  margin-top: 48px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
 }
 @media (max-width: 800px) {
   main {

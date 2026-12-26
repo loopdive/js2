@@ -1,9 +1,10 @@
 ---
 id: 7480
 title: "A function declaration overwritten by a same-named `var` declarator is not seen as reassigned"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -40,3 +41,7 @@ Both agree, so #7457's fold keeps today's (wrong) answer and stays byte-identica
   pipeline and on the Prepared path. The same holds for the `for (var f in o)` and `var f = …` forms inside the
   function's own scope.
 - Every changed output in the equivalence corpus and the shared 411-row sample is listed and classified.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7480.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

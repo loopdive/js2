@@ -1,9 +1,9 @@
 ---
 id: 3444
 title: "negative_test_fail residual (v8 harvest): early-error not detected + negative test mis-passes — 89 default / 45 standalone"
-status: in-progress
+status: ready
 created: 2026-07-19
-updated: 2026-09-13
+updated: 2026-12-25
 priority: medium
 task_type: bug
 area: test262-conformance
@@ -253,3 +253,7 @@ list can catch them. Those need a small dedicated walk.
   named `await` in SCRIPT (non-module, non-async) code must still compile.
 - Both lanes benefit (parse-time is lane-independent) — the 45-standalone
   column should drop in lockstep.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-13. The open points above are unchanged.

@@ -1,9 +1,9 @@
 ---
 id: 4399
 title: "Extract a thin generated JavaScript value and capability adapter"
-status: in-progress
+status: ready
 created: 2026-08-13
-updated: 2026-08-13
+updated: 2026-12-25
 priority: critical
 feasibility: hard
 reasoning_effort: max
@@ -214,3 +214,7 @@ uses the ordinary identity-backed live view. Still open: moving the remaining
 mixed `extern_class` capability/compatibility arms and remaining per-family
 semantic binders out of the monolithic resolver, completing the Proxy MOP
 invariants tracked by #4402, and broader binary/startup measurement.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-13. The open points above are unchanged.

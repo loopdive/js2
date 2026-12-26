@@ -1,10 +1,11 @@
 ---
 id: 6744
 title: "`s.length` inside arithmetic folds to the initializer's length when `s` is written only by a closure (wrong value, both targets)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-29
-updated: 2026-09-29
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -43,3 +44,7 @@ binding.
 
 - The four rows above match node in both targets.
 - A regression test failing on the parent and passing with the fix.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6744.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

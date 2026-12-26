@@ -1,10 +1,11 @@
 ---
 id: 3017
 title: "Function .caller/.arguments poison-pill throw + free-variable capture in Function/eval shim child module"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-07-03
-updated: 2026-08-11
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -232,3 +233,7 @@ gate requires closure capture of an object environment and is tracked by
   AND fixes the deeper sharing bug (eval'd `var x` landing in the child's
   globals, invisible to the parent). Gap 2 is independent of the #2928
   interpreter and schedulable anytime.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3778 (`528f750815`, 2026-07-28); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

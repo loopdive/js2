@@ -1,10 +1,11 @@
 ---
 id: 3651
 title: "Fnctor fields assigned in both if/else arms are misclassified as optional"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-26
-updated: 2026-07-26
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -100,3 +101,7 @@ value.
       executes the `parse`, `parseExpressionAt`, and `tokenizer` in-module
       canaries (`2`, `3`, and `4` respectively; 1,704,853-byte artifact).
 - [ ] Typecheck and the scoped codegen regression battery pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3646 (`1e7e5b5dec`, 2026-07-26).

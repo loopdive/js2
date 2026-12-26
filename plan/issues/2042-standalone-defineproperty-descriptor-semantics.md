@@ -1,10 +1,11 @@
 ---
 id: 2042
 title: "standalone: Object.defineProperty/defineProperties residual — __obj_insert illegal cast + descriptor semantics over $Object (~340 tests)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: 64
 created: 2026-06-10
-updated: 2026-06-21
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -438,3 +439,7 @@ Two pieces of it are carved out:
 
 Issue stays `in-progress` for the #2187-overlapping dual-storage follow-up; the S4
 runtime-helper redefinition semantics (this slice, task #20) are done.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `c57d3520fe` (2026-06-21).

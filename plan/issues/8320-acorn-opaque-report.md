@@ -1,10 +1,11 @@
 ---
 id: 8320
 title: "Keep opaque Acorn parse exceptions in the npm compatibility report"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: low
@@ -38,3 +39,7 @@ an empty error message, and thrown `undefined`.
   checksum validates the benchmark workload independently of the
   compatibility suite; Prepared timing results are tracked under
   [Acorn at V8 optimizing-tier speed on the IR path](7682-acorn-at-v8-optimizing-tier-speed-on-the-ir-path.md).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 8388 (`1a4b9638f5`, 2026-12-21); covered by `tests/dogfood/acorn-harness-errors.test.ts`.

@@ -1,7 +1,8 @@
 ---
 id: 6837
 title: "Modular IR analysis and optimization pipeline with measured performance parity"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 created: 2026-10-04
 priority: high
@@ -502,3 +503,7 @@ This result resolves only the helper's focused typing obstruction. It is not a w
 After root authenticated and integrated main10f601e26ef0fc4e816157ff28590f5912c8f4f4 by fast-forward, the helper remains exactly17246 bytes/SHA2569dc4043d95556f1c035617cd66560677005e42f28716d5e8be721c2b27ea302b. The same focused strict TS7 recipe was repeated once on this current base: child47695 exited0, with empty stdout/stderr. The same four named codec controls were repeated once: child47696 exited0,4 selected passes,23 filtered skips among27 registrations, no failed rows and empty stderr; the complete ordered names/statuses match the earlier codec report. The checks used explicit Node25.9.0 and existing linked dependencies. Current-base transpileModule again yields exactly the original and historical executable JavaScript:14044 bytes/SHA2564925232c6e9e066520597e846b061dc9628a7c048cfb902f2f93ddf891d7c6cd, zero diagnostics. Receipts are in ignored `.tmp/replay-helper-typing-current-main`.
 
 The earlier full typed-preparation original/candidate28/30 comparison remains evidence specifically for basebba74cfa80aac38a3d29ba6b331d70f6bb0f9cb1; that full file was not rerun on10f601e. Its two recorded failures remain preserved, not converted to a current-base whole-file green claim. Root retains normal-hook full-source typechecking/lint and independent review/integration/publication responsibility. No wider fix, timing/performance claim or parent-issue completion follows.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-22. The open points above are unchanged.

@@ -15,6 +15,7 @@ import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { ScopeBinding } from "../from-ast.js";
+import type { IrFromAstResolver } from "../ast-lowering-plans.js";
 import { emitCopyDataProperties } from "../objects/copy-data-properties.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
 import type { AssignmentPattern } from "../bindings/assignment-patterns.js";
@@ -27,7 +28,7 @@ import {
 } from "../bindings/destructuring-pattern-shape.js";
 import { iterateDynamic } from "./dynamic-iteration.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
-import { guardedKey, type GuardedKeyContext } from "./guarded-keys.js";
+import { guardedKey } from "./guarded-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -52,7 +53,7 @@ export interface DynamicPatternHost<Leaf> extends SlotContext {
   reference(leaf: Leaf): (value: IrValueId) => void;
   /** (#8109) An array pattern iterates by the protocol (`iteratesByProtocol`), else as a realm array. */
   readonly iteratesByProtocol: boolean;
-  readonly resolver?: GuardedKeyContext["resolver"];
+  readonly resolver?: Pick<IrFromAstResolver, "spelledKeys" | "sealedSites">;
 }
 
 /** A caught value may be any iterable. Array patterns need its actual iterator. */
@@ -94,14 +95,22 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
   if (shape.kind === "object") {
     // §14.3.3.1: RequireObjectCoercible before the first property is read, also for an empty pattern.
     emitThrowTypeErrorIfNullish(builder, source, "Cannot destructure 'null' or 'undefined'", REALM_TYPE_ERROR);
-    const keys = shape.properties.map((property) => {
+    const keys: IrValueId[] = [];
+    for (const property of shape.properties) {
+      // (#9495) Nothing that a rest copies is a struct, so a rest never asks for this key.
+      const slot = walk.host.resolver?.sealedSites?.member(property.key.parent);
+      if (slot) {
+        lowerTarget(property, () => slot.readDynamic(builder, source), walk);
+        continue;
+      }
       const key = propertyKey(property.key, walk.host);
       lowerTarget(property, () => builder.emitDynMemberGet(source, key), walk);
-      return key;
-    });
+      keys.push(key);
+    }
     lowerRest(shape.rest, () => objectRest(source, keys, walk.host), walk);
     return;
   }
+  if (readsProvenArray(shape, source, walk)) return;
   if (walk.host.iteratesByProtocol) {
     boundPastIteration(walk.host, (bindsNames) =>
       iterateDynamic(builder, source, (iteration) => bindsNames(() => lowerArrayElements(shape, iteration, walk))),
@@ -119,6 +128,28 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
     },
     walk,
   );
+}
+
+/**
+ * (#9528) Whether the elements were read and stored as those of an array whose uses are all known, by their indexes. No
+ * code runs between them, and the first read throws for null and undefined.
+ */
+function readsProvenArray<Pattern, Leaf>(
+  { elements }: Extract<PatternShape<Pattern, Leaf>, { kind: "array" }>,
+  source: IrValueId,
+  walk: PatternWalk<Pattern, Leaf>,
+): boolean {
+  const { builder, resolver } = walk.host;
+  const reads = elements.flatMap((element, index) => {
+    const part = element && "leaf" in element.target ? (element.target.leaf as ts.Node) : undefined;
+    const site = part && ts.isBindingElement(part) ? resolver?.sealedSites?.member(part) : undefined;
+    return element && site ? [{ element, index, site }] : [];
+  });
+  for (const { element, index, site } of reads) {
+    const key = () => builder.emitConst({ kind: "f64", value: index }, F64);
+    lowerTarget(element, () => site.readDynamic(builder, source, key()), walk);
+  }
+  return reads.length > 0;
 }
 
 /**

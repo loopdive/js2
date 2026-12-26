@@ -1,10 +1,11 @@
 ---
 id: 7320
 title: "IR: a closure literal passed to a dynamic parameter of a direct call is claimed, then rejected by from-ast"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -84,3 +85,7 @@ On the repro and its `'use strict'` / `this`-reading variants, with the fix:
 - runtime results match base on standalone and gc, and wasi stdout matches.
 
 #7166's ledger, playground and 652-file test262 A/B include the fix.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7320.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with `d4368b21f2` (2026-11-07).

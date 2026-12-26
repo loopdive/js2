@@ -1,10 +1,11 @@
 ---
 id: 7235
 title: "IR instance getters and methods trap on a foreign receiver where legacy throws a TypeError"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -53,3 +54,7 @@ every IR instance body, and so the typed-corpus bytes.
 - No other observable change.
 - Once this is fixed, #7227's JS instance-member fallback can be re-enabled
   (round 1 of #7054 measured +141 extra class-sample IR units).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7235.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

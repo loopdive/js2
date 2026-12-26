@@ -1,9 +1,10 @@
 ---
 id: 7679
 title: "Prepared path: restricted arguments property on function values"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -40,3 +41,7 @@ Type checking, import layering, import cycles and size gates pass.
 The original ES5 Test262 file `language/statements/function/13.2-26-s.js`
 went from 0/1 to 1/1 verified runtime passes. Both runs used its original
 harness, the required `noStrict` variant and standalone IR/WasmGC.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7649 (`702d3d9bcf`, 2026-11-30); the test262 file it names passes in the standalone baseline of 2026-12-25; covered by `test262/test/language/statements/function/13.2-26-s.js`.

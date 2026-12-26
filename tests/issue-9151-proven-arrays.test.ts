@@ -65,6 +65,7 @@ describe("#9151 arrays of instances", () => {
     ["richards", 3],
     ["deltablue", 2],
     ["raytrace", 2],
+    ["splay", 3],
   ] as const)("holds in Octane's %s", { timeout: 300_000 }, ([bench, makers], { skip }) => {
     const file = `${folder}/${bench}.module.js`;
     if (!existsSync(file)) skip(`${file} is missing`);

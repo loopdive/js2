@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The state of one rewrite of a file: what is known of the program, and what the calls written so far need elsewhere. */
 import { ts } from "../../ts-api.js";
+import type { OptionalVars } from "./optional-vars.js";
 import type { ParameterVars } from "./parameter-eval-vars.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
@@ -18,6 +19,8 @@ export interface InlineEvalFacts {
   readonly isValidScript: (text: string) => boolean;
   /** The call has the host run its first argument as a further Script of the realm. */
   readonly runsScript: (call: ts.CallExpression) => boolean;
+  /** The host's own `eval` of what such a call passes. Its text is unknown, but none reaches it: the program ends first. */
+  readonly isHostsEval: (node: ts.Node) => boolean;
 }
 
 export interface EvalRewrite {
@@ -30,26 +33,41 @@ export interface EvalRewrite {
   readonly inParameters: ParameterVars[];
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
+  /** The `var`s that a function may have; undefined where the code around the evals has no form for them. */
+  readonly optional: OptionalVars | undefined;
+  /** The function bodies whose `eval` is a `var` that starts as the global one. */
+  readonly ownEval: Set<ts.Node>;
   /** The `let`s each statement gets before it. */
-  readonly late: Map<ts.Statement, readonly string[]>;
+  readonly late: Map<ts.Statement, ReadonlySet<string>>;
   /** The calls whose texts have `var`s among those. */
   readonly declaring: Set<ts.CallExpression>;
   /** The declarations the script's start gets, of functions that run in the global scope. */
   readonly atScript: string[];
   /** What each name is that a further Script declares: a script may repeat a `var` alone. */
   readonly byScripts: Map<string, "var" | "lexical">;
+  /** The lexical names of every further Script in the file. */
+  readonly scriptLets: ReadonlySet<string>;
 }
 
-export const newRewrite = (file: ts.SourceFile, facts: InlineEvalFacts, holders: ReadonlySet<string>): EvalRewrite => ({
+export const newRewrite = (
+  file: ts.SourceFile,
+  facts: InlineEvalFacts,
+  holders: ReadonlySet<string>,
+  scriptLets: ReadonlySet<string>,
+  optional: OptionalVars | undefined,
+): EvalRewrite => ({
   file,
   facts,
   holders,
   inParameters: [],
   fresh: new Map(),
+  optional,
+  ownEval: new Set(),
   late: new Map(),
   declaring: new Set(),
   atScript: [],
   byScripts: new Map(),
+  scriptLets,
 });
 
 /** A call of a function at the script's start with the arrow function body `body`. */

@@ -1,10 +1,11 @@
 ---
 id: 7750
 title: "Index ABI declarations for native calls during Prepared compilation"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -33,3 +34,7 @@ The two compilers emitted identical 7,240,064-byte Standalone Wasm modules
 on the Session B integration. Both matched all 23 reference syntax trees,
 with zero imports and zero unsupported bodies. The module SHA-256 was
 `952a930501fb552d759cf3792dd64f055600a34f495e6ad1c28143813732a44a`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7779 (`d5eb4e4f63`, 2026-12-04).

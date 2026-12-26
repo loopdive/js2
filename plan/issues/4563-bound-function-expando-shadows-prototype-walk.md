@@ -1,10 +1,11 @@
 ---
 id: 4563
 title: "STANDALONE: defining ANY own property on a bound function stops it inheriting from Function.prototype (expando bag shadows the prototype walk)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-19
-updated: 2026-08-19
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -154,3 +155,7 @@ vitest: 78-file scope over descriptor/carrier/function-instance machinery incl.
 every `describe.each` GC-lane suite — 36 failing at the true merge base and 36
 on the branch, failing-test diff empty. Host half filed as #4593; residue
 classifications in #4594/#4595 and the issue bodies.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4563.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `dfc66b05a5` (2026-08-21).

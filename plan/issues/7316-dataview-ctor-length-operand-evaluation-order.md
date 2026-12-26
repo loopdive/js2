@@ -1,10 +1,11 @@
 ---
 id: 7316
 title: "DataView constructor evaluates the byteLength argument after the offset checks (spec: all arguments first)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: easy
@@ -62,3 +63,7 @@ standalone route is legacy.
   whether or not the offset is valid.
 - gc output stays byte-identical for DataView constructions whose arguments
   are literals or plain reads (they have no side effects to reorder).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7316.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `8cf09f07c9` (2026-11-07).

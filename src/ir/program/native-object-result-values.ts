@@ -3,10 +3,11 @@
 import { closureSignatureEquals, type IrType, type IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
-import type {
-  NativeStringValueDemands,
-  NativeStringValueOwnerIndex,
-  NativeStringValueView,
+import {
+  occurrenceAt,
+  type NativeStringValueDemands,
+  type NativeStringValueOwnerIndex,
+  type NativeStringValueView,
 } from "./native-string-value-demands.js";
 
 import {
@@ -127,7 +128,7 @@ export function proveObjectGetterReturns(
     const fn = view === "program" ? owner.programFunction : owner.projectedFunction;
     const returns = fn.blocks.flatMap((block) => (block.terminator.kind === "return" ? [block.terminator.values] : []));
     for (const occurrence of index.occurrences.get(unitId)!) {
-      const row = source.demands.occurrences[occurrence]!;
+      const row = occurrenceAt(source.demands, occurrence)!;
       const buffer = source.demands.buffers[row.bufferIndex]!;
       if (buffer.view !== view || !nativeValueBufferSelected(index, buffer)) continue;
       if (row.instruction.kind === "early.return")

@@ -121,7 +121,8 @@ export class Statements {
     this.#assignLoop(node.initializer, STRING);
     const target = api.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
     const symbol = target && this.checker.getSymbolAtLocation(target);
-    const keys = from.open || !symbol || !this.evaluation.names.onlyTarget(symbol) ? undefined : enumerated(from);
+    const isKnown = !from.open && !this.evaluation.guardsKeys && symbol && this.evaluation.names.onlyTarget(symbol);
+    const keys = isKnown ? enumerated(from) : undefined;
     if (!keys) {
       this.statement(node.statement);
       return;

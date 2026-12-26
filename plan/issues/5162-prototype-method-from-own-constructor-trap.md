@@ -1,10 +1,11 @@
 ---
 id: 5162
 title: "A prototype method called from its own constructor traps at runtime — plain numeric callee, all five boolean-ABI lanes, pre-existing"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 blocked_by: [4405]
 priority: medium
 horizon: s
@@ -198,3 +199,7 @@ re-discovered as a duplicate of this issue.
   tautologies.
 - **No `src/` change**, so byte-identity for constructors that do not call own
   prototype methods holds by construction — there is no lowering to differ.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5162.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

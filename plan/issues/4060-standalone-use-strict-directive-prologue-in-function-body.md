@@ -1,10 +1,11 @@
 ---
 id: 4060
 title: "`'use strict'` directive prologue inside a function body does not take effect in standalone — undeclared assignment silently creates a global"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-02
-updated: 2026-08-02
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -48,3 +49,7 @@ Three independent investigations today landed on the same underlying shape, and 
 **Its denominator matters and prevents overstatement: 106 of the 176 goal-scope files using `<Builtin>.prototype.<m>.call/apply(` already PASS.** So this is gap-filling in a mostly-working special-case table (`tryEmitNativeProtoReflectiveCall`), not a blanket defect. The architectural statement is at `src/codegen/expressions/calls.ts:6378` — *"For standalone functions (no `this`), drop thisArg and call directly."*
 
 **Recommendation carried forward from `g-function`: do not fund the 34-file fix as a conformance lever.** If it is worth doing, fund it as **value-reification** work judged on the combined three-way evidence, not on 34 files.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4060.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 4500
 title: "Standalone: `this.p` and bare `p` are different storage — global-binding unification"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-08-15
-updated: 2026-08-16
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -480,3 +481,7 @@ central property-read path, which is *more* core than the `assignment.ts` change
 that Slice B ran this gate for. All 214 files, memory-bounded batches:
 **16 failures across 8 files — byte-for-byte the same 16 A/B-proven pre-existing
 at this base (twice: at the #2867 boundary and again on Slice B). Zero new.**
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `97d1bb81bf` (2026-08-16); the test262 file it names passes in the standalone baseline of 2026-12-25; covered by `test262/test/language/global-code/S10.4.1_A1_T1.js`.

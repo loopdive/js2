@@ -1,11 +1,11 @@
 ---
 id: 3593
 title: "codegen: an array literal whose object-literal elements have DIFFERENT member counts null-derefs in __module_init — uncatchable trap (NOT an Iterator.zip defect)"
-status: in-progress
+status: ready
 sprint: current
 assignee: ttraenkler/L-regexp
 created: 2026-07-25
-updated: 2026-08-02
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -325,3 +325,7 @@ pointing at this issue — it is not a new regression.
 - The `null_deref` trap-category count does not increase.
 - Ideally: `min3` reports the spec-correct behaviour (objlit `.next` visible to
   GetIteratorFlattenable), or that is split into its own issue.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-02. The open points above are unchanged.

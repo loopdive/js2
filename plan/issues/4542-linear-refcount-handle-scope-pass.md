@@ -1,10 +1,10 @@
 ---
 id: 4542
 title: "Refcount discipline for the boxed tier: a handle-scope / destructor-insertion pass covering exceptional paths"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-08-17
-updated: 2026-08-19
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -264,3 +264,7 @@ says nothing about the engine's own accounting.
   has no later throw point) and left out to keep one invariant rather than one
   invariant plus an exception. It is the cheapest elision win and is recorded as
   a candidate.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-19. The open points above are unchanged.

@@ -7,6 +7,7 @@ import {
   WEB_ABORT,
   WEB_BASE64,
   WEB_BLOBS,
+  WEB_CLONE,
   WEB_CRYPTO,
   WEB_EVENTS,
   WEB_EXCEPTION,
@@ -30,6 +31,7 @@ const URLS = part("urls", WEB_URLS, ["URL", "URLSearchParams"], [VALUES, UTF8]);
 const HEADERS = part("headers", WEB_HEADERS, ["Headers"], [VALUES]);
 const EXCEPTION = part("exception", WEB_EXCEPTION, ["DOMException"], [VALUES]);
 const BASE64 = part("base64", WEB_BASE64, ["btoa", "atob"], [EXCEPTION]);
+const CLONE = part("clone", WEB_CLONE, ["structuredClone"], [EXCEPTION]);
 const EVENTS = part(
   "events",
   WEB_EVENTS,
@@ -57,6 +59,7 @@ export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
   HEADERS,
   EXCEPTION,
   BASE64,
+  CLONE,
   EVENTS,
   ABORT,
   STREAMS,

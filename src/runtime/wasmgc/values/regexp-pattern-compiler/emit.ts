@@ -11,7 +11,15 @@
  * change is involved. (The compile-time literal-alternation trie is a pure
  * speed optimisation and is not reproduced.)
  */
-import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S } from "../../../contracts/regexp-bytecode.js";
+import {
+  BACKREF_CODE_POINTS,
+  BACKREF_FOLDS,
+  LOOKAROUND_READ_ONLY,
+  ReOp,
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+} from "../../../contracts/regexp-bytecode.js";
 import {
   ERR_UNSUPPORTED,
   F_CI,
@@ -67,12 +75,15 @@ import {
   allOf,
   and,
   anyOf,
+  block,
+  brIf,
   c,
   call,
   drop,
   eq,
   eqz,
   ge,
+  geU,
   get,
   gt,
   if_,
@@ -93,6 +104,8 @@ import { isAsciiLetter } from "./core.js";
 
 const emit = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => call(E.fn.emit, ST, c(op), a, b);
 const emitV = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => drop(emit(E, op, a, b));
+/** `bit` where the state's `flag` is set, else 0. */
+const bitWhere = (E: RxEnv, flag: number, bit: number): X => sel(I32, sg(E, flag), c(bit), c(0));
 const progOperand = (pc: X, slot: X): X => add(mul(pc, c(3)), slot);
 const patchAt = (E: RxEnv, pc: X, slot: X, value: X): X => as(E, sg(E, F_PROG), progOperand(pc, slot), value);
 const patch = (E: RxEnv, pc: X, slot: number, value: X): X => patchAt(E, pc, c(slot), value);
@@ -107,13 +120,13 @@ const restore = (E: RxEnv, state: X): X => [
   ...ss(E, F_REV, and(shrU(state, c(3)), c(1))),
 ];
 
-export function defineEmitter(E: RxEnv): void {
+export function defineEmitter(E: RxEnv, prepared = false): void {
   defineEmitNode(E);
   defineLists(E);
   defineLoops(E);
   defineAnalyses(E);
   defineEmitChar(E);
-  defineDrain(E);
+  defineDrain(E, prepared);
 }
 
 function defineEmitNode(E: RxEnv): void {
@@ -161,7 +174,12 @@ function defineEmitNode(E: RxEnv): void {
       // The matcher compares a backreference by ASCII letters alone.
       ...on(K_BACKREF, [
         ...if_(allOf(sg(E, F_CI), or(sg(E, F_UMODE), sg(E, F_WIDE))), bail(E, ERR_UNSUPPORTED)),
-        ...emitV(E, ReOp.BACKREF, get(A), sg(E, F_CI)),
+        ...emitV(
+          E,
+          ReOp.BACKREF,
+          get(A),
+          or(bitWhere(E, F_CI, BACKREF_FOLDS), bitWhere(E, F_UMODE, BACKREF_CODE_POINTS)),
+        ),
       ]),
       ...on(K_LOOK, [
         ...set(PC, emit(E, ReOp.LOOKAROUND, c(0), or(get(A), shl(nf(E, get(N), N_B), c(1))))),
@@ -487,14 +505,43 @@ function defineEmitChar(E: RxEnv): void {
   });
 }
 
+// The queue emits a closed body through MATCH. A nested assertion has its own queued body,
+// so decline it here, along with captures, progress slots and every unfamiliar opcode.
+const readOnlyOps = [
+  ReOp.CHAR,
+  ReOp.CHARI,
+  ReOp.ANY,
+  ReOp.CLASS,
+  ReOp.CPCLASS,
+  ReOp.BOL,
+  ReOp.EOL,
+  ReOp.WBOUND,
+  ReOp.SPLIT,
+  ReOp.JMP,
+  ReOp.MATCH,
+].reduce((mask, op) => mask | (1 << op), 0);
+
+function markReadOnly(E: RxEnv, owner: X, pc: number, op: number): X {
+  return block("unproven", [
+    ...set(pc, progGet(E, owner, 1)),
+    ...whileLoop("proof", lt(get(pc), sg(E, F_PC)), [
+      ...set(op, progGet(E, get(pc), 0)),
+      ...brIf("unproven", or(geU(get(op), c(32)), eqz(and(c(readOnlyOps), shl(c(1), get(op)))))),
+      ...inc(pc),
+    ]),
+    ...patch(E, owner, 2, or(progGet(E, owner, 2), c(LOOKAROUND_READ_ONLY))),
+  ]);
+}
+
 /** drain(st): emit queued lookaround bodies (each + MATCH), FIFO; bodies may
  *  queue further lookarounds. */
-function defineDrain(E: RxEnv): void {
+function defineDrain(E: RxEnv, prepared: boolean): void {
   const { fn } = E;
   defineRxFn(E, "drain", [], [], (L) => {
     const I = L.add("i");
     const SAVED = L.add("saved");
     const pend = (k: number): X => ag(E, sg(E, F_PEND), add(get(I), c(k)));
+    const proof = prepared ? markReadOnly(E, pend(1), L.add("pc"), L.add("opcode")) : [];
     return [
       ...whileLoop("queue", lt(get(I), sg(E, F_PENDLEN)), [
         ...patch(E, pend(1), 1, sg(E, F_PC)),
@@ -502,6 +549,7 @@ function defineDrain(E: RxEnv): void {
         ...restore(E, pend(2)),
         ...call(fn.emitNode, ST, pend(0)),
         ...emitV(E, ReOp.MATCH),
+        ...proof,
         ...restore(E, get(SAVED)),
         ...inc(I, 3),
       ]),

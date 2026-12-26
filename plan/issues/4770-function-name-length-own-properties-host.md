@@ -1,10 +1,11 @@
 ---
 id: 4770
 title: "Compiled class constructors lose dynamic own `name` descriptors (ES2015, 1 row)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 assignee: ttraenkler/codex-4770-function-name-length
 priority: high
 horizon: l
@@ -526,3 +527,7 @@ Reproduce any row in this issue with a test262-shaped probe under `.tmp/` run
 through `runTest262File` — the runner's `wrapTest` is what makes `verifyProperty`
 and the `Test262Error` channel available, and judging by anything else is how
 #4764 shipped a regression.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5056 (`84e86be2af`, 2026-08-27); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

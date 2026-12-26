@@ -1,9 +1,10 @@
 ---
 id: 7681
 title: "Prepared path: indexed arguments reads and writes for simple formals"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -46,3 +47,7 @@ Deleting a supplied position severs the alias to its sloppy parameter.
 A later write creates an independent own property. The undefined comparison
 uses the same indexed receiver plan, while unrelated typed indices still
 require a bounds proof.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7657 (`05c2923616`, 2026-11-30); covered by `tests/issue-7562-prepared-arguments.test.ts`.

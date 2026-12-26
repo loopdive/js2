@@ -1,10 +1,10 @@
 // The IR standalone test262 measurements the site publishes (#7551, #7616).
 //
-// test262-sharded.yml's "merge complete IR standalone measurement" job uploads one of three artifacts:
+// test262-sharded.yml's "merge complete IR standalone measurement" jobs upload these artifacts:
 //   test262-ir-standalone-measurement          the FULL corpus (the daily schedule, a full_run dispatch)
 //   test262-ir-standalone-edition-measurement  the CURRENT edition only (every merge-queue group, and a
 //                                              direct push the queue did not measure)
-//   test262-ir-linear-measurement              the FULL corpus on linear memory (once a day, #9211)
+//   test262-ir-linear-measurement              the FULL corpus on linear memory, beside the first one (#9668)
 // Only a measurement of a commit on main's first-parent line counts: a queue group that failed or was
 // cancelled never lands there. The newest full measurement supplies every published file and every
 // edition row, so no figure the pages sum or scale mixes two commits. An edition measurement of a
@@ -60,7 +60,7 @@ function listAll(api, path, field) {
 
 /**
  * The completed Test262 Sharded run of this repository whose one IR producer job succeeded, or undefined.
- * `path` identifies the workflow; `name` is the run's title, which a linear measurement sets itself.
+ * `path` identifies the workflow; `name` is the run's title, which a run could set itself.
  */
 function producingRun(api, repository, runId) {
   const execution = api(`repos/${repository}/actions/runs/${runId}`);

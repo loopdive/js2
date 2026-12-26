@@ -1,10 +1,11 @@
 ---
 id: 5143
 title: "ES2015 standalone: promise conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-29
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -569,3 +570,7 @@ this box, so it was run in chunks.
   refusal), #4242 (eval-engine providers; the local-probe prerequisite).
 - **Sibling wave**: #5141 (ES2015 standalone generators wave 1 — same
   work-package format, same quickjs-env measurement trap documented there).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `139a213a84` (2026-08-29); 13 of the 13 test262 files it names pass in the standalone baseline of 2026-12-25.

@@ -1,11 +1,12 @@
 ---
 id: 6878
 title: "Preserve the Boolean result brand of delete expressions at externref boundaries"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/codex-6878-delete-result-boolean-sol61
 sprint: current
 created: 2026-10-06
-updated: 2026-10-10
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -1665,3 +1666,7 @@ previous 114-case result, all diagnostic REDs and the exact paired 66-row
 nonregression record remain preserved. This final source still needs its normal
 publication hooks and required remote CI; no historical provider or census
 result is transferred.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `56c33d1a32` (2026-10-07); the test262 file it names passes in the standalone baseline of 2026-12-25.

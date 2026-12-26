@@ -74,7 +74,11 @@ their own (#8781) read names off another realm's global object: `namesOfOtherRea
 writes a class's binding in another module (#9182), check its answer or a form that is still refused
 (`tests/issue-7446-*`, `7840`, `8167`, `8336`, `8356`, `8441`, `8825`, `9090`).
 
-## Known gap
+## Known gaps
 
-After `var before = globalThis; globalThis = 1;`, which main refuses to compile, `typeof before.globalThis` throws in a
-program without `console.log`; `String(before.globalThis)` is right.
+- After `var before = globalThis; globalThis = 1;`, which main refuses to compile, `typeof before.globalThis` throws in a
+  program without `console.log`; `String(before.globalThis)` is right.
+- A built-in name of the global object that the program makes enumerable (`globalThis`) is listed by `for (k in this)`
+  after the declared names; Node lists it before them. Main stopped such a program.
+- A function that only has the name `__proto__` brings the accessor of `Object.prototype` (2 KB), as the names `toString`
+  and `valueOf` bring theirs.

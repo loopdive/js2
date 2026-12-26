@@ -15,14 +15,14 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { keptList, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
-import { inspectReceiverSites, literalLocals, receiverPrologue } from "./receiver-helper-sites.js";
+import { inspectReceiverSites, literalOperands, receiverPrologue } from "./receiver-helper-sites.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 
@@ -140,6 +140,7 @@ export function planReceiverWrites(
   slots: NativeReceiverSlots,
   indices: ReadonlyMap<number, number>,
   reserve: (key: number, parent: boolean) => number,
+  calls = inspectReceiverSites,
 ) {
   const setter = slots.records?.set;
   if (setter === undefined || mod.imports.length) return;
@@ -158,7 +159,7 @@ export function planReceiverWrites(
   for (const [index, fn] of mod.functions.entries()) {
     const saved = prologue?.(fn)?.index;
     if (saved === undefined) continue;
-    let literals: ReturnType<typeof literalLocals> | undefined;
+    const literalOf = literalOperands(fn);
     const predict = (ops: NeutralInstr[], i: number) => {
       const base = ops[i - 4],
         key = ops[i - 3],
@@ -172,10 +173,9 @@ export function planReceiverWrites(
         (value?.op !== "local.get" && value?.op !== "global.get" && value?.op !== "object.null")
       )
         return;
-      if (key?.op === "global.get") return key.index;
-      if (key?.op === "local.get") return (literals ??= literalLocals(fn)).get(key.index);
+      return literalOf(key);
     };
-    inspectReceiverSites(fn, (ops, i, op) => {
+    calls(fn, (ops, i, op) => {
       if (op.op !== "call" || physicalFunctionIndex(mod, op.funcIdx) !== setter) return;
       const key = predict(ops, i);
       // The receiver read planner authenticated every global in indices.
@@ -225,7 +225,7 @@ export function planReceiverWrites(
         }
         return out;
       };
-      functions[index] = { ...fn, body: rewrite(fn.body) };
+      functions[index] = withBody(fn, rewrite(fn.body));
     }
     if (!used) return complete;
     const typeIdx = indexPhysicalTypes(complete.types).entries.length;
@@ -291,33 +291,21 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const known = memo.get(ops);
     if (known) return known;
-    let changed = false;
-    const out = ops.map((op, i): NeutralInstr => {
-      const field = candidate(op, ops[i - 1]);
-      const target = field === undefined ? undefined : targets.get(field);
-      if (target !== undefined && op.op === "call") {
-        changed = true;
-        return { ...op, funcIdx: target };
-      }
-      return rewriteChildren(op, (child) => {
-        const rewritten = rewrite(child);
-        changed ||= rewritten !== child;
-        return rewritten;
-      });
-    });
-    const result = changed ? out : ops;
-    memo.set(ops, result);
-    return result;
+    const rewritten = keptList(
+      ops,
+      ops.map((op, i): NeutralInstr => {
+        const field = candidate(op, ops[i - 1]);
+        const target = field === undefined ? undefined : targets.get(field);
+        if (target !== undefined && op.op === "call") return { ...op, funcIdx: target };
+        return rewriteChildren(op, rewrite);
+      }),
+    );
+    memo.set(ops, rewritten);
+    return rewritten;
   }
 
   return {
     ...mod,
-    functions: [
-      ...mod.functions.map((caller) => {
-        const body = rewrite(caller.body);
-        return body === caller.body ? caller : { ...caller, body };
-      }),
-      ...extra,
-    ],
+    functions: [...mod.functions.map((caller) => withBody(caller, rewrite(caller.body))), ...extra],
   };
 }

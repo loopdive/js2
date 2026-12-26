@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { keptList, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { isScalar } from "../../../wasm/physical/numeric-signatures.js";
@@ -11,15 +11,17 @@ export type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & {
   readonly javaScriptExports?: ReadonlySet<string>;
 };
 
-/** No external producer or consumer can retain an instance of a projected GC type. (#8773) The exports only JavaScript
- * reads do not count: it sees every reference of the module alike. */
+/**
+ * No outside code can make an instance of a projected GC type and hand it to the module. An exported variable (#9514)
+ * takes nothing in: a binding of a module is read-only for its importers. The functions and tags only JavaScript uses
+ * (#8773) do take values, but JavaScript can only pass on what the module gave it, and it sees all references alike.
+ */
 export function closedScalarInterface(mod: JavaScriptReadModule) {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref")) return;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
   for (const { name, desc } of mod.exports) {
-    if (desc.kind === "memory" || mod.javaScriptExports?.has(name)) continue;
-    if (desc.kind === "global" && isScalar(mod.globals[desc.index]!.type)) continue;
+    if (desc.kind === "memory" || desc.kind === "global" || mod.javaScriptExports?.has(name)) continue;
     if (desc.kind !== "func") return;
     const type = mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx;
     const d = flat[type]!.definition;
@@ -56,7 +58,10 @@ export function projectionRewriter(
       }
       rewritten.set(
         current,
-        transform(current, (child) => rewritten.get(child)!),
+        keptList(
+          current,
+          transform(current, (child) => rewritten.get(child)!),
+        ),
       );
     }
     return rewritten.get(root)!;

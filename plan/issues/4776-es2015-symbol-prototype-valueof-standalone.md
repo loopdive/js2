@@ -1,10 +1,11 @@
 ---
 id: 4776
 title: "ES2015 standalone Symbol.prototype.valueOf borrowed calls"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -190,3 +191,7 @@ marking PR #5065 ready.
 - No direct-symbol, Symbol-registry, or host-lane regressions are introduced.
 - The final PR remains draft with the hold label until all checks are green and
   `mergeQueueEntry` is verified as `null`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5065 (`2a7548ca81`, 2026-08-27); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

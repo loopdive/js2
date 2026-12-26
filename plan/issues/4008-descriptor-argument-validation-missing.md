@@ -1,10 +1,11 @@
 ---
 id: 4008
 title: "Descriptor-ARGUMENT validation missing in Object.create/defineProperties (ES 8.10.5) plus 8.12.9-step-1 redefine-over-inherited"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-06
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -201,3 +202,7 @@ open. Note that (b) — redefine over an inherited property — is blocked behin
 the same prototype-chain gap: with `Object.prototype.x = …` invisible to
 instances there is no inherited property to redefine over, so a §8.12.9 step-1
 fix cannot be validated until the chain is live.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4008.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `0a5897e41a` (2026-08-06); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

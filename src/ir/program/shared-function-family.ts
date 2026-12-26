@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a program's shared functions (`src/ir/objects/shared-functions.ts`) are described and called with. */
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 
 /** A shared function: its parameters, and the types of those that are not dynamic, and its result unless dynamic. */
@@ -21,7 +21,7 @@ export function sharedCall(
   args: readonly IrValueId[],
   result: IrValueId,
   resultType: IrType,
-): IrInstr {
+): IrInstrCall {
   const site = instr.site === undefined ? {} : { site: instr.site };
   return { kind: "call", target: irRuntimeFuncRef(symbol), args, result, resultType, ...site };
 }

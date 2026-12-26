@@ -1,9 +1,9 @@
 ---
 id: 6937
 title: "Script-goal compile of a single file is half-applied: `inferModuleStrictArguments: false` makes function code sloppy, but `ctx.sourceIsModule` still follows the synthetic `export` (Octane crypto `setupEngine`, navier-stokes `checkResult`)"
-status: in-progress
+status: ready
 created: 2026-10-10
-updated: 2026-10-10
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -333,3 +333,7 @@ every reader of `sourceIsModule` already had a script arm.
 **Separate residuals, still open and NOT addressed by this change** (see "Not
 in scope" above): the navier-stokes `set_bnd` trap (`x` reads as null,
 navier-stokes.js:146) and the crypto `octane_run(1)` hang.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

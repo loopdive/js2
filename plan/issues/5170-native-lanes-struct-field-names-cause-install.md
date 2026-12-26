@@ -1,10 +1,11 @@
 ---
 id: 5170
 title: "Error cause cannot install in native-string lanes — __struct_field_names unemitted (the #3912 gap) and the __sget_cause fallback is measured unsound"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: medium
@@ -48,3 +49,7 @@ requires #5171 (host-object property reads in these lanes) — the two compose.
   #5159 (30), #3481 cause-2 (37) and #5161 (45) suites stay green.
 - Byte-identity for modules constructing no Error with options, per lane;
   A/B with base captured at first edit; equivalence shards clean by name.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

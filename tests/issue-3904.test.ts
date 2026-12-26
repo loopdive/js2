@@ -19,7 +19,7 @@
  *    skips. A failed strategy is now recorded as a `status: "failed"` row.
  */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,39 +29,26 @@ import { buildHistory, generateMarkdown } from "../benchmarks/report.js";
 import { domBenchmarks } from "../benchmarks/suites/dom.js";
 import { validateInternalSuite } from "../scripts/benchmark-lifecycle.mjs";
 
-// (#8054) The DOM host-call lane this issue repaired ended with the JS-host sunset. The DOM series now waits for
-// the Prepared path's DOM capability (#8053) and says so in an explicit paused row instead of vanishing again.
-describe("#3904 x #8054 — dom/* benchmarks publish an explicit paused row", () => {
-  it("registers all four DOM benchmarks with gc-native paused until #8053", () => {
-    expect(domBenchmarks.map((d) => d.name)).toEqual([
-      "dom/create-elements",
-      "dom/set-attributes",
-      "dom/read-attributes",
-      "dom/modify-text",
-    ]);
-    for (const def of domBenchmarks) {
-      expect(def.skip, `${def.name} skip list`).toEqual(["linear-memory"]);
-      expect(def.pausedUntil, `${def.name} pausedUntil`).toBe("#8053");
-    }
+// A compile keeps the worker busy for seconds; its reports need a turn.
+afterEach(() => new Promise((resolve) => setImmediate(resolve)));
+
+// (#9449) The DOM lane that this issue repaired ended with the JS host and came back with the page of the IR path.
+describe("#3904 x #9449 — dom/* benchmarks run on their page", () => {
+  it("gives each of them the page and leaves no lane out", () => {
+    expect(domBenchmarks).toHaveLength(4);
+    for (const { usesPage, skip } of domBenchmarks) expect([usesPage, skip]).toEqual([true, undefined]);
   });
 
-  it("records the paused lane as a row, unmeasured and not failed", async () => {
-    const def = { ...domBenchmarks[0]!, iterations: 2, warmup: 1 };
-    const results = await runBenchmark(def);
-    expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native"]);
-    const paused = results.find((r) => r.strategy === "gc-native")!;
-    expect(paused).toMatchObject({
-      pausedUntil: "#8053",
-      compilerPath: "prepared-ir",
-      medianMs: 0,
-    });
-    expect(paused.status).toBeUndefined();
-    expect(isMeasured(paused)).toBe(false);
+  it("measures every lane", async () => {
+    const def = domBenchmarks.find(({ name }) => name === "dom/read-attributes")!;
+    const results = await runBenchmark({ ...def, iterations: 2, warmup: 1 });
+    expect(results.map(({ strategy }) => strategy)).toEqual(["js", "gc-native", "linear-memory"]);
+    expect(results.filter((row) => !isMeasured(row))).toEqual([]);
   }, 60_000);
 });
 
 describe("#3904 — a failed strategy is recorded, not silently dropped", () => {
-  /** A def the Prepared path refuses: it reads a DOM global it has no capability for (#8053). */
+  /** A def the Prepared path refuses: it uses `document` and names no page. */
   const broken: BenchmarkDef = {
     name: "probe/broken",
     iterations: 2,
@@ -94,7 +81,7 @@ export function run(): number {
     expect(failed.status).toBe("failed");
     expect(failed.failedPhase).toBe("setup");
     // (#8054) The row carries the Prepared path's refusal, not a generic "compile failed".
-    expect(failed.error).toMatch(/^abort-body: .*"document" is not in scope/);
+    expect(failed.error).toMatch(/^abort-body: 1 abort body\(ies\): run: /);
     expect(failed.compilerPath).toBe("prepared-ir");
     expect(isMeasured(failed)).toBe(false);
     // Placeholder timings must be zero so no consumer mistakes them for data.

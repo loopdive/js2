@@ -1,10 +1,11 @@
 ---
 id: 5116
 title: "ES2015 standalone Map/Set prototype Symbol.toStringTag"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 assignee: codex/es2015-next-lane-g
 priority: high
 horizon: s
@@ -135,3 +136,7 @@ to the collection glue, this plan, and the focused regression.
 The implementation commit SHA, non-draft upstream PR URL, final head audit,
 CI state, and review state will be appended after publication. No GitHub issue
 is created or referenced.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5122 (`1d110ec6bd`, 2026-08-28); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

@@ -1,3 +1,5 @@
+import { frontendPhaseMatches, unitsMatchBinary } from "./test262-prepared-request.mjs";
+
 /** Compiler route identity is separate from backend, providers and IR_FIRST. */
 export const IR_COMPILER_PATH_BLOCKER = "ir-only-compiler-api-unavailable";
 export const IR_COMPILER_PATH_REASON =
@@ -78,13 +80,10 @@ export function summarizeTest262CompilerPaths(records, requested) {
         proof.jobId < 0 ||
         !Number.isSafeInteger(proof.workerPid) ||
         proof.workerPid <= 0 ||
-        !Number.isSafeInteger(proof.emittedUnits) ||
-        proof.emittedUnits <= 0 ||
-        !Number.isSafeInteger(proof.binaryBytes) ||
-        proof.binaryBytes <= 8 ||
+        !unitsMatchBinary(proof.emittedUnits, proof.binaryBytes) ||
         !/^[a-f0-9]{64}$/.test(proof.sourceSha256 ?? "")
       )
-        throw new Error("Missing same-job Prepared execution report");
+        throw new Error(`Missing same-job Prepared execution report: ${record.file}`);
     }
     // Syntax/early rejection is conformance evidence for negative tests,
     // independently from constructing and executing a prepared Wasm program.
@@ -99,8 +98,7 @@ export function summarizeTest262CompilerPaths(records, requested) {
         proof.schema !== "test262-prepared-frontend-report-v1" ||
         proof.requestVersion !== 1 ||
         proof.errorType !== "SyntaxError" ||
-        !["parse", "early"].includes(proof.expectedPhase) ||
-        !(proof.expectedPhase === "parse" ? ["syntax", "early"].includes(proof.phase) : proof.phase === "early") ||
+        !frontendPhaseMatches(proof.phase, proof.expectedPhase) ||
         !Number.isSafeInteger(proof.jobId) ||
         proof.jobId < 0 ||
         !Number.isSafeInteger(proof.workerPid) ||
@@ -111,7 +109,7 @@ export function summarizeTest262CompilerPaths(records, requested) {
         !Array.isArray(proof.diagnostics) ||
         proof.diagnostics.length === 0
       )
-        throw new Error("Missing distinct same-job Prepared frontend report");
+        throw new Error(`Missing distinct same-job Prepared frontend report: ${record.file}`);
       verifiedFrontendCases++;
     }
     paths.add(path);

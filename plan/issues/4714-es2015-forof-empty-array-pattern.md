@@ -1,9 +1,10 @@
 ---
 id: 4714
 title: "ES2015 for-of empty array assignment pattern requires GetIterator"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 assignee: codex/4714-es6-forof-empty-array-pattern
 priority: medium
 horizon: s
@@ -101,3 +102,7 @@ Additional checks:
 The compiler change is confined to `src/codegen/statements/for-of-destructuring.ts`
 and is 19 net source LOC (26 additions, 7 deletions), below the 180-line
 budget.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4936 (`b5164ad0ac`, 2026-08-25).

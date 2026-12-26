@@ -8,6 +8,8 @@
  *  - within an activation it is, since the array is a value, and one of a loop body lives for a single pass;
  *  - no other activation may start between the literal and its last use.
  * A literal of constants that nothing writes to needs no such proof: its buffer holds the elements from the start.
+ *
+ * (#9472) The value of a number buffer, which a call was inlined with, is accessed as that buffer.
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
@@ -47,15 +49,14 @@ export function staticArrays(
   registry: AllocSiteRegistry,
 ): IrFunction {
   if (suspendsFunction(fn)) return fn;
-  const arrays = arraysOf(fn);
-  if (arrays.size === 0) return fn;
+  const { arrays, buffers } = arraysOf(fn);
+  if (arrays.size + buffers.size === 0) return fn;
   const definitions = definitionsOf(fn);
   const constantOf = (element: IrValueId): number[] => {
     const definition = definitions.get(element);
     return definition?.kind === "const" && definition.value.kind === "f64" ? [definition.value.value] : [];
   };
   const restarts = new RestartPositions(startsAgain);
-  const buffers = new Map<IrValueId, IrNumberBuffer>();
   for (const [array, { literal, buffer, position, lastUse, isWritten }] of arrays) {
     const { length } = literal.elements;
     const contents = isWritten ? [] : literal.elements.flatMap(constantOf);
@@ -89,9 +90,13 @@ class RestartPositions {
   }
 }
 
-/** The literals of a function whose elements are only read and written by an index in bounds. */
-function arraysOf({ blocks }: IrFunction): ReadonlyMap<IrValueId, ArrayLiteral> {
+/**
+ * The literals of a function whose elements are only read and written by an index in bounds, and the buffers whose
+ * values it has.
+ */
+function arraysOf({ blocks }: IrFunction) {
   const arrays = new Map<IrValueId, ArrayLiteral>();
+  const buffers = new Map<IrValueId, IrNumberBuffer>();
   /** Where the walk stands in each buffer around the instruction it visits. */
   const positions = new Map<readonly IrInstr[], number>();
   const walk = (buffer: readonly IrInstr[], visit: (instr: IrInstr, buffer: readonly IrInstr[]) => void): void => {
@@ -102,7 +107,8 @@ function arraysOf({ blocks }: IrFunction): ReadonlyMap<IrValueId, ArrayLiteral> 
     }
     positions.delete(buffer);
   };
-  const addLiteral = (instr: IrInstr, buffer: readonly IrInstr[]): void => {
+  const addArray = (instr: IrInstr, buffer: readonly IrInstr[]): void => {
+    if (instr.kind === "buffer.value") buffers.set(instr.result!, instr.buffer);
     if (instr.kind !== "vec.new_fixed" || asVal(instr.elementType)?.kind !== "f64") return;
     const position = positions.get(buffer)!;
     arrays.set(instr.result!, { literal: instr, buffer, position, lastUse: position, isWritten: false });
@@ -117,11 +123,11 @@ function arraysOf({ blocks }: IrFunction): ReadonlyMap<IrValueId, ArrayLiteral> 
     if (array.lastUse !== undefined) array.lastUse = positions.get(array.buffer);
   };
   // A block may stand before the one whose values it uses.
-  for (const { instrs } of blocks) walk(instrs, addLiteral);
-  if (arrays.size === 0) return arrays;
+  for (const { instrs } of blocks) walk(instrs, addArray);
+  if (arrays.size === 0) return { arrays, buffers };
   for (const { instrs } of blocks) walk(instrs, addUses);
   for (const block of blocks) for (const value of collectTerminatorUses(block)) arrays.delete(value);
-  return arrays;
+  return { arrays, buffers };
 }
 
 function withBuffers(

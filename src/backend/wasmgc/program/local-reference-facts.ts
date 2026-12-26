@@ -10,7 +10,7 @@ import {
 } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, supertypeOf } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { ForkingMap } from "./forking-map.js";
 
@@ -474,10 +474,7 @@ function referenceAnalysis(mod: PhysicalModuleStorage<NeutralInstr>) {
     const t = types[index]?.definition;
     return t?.kind === "sub" ? t.type : t;
   };
-  const parentOf = (type: number) => {
-    const d = types[type]?.definition;
-    return d?.kind === "sub" ? d.superType : d?.kind === "struct" ? d.superTypeIdx : undefined;
-  };
+  const parentOf = (type: number) => supertypeOf(types[type]?.definition);
   function category(type: number | undefined) {
     if (type === SMALL_INTEGER) return "i31";
     if (type === STRUCT_HEAP_TYPE) return "struct";

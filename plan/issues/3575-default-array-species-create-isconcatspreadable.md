@@ -1,9 +1,10 @@
 ---
 id: 3575
 title: "default lane: ArraySpeciesCreate / @@species / @@isConcatSpreadable for Array methods (concat/splice/slice)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 created: 2026-07-24
-updated: 2026-07-24
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 task_type: feature
@@ -91,3 +92,7 @@ reachable without the full substrate, vs which must wait on it.
    not a Wasm trap.
 4. No regression to the default create fast-path for the common
    (no-`@@species`) case.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

@@ -109,18 +109,17 @@ describe("#7487 — the function site predicate", () => {
     expect(functionTexts(source)).toEqual([]);
   });
 
-  // The parse and the shared check do not report these; the compile's own gates do on the joined source, as for an
-  // eval text, so no source joins and the call keeps the built-in `Function`'s refusal.
+  // The parse and the shared check do not report these. (#9378, #9563) The rewrite of a call asks the compile's own gates
+  // and the parser of the engine.
   it.each([
+    ["`super` outside a method", 'Function("super.x")'],
+    ["`super` through an arrow", 'Function("return () => super.x")'],
     ['`"use strict"` with non-simple parameters', `Function("a = 1", "'use strict'")`],
     ["a duplicate label", 'Function("l: l: ;")'],
     ["strict `with`", `Function("'use strict'; with (o) {}")`],
-    ["`super` outside a method", 'Function("super.x")'],
-    ["`super` through an arrow", 'Function("return () => super.x")'],
-  ])("an early error only the compile's gates report: %s", async (_label, source) => {
-    for (const [, settings] of SETTINGS)
-      expect(errorsOf(await compile(source, settings, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
-  });
+  ])("the SyntaxError of an early error only the compile's gates report: %s", (_label, source) =>
+    agreesWithNode(`var out = "none"; try { ${source}; } catch (e) { out = e.name; }`, true, options),
+  );
 
   // Annex B.1.1: TypeScript parses `a <!--b` as `a < !(--b)`, so a text that may hold one makes no source, for both
   // kinds (`hasHtmlLikeComment`), and the call keeps its refusal: the built-in `Function`'s, or the eval provider's.
@@ -363,34 +362,36 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     );
   });
 
-  it("keeps today's refusal for a site that is none", async () => {
+  it("throws for a site that is none", async () => {
     for (const source of [`Function("'use strict'; 010");`, 'Function("l: l: ;");'])
-      expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
+      expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([]);
   });
 });
 
 describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admission)", () => {
+  /** (#9742) Parameters whose first pattern names one of the second before its binding: valid, and not lowered. */
+  const UNLOWERED = '"{ a = () => b }, { b }"';
   const binary = async (source: string) => (await compile(source, options, undefined, "refuse")).binary;
 
   // RV-PR7556 finding 5: a failing Function text must not take the eval texts with it.
   it.each(SETTINGS)("keeps the eval texts when a Function text fails (%s)", async (_setting, settings) => {
     // (#8958) The eval text stands in its caller, so no script of its own joins; `sourcesOf` runs the program.
-    // The tagged template is a valid Function body whose IR unit cannot lower.
-    const source = 'if (eval("1;") !== 1) throw 1;\ndo { break; Function("tag", "return tag`x`"); } while (false);';
+    const source = `if (eval("1;") !== 1) throw 1;\n${deadSites(`Function(${UNLOWERED}, "return a();");`)}`;
     expect(await sourcesOf(source, settings)).toEqual(["test.js"]);
   });
 
   it("compiles a never-run site whose body does not lower exactly as without the site", async () => {
     // The parenthesized parameter string prevents the comparison source from becoming a literal site.
-    const site = await binary(deadSites('Function("tag", "return tag`x`");'));
-    const none = await binary(deadSites('Function(("tag"), "return tag`x`");'));
+    const site = await binary(deadSites(`Function(${UNLOWERED}, "return a();");`));
+    const none = await binary(deadSites(`Function((${UNLOWERED}), "return a();");`));
     expect(site).toBeDefined();
     expect(site).toEqual(none);
   });
 
   it("answers a reached site whose body does not lower with the body's own refusal", async () => {
-    expect(errorsOf(await compile('Function("tag", "return tag`x`")();', options, undefined, "refuse"))).toEqual([
-      "ir/from-ast: tagged template in code run on demand (__js2wasm_dynamic_function_0)",
+    const source = `Function(${UNLOWERED}, "return a();")({}, {});`;
+    expect(errorsOf(await compile(source, options, undefined, "refuse"))).toEqual([
+      "ir/from-ast: a parameter reads a binding in its TDZ (__js2wasm_dynamic_function_0)",
     ]);
   });
 });

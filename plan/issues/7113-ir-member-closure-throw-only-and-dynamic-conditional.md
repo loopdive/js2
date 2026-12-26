@@ -1,10 +1,11 @@
 ---
 id: 7113
 title: "IR: throw-only member closures (void plan) and dynamic-arm conditional values"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-21
-updated: 2026-10-27
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: hard
@@ -636,3 +637,7 @@ No new claim traps. The only claimed `illegal cast` rows are main's own `m == 1`
 are identical on main.
 
 **Bytes:** unoptimized output is identical on 111 units × native gc, standalone, wasi and fast.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `ccec9aae8e` (2026-10-27).

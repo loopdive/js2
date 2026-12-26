@@ -31,7 +31,12 @@ import { performance } from "node:perf_hooks";
 import { Session } from "node:inspector";
 
 import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "../src/benchmarks/prepared-compile.ts";
-import { acornDriverProgram, packageDriverProgram, resolvedDriverProgram } from "./lib/npm-compat-driver-program.mjs";
+import {
+  acornDriverProgram,
+  packageDriverProgram,
+  packagePerfEntry,
+  resolvedDriverProgram,
+} from "./lib/npm-compat-driver-program.mjs";
 import { optimizeBinaryAsync } from "../src/optimize.ts";
 
 import { loadRuntimeInput } from "../tests/dogfood/acorn-runtime-input.mjs";
@@ -91,6 +96,7 @@ import {
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
 import { COOKIE_OPS } from "../tests/dogfood/cookie-ops.mjs";
 import {
+  checksumMismatch,
   failedPerfLane,
   measureStandalonePerf,
   mergeNpmPerfHistory,
@@ -591,19 +597,16 @@ async function measurePreparedLane(lane) {
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
-  if (!Object.is(actualChecksum, expectedChecksum)) {
-    return fail(
-      "result-mismatch",
-      `checksum mismatch: Wasm ${String(actualChecksum)}, Node ${String(expectedChecksum)}`,
-      { phase: "checksum", ...checked },
-    );
-  }
+  const mismatch = checksumMismatch(actualChecksum, expectedChecksum);
+  if (mismatch) return fail("result-mismatch", mismatch, { phase: "checksum", ...checked });
 
   try {
     if (profileRuntime === "wasm") await captureRuntimeProfile(() => invokeWasmBatch(1));
     if (profileRuntime === "node") await captureRuntimeProfile(() => nodeBatch(1));
+    const result = measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode });
+    if (result.status !== "measured") return { ...checked, compilerPath: PREPARED_COMPILER_PATH, ...result };
     return {
-      ...measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode }),
+      ...result,
       ...(await measureLaneCold(lane, binary)),
       compilerPath: PREPARED_COMPILER_PATH,
       ...checked,
@@ -810,11 +813,6 @@ function packagePerfFailure(spec, diagnostic) {
   return packagePerfRecord(spec.sampleOp, lanes);
 }
 
-function packageSpecifierFor(setup) {
-  const entry = relative(setup.root, setup.entryModulePath).split("\\").join("/");
-  return `./${entry.replace(/^\.\//, "")}`;
-}
-
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
 /**
  * Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. The child's
@@ -881,10 +879,11 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   }
   // (#6660) Without the native module there is no checksum oracle. Each lane still runs its own compile so the
   // record shows ITS compile status, and only the unmeasurable checksum is attributed to the missing oracle.
+  const entry = packagePerfEntry(setup, spec);
   let nativeModule;
   let oracleFailure;
   try {
-    nativeModule = await import(pathToFileURL(setup.entryModulePath).href);
+    nativeModule = await import(entry.url);
   } catch (error) {
     oracleFailure = `native package import failed: ${errorText(error)}`;
   }
@@ -894,11 +893,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     const dynamic = inputMode === "runtime-dynamic";
     let program;
     try {
-      program = await resolvedDriverProgram(
-        setup.root,
-        lane,
-        buildNpmCompatPerfDriver(spec, packageSpecifierFor(setup), lane),
-      );
+      program = await resolvedDriverProgram(setup.root, lane, buildNpmCompatPerfDriver(spec, entry.specifier, lane));
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }
@@ -1195,7 +1190,6 @@ async function buildPackageEntry({
     shape,
     compile: report.compile,
     validation: report.validation,
-    capabilities: report.capabilities ?? null,
     // True when the published entry module is a re-export barrel with no
     // implementation of its own, so `compile`/`validation` above describe the
     // barrel rather than the package's code. Consumers must not present that

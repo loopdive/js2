@@ -1,10 +1,11 @@
 ---
 id: 6427
 title: "A compiled closure has no `name` carrier in gc/host mode — and no exact §15.1.5 `length` for a defaulted parameter"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-09-12
-updated: 2026-09-12
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -93,3 +94,7 @@ pointer instead of by index, and it already carries the §15.1.5 `length`.
 2. `(a, b = 1) => a` reports `length === 1`.
 3. hono `src/helper/dev/index.test.ts` improves beyond slice 1's 4/8.
 4. Module-size delta measured and quoted; no suite regresses.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

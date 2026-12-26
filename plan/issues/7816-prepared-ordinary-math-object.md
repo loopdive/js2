@@ -1,9 +1,10 @@
 ---
 id: 7816
 title: "Prepared standalone: give an escaping Math object its ordinary properties"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -74,3 +75,7 @@ byte-for-byte identical artifacts. These results cover specific inputs and do no
 [Original public main result](https://github.com/loopdive/js2/actions/runs/47547168776) ·
 [Frozen checkpoint](https://github.com/loopdive/js2/pull/7809) ·
 [ECMA-262 2026 Math object](https://tc39.es/ecma262/2026/multipage/numbers-and-dates.html#sec-math-object)
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7946 (`c1a1758ac5`, 2026-12-07).

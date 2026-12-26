@@ -1,11 +1,11 @@
 ---
 id: 2026
 title: "classes are not first-class values: new K() on a parameter throws 'No dependency provided for extern class', .constructor identity broken"
-status: in-progress
+status: ready
 assignee: ttraenkler/cs-2158
 sprint: 63
 created: 2026-06-10
-updated: 2026-07-20
+updated: 2026-12-25
 completed: 2026-06-18
 priority: medium
 feasibility: hard
@@ -508,3 +508,7 @@ array-literal spread path are unchanged.
   Node 24 / Unicode 16 rather than the pinned Node 25 / Unicode 17 contract;
   the before/after diagnostic signature is still useful implementation
   evidence, but must not be compared with CI pass-rate baselines.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-21. The open points above are unchanged.

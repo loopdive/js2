@@ -1,10 +1,11 @@
 ---
 id: 5190
 title: "`exec()` result `.index`/`.input` read is broken in the HOST lane — the second #5204 defect behind the 224-row cluster"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-29
-updated: 2026-08-29
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -93,3 +94,7 @@ export function test() { var m = /b/.exec("abc"); return m.index; } // → 1
   and `regexp-builtin-exec-v-u-flag.js` passes for the right reason.
 * A regression test that asserts a **non-zero** match index, so a constant-`0`
   read cannot pass it.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

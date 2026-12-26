@@ -1,10 +1,11 @@
 ---
 id: 7213
 title: "`sort.call` on a typed object literal: field types refuse sorted values, and leftovers"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: hard
@@ -58,3 +59,7 @@ APIs, so it needs session A's agreement under the #6583 constraint.
 3. Fix items 4–7, which are independent of sort.
 4. Tests on gc, standalone and wasi against node for every item. Add a wasi
    test of the write-back once wasi can reach it.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7213.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

@@ -1,7 +1,8 @@
 ---
 id: 6971
 title: "standalone: instances of an ON-DEMAND fnctor (escape-gate-unapproved constructor) have no `$bag` slot, so every one that grows a property is prepended to the never-pruned `$ClosurePropEntry` registry and every bag lookup walks it (Octane deltablue ~35 % in `__closure_bag_lookup`)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 created: 2026-10-11
 priority: high
@@ -114,3 +115,7 @@ chain), `__fnctor_proto_start` ~4 %. Per-rep time is flat across 2/10/40 reps,
 so nothing grows any more. Closing the remaining ~1000x needs inline caching or
 typed method dispatch on the prototype chain — an object-model change, out of
 scope here.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-12. The open points above are unchanged.

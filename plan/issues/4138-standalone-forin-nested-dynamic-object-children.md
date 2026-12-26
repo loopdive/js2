@@ -1,7 +1,9 @@
 ---
 id: 4138
 title: "standalone: for…in over a nested dynamic object misses children — generic AST walk visits 1 of N nodes"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: Backlog
 priority: high
 goal: standalone-gap
@@ -79,3 +81,7 @@ still never enumerated.
 
 - The repro above returns 3 on `--target standalone` (and gc).
 - acorn self-parse AST checksum matches node acorn on the same source.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4138.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `77f080d040` (2026-08-03).

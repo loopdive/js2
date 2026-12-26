@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { compile, compileMulti, type CompileResult } from "../src/index.js";
 import { instantiateStandalone } from "../website/playground/standalone-embedder.js";
+
+// The playground names no compiler path, so these tests take the default of a user.
+beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
 
 // (#8059, #9261) Every example of the playground, compiled and run as the playground does it, on both backends. The
 // default example, the calendar, is in tests/playground-example.test.ts.
@@ -19,17 +22,16 @@ function newPage(): HTMLElement {
 async function printed(result: CompileResult): Promise<string[]> {
   expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
   const lines: string[] = [];
-  const { exports, flushStdout } = await instantiateStandalone(result, {
+  const { exports } = await instantiateStandalone(result, {
     dateNow: () => Date.now(),
     onStdout: (line) => lines.push(line),
   });
   await (exports.main as () => unknown)();
-  flushStdout();
   return lines;
 }
 
 describe.each(["standalone", "linear"] as const)("playground examples on %s", (target) => {
-  const options = { ir: true, target, deferTopLevelInit: true };
+  const options = { target, deferTopLevelInit: true };
 
   it("algorithms.ts prints its results and needs no imports", async () => {
     const result = await compile(read("js/algorithms.ts"), options);
@@ -93,24 +95,20 @@ describe.each(["standalone", "linear"] as const)("playground examples on %s", (t
 it("stops a program's timers", async () => {
   const source = `export function main(): void { setInterval(() => { console.log("tick"); }, 5); }`;
   const lines: string[] = [];
-  const program = await instantiateStandalone(await compile(source, { ir: true, target: "standalone" }), {
+  const program = await instantiateStandalone(await compile(source, { target: "standalone" }), {
     onStdout: (line) => lines.push(line),
   });
   (program.exports.main as () => void)();
-  await vi.waitFor(() => {
-    program.flushStdout();
-    expect(lines.length).toBeGreaterThan(1);
-  });
+  await vi.waitFor(() => expect(lines.length).toBeGreaterThan(1));
   program.stop();
   const ticks = lines.length;
   await new Promise((resolve) => setTimeout(resolve, 50));
-  program.flushStdout();
   expect(lines.length).toBe(ticks);
 });
 
-it("shows what top-level code printed and threw", async () => {
+it.each(["standalone", "linear"] as const)("shows what top-level code printed and threw on %s", async (target) => {
   const source = `console.log("first"); if (Date.now() > 5) throw new RangeError("too far");`;
-  const result = await compile(source, { ir: true, target: "standalone", deferTopLevelInit: true });
+  const result = await compile(source, { target, deferTopLevelInit: true });
   const lines: string[] = [];
   const run = instantiateStandalone(result, { dateNow: () => 7, onStdout: (line) => lines.push(line) });
   await expect(run).rejects.toThrow(RangeError);
@@ -118,7 +116,7 @@ it("shows what top-level code printed and threw", async () => {
 });
 
 it("refuses a program that needs an import no embedder capability owns", async () => {
-  const result = await compile("export function f(): number { return 1; }", { ir: true, target: "standalone" });
+  const result = await compile("export function f(): number { return 1; }", { target: "standalone" });
   const imports = [{ module: "env", name: "hostOnly", kind: "func", intent: { type: "date_now" } } as const];
   await expect(instantiateStandalone({ ...result, imports })).rejects.toThrow(/does not provide: env::hostOnly/);
 });

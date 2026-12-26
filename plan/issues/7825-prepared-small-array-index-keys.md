@@ -1,10 +1,11 @@
 ---
 id: 7825
 title: "Reuse hashed string keys for small Prepared Array indices"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: high
@@ -37,3 +38,7 @@ Raw and O4 matched 23 reference ASTs and Deno core. O4 matched all 41,890 Acorn 
 - The emitted required Prepared own-name fixture keeps its result and uses the unsigned cache branch in the native Array formatter. A fixture with no Arrays and a fixture with an Array but no index-key formatter produced exact baseline bytes. All 51 historical hosted/direct artifact pairs matched.
 - TypeScript, source-size and function-size budgets, coercion-site and checker-use ratchets, preservation witnesses, and import-cycle checks passed. The separate runtime-retirement audit reports the same two unresolved dynamic imports on pristine main and on this change.
 - Independent source review approved the final patch. The pool holds non-null native strings and uses the existing raw WTF-16 initializer.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `abfdebb3af` (2026-12-05).

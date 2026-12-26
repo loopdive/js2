@@ -1,10 +1,11 @@
 ---
 id: 7205
 title: "`C.#x` with the class constructor as receiver returns a value instead of throwing TypeError"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -38,3 +39,7 @@ accept the singleton.
    singletons throw TypeError.
 2. Tests on all 3 lanes against node, for reads, writes and private method
    calls with C, C.prototype and a subclass constructor as the receiver.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7205.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

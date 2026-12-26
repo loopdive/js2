@@ -8,12 +8,12 @@ import {
   FRESH_RECORD_VALUES,
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { inspectReceiverSites, literalLocals } from "./receiver-helper-sites.js";
+import { inspectReceiverSites, literalOperands } from "./receiver-helper-sites.js";
 import { guardExistingRecord } from "./compact-record-access.js";
 import { loadValue, recordSlots, RECORD_WIDTH, type RecordLayout } from "./compact-record-storage.js";
 
@@ -119,7 +119,7 @@ export function compactReadPositions(
 
   const matches = directCallMatcher(mod);
   for (const fn of mod.functions) {
-    let locals: ReturnType<typeof literalLocals> | undefined;
+    const literalOf = literalOperands(fn);
     inspectReceiverSites(fn, (ops, i, op) => {
       const mode = d.initializers.find((target) => matches(op, target));
       if (mode === undefined) return;
@@ -136,13 +136,7 @@ export function compactReadPositions(
         return;
       const keys: number[] = [];
       for (let position = 0; position < width; position++) {
-        const operand = ops[first + position];
-        const key =
-          operand?.op === "global.get"
-            ? operand.index
-            : operand?.op === "local.get"
-              ? (locals ??= literalLocals(fn)).get(operand.index)
-              : undefined;
+        const key = literalOf(ops[first + position]);
         if (key === undefined || !literalPropertyKey(mod.globals[key], d.hashedString)) return;
         keys.push(key);
       }
@@ -268,6 +262,6 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
     }
     return out;
   };
-  const functions = mod.functions.map((fn, i) => (i === fused ? fn : { ...fn, body: rewrite(fn.body) }));
+  const functions = mod.functions.map((fn, i) => (i === fused ? fn : withBody(fn, rewrite(fn.body))));
   return extra.length ? { ...mod, functions: [...functions, ...extra] } : mod;
 }

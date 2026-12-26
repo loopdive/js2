@@ -1,10 +1,11 @@
 ---
 id: 2168
 title: "Cross-developer issue-assignment lock (humans + agents, no CI churn)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-06-15
-updated: 2026-06-15
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -89,3 +90,7 @@ prefix / `--force` steal).
 - [x] Agent names are github-account-prefixed.
 - [x] developer/senior-developer protocols + schema document the flow.
 - [ ] First real claim against `origin` bootstraps the ref (pending first use).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 1489 (`6c9dd15dbf`, 2026-06-15).

@@ -3,7 +3,7 @@
 export function area(width: number, height: number): number { //| area(): from TypeScript, the file shows it too
                                                       //| width: annotated, not proven
                                                       //| height: annotated, not proven
-  const size: number = width * height;                //| size: from TypeScript, the file shows it too
+  const size: number = width * height;
   return size;
 }
 

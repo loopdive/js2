@@ -1,9 +1,10 @@
 ---
 id: 8058
 title: "Delete the retired JS-host CI jobs and their host-only scripts (slice 5 of #8057)"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -93,3 +94,7 @@ Measured on main `8705b0ba` (2026-12-16), workflows parsed with `yaml`:
 ## Result
 
 Pending merge.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `59056d4d7f` (2026-12-16).

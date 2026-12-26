@@ -76,7 +76,13 @@ classic endpoint (`gh api repos/loopdive/js2wasm/branches/main/protection`) answ
 
 ### Optional / informational checks (NOT required to merge)
 
-None of these runs on a pull request any more (#7558): the `ci.yml` jobs
+**What a pull request runs before the queue (#9619):** the cheap gate also runs the ratchets of the queue's `ir` and
+`ratchets` lanes (`scripts/hooks/quality-ratchets.sh --all`, under a minute), and, unless the PR is a draft,
+`quality-lane (root-tests, n/3)` runs the root test files the PR changes on its merge with main. Neither is a verdict
+of its own in the ruleset, but the enqueue sweep skips a PR with a red one and waits for a running one. The push hook
+runs the same checks; many clones do not have it installed.
+
+None of the following runs on a pull request (#7558): the `ci.yml` jobs
 run in `merge_group` and on push, the path-filtered lanes on push to `main`
 only (detected after merge). A failure here does not block a merge.
 
@@ -485,6 +491,7 @@ Owner decision, 2026-11-26.
 | `merge_group` | IR path (`TEST262_COMPILER_PATH=ir`, standalone), every edition through `gatedThrough` (`scripts/test262-current-edition.json`: ES5 and ES2015, 80 shards, #8864, #9012) | **gate**: fails when a test of those editions went pass → not-pass against the IR measurement of the group's `base_sha` |
 | `push` to main | the IR edition measurement only when the queue did not measure this SHA; and (#7537) the legacy lane's **completed editions** (ES5, 16 shards, 8 at a time, providers built), never promoted. One lane at a time: a waiting merge is replaced by a newer one (#8833) | the completed-edition check: per test against the previous push's `test262-legacy-completed-measurement`, re-checked once; a confirmed failure turns main red and labels the merged PR(s) (phase 1: label and alarm only, see below) |
 | `schedule` (**daily**, 21:17 UTC) / dispatch | full legacy matrix (102 shards) with the high-water floor, edition ratchet and #1897 guard, then `promote-baseline`; full-corpus IR measurement. Both matrices run at `max-parallel: 20`, so about 80 of the ~120 runners stay free for the merge queue (#8913) | the legacy gates; a breach fails the scheduled run, blocks promotion, and names the commits since the last green full run (daily or `full_run` dispatch). `-f full_run=true` runs this same job set by hand |
+| dispatch with `compiler_path_measurement` and `linear_memory`, every two hours from `test262-ir-site-refresh.yml` (#9060, #9668) | the full corpus on the IR path for WasmGC and for linear memory: each program is prepared once and lowered twice, 256 shards at `max-parallel: 100`. Two artifacts, `test262-ir-standalone-measurement` and `test262-ir-linear-measurement`, which the site publishes. The compile time of both is in the rows of WasmGC (`compile_ms`), so do not compare it with that of other runs | none |
 
 **Edition measurement details:**
 
@@ -712,6 +719,12 @@ inline gate from #1951). Its rule is:
 > **defer** ⟸ the queue is _positively_ busy **and** the artifact is
 > _positively_ fresh. Everything else proceeds.
 
+With `--wait-minutes` (#9610, used by `benchmark-refresh.yml`) a push past the
+staleness floor waits until the oldest merge group is at most two minutes old, which
+is right after a round has landed. On 2026-12-25 at 22:49Z a push in the middle of a
+round threw away 15 minutes of checks of eight PRs. When no such moment comes, the
+push is left to the next run (#9804), unless the artifact is older than twice the floor.
+
 Two design points that are easy to get wrong:
 
 - **Fail-open is correct here, and it is not a violation of "a detector must be
@@ -829,12 +842,24 @@ admin-merging a few green low-risk PRs (repeated pushes to `main` rebuild
 all groups on fresh bases) — **not** a ruleset disable/re-enable, which can
 deepen the wedge. See the `project_dev_session_infra_gotchas` fix ladder.
 
+### Conflicts are found before the queue (#9584)
+
+A PR that conflicts with one ahead of it used to sit in the queue unbuilt, with its
+branch locked, until the other one landed; only then was the conflict visible.
+The sweep now merges a ready PR with the queued ones that share a file with it, and
+leaves it out while one conflicts: `skip (conflicts-with-queued:#9405 (shared: …))`.
+It writes a comment on the PR, once per head, also for a conflict with `main`.
+
+**What to do:** merge the PR named there into your branch at once and push. Your PR is
+then queued right behind it and lands in the same round.
+
 ### The labels `priority` and `queue-check` (#9498)
 
 **`priority`** — while an open PR carries it, `auto-enqueue` leaves every other PR
-that changes one of the same files out of the queue (`plan/` and `dashboard/`
-do not count). All other PRs keep landing, and labelled PRs go first. The log of
-the sweep names the PR waited for: `skip (waits-for-priority:#9337 (3 shared files, such as …))`.
+that conflicts with it out of the queue (#9579: a real merge conflict between the
+two heads; sharing a file is not enough). All other PRs keep landing, and labelled
+PRs go first. The log of the sweep names the PR waited for:
+`skip (waits-for-priority:#9337 (they conflict; shared: …))`.
 
 - It counts while the PR is **open**, also as a draft or on `hold`: a PR that fell out
   of the queue is overtaken exactly then. Take the label off a PR that is not
@@ -1220,15 +1245,13 @@ run on `pull_request` with their former `types:`:
 - `auto-arm-merge` and `passive-stack-retarget` need secrets, so their jobs
   carry the guard
   `github.event.pull_request.head.repo.full_name == github.repository`.
-  - A fork PR is not armed. The auto-enqueue sweep still enqueues it.
   - The retarget helper refuses a fork child before it takes the
     `stack-retarget-pending` label, so no label waits on a release that a fork
     cannot run.
 - `auto-arm-merge` also runs on `synchronize`. GitHub runs no `pull_request`
   workflow while a PR has a merge conflict, so the push that resolves the
-  conflict re-enforces a `hold` added meanwhile. As a side effect, every push
-  re-arms an unheld PR, including one a human disarmed without a label. `hold`
-  is the sanctioned way to stop a PR.
+  conflict re-enforces a `hold` added meanwhile. It only takes held PRs and drafts
+  out of the queue; since #9584 it arms no auto-merge.
 - A PR with a merge conflict gets no `cla-check` until it merges `main`, which
   it must do before the queue anyway.
 - `tests/issue-7917-no-pull-request-target.test.ts` pins all of this.
@@ -1328,6 +1351,32 @@ change `src/` are measured. It runs in the queue, not on main.
   speed-regression-allow:
     - richards # 2026-12-25: <why>
   ```
+
+### npm packages in the queue (#9679) — a lane, not a seventh context
+
+`quality-lane (npm)` compiles the packages of `scripts/npm-corpus/guard.jsonl` and compares their calls with that file.
+It fails when a package has no program any more (refused, or more than three times its compile time there plus a
+minute), when a call that was right is not, or when a call gives a new wrong answer. Only entries that change `src/`
+or the corpus are measured. It runs in the queue, not on main; all packages run once a day (`npm-sample-calls.yml`).
+
+- Reproduce: `node scripts/npm-corpus/install.mjs && pnpm run check:npm [--packages qs,react]`.
+- After an intended change or an improvement, copy the rows of `.tmp/npm-guard.jsonl` into `guard.jsonl`, the slowest
+  package first, so that no long compile starts last.
+
+### Temporal, Intl, libraries and linear memory in the queue (#9796) — two lanes, not new contexts
+
+The queue's test262 run ends at ES2015 and measures WasmGC only. Two lanes cover a fixed sample of the rest, for entries
+that change `src/` or what runs the sample. They run in the queue, not on main:
+
+- `quality-lane (library)` compiles the Temporal and Intl library ahead, as the full runs do, and runs the test262 files
+  of `scripts/library-guard/compiled-library.txt` on it. Those of `both-memories.txt` run on WasmGC and linear memory.
+- `quality-lane (library-tests)` runs the root test files of `scripts/library-guard/root-tests.txt`.
+
+Every listed file has to pass, so a file joins only when it is green on main: a red one parks every PR.
+
+- Reproduce: `pnpm run check:library` (about 5 min on 4 cores, needs the test262 submodule), or
+  `sh scripts/hooks/changed-root-tests.sh --run-list scripts/library-guard/root-tests.txt`.
+- When a test is wrong on purpose, take its line out in the same PR and give the reason in the PR's issue file.
 
 `benchmark-refresh.yml` (the playground perf gate) is not in the required-
 checks list but its `pull_request` event path is a hard fail on regression

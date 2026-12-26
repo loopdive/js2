@@ -1,10 +1,11 @@
 ---
 id: 5188
 title: "Standalone: user @@iterator returning another iterable's iterator (IterRec delegation) yields zero elements"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-29
-updated: 2026-08-29
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -181,3 +182,7 @@ All five ratchet gates green.
 
 - #5138 (typedarray wave 1) — followUps §1 is the origin of this issue.
 - #2038 / #3119 / #3075 / #3132 / #3164 — the IterRec kind-tag taxonomy.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `39d306d312` (2026-08-29); the test262 file it names passes in the standalone baseline of 2026-12-25.

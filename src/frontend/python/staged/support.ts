@@ -1,0 +1,106 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The two modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
+import { dictOf } from "./dicts.js";
+import { collected } from "./loops.js";
+import { KERNELS } from "./torch/kernels.js";
+import { refuse } from "../diagnostics.js";
+import type { Node } from "../syntax.js";
+import type { Evaluator } from "./evaluator.js";
+import { calculated } from "./scalars.js";
+import {
+  type Arguments,
+  type Builtin,
+  Cells,
+  bool,
+  type ClassObject,
+  type Instance,
+  int,
+  isNumber,
+  isScalar,
+  ListObject,
+  ModuleObject,
+  NONE,
+  type Scalar,
+  str,
+  type Tuple,
+  typeName,
+  type Value,
+} from "./values.js";
+
+/** What each kernel gives, as its declaration in C says: an address is an integer here. */
+const RESULTS: ReadonlyMap<string, "int" | "float"> = new Map(
+  [...KERNELS.matchAll(/^(int |float |void \*)kernel_(\w+)/gm)].map(([, type, name]) => [
+    name!,
+    type === "float " ? "float" : "int",
+  ]),
+);
+
+/** Any name is a kernel: the translation of the program that is left finds out whether there is one. */
+export function kernelModule(run: () => Evaluator): ModuleObject {
+  const cells = new (class extends Cells {
+    override get(name: string): Value {
+      return { kind: "builtin", name, call: ({ values }, at) => called(run(), name, values, at) };
+    }
+  })();
+  return new ModuleObject("_kernels", cells, "library");
+}
+
+/** The name of a kernel in the program that is left. */
+const KERNEL_PREFIX = "kernel_";
+
+const called = (run: Evaluator, name: string, values: readonly Value[], at: Parameters<Builtin["call"]>[1]): Value => {
+  const { residual } = run;
+  const args = values.map((value) =>
+    residual.of(
+      isScalar(value) && isNumber(value) ? value : refuse(`a kernel takes numbers, not ${typeName(value)}`, at),
+    ),
+  );
+  residual.kernels.add(KERNEL_PREFIX + name);
+  const call = residual.call(KERNEL_PREFIX + name, args);
+  const type = RESULTS.get(name);
+  if (type) return residual.hold(type, call);
+  residual.emit({ kind: "expression", value: call });
+  return NONE;
+};
+
+const nameIn = (value: Value | undefined, at: Node): string =>
+  value?.kind === "str" ? value.value : refuse("this takes a name", at);
+
+export function stagedModule(run: () => Evaluator): ModuleObject {
+  const calls: Readonly<Record<string, (args: Arguments, at: Parameters<Builtin["call"]>[1]) => Value>> = {
+    /** The decorator of a class whose instances never change: see `ClassObject.isValue`. */
+    value: ({ values: [type] }) => {
+      (type as ClassObject).isValue = true;
+      return type!;
+    },
+    /** What the object itself has, without its class. */
+    attributes: ({ values: [object] }) => dictOf((object as Instance).cells),
+    annotations: ({ values: [type] }) => new ListObject((type as ClassObject).annotated.map(str)),
+    defines: ({ values: [type, name] }, at) => bool((type as ClassObject).cells.has(nameIn(name, at))),
+    /** The tuple as a `torch.Size`. */
+    size: ({ values: [sizes] }) => ({ ...(sizes as Tuple), shownAs: "torch.Size" }),
+    /** A product that is the same variable for the same factors in any order. */
+    product: ({ values: [factors] }, at) => {
+      const all = run().iterate(factors!, at) as readonly Scalar[];
+      const constants = all.reduce((total, factor) => (factor.kind === "int" ? total * factor.value : total), 1);
+      const others = all.flatMap((factor) => (factor.kind === "dynamic" ? [factor] : []));
+      others.sort((left, right) => (left.name < right.name ? -1 : 1));
+      return others.reduce<Scalar>(
+        (total, factor) => calculated(run().residual, "*", total, factor, at)!,
+        int(constants),
+      );
+    },
+    /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there. */
+    indices: ({ values: [count] }, at) => {
+      const { residual } = run();
+      const number = count as Scalar;
+      if (number.kind !== "dynamic") return { kind: "range", start: int(0), stop: number, step: int(1) };
+      return residual.once(`indices ${number.name}`, () =>
+        collected(run(), residual.call("range", [residual.of(number)]), residual.fresh("int"), at, (index) => index),
+      );
+    },
+  };
+  const cells: Cells = new Cells(Object.entries(calls).map(([name, call]) => [name, { kind: "builtin", name, call }]));
+  cells.set("float", { kind: "builtin", name: "float", call: () => NONE });
+  return new ModuleObject("_staged", cells, "library");
+}

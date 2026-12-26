@@ -1,9 +1,10 @@
 ---
 id: 5311
 title: "A closed struct crossing into an `any` position is opaque — no property read, no enumeration"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-09-03
-updated: 2026-09-03
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -107,3 +108,7 @@ A/B across all 24 curated packages:
 The three snippets above, compiled with `compileAndRunHost`. Standalone shares
 the defect for the `any`-parameter cases; only the direct-receiver case (#5310)
 differed between targets.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5311.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

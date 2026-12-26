@@ -1,7 +1,8 @@
 ---
 id: 6958
 title: "standalone: call-site parameter inference types a param as `$__fnctor_F` from one typed call site, but the body (or another allocation site) supplies a non-`F`-struct instance — the externref→struct coercion silently yields null (Octane earley-boyer `sc_display(o, p)`: `p = SC_DEFAULT_OUT` after a `new sc_StringOutputPort()` site)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 created: 2026-10-10
 priority: high
@@ -183,3 +184,7 @@ narrowing to `externref` still gives `0`.
   coercion) lives in `type-coercion.ts`, which is out of this slice's scope.
 - Earley returns `0` instead of `132`. This is a new, separate root cause and has
   not been triaged.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

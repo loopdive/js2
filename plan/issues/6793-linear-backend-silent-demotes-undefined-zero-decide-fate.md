@@ -1,10 +1,10 @@
 ---
 id: 6793
 title: "linear backend: `undefined` is `0` (silent wrong results), the IR overlay swallows compiler throws as silent demotes, 0 commits in the last ~900, nothing required in CI — decide its fate"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-09-30
-updated: 2026-10-02
+updated: 2026-12-25
 assignee: "ttraenkler/claude-dev-6793"
 branch: "claude/issue-6793-linear-silent-demote"
 priority: high
@@ -182,3 +182,6 @@ experimental warning, README/FAQ/`docs/cli.md`, making `linear-tests` /
 in `compileLinearIrFunctions` (it only skips signature pre-seeding; the same function
 still goes through the build stage, which now surfaces its throw).
 
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

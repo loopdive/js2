@@ -75,6 +75,13 @@ const PROGRAMS: Record<string, string | ProgramWithFunctions> = {
     `${IS_NEGATIVE} const FLOATS = new Float64Array(8);`,
     `${loop("FLOATS[i & 7] = (i - 20) % 4;", 20)} return isNegative(FLOATS[0]);`,
   ],
+  "a signed zero handed through a recursive call, a global and a buffer": [
+    `${IS_NEGATIVE} ${FLIP}
+     function readSaved() { return isNegative(savedZeros[0]); }
+     function save(x) { position = flip(x, 2); savedZeros[0] = position; }
+     const savedZeros = new Float64Array(1);`,
+    `let n = 0; ${loop("save((i - 20) % 4); n = (n * 2 + readSaved()) | 0;", 21)} return n;`,
+  ],
   "a parameter and a result": [
     `${IS_NEGATIVE} ${FLIP}`,
     `let n = 0; ${loop("n = n * 2 % 1000003 + isNegative(flip((i - 20) % 4, 3));")} return n;`,

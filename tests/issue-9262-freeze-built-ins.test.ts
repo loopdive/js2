@@ -34,6 +34,7 @@ const CHANGES: Record<string, string> = {
   "a method of a constructor": "Object.keys = () => 7;",
   "a function of a namespace": "Math.floor = () => 7; JSON.parse = () => 7;",
   "a property of a built-in method": "Array.prototype.map.extra = 1;",
+  "a property of a function from a library": "Iterator.zip.extra = 1;",
   "a method of functions": "Function.prototype.call = () => 7;",
   "a method of promises": "Promise.prototype.then = () => 7;",
   "a symbol key": "Array.prototype[Symbol.iterator] = 1;",
@@ -219,17 +220,12 @@ describe("#9262 the option", () => {
   it("is a flag of the command line", async () => {
     const directory = mkdtempSync(join(tmpdir(), "js2-9262-"));
     try {
-      writeFileSync(join(directory, "main.js"), source);
-      const cli = [
-        resolve("src/cli.ts"),
-        join(directory, "main.js"),
-        "--freeze-built-ins",
-        "--no-optimize",
-        "-o",
-        directory,
-      ];
+      // The program holds its file's name, in the error of a built-in it cannot call.
+      const fileName = join(directory, "main.js");
+      writeFileSync(fileName, source);
+      const cli = [resolve("src/cli.ts"), fileName, "--freeze-built-ins", "--no-optimize", "-o", directory];
       execFileSync(process.execPath, ["--import", "tsx", ...cli], { stdio: "pipe" });
-      const same = await compile(source, { fileName: "main.js", allowJs: true, freezeBuiltIns: true });
+      const same = await compile(source, { fileName, allowJs: true, freezeBuiltIns: true });
       expect(readFileSync(join(directory, "main.wasm")).length).toBe(same.binary.length);
     } finally {
       rmSync(directory, { recursive: true, force: true });

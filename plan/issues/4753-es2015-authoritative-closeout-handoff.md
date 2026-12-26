@@ -1,9 +1,9 @@
 ---
 id: 4753
 title: "ES2015 authoritative Test262 close-out handoff"
-status: in-progress
+status: ready
 created: 2026-08-26
-updated: 2026-08-26
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -260,3 +260,7 @@ Draft PR #5010 currently includes issue #4760 checkpoint `01eae69d7` (four
 host Promise reaction thenable regressions fixed) and issue #4759 checkpoint
 `1c1ba7574` (module-namespace self-import binding linked in both lanes). Issues
 #4758, #4759, #4760, and #4761 retain exact dispositions and follow-up work.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

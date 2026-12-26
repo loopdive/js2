@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, freshRealmOut } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, freshRealmOut } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
@@ -82,19 +82,6 @@ it("calls a Proxy of a function that is the RegExp's exec, and no Proxy of anyth
     re.exec = new Proxy({}, {});
     var out = [first, second, third, re[Symbol.search]("ab"), re.test("ab")].join("|");
   `);
-}, 180000);
-
-it("aborts by name where a RegExp or an exec result is itself a Proxy", async () => {
-  await abortsAtRunTime(
-    `RegExp.prototype[Symbol.search].call(new Proxy({ exec: function () { return null; } }, {}), "ab");`,
-    runnerOptions(),
-    "RegExp.prototype[Symbol.search] on a Proxy",
-  );
-  await abortsAtRunTime(
-    `var re = /b/; re.exec = function () { return new Proxy({ index: 4 }, {}); }; re[Symbol.search]("ab");`,
-    runnerOptions(),
-    "RegExpExec with a Proxy as its result",
-  );
 }, 180000);
 
 it("answers the methods through an escaped Symbol, whose names the source does not spell", async () => {

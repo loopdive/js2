@@ -1,10 +1,11 @@
 ---
 id: 6719
 title: "standalone: a generic Array method writing an index of a closed object literal (`{0:0, length:1}`) does not update its `0` field"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -43,3 +44,7 @@ index key is right on an open `$Object` and on a vec. test262:
 
 - The row answers 4 in `--target standalone`; the four `S15.4.4.12_A2_T*`
   rows pass with no loss in `built-ins/Array/prototype`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6719.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

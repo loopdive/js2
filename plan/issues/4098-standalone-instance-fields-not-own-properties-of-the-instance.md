@@ -1,12 +1,12 @@
 ---
 id: 4098
 title: "standalone: class instance fields are invisible to getOwnPropertyDescriptor/Object.keys and survive delete — the unanimous blocker of #3976's residual (population 124, blocked on #4010)"
-status: in-progress
+status: ready
 assignee: ttraenkler/dev-4098-g1
 blocked_by: []
 sprint: current
 created: 2026-08-02
-updated: 2026-08-12
+updated: 2026-12-25
 # (#4098 G1 stage 1) The three screen call sites live in `object-runtime.ts`
 # because that is where the closed-struct ladders they screen are BUILT — a
 # screen has to be emitted ahead of the arms it narrows, and those arms return
@@ -732,3 +732,7 @@ Two Error-adjacent residuals remain explicit and are not claimed here:
   does not consult the Error bag;
 - strict-mode assignment to a non-writable Error property is refused, but the
   current non-`$Object` strict-set path cannot surface the required throw.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-12. The open points above are unchanged.

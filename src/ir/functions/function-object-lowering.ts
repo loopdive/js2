@@ -128,6 +128,8 @@ export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
   /** (#8948) Where instances of sealed constructors are made and reached, if the program has any. */
   readonly sealedSites: SealedSites | undefined;
+  /** (#9568) Whether nothing reaches the object that `expr` makes any more when the function around it ends. */
+  readonly makesTemporary: (expr: ts.NewExpression) => boolean;
 }
 
 /**
@@ -575,7 +577,11 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
   const lower = (argument: ts.Expression) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
   const args = expr.arguments ?? [];
-  if (!hasSpreadArgument(expr)) return cx.builder.emitDynConstruct(callee, args.map(lower));
+  if (!hasSpreadArgument(expr)) {
+    const made = cx.builder.emitDynConstruct(callee, args.map(lower));
+    if (cx.makesTemporary(expr)) cx.builder.emitObjectTemporary(made);
+    return made;
+  }
   if (!onPreparedDynamicLane(cx)) {
     throw new IrUnsupportedError(
       "constructor-arity-unsupported",
@@ -644,7 +650,20 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
     );
   }
   if (!cx.sealedSites) return cx.builder.emitDynInstanceOf(value, target);
-  return cx.sealedSites.isInstanceOf(cx.builder, value, target, () => namedMemberRead(cx.builder, target, "prototype"));
+  return cx.sealedSites.instanceTest(expr, cx.builder, value, target, () =>
+    namedMemberRead(cx.builder, target, "prototype"),
+  );
+}
+
+/** The key of `access` as a dynamic value: the name it spells, or its expression evaluated. */
+export function dynamicMemberKey(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  if (ts.isPropertyAccessExpression(access))
+    return cx.builder.emitBox(cx.builder.emitStringConst(access.name.text), irDynamic(JS_TAG_IDS.String));
+  const { argumentExpression } = access;
+  return functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
 }
 
 /** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
@@ -656,9 +675,10 @@ export function dynamicMemberRead(
   const sealed = cx.sealedSites?.member(access);
   if (ts.isPropertyAccessExpression(access))
     return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
-  const { argumentExpression: source } = access;
-  const key = functionObjectDynamicValue(cx.lowerExpression(source), source, cx);
-  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : guardedMemberRead(receiver, source, key, cx);
+  const key = dynamicMemberKey(access, cx);
+  return sealed
+    ? sealed.readDynamic(cx.builder, receiver, key)
+    : guardedMemberRead(receiver, access.argumentExpression, key, cx);
 }
 
 export function lowerFunctionObjectMemberCall(

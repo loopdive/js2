@@ -1,10 +1,11 @@
 ---
 id: 7317
 title: "A length-tracking DataView over a resizable ArrayBuffer keeps its construction-time length"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: medium
@@ -64,3 +65,7 @@ view the IR constructs has the same fixed window.
 - A view with an explicit `byteLength` keeps its fixed window.
 - The window layout change (a "length-auto" flag, or a sentinel) goes into
   the one emitter both routes use.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7317.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `8cf09f07c9` (2026-11-07).

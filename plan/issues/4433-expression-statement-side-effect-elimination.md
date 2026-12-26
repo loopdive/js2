@@ -1,7 +1,9 @@
 ---
 id: 4433
 title: Top-level expression statements are dropped whole — operand side effects and operator TypeErrors eliminated
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 assignee: ttraenkler/claude-es5-standalone
 sprint: current
 goal: standalone-gap
@@ -363,3 +365,7 @@ there is only one.
    evaluation reduces to operand-then-drop. The value-position fix needs
    `compileTypeofExpression` to evaluate into a temp and type the temp, which is
    a different change with its own blast radius.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `73c698442f` (2026-08-15); 4 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25. The other one is about top-level await.

@@ -1,9 +1,10 @@
 ---
 id: 6896
 title: "Linear array runtime: check allocation byte size and capacity doubling before malloc"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 sprint: Backlog
 priority: high
 horizon: s
@@ -440,3 +441,7 @@ The handoff now points to the retained provider observations. Their original
 paths remain in authored Git history. No compiler code, assertions, receipts,
 ignore rules, gate allow-lists or conformance floors change. The earlier failed
 CI result is retained; the exact tracked-file check must pass before delivery.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `76b8a02dca` (2026-10-08).

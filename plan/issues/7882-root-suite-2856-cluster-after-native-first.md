@@ -1,9 +1,9 @@
 ---
 id: 7882
 title: "Root suite: the #2856 JS-host claim-split cluster after #6708 native-first (43 failing tests)"
-status: in-progress
+status: ready
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: medium
 feasibility: medium
 reasoning_effort: high
@@ -166,3 +166,7 @@ Diagnosis is complete. The next steps depend on the owner's decision:
 - every row is decided and the five files pass on main;
 - no test is deleted without the owner's OK;
 - every G or V defect found is filed with its own issue.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-12-06. The open points above are unchanged.

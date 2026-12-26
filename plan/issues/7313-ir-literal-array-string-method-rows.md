@@ -1,10 +1,11 @@
 ---
 id: 7313
 title: "IR: array-search and string-method rows for literal receivers / arguments in test module-init"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -166,3 +167,7 @@ Pre-existing failures, identical on base (not caused here):
   `indexOf(undefined)` spelling now compiles through the IR, so the hashes
   it compares change. The test was already red on base, where the two
   spellings already differed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `15c211df83` (2026-11-07).

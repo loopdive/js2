@@ -56,8 +56,12 @@ export interface IrLowerResolver {
   resolveGlobal(ref: IrGlobalRef): number;
   /** (#7106 lever S2) The ValType of a module-defined global `resolveGlobal` names; absent for an import. */
   resolveGlobalType?(ref: IrGlobalRef): ValType | undefined;
-  /** (#8886) The global that holds a number buffer's memory, and the array type it has. */
-  resolveNumberBuffer?(buffer: IrNumberBuffer): { readonly global: number; readonly array: number };
+  /** (#8886) The global that holds a number buffer's memory, the array type it has, and the global of its value. */
+  resolveNumberBuffer?(buffer: IrNumberBuffer): {
+    readonly global: number;
+    readonly array: number;
+    readonly value?: number;
+  };
   resolveType(ref: IrTypeRef): number;
   internFuncType(type: FuncTypeDef): number;
   /**

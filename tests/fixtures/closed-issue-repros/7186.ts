@@ -1,0 +1,11 @@
+let s: string = "z";
+let n: number = 0;
+[s = "d"] = [] as any;
+({ n: n } = { n: 4 });
+let q: any = null;
+[q!] = [7];
+let w: any;
+({ a: w as any } = { a: 3 });
+let first: number, rest: any;
+[first, ...rest] = [1, "b", true] as [number, string, boolean];
+var out = s + n + q + w + first + rest.join();

@@ -9,7 +9,7 @@ import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
 import { isComparison } from "../core/node-questions.js";
 import type { IrFunction, IrInstrIf } from "../core/nodes.js";
 import { irTypeIsBoolean } from "../core/types.js";
-import { isNaNConstant } from "./constant-fold.js";
+import { isNaNConstant } from "../analysis/operator-results.js";
 
 export function branchesTakenApart(fn: IrFunction): (branch: IrInstrIf) => boolean {
   let defs: IrDefinitions | undefined;

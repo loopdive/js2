@@ -1,10 +1,11 @@
 ---
 id: 7475
 title: "Ordinary standalone pipeline: for-in visits an object literal's integer keys out of order"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -55,3 +56,7 @@ for the same defect.
 - The program above answers node's order on ordinary standalone.
 - An equivalence test pins it, together with `Object.keys` of the same object.
 - JS-environment output stays byte-identical for programs without integer keys.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7475.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

@@ -3,6 +3,8 @@
 // (#1713, #8405) The emitter of the Wasm backends. It writes neutral object operations: WasmGC resolves the finished body
 // to GC instructions (`neutral-to-gc.ts`), linear memory lowers it to addresses.
 
+import type { IrMemoryInstr } from "../core/nodes.js";
+import { memoryInstruction } from "./memory-instruction.js";
 import { emitConstInstr } from "./wasm-constants.js";
 import type { IrLowerResolver } from "./lower-contracts.js";
 import {
@@ -44,6 +46,7 @@ import type {
   IrObjectStructLowering,
   IrRefCellLowering,
   IrUnionLowering,
+  IrVecLayout,
   IrVecLowering,
 } from "./handles.js";
 
@@ -154,7 +157,11 @@ export class NeutralEmitter implements BackendEmitter {
 
   // ---- vec (array) ----------------------------------------------------
 
-  emitVecLen(layout: IrVecLowering, out: LoweredInstr[]): void {
+  emitVecLen(layout: IrVecLayout, out: LoweredInstr[]): void {
+    if (layout.isBare) {
+      out.push({ op: "sequence.length" });
+      return;
+    }
     out.push({
       op: "record.get",
       type: layout.vecStructTypeIdx,
@@ -162,7 +169,8 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  emitVecDataPtr(layout: IrVecLowering, out: LoweredInstr[]): void {
+  emitVecDataPtr(layout: IrVecLayout, out: LoweredInstr[]): void {
+    if (layout.isBare) return;
     out.push({
       op: "record.get",
       type: layout.vecStructTypeIdx,
@@ -170,7 +178,7 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  emitElemGet(layout: IrVecLowering, out: LoweredInstr[], inBounds?: true): void {
+  emitElemGet(layout: IrVecLayout, out: LoweredInstr[], inBounds?: true): void {
     const { kind } = layout.elementValType;
     const isPacked = kind === "i8" || kind === "i16";
     out.push({ op: isPacked ? "sequence.get_unsigned" : "sequence.get", type: layout.arrayTypeIdx, inBounds });
@@ -178,6 +186,14 @@ export class NeutralEmitter implements BackendEmitter {
 
   emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[], inBounds?: true): void {
     out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
+  }
+
+  emitLanesGet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.get_lanes", type: layout.arrayTypeIdx });
+  }
+
+  emitLanesSet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.set_lanes", type: layout.arrayTypeIdx });
   }
 
   emitBufferGet(array: number, packed: boolean, out: LoweredInstr[]): void {
@@ -192,6 +208,10 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "sequence.matches", type, relation, direction });
   }
 
+  emitMemory(instr: IrMemoryInstr, out: LoweredInstr[]): void {
+    out.push(memoryInstruction(instr));
+  }
+
   emitVecSetLength(layout: IrVecLowering, out: LoweredInstr[]): void {
     out.push({ op: "record.set", type: layout.vecStructTypeIdx, field: layout.lengthFieldIdx });
   }
@@ -204,10 +224,10 @@ export class NeutralEmitter implements BackendEmitter {
   // so stash it in `dataScratchLocal`, push the length, re-load the data ref,
   // then `struct.new`.
   emitVecNewFixed(
-    layout: IrVecLowering,
+    layout: IrVecLayout,
     count: number,
     capacity: number,
-    dataScratchLocal: number,
+    dataScratchLocal: number | undefined,
     out: LoweredInstr[],
   ): void {
     if (capacity === count) {
@@ -218,9 +238,11 @@ export class NeutralEmitter implements BackendEmitter {
     } else {
       throw new Error(`NeutralEmitter: vec capacity ${capacity} unsupported for logical length ${count}`);
     }
-    out.push({ op: "local.set", index: dataScratchLocal });
+    if (layout.isBare) return;
+    const data = dataScratchLocal!;
+    out.push({ op: "local.set", index: data });
     out.push({ op: "i32.const", value: count });
-    out.push({ op: "local.get", index: dataScratchLocal });
+    out.push({ op: "local.get", index: data });
     out.push({ op: "object.non_null" });
     out.push({ op: "record.new", type: layout.vecStructTypeIdx });
   }
@@ -252,7 +274,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitUnary(op: IrUnop, out: LoweredInstr[]): void {
-    out.push(op === "ref.is_null" ? { op: "object.is_null" } : { op });
+    out.push((op === "ref.is_null" ? { op: "object.is_null" } : { op }) as LoweredInstr);
   }
 
   emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {

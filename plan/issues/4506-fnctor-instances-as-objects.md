@@ -1,10 +1,10 @@
 ---
 id: 4506
 title: "standalone representation: fnctor instances become $Objects — retire the bespoke $__fnctor_<F> struct population (unlocks #4480 R1/R3/R4, isPrototypeOf, dynamic expando)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-15
-updated: 2026-08-23
+updated: 2026-12-25
 loc-budget-allow:
   # (S2, +49) The two new `classifyUse` arms are 8 lines of code; the rest is
   # the rationale for WHY an `isPrototypeOf` argument and an `in` right operand
@@ -422,3 +422,7 @@ is what the corpus contains, not an unfinished implementation:
 cheap to isolate — the WAT above names the exact instruction), then R1 (the
 non-empty ctor body, which is the remaining mechanical blocker), then R3/R4/R5
 as one auto-minted-prototype lap.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-23. The open points above are unchanged.

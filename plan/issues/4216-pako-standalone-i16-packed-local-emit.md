@@ -1,7 +1,9 @@
 ---
 id: 4216
 title: "standalone pako: packed i16 storage type leaks into a value position at binary emit"
-status: in-review
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: Backlog
 created: 2026-08-08
 priority: medium
@@ -112,3 +114,7 @@ corpus with its own perf lane; until then it is census-only.
   (30 passed). 4 failures in `arguments-nested-and-loops` /
   `logical-conditional-identity` are pre-existing (identical on baseline
   HEAD, A/B-verified) — unrelated to this change.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `ee89708a8e` (2026-08-08).

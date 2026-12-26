@@ -1,10 +1,11 @@
 ---
 id: 7304
 title: "native `in`: a dynamic receiver that is not an open `$Object` misses the implicit `%Object.prototype%` terminal (`\"toString\" in {x:1}` → false)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -63,3 +64,7 @@ inherited key (`unitInKeysAreOwnOnly`, `src/ir/object-create-call.ts`).
   functions included, so it refuses more than the call's own unit needs
   (#7142 delta review 6702199382, nit 2): this over-refusal is what the fix
   lifts.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7304.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with `6bc75b85eb` (2026-11-07).

@@ -1,11 +1,12 @@
 ---
 id: 5180
 title: "`JSBI___toPrimitive` binary emit fails with struct field index out of range — new on main, blocks the temporal-polyfill lane"
-status: in-review
+status: done
+completed: 2026-12-25
 pr: 5223
 sprint: current
 created: 2026-08-29
-updated: 2026-08-29
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -134,3 +135,7 @@ its own status flip — the handoff case `in-review` exists for. Whoever observe
 * The linked polyfill bundle compiles with 0 hard errors and passes
   `WebAssembly.compile()` on current `main`.
 * A minimized regression test asserting both, failing before the fix.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `9105398a6f` (2026-08-29).

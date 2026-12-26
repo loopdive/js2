@@ -1,7 +1,9 @@
 ---
 id: 3631
 title: "eval returns `undefined` when the last statement is not an ExpressionStatement — completion value not implemented"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 goal: es5
 priority: high
@@ -85,3 +87,7 @@ tests.
 
 Direct eval with a runtime string (#3630), eval in standalone mode (#1066),
 AnnexB B.3.3 function-in-block hoisting (#2200 / #2552).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3862 (`5885955428`, 2026-07-30); 7 of the 7 test262 files it names pass in the standalone baseline of 2026-12-25.

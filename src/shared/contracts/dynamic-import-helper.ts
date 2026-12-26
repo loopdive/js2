@@ -5,12 +5,14 @@
  *
  * - `import`: `(specifier, options)` answers the promise of an `import()` of one phase that source holds.
  * - `evaluate`: `()` runs that module's initializer once.
- * - `namespace`: (#9336) `()` does so, if startup does not, and answers the module's namespace object.
  *
- * (#9209, `modules/async-module-evaluation.ts`) In a program where a module that others import awaits:
+ * (#9209, `modules/async-module-evaluation.ts`) In a program where a module that others import awaits, or (#9336) one is
+ * deferred:
  *
  * - `evaluateGraph`: `()` starts that module and those it needs, and answers the promise of its evaluation.
- * - `start`: `()` starts that module alone, unless it has started.
+ * - `namespace`: `()` evaluates that module at once, or throws, and answers its namespace object.
+ * - `start`: `()` starts that module after those it requests, unless its evaluation has begun.
+ * - `search`: `()` marks that module and, where its evaluation has yet to begin, those below it.
  * - `resume`: `()` runs the started module if nothing it waits for is left.
  * - `watch`: `(promise)` completes the module once `promise`, that of its body, settles.
  * - `advance`: `()` resumes every module that waits, and `started`: `()` counts the started ones, whatever the source.
@@ -24,6 +26,7 @@ const PREFIXES = Object.freeze({
   namespace: "__ir_evaluated_namespace:",
   evaluateGraph: "__ir_evaluate_graph:",
   start: "__ir_start_module:",
+  search: "__ir_search_module:",
   resume: "__ir_resume_module:",
   watch: "__ir_watch_module:",
   advance: "__ir_advance_modules:",

@@ -1,11 +1,12 @@
 ---
 id: 4172
 title: "Standalone: make the [[Prototype]] chain LIVE for `new F()` with reassigned `F.prototype` (ES5 inherited-property family)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/W2-prototype-chain
 sprint: current
 created: 2026-08-06
-updated: 2026-08-06
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -136,3 +137,7 @@ that are a DIFFERENT mechanism (builtin proto objects, not user fnctors).
 - Standalone floor / equivalence tests green (the #2660 S2 header records a
   −40 floor cost for unscoped interception — every widening here stays behind
   the S1 (A)∧(B) gate).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4172.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with PR 4145 (`5b122430ed`, 2026-08-06).
