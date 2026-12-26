@@ -291,6 +291,17 @@ export function unchangedPrototypes(
   ];
 }
 
+/** Lets the shape remember the object above its prototype, and how many keys each of the two has got. */
+export function rememberPrototypes(d: WideLayout, shape: number, proto: number, top: number): NeutralInstr[] {
+  const put = (field: keyof typeof SHAPE, value: NeutralInstr[]): NeutralInstr[] => [
+    get(shape),
+    ...value,
+    recordSet(d.shape, SHAPE[field]),
+  ];
+  const seq = (object: number): NeutralInstr[] => [get(object), recordGet(d.object, O.nextSeq)];
+  return [...put("top", [get(top)]), ...put("protoSeq", seq(proto)), ...put("topSeq", seq(top))];
+}
+
 /** Leaves unless both prototypes of the record in `owner` lack the last key of the shape in `next`. */
 export const provenAbsent = (d: WideLayout, owner: number, next: number): NeutralInstr[] =>
   unchangedPrototypes(d, owner, (field) => shapeField(d, next, field));
@@ -311,7 +322,6 @@ export function wideAppends(
     top: { name: "top", type: nullableRef(d.object) },
     short: i32Local("short"),
   });
-  const seq = (object: number): NeutralInstr[] => [get(object), recordGet(d.object, O.nextSeq)];
   const ask = (funcIdx: number): NeutralInstr[] => [get(owner), get(key), get(hash), { op: "call", funcIdx }];
   return {
     name: "__wide_appends",
@@ -346,17 +356,7 @@ export function wideAppends(
       { op: "i32.eqz" },
       ifEmpty<NeutralInstr>([...ask(shadows), ret]),
       get(at.short),
-      ifEmpty<NeutralInstr>([
-        get(next),
-        get(at.top),
-        recordSet(d.shape, SHAPE.top),
-        get(next),
-        ...seq(at.proto),
-        recordSet(d.shape, SHAPE.protoSeq),
-        get(next),
-        ...seq(at.top),
-        recordSet(d.shape, SHAPE.topSeq),
-      ]),
+      ifEmpty<NeutralInstr>([...rememberPrototypes(d, next, at.proto, at.top)]),
       n(1),
     ],
   };

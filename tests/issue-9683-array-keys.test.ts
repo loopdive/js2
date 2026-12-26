@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
@@ -51,10 +52,6 @@ Object.setPrototypeOf(Array.prototype, Object.prototype); p([1], 5);`,
   ["match", `var m = "abc".match(/b/); put(setPos(m, 5)); put(getPos(m)); put(Object.keys(m));`],
   ["arguments", `(function () { p(arguments, 6); })(1, 2);`],
   ["typed", `p(new Uint8Array(2), 7);`],
-  [
-    "proxy",
-    `put(attempt(function () { return setPos(new Proxy([1], { set: function (t, k, v) { log = k + v; t[k] = v; return true; } }), 8); })); put(log);`,
-  ],
   ["proto", `put(setPos(Array.prototype, 9)); put(getPos([])); delete Array.prototype.pos; p([1], 2);`],
   [
     "elements and length keep working beside named keys, and many keys",
@@ -79,10 +76,25 @@ Object.defineProperty(F, "name", { value: "renamed" }); put(nm(F)); delete arrow
 var keep = Array.isArray; Array.isArray = 7; put(isA(Array)); delete Array.isArray; put(isA(Array)); Array.isArray = keep; put(isA(Array)([]));
 put(attempt(function () { return proto(null); })); put(attempt(function () { return isA(undefined); }));
 var lit = { pos: 1, get end() { return 4; } }; put(getPos(lit)); delete lit.pos; put(getPos(lit)); lit.pos = 3; put(getPos(lit)); put(getPos(Object.create(lit)));
-put(getPos(new Proxy(lit, { get: function (t, k) { return "trap" + k; } }))); put(getPos(new Proxy([1], {})));
 for (var i = 0; i < 40; i++) { var big = {}; for (var j = 0; j < i; j++) big["k" + j] = j; big.pos = i; delete big.k1; put(getPos(big)); }`,
   ],
 ];
+/** A program that names Proxy has no wide records: these answers come from the general operations. */
+const WITH_PROXY = `var lit = { pos: 1 };
+put(attempt(function () { return setPos(new Proxy([1], { set: function (t, k, v) { log = k + v; t[k] = v; return true; } }), 8); })); put(log);
+put(getPos(new Proxy(lit, { get: function (t, k) { return "trap" + k; } }))); put(getPos(new Proxy([1], {})));`;
+const agrees = (source: string) => agreesWithNode(PROGRAM + source, false, runnerOptions(), freshRealmOut);
 describe("arrays with named keys", () => {
-  it.each(ROWS)("%s", async (_, s) => agreesWithNode(PROGRAM + s, false, runnerOptions(), freshRealmOut), SLOW);
+  it.each(ROWS)(
+    "%s",
+    async (_, source) => {
+      const { wat, errors } = await compileAfterRpc(PROGRAM + source, { ...runnerOptions(), emitWat: true });
+      expect(errors.filter((error) => error.severity !== "warning")).toEqual([]);
+      expect(wat).toContain("$__write_array_key");
+      expect(wat).toContain("$__read_wide_key");
+      await agrees(source);
+    },
+    SLOW,
+  );
+  it("proxies", () => agrees(WITH_PROXY), SLOW);
 });

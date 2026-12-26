@@ -14,14 +14,12 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 /** The fields of the invocation context that a publication sets: the count and the further arguments. */
 export const PUBLISHED = 6;
 
-/** What a publication and its call can have between them: nothing here calls or leaves, or uses the context. */
+/** What a publication and its call can have between them beside arithmetic: nothing here calls or leaves. */
 const PLAIN = new Set<NeutralInstr["op"]>([
   "local.get",
   "local.set",
   "local.tee",
   "global.get",
-  "i32.const",
-  "f64.const",
   "object.null",
   "object.as",
   "integer.box",
@@ -29,6 +27,8 @@ const PLAIN = new Set<NeutralInstr["op"]>([
   "record.new",
   "sequence.new_fixed",
 ]);
+
+const isPlain = ({ op }: NeutralInstr): boolean => PLAIN.has(op) || /^(i32|i64|f64)\./.test(op);
 
 const CALLS = new Set<NeutralInstr["op"]>(["call", "return_call", "function.call", "function.tail_call"]);
 
@@ -45,7 +45,7 @@ export function inlinePublishers<M extends PhysicalModuleStorage<NeutralInstr>>(
     publishers.flatMap((handle) => {
       const index = physicalFunctionIndex(mod, handle);
       const { body, locals, typeIdx } = mod.functions[index]!;
-      const straight = !locals.length && body.every(({ op }) => PLAIN.has(op) || op === "global.set");
+      const straight = !locals.length && body.every((op) => isPlain(op) || op.op === "global.set");
       return straight ? [[index, { body, params: signature(typeIdx).params }] as const] : [];
     }),
   );
@@ -100,7 +100,7 @@ export function publishedCalls(
         (published ? calls : others).add(op);
         valid &&= !published || published === PUBLISHED;
         published = 0;
-      } else valid &&= !published || PLAIN.has(op.op);
+      } else valid &&= !published || isPlain(op);
       walkChildren(op, scan);
     }
   };

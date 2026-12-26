@@ -30,7 +30,7 @@ also ran a second test for fields first (`fused-property-read.ts`), which never 
 - `wide-record-array-keys.ts` (new): `__write_array_key` stores into the array's own table. A new property needs the proof that
   neither %Array.prototype% nor the object above it has the key. The place of the key remembers that proof in a shape without a
   parent (`PLACE.array`), as `wideAppends` does for records, and `unchangedPrototypes` checks it for both.
-- `tableKeyRead` reads an own data property from the table of any object or function, by the identity of the key, before the
+- `wide-record-tables.ts` (new): `tableKeyRead` reads an own data property from the table of any object or function, by the identity of the key, before the
   general read.
 - `usePlaces` leaves out `length` and keys that begin with a digit for writes: an array keeps those elsewhere.
 - Where places are used, the separate field test goes.

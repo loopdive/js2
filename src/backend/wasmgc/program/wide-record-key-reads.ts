@@ -7,9 +7,9 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardLiveRecord } from "./record-table-reads.js";
 import { sameLocal } from "./operand-start.js";
 import { block, hashedKey, readBody } from "./wide-record-access.js";
-import { tableKeyRead } from "./wide-record-array-keys.js";
 import { loadWideValue, type WideLayout } from "./wide-record-layout.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
+import { tableKeyRead } from "./wide-record-tables.js";
 
 /** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
 interface GeneralRead extends GeneralAccess {
