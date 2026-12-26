@@ -45,7 +45,7 @@ still stop at run time, each by name.
   string is its own answer, a string stops by name.
 - **A proxy above a primitive.** `js.object.link-proxy` takes a wrapper object, so also `Number.prototype`, and an object of
   `Object.create(proxy)` as the prototype. The one place where a primitive writes (`primitiveSet`) asks the proxy where the
-  prototype lacks the key. Every other use of a wrapper with a proxy above it stops at `is-proxy`, as an heir with an
+  prototype lacks the key (`byProxyAbove`), and the walk that looks for a Symbol key the realm lacks ends at the proxy. Every other use of a wrapper with a proxy above it stops at `is-proxy`, as an heir with an
   internal slot did before. Removed: the case in `ordinarySetPrototype` for a linked prototype (`byLink`), which the realm
   function now answers.
 

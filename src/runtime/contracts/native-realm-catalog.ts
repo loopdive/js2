@@ -2032,6 +2032,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
+    // (#8994) Here, not beside Date.prototype's, so no earlier row moves.
     toPrimitiveRow("Symbol.prototype", SYMBOL_TO_PRIMITIVE_ID, "ThisSymbolValue"),
     // (#8570) After them, so no earlier row moves.
     ...weakHolderRows(),

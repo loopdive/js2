@@ -40,11 +40,10 @@ const method =
       rows: [heldAlone(callable(id, name, length, `${owner}.${name}`, requires))],
     };
   };
-const symbolMethodId = (owner: string, symbol: WellKnownSymbolName): string => `%${owner}[@@${symbol}]%`;
 const symbolMethod =
   (owner: string) =>
   (symbol: WellKnownSymbolName, length: number, requires: readonly string[]): UnlistedMembers => {
-    const id = symbolMethodId(owner, symbol);
+    const id = `%${owner}[@@${symbol}]%`;
     return {
       properties: [symbolKeyed(reference("", id), `Symbol.${symbol}`)],
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],

@@ -69,6 +69,7 @@ import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
+import { byProxyAbove } from "./prototype-chain-links.js";
 import { UNPINNED_KEY, keyPathReaches, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
 import {
   constantIndex,
@@ -1282,7 +1283,7 @@ function computedPrimitiveWrite(
  */
 function primitiveSet(
   b: MemberAccessBuilders,
-  { instr, recv, mode }: SiteOf<"write">,
+  { instr, recv, mode: write }: SiteOf<"write">,
   base: IrValueId,
   key: IrValueId,
   absent: Arm,
@@ -1293,30 +1294,16 @@ function primitiveSet(
   const ordinary: Arm = (r) => {
     const called = b.fresh();
     return [
-      realmCall("js.object.set-primitive", [base, key, mode.value, recv], called),
+      realmCall("js.object.set-primitive", [base, key, write.value, recv], called),
       b.branch(called, (s) => [b.intrinsic(instr, "js.value.undefined", [], s)], absent, r, b.carrier),
     ];
   };
   if (proxies === undefined || !b.objects.setsPrototypeOf) return ordinary(result);
-  const [parent, isProxy, passes] = [b.fresh(), b.fresh(), b.fresh()];
-  const lacksKey: Arm = (r) => {
-    const own = b.fresh();
-    return [
-      ...b.selectorCall("js.object.has-own", [base, key], 0, own),
-      { kind: "unary", op: "i32.eqz", rand: own, result: r, resultType: BOOLEAN },
-    ];
+  const proxied = (proxy: IrValueId): Arm => {
+    const mode = { ...write, receiver: recv };
+    return (r) => proxies.access({ instr, recv: proxy, key, mode }, r, throwTypeError);
   };
-  const byProxy: Arm = (r) => {
-    const [narrowed, proxy] = narrowedTo(b, parent, "proxy");
-    const site = { instr, recv: proxy, key, mode: { ...mode, receiver: recv } };
-    return [narrowed, ...proxies.access(site, r, throwTypeError)];
-  };
-  return [
-    realmCall("js.object.get-prototype-of", [base], parent),
-    ...b.anyKind(instr, ["proxy"], parent, isProxy),
-    b.branch(isProxy, lacksKey, (r) => [booleanConst(false, r)], passes, BOOLEAN),
-    b.branch(passes, byProxy, ordinary, result, b.carrier),
-  ];
+  return byProxyAbove(b, instr, base, key, proxied, ordinary)(result);
 }
 
 /**

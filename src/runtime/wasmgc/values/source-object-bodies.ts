@@ -19,6 +19,7 @@ import { isBoundFunction } from "./builtin-function-bodies.js";
 import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
+import { answerAtProxy } from "./proxy-link-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
@@ -344,6 +345,8 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
           { op: "call", funcIdx: d.sameValue },
           { op: "if", blockType: { kind: "empty" }, then: answer(1) },
           ...buildBuiltinFunctionParentStep(d, cursor, next, [{ op: "unreachable" }], []),
+          // (#9723) The proxy answers the key itself: the access that follows asks it, or stops there.
+          ...(d.proxyLink ? answerAtProxy(d.proxyLink, next, 0) : []),
           { op: "local.get", index: next },
           { op: "local.tee", index: cursor },
           { op: "object.is_null" },

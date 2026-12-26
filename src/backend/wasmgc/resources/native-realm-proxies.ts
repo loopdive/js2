@@ -84,7 +84,7 @@ export interface SlottedDependencies {
 }
 const slottedTypes = ({ wrappers, promises }: SlottedDependencies, tx: PhysicalModuleReservations): SlottedTypes => ({
   wrappers: wrappers ? Object.values(wrappers.layouts.types).map((type) => tx.physicalIndex(type)) : [],
-  others: promises ? [tx.physicalIndex(promises.carrier)] : [],
+  promises: promises ? [tx.physicalIndex(promises.carrier)] : [],
 });
 
 /** What tells a function value: the kernel's `match`. */
@@ -145,7 +145,7 @@ export const PROXY_ROWS = {
       const operands = links(d, tx);
       if (!operands) throw new Error("native realm proxies: missing the stand-in of a linked proxy");
       const createNull = d.storage.createNull.handle;
-      return buildLinkProxyDefinition({ ...operands, proxyTypeIdx: carrier(d, tx), createNull }, slottedTypes(d, tx));
+      return buildLinkProxyDefinition({ ...operands, createNull }, slottedTypes(d, tx));
     },
   },
   "js.object.proxy-revoke": {

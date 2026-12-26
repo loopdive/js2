@@ -91,6 +91,16 @@ Object.setPrototypeOf(Symbol.prototype, new Proxy({}, {})); put(Symbol(), "a", 1
 var out = [log, (5).toFixed(1), "abc".toUpperCase(), String(true)].join("|");`,
   ],
   [
+    "writes by Symbol keys, constant and not, to such primitives",
+    `var log = "", y = Symbol("q");
+function w(o, k) { o[k] = 1; }
+function spy() { return new Proxy({}, { set: function (t, k, v, r) { log += String(k) + typeof r + " "; return true; } }); }
+Object.setPrototypeOf(String.prototype, spy()); Object.setPrototypeOf(Symbol.prototype, spy());
+Object.setPrototypeOf(Number.prototype, Object.create(spy()));
+"a"[Symbol.match] = 4; y[y] = 4; (5)[Symbol.iterator] = 1; w(5, y); w("a", Symbol.iterator); w("a", y); w(5, Symbol.toPrimitive); w(y, Symbol.toPrimitive);
+var out = log + [..."ab"].length;`,
+  ],
+  [
     "a setter behind such a proxy, in a function",
     `function run() {
   var log = "", target = {}, text = "t";
@@ -119,6 +129,8 @@ var out = [run(function (o, p) { o.__proto__ = p; }), run(Object.setPrototypeOf)
 const LINKED = "var out = 0; Object.setPrototypeOf(Number.prototype, new Proxy({ z: 4 }, {}));";
 it.each([
   ["a read through the proxy", `${LINKED} (5).z;`],
+  ["a read of a well-known Symbol key", `${LINKED} try { (5)[Symbol.iterator]; } catch (e) {}`],
+  ["a read of a Symbol key", `var y = Symbol("q"); ${LINKED} try { (5)[y]; } catch (e) {}`],
   ["the prototype's own value", `${LINKED} Number.prototype.valueOf();`],
   ["a wrapper object", `var held = new Number(5); ${LINKED} held + 1;`],
 ])(

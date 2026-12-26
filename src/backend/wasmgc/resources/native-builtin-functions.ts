@@ -913,6 +913,7 @@ function operands(
     ...(owner.dependencies.functionHeirs && { functionHeirs: true as const }),
     ...(owner.dependencies.proxyLink && {
       proxyLink: {
+        proxyTypeIdx: tx.physicalIndex(owner.dependencies.proxies!),
         objectTypeIdx: lookup.layouts.object.typeIndex,
         linkTypeIdx: tx.physicalIndex(owner.dependencies.proxyLink.type),
         linked: tx.physicalIndex(owner.dependencies.proxyLink.linked),
