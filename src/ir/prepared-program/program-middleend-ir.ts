@@ -151,7 +151,7 @@ export function optimizePreparedIrProgramIr(
     const optimized = afterInlining(staticArrays(unrolled(fn), leadsBack, allocations));
     return finished(unfoldRecursion(optimized, recursionLevels, leadsBack, allocations));
   });
-  const shared = controls.sharesLoops && shareLoops(functions, controls.sharesLoops);
+  const shared = controls.sharesLoops && shareLoops(functions, controls.sharesLoops, afterInlining);
   shared?.added.forEach(adopt);
   const all = shared
     ? shared.functions.map((fn, index) => (fn === functions[index] ? fn : validate(hygiene(fn))))

@@ -38,6 +38,8 @@ import type { IrDerivedUnitProvenance } from "../identity.js";
 import { entryCheck } from "./entry-check.js";
 import { SHARED_LOOP_NAMES } from "../../shared/contracts/shared-loop-names.js";
 import { I32, NewValues } from "./new-values.js";
+import { widenPasses } from "./widen-passes.js";
+import { withWordIndexes } from "./word-indexes.js";
 
 type SharedRole = keyof typeof SHARED_LOOP_NAMES;
 
@@ -57,13 +59,18 @@ export interface SharedLoops {
 
 const NOTHING = { result: null, resultType: null } as const;
 
-export function shareLoops(functions: readonly IrFunction[], { leastWork }: LoopSharing): SharedLoops {
+/** `clean` folds what the check in front of a loop makes needless in it. */
+export function shareLoops(
+  functions: readonly IrFunction[],
+  { leastWork }: LoopSharing,
+  clean: (fn: IrFunction) => IrFunction,
+): SharedLoops {
   const computes = computingFunctions(functions);
   const added: IrDerivedUnitProvenance[] = [];
   const made: IrFunction[] = [];
   const rewritten = functions.map((fn) => {
     const question = independentPassesIn(fn, computes);
-    return question ? new LoopSharer(fn, question, leastWork, made, added).apply() : fn;
+    return question ? new LoopSharer(fn, question, leastWork, clean, made, added).apply() : fn;
   });
   return { functions: [...rewritten, ...made], added };
 }
@@ -78,6 +85,7 @@ class LoopSharer {
     private readonly fn: IrFunction,
     private readonly question: (loop: IrInstrForLoop) => IndependentPasses | undefined,
     private readonly leastWork: number,
+    private readonly clean: (fn: IrFunction) => IrFunction,
     private readonly made: IrFunction[],
     private readonly added: IrDerivedUnitProvenance[],
   ) {
@@ -196,22 +204,19 @@ class LoopSharer {
         site,
       }),
     );
+    const { before, loop: kernel } = withWordIndexes(loop, passes, this.defs, values);
+    code.push(...before);
     const step = values.constantWord(passes.counter.step, loop, code);
     const startOf = (pass: IrValueId): IrValueId => {
       const distance = values.word({ kind: "binary", op: "i32.mul", lhs: pass, rhs: step }, loop, code);
-      return values.word({ kind: "binary", op: "i32.add", lhs: loop.inits![0]!, rhs: distance }, loop, code);
+      return values.word({ kind: "binary", op: "i32.add", lhs: kernel.inits![0]!, rhs: distance }, loop, code);
     };
     const inits = [startOf(from.value)];
-    const cond: IrInstr[] = [...loop.cond];
     const end = startOf(to.value);
-    const isBefore = {
-      kind: "binary",
-      op: "i32.lt_s",
-      lhs: passes.counter.value,
-      rhs: end,
-    } as const;
+    const cond: IrInstr[] = [...kernel.cond];
+    const isBefore = { kind: "binary", op: "i32.lt_s", lhs: kernel.params![0]!.result!, rhs: end } as const;
     const condValue = values.word(isBefore, loop, cond);
-    code.push({ ...loop, inits, cond, condValue });
+    code.push({ ...kernel, inits, cond, condValue });
     const share = this.add("loop-share", ordinal, [from, to, ...handed], code, values.valueCount);
 
     const launched = new NewValues(0);
@@ -246,7 +251,7 @@ class LoopSharer {
       blockArgTypes: [],
       instrs,
     } as const;
-    const fn: IrFunction = {
+    const fn = this.clean({
       unitId,
       // Two functions of a program can have one name.
       name: `${this.fn.name}#${this.made.length >> 1}${SHARED_LOOP_NAMES[role]}`,
@@ -256,8 +261,8 @@ class LoopSharer {
       exported: false,
       valueCount,
       slots,
-    };
-    this.made.push(fn);
+    });
+    this.made.push(role === "loop-share" ? widenPasses(fn) : fn);
     return fn;
   }
 }

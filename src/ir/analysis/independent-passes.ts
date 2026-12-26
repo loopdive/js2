@@ -15,10 +15,10 @@ import {
   type IrInstrForLoop,
   type IrValueId,
 } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { asVal, type IrType } from "../core/types.js";
 import { isLoop, suspendsFunction } from "../core/node-questions.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { formsOf, type SlotFacts } from "./affine-index.js";
+import { formsOf, integerIn, type SlotFacts } from "./affine-index.js";
 import { ownEffectsOf } from "./effects.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpoint } from "./least-fixpoint.js";
@@ -68,6 +68,9 @@ export interface IndependentPasses {
 
 /** Of a counter with its end. Neither is negative, so that the sign bit means the same in all of them. */
 const COMPARISONS: ReadonlySet<string> = new Set(["i32.lt_s", "i32.le_s", "i32.lt_u", "i32.le_u", "f64.lt", "f64.le"]);
+const COUNTING: ReadonlySet<string> = new Set(["i32.add", "f64.add"]);
+/** How many passes a loop counts as that nobody can tell them of. */
+const UNCOUNTED_PASSES = 8;
 /** What a call counts as, whose body is out of sight here. */
 const CALL_INSTRUCTIONS = 40;
 
@@ -171,13 +174,23 @@ class LoopQuestion {
   private isClosed(): boolean {
     for (const instr of this.instrs) {
       const isAllowed =
-        instr.kind === "call" ? !isUnknown(instr.target.binding, (unitId) => !this.computes(unitId)) : mayRun(instr);
+        instr.kind === "call"
+          ? !isUnknown(instr.target.binding, (unitId) => !this.computes(unitId))
+          : mayRun(instr) || this.staysInside(instr);
       if (!isAllowed || (instr.kind === "slot.read" && !this.isOwnOrFixed(instr.slotIndex, instr.result!)))
         return false;
     }
     for (const slot of this.written)
       if (this.uses.slots.get(slot)?.reads.some((read) => !this.results.has(read))) return false;
     return [...this.results].every((value) => this.isUsedInside(value, this.instrs));
+  }
+
+  /** Whether it leaves a loop inside, or starts the next pass of one. */
+  private staysInside(instr: IrInstr): boolean {
+    if (instr.kind !== "br.label") return false;
+    return [...this.instrs].some((other) => {
+      return other !== this.loop && isLoop(other) && "loopLabel" in other && other.loopLabel === instr.label;
+    });
   }
 
   /** The read sees what its own pass wrote, or a slot that the loop never writes. */
@@ -195,16 +208,17 @@ class LoopQuestion {
     const compare = defs.get(loop.condValue);
     if (compare?.kind !== "binary" || !COMPARISONS.has(compare.op)) return undefined;
     const converted = defs.get(compare.lhs);
-    const isNumber = converted?.kind === "unary" && converted.op === "f64.convert_i32_s";
-    const value = isNumber ? converted.rand : compare.lhs;
+    const value = converted?.kind === "unary" && converted.op === "f64.convert_i32_s" ? converted.rand : compare.lhs;
     const position = loop.params?.findIndex(({ result }) => result === value) ?? -1;
     const next = position < 0 ? undefined : defs.get(loop.nexts![position]!);
-    if (next?.kind !== "binary" || next.op !== "i32.add" || next.lhs !== value) return undefined;
+    if (next?.kind !== "binary" || !COUNTING.has(next.op) || next.lhs !== value) return undefined;
     const by = defs.get(next.rhs);
-    const step = by?.kind === "const" && by.value.kind === "i32" ? by.value.value : 0;
+    const step = (by?.kind === "const" && integerIn(by.value, true)) || 0;
     // The bound has no form where it changes in this loop: the counter is not known yet.
-    const first = this.forms.word(loop.inits![position]!);
-    const bound = isNumber ? this.forms.integer(compare.rhs) : this.forms.word(compare.rhs);
+    const formOf = (number: IrValueId): ProductSum | undefined =>
+      asVal(this.types.get(number)!)?.kind === "f64" ? this.forms.integer(number) : this.forms.word(number);
+    const first = formOf(loop.inits![position]!);
+    const bound = formOf(compare.rhs);
     if (step <= 0 || !first || !bound) return undefined;
     const end = compare.op.includes(".le") ? addOffset(bound, 1) : bound;
     const counter = { value, first, end, step };
@@ -226,7 +240,7 @@ class LoopQuestion {
         instructions += instr.kind === "call" ? CALL_INSTRUCTIONS : 1;
         if (isArrayAccess(instr)) accesses.push(instr);
         else if (instr.kind === "for.loop") isKnown &&= this.visitLoop(instr, within, accesses, work);
-        else if (instr.kind === "while.loop") isKnown &&= this.visitUncounted(instr);
+        else if (instr.kind === "while.loop") isKnown &&= this.visitUncounted(instr, within, work);
         else if (instr.kind === "if" || instr.kind === "if.stmt") [instr.then, instr.else].forEach(visitAll);
       }
     };
@@ -244,7 +258,7 @@ class LoopQuestion {
     // Behind the loop, and where its condition and its update run, a counter is greater than in a pass.
     const head = [...loop.cond, ...loop.update];
     const counter = this.addCounter(loop);
-    if (!counter) return this.visitUncounted(loop);
+    if (!counter) return this.visitUncounted(loop, within, work);
     const own = new Set<IrInstr>();
     forEachInstrDeep(loop, (instr) => own.add(instr));
     if (head.some(touchesArrays) || !this.isUsedInside(counter.value, own)) return false;
@@ -253,7 +267,10 @@ class LoopQuestion {
   }
 
   /** A loop that nobody can tell the passes of may compute, but its addresses are not known. */
-  private visitUncounted(loop: IrInstr): boolean {
+  private visitUncounted(loop: IrInstr, within: readonly PassCounter[], work: Work[]): boolean {
+    let instructions = 0;
+    forEachInstrDeep(loop, () => instructions++);
+    work.push({ instructions: instructions * UNCOUNTED_PASSES, within });
     return !touchesArrays(loop);
   }
 

@@ -30,7 +30,8 @@ const NUMBERS: Readonly<Record<string, Operation>> = { "f64.add": "+", "f64.sub"
 /** Between a word and the same integer as a number. */
 const CONVERSIONS: ReadonlySet<string> = new Set(["f64.convert_i32_s", "i32.trunc_sat_f64_s"]);
 
-function integerIn(constant: IrConst, seesNumbers = false): number | undefined {
+/** The integer that a constant is; an f64 only where `seesNumbers`. */
+export function integerIn(constant: IrConst, seesNumbers = false): number | undefined {
   if (constant.kind === "i32") return constant.value;
   return seesNumbers && constant.kind === "f64" && Number.isInteger(constant.value) ? constant.value : undefined;
 }

@@ -21,6 +21,7 @@ const I32: ValType = { kind: "i32" };
 const LOAD = /^(i32|i64|f32|f64)\.load/;
 const STORE = /^(i32|i64|f32|f64)\.store/;
 const LANES = /^f64x2\.(?:add|sub|mul|div)$/;
+const LANE = /^f64x2\.(?:neg|abs|sqrt)$/;
 const known = new Map<string, NumericSignature | undefined>();
 
 function read(op: string): NumericSignature | undefined {
@@ -35,6 +36,7 @@ function read(op: string): NumericSignature | undefined {
   if ((match = COMPARISON.exec(op))) return signature([match[1]!, match[1]!], "i32");
   if ((match = BINARY.exec(op))) return signature([match[1]!, match[1]!], match[1]!);
   if (op === "f64x2.splat") return signature(["f64"], "v128");
+  if (LANE.test(op)) return signature(["v128"], "v128");
   if (LANES.test(op)) return signature(["v128", "v128"], "v128");
   return undefined;
 }

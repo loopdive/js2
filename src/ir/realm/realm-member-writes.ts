@@ -462,6 +462,9 @@ function freshNames(bindings: ReadonlyMap<string, readonly NameBinding[]>): Map<
   return fresh;
 }
 
+/** The names that a number is as a key, among those that a program can bind. */
+const NUMBER_NAMES: readonly string[] = ["NaN", "Infinity"];
+
 /**
  * The keys the writes of a program may write on a realm object, or `undefined` for every key. A write reaches no
  * realm object when its receiver is a fresh value, or a fresh name ({@link freshNames} of `bindings`) that no other
@@ -490,24 +493,27 @@ export function realmMemberFacts(
     makersOf(receiver)?.every((maker) => maker === undefined || makers.has(maker)) === true;
   const isTypedArray = ({ text }: ts.Identifier): boolean =>
     fresh.get(text)?.every((maker) => maker !== undefined && makers.has(maker) && TYPED_ARRAYS.has(maker)) === true;
+  const isNumberKey = numberKeys(bindings);
+  const hasNumberKey = (key: ts.Expression | undefined): boolean => key !== undefined && isNumberKey(key);
   for (;;) {
     const reaching = stores.filter(({ receiver }) => receiver === undefined || !isFresh(receiver));
     const keys = new Set<string>();
-    for (const { key } of reaching) {
-      if (key === undefined)
+    for (const { key, computedStoreKey } of reaching) {
+      if (key === undefined && hasNumberKey(computedStoreKey)) NUMBER_NAMES.forEach((name) => keys.add(name));
+      else if (key === undefined)
         return { ...unknownWrites(readKeyValues(computedKeys.filter(isUnspelledKey))), writesArraysByKey: true };
-      keys.add(key);
+      else keys.add(key);
     }
     const rebound = [...fresh.keys()].filter((name) => keys.has(name));
     const replaced = [...makers].filter((name) => keys.has(name));
     if (rebound.length === 0 && replaced.length === 0) {
       const writesArraysByKey = stores.some(
         ({ receiver, key }) =>
-          key === undefined && makersOf(receiver!)!.some((maker) => maker !== undefined && maker !== CREATE),
+          key === undefined &&
+          ((receiver && makersOf(receiver))?.some((maker) => maker !== undefined && maker !== CREATE) ?? true),
       );
-      const isNumberKey = numberKeys(bindings);
       const mayStoreMissing = ({ receiver, key, computedStoreKey }: MemberStore): boolean =>
-        (key === "undefined" || (key === undefined && !(computedStoreKey && isNumberKey(computedStoreKey)))) &&
+        (key === "undefined" || (key === undefined && !hasNumberKey(computedStoreKey))) &&
         receiver !== undefined &&
         makersOf(receiver)?.some((maker) => maker !== undefined && TYPED_ARRAYS.has(maker)) === true;
       const inheritsUnseen =

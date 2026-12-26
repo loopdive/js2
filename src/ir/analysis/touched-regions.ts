@@ -25,7 +25,7 @@ export function touchesArrays(instr: IrInstr): boolean {
 export type ArrayPlace =
   | { readonly kind: "memory" }
   | { readonly kind: "vec"; readonly value: IrValueId; readonly elementType: IrType }
-  | { readonly kind: "buffer"; readonly id: string };
+  | { readonly kind: "buffer"; readonly id: string; readonly length: number };
 
 /** `size` places from `slope · counter + start` on. The counters of inner loops are in `start`. */
 interface Touched {
@@ -38,6 +38,7 @@ export interface Region {
   readonly array: ArrayPlace;
   readonly slope: ProductSum;
   readonly touched: readonly Touched[];
+  readonly accesses: readonly ArrayAccess[];
   readonly isWritten: boolean;
 }
 
@@ -70,8 +71,8 @@ export function loopForms(
   };
 }
 
-/** Each pair of regions is compared at run time. */
-const MAX_REGIONS = 8;
+/** Each region that is written is compared with all others at run time. */
+const MAX_COMPARISONS = 40;
 
 interface LoopView {
   readonly forms: LoopForms;
@@ -86,7 +87,7 @@ interface LoopView {
 
 /** Undefined where an access may go anywhere, or two passes surely write to one place. */
 export function regionsOf(accesses: readonly ArrayAccess[], view: LoopView): readonly Region[] | undefined {
-  const regions = new Map<string, Region & { readonly touched: Touched[] }>();
+  const regions = new Map<string, Region & { readonly touched: Touched[]; readonly accesses: ArrayAccess[] }>();
   const seen = new Set<string>();
   for (const access of accesses) {
     const array = arrayOf(access, view);
@@ -97,13 +98,15 @@ export function regionsOf(accesses: readonly ArrayAccess[], view: LoopView): rea
     const isWritten = STORES.has(access.kind);
     if (isWritten && slope.size === 0) return undefined;
     const key = `${keyOf(slope)} in ${array.kind} ${keyOfArray(array, start, view)}`;
-    const region = regions.get(key) ?? { array, slope, touched: [], isWritten };
+    const region = regions.get(key) ?? { array, slope, touched: [], accesses: [], isWritten };
+    region.accesses.push(access);
     regions.set(key, isWritten ? { ...region, isWritten } : region);
     const spot = `${key} ${place.size} ${keyOf(start)}`;
     if (!seen.has(spot)) region.touched.push({ start, size: place.size });
     seen.add(spot);
   }
-  return regions.size > MAX_REGIONS ? undefined : [...regions.values()];
+  const all = [...regions.values()];
+  return all.filter(({ isWritten }) => isWritten).length * all.length > MAX_COMPARISONS ? undefined : all;
 }
 
 /** The first place that `access` touches, and how many it touches; undefined where the index is not known. */
@@ -119,7 +122,7 @@ function placeOf(access: ArrayAccess, forms: LoopForms): Touched | undefined {
 /** A vector has to be the same one all the time, and be accessed only where it has an element. */
 function arrayOf(access: ArrayAccess, { types, isInside }: LoopView): ArrayPlace | undefined {
   if ("address" in access) return { kind: "memory" };
-  if ("buffer" in access) return { kind: "buffer", id: access.buffer.id };
+  if ("buffer" in access) return { kind: "buffer", id: access.buffer.id, length: access.buffer.length };
   const { vec: value, inBounds } = access;
   const type = types.get(value);
   return inBounds && !isInside(value) && type?.kind === "vec"

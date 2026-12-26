@@ -77,6 +77,9 @@ export function unopResultKind(op: IrUnop): ValType["kind"] | null {
     case "ref.is_null":
       return "i32";
     case "f64x2.splat":
+    case "f64x2.neg":
+    case "f64x2.abs":
+    case "f64x2.sqrt":
       return "v128";
     case "i32.trunc_sat_f64_s":
       return "i32";
@@ -96,6 +99,10 @@ export function unopOperandKind(op: IrUnop): ValType["kind"] | null {
   const machine = machineOperator(op);
   if (machine) return machine.operands;
   switch (op) {
+    case "f64x2.neg":
+    case "f64x2.abs":
+    case "f64x2.sqrt":
+      return "v128";
     case "f64.neg":
     case "f64x2.splat":
     case "i32.trunc_sat_f64_s":

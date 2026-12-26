@@ -418,6 +418,7 @@ export type IrUnop =
   | "f64.neg"
   // (#8495) One number as both of a `v128`.
   | "f64x2.splat"
+  | `f64x2.${"neg" | "abs" | "sqrt"}`
   // (#3214 A) Bit-exact caller-side sNaN sentinel for expression defaults.
   | "f64.reinterpret_i64"
   // Reverse bit-cast used by a lifted closure to recognize that sentinel.

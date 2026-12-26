@@ -23,6 +23,8 @@ type Arithmetic = "f64.add" | "f64.sub" | "f64.mul" | "f64.div";
 type Comparison = "f64.le" | "f64.ge" | "f64.eq";
 
 const INT32_END = 2 ** 31;
+/** The limit in the tests of `number-loops.ts`, which nobody needs behind this one. */
+export const GREATEST_END = 2 ** 30;
 const MEMORY_END = 2 ** 32;
 const GREATEST_EXACT = 2 ** 52;
 
@@ -46,6 +48,7 @@ export function entryCheck(
   const { passes, last } = work.enterOuter(question.counter);
   question.inner.forEach((counter) => work.enterInner(counter));
   work.demand("f64.ge", work.instructionsOf(question, passes), work.constant(leastWork));
+  work.demandArrays(question);
   const apart = work.fork();
   question.magnitudes.forEach((magnitude) => apart.demandWord(magnitude));
   apart.demandApart(question, last);
@@ -137,7 +140,7 @@ class EntryCode {
     this.demand("f64.ge", first.least, this.constant(0));
     this.demand("f64.le", first.greatest, this.constant(INT32_END - 1));
     this.demand("f64.ge", end.least, this.constant(0));
-    this.demand("f64.le", end.greatest, this.constant(INT32_END - counter.step));
+    this.demand("f64.le", end.greatest, this.constant(Math.min(GREATEST_END, INT32_END - counter.step)));
     return { first, end };
   }
 
@@ -171,7 +174,7 @@ class EntryCode {
       const least = this.calculate("f64.add", this.calculate("f64.mul", slope, first), inPass.least);
       const greatest = this.calculate("f64.add", this.calculate("f64.mul", slope, last), inPass.greatest);
       this.demand("f64.ge", least, this.constant(0));
-      this.demand("f64.le", greatest, this.constant(region.array.kind === "memory" ? MEMORY_END : INT32_END));
+      this.demand("f64.le", greatest, this.endOf(region.array));
       return { ...region, least, greatest };
     });
     spans.forEach((one, index) => {
@@ -179,6 +182,25 @@ class EntryCode {
         if ((one.isWritten || other.isWritten) && mayShare(one.array, other.array)) this.demandDisjoint(one, other);
       }
     });
+  }
+
+  /** The arrays exist, so that the code behind can ask for their lengths. */
+  demandArrays({ regions }: IndependentPasses): void {
+    const { added, loop, code } = this;
+    for (const { array } of regions) {
+      const type = array.kind === "vec" ? this.types.get(array.value) : undefined;
+      if (array.kind !== "vec" || type?.kind !== "vec" || !type.nullable) continue;
+      const isMissing = added.word({ kind: "unary", op: "ref.is_null", rand: array.value }, loop, code);
+      this.demands.add(added.word({ kind: "unary", op: "i32.eqz", rand: isMissing }, loop, code));
+    }
+  }
+
+  /** How many places the array has. */
+  private endOf(array: ArrayPlace): IrValueId {
+    if (array.kind !== "vec") return this.constant(array.kind === "memory" ? MEMORY_END : array.length);
+    const { added, loop, code } = this;
+    const length = added.word({ kind: "vec.len", vec: array.value, integer: true }, loop, code);
+    return added.number({ kind: "unary", op: "f64.convert_i32_s", rand: length }, loop, code);
   }
 
   private demandDisjoint(one: Interval & Region, other: Interval & Region): void {

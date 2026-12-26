@@ -405,6 +405,9 @@ type InstrBase =
   | { op: "f64x2.replace_lane"; lane: number }
   | { op: "f64x2.eq" }
   | { op: "f64x2.ne" }
+  | { op: "f64x2.neg" }
+  | { op: "f64x2.abs" }
+  | { op: "f64x2.sqrt" }
   | { op: "f64x2.add" }
   | { op: "f64x2.sub" }
   | { op: "f64x2.mul" }

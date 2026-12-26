@@ -1,10 +1,10 @@
 ---
 id: 8599
 title: "Decide per number loop whether threads pay: proof and cost estimate"
-status: ready
+status: in-progress
 sprint: Backlog
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-26
 priority: medium
 horizon: l
 complexity: L
@@ -116,3 +116,28 @@ shared memory, and its main thread may not sleep while it waits.
   of the measurement.
 - A matrix product with 200 rows is at least 1.5 times as fast with two threads.
 - A program without a divided loop is identical byte for byte.
+
+## Implementation Plan (2026-12-26)
+
+One proof, several uses: the regions a loop touches are found once, a check in front of the loop asks what is not known
+when compiling, and behind the check the loop may run in lanes, on threads or both.
+
+| Part | Module |
+| --- | --- |
+| Regions of memory or arrays as sums of products, `i * n + j` with an unknown `n` | `src/ir/analysis/product-sums.ts`, `touched-regions.ts` |
+| May the passes run in any order | `src/ir/analysis/independent-passes.ts` |
+| Check at the entry: whole numbers, inside the arrays, no overlap | `src/ir/passes/entry-check.ts` |
+| Behind the check: i32 indexes, no bounds tests | `src/ir/passes/word-indexes.ts` |
+| Passes of the outer loop side by side in `f64x2` | `src/ir/passes/widen-passes.ts` |
+| Part and launch functions, estimate of the work | `src/ir/passes/share-loops.ts` |
+| Host functions and shared memory of the module | `src/runtime/platform/shared-loops.ts`, `host-functions.ts` |
+
+It is an option (`shareLoops`), for linear memory without WASI and not for libraries. The host starts the threads and
+calls the exported part once per thread. JavaScript and C use the same passes; only the place differs (`vec`, number
+buffer or memory).
+
+Quality: the forms of an index stay in `affine-index.ts`, both kinds of arrays and raw memory share one `Region`, and the
+two users of host functions (WASI and this) share one module.
+
+Acceptance: same bits as the ordinary program for generated programs; a program without the option is the same byte for
+byte.
