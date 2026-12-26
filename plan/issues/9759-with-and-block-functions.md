@@ -52,3 +52,11 @@ arguments object. No engine passes both. Node answers the function; the test tha
 
 **Acceptance criteria.** Correctness: every program above agrees with node, the other 10 files pass, no other file is lost.
 Code quality: no new mechanism where one exists; the list of names a `with` refused and a second `isInWithBody` are gone.
+
+## Result
+
+10 of the 11 files pass, checked with the queue's runner on the IR path (2026-12-26); the one left is the contradiction
+above. The other language tests that hold `with`, `eval`, a label or a block function lose nothing against main.
+
+A review with fresh context found an `eval` text with a syntax error that ran instead of throwing. Fixed; the test file
+holds it.
