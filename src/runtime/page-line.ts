@@ -36,7 +36,7 @@ export function pageExchange(answer: (request: PageRequest) => PageReply): (numb
     writer.settle(lastReply === REPLY.read);
     const operation = OPERATIONS[tag % OPERATIONS.length]!;
     // The page may call the program, which sends requests of its own, before there is an answer.
-    reply = writer.write(answer([operation, Math.floor(head / TAGS), ...read(request)] as unknown as PageRequest));
+    reply = writer.write(answer(read(request, operation, Math.floor(head / TAGS))));
     position = 1;
     return reply[0]!;
   };
@@ -50,7 +50,7 @@ export function pageExchange(answer: (request: PageRequest) => PageReply): (numb
 }
 
 /** Reads the values that follow the first number of a request. */
-function requestReader(): (numbers: readonly number[]) => Wire[] {
+function requestReader() {
   const texts: string[] = [];
   let numbers: readonly number[] = [];
   let at = 0;
@@ -116,12 +116,14 @@ function requestReader(): (numbers: readonly number[]) => Wire[] {
     const head = numbers[at++]!;
     return valueFrom(head % TAGS, Math.floor(head / TAGS));
   }
-  return (request) => {
+  return (request: readonly number[], operation: PageRequest[0], object: number): PageRequest => {
     numbers = request;
     at = 1;
-    const values: Wire[] = [];
+    const member = value();
+    if (typeof member !== "string") return disagree();
+    const values: [PageRequest[0], number, string, ...Wire[]] = [operation, object, member];
     while (at < numbers.length) values.push(value());
-    return values;
+    return values as PageRequest;
   };
 }
 
