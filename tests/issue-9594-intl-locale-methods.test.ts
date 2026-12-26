@@ -49,8 +49,6 @@ describe("the methods a program gets", () => {
 
 describe("test262 in node", () => {
   const library = `{ ${temporalGlobalLibrary()} }\n${linkedIntlLibrary()}`;
-  /** They need a named time zone in Temporal (#9527). */
-  const TIME_ZONES = / is not an available time zone/;
   const temporal = [
     "Duration",
     "Instant",
@@ -66,8 +64,7 @@ describe("test262 in node", () => {
     (name) => {
       const { count, failures } = failingFiles(library, new URL(`../test262/test/intl402/${name}/`, import.meta.url));
       expect(count).toBeGreaterThan(0);
-      const unknown = Object.entries(failures).filter(([, text]) => !TIME_ZONES.test(text));
-      expect(unknown).toEqual([]);
+      expect(failures).toEqual({});
     },
     SLOW,
   );
