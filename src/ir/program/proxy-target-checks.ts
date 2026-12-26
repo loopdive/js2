@@ -5,7 +5,6 @@
  */
 import type { ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { byProxy } from "./proxy-dispatch.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
@@ -13,16 +12,6 @@ import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { byLink } from "./prototype-chain-links.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
-
-/** `then` with `value` as an object that is no proxy, else the run-time abort `reason`. */
-export const unlessProxy = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  reason: string,
-  then: (object: IrValueId) => Arm,
-  resultType: IrType,
-): Arm => byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType);
 
 /** The TypeError `'trap' on proxy: …` where the Boolean `violated` is true, else nothing; its value is unread. */
 export function invariant(

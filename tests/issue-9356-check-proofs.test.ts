@@ -44,6 +44,7 @@ const STATEMENTS: Readonly<Record<string, readonly [string, WrongProof]>> = {
   "a negative zero with a range": ["n = n + i * -3;", product(-100, 0)],
   "an i32 above its range": ["n = (n + (WORDS[i] & 7)) | 0;", { operator: "js.bitand", range: { min: 0, max: 3 } }],
   "an i32 below its range": ["n = (n + (WORDS[i] & 7)) | 0;", { operator: "js.bitand", range: { min: 1, max: 7 } }],
+  "a remainder above its range": ["n = (n + i * 7) % 5;", { operator: "i64.rem_s", range: { min: 0, max: 1 } }],
   "a read behind an array": ["n = (n + a[i + 1]) | 0;", everyIndex],
   "a read behind a typed array": ["n = (n + (WORDS[i + 1] | 0)) | 0;", everyIndex],
   "a read in front of a typed array": ["n = (n + (WORDS[i - 1] | 0)) | 0;", everyIndex],
@@ -72,6 +73,11 @@ describe.each(TARGETS)("#9356 a program that checks what the compiler has proven
 
   it.each(Object.entries(STATEMENTS))("answers what the JS engine does without %s", async (_name, [statement]) => {
     const source = programOf(statement);
+    expect(await run(source)).toEqual([expected(source)]);
+  });
+
+  it("lets a negative zero pass where nothing tells it from 0", async () => {
+    const source = programOf("n = (n + (((i & 1) * -1) | 0)) | 0;");
     expect(await run(source)).toEqual([expected(source)]);
   });
 

@@ -139,7 +139,7 @@ import { emissionFailed } from "../program/errors.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
-import { realmCopySlots, routedCalls } from "../../backend/wasmgc/program/realm-copies.js";
+import { attachRealmCopies } from "../../backend/wasmgc/program/realm-copies.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
@@ -1413,9 +1413,9 @@ function materializePhysicalProgram(
   }
 
   // (#8781) The functions that run in their callee's realm, where the program makes realms.
-  const routed = routedCalls(runtime.prepared.functions, slots, invocationPack?.builtinCaller);
-  if (realmInventory && record.nativeRealm)
-    module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
+  const { functions } = runtime.prepared;
+  const caller = invocationPack?.builtinCaller;
+  attachRealmCopies(module, reservations, realmInventory, record.nativeRealm, functions, slots, caller);
   if (link !== undefined && module.realmCopies) emissionFailed("a library's realm has no copies");
 
   // 4. Lower every physical body into its reserved slot.

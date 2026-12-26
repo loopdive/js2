@@ -36,6 +36,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   freezeBuiltIns: "forwarded",
   target: "forwarded",
   environment: "forwarded",
+  webgpu: "read",
   fileName: "read",
   define: "read",
   platform: "forwarded",
@@ -110,6 +111,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   wasmBranchProfile: "read",
   coldRegionProfile: "forwarded",
   fieldOrderProfile: "forwarded",
+  regExpLink: "forwarded",
   experimentalCompactRecordParentCache: "forwarded",
 
   // How the legacy compiler generates code.

@@ -73,6 +73,8 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
   // A cast to a final private subtype accepts canonical aliases as well. Track
   // bag writes through every ancestor and decline ambiguous tag layouts below.
   const closures = subtypesOf(types, ids, root.type);
+  const bags = subtypesOf(types, ids, methodBag);
+  let replaced = false;
   const methods = new Map<number, Tag | null>();
   const producers = new Map<number, number>();
   // An equivalent final Wasm struct accepts instances of any canonical alias.
@@ -107,6 +109,13 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
         if (o.op === "function.value") closed.delete(resolves(o.function));
         if (o.op === "local.set" || o.op === "local.tee") unknown.get(owner)?.add(o.index);
         if (o.op === "record.set" && o.field === BAG && closures.has(o.type)) {
+          // A fresh bag of a disjoint type (e.g. after setPrototypeOf) cannot forge
+          // a method identity. In that case the fast path must check the live bag.
+          const replacement = ops[i - 1];
+          if (!writer(owner) && replacement?.op === "record.new" && !bags.has(replacement.type)) {
+            replaced = true;
+            continue;
+          }
           if (!writer(owner) || writes.has(owner) || ops !== fn.body) return;
           writes.add(owner);
           if (owner === initAscii) {
@@ -180,7 +189,7 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
   for (const [literal, tag] of methods) {
     if (!tag || producers.get(tag.tag) !== 1 || unsealed.has(ids[tag.type]!)) methods.delete(literal);
   }
-  return { methods, hints, root: root.type, closed, unknown };
+  return { methods, hints, root: root.type, closed, unknown, replaced, methodBag };
 }
 
 export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots) {
@@ -250,6 +259,19 @@ export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots
     if (!tag) return;
     const value = save.index;
     const closed = proof.closed.has(fn) && proof.unknown.get(fn)?.has(expected.index) === false;
+    const guard = (local: number): NeutralInstr[] => [
+      get(local),
+      objectIs(tag.type),
+      eqz,
+      miss,
+      get(local),
+      objectAs(tag.type),
+      recordGet(tag.type, tag.field),
+      n(tag.tag),
+      { op: "i32.ne" },
+      miss,
+      ...(proof.replaced ? [get(local), rootCast, bag, objectIs(proof.methodBag), eqz, miss] : []),
+    ];
     const fast: NeutralInstr[] = [
       ...(closed
         ? []
@@ -266,16 +288,7 @@ export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots
             eqz,
             miss,
           ] as NeutralInstr[])),
-      get(value),
-      objectIs(tag.type),
-      eqz,
-      miss,
-      get(value),
-      objectAs(tag.type),
-      recordGet(tag.type, tag.field),
-      n(tag.tag),
-      { op: "i32.ne" },
-      miss,
+      ...guard(value),
       // Preserve the original scratch value on exit even if a future consumer reads it.
       get(value),
       rootCast,
@@ -293,7 +306,7 @@ export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots
       consumed: a.length,
       closed,
       value,
-      tag: tag as { readonly type: number; readonly field: number; readonly tag: number },
+      guard,
       restore: [get(value), rootCast, bag, set(value)],
     };
   };

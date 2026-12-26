@@ -7,6 +7,7 @@ import { writeSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { startupSnapshot } from "node:v8";
 import { preloadLibFiles } from "../src/checker/index.ts";
+import { HOST_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
 import { compileProgram, runProgram } from "../src/run/run-program.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
@@ -47,11 +48,11 @@ function readArguments(args) {
   if (keepWarm !== undefined && !(Number(keepWarm) > 0)) throw new Error("--keep-warm needs a number of seconds");
   if (!version && !help && positionals.length !== 1) throw new Error("one file is needed");
   const build = keepWarm === undefined ? undefined : (request) => buildOnWarmCompiler(request, [SERVE, keepWarm]);
-  return { version, help, build, request: { file: positionals[0], module, prefer, times, libraries } };
+  return { version, help, build, request: { file: positionals[0], module, prefer, times, ...supplies } };
 }
 
 async function main(args) {
-  if (args[0] === SERVE) return serveBuilds(args[2], Number(args[1]) * 1000, libraries);
+  if (args[0] === SERVE) return serveBuilds(args[2], Number(args[1]) * 1000, supplies);
   let asked;
   try {
     asked = readArguments(args);
@@ -75,17 +76,19 @@ async function main(args) {
 preloadLibFiles(TYPESCRIPT_LIBRARY);
 
 // Compiled here once, instead of from its text for every program that names it.
-const libraries = [];
+const supplies = { libraries: [], images: [] };
 async function prepare() {
+  const host = decodeLibrary(await compileRealmLibrary(HOST_IMAGE.text));
+  supplies.images.push({ source: HOST_IMAGE, load: () => host });
   for (const { library, text } of TEST262_REALM_LIBRARIES) {
     const compiled = decodeLibrary(await compileRealmLibrary(text));
-    libraries.push({ library, kind: "compiled", load: () => compiled, text });
+    supplies.libraries.push({ library, kind: "compiled", load: () => compiled, text });
   }
   // What the first compile reads and builds is stored with it.
   const first = "console.log('' + [1].map((x) => x + 1));";
   const { success, errors } = await compileProgram(
     { entry: "first.js", linked: { "first.js": first }, importable: {}, linksModules: false },
-    { module: false, libraries },
+    { module: false, libraries: supplies.libraries },
   );
   if (!success) throw new Error(`the first program does not compile: ${errors[0]?.message}`);
 }

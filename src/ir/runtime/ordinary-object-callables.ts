@@ -3,7 +3,7 @@
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
-import { perSystemContract } from "../../shared/contracts/system-calls.js";
+import { perSystemContract, systemContract } from "../../shared/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -273,13 +273,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
   "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
-  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), (#8692) and whether a
-  // resizable one answers a resizable one.
-  "js.object.transfer-array-buffer": declaration(
-    "js.object.transfer-array-buffer",
-    [EXTERNAL, FLAGS, BOOLEAN],
+  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), and what it answers
+  // (`BUFFER_TRANSFER_MODE`).
+  "js.object.transfer-array-buffer": declaration("js.object.transfer-array-buffer", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
+  // (#9725) An immutable copy of an ArrayBuffer's bytes: from an index, their count, and the end that it must still
+  // reach; and whether a buffer, or the one that a view is on, is immutable.
+  "js.object.buffer-slice-immutable": declaration(
+    "js.object.buffer-slice-immutable",
+    [EXTERNAL, FLAGS, FLAGS, FLAGS],
     [EXTERNAL],
   ),
+  "js.object.buffer-is-immutable": declaration("js.object.buffer-is-immutable", [EXTERNAL], [BOOLEAN]),
   // (#8692) An ArrayBuffer of a checked byte length under a checked maximum (NaN: a fixed length); the TypeError where
   // one has a fixed length; its new checked byte length; whether a TypedArray follows its buffer's length.
   "js.object.create-resizable-array-buffer": declaration(
@@ -716,19 +720,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
   "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
   // (#9287) What `process` and `node:fs` of a command ask the system.
-  ...perSystemContract((contract, arity) =>
-    declaration(
-      contract,
-      Array.from({ length: arity }, () => FLAGS),
-      [FLAGS],
-    ),
+  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL }, (name, parameters) =>
+    declaration(systemContract(name), parameters, [FLAGS]),
   ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri-component": declaration("js.object.decode-uri-component", [EXTERNAL], [EXTERNAL]),
   // (#7732) The realm's exact BigInt carrier of a native string (StringToBigInt; null where it is no
-  // StringIntegerLiteral) and of an integral f64 within the narrow carrier; a carrier's format in an f64 radix 2–36.
+  // StringIntegerLiteral) and of an integral f64; a carrier's format in an f64 radix 2–36.
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
   "js.object.bigint-from-number": declaration("js.object.bigint-from-number", [FLAGS], [EXTERNAL]),
   "js.object.bigint-to-string": declaration("js.object.bigint-to-string", [EXTERNAL, FLAGS], [EXTERNAL]),

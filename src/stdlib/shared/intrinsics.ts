@@ -65,18 +65,24 @@ export const defineProperty = Object.defineProperty;
 export const bigInt = BigInt;
 export const dateNow = Date.now;
 export const datePrototype: object = Date.prototype;
+export const ITERATOR: typeof Symbol.iterator = Symbol.iterator;
 export const TO_PRIMITIVE: typeof Symbol.toPrimitive = Symbol.toPrimitive;
 export const TO_STRING_TAG: typeof Symbol.toStringTag = Symbol.toStringTag;
 
-/** The attributes of an element that {@link append} creates. Without a prototype, so that the program can add none. */
-const element = createObject(null);
-element.writable = element.enumerable = element.configurable = true;
+/** The attributes of a property that {@link createDataProperty} creates. Without a prototype, so that the program can add none. */
+const property = createObject(null);
+property.writable = property.enumerable = property.configurable = true;
+
+/** CreateDataProperty. */
+export function createDataProperty(target: object, key: PropertyKey, value: unknown): void {
+  property.value = value;
+  defineProperty(target, key, property);
+  property.value = undefined;
+}
 
 /** CreateDataProperty at the end of `list`. An assignment would run a setter of `Array.prototype`. */
 export function append<T>(list: T[], value: T): void {
-  element.value = value;
-  defineProperty(list, list.length, element);
-  element.value = undefined;
+  createDataProperty(list, list.length, value);
 }
 
 export function rangeError(message: string): RangeError {
