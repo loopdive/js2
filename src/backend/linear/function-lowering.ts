@@ -16,7 +16,7 @@ import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/mod
 import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import type { AllocatingCode } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
-import { call, get, I32, i64, op, set, when } from "./emit.js";
+import { call, get, I32, i64, op, set, when, writeGlobal } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import { type FieldOfLocal, keyOfField, type LoopFields } from "./loop-fields.js";
@@ -59,7 +59,7 @@ export interface NeutralBody {
   readonly body: readonly NeutralInstr[];
   /** A host can call it. */
   readonly exported: boolean;
-  /** (#9466) It gives back what it allocates. */
+  /** (#9466) It is tidy, and gives back all that it allocates. */
   readonly givesBack: boolean;
 }
 
@@ -131,7 +131,7 @@ class FunctionLowering implements FunctionLocals {
     const { heap } = this.#module;
     const typeIdx = this.#module.signature({ kind: "func", params: [], results: this.#fn.signature.results });
     const block: Instr = { op: "block", blockType: { kind: "type", typeIdx }, body };
-    if (this.#fn.givesBack) return heap.givingBackAll(block, this.fresh("i32"));
+    if (this.#fn.givesBack) return heap.leavingNothing(block, this.fresh("i32"));
     return [block, ...this.#temporaries.flatMap(({ type, local }) => heap.giveBack(type, local))];
   }
 
@@ -364,7 +364,7 @@ class FunctionLowering implements FunctionLocals {
       case "global.set": {
         const global = this.#module.global(instr.index);
         this.#objects.popAs(stack, global.type);
-        stack.emit([{ op: "global.set", index: global.index }, ...this.#module.regions.wroteGlobal(global)]);
+        stack.emit([writeGlobal(global.index), ...this.#module.regions.wroteGlobal(global)]);
         return true;
       }
       case "nop":

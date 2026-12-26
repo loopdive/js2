@@ -22,6 +22,7 @@ import { Collector } from "./collector.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { FreeRecords } from "./free-records.js";
+import { readGlobal } from "./emit.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
@@ -36,6 +37,7 @@ import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { StaticImage } from "./static-image.js";
+import { tidyFunctions } from "./tidy-functions.js";
 import { TypeTests } from "./type-tests.js";
 import { WeakRecords } from "./weak-records.js";
 
@@ -135,7 +137,12 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
     const calls = new CallGraph(program);
     const keeps = nested || keepsObjects(program, this.types, calls);
-    this.allocating = new AllocatingCode(program, this.types, calls, { nested });
+    this.allocating = new AllocatingCode(
+      program,
+      this.types,
+      // What the host calls while a function runs may keep objects behind those of the function.
+      nested ? new Set() : tidyFunctions(program, this.types, calls),
+    );
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
       this,
@@ -247,7 +254,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       const known =
         !mutable && initial.sourceType.kind === "ref" ? { type: initial.sourceType.typeIdx, nonNull: true } : undefined;
       const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
-      return { type, index, mutable, known, read: mutable ? { op: "global.get", index } : value };
+      return { type, index, mutable, known, read: mutable ? readGlobal(index) : value };
     });
   }
 }

@@ -166,3 +166,123 @@ describe("#9466 the memory of a function", () => {
     expect(names.includes("__region_look")).toBe((KEEPING as readonly End[]).includes(end));
   });
 });
+
+/** What `make` and a pass of the loop in `run` are written with: boxes, pairs of a box and a number, arrays of numbers. */
+interface Pieces {
+  readonly newBox: NeutralInstr[];
+  /** `[box, number] -> [pair]`. */
+  readonly newPair: (isTemporary: boolean) => NeutralInstr;
+  readonly boxOf: NeutralInstr;
+  readonly numberOf: NeutralInstr;
+  readonly value: NeutralInstr;
+  /** `[] -> [array]`: `length` times -1. */
+  readonly words: (length: number) => NeutralInstr[];
+  readonly make: NeutralInstr;
+  /** A pair that is older than every loop. */
+  readonly older: NeutralInstr;
+  readonly setBox: NeutralInstr;
+  readonly keepWords: NeutralInstr;
+}
+const COUNTER = 1;
+const countTo = (limit: NeutralInstr[]): NeutralInstr[] => [
+  ...[at(COUNTER), constant(1), { op: "i32.add" } as const, { op: "local.tee", index: COUNTER } as const, ...limit],
+  { op: "i32.lt_u" },
+];
+const twoFunctions =
+  (bodies: (pieces: Pieces) => { readonly make: NeutralInstr[]; readonly pass: NeutralInstr[] }) =>
+  (tx: PhysicalModuleReservations) => {
+    const box = reserveRecord(tx, "box", [I32]);
+    const pair = reserveRecord(tx, "pair", [nullable(box), I32]);
+    const words = tx.reserveType("words", { kind: "array", name: "words", element: I32, mutable: true }).typeIndex;
+    const globals = [pair, words].map((type) => tx.reserveGlobal(`g${type}`, `g${type}`, nullable(type), true));
+    const signature = { params: [I32], results: [I32] };
+    const [make, first, main] = ["make", "first", "run"].map((name) => tx.reserveFunction(name, name, signature));
+    tx.freezeReservations();
+    globals.forEach((global, index) => tx.fillGlobal(global, [{ op: "object.null", type: [pair, words][index]! }]));
+    const newBox: NeutralInstr[] = [INPUT, { op: "record.new", type: box }];
+    const pieces: Pieces = {
+      newBox,
+      newPair: (isTemporary) => ({ op: "record.new", type: pair, ...(isTemporary && { isTemporary }) }),
+      boxOf: { op: "record.get", type: pair, field: 0 },
+      numberOf: { op: "record.get", type: pair, field: 1 },
+      value: { op: "record.get", type: box, field: 0 },
+      words: (length) => [constant(-1), constant(length), { op: "sequence.new", type: words }],
+      make: { op: "call", funcIdx: make!.handle },
+      older: { op: "global.get", index: 0 },
+      setBox: { op: "record.set", type: pair, field: 0 },
+      keepWords: { op: "global.set", index: 1 },
+    };
+    const { make: body, pass } = bodies(pieces);
+    const locals = [
+      { name: "counter", type: I32 },
+      { name: "sum", type: I32 },
+    ];
+    tx.fillFunction(make!, { locals, body });
+    // It leaves the block of a pair to the calls in the loop. As it writes into an older object, it is not tidy.
+    const { older, setBox, newPair, numberOf } = pieces;
+    tx.fillFunction(first!, {
+      locals: [],
+      body: [older, ...newBox, setBox, ...newBox, constant(1), newPair(true), numberOf],
+    });
+    const sum = 2;
+    tx.fillFunction(main!, {
+      locals,
+      body: [
+        ...[...newBox, constant(0), pieces.newPair(false), { op: "global.set", index: 0 } as const],
+        ...[INPUT, { op: "call", funcIdx: first!.handle } as const, { op: "drop" } as const],
+        {
+          op: "loop",
+          ofProgram: true,
+          blockType: EMPTY,
+          body: [
+            ...[...pass, at(sum), { op: "i32.add" } as const, to(sum)],
+            ...[...countTo([INPUT]), { op: "br_if", depth: 0 } as const],
+          ],
+        },
+        at(sum),
+      ],
+    });
+    tx.defineExport("export run", "run", main!);
+  };
+
+describe("#9466 a function that gives back only a part itself", () => {
+  const PASSES = 3000;
+  it("leaves no reference to its memory in the block of an older record", () => {
+    const program = twoFunctions(({ newBox, newPair, boxOf, value, words, make, keepWords }) => ({
+      make: [...words(100), { op: "drop" }, ...newBox, constant(1), newPair(true), boxOf, value],
+      pass: [...words(5000), keepWords, at(COUNTER), make],
+    }));
+    for (const backend of BACKENDS) expect(run(backend, program).run!(PASSES)).toBe((PASSES * (PASSES - 1)) / 2);
+  });
+
+  it("may leave a loop by a branch that does not end its region", () => {
+    const program = twoFunctions(({ newBox, boxOf, value, words, make, older, setBox }) => ({
+      make: [
+        {
+          op: "block",
+          blockType: EMPTY,
+          body: [
+            {
+              op: "loop",
+              ofProgram: true,
+              blockType: EMPTY,
+              body: [
+                ...words(1000),
+                { op: "drop" },
+                ...countTo([constant(40)]),
+                { op: "br_table", targets: [1], defaultDepth: 0 },
+              ],
+            },
+          ],
+        },
+        INPUT,
+      ],
+      pass: [
+        ...[at(COUNTER), make, ...words(1000), { op: "drop" } as const],
+        ...[older, ...newBox, setBox, ...words(1000), { op: "drop" } as const, older, boxOf, value],
+        ...[{ op: "i32.add" } as const, INPUT, { op: "i32.sub" } as const],
+      ],
+    }));
+    for (const backend of BACKENDS) expect(run(backend, program).run!(PASSES)).toBe((PASSES * (PASSES - 1)) / 2);
+  });
+});

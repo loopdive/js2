@@ -123,9 +123,10 @@ Measured on the 781 programs of `prepared-proving-programs.json`: 65 of the 67 l
 it this collector allocate in one place only, the buffer that `__decimal_from_span` needs to read a number from a text. That
 buffer is dead when the function returns.
 
-- `allocating-code.ts` finds the functions from which nothing can stay: neither they nor what they call put a reference
-  anywhere but into a new object, they return none, and no exception and no tail call passes their end. Such a function
-  gives its memory back itself. For its callers it does not allocate, so their loops need neither region nor collector.
+- `tidy-functions.ts` finds the functions from which nothing can stay: neither they nor what they call put a reference
+  anywhere but into a new object, they return none, and no exception and no tail call passes their end. They also have no
+  loop of the program and no record that is given back on its own (#9205). Such a function gives its memory back itself. For
+  its callers it does not allocate, so their loops need neither region nor collector.
 - `live-variables.ts` leaves out variables that a loop does not assign. They refer to what is older than the loop, so its
   regions need not look at them and the collector need not move them.
 
@@ -146,5 +147,9 @@ Against #9441, both with the same tests (x64 cloud box):
   code moved the 5 % to another loop and were removed.
 - `tests/issue-9466-memory-of-a-function.test.ts`: ten ways a function can end, on both backends. Broken on purpose in four
   ways (writes, results, exceptions or tail calls ignored) a test fails each time.
+- A review with fresh context found three programs, written by hand in the neutral form, that went wrong with a first
+  version, which admitted functions with loops and with records given back on their own: a reused older block kept a reference to memory that
+  was gone, a region left open by a branch lay in such memory, and a loop's limit stayed too high after a peak. The proof
+  excludes both now. Two tests cover the first two; the third would need more than 2 GB. It follows from the rule on loops.
 - The tests listed above, the parity script (782 the same, 23 refused, 0 different; also with a collector that runs all the time)
   and Acorn's corpus (23 of 23) pass.
