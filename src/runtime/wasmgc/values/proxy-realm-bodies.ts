@@ -24,6 +24,7 @@ type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] }
 export const createProxyCarrierType = (hasHolder: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
+  role: "js-object",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
     { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: true },
