@@ -38,6 +38,8 @@ import {
   type IrInstr,
   type IrType,
 } from "../src/ir/index.js";
+import { irSourceGlobalRef } from "../src/ir/abi-bindings.js";
+import type { IrBindingId } from "../src/ir/identity.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
@@ -59,6 +61,12 @@ function binary(id: number, op: "i32.lt_s" | "i32.add" | "i32.mul", lhs: number,
     result: asValueId(id),
     resultType: I32,
   } as IrInstr;
+}
+
+/** Keeps a value: what nothing reads is dead inside of a loop too (#9544). */
+function globalSet(value: number): IrInstr {
+  const target = irSourceGlobalRef("ir-binding:v1:global:g" as IrBindingId, "g");
+  return { kind: "global.set", target, value: asValueId(value), result: null, resultType: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -98,7 +106,7 @@ describe("#1922 DCE keeps loop-buffer-only SSA values live", () => {
               resultType: null,
               condValue: asValueId(v_cond),
               cond: [binary(v_cond, "i32.lt_s", v_i0, v_limit)],
-              body: [binary(v_inext, "i32.add", v_i0, v_one)],
+              body: [binary(v_inext, "i32.add", v_i0, v_one), globalSet(v_inext)],
             } as IrInstr,
           ],
           terminator: { kind: "return", values: [asValueId(v_i0)] },
@@ -159,7 +167,7 @@ describe("#1922 DCE keeps loop-buffer-only SSA values live", () => {
               condValue: asValueId(v_cond),
               cond: [binary(v_cond, "i32.lt_s", v_i0, v_limit)],
               body: [binary(v_snew, "i32.add", v_s0, v_i0)],
-              update: [binary(v_inext, "i32.add", v_i0, v_step)],
+              update: [binary(v_inext, "i32.add", v_i0, v_step), globalSet(v_inext)],
             } as IrInstr,
           ],
           terminator: { kind: "return", values: [asValueId(v_s0)] },

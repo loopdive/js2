@@ -79,7 +79,8 @@ export function declarationEdits(
     if (!written) return undefined;
     edits.push(...written);
     const { text } = row.declaration.name;
-    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${text} = ${WRITTEN_VALUE}; };`);
+    const target = places.get(text) === "hidden" ? `${receiver}.${text}` : text;
+    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${target} = ${WRITTEN_VALUE}; };`);
   }
   // A `var` that the text creates here is undefined, whatever its name meant before.
   const reset = [...places].flatMap(([name, place]) => (place === "own-eval" ? [`${name} = void 0;`] : []));
