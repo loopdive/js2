@@ -498,3 +498,7 @@ export class AbstractObject {
     return [...cells].filter(([name]) => name === "" || spells(key, name)).map(([, cell]) => cell);
   }
 }
+
+/** Whether the program stores nothing under a symbol in the object and its prototypes. */
+export const hasNoSymbols = (object: AbstractObject): boolean =>
+  [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);

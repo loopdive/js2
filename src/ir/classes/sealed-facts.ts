@@ -17,7 +17,7 @@ import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
-import { hasDirectText } from "./sealed-addends.js";
+import { hasDirectText, type SealedAddend } from "./sealed-addends.js";
 import { codeOf, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
@@ -71,8 +71,8 @@ export interface SealedView {
   /** (#9433) The object literals that make a struct. */
   readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
-  /** The functions that `+` runs to turn an operand into text, where instances reach it. */
-  readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
+  /** The texts that `+`, `<` and the like take an operand for, where instances reach it. */
+  readonly addends: ReadonlyMap<ts.Expression, readonly SealedAddend[]>;
   /** (#9508) The `instanceof` that the class of a struct answers, or that has one answer. */
   readonly instanceTests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>;
   readonly arrays: SealedArrays;
@@ -251,7 +251,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
   const bodies = new Map<SealedCallable, SealedView>();
   const addBodies = ({ calls, constructions, addends }: SealedView): void => {
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
-    const called = run.map(({ callable }) => callable);
+    const called = run.flatMap(({ callable }) => callable ?? []);
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
     for (const callable of [...called, ...constructing]) {
       if (bodies.has(callable)) continue;

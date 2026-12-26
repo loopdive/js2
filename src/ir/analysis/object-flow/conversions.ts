@@ -2,8 +2,16 @@
 //
 // (#8944) Which objects can be turned into text or a number: only those run a `toString` or `valueOf` that no call in
 // the file spells.
-import { join, type Known, NONE, objectsOf } from "./known.js";
-import { type AbstractObject, type Arguments, argumentsFrom, Cell, type Key } from "./objects.js";
+import { isPrimitive, join, type Known, NONE, objectsOf, only, type Type } from "./known.js";
+import {
+  type AbstractObject,
+  argument,
+  type Arguments,
+  argumentsFrom,
+  Cell,
+  hasNoSymbols,
+  type Key,
+} from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
 
@@ -27,10 +35,14 @@ const FIRST_INDEX: Readonly<Record<string, number>> = {
   slice: 0,
 };
 
+/** Functions that convert the key, and read the other arguments as objects. */
+export const DEFINES = /^(Object|Reflect)\.defineProperty$/;
+
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
+  if (DEFINES.test(path)) return argument(args, 1);
   if (!KEEPS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(path) ?? [];
   if (!method) return NONE;
@@ -45,20 +57,31 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   return join(likeArray, indexes);
 }
 
+/** The conversions of ordinary objects and functions, which take nothing out of them. */
+const PLAIN = new Set(["Object.prototype.toString", "Object.prototype.valueOf", "Function.prototype.toString"]);
+
 export class Conversions {
-  readonly #roots: Cell;
+  readonly #taken: Cell;
+  readonly #converted: Cell;
   readonly #addends: Cell;
 
   constructor(private readonly flow: ProgramFlow) {
-    this.#roots = new Cell(flow.growth);
+    this.#taken = new Cell(flow.growth);
+    this.#converted = new Cell(flow.growth);
     this.#addends = new Cell(flow.growth);
   }
 
+  /** What a built-in converts, or reads the properties of. */
   add(values: Known): void {
-    this.#roots.add(values);
+    this.#taken.add(values);
   }
 
-  /** (#9117) The operands of `+`, which runs their own `toString` or `valueOf` and takes nothing else out of them. */
+  /** (#9646) What an operator, a key or a text turns into a primitive value. */
+  addConverted(values: Known): void {
+    this.#converted.add(values);
+  }
+
+  /** (#9117) The same for the operands of `+`, `<` and the like, where instances can stay structs. */
   addAddends(values: Known): void {
     this.#addends.add(values);
   }
@@ -69,15 +92,30 @@ export class Conversions {
 
   /**
    * What is converted, with all that a built-in could take out of it: what it holds, and what its functions give.
-   * `isApart`: leaves out such an object as long as only `+` converts it.
+   * `isApart`: leaves out such an object as long as only `+` and its like convert it.
    */
   reached(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
-    const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));
-    for (const object of this.addends) if (!isApart(object)) found.add(object);
+    const converted = objectsOf(this.#converted);
+    for (const object of this.addends) if (!isApart(object)) converted.push(object);
+    const taken = objectsOf(join(this.#taken, this.flow.thrown));
+    const found = new Set([...taken, ...converted.filter((object) => !this.#isPlain(object))]);
     for (const object of found)
       if (!object.isBuiltIn)
         for (const held of objectsOf(join(object.held(), this.#resultsOf(object)))) found.add(held);
+    for (const object of converted) found.add(object);
     return found;
+  }
+
+  /** Whether only code of the file, or a plain conversion, gives its text and number: one of an array would take its elements. */
+  #isPlain(object: AbstractObject): boolean {
+    if (object.isIterable || !hasNoSymbols(object)) return false;
+    const { at } = this.flow;
+    return ["toString", "valueOf"].every((key) => {
+      const { types, open } = this.flow.read(only(object), key, at);
+      const isOwn = (type: Type): boolean =>
+        typeof type === "string" ? isPrimitive(type) : !type.isBuiltIn || PLAIN.has(String(type.origin.at));
+      return !open && [...types].every(isOwn);
+    });
   }
 
   #resultsOf({ origin: { at } }: AbstractObject): Known {

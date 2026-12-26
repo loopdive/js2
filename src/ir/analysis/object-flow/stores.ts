@@ -68,8 +68,10 @@ export class Stores {
       : this.evaluation.expression(expression);
   }
 
-  bind(symbol: ts.Symbol | undefined, { text }: ts.Identifier, value: Known): void {
+  bind(symbol: ts.Symbol | undefined, name: ts.Identifier, value: Known): void {
+    const { text } = name;
     this.evaluation.names.bind(symbol, value);
+    this.evaluation.localStores.store(name, value, this.evaluation.flow);
     if (!symbol || !this.evaluation.isOwn(symbol)) this.evaluation.names.writeGlobal(text, value);
     // Inside `with`, the name may be a property.
     this.evaluation.flow.store(this.scopeObjects, text, value);

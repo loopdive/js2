@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9117) Instances of sealed constructors as operands of `+`, which turns an object into text or a number first. For
+ * (#9117) Instances of sealed constructors as operands of `+` or (#9646) `<` and the like, which turn an object into text or a number first. For
  * an instance that is a direct call of the `toString` that its class keeps, where nothing comes before it: no
  * `Symbol.toPrimitive`, and no `valueOf` but the one of every object, which gives the object itself.
  */
 import type { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, hasNoSymbols } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -20,8 +20,21 @@ import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed } from "./sealed-values.js";
 
 const VALUE_OF = "Object.prototype.valueOf";
+const TO_STRING = "Object.prototype.toString";
 
-/** Whether `+` on the instance runs one known function, which has a body for direct calls and gives a primitive. */
+/** The text of the instances of some constructors: what a function gives, or that of every object. */
+export interface SealedAddend extends Pick<SealedTarget, "receivers"> {
+  readonly callable: SealedTarget["callable"] | undefined;
+}
+
+/** Whether it is the `toString` of every object, which gives "[object Object]" for an instance without a tag. */
+export const isObjectText = ({ types, open }: Known): boolean =>
+  !open && types.size === 1 && [...types].every((type) => typeof type === "object" && type.origin.at === TO_STRING);
+
+/**
+ * Whether `+` on the instance runs the `toString` of every object, or one known function that has a body for direct
+ * calls and gives a primitive.
+ */
 export function hasDirectText(
   instance: AbstractObject,
   known: KnownTypes,
@@ -29,13 +42,15 @@ export function hasDirectText(
   receivesObject: (fn: ts.Node) => boolean,
 ): boolean {
   const { flow } = known;
-  const converter = flow.read(only(instance), "valueOf", instance.origin.at as ts.Node);
+  const { types: numbers, open: other } = flow.read(only(instance), "valueOf", instance.origin.at as ts.Node);
   const isPlain =
-    !converter.open &&
-    [...converter.types].every((type) => typeof type === "object" && type.origin.at === VALUE_OF) &&
-    [...instance.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
-  const text =
-    isPlain && keepsInherited(instance, "toString") && functionOf(valueWhenBorn(instance, "toString", known));
+    !other &&
+    [...numbers].every((type) => typeof type === "object" && type.origin.at === VALUE_OF) &&
+    hasNoSymbols(instance);
+  if (!isPlain || !keepsInherited(instance, "toString")) return false;
+  const converter = valueWhenBorn(instance, "toString", known);
+  if (isObjectText(converter)) return true;
+  const text = functionOf(converter);
   if (!text) return false;
   const { at, context } = text.origin;
   const result = (): Known => known.declared(at as ts.FunctionExpression);
@@ -47,10 +62,12 @@ export function hasDirectText(
 export type SealedAddendLowering = (operand: ts.Expression, builder: IrFunctionBuilder, value: IrValueId) => IrValueId;
 
 export function sealedAddendLowering(
-  addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>,
+  addends: ReadonlyMap<ts.Expression, readonly SealedAddend[]>,
   shapes: SealedShapes,
   bodies: SealedBodies,
 ): SealedAddendLowering {
+  const textOf = (builder: IrFunctionBuilder, { callable }: SealedAddend, instance: IrValueId): IrValueId =>
+    callable ? runBody(builder, bodies.get(callable)!, instance, []) : builder.emitStringConst("[object Object]");
   return (operand, builder, value) => {
     const targets = addends.get(operand) ?? [];
     const from = (index: number): IrValueId => {
@@ -58,7 +75,7 @@ export function sealedAddendLowering(
       if (!target) return value;
       return builder.emitIfElseValue(
         isOneOf(builder, value, target.receivers, shapes),
-        () => boxed(builder, runBody(builder, bodies.get(target.callable)!, value, [])),
+        () => boxed(builder, textOf(builder, target, value)),
         () => from(index + 1),
         irDynamic(),
       );

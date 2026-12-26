@@ -119,7 +119,7 @@ describe("#9627 literals with a tag", { timeout: 120_000 }, () => {
     [
       "a name that gets another value",
       program(`function ask(n) { if (n.type === "A") { n = b; return n.y; } return n.z; }`),
-      { "n.y": ALL, "n.z": ALL },
+      { "n.y": B, "n.z": `${B},${C}` },
     ],
     [
       "a parameter that `arguments` changes",

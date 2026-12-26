@@ -47,7 +47,7 @@ import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { STRINGS } from "./built-ins/strings.js";
-import { convertedBy } from "./conversions.js";
+import { convertedBy, DEFINES } from "./conversions.js";
 import { engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import type { Machine } from "./machine.js";
 
@@ -372,7 +372,10 @@ export class BuiltIns {
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
-    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at);
+    const [reason, converted] = [`use by the built-in ${path}`, convertedBy(path, self, args)];
+    // What it takes out of the descriptor becomes a property, and no text or number.
+    if (DEFINES.test(path)) this.machine.list(argumentsFrom(args, 0), reason, at);
+    this.machine.convert(converted, reason, at);
   }
 
   /** What the tables say of a function, or anything that can come of its arguments. */

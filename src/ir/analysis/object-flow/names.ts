@@ -2,6 +2,7 @@
 //
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
+import type { IdentifierWrite } from "../../../shared/binding-writes.js";
 import { isTopLevelClass } from "../../../shared/class-syntax.js";
 import {
   isConstantDeclarationList,
@@ -14,15 +15,11 @@ import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
+import { type Binding, type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
 import { runsApart } from "./start-up.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
-const isVarInLoop = (declaration: ts.Declaration): boolean =>
-  (api.getCombinedNodeFlags(declaration) & api.NodeFlags.BlockScoped) === 0 &&
-  api.findAncestor(declaration.parent, (at) => (runsApart(at) ? "quit" : api.isIterationStatement(at, false))) !==
-    undefined;
 const isConstant = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isConstantDeclarationList(parent);
 const isTopLevelLexical = (node: ts.Declaration): boolean =>
@@ -159,15 +156,12 @@ export class Names {
     return isCode && !this.#hidden.has(symbol) && !this.index.stores.has(symbol);
   }
 
-  /** (#9627) The name holds one value while `code` runs: only its declaration, which stands elsewhere, stores in it. */
-  keepsValueIn(symbol: ts.Symbol, code: ts.Node): boolean {
+  /** (#9646) The declaration of the name and all that is stored in it, where the file spells every use of it. */
+  spelledStores(symbol: ts.Symbol): { declaration: Binding; stores: readonly IdentifierWrite[] } | undefined {
     const { valueDeclaration: declaration } = symbol;
-    if (!declaration || !isBinding(declaration) || this.#hidden.has(symbol) || this.isDynamic) return false;
-    if (api.isParameter(declaration) && this.isAliased(declaration.parent)) return false;
-    // A loop gives a `var` its next value while functions that `code` made still run.
-    if (isVarInLoop(declaration)) return false;
-    const stores = this.index.stores.get(symbol) ?? [];
-    return stores.every(({ target }) => target === declaration.name) && !isInside(declaration, code);
+    if (!declaration || !isBinding(declaration) || this.#hidden.has(symbol) || this.isDynamic) return undefined;
+    if (api.isParameter(declaration) && this.isAliased(declaration.parent)) return undefined;
+    return { declaration, stores: this.index.stores.get(symbol) ?? [] };
   }
 
   /** Nothing in the loop around `step`, or in another function, stores in the name. */

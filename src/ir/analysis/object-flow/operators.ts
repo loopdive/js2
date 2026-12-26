@@ -2,7 +2,12 @@
 //
 // (#8839) Which operators give a boolean, and which give one of their operands.
 import type ts from "typescript";
-import { isComparisonResultOperator, isEqualityOperator, isStrictEqualityOperator } from "../operand-admissibility.js";
+import {
+  isComparisonResultOperator,
+  isEqualityOperator,
+  isRelationalOperator,
+  isStrictEqualityOperator,
+} from "../operand-admissibility.js";
 import { logicalAssignmentOperator, type ShortCircuitOperator } from "../../control-flow/logical-select.js";
 import { isNullish, type Known } from "./known.js";
 import { ts as api } from "../../../ts-api.js";
@@ -13,6 +18,10 @@ const { SyntaxKind } = api;
 export const isTruth = (node: ts.Node): boolean =>
   (api.isBinaryExpression(node) && isComparisonResultOperator(node.operatorToken.kind)) ||
   (api.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken);
+
+/** (#9646) `+`, `<` and the like turn each operand into a primitive value first, a text or a number. */
+export const isAdding = ({ operatorToken: { kind } }: ts.BinaryExpression): boolean =>
+  kind === SyntaxKind.PlusToken || isRelationalOperator(kind);
 
 /** Whether an operator takes text or a number from an object, as its `toString` or `valueOf` gives it. */
 export function convertsOperands(node: ts.BinaryExpression, left: Known, right: Known): boolean {

@@ -8,13 +8,14 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { objectsOf, present } from "../analysis/object-flow/known.js";
+import { NONE, objectsOf, present } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { functionAround } from "./general-uses.js";
 import { type Callables, parentOf, type SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { isObjectText, type SealedAddend } from "./sealed-addends.js";
 import type { SealedAccess } from "./sealed-facts.js";
 import { type Access, isAccess } from "./sealed-places.js";
 
@@ -51,7 +52,7 @@ type Form = Pick<SealedCall, "self" | "args"> & { readonly callee: ts.Expression
 export interface SealedInvocations {
   call(node: ts.CallExpression): SealedCall | undefined;
   /** What `+` runs for the operand where it is an instance (`sealed-addends.ts`). */
-  addend(operand: ts.Expression): readonly SealedTarget[] | undefined;
+  addend(operand: ts.Expression): readonly SealedAddend[] | undefined;
 }
 
 /** `accessAt`: what is known of a member access in the current context. */
@@ -162,11 +163,14 @@ export function sealedInvocations(
     if (!isPlain && run.lacksMethod !== "never") return undefined;
     return { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
   };
-  const addend = (operand: ts.Expression): readonly SealedTarget[] | undefined => {
+  const addend = (operand: ts.Expression): readonly SealedAddend[] | undefined => {
     const instances = objectsOf(known.expression(operand)).filter((object) => constructors.of(object));
     for (const instance of instances) constructors.reach(instance, "toString");
-    const receivers = instances.map((instance) => constructors.of(instance)!);
-    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false, mayBeNullish: false })?.targets;
+    const all = instances.map((instance) => constructors.of(instance)!);
+    const plain = all.filter(({ kept }) => isObjectText(kept.get("toString") ?? NONE));
+    const receivers = all.filter((maker) => !plain.includes(maker));
+    const run = targetsOf({ key: "toString", receivers, hasOtherReceivers: false, mayBeNullish: false })?.targets ?? [];
+    return plain.length > 0 ? [...run, { receivers: plain, callable: undefined }] : run;
   };
   return { call: callAt, addend };
 }

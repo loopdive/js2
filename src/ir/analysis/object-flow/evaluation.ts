@@ -35,14 +35,14 @@ import {
   UNDEFINED,
 } from "./known.js";
 import { type AbstractObject, ANY, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
-import { decided } from "./conditions.js";
+import { constantText, decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { constantText, passing, type Tagged, taggedBy, type TagTest, testsOf } from "./tag-tests.js";
+import { LocalStores } from "./local-stores.js";
 import { keysOfType, spelledKeys } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
-import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
+import { convertsOperands, isAdding, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Audit } from "./audit.js";
 import type { Names } from "./names.js";
 import { type ProgramModules } from "./program-modules.js";
@@ -59,8 +59,6 @@ export interface Place {
   readonly inClass?: ts.ClassLikeDeclaration;
   /** The object whose prototype `super` means. */
   readonly home?: AbstractObject;
-  /** (#9627) What is known of names here, and in the functions that are made here. */
-  readonly tagged?: Tagged;
 }
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -79,6 +77,7 @@ export class Evaluation {
   readonly definitions: Definitions;
   readonly statements: Statements;
   readonly stores: Stores;
+  readonly localStores: LocalStores;
   /** By expression, over all contexts, and by its copy in each. */
   readonly #values = new Map<object, Cell>();
   /** What the checker answers for a name does not change from round to round. */
@@ -105,6 +104,7 @@ export class Evaluation {
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
     this.stores = new Stores(this, entry);
+    this.localStores = new LocalStores(modules.sources, this.symbolOf, this.names);
   }
 
   /** What the walked code gave `node`: nothing where no value reaches it. */
@@ -131,15 +131,6 @@ export class Evaluation {
     const result = walk();
     this.place = outer;
     return result;
-  }
-
-  /** Walks `code`, which only runs where the tests hold. */
-  where<T>(tests: readonly TagTest[], code: ts.Node, walk: () => T): T {
-    const tagged = taggedBy(tests, this.place.tagged, ({ subject }) => {
-      const symbol = this.symbolOf(subject);
-      return symbol && this.names.keepsValueIn(symbol, code) ? symbol : undefined;
-    });
-    return this.within({ ...this.place, tagged }, walk);
   }
 
   readonly symbolOf = (node: ts.Identifier): ts.Symbol | undefined => {
@@ -184,7 +175,7 @@ export class Evaluation {
   /** The keys an expression can spell: none while no value reaches it. */
   keysOf(node: ts.Expression): readonly Key[] {
     const value = this.expression(node);
-    this.flow.conversions.add(value);
+    this.flow.conversions.addConverted(value);
     return this.#keys(node, value);
   }
 
@@ -215,11 +206,6 @@ export class Evaluation {
     return value;
   }
 
-  /** The value of `node`, which only runs where `condition` is true, or false. */
-  expressionWhere(condition: ts.Expression, holds: boolean, node: ts.Expression): Known {
-    return this.where(testsOf(condition, holds), node, () => this.expression(node));
-  }
-
   #record(node: ts.Expression, given: Known): Known {
     const value = this.refine(node, given);
     for (const key of new Set([node, this.flow.contexts.copy(node, node)])) {
@@ -238,8 +224,8 @@ export class Evaluation {
       this.expression(node.condition);
       const holds = this.decided(node.condition);
       return join(
-        holds === false ? NONE : this.expressionWhere(node.condition, true, node.whenTrue),
-        holds === true ? NONE : this.expressionWhere(node.condition, false, node.whenFalse),
+        holds === false ? NONE : this.expression(node.whenTrue),
+        holds === true ? NONE : this.expression(node.whenFalse),
       );
     }
     if (api.isPrefixUnaryExpression(node) || api.isPostfixUnaryExpression(node)) return this.#unary(node);
@@ -253,7 +239,7 @@ export class Evaluation {
       return this.flow.builtIns.array(node, ...listed, more ?? NONE);
     }
     if (api.isTemplateExpression(node)) {
-      for (const { expression } of node.templateSpans) this.flow.conversions.add(this.expression(expression));
+      for (const { expression } of node.templateSpans) this.flow.conversions.addConverted(this.expression(expression));
       return STRING;
     }
     if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
@@ -333,9 +319,8 @@ export class Evaluation {
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const tests = this.place.tagged?.get(symbol);
       const held = this.names.read(symbol, node);
-      const value = tests ? passing(tests, held) : held;
+      const value = this.localStores.valueAt(node, this.flow, this.valueOf) ?? held;
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
@@ -379,11 +364,11 @@ export class Evaluation {
     const isShort = isAnd || kind === api.SyntaxKind.BarBarToken;
     const holds = isShort ? this.decided(left) : undefined;
     if (holds !== undefined && holds !== isAnd) return a;
-    const b = isShort ? this.expressionWhere(left, isAnd, right) : this.expression(right);
+    const b = this.expression(right);
     if (holds !== undefined) return b;
     if (kind === api.SyntaxKind.CommaToken) return b;
-    if (kind === api.SyntaxKind.PlusToken) this.flow.conversions.addAddends(join(a, b));
-    else if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
+    if (isAdding(node)) this.flow.conversions.addAddends(join(a, b));
+    else if (convertsOperands(node, a, b)) this.flow.conversions.addConverted(join(a, b));
     if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
     if (kind === api.SyntaxKind.InstanceOfKeyword) {
       this.read(b, ["prototype"], node);
@@ -408,7 +393,7 @@ export class Evaluation {
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {
     const value = this.expression(node.operand);
     if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
-    this.flow.conversions.add(value);
+    this.flow.conversions.addConverted(value);
     if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
     if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
     if (isNegativeInt32(node)) return INT32;

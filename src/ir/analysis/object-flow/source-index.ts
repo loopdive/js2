@@ -65,6 +65,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
   const mentions = new Map<string, ts.Identifier[]>();
   /** The functions whose parameters may change through `arguments`. */
   const aliased = new Set<ts.Node>();
+  const writes: IdentifierWrite[] = [];
   const nodes: Solved[] = [];
   const declarations: ts.NamedDeclaration[] = [];
   /** Some access may spell `f.caller`, which gives the function that called `f`. */
@@ -100,17 +101,28 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
       mayWriteArguments(node)
     )
       aliased.add(own);
-    for (const write of identifierWritesOf(node)) {
-      const symbol = identifierValueSymbol(checker, write.target);
-      if (symbol) push(stores, symbol, write);
-    }
+    writes.push(...identifierWritesOf(node));
     if (api.isFunctionLike(node) && !api.isArrowFunction(node)) own = node;
     api.forEachChild(node, (child) => visit(child, own));
   };
   visit(source, undefined);
+  nodes.filter(api.isFunctionDeclaration).forEach((node) => settleSymbol(node, checker));
+  for (const write of writes) {
+    const symbol = identifierValueSymbol(checker, write.target);
+    if (symbol) push(stores, symbol, write);
+  }
   const declared = [...shared.values()].flatMap((names) => [...names.values()]);
   const ambiguous = new Set(declared.filter((each) => isAmbiguous(each, isScript)).flat());
   return { nodes, declarations, stores, mentions, readsCaller, ambiguous, aliased, hasExports };
+}
+
+/**
+ * (#9646) Once the checker knows the type of a function with a store like `F.prototype = {}`, it answers another symbol
+ * for the name than before, so that has to happen before anything keeps one.
+ */
+function settleSymbol({ name }: ts.FunctionDeclaration, checker: ts.TypeChecker): void {
+  const symbol = name && checker.getSymbolAtLocation(name);
+  if (symbol?.exports?.size) checker.getTypeOfSymbol(symbol);
 }
 
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>

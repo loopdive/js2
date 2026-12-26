@@ -10,7 +10,7 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, canNameSlot, hasNoSymbols } from "../analysis/object-flow/objects.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -76,8 +76,7 @@ const canBeSealed = (object: AbstractObject, flow: KnownTypes["flow"]): boolean 
 /** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
 export function comparesPrototypes({ types, open }: Known, { flow }: KnownTypes): boolean {
   const isPlain = (object: AbstractObject): boolean =>
-    (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
-    [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+    (object.isBuiltIn || flow.madeWith(object, "function") === object) && hasNoSymbols(object);
   return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
 }
 

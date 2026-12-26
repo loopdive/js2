@@ -26,10 +26,7 @@ export class Definitions {
 
   /** The place of the code around a function or class is kept for its body. */
   #enclosed(node: ts.Node): void {
-    // Code can call a function declaration of its block before control comes to it, as from another `case`.
-    const { place } = this.evaluation;
-    const known = api.isFunctionDeclaration(node) ? { ...place, tagged: undefined } : place;
-    this.#places.set(this.evaluation.flow.contexts.copy(node, node), known);
+    this.#places.set(this.evaluation.flow.contexts.copy(node, node), this.evaluation.place);
   }
 
   body(fn: FunctionNode): void {
