@@ -104,7 +104,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../nodes.js";
-import { strongComponents } from "../../shared/contracts/strong-components.js";
+import { directCallGraph } from "../analysis/known-callers.js";
 import { labelRangeOf, relabelled } from "../core/labels.js";
 import { isLoop, suspendsFunction } from "../core/node-questions.js";
 import { isNumberBox } from "../analysis/number-homes.js";
@@ -196,19 +196,17 @@ export interface InlineOptions {
  * Returns the same `IrModule` reference when no function changes.
  */
 export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options: InlineOptions = {}): IrModule {
-  const byUnitId = new Map<IrUnitId, IrFunction>();
-  for (const fn of mod.functions) {
-    if (byUnitId.has(fn.unitId)) {
-      throw new Error(`inlineSmall: duplicate IR function unit '${fn.unitId}'`);
-    }
-    byUnitId.set(fn.unitId, fn);
-  }
-
   const targets = options.integerPredicates && !options.hotCalls ? new Map<IrInstrCall, IntegerTarget>() : undefined;
-  const { edges, callSiteCounts } = collectLocalUnitCalls(mod, byUnitId, targets);
+  const callSiteCounts = new Map<IrUnitId, number>();
+  const { byUnitId, calleesFirst, recursiveSet } = directCallGraph(
+    mod.functions,
+    (id) => `inlineSmall: duplicate IR function unit '${id}'`,
+    (_, call, target) => {
+      targets?.set(call, { kind: "unit", target, args: call.args });
+      callSiteCounts.set(target.unitId, (callSiteCounts.get(target.unitId) ?? 0) + 1);
+    },
+  );
   const predicates = options.hotCalls?.inlinePredicates ?? (targets && directInlinePredicates(targets));
-  const calleesFirst = strongComponents(edges.keys(), (unitId) => edges.get(unitId)!);
-  const recursiveSet = new Set(calleesFirst.flatMap((units) => (isCycle(units, edges) ? units : [])));
   const provenanceBearingUnitIds = new Set(mod.functions.filter(hasCountedStringAppend).map((fn) => fn.unitId));
 
   const bodiesUpTo = (limit: number) => {
@@ -560,41 +558,9 @@ function inlineInstructionSupported(instr: IrInstr): boolean {
   }
 }
 
-/** The call graph and fan-out count use the same local unit bindings, at every depth. */
-function collectLocalUnitCalls(
-  mod: IrModule,
-  byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
-  integerTargets?: Map<IrInstrCall, IntegerTarget>,
-) {
-  const edges = new Map<IrUnitId, Set<IrUnitId>>();
-  const callSiteCounts = new Map<IrUnitId, number>();
-  for (const fn of mod.functions) {
-    const targets = new Set<IrUnitId>();
-    for (const block of fn.blocks) {
-      for (const instr of block.instrs) {
-        forEachInstrDeep(instr, (nested) => {
-          if (nested.kind !== "call") return;
-          const binding = nested.target.binding;
-          if (binding.kind !== "unit" || !byUnitId.has(binding.unitId)) return;
-          targets.add(binding.unitId);
-          integerTargets?.set(nested, { kind: "unit", target: byUnitId.get(binding.unitId)!, args: nested.args });
-          callSiteCounts.set(binding.unitId, (callSiteCounts.get(binding.unitId) ?? 0) + 1);
-        });
-      }
-    }
-    edges.set(fn.unitId, targets);
-  }
-  return { edges, callSiteCounts };
-}
-
 function isExternalCapabilityBoundary(instr: IrInstr): boolean {
   if (instr.kind.startsWith("extern.")) return true;
   return instr.kind === "call" && instr.target.binding.kind === "import";
-}
-
-/** Whether the functions of a component call one another, or the only one calls itself. */
-function isCycle(units: readonly IrUnitId[], edges: ReadonlyMap<IrUnitId, ReadonlySet<IrUnitId>>): boolean {
-  return units.length > 1 || units.some((unitId) => edges.get(unitId)!.has(unitId));
 }
 
 // ---------------------------------------------------------------------------

@@ -16,10 +16,15 @@ export interface CallableUse {
   /** The block or semantic async state it is in, and its place there, nested instructions counted. */
   readonly region: string;
   readonly ordinal: number;
+  /** Only block roots have an editable position. Nested calls still participate in recursion. */
+  readonly blockIdx: number | undefined;
+  readonly instrIdx: number | undefined;
 }
 
 export interface FunctionContents {
   readonly callables: readonly CallableUse[];
+  /** Number of block instructions, including nested buffers and excluding async states. */
+  readonly blockSize: number;
   /** In program order: nested ones and those of the semantic async states included. */
   ofKind<K extends IrInstr["kind"]>(kind: K): readonly IrInstrOf<K>[];
 }
@@ -28,8 +33,14 @@ class Contents implements FunctionContents {
   readonly callables: CallableUse[] = [];
   readonly #kinds = new Map<IrInstr["kind"], IrInstr[]>();
 
+  readonly blockSize: number;
+
   constructor(fn: IrFunction) {
-    fn.blocks.forEach((block, index) => this.#read(`block:${index}`, block.instrs));
+    let size = 0;
+    fn.blocks.forEach((block, index) => {
+      size += this.#read(`block:${index}`, block.instrs, index);
+    });
+    this.blockSize = size;
     for (const { id, body } of fn.asyncPlan?.states ?? []) this.#read(`state:${id}`, body);
   }
 
@@ -39,10 +50,11 @@ class Contents implements FunctionContents {
 
   equals(other: Contents): boolean {
     return (
+      this.blockSize === other.blockSize &&
       this.callables.length === other.callables.length &&
-      this.callables.every(({ ref, region, ordinal }, index) => {
+      this.callables.every(({ ref, region, ordinal, instrIdx }, index) => {
         const use = other.callables[index]!;
-        return ref === use.ref && region === use.region && ordinal === use.ordinal;
+        return ref === use.ref && region === use.region && ordinal === use.ordinal && instrIdx === use.instrIdx;
       }) &&
       this.#kinds.size === other.#kinds.size &&
       [...this.#kinds].every(([kind, instrs]) => {
@@ -52,17 +64,23 @@ class Contents implements FunctionContents {
     );
   }
 
-  #read(region: string, body: readonly IrInstr[]): void {
+  #read(region: string, body: readonly IrInstr[], blockIdx?: number): number {
     let ordinal = 0;
-    for (const root of body)
+    for (let index = 0; index < body.length; index++) {
+      const root = body[index]!;
       forEachInstrDeep(root, (instr) => {
         const sameKind = this.#kinds.get(instr.kind);
         if (sameKind) sameKind.push(instr);
         else this.#kinds.set(instr.kind, [instr]);
-        if (instr.kind === "call") this.callables.push({ instr, ref: instr.target, region, ordinal });
-        if (instr.kind === "closure.new") this.callables.push({ instr, ref: instr.liftedFunc, region, ordinal });
+        if (instr.kind === "call" || instr.kind === "closure.new") {
+          const ref = instr.kind === "call" ? instr.target : instr.liftedFunc;
+          const instrIdx = blockIdx !== undefined && instr === root ? index : undefined;
+          this.callables.push({ instr, ref, region, ordinal, blockIdx, instrIdx });
+        }
         ordinal++;
       });
+    }
+    return ordinal;
   }
 }
 

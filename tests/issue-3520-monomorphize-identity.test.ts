@@ -202,6 +202,35 @@ describe("#3520 — monomorphization structural identity", () => {
     }
   });
 
+  it("rechecks a nested backedge when a callee changes under the same unit id", () => {
+    const leaf = makeIdentity("shared");
+    const number = makeCaller("number", irUnitFuncRef(leaf), F64);
+    const external = makeCaller("external", irUnitFuncRef(leaf), EXTERNREF);
+    const other = makeIdentity("other");
+    // Two roots fit the growth budget in both runs. Only the nested target changes.
+    const run = (target: IrFunction) => {
+      const instrs: IrInstr[] = [
+        { kind: "const", value: { kind: "i32", value: 1 }, result: id(1), resultType: I32 },
+        {
+          kind: "if.stmt",
+          cond: id(1),
+          then: [
+            { kind: "const", value: { kind: "f64", value: 0 }, result: id(2), resultType: F64 },
+            { kind: "call", target: irUnitFuncRef(target), args: [id(2)], result: id(3), resultType: F64 },
+          ],
+          else: [],
+          result: null,
+          resultType: null,
+        },
+      ];
+      const body = { ...leaf, valueCount: 4, blocks: [{ ...leaf.blocks[0]!, instrs }] };
+      return monomorphize({ functions: [number, external, body, other] }).cloneOrigins.size;
+    };
+    expect(run(other)).toBe(1);
+    expect(run(number)).toBe(0);
+    expect(run(other)).toBe(1);
+  });
+
   it("excludes only the recursive identity when a same-named peer is cloneable", () => {
     const recursiveIdentity = identities.next("loop");
     const recursive: IrFunction = {
