@@ -6,14 +6,16 @@ import { lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, statSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { HOST_CALL_PARAMETERS, hostParameterType } from "../src/shared/contracts/system-calls.js";
+import { WASI } from "../src/runtime/platform/wasi/system-calls.js";
+import { HOST_CALL_PARAMETERS, hostModule, hostParameterType } from "../src/shared/contracts/system-calls.js";
 import { assemble, nativeProgram } from "./native-helpers.js";
 
 const RESULT = 512;
 const IMPORTS = Object.entries(HOST_CALL_PARAMETERS)
+  .filter(([name]) => hostModule(name) === WASI)
   .map(
     ([name, types]) =>
-      `(import "wasi_snapshot_preview1" "${name}" (func $${name} (param ${types.map(hostParameterType).join(" ")}) (result i32)))`,
+      `(import "${WASI}" "${name}" (func $${name} (param ${types.map(hostParameterType).join(" ")}) (result i32)))`,
   )
   .join("\n");
 

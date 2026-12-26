@@ -91,6 +91,9 @@ const LIBRARIES = {
     OUTPUT: ["output"],
     INPUT: ["input"],
   },
+  webgpu: {
+    WEBGPU: ["request", "values", "errors", "buffer", "pipelines", "commands", "device"],
+  },
 };
 
 /**

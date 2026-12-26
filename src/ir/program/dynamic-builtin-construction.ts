@@ -183,10 +183,9 @@ function iteratorConstruct(
 
 /**
  * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` (#9280) of a proxy without a trap or (#9097) of
- * a bound function: a
- * TypedArray constructor, which any value may be, or one the program names; only `known` where the call spells its
- * target. RegExp's construction refuses a program that names a `Symbol` it does not hold: there RegExp is served only as
- * its own newTarget.
+ * a bound function: a TypedArray constructor, which any value may be, or one the program names; only `known` where the
+ * call spells its target. RegExp's construction refuses a program that names a `Symbol` it does not hold: there RegExp
+ * is served only as its own newTarget.
  */
 export const constructBuiltin =
   (
@@ -373,9 +372,9 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Concrete
       return first(wherePassed(1, over(1), (r) => argumentArray(b, list, undefined, r)));
     case "error":
       return first(over(3));
+    case "regexp":
     case "buffer":
     case "sharedBuffer":
-    case "regexp":
     case "collection":
     case "promise":
       return over(3, first);

@@ -9,6 +9,7 @@
  * backtrack frame. The reference VM in `src/codegen/regex/vm.ts` is the
  * executable specification these arms mirror opcode for opcode.
  */
+import { BACKREF_CODE_POINTS, BACKREF_FOLDS } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
@@ -256,17 +257,19 @@ export function classArm(operands: Operands): NeutralInstr[] {
   ];
 }
 
+/** Whether (an i32) the code unit in `local` is in `lo..hi`. */
+const inRange = (local: number, lo: number, hi: number): NeutralInstr[] => [
+  { op: "local.get", index: local },
+  { op: "i32.const", value: lo },
+  { op: "i32.ge_s" },
+  { op: "local.get", index: local },
+  { op: "i32.const", value: hi },
+  { op: "i32.le_s" },
+  { op: "i32.and" },
+];
+
 export function cpClassArm(operands: Operands): NeutralInstr[] {
   const { strDataTypeIdx: strDataIdx, classMatchFuncIdx: classMatchIdx } = operands;
-  const inRange = (local: number, lo: number, hi: number): NeutralInstr[] => [
-    { op: "local.get", index: local },
-    { op: "i32.const", value: lo },
-    { op: "i32.ge_s" },
-    { op: "local.get", index: local },
-    { op: "i32.const", value: hi },
-    { op: "i32.le_s" },
-    { op: "i32.and" },
-  ];
   const combineSurrogates = (lead: number, trail: number): NeutralInstr[] => [
     { op: "local.get", index: lead },
     { op: "i32.const", value: 0xd800 },
@@ -698,13 +701,13 @@ export function wboundArm(operands: Operands): NeutralInstr[] {
   ];
 }
 
-/** Conditionally ASCII-fold the i32 on the stack when the ci operand (local
- *  B) is non-zero. `foldCh` re-stages through TMPI, so staging here first is
+/** Conditionally ASCII-fold the i32 on the stack when bit 0 of the operand in
+ *  local B (ci) is set. `foldCh` re-stages through TMPI, so staging here first is
  *  safe. Used by the BACKREF compare loop. */
 function foldChIf(): NeutralInstr[] {
   return [
     { op: "local.set", index: TMPI },
-    { op: "local.get", index: B },
+    ...backrefBit(BACKREF_FOLDS),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
@@ -714,7 +717,78 @@ function foldChIf(): NeutralInstr[] {
   ];
 }
 
-/** BACKREF (#1912): operand a = group index, b = case-insensitive. Mirrors
+/** The bit `bit` of a BACKREF's operand b, zero or not. */
+const backrefBit = (bit: number): NeutralInstr[] => [
+  { op: "local.get", index: B },
+  { op: "i32.const", value: bit },
+  { op: "i32.and" },
+];
+
+/**
+ * (#9676) FAILED where a BACKREF of `u` mode, its `blen` units matched at `sp`, ends between the halves of a surrogate
+ * pair: the matcher compares code points (§22.2.2.9), and half of one equals none. Of no units it stays where it is.
+ */
+function splitPairFails({ strDataTypeIdx }: Operands): NeutralInstr[] {
+  const unitAtEnd = (before: 0 | 1): NeutralInstr[] => [
+    { op: "local.get", index: SDATA },
+    { op: "local.get", index: SOFF },
+    { op: "local.get", index: JJ },
+    { op: "i32.add" },
+    { op: "i32.const", value: before },
+    { op: "i32.sub" },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
+    { op: "local.set", index: C1 },
+  ];
+  return [
+    { op: "local.get", index: SP },
+    { op: "local.get", index: BLEN },
+    { op: "local.get", index: DIR },
+    { op: "i32.mul" },
+    { op: "i32.add" },
+    { op: "local.set", index: JJ },
+    ...backrefBit(BACKREF_CODE_POINTS),
+    { op: "i32.const", value: 0 },
+    { op: "i32.ne" },
+    { op: "local.get", index: BLEN },
+    { op: "i32.const", value: 0 },
+    { op: "i32.ne" },
+    { op: "i32.and" },
+    { op: "local.get", index: JJ },
+    { op: "i32.const", value: 0 },
+    { op: "i32.gt_s" },
+    { op: "i32.and" },
+    { op: "local.get", index: JJ },
+    { op: "local.get", index: SLEN },
+    { op: "i32.lt_s" },
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        ...unitAtEnd(0),
+        ...inRange(C1, 0xdc00, 0xdfff),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...unitAtEnd(1),
+            ...inRange(C1, 0xd800, 0xdbff),
+            {
+              op: "if",
+              blockType: { kind: "empty" },
+              then: [
+                { op: "i32.const", value: 1 },
+                { op: "local.set", index: FAILED },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
+/** BACKREF (#1912): operand a = group index, b = its two bits. Mirrors
  *  the BACKREF arm in regex/vm.ts: an unset group matches empty (§22.2.2.9
  *  step 3); otherwise the captured span is compared unit-by-unit at sp.
  *  FAILED doubles as the mismatch flag for the compare loop. */
@@ -856,6 +930,7 @@ export function backrefArm(operands: Operands): NeutralInstr[] {
                 },
               ],
             },
+            ...splitPairFails(operands),
             // matched: sp += dir*blen; pc++
             { op: "local.get", index: FAILED },
             { op: "i32.eqz" },

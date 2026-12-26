@@ -8,6 +8,12 @@ export function __js2b_load(address: number): number {
 export function __js2b_store(address: number, _byte: number): number {
   return address;
 }
+export function __js2b_load_word(address: number): number {
+  return address;
+}
+export function __js2b_store_word(address: number, _word: number): number {
+  return address;
+}
 export function __js2b_load_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
   return count;
 }
@@ -23,12 +29,6 @@ declare const SHARED_SIZE: number;
 export const WORDS = SHARED;
 export const BYTES = SHARED + 256;
 export const BYTES_SIZE = SHARED_SIZE - 256;
-
-export function loadWord(address: number): number {
-  let word = 0;
-  for (let index = 3; index >= 0; index--) word = word * 256 + __js2b_load(address + index);
-  return word;
-}
 
 /** Stores `size` bytes of a whole number. */
 export function storeNumber(address: number, value: number, size = 4): void {

@@ -6,10 +6,10 @@ import {
   ERROR,
   WORDS,
   __js2b_load_bytes,
+  __js2b_load_word,
   __js2b_store_bytes,
   check,
   loadBytes,
-  loadWord,
   refusal,
   storeNumber,
 } from "./memory.js";
@@ -50,8 +50,8 @@ export function waitFor(descriptor: number, kind: number, milliseconds = Infinit
   }
   // A host that cannot wait for this descriptor lets the call itself decide.
   if (__js2b_poll_oneoff(SUBSCRIPTIONS, EVENTS, limited ? 2 : 1, SIZE) !== 0) return true;
-  const count = loadWord(SIZE);
-  for (let index = 0; index < count; index++) if (loadWord(EVENTS + 32 * index) === 0) return true;
+  const count = __js2b_load_word(SIZE);
+  for (let index = 0; index < count; index++) if (__js2b_load_word(EVENTS + 32 * index) === 0) return true;
   return false;
 }
 
@@ -73,7 +73,7 @@ function receive(descriptor: number, length: number): number {
     error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
   }
   check(error, "read");
-  return loadWord(SIZE);
+  return __js2b_load_word(SIZE);
 }
 
 /** Up to `length` bytes, none at the end of the file. */
@@ -98,7 +98,7 @@ export function writeBytes(descriptor: number, bytes: Uint8Array): void {
     if (error === ERROR.again) waitFor(descriptor, WRITE);
     else {
       check(error, "write");
-      from += loadWord(SIZE);
+      from += __js2b_load_word(SIZE);
     }
   } while (length > 0);
 }

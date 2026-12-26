@@ -40,6 +40,7 @@ export const HOST_CALL_PARAMETERS = {
   poll_oneoff: ["i32", "i32", "i32", "i32"],
   sock_accept: ["i32", "i32", "i32"],
   sock_shutdown: ["i32", "i32"],
+  webgpu: ["i32", "i32", "i32"],
 } as const;
 export type SystemHostCall = keyof typeof HOST_CALL_PARAMETERS;
 
@@ -47,11 +48,14 @@ export type SystemHostCall = keyof typeof HOST_CALL_PARAMETERS;
 export const hostParameterType = (parameter: (typeof HOST_CALL_PARAMETERS)[SystemHostCall][number]): "i32" | "i64" =>
   parameter === "i32" ? "i32" : "i64";
 
+/** (#9529) The module a host's call is imported from: WASI has none to a graphics processor, only native programs do. */
+export const hostModule = (call: string): string => (call === "webgpu" ? "js2" : "wasi_snapshot_preview1");
+
 export type SystemParameter = "number" | "bytes";
 
 /**
- * What each function takes; each answers one number. `load` reads a byte of the shared memory, and `store` answers
- * nothing of use. (#9485) `load_bytes(array, from, address, count)` fills that part of a Uint8Array from there, and
+ * What each function takes; each answers one number. `load` reads a byte of the shared memory, `load_word`
+ * four, and `store` and `store_word` answer nothing of use. (#9485) `load_bytes(array, from, address, count)` fills that part of a Uint8Array from there, and
  * `store_bytes` with the same parameters copies it there. Both stop at the end of the array and answer how many they copied.
  */
 const PARAMETERS = {
@@ -59,7 +63,9 @@ const PARAMETERS = {
     Object.entries(HOST_CALL_PARAMETERS).map(([name, parameters]) => [name, parameters.map(() => "number")]),
   ) as Record<SystemHostCall, SystemParameter[]>),
   load: ["number"],
+  load_word: ["number"],
   store: ["number", "number"],
+  store_word: ["number", "number"],
   load_bytes: ["bytes", "number", "number", "number"],
   store_bytes: ["bytes", "number", "number", "number"],
 } as const satisfies Record<string, readonly SystemParameter[]>;

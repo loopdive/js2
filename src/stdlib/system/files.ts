@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The synchronous functions of `node:fs` over a WASI host, which opens files below the directories it granted. */
-import { BYTES, BYTES_SIZE, ERROR, WORDS, __js2b_load, check, loadWord, refusal } from "./memory.js";
+import { BYTES, BYTES_SIZE, ERROR, WORDS, __js2b_load, __js2b_load_word, check, refusal } from "./memory.js";
 import { APPEND, CREATE, EXCLUSIVE, MAY_ASK, MAY_READ, MAY_WRITE, TRUNCATE, locate } from "./places.js";
 import { bytesOf, readBytes, readInto, writeBytes } from "./streams.js";
 import { type Buffer, type Encoding, decode, encode, joined } from "./text-coding.js";
@@ -66,7 +66,7 @@ export function openSync(path: string, flag = "r"): number {
   const { directory, length } = locate(String(path), "open");
   const allowed = rights + MAY_ASK;
   check(__js2b_path_open(directory, FOLLOW, BYTES, length, create, allowed, allowed, flags, WORDS), "open", path);
-  return loadWord(WORDS);
+  return __js2b_load_word(WORDS);
 }
 
 export function closeSync(descriptor: number): void {

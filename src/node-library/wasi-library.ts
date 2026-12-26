@@ -4,16 +4,19 @@
  * the binding `wasi`. That one is the library of `process` and `node:fs` of a command (`src/stdlib/system`).
  */
 import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
-import { HOST_CALL_PARAMETERS } from "../shared/contracts/system-calls.js";
+import { WASI } from "../runtime/platform/wasi/system-calls.js";
+import { HOST_CALL_PARAMETERS, hostModule } from "../shared/contracts/system-calls.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ENDING, ENVIRONMENT, MEMORY, PLACES, STREAMS, TEXT } from "../stdlib/generated/system-library.js";
 import type { LibraryFiles } from "./library-file.js";
 
-/** Each call of the host as a function of its own: only a call by the name itself reaches it. */
-const CALLS = Object.entries(HOST_CALL_PARAMETERS).map(([name, types]) => {
-  const parameters = types.map((_, index) => `p${index}`).join(", ");
-  return `${name}: (${parameters}) => ${VALUE_BRIDGE_PREFIX}${name}(${parameters}),\n`;
-});
+/** Each call of WASI as a function of its own: only a call by the name itself reaches the host. */
+const CALLS = Object.entries(HOST_CALL_PARAMETERS)
+  .filter(([name]) => hostModule(name) === WASI)
+  .map(([name, types]) => {
+    const parameters = types.map((_, index) => `p${index}`).join(", ");
+    return `${name}: (${parameters}) => ${VALUE_BRIDGE_PREFIX}${name}(${parameters}),\n`;
+  });
 
 const BINDING = `const [SHARED, SHARED_SIZE] = [${HOST_AREA.system.start}, ${HOST_AREA.system.size}];
 ${MEMORY}${TEXT}${STREAMS}${PLACES}${ENVIRONMENT}${ENDING}
@@ -21,7 +24,8 @@ module.exports = {
 calls: {
 ${CALLS.join("")}},
 load: (address) => ${VALUE_BRIDGE_PREFIX}load(address),
-WORDS, BYTES, BYTES_SIZE, loadWord, loadBytes, storeNumber, storeBytes,
+loadWord: (address) => ${VALUE_BRIDGE_PREFIX}load_word(address),
+WORDS, BYTES, BYTES_SIZE, loadBytes, storeNumber, storeBytes,
 ERROR, check, locate, storePath, readBytes, writeBytes, decode, encode, Buffer,
 programArguments, programEnvironment, exitCommand: exit,
 CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE, APPEND, MAY_READ, MAY_WRITE, MAY_ASK,
