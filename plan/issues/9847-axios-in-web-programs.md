@@ -55,6 +55,8 @@ Quality: the special case for `Symbol.iterator` became the general one for symbo
 
 ## Result
 
-RESULT
+217 of 231 tests of axios pass, measured on 2026-12-26 with `node --import tsx tests/dogfood/axios-upstream-suite.mjs`.
+12 of the others use Node's `Buffer`, which a web program does not have. Two test `platform.generateString`, which
+axios's files for browsers leave out.
 
 `tests/issue-9847-browser-files.test.ts` and `tests/issue-9847-page-kinds.test.ts` test it.
