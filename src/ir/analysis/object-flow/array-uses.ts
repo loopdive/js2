@@ -27,6 +27,17 @@ export const onlyBuiltIn = ({ types, open }: Known): string | undefined => {
   return typeof type.origin.at === "string" ? type.origin.at : undefined;
 };
 
+/**
+ * Whether `node` spells the function `path` of the language, as in `Array.from`, by a name that the file does not declare.
+ * Reading it has no effect then, so nobody has to.
+ */
+export function isSpelled(node: ts.Expression, path: string, known: KnownTypes): boolean {
+  if (onlyBuiltIn(known.expression(node)) !== path) return false;
+  const [owner, name] = path.split(".");
+  if (name === undefined) return api.isIdentifier(node) && node.text === owner && !known.declarationOf(node);
+  return api.isPropertyAccessExpression(node) && node.name.text === name && isSpelled(node.expression, owner!, known);
+}
+
 /** The method that the call runs on its receiver, where it can be nothing but one of `METHODS`. */
 export function methodOf(call: ts.CallExpression, known: KnownTypes): ArrayMethod | undefined {
   const { expression: callee, arguments: args } = call;

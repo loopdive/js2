@@ -58,6 +58,16 @@ const LOOPS: readonly Program[] = [
 
 const COUNTED: readonly Program[] = [
   [
+    "`Array` behind something that has an effect",
+    "let n = 0; const A = () => (n++, Array); const a = A().from({ length: 2 }, (_, i) => i); const b = new (n++, Array)(3); return a[1] + b.length + n;",
+    [],
+  ],
+  [
+    "another name for `Array` before it has its value",
+    "const f = () => { const a = A.from({ length: 2 }, (_, i) => i); return a[1]; }; const g = () => new A(3).length; const early = thrown(f) + thrown(g); const A = Array; return early;",
+    [],
+  ],
+  [
     "numbers",
     "return all(Array.from({ length: 4 }, (_, i) => i * i));",
     ["Array.from({ length: 4 }, (_, i) => i * i)"],
