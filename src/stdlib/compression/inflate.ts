@@ -52,7 +52,7 @@ export class Inflater {
   /** The bytes a repetition may reach back to, in a ring. */
   readonly #history: Uint8Array;
   #total = 0;
-  #output = new Uint8Array(0);
+  #output: Uint8Array = new Uint8Array(0);
   #written = 0;
   #isLast = false;
   isFinished = false;

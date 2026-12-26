@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Bits of data that comes in parts, the lowest first. */
 export class BitReader {
-  #bytes = new Uint8Array(0);
+  #bytes: Uint8Array = new Uint8Array(0);
   /** The next byte that is not among the held bits. */
   at = 0;
   held = 0;
