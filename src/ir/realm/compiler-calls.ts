@@ -126,7 +126,16 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
   ),
   [TEXT_CALLS.create, directCall("js.object.string-buffer", [F64], TEXT)],
   [TEXT_CALLS.put, directCall("js.object.string-buffer-put", [TEXT, F64, F64], null)],
-  [TEXT_CALLS.unitAt, directCall("js.object.string-char-code-at", [TEXT, I32], F64)],
+  [
+    TEXT_CALLS.unitAt,
+    {
+      params: [TEXT, I32],
+      emit: ({ builder }, [text, index]) => {
+        const native = builder.emitIntrinsic("js.value.as_string", [builder.emitCoerceToExternref(text!)]);
+        return builder.emitCall(irIntrinsicFuncRef("js.object.string-char-code-at"), [native, index!], F64);
+      },
+    },
+  ],
   [ADDRESS_CALL, directCall(TEXT_ADDRESS, [TEXT], F64)],
   [MAILBOX_CALLS.receive, directCall(TEXT_FROM_MAILBOX, [TEXT], null)],
   [MAILBOX_CALLS.send, directCall(TEXT_TO_MAILBOX, [TEXT], null)],

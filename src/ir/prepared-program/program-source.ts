@@ -1290,7 +1290,7 @@ function finishSourceMapCatalog(
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
   { sources, dependencies }: ReturnType<typeof programLiteralDynamicCode>,
-  { importable, evaluator }: DynamicImports,
+  { importable }: DynamicImports,
   uninitialized: ReadonlySet<ts.SourceFile>,
 ): StartupInventoryOptions {
   const evaluatedClass = createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined;
@@ -1308,7 +1308,7 @@ function sourceInventoryOptions(
     ),
     evaluatedClass,
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...dependencies]),
-    startupSources: [...sourcesOfLibraries(input.sourceFiles), ...(evaluator ? [evaluator] : [])],
+    startupSources: sourcesOfLibraries(input.sourceFiles),
   };
 }
 
@@ -1390,7 +1390,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
+    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input, moduleExports) : undefined;
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {

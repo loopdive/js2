@@ -271,6 +271,10 @@ function escapeBody(fn: IrFunction, resolve: ReturnType<typeof directTargets>) {
       case "tag.test":
       case "vec.len":
       case "vec.set_length":
+      case "memory.load":
+      case "memory.store":
+      case "memory.bulk":
+      case "memory.grow":
       case "if.stmt":
       case "while.loop":
       case "for.loop":

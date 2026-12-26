@@ -19,7 +19,6 @@ import {
   SYSTEM_CONTRACTS,
   type SharedMemoryCopy,
   systemContract,
-  type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
@@ -35,11 +34,10 @@ import {
 import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
 import { agentNowBody, agentWaitBody, clockNowBody } from "./host-time.js";
-import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, sharedMemoryCopies, systemBodies } from "./system-calls.js";
+import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, sharedMemoryCopies, systemBodies, WASI } from "./system-calls.js";
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
 
-const WASI = "wasi_snapshot_preview1";
 /** What a closed program exports for whoever runs it, besides its start-up: the text it keeps. */
 const PREPARE = "__stdout_prepare";
 const CHAR = "__stdout_char";
