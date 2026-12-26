@@ -21,29 +21,34 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "a global script": `var shared = 1, name = 2; function read() { return shared + name; } function escape() { return read(); } escape();`,
 };
 
+/** (#9801) `Promise` has several declarations, `WeakKey` no value, and the binder escapes `__proto__`. */
+const GLOBALS = `const all = [Math, Number, NaN, Promise, globalThis, undefined]; function f() { return all[Math.floor(arguments[0])]; } export const none = [typeof WeakKey, typeof __proto__, typeof missing, f(1)];`;
+
+/** What no file declares. */
+const LEFT_TO_TYPESCRIPT = new Set(["arguments", "undefined", "globalThis", "WeakKey", "__proto__", "missing"]);
+
 /** A property of `exports` or `this` is no variable: these names stay globals. */
 const EXPORTED_PROPERTIES = `function never() { exports.Set = 1; module.exports.Map = 2; } this.Math = 3; const all = [Set, Map, Math]; all.pop();`;
 
 describe("names of variables", () => {
   it.each([
     ...Object.entries(PROGRAMS).map(([name, source]) => [name, "./m.js", source] as const),
+    ["globals", "./globals.js", GLOBALS],
     ["exports of an .mjs file", "./m.mjs", EXPORTED_PROPERTIES],
     ["exports of a .cjs file", "./m.cjs", EXPORTED_PROPERTIES],
   ])("%s", (_name, file, source) => {
-    const { entryFile, checker } = analyzeMultiSource({ [file]: source }, file, undefined, {
+    const { entryFile, checker, program } = analyzeMultiSource({ [file]: source }, file, undefined, {
       ...standaloneSourceAnalysis(),
       findTypes: undefined,
       provenTypes: undefined,
       allowJs: true,
     });
     const asked = new Set<string>();
-    const names = boundNames({
-      ...checker,
-      resolveName(name, ...rest) {
-        asked.add(name);
-        return checker.resolveName(name, ...rest);
-      },
-    });
+    const resolveName: ts.TypeChecker["resolveName"] = (name, ...rest) => {
+      asked.add(name);
+      return checker.resolveName(name, ...rest);
+    };
+    const names = boundNames({ ...program, getTypeChecker: () => ({ ...checker, resolveName }) });
     const wrong: string[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
@@ -61,8 +66,8 @@ describe("names of variables", () => {
     };
     visit(entryFile);
     expect(wrong).toEqual([]);
-    if (ts.isExternalModule(entryFile) && file === "./m.js")
-      expect([...asked].filter((name) => name !== "arguments")).toEqual([]);
+    if (file.endsWith(".js") && ts.isExternalModule(entryFile))
+      expect([...asked].filter((name) => !LEFT_TO_TYPESCRIPT.has(name))).toEqual([]);
   });
 });
 

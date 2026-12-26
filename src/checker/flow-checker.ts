@@ -12,13 +12,14 @@ import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import { knownClosureOf } from "../shared/known-closures.js";
 import { ts } from "../ts-api.js";
 import { boundNames } from "./binder-names.js";
+import { programTypeChecker } from "./program-type-checker.js";
 
 /** The flow over a file of the program with this `entry`. It runs at the first question about the file. */
 export type FindTypes = (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile) => FoundTypes;
 
-/** The checker of the `program` with this `entry`; the same one where nothing finds types. */
-export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findTypes?: FindTypes): ts.TypeChecker {
-  if (!findTypes) return program;
+/** The checker of the `program` with this `entry`; TypeScript's own where nothing finds types. */
+export function flowChecker(program: ts.Program, entry: ts.SourceFile, findTypes?: FindTypes): ts.TypeChecker {
+  if (!findTypes) return programTypeChecker(program);
   const checker = boundNames(program);
   const any = checker.getAnyType();
   const typeOf: Readonly<Record<FoundType, ts.Type>> = {
