@@ -1,8 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Direction } from "./branch-hints.js";
-import { OP } from "./opcodes.js";
+import { GC, OP } from "./opcodes.js";
 import { closesBlock, opensBlock } from "../wasm/code-immediates.js";
 import { type DecodedBody, LoopExits, type OpenBlock } from "./loop-exits.js";
+
+// The decoder packs prefixed instructions into one number in a branch profile.
+const gc = (sub: number) => GC.prefix + 256 * (1 + sub);
+const REF_TEST = gc(GC.ref_test);
+const STRUCT_GET = gc(GC.struct_get);
+
+/** A specialized access usually finds a non-null reference of the expected type.
+ * The emitted br_if often leaves that path on a failed identity check or a set flag.
+ * These are layout hints only. Both paths and the original tests remain in the code. */
+export function referenceBranchDirection(ops: readonly number[], i: number): Direction {
+  const test = ops[i - 1];
+  const negated = test === OP.i32_eqz ? ops[i - 2] : undefined;
+  if (test === OP.ref_is_null || negated === REF_TEST) return 0;
+  if (ops[i] === OP.if) return test === REF_TEST ? 1 : null;
+  return test === STRUCT_GET || negated === OP.ref_eq || negated === gc(GC.ref_test_null) ? 0 : null;
+}
 
 /** How some code ends. */
 interface Exit {
