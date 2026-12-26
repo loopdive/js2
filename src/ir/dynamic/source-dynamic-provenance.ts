@@ -34,7 +34,12 @@ import { isHoistedVar } from "../functions/function-hoisting.js";
 import { lazyCallsInSight } from "../functions/calls-in-sight.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
 import { someReturnedValue } from "../functions/function-returns.js";
-import { callReadsBinding, preparedOtherWrites, scriptVarWrites } from "../modules/module-binding-script-var.js";
+import {
+  callReadsBinding,
+  isInitializedInModule,
+  preparedOtherWrites,
+  scriptVarWrites,
+} from "../modules/module-binding-script-var.js";
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
@@ -405,6 +410,7 @@ function provenanceWith(
             otherWrites,
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
+            isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker),
             isPristineGlobal: pristine,
             convertsArguments: (call) => realmMathPlan(call, foldsBuiltinMember) !== undefined,
           }

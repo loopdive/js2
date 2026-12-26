@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -82,7 +83,7 @@ describe("native ref cells through actual source closure lowering", () => {
                     expectedAllocations.push({ view, ownerUnitId: fn.unitId, block: blockIndex, instruction });
                 });
         const actualAllocations = issued.refCellAllocations.map((row) => {
-          const occurrence = issued.demands.occurrences[row.occurrence]!,
+          const occurrence = occurrenceAt(issued.demands, row.occurrence)!,
             region = issued.demands.buffers[occurrence.bufferIndex]!;
           expect(region.root.kind).toBe("block");
           expect(row.ownerUnitId).toBe(region.ownerUnitId);
