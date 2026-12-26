@@ -22,7 +22,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { UNKNOWN, decide, readArtifactAgeHours, readQueueLength } from "../scripts/main-push-queue-gate.mjs";
+import {
+  UNKNOWN,
+  awaitCheapMoment,
+  decide,
+  oldestGroupAge,
+  readArtifactAgeHours,
+  readQueueLength,
+} from "../scripts/main-push-queue-gate.mjs";
 import { workflowStep, workflowStepScript } from "./helpers/workflow-step.js";
 
 const ROOT = resolve(import.meta.dirname ?? ".", "..");
@@ -218,6 +225,57 @@ describe("#3915 queue-length reading", () => {
 
   it("reports UNKNOWN for a malformed repo slug instead of guessing", () => {
     expect(readQueueLength({ repo: "js2", exec: () => "3" })).toBe(UNKNOWN);
+  });
+});
+
+describe("#9610 a push past the floor waits for a cheap moment", () => {
+  const minute = 60_000;
+  /** Runs the wait against the ages the queue has at each poll. */
+  function wait(ages: (number | Error)[], limitMs = 45 * minute) {
+    let clock = 0;
+    let polls = 0;
+    const said = awaitCheapMoment({
+      age() {
+        const age = ages[Math.min(polls++, ages.length - 1)]!;
+        if (age instanceof Error) throw age;
+        return age;
+      },
+      limitMs,
+      now: () => clock,
+      sleep: (ms: number) => void (clock += ms),
+    });
+    return { said, polls };
+  }
+
+  it("waits until the groups are new, and goes on past an unreadable queue", () => {
+    expect(wait([0]).polls).toBe(1);
+    expect(wait([9 * minute, new Error("HTTP 502"), 14 * minute, 20_000])).toEqual({
+      said: "the oldest merge group is 20 s old",
+      polls: 4,
+    });
+  });
+
+  it("gives up at the limit, so the artifact cannot freeze", () => {
+    expect(wait([5 * minute], minute)).toEqual({
+      said: "no cheap moment in 1 min; the oldest merge group is 5 min old",
+      polls: 4,
+    });
+  });
+
+  it("takes the oldest group's age, and 0 when none is built", () => {
+    const at = Date.parse("2026-12-25T22:49:00Z");
+    const age = (answer: string) => oldestGroupAge({ repo: "o/r", nowMs: at, exec: (() => answer) as never });
+    expect(age("2026-12-25T22:35:00Z\n2026-12-25T22:34:00Z\n")).toBe(15 * minute);
+    expect(age("")).toBe(0);
+  });
+
+  it("only a push that costs a rebuild waits", () => {
+    const base = { force: false, staleAfterHours: 6 };
+    expect(decide({ ...base, queueLen: 21, ageHours: 6 }).costsRebuild).toBe(true);
+    expect(decide({ ...base, queueLen: 0, ageHours: 6 }).costsRebuild).toBeUndefined();
+    const job = readFileSync(".github/workflows/benchmark-refresh.yml", "utf8");
+    expect(job).toContain("--wait-minutes 45");
+    expect(job).toMatch(/promote-benchmarks:[\s\S]*?timeout-minutes: 65/);
   });
 });
 
