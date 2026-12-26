@@ -5,7 +5,7 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { areFunctions, isNumberOrHole, onlyBuiltIn } from "./array-uses.js";
+import { areFunctions, isNumberOrHole, isSpelled } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNumber, type Known, type Type } from "./known.js";
 
@@ -43,7 +43,7 @@ export function isArrayMaker(
   const args = node.arguments ?? [];
   const isLength = (argument: ts.Expression): boolean =>
     !api.isSpreadElement(argument) && holdsOnly(known.expression(argument), isNumberOrHole);
-  return args.length <= 1 && args.every(isLength) && onlyBuiltIn(known.expression(node.expression)) === "Array";
+  return args.length <= 1 && args.every(isLength) && isSpelled(node.expression, "Array", known);
 }
 
 function makesCounted(
@@ -51,10 +51,8 @@ function makesCounted(
   { length, element }: CountedArray,
   known: KnownTypes,
 ): boolean {
-  const { expression: owner } = expression as ts.PropertyAccessExpression;
   return (
-    onlyBuiltIn(known.expression(owner)) === "Array" &&
-    onlyBuiltIn(known.expression(expression)) === "Array.from" &&
+    isSpelled(expression, "Array.from", known) &&
     holdsOnly(known.expression(length), isNumber) &&
     (!element || areFunctions(known.expression(element)))
   );

@@ -69,3 +69,6 @@ unsound fact and seven points of structure:
   instead of 0.3 s for 2,000 functions with two `map` each.
 - The array that `map` makes stands beside the call (`SealedArrayCall.made`), so `madeAt` needs no exception.
 - Kept: `new Array(x)` does not use `arrayToFill`, because undefined is an element there.
+
+The review of #9872 found one more: `A().from({ length }, f)` and `new (n++, Array)(3)` made a proven array and left out
+what the callee does. Only `Array` itself, undeclared in the file, counts now (`isSpelled`).
