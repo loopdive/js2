@@ -44,7 +44,7 @@ import {
   type IrFromAstResolver,
   type IrFunctionSourceMapContext,
 } from "../from-ast.js";
-import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
@@ -195,6 +195,9 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   return result;
 }
 
+const isShorthandName = (node: ts.Identifier): boolean =>
+  ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+
 /**
  * The top-level `let` or `const` of the Script `source` that `node` names where a lib declaration hides it, which it can
  * even when its own declaration has a source symbol.
@@ -212,7 +215,7 @@ function hiddenScriptLexical(
     source !== node.getSourceFile() ||
     !declarations.some(Boolean) ||
     declarations.some((declaration) => declaration && !declaration.getSourceFile().isDeclarationFile) ||
-    (!ts.isShorthandPropertyAssignment(node.parent) && isNonReferenceName(node))
+    (isNonReferenceName(node) && !isShorthandName(node))
   )
     return undefined;
   const matches = source.statements.flatMap((statement) =>
@@ -248,7 +251,7 @@ function lowerUnitOnce(
   const instantiates = (declaration: ts.Declaration): boolean =>
     lowering.instantiatingUnit(declaration.getSourceFile()) === unit.id;
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
-    const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+    const shorthand = isShorthandName(node);
     let symbol = identifierValueSymbol(input.checker, node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);

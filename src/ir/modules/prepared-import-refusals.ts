@@ -25,6 +25,7 @@ import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { requestedType } from "../../shared/requested-module.js";
 import {
+  isImportBinding,
   checkedModule,
   isResolvedBinding,
   type ExportResolution,
@@ -189,10 +190,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     const declarations = identifierValueSymbol(checker, node)?.declarations;
     const namespace = declarations?.find(ts.isNamespaceImport);
     if (namespace) return void namespaceValue(node, namespace);
-    const binding = declarations?.find(
-      (declaration): declaration is ts.ImportClause | ts.ImportSpecifier =>
-        ts.isImportClause(declaration) || ts.isImportSpecifier(declaration),
-    );
+    const binding = declarations?.find(isImportBinding);
     const resolution = binding && moduleExports.importBinding(binding);
     if (!resolution || !isResolvedBinding(resolution)) return;
     if (ts.isClassDeclaration(resolution)) return void readsHome(node, resolution);

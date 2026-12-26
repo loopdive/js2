@@ -29,7 +29,7 @@ import { emitFreezeBuiltIns } from "../realm/compiler-calls.js";
 import { setEvalGlobalVar } from "../eval/literal-dynamic-code-lowering.js";
 import { disposing, opensResources, type DisposalContext } from "../dynamic/dynamic-disposal.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
-import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER, REALM_DRAIN_LAST_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { endTdz } from "../realm/throw-reference-error.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
