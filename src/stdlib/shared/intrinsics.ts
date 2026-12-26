@@ -61,6 +61,7 @@ export function getDateValue(date: Date): number {
 }
 
 export const createObject = Object.create;
+export const getPrototypeOf = Object.getPrototypeOf;
 export const defineProperty = Object.defineProperty;
 export const bigInt = BigInt;
 export const datePrototype: object = Date.prototype;

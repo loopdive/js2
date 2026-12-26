@@ -206,12 +206,7 @@ export type IrConst =
   | { readonly kind: "null"; readonly ty: IrType }
   | { readonly kind: "undefined" };
 
-// ---------------------------------------------------------------------------
-// Instructions (pure, side-effecting, and memory ops)
-// ---------------------------------------------------------------------------
-//
-// An IrInstr defines zero or one SSA values (`result`). Multi-result support
-// (for destructuring / tuple returns) is deferred to Phase 2.
+// Each instruction defines at most one SSA value.
 
 export type { IrSiteId } from "./site-id.js";
 
@@ -240,6 +235,8 @@ export interface IrInstrConst extends IrInstrBase {
 
 /** Call a function by symbolic reference. Return value (if any) is `result`. */
 export interface IrInstrCall extends IrInstrBase {
+  /** The shared fallback takes receiver and callee before this many source arguments. */
+  readonly sharedMethodArity?: number;
   readonly prototypeMethod?: string;
   readonly kind: "call";
   readonly target: IrFuncRef;

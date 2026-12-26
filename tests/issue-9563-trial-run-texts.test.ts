@@ -84,26 +84,17 @@ describe("#9563 a name that a text declares means what it did", () => {
     "for each of two texts that declare it late": `
       function f(s) { var r; try { w; r = "no"; } catch (e) { r = e.name; } eval(s); return r + w; }
       print(f("var w = 1")); print(f("var w = 2"));`,
-  });
-});
-
-describe("#9563 ends rather than answer wrongly for a name that a text declares", () => {
-  it.each(
-    Object.entries({
-      "before an eval that the trial run does not reach has read it": `
+    "before an eval that the trial run does not reach has read it": `
       var y = "global", o = {}; Object.defineProperty(o, "flag", { value: true });
       function f() { let s = "y"; var r; if (o.flag) r = eval(s); eval("var y = 'own'"); return r + "/" + y; }
       print(f());`,
-      "where only the constants of a text are known": `
+    "where only the constants of a text are known": `
       var y = "global", line = Date.now() < 0 ? " " : "\\n";
       function a(x) { var r = eval("//" + x + " y"); eval("var y = 'own'"); return r + "/" + y; }
       a(" "); print(a(line));`,
-      "where a global of the name is made before": `
+    "where a global of the name is made before": `
       function f() { (0, eval)("q = 'g'"); var r = q; eval("var q = 1"); return r + "/" + q; }
       print(f());`,
-    }),
-  )("%s", async (_title, source) => {
-    await expect(preparedLines(source)).rejects.toThrow("unreachable");
   });
 });
 

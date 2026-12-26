@@ -14,6 +14,7 @@ import {
   type RealmLibrary,
 } from "../ir/realm-library/demand.js";
 import { absentGlobals } from "../ir/realm-library/absent-globals.js";
+import type { EveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import type { CompiledLibrary } from "./program-library.js";
@@ -25,6 +26,8 @@ export interface SourceSupply {
   readonly text: string;
   /** The supplies whose keys the text names. */
   readonly uses?: readonly SourceSupply[];
+  /** (#9753) The library for a program that makes realms, each of which has one (`withEveryRealmLibrary`). */
+  readonly inEveryRealm?: () => Omit<EveryRealmLibrary, "name">;
   /** (#9262) What the library makes and none of its globals leads to, as expressions, for a build that freezes. */
   readonly inner?: readonly string[];
 }
