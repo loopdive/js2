@@ -47,9 +47,19 @@ function followsGuard(statement: ts.Node, name: string): boolean {
     .some((before) => ts.isIfStatement(before) && leaves(before.thenStatement) && asksFor(before.expression, name));
 }
 
-/** Whether `name` is only asked for by `typeof`, or read where such a question decided: the program runs without it. */
+/**
+ * (#9699) `try { return localStorage; } catch …` asks for the global as `typeof` does: the program has an answer for the
+ * case that there is none, and nothing in the `try` uses it.
+ */
+const isTried = ({ parent: statement }: ts.Identifier): boolean =>
+  ts.isReturnStatement(statement) &&
+  ts.isTryStatement(statement.parent.parent) &&
+  statement.parent.parent.tryBlock === statement.parent &&
+  statement.parent.parent.catchClause !== undefined;
+
+/** Whether `name` is only asked for, or read where a `typeof` decided: the program runs without it. */
 export function isGuarded(name: ts.Identifier): boolean {
-  if (ts.isTypeOfExpression(name.parent)) return true;
+  if (ts.isTypeOfExpression(name.parent) || isTried(name)) return true;
   for (let node: ts.Node = name; node.parent; node = node.parent) {
     const { parent } = node;
     const question = ts.isIfStatement(parent)

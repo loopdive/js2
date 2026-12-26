@@ -30,7 +30,13 @@ start: `Object.assign(window, { Math, process, console })`. A read of a global t
 - `process` is Node's. The library file has none, and no browser's window has one either.
 - `console` is held only where the source names one of the methods that the realm models, not for `window.console.firebug`.
 
+The same file reads `localStorage` as `try { return localStorage; } catch …`. That made every program with `debug` one for
+a web page: 5.5 MB instead of 1.3 MB, and `URL` the page's, which is `undefined` where there is no page.
+
 ## Implementation Plan
+
+- `src/ir-option/name-reads.ts` (`isGuarded`): a `return` of the global itself from a `try` with a `catch` asks for it, as
+  `typeof` does. A `try` around a use (`try { await fetch(…) }`) does not: such a program needs its page.
 
 - `src/ir-option/page-program.ts`: a name of `HOST_ONLY_GLOBAL_NAMES` is no realm global of the window, so
   `window.process` is `undefined`, as in a browser.
@@ -41,4 +47,4 @@ start: `Object.assign(window, { Math, process, console })`. A read of a global t
 
 ## Result
 
-`require("debug")` starts. `window.console` in a program that names no method of `console` still throws where it is read.
+`require("debug")` starts, and runs without a page. `window.console` in a program that names no method of `console` still throws where it is read.

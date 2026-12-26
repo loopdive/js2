@@ -25,3 +25,12 @@ it.each(["standalone", "linear"] as const)(
   },
   120_000,
 );
+
+it("#9699 asks for localStorage with a try, and so runs without a page", async () => {
+  const source = `const stored = () => { try { return localStorage; } catch (error) { return error.name; } };
+/** @returns {string} */
+export function answer() { return stored(); }`;
+  const result = await compile(source, { fileName: "main.js", allowJs: true, ir: true, target: "standalone" });
+  expect(result.errors.map(({ message }) => message)).toEqual([expect.stringContaining("asks for 'localStorage'")]);
+  expect(run(result).api.answer!()).toBe("ReferenceError");
+}, 120_000);
