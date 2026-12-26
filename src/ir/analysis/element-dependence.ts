@@ -15,6 +15,7 @@ import { calledIntrinsic } from "../core/node-questions.js";
 import { IR_TYPED_ARRAY_NEW_PREFIX } from "../core/vector-runtime.js";
 import { addScaled, type Affine, affineForms, type AffineTerm, type SlotFacts } from "./affine-index.js";
 import type { CountedLoop } from "./counted-loop.js";
+import { instructionsOf } from "./loop-constants.js";
 
 /** A loop whose iterations are compared, with the one loop it may have inside. */
 export interface LoopScope {
@@ -44,15 +45,12 @@ export interface VecAccess {
 
 export function accessesOf({ outer, inner, counter, innerCounter, written, facts }: LoopScope): readonly VecAccess[] {
   const { defs, ssa } = facts;
-  const inside = new Set<IrValueId>();
-  forEachInstrDeep(outer, (instr) => {
-    if (instr.result !== null) inside.add(instr.result);
-  });
+  const inside = instructionsOf(outer);
   const termOf = (value: IrValueId): AffineTerm | undefined => {
-    if (!inside.has(value)) return value;
     const read = defs.get(value);
+    if (!read || !inside.has(read)) return value;
     const seen = ssa.reaching.get(value);
-    if (read?.kind !== "slot.read" || seen?.kind !== "merge") return undefined;
+    if (read.kind !== "slot.read" || seen?.kind !== "merge") return undefined;
     const known = seen === counter.header || seen === innerCounter?.header || !written.has(read.slotIndex);
     return known ? seen : undefined;
   };

@@ -51,15 +51,18 @@ export function onlyComputes(instr: IrInstr): boolean {
 /** Constants and slots are registers in the end. */
 const FREE: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>(["const", "slot.read", "slot.write"]);
 
-/** About how many simple instructions `instr` takes, without those in it. */
-export const costOf = (instr: IrInstr): number => (FREE.has(instr.kind) ? 0 : 1);
-
 /** The function of the program that `instr` calls. */
 export const calledBy = (instr: IrInstr): IrUnitId | undefined =>
   instr.kind === "call" && instr.target.binding.kind === "unit" ? instr.target.binding.unitId : undefined;
 
 /** The answers of {@link numberFunctionsOf}. */
 export type NumberFunctions = (unitId: IrUnitId) => number | undefined;
+
+/** About how many simple instructions `instr` takes, without those in it. It calls only what computes a number. */
+export function costOf(instr: IrInstr, costOfCall: NumberFunctions): number {
+  const callee = calledBy(instr);
+  return callee === undefined ? Number(!FREE.has(instr.kind)) : costOfCall(callee)!;
+}
 
 /** Answers for a function of `functions` about how many simple instructions a call runs, if all it does is compute. */
 export function numberFunctionsOf(functions: readonly IrFunction[]): NumberFunctions {
@@ -93,9 +96,8 @@ export function numberFunctionsOf(functions: readonly IrFunction[]): NumberFunct
   const costOfAll = (buffer: readonly IrInstr[]): number => {
     let cost = 0;
     for (const instr of buffer) {
-      const callee = calledBy(instr);
       const passes = isIrLoop(instr) ? UNKNOWN_PASSES : 1;
-      cost += callee === undefined ? costOf(instr) : costOfCall(callee);
+      cost += costOf(instr, costOfCall);
       forEachNestedBuffer(instr, (nested) => (cost += passes * costOfAll(nested)));
     }
     return cost;

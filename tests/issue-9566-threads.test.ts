@@ -3,6 +3,7 @@
  * #9566: the passes of a long loop run on several threads when none of them sees what another one stores. Each program
  * runs against the same source in the JS engine.
  */
+import { resolveObjectURL } from "node:buffer";
 import * as os from "node:os";
 import type { WorkerOptions } from "node:worker_threads";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -56,7 +57,10 @@ const COMMON = `
   function toShelf(from) { for (let i = 1; i < N; i++) shelf[i] = from[i - 1] * 2; }
   let count = 0;
   function counted(v) { for (let i = 0; i < 3; i++) if (v > i) count++; return count; }
-  const sizes = new Float64Array([W, H, 149.5, -3, NaN, 0, 10, 1000]);`;
+  const sizes = new Float64Array([W, H, 149.5, -3, NaN, 0, 10, 1000]);
+  const words = new Int32Array([W, 0]);
+  function tiles(out, w, size, h) { for (let y = 0; y < h; y++) if (size > 0) { const n = (w / size) | 0; for (let x = 0; x < n; x++) out[y * n + x] = y; } }
+  function rests(out, w, size, h) { for (let y = 0; y < h; y++) if (size > 0) { const n = w % size; for (let x = 0; x < n; x++) out[y * n + x] = y; } }`;
 
 const TWO = "const a = filled(new Float64Array(N), 7), b = filled(new Float64Array(N), 13);";
 const over = (loop: string): string => `${TWO} ${loop} return hash(a) + hash(b);`;
@@ -146,6 +150,10 @@ const UNDIVIDED: Record<string, string> = {
   "a call of a function with a long loop that has no use": over(
     "for (let i = 0; i < N; i++) a[i] = idle(sizes[7] + i);",
   ),
+  "a quotient and a remainder that the program only computes for a divisor": `${TWO} tiles(a, words[0], words[1], H); rests(b, words[0], words[1], H); return hash(a) + hash(b);`,
+  "steps so large that the share of a thread is no word": over(
+    "for (let i = 0; i < 926365498; i += 252645136) { let t = i; for (let k = 0; k < N; k++) t = (t * 0.5 + k) * 3; shelf[i] = t > 0 ? 5 : 6; } a[0] = shelf[0];",
+  ),
   "too little work":
     "const a = filled(new Float64Array(60), 3); for (let i = 0; i < 60; i++) a[i] *= 2; return hash(a);",
 };
@@ -207,6 +215,36 @@ const IMAGE = `
   }`;
 const DRAWN = 3 + Math.floor(Math.sqrt(39999 * 1.5) * 3);
 const draw = ({ instance }: ThreadedProgram): unknown => (instance.exports as Runs).draw!();
+
+/** The `Worker` of a web page, as far as `startHelpers` uses it, on a thread of Node. */
+const pageWorker = (threads: typeof import("node:worker_threads")) =>
+  class {
+    onmessage?: () => void;
+    onerror?: (error: Error) => void;
+    readonly #thread: Promise<import("node:worker_threads").Worker>;
+
+    constructor(url: string) {
+      this.#thread = resolveObjectURL(url)!
+        .text()
+        .then((script) => {
+          const thread = new threads.Worker(
+            `const page = require("node:worker_threads").parentPort;
+            globalThis.postMessage = (data) => page.postMessage(data);
+            globalThis.close = () => process.exit();
+            page.on("message", (data) => onmessage({ data }));
+            ${script}`,
+            { eval: true },
+          );
+          thread.on("message", () => this.onmessage!());
+          thread.on("error", (error) => this.onerror!(error));
+          return thread;
+        });
+    }
+
+    postMessage(data: unknown): void {
+      void this.#thread.then((thread) => thread.postMessage(data));
+    }
+  };
 
 describe("#9566 the option `threads`", () => {
   it.each([false, 3])("lends threads to a program with `optimize: %s`", async (optimize) => {
@@ -300,6 +338,23 @@ describe("#9566 the option `threads`", () => {
     for (let round = 0; round < 20; round++) expect(draw(program)).toBe(DRAWN);
     helpers.stop();
     await vi.waitFor(() => expect(at(HELPERS_PRESENT).get()).toBe(0));
+  });
+
+  it("starts the threads of a web page", async () => {
+    const program = await programOf(IMAGE);
+    const load = process.getBuiltinModule;
+    const threads = load("node:worker_threads");
+    process.getBuiltinModule = undefined as never;
+    vi.stubGlobal("Worker", pageWorker(threads));
+    vi.stubGlobal("navigator", { hardwareConcurrency: 3 });
+    const helpers = await startHelpers(program);
+    vi.unstubAllGlobals();
+    process.getBuiltinModule = load;
+    const present = shared(program)(HELPERS_PRESENT);
+    expect([helpers.count, present.get()]).toEqual([2, 2]);
+    for (let round = 0; round < 20; round++) expect(draw(program)).toBe(DRAWN);
+    helpers.stop();
+    await vi.waitFor(() => expect(present.get()).toBe(0));
   });
 
   it("optimizes what the helpers run", async () => {

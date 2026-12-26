@@ -20,7 +20,7 @@ import {
   type IrType,
   type IrValueId,
 } from "../nodes.js";
-import { renameDirectOperands } from "./inline-small.js";
+import { RenamedCopy } from "./renamed-copy.js";
 
 const I32: IrType = { kind: "val", val: { kind: "i32" } };
 
@@ -49,34 +49,6 @@ export function groupIterations(
     return instrs === block.instrs ? block : { ...block, instrs };
   });
   return blocks === fn.blocks ? fn : { ...fn, valueCount, blocks };
-}
-
-/** Copies instructions, whose results get new names. */
-export class RenamedCopy {
-  /** What each value of the old instructions is in the copy. What has one before it is copied needs no copy. */
-  readonly values = new Map<IrValueId, IrValueId>();
-
-  constructor(
-    protected readonly fresh: () => IrValueId,
-    private readonly ownSlot: ReadonlyMap<number, number> = new Map(),
-  ) {}
-
-  of(instr: IrInstr): IrInstr[] {
-    if (instr.result !== null && this.values.has(instr.result)) return [];
-    const nested = mapNestedBuffers(instr, (buffer) => buffer.flatMap((part) => this.of(part)));
-    let next = renameDirectOperands(nested, this.values);
-    if (next.kind === "slot.read" || next.kind === "slot.write")
-      next = { ...next, slotIndex: this.ownSlot.get(next.slotIndex) ?? next.slotIndex };
-    if (instr.result === null) return [next];
-    const result = this.fresh();
-    this.values.set(instr.result, result);
-    return this.defined({ ...next, result }, result);
-  }
-
-  /** What computes `result` in the copy. */
-  protected defined(instr: IrInstr, _result: IrValueId): IrInstr[] {
-    return [instr];
-  }
 }
 
 /** One iteration of a group, whose first one reads the counter as it is. */

@@ -22,7 +22,7 @@ import { BumpAllocator } from "./bump-allocator.js";
 import { CallGraph } from "./call-graph.js";
 import { Collector } from "./collector.js";
 import { DeclaredTypes } from "./declared-types.js";
-import { divideLoops, helperModule } from "./divided-loops.js";
+import { handOutPasses, helperModule } from "./divided-loops.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { FreeRecords } from "./free-records.js";
 import { readGlobal } from "./emit.js";
@@ -197,7 +197,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       throw new Error("linear backend: a program that addresses memory itself cannot make objects");
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     const all = () => ({ types: this.#output.types, functions: [...lowered, ...this.#added] });
-    const shares = divideLoops(lowered, all, this);
+    const shares = handOutPasses(lowered, all, this);
     const memory: MemoryDef = { min: pagesOf(this.#image.end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
     if (shares.length) exports.push({ name: HELPERS_MEMORY, desc: { kind: "memory", index: 0 } });
     return {

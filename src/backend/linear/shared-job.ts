@@ -178,7 +178,7 @@ export function runWithHelpers(sink: ModuleSink, share: PassesFunction, id: numb
     ...[i32(0), i32(id), ...store(FUNCTION_FIELD)],
     ...atomic("i32.atomic.store", END, [get(to)]),
     ...atomic("i32.atomic.store", SHARE, [
-      ...[...growth, ...turns, get(step), op("i32.mul"), op("i32.div_u"), i32(1), op("i32.add")],
+      ...[...growth, get(step), op("i32.div_u"), ...turns, op("i32.div_u"), i32(1), op("i32.add")],
       ...[get(step), op("i32.mul")],
     ]),
     ...share.params.slice(2).flatMap((type, index) => [i32(0), get(index + 2), ...store(argument(type, index))]),
@@ -205,38 +205,32 @@ export function runWithHelpers(sink: ModuleSink, share: PassesFunction, id: numb
  */
 export function helpOnce(take: number, passes: readonly PassesFunction[]): Instr[] {
   const [taken, looks, number, present] = [0, 1, 2, 3];
+  const argumentsOf = (params: PassesFunction["params"]): Instr[] =>
+    params.slice(2).flatMap((type, at) => [i32(0), ...load(argument(type, at))]);
   const run = (some: readonly Instr[]): Instr[] =>
     passes.reduceRight<Instr[]>(
       (otherwise, { index, params }, id) => [
         ...[i32(0), ...load(FUNCTION_FIELD), i32(id), op("i32.eq")],
-        when(
-          [
-            ...[...some, ...params.slice(2).flatMap((type, at) => [i32(0), ...load(argument(type, at))])],
-            ...[call(index), op("drop")],
-          ],
-          otherwise,
-        ),
+        when([...some, ...argumentsOf(params), call(index), op("drop")], otherwise),
       ],
       [],
     );
+  const isOneTooMany = [
+    ...[...atomic("i32.atomic.load", HELPERS_PRESENT), tee(present)],
+    ...[...atomic("i32.atomic.load", HELPERS_WANTED), op("i32.gt_s")],
+  ];
+  /** Only one of the helpers that see this may be the one that leaves. */
+  const leaves = [
+    ...atomic("i32.atomic.rmw.cmpxchg", HELPERS_PRESENT, [get(present)], [get(present), i32(1), op("i32.sub")]),
+    ...[get(present), op("i32.eq")],
+  ];
   return [
     loop([
       ...[...atomic("i32.atomic.load", LOOP_NUMBER), set(number)],
       ...[call(take), tee(taken), op("i64.eqz"), op("i32.eqz")],
       when([...runTaken(taken, run), i32(1), op("return")]),
-      ...[
-        ...atomic("i32.atomic.load", HELPERS_PRESENT),
-        tee(present),
-        ...atomic("i32.atomic.load", HELPERS_WANTED),
-        op("i32.gt_s"),
-      ],
-      when([
-        ...[
-          ...atomic("i32.atomic.rmw.cmpxchg", HELPERS_PRESENT, [get(present)], [get(present), i32(1), op("i32.sub")]),
-        ],
-        ...[get(present), op("i32.eq")],
-        when([i32(0), op("return")]),
-      ]),
+      ...isOneTooMany,
+      when([...leaves, when([i32(0), op("return")])]),
       ...[get(looks), i32(1), op("i32.add"), tee(looks), i32(LOOKS), op("i32.eq")],
       { op: "br_if", depth: 1 },
     ]),

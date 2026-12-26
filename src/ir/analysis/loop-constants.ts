@@ -5,10 +5,12 @@ import type { SlotFacts } from "./affine-index.js";
 import { REPEATABLE } from "./loop-range.js";
 import { slotsWrittenIn } from "./loop-slots.js";
 import { type IrLoop, unguarded } from "./slot-ssa.js";
+import { neverFails } from "./speculation.js";
 
 /**
  * What stays the same as long as the loop runs: what a slot holds in front of it, or a value. One that is computed in the
- * loop is computed from such values alone, by instructions that may as well run in front of it.
+ * loop is computed from such values alone, by instructions that may as well run in front of it, also where the loop does
+ * not get to them: `if (size > 0) n = (w / size) | 0` divides by zero there.
  */
 export type LoopConstant = { readonly type: IrType } & (
   | { readonly value: IrValueId; readonly slot?: never }
@@ -70,9 +72,14 @@ export class LoopConstants {
       stays =
         def.kind === "slot.read"
           ? !this.written.has(def.slotIndex)
-          : REPEATABLE.has(def.kind) && collectUses(def).every((operand) => this.#staysTheSame(operand));
+          : this.#mayRunEarly(def) && collectUses(def).every((operand) => this.#staysTheSame(operand));
       this.#stays.set(value, stays);
     }
     return stays;
+  }
+
+  /** On linear memory, where the threads are, an array that is null has some length too. Nobody but the passes uses it. */
+  #mayRunEarly(instr: IrInstr): boolean {
+    return REPEATABLE.has(instr.kind) && (instr.kind === "vec.len" || neverFails(instr, this.#facts.defs));
   }
 }

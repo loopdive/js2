@@ -5,7 +5,7 @@
  */
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { SlotFacts } from "../analysis/affine-index.js";
-import type { LoopConstant } from "../analysis/loop-constants.js";
+import { instructionsOf, type LoopConstant } from "../analysis/loop-constants.js";
 import { LOOP_PASSES_ROLE } from "../analysis/loop-passes.js";
 import type { LoopRange } from "../analysis/loop-range.js";
 import { slotsWrittenIn } from "../analysis/loop-slots.js";
@@ -24,8 +24,8 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import type { IrSyntheticUnitProvenance } from "../identity.js";
-import { RenamedCopy } from "./iteration-groups.js";
 import { F64, I32, NewValues } from "./new-values.js";
+import { RenamedCopy } from "./renamed-copy.js";
 
 export interface LoopPasses {
   /**
@@ -120,12 +120,15 @@ class PassesBody {
 
   /** What the loop uses and does not compute itself. */
   #adoptAll(): void {
-    const inside = resultsIn(this.#loop);
+    const inside = instructionsOf(this.#loop);
     forEachInstrDeep(this.#loop, (instr) => {
       if (instr.kind === "global.get") this.#adoptGlobal(instr);
       if (instr.kind === "slot.read") this.#adoptSlot(instr.slotIndex, () => this.#held(instr));
       if (instr.kind === "slot.write") this.#adoptSlot(instr.slotIndex, () => undefined);
-      for (const value of collectUses(instr)) if (!inside.has(value)) this.#adopt(value);
+      for (const value of collectUses(instr)) {
+        const def = this.#facts.defs.get(value);
+        if (!def || !inside.has(def)) this.#adopt(value);
+      }
     });
   }
 
@@ -174,12 +177,4 @@ class PassesBody {
     const condValue = this.#values.word({ kind: "binary", op: "i32.lt_s", lhs, rhs: to }, this.#loop, cond);
     return { ...copied, cond, condValue };
   }
-}
-
-function resultsIn(loop: IrLoop): ReadonlySet<IrValueId> {
-  const results = new Set<IrValueId>();
-  forEachInstrDeep(loop, ({ result }) => {
-    if (result !== null) results.add(result);
-  });
-  return results;
 }

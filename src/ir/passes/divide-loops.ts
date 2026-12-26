@@ -14,7 +14,7 @@
 import type { SlotFacts } from "../analysis/affine-index.js";
 import { type DivisibleLoop, divisibleLoop, isBuffer, LEAST_WORK, type LoopArray } from "../analysis/divisible-loop.js";
 import { atomsOf, type Polynomial } from "../analysis/integer-polynomial.js";
-import type { LoopConstant } from "../analysis/loop-constants.js";
+import { instructionsOf, type LoopConstant } from "../analysis/loop-constants.js";
 import { type NumberFunctions, numberFunctionsOf } from "../analysis/number-functions.js";
 import { type IrLoop, isIrLoop, slotSsaOf } from "../analysis/slot-ssa.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
@@ -26,16 +26,15 @@ import { irTypeEquals } from "../core/types.js";
 import {
   collectUses,
   flatMapArray,
-  forEachInstrDeep,
   type IrFunction,
   type IrInstr,
   type IrValueId,
   mapArray,
   mapNestedBuffers,
 } from "../core/nodes.js";
-import { RenamedCopy } from "./iteration-groups.js";
 import { type LoopPasses, loopPassesFunction } from "./loop-passes-function.js";
 import { type Computation, F64, NewValues } from "./new-values.js";
+import { RenamedCopy } from "./renamed-copy.js";
 
 /** `functions` with calls beside their divisible loops, and the functions that those call. `added` gets to know the latter. */
 export function divideLoops(
@@ -72,7 +71,7 @@ function divided(
       if (!found) return mapNestedBuffers(instr, rewrite);
       const passes = loopPassesFunction(fn, instr, found.range, facts, types, added.length);
       added.push(passes);
-      return new LoopFront(instr, values).offer(found, passes);
+      return new LoopFront(instr, values, facts.defs).offer(found, passes);
     });
   const blocks = mapArray(fn.blocks, (block) => {
     const instrs = rewrite(block.instrs);
@@ -85,15 +84,15 @@ function divided(
 class LoopFront {
   readonly #loop: IrLoop;
   readonly #values: NewValues;
+  readonly #definitions: SlotFacts["defs"];
   /** What the loop computes anew in each pass. */
-  readonly #inside = new Map<IrValueId, IrInstr>();
+  readonly #inside: ReadonlySet<IrInstr>;
 
-  constructor(loop: IrLoop, values: NewValues) {
+  constructor(loop: IrLoop, values: NewValues, definitions: SlotFacts["defs"]) {
     this.#loop = loop;
     this.#values = values;
-    forEachInstrDeep(loop, (instr) => {
-      if (instr.result !== null) this.#inside.set(instr.result, instr);
-    });
+    this.#definitions = definitions;
+    this.#inside = instructionsOf(loop);
   }
 
   /** What stands in the place of the loop. */
@@ -195,8 +194,8 @@ class LoopFront {
       return this.#values.define({ kind: "slot.read", slotIndex: constant.slot }, constant.type, this.#loop, out);
     const copy = new RenamedCopy(() => this.#values.next());
     const compute = (value: IrValueId): void => {
-      const def = this.#inside.get(value);
-      if (!def || copy.values.has(value)) return;
+      const def = this.#definitions.get(value);
+      if (!def || !this.#inside.has(def) || copy.values.has(value)) return;
       collectUses(def).forEach(compute);
       out.push(...copy.of(def));
     };

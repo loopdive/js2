@@ -37,7 +37,7 @@ function selfContained(functions: readonly WasmFunction[], start: readonly numbe
  * Has helpers run passes of the loops that `functions` marks, and answers the ones that `sink` got for it. Where they
  * cannot, the function answers 0, and the old loop runs. `program` lists the functions as they are at any time.
  */
-export function divideLoops(
+export function handOutPasses(
   functions: WasmFunction[],
   program: () => Program,
   sink: ModuleSink,
