@@ -38,11 +38,7 @@ import { proxyOperand, realmCallableTest, reserveNativeRealmProxies } from "../r
 import { reserveNativeRealmPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveRealmRegExps } from "./native-realm-regexps.js";
-import {
-  builtinThrow,
-  builtinUndefined,
-  sourceClosureOrdinal,
-} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
@@ -99,6 +95,7 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
+  arrayReadSlots,
   fillNativeIndexKeys,
   fillNativeRealmArrays,
   nativeIndexKeyInventory,
@@ -426,21 +423,19 @@ function beginRealm(
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });
+  const { features, globalKeys } = requirements.description;
+  const readsStrings = features.some((feature) => stringCursorFeatures.has(feature));
   const builtinRows = {
     key: key + ":builtins",
     intrinsics,
-    ...familyObjects(
-      held,
-      entryOf,
-      requirements.description.features.some((feature) => stringCursorFeatures.has(feature)),
-    ),
-    ...(requirements.description.globalKeys && { globalKeys: requirements.description.globalKeys }),
+    ...familyObjects(held, entryOf, readsStrings),
+    ...(globalKeys && { globalKeys }),
   };
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
     {
       ...builtinRows,
-      ...objectModes(requirements.description.features),
+      ...objectModes(features),
     },
     {
       arguments: substrate.arguments,
@@ -1259,7 +1254,6 @@ export function requireCompletedNativeRuntimeSlots(
     pack.requirements.description.intrinsics.includes("%Function.prototype.call%")
       ? nativeStringLiteralInstrs(tx, pack.strings.strings, "call")[0]
       : undefined;
-  const arrayPrototype = k?.arrays && k.kernel.objects.find(({ id }) => id === "%Array.prototype%");
   const accessor = methods && invocation && nativeInvocationAccessorCalls(tx, invocation);
   const predicates = [
     number?.dynamicValues?.isUndefined,
@@ -1340,7 +1334,7 @@ export function requireCompletedNativeRuntimeSlots(
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
-          ...(arrayPrototype && { arrayPrototype: tx.physicalIndex(arrayPrototype.global) }),
+          ...(k.arrays && { arrays: arrayReadSlots(tx, k.arrays, k.kernel.objects) }),
           ...(sourceCallProbe !== undefined &&
             sourceInitFunction !== undefined &&
             callKey?.op === "global.get" && {

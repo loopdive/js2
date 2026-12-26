@@ -12,7 +12,6 @@ import {
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   OBJECT_OF_PRIMITIVE,
-  isFamilyPrimitive,
   primitivePrototypeMethod,
   realmStringKeys,
 } from "./builtin-prototype-keys.js";

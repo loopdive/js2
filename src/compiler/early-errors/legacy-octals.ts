@@ -37,17 +37,9 @@ export function registerLegacyOctalChecks(on: RegisterCheck): void {
   on([ts.SyntaxKind.NumericLiteral], (ctx, node) => {
     if (ts.isNumericLiteral(node) && isStrictMode(node)) {
       const text = node.getText(ctx.sourceFile);
-      // Legacy octal: starts with 0, followed by digits 0-7
-      if (/^0[0-7]+$/.test(text) && text.length > 1) {
-        ctx.addError(node, "Octal literals are not allowed in strict mode");
-      }
-      // Non-octal decimal integer: starts with 0, followed by digits 0-9 (containing 8 or 9)
-      // e.g. 08, 09, 089 — these are "NonOctalDecimalIntegerLiteral" per ES spec
-      if (/^0\d+$/.test(text) && text.length > 1 && !/^0[oOxXbB]/.test(text)) {
-        if (/[89]/.test(text)) {
-          ctx.addError(node, "Decimals with leading zeros are not allowed in strict mode");
-        }
-      }
+      if (/^0[0-7]+$/.test(text)) ctx.addError(node, "Octal literals are not allowed in strict mode");
+      // A NonOctalDecimalIntegerLiteral, which may have a fraction: `08`, `09.5`.
+      else if (/^0\d/.test(text)) ctx.addError(node, "Decimals with leading zeros are not allowed in strict mode");
     }
   });
 

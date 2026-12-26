@@ -2,6 +2,7 @@
 
 import { irValueTypes } from "../analysis/value-types.js";
 import { irAsyncPlanCompletionType } from "../core/async-plan.js";
+import { isWordOperator } from "../core/number-operators.js";
 import {
   arePairedIrModuleGlobalBindingIds,
   irClassTypeRef,
@@ -43,12 +44,7 @@ import {
   type PreparedComponentClosureSupportEvidence,
   type PreparedDynamicInstructionSupportEvidence,
 } from "./prepared-instruction-support.js";
-import {
-  canonicalAbiEntry,
-  type CanonicalAbiEntry,
-  type PreparedComponentAbiEntry,
-  type PreparedComponentAbiLookup,
-} from "../program/abi-lookup.js";
+import { canonicalAbiEntry, type CanonicalAbiEntry, type PreparedComponentAbiLookup } from "../program/abi-lookup.js";
 import { functionValueAccessorOwner } from "../program/function-value-dependency.js";
 export type { PreparedComponentAbiEntry, PreparedComponentAbiLookup } from "../program/abi-lookup.js";
 
@@ -542,11 +538,10 @@ function implicitSupportRequirement(
 ): string | null {
   switch (instr.kind) {
     case "binary": {
-      if (!instr.op.startsWith("js.")) return null;
+      if (!isWordOperator(instr.op)) return null;
       const concreteNumeric = (value: IrValueId): boolean => {
         const type = valueTypes.get(value);
-        if (!type || type.kind !== "val") return false;
-        return type.val.kind === "f64" || type.val.kind === "i32";
+        return type?.kind === "val" && (type.val.kind === "f64" || type.val.kind === "i32");
       };
       return concreteNumeric(instr.lhs) && concreteNumeric(instr.rhs)
         ? null
@@ -660,11 +655,8 @@ function implicitSupportRequirement(
     case "extern.call":
     case "extern.prop":
     case "extern.propSet":
-      return instr.provider
-        ? null
-        : `${instr.kind} resolves host/runtime callables or globals without explicit symbolic refs`;
     case "extern.regex":
-      // Besides RegExp_new, the host lowering materializes pattern and flags
+      // Besides RegExp_new, the host lowering of a regex materializes pattern and flags
       // through backend-selected string storage. Keep it fail-closed until
       // all three symbolic dependencies are attached together; a host-free
       // lane's in-module provider (#7106 lever R) is its only dependency.
@@ -677,17 +669,20 @@ function implicitSupportRequirement(
     case "async.return":
     case "async.throw":
       return `${instr.kind} resolves async runtime support without explicit symbolic refs`;
+    case "intrinsic":
+      return instr.provider ? null : `${instr.kind} has no provider from the frozen runtime manifest`;
     case "const":
     case "call":
-    case "intrinsic":
-      return instr.kind === "intrinsic" && !instr.provider
-        ? `${instr.kind} has no provider from the frozen runtime manifest`
-        : null;
     case "global.get":
     case "global.set":
     case "buffer.value":
     case "buffer.get":
     case "buffer.set":
+    case "buffer.matches":
+    case "memory.load":
+    case "memory.store":
+    case "memory.bulk":
+    case "memory.grow":
     case "unary":
     case "select":
     case "if":

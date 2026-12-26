@@ -182,17 +182,30 @@ export function namesBesideGlobalObject(
   return spelled;
 }
 
+const isMemberOfAnotherObject = (name: ts.Identifier): boolean =>
+  ts.isPropertyAccessExpression(name.parent) &&
+  name.parent.name === name &&
+  !spellsGlobalObject(name.parent.expression);
+
+/** Whether code below `node` reads a member by the `name` of another value. */
+const readsComposedName = (node: ts.Node): boolean =>
+  (ts.isElementAccessExpression(node) &&
+    ts.isPropertyAccessExpression(node.argumentExpression) &&
+    node.argumentExpression.name.text === "name") ||
+  ts.forEachChild(node, readsComposedName) === true;
+
 /**
  * (#8781) The names a program that makes realms may read off another realm's global object, an object it cannot tell from
- * any other: every member name read off something else than its own global object (`$262.createRealm().global.Map`). A
- * composed name (`other[TA.name]`) is missed, and its access stops at the other realm's `%GlobalObject%` row.
+ * any other: every member name read off something else than its own global object (`$262.createRealm().global.Map`), and
+ * where it reads a member by a name it composes (`other[TA.name]`), every name the program spells.
  */
 export function namesOfOtherRealms(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>();
   if (!makesRealms(sourceFiles)) return names;
+  const composes = sourceFiles.some(readsComposedName);
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(node) && HELD_GLOBALS.has(node.name.text) && !spellsGlobalObject(node.expression))
-      names.add(node.name.text);
+    if (ts.isIdentifier(node) && HELD_GLOBALS.has(node.text) && (composes || isMemberOfAnotherObject(node)))
+      names.add(node.text);
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
