@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9074, #9660) Gives loops arrays of every kind and checks them against node.
+// (#9074, #9660, #9680) Gives loops arrays of every kind and checks them against node.
 import { expect } from "vitest";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./prepared-node-agreement.js";
@@ -41,8 +41,27 @@ function each(loop) {
 }
 `;
 
+/** The typed arrays, whole and in part, and what looks like one, for `each`. */
+const TYPED = `var KINDS = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array];
+function changing(max, size, make) { var b = new ArrayBuffer(8, { maxByteLength: max }), a = make(b); new Uint8Array(b).fill(3); b.resize(size); return a; }
+function detached() { var a = new Uint8Array([1, 2]); a.buffer.transfer(); return a; }
+function owner() { var a = new Uint8Array([1, 2, 3]); Object.defineProperty(a, "length", { get: function () { asked++; return 2; } }); return a; }
+class Sub extends Uint8Array {}
+class Lies extends Uint8Array { get length() { asked++; return 5; } }
+ARRAYS = [].concat(
+  KINDS.map(function (K) { return new K([1.5, -1, 300, 70000, -0]); }),
+  KINDS.map(function (K) { return new K([9, 1, 2, 3, 4]).subarray(1, 4); }),
+  [new Float64Array([1, NaN, 3]), new Float32Array([0.1, Infinity]), new Uint8Array(0), new BigInt64Array([1n, 2n]), new BigUint64Array(0),
+   detached(), owner(), new Sub([1, 2]), new Lies([1, 2]), Object.freeze(new Uint8Array(0)), [1, 2], [1, "2"], "12",
+   changing(16, 12, function (b) { return new Uint8Array(b); }), changing(16, 5, function (b) { return new Uint16Array(b); }),
+   changing(16, 3, function (b) { return new Uint8Array(b, 4); }), changing(16, 4, function (b) { return new Uint8Array(b, 2, 4); }),
+   new Proxy(new Uint8Array([1, 2]), { get: function (t, k) { asked++; return t[k]; } })]);
+`;
+
 export const agreesOnEveryArray = (source: string): Promise<void> =>
   agreesWithNode(PRELUDE + source, true, runnerOptions(), freshRealmOut);
+/** The same for typed arrays of every kind, and for ones that answer in their own way. */
+export const agreesOnEveryTypedArray = (source: string): Promise<void> => agreesOnEveryArray(TYPED + source);
 
 /** How many loops the function `f(a, s)` with `body` has, after the declarations `more`. */
 export async function loopsOf(body: string, more = ""): Promise<number> {

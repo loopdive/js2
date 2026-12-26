@@ -4,7 +4,7 @@
  * of a dense array without a hole there (`dense-array-bodies.ts`). Each answers null where it does not apply, before it
  * has changed anything, and the caller goes the ordinary way. `index-operation-bodies.ts` reads an element at an index.
  */
-import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
@@ -210,24 +210,61 @@ export function buildPush(d: DenseArrayOperations): Definition {
   };
 }
 
-/** (#9074) `(value) -> elements`: the sequence of a dense array. */
-export function buildDenseElements(d: DenseArrayTypes): Definition {
-  const { at, locals } = denseLocals(d, 1);
-  return { locals, body: orNull([...requireDense(d, receiver, at), get(at.elements), { op: "value.from_object" }]) };
+/**
+ * (#9680) What reads the typed arrays that a loop on the elements of an array takes too, where the program holds any:
+ * the length of a value that may be one, else NaN, and the Number at an index of one, NaN where it has none.
+ */
+export interface TypedArrayReads {
+  readonly length: FuncHandle;
+  readonly element: FuncHandle;
 }
 
-/** (#9074) `(value) -> length: i32`: the length of a dense array, -1 for anything else. */
-export function buildDenseLength(d: DenseArrayTypes): Definition {
+/** (#9074) `(value) -> elements`: the sequence of a dense array, (#9680) a typed array itself. */
+export function buildDenseElements(d: DenseArrayTypes, typed?: TypedArrayReads): Definition {
   const { at, locals } = denseLocals(d, 1);
+  const dense: NeutralInstr[] = [...requireDense(d, receiver, at), get(at.elements), { op: "value.from_object" }];
+  return {
+    locals,
+    body: [
+      { op: "block", blockType: { kind: "empty" }, body: [...dense, { op: "return" }] },
+      typed ? get(0) : { op: "value.null" },
+    ],
+  };
+}
+
+/** (#9074) `(value) -> length: i32`: the length of a dense array or (#9680) a typed array, -1 for anything else. */
+export function buildDenseLength(d: DenseArrayTypes, typed?: TypedArrayReads): Definition {
+  const { at, locals } = denseLocals(d, 1);
+  const length = 1 + locals.length;
   const body: NeutralInstr[] = [...requireDense(d, receiver, at), get(at.array), ...denseLength(d), { op: "return" }];
-  return { locals, body: [{ op: "block", blockType: { kind: "empty" }, body }, i32Const(-1)] };
+  const dense: NeutralInstr = { op: "block", blockType: { kind: "empty" }, body };
+  if (!typed) return { locals, body: [dense, i32Const(-1)] };
+  return {
+    locals: [...locals, { name: "length", type: { kind: "f64" } }],
+    body: [
+      dense,
+      get(0),
+      { op: "call", funcIdx: typed.length },
+      tee(length),
+      { op: "i32.trunc_sat_f64_s" },
+      i32Const(-1),
+      get(length),
+      get(length),
+      { op: "f64.eq" },
+      { op: "select" },
+    ],
+  };
 }
 
 /**
  * (#9074) `(elements, index: i32) -> f64`: the Number at an index of the sequence of {@link buildDenseElements}, NaN for
  * everything else, a hole and an index past the end among them.
  */
-export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHandle): Definition {
+export function buildDenseNumber(
+  d: DenseArrayTypes,
+  boxedNumberTypeIdx: TypeHandle,
+  typed?: TypedArrayReads,
+): Definition {
   const [elements, element] = [2, 3];
   const held = (type: TypeHandle, number: NeutralInstr[]): NeutralInstr[] => [
     get(element),
@@ -240,6 +277,14 @@ export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHan
       { name: "element", type: { kind: "anyref" } },
     ],
     body: [
+      ...(typed
+        ? [
+            ...receiver,
+            { op: "object.is", type: d.elementsTypeIdx } as const,
+            { op: "i32.eqz" } as const,
+            ifEmpty([get(0), get(1), { op: "call", funcIdx: typed.element }, { op: "return" }]),
+          ]
+        : []),
       get(1),
       ...receiver,
       { op: "object.as", type: d.elementsTypeIdx },

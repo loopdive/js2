@@ -12,6 +12,7 @@ import {
   buildDenseElements,
   buildDenseLength,
   buildDenseNumber,
+  type TypedArrayReads,
   buildFieldRead,
   buildFieldTailRead,
   buildPop,
@@ -58,6 +59,7 @@ import {
   rowsWithoutAttributes,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
+import type { NativeRealmBuffers } from "./native-realm-buffers.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeValueReservations } from "./native-values.js";
 import {
@@ -365,6 +367,12 @@ interface ArrayMiss {
 const NULL_MISS: ArrayMiss = { type: EXTERNREF, miss: { op: "value.null" } };
 const missed = ({ miss }: ArrayMiss): SourceObjectDefinition => ({ locals: [], body: [miss] });
 
+const typedArrayReads = (buffers: NativeRealmBuffers | undefined): TypedArrayReads | undefined =>
+  buffers?.typedArrays && {
+    length: buffers.contracts["js.object.typed-array-read-length"]!.handle,
+    element: buffers.typedArrays.heldElement.handle,
+  };
+
 /** An operation on a dense array, as a row or a helper: a program without arrays has none that it applies to. */
 const arrayOperation = (
   params: readonly ValType[],
@@ -372,12 +380,15 @@ const arrayOperation = (
     dense: NativeDenseArrays,
     operands: () => BuiltinFunctionPrototypeOperands,
     values: NativeValueReservations,
+    typed: TypedArrayReads | undefined,
   ) => SourceObjectDefinition,
   miss = NULL_MISS,
 ): NativeSourceObjectOperation => ({
   signature: { params, results: [miss.type] },
-  body: ({ kernel, arrays, values }, tx) =>
-    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values) : missed(miss),
+  body: ({ kernel, arrays, values, buffers }, tx) =>
+    arrays
+      ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values, typedArrayReads(buffers))
+      : missed(miss),
 });
 const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
@@ -399,14 +410,20 @@ export const ARRAY_ACCESS_ROWS: Record<
   ),
   "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
   "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
-  "js.object.dense-elements": arrayOperation([EXTERNREF], ({ types }) => buildDenseElements(types)),
-  "js.object.dense-length": arrayOperation([EXTERNREF], ({ types }) => buildDenseLength(types), {
-    type: I32,
-    miss: { op: "i32.const", value: -1 },
-  }),
+  "js.object.dense-elements": arrayOperation([EXTERNREF], ({ types }, _operands, _values, typed) =>
+    buildDenseElements(types, typed),
+  ),
+  "js.object.dense-length": arrayOperation(
+    [EXTERNREF],
+    ({ types }, _operands, _values, typed) => buildDenseLength(types, typed),
+    {
+      type: I32,
+      miss: { op: "i32.const", value: -1 },
+    },
+  ),
   "js.object.dense-number": arrayOperation(
     [EXTERNREF, I32],
-    ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
+    ({ types }, _operands, values, typed) => buildDenseNumber(types, values.types.boxedNumber.typeIndex, typed),
     { type: F64, miss: { op: "f64.const", value: Number.NaN } },
   ),
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>

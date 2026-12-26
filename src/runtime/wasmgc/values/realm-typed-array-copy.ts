@@ -52,7 +52,7 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
     { op: "i32.and" },
   ];
   const firstByte = (view: number, base: number): NeutralInstr[] =>
-    elementStart(d, [get(view)], [get(base), get(START), { op: "f64.add" }], get(size));
+    elementStart(d, [get(view)], [get(base), get(START), { op: "f64.add" }, { op: "i32.trunc_sat_f64_s" }], get(size));
   const lengthAsEnd = (kind: number, view: number): NeutralInstr[] => [
     get(KIND_OF_END),
     i32(kind),

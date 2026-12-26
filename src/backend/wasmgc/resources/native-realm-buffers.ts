@@ -105,6 +105,7 @@ import {
   buildTypedArrayCreateDefinition,
   buildTypedArrayElementDefinition,
   buildTypedArrayGetDefinition,
+  buildHeldElementDefinition,
   buildReadNumberContract,
   buildTypedArrayReadNumberDefinition,
   buildTypedArrayWriteNumberDefinition,
@@ -263,6 +264,8 @@ interface TypedArrayFunctions {
   readonly elementGet: FunctionReservation;
   /** (#9058) The Number elements' accesses behind their contracts. */
   readonly numberElements: { readonly read: FunctionReservation; readonly write: FunctionReservation };
+  /** (#9680) The element read of a loop that has found the TypedArray in front of it. */
+  readonly heldElement: FunctionReservation;
   readonly ownElements: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
   readonly define: FunctionReservation;
   readonly delete: FunctionReservation;
@@ -372,6 +375,7 @@ export function reserveNativeRealmBuffers(
           read: reserve("typed-array-number-read", [EXT, F64], [F64]),
           write: reserve("typed-array-number-write", [EXT, F64, F64], [I32]),
         }),
+        heldElement: reserve("typed-array-held-element", [EXT, I32], [F64]),
         ownElements: Object.freeze({
           descriptor: reserve("typed-array-own-element", [EXT, EXT], [I32, EXT]),
           count: reserve("typed-array-own-element-count", [EXT], [I32]),
@@ -505,6 +509,7 @@ export function fillNativeRealmBuffers(
   );
   fill(typed.numberElements.read, buildTypedArrayReadNumberDefinition(typedOperands));
   fill(typed.numberElements.write, buildTypedArrayWriteNumberDefinition(typedOperands));
+  fill(typed.heldElement, buildHeldElementDefinition(typedOperands));
   const numberGet = buildTypedArrayGetDefinition(typedOperands);
   const bigIntArrays = buffers.bigints && bigIntArrayOperands(buffers, buffers.bigints, values, typedOperands);
   fill(typed.elementGet, bigIntArrays ? buildElementGetDefinition(bigIntArrays, numberGet) : numberGet);

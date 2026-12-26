@@ -262,11 +262,15 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
  * number -1 is past every array, and so is what an index beyond the i32 range saturates to: the realm's buffers are
  * shorter than 2^30.
  */
-export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] => [
+export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] =>
+  isValidPlace(d, view, placeOf(index));
+/** The i32 of the f64 `index`. */
+const placeOf = (index: number): NeutralInstr[] => [get(index), { op: "i32.trunc_sat_f64_s" }];
+/** {@link isValidIndex} of the i32 that `place` pushes. */
+const isValidPlace = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
   ...viewOutOfBounds(d, view),
   { op: "i32.eqz" },
-  get(index),
-  { op: "i32.trunc_sat_f64_s" },
+  ...place,
   ...elementCount(d, view),
   { op: "i32.lt_u" },
   { op: "i32.and" },
@@ -274,43 +278,36 @@ export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: nu
 
 /**
  * The parameters an element access `(typedArray, index, …)` reads (§10.4.5.15-16), and its first two locals, `view`
- * and `start`, from the local index `first`.
+ * and `start`, from the local index `first`; `place` pushes the i32 of the index.
  */
-const elementAccess = (d: RealmTypedArrayOperands, first: number) => ({
+const elementAccess = (d: RealmTypedArrayOperands, first: number, place = placeOf(1)) => ({
   typedArray: 0,
   index: 1,
+  place,
   view: first,
   start: first + 1,
   locals: [carrierLocal(d, "view"), { name: "start", type: I32 }] satisfies LocalDef[],
 });
 
 /**
- * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the f64 `index`, a valid
- * integer index of the TypedArray carrier `view` pushes.
+ * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the i32 that `place`
+ * pushes, a valid integer index of the TypedArray carrier `view` pushes.
  */
 export const elementStart = (
   d: CarrierOperands,
   view: NeutralInstr[],
-  index: NeutralInstr[],
+  place: NeutralInstr[],
   size: NeutralInstr,
-): NeutralInstr[] => [
-  ...view,
-  slotOf(d, "byteOffset"),
-  ...index,
-  { op: "i32.trunc_sat_f64_u" },
-  size,
-  { op: "i32.mul" },
-  { op: "i32.add" },
-];
+): NeutralInstr[] => [...view, slotOf(d, "byteOffset"), ...place, size, { op: "i32.mul" }, { op: "i32.add" }];
 
 /**
- * The Number element of the TypedArray parameter at the f64 parameter `index` (an integer, or -1 for a key past the
- * elements): `invalid` where IsValidIntegerIndex fails, else `arm` of its layout once the first byte's position in
+ * The Number element of the TypedArray parameter at the integer that `place` pushes (-1 for a key past the elements):
+ * `invalid` where IsValidIntegerIndex fails, else `arm` of its layout once the first byte's position in
  * the byte array is in the local `start`.
  */
 function atElement(
   d: RealmTypedArrayOperands,
-  { typedArray, index, view, start }: ReturnType<typeof elementAccess>,
+  { typedArray, place, view, start }: ReturnType<typeof elementAccess>,
   blockType: BlockType,
   invalid: NeutralInstr[],
   arm: (layout: ElementLayout) => NeutralInstr[],
@@ -318,14 +315,14 @@ function atElement(
   return [
     ...carrierOf(d, typedArray),
     set(view),
-    ...isValidIndex(d, [get(view)], index),
+    ...isValidPlace(d, [get(view)], place),
     { op: "i32.eqz" },
     { op: "if", blockType: empty, then: [...invalid, { op: "return" }] },
     ...byElement(
       [get(view), slotOf(d, "element")],
       blockType,
       TYPED_ARRAY_ELEMENTS,
-    )((layout) => [...elementStart(d, [get(view)], [get(index)], i32(layout.size)), set(start), ...arm(layout)]),
+    )((layout) => [...elementStart(d, [get(view)], place, i32(layout.size)), set(start), ...arm(layout)]),
   ];
 }
 
@@ -401,11 +398,30 @@ const unlessNumbersAt = (
     get(index),
     { op: "f64.ne" },
     leave,
-    ...(d.typedArrayPrototypes.size > TYPED_ARRAY_ELEMENTS.length
-      ? [...holdsBigInts(d, carrierOf(d, typedArray)), leave]
-      : []),
+    ...whereBigInts(d, typedArray, [leave]),
   ];
 };
+/** `leave`, an `if` on the i32 in front of it, where the realm has BigInt arrays and `typedArray` is one. */
+const whereBigInts = (d: RealmTypedArrayOperands, typedArray: number, leave: NeutralInstr[]): NeutralInstr[] =>
+  d.typedArrayPrototypes.size > TYPED_ARRAY_ELEMENTS.length
+    ? [...holdsBigInts(d, carrierOf(d, typedArray)), ...leave]
+    : [];
+
+/**
+ * (#9680) `(typedArray, index: i32) -> number`: the Number element of what is known to be a TypedArray, NaN where it has
+ * none at the index.
+ */
+export function buildHeldElementDefinition(d: RealmTypedArrayOperands): Definition {
+  const access = elementAccess(d, 2, [get(1)]);
+  const none = f64(NaN);
+  return {
+    locals: access.locals,
+    body: [
+      ...whereBigInts(d, access.typedArray, [{ op: "if", blockType: empty, then: [none, { op: "return" }] }]),
+      ...atElement(d, access, value({ kind: "f64" }), [none], readElement(d, access)),
+    ],
+  };
+}
 
 /**
  * (#9058) `(object, index) -> number`: the Number element of `object`, where it is a
