@@ -53,7 +53,7 @@ main 0233303a06, by cause:
 Measured on 2026-12-26 on main 1b66e99256 with this change, with the runner of
 `tests/test262-chunk-dynamic.test.ts` on the IR path (1 GB per worker).
 
-- 566 changed and related files: 547 pass. 17 more staging files than on main, and none that passes on main fails.
+- 566 changed and related files: 547 pass. 17 more staging files than on main (`regress-636364` too, once #9733 is merged into it), and none that passes on main fails.
 - Of 3,948 test262 files that name `eval` or `Function`, the written program differs for 208, which were all run.
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
 - `tests/issue-9786-*.test.ts` compares 109 programs with Node. Older tests that expected a refusal of these programs
@@ -73,7 +73,6 @@ Found beside it, each for an issue of its own:
 - A program that deletes or replaces a global function (`delete eval`, `globalThis.parseInt = f`) does not compile.
 
 Left open: `destructuring-array-default-simple` (840 programs, 1.3 GB, where a test may use 1 GB), `regress-610026` (a text
-of 4 MB), `regress-428366` and `extensions/recursion` (a deleted or replaced `eval`), `regress-636364` (`this` of another
-realm's function) and `module-source-prototype-chain`. A function whose parameters
+of 4 MB), `regress-428366` and `extensions/recursion` (a deleted or replaced `eval`) and `module-source-prototype-chain`. A function whose parameters
 are all numbers keeps the refusal of a written parameter in a closure of its list.
 `strict/10.4.2.js` stays open for its strict run (above), and `syntax/yield-as-identifier.js` passes with issue 9773.
