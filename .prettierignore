@@ -105,3 +105,6 @@ scripts/r2-linked-parser-ab-collection-v2/manifest.json
 third_party/formatjs/**/*.js
 third_party/formatjs/**/*.ts
 third_party/formatjs/data/
+
+# (#9462) Speed reports that scripts/package-modules writes on one line: a merge commit would lay them out again.
+website/public/packages/*.json

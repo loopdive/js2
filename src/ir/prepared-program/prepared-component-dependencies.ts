@@ -685,6 +685,7 @@ function implicitSupportRequirement(
         : null;
     case "global.get":
     case "global.set":
+    case "buffer.value":
     case "buffer.get":
     case "buffer.set":
     case "unary":

@@ -15,7 +15,7 @@ import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isNumber, type Known } from "../analysis/object-flow/known.js";
 import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types.js";
-import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
+import { isInitializedInModule, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { enclosingFunction } from "./function-declaration-values.js";
@@ -37,9 +37,10 @@ function provenByCalls(checker: ts.TypeChecker, sources: readonly ts.SourceFile[
     declarationOf: (name) => declarationRead(checker, name),
     isBuiltinConstructor: pristineBuiltinGlobal(checker, sources),
     keepsInitializer: (variable) =>
-      isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList) &&
-      enclosingFunction(variable) !== undefined &&
       ts.isIdentifier(variable.name) &&
+      (enclosingFunction(variable)
+        ? isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList)
+        : isInitializedInModule(variable, checker)) &&
       preparedOtherWrites(checker, variable.name)?.length === 0,
   });
   const numbers = provenNumbers(checker, sources, calls, typedArrays);
