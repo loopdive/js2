@@ -62,6 +62,7 @@ import {
   DATE_ID,
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
+  REGEXP_WITHOUT_STATICS_SELECTOR,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
   BIGINT_ID,
@@ -514,19 +515,20 @@ const pinnedMembers =
     });
   };
 /**
- * (#9545) `pinned` without the legacy statics of %RegExp% where the program cannot reach %RegExp% itself: `input` is a
- * common name, and a realm that holds one records each match.
+ * (#9545) `pinned` without the legacy statics of %RegExp% where the program cannot reach %RegExp% itself, or (#9445) its
+ * source reads %RegExp% and none of them: `input` is a common name, and a realm that holds one records each match.
  */
 const withoutUnreachedStatics =
   (pinned: ReturnType<typeof pinnedMembers>): ReturnType<typeof pinnedMembers> =>
   (uses, named) => {
     const ids = pinned(uses, named);
     const reached =
-      named.has(REGEXP_ID) ||
-      uses.some(
-        ({ feature, constantKey }) =>
-          constantKey === "constructor" || (constantKey === undefined && COMPUTED_KEY_CONTRACTS.has(feature)),
-      );
+      !usesSelector(uses, REGEXP_WITHOUT_STATICS_SELECTOR) &&
+      (named.has(REGEXP_ID) ||
+        uses.some(
+          ({ feature, constantKey }) =>
+            constantKey === "constructor" || (constantKey === undefined && COMPUTED_KEY_CONTRACTS.has(feature)),
+        ));
     return reached ? ids : ids.filter((id) => !REGEXP_LEGACY_STATIC_IDS.includes(id));
   };
 /**

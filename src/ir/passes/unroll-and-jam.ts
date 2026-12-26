@@ -113,7 +113,7 @@ function jam(
 
   // The group goes on while its last iteration would, and steps the counter as that one does.
   const forLast = (buffer: readonly IrInstr[]): IrInstr[] => buffer.flatMap((instr) => copyFor(copies[last]!, instr));
-  const cond = forLast(outer.cond);
+  const cond = outer.cond.flatMap((instr) => (varies(instr) ? forLast([instr]) : copyForAll([instr])));
   const condValue = copies[last]!.values.get(outer.condValue)!;
   return {
     ...outer,
