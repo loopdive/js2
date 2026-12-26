@@ -1130,9 +1130,9 @@ function propagatedResult(
   // `return undefined;` is the void result a call reads as `undefined`.
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
   // (#9289) An object of the realm the propagation has no type for (`return Math;`), (#9554) or a string that only the
-  // flow knows (`const f = (n) => (n ? f(n - 1) : "e");`).
-  if ((result.flags & (ts.TypeFlags.Object | ts.TypeFlags.String)) !== 0 && nativeContractLane(policy, declaration))
-    return DYNAMIC;
+  // flow knows (`const f = (n) => (n ? f(n - 1) : "e");`), or an object or `null` that a function value answers.
+  const known = ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Null | ts.TypeFlags.String;
+  if ((result.flags & known) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
   // (#9554) The flow follows a value further than the propagation: `const n = true + 1; const f = () => n;`.
   if ((result.flags & ts.TypeFlags.NumberLike) !== 0) return F64;
   throw new IrUnsupportedError(
