@@ -154,10 +154,7 @@ export function emitClassMatch(ctx: CodegenContext): number {
   return funcIdx;
 }
 
-/**
- * Register the backtracking VM `__regex_run` and its dependencies. Returns the
- * `__regex_run` function index; `buildRegExpRunBody` documents its contract.
- */
+/** Register __regex_run and its dependencies. See buildRegExpRunBody for the contract. */
 export function ensureRegexRun(ctx: CodegenContext): number {
   const existing = ctx.nativeRegexHelpers.get("__regex_run");
   if (existing !== undefined) return existing;
@@ -207,6 +204,7 @@ export function ensureRegexRun(ctx: CodegenContext): number {
   });
 
   const { locals, body } = buildRegExpRunBody({
+    deferBacktrackFrames: false,
     i32ArrayTypeIdx: i32Arr,
     strDataTypeIdx: strDataIdx,
     frameTypeIdx: frameIdx,

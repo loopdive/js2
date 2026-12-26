@@ -8,7 +8,6 @@ import {
   observePreparedFrontendJobResult,
 } from "./test262-prepared-request.mjs";
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 import { compiledSupplies, takesCompiledLibraries } from "./test262-realm-library.mjs";
 import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 /**
@@ -158,10 +157,10 @@ function buildOriginalHarnessSandbox(consoleProxy) {
 }
 
 requireTest262CompilerPath(process.env.TEST262_COMPILER_PATH);
-/** (#8759) From their text, or as `prewarm-test262-realm-library.mjs` compiled them. The run says which. */
+/** (#8759) The compiler has their text. A run may take them as `prewarm-test262-realm-library.mjs` compiled them. */
 const REALM_LIBRARIES = takesCompiledLibraries(process.env.TEST262_REALM_LIBRARY)
-  ? compiledSupplies(await wholeRealmLibraries(compilerBundle.wholeIntlLibraryText()), compilerBundle.decodeLibrary)
-  : TEST262_REALM_LIBRARIES;
+  ? compiledSupplies(await wholeRealmLibraries(compilerBundle), compilerBundle.decodeLibrary)
+  : [];
 
 /** (#9668) The program of job `id` for linear memory, which the job behind it runs. */
 let compiledBeside;
