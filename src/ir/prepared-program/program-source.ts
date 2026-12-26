@@ -30,8 +30,9 @@ import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bind
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "../from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
-import type { BuildPreference } from "../../shared/contracts/build-preference.js";
+import type { BuildPreference, LaneWidth } from "../../shared/contracts/build-preference.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
+import { declarationListKind } from "../../shared/var-declaration-lists.js";
 import type {
   IrUnitInventory,
   IrPreparedSourceMap,
@@ -54,6 +55,7 @@ import { sourcesWithoutCode, startupPrologues, type StartupInventoryOptions } fr
 import { createModuleExports } from "../modules/module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
+import { realmCodeOf } from "../realm/realm-code.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
 import {
@@ -282,12 +284,7 @@ function sourceMapStartupOccurrences(
       const statement = declaration.parent.parent;
       if (!ts.isVariableStatement(statement) || !population.has(statement))
         sourceMapCaptureInvalid("startup binding is not an actual module-init population declaration");
-      const kind =
-        (declaration.parent.flags & ts.NodeFlags.Const) !== 0
-          ? "const"
-          : (declaration.parent.flags & ts.NodeFlags.Let) !== 0
-            ? "let"
-            : "var";
+      const kind = declarationListKind(statement.declarationList);
       const identifier = ts.isIdentifier(declaration.name);
       const names = sourceMapCaptureArray(binding.names);
       const expectedNames: string[] = [];
@@ -845,6 +842,8 @@ export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly deferTopLevelInit: boolean;
   /** (#9027) `CompileOptions.prefer`. */
   readonly prefer?: BuildPreference;
+  /** (#8495) `CompileOptions.laneWidth`. */
+  readonly laneWidth?: LaneWidth;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1390,7 +1389,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
+    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input, moduleExports) : undefined;
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
@@ -1401,6 +1400,7 @@ function prepareInitializedSources(
       ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
       propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
+      realmCode: realmCodeOf(identity, input.entrySource),
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);

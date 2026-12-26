@@ -97,7 +97,6 @@ import {
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GLOBAL_OBJECT_ID,
-  ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
@@ -801,30 +800,30 @@ const standaloneGlobalNames: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAM
 /** (#7672) Whether a standalone realm's global object has its own property `name` before any code runs. */
 export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.has(name);
 
+/** (#8551) A built-in the global object may store: every one the realm holds, but no function of the object's own row. */
+type HeldGlobal = RealmConstructor | RealmObject | HeldGlobalFunction | GlobalObjectRow;
+export const HELD_GLOBALS: ReadonlyMap<string, HeldGlobal> = new Map(
+  [
+    ...REALM_CONSTRUCTORS.values(),
+    ...REALM_OBJECT_ROWS,
+    ...[...HELD_GLOBAL_FUNCTIONS.values()].filter(({ name }) => !GLOBAL_FUNCTION_IDS.has(name)),
+    GLOBAL_OBJECT_ROW,
+  ].map((row) => [row.name, row]),
+);
+
 /**
- * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
- * realm holds only where the source names one (`console`), nor a function of the object's own row (`GLOBAL_FUNCTION_IDS`).
+ * (#8551) The built-ins a read of the global object may hold though nothing stores them there by name: all but (#9654) a
+ * plain object whose members the realm holds only where the source names one (`console`).
  */
-export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject | HeldGlobalFunction | GlobalObjectRow> =
-  new Map(
-    [
-      ...REALM_CONSTRUCTORS.values(),
-      ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
-      ...[...HELD_GLOBAL_FUNCTIONS.values()].filter(({ name }) => !GLOBAL_FUNCTION_IDS.has(name)),
-      GLOBAL_OBJECT_ROW,
-    ].map((row) => [row.name, row]),
-  );
+export const GLOBALS_HELD_UNSTORED: readonly HeldGlobal[] = [...HELD_GLOBALS.values()].filter(
+  (row) => !("modelled" in row && row.modelled),
+);
 
 /**
  * (#8551) The global object's properties holding the built-ins a realm serves, by name (§19.1, §19.3, §19.4), but those
  * of its catalog row.
  */
-export const GLOBAL_NAME_PROPERTIES: readonly NativeRealmProperty[] = [
-  ...REALM_CONSTRUCTORS.values(),
-  ...REALM_OBJECT_ROWS,
-  ...HELD_GLOBAL_FUNCTIONS.values(),
-  GLOBAL_OBJECT_ROW,
-]
+export const GLOBAL_NAME_PROPERTIES: readonly NativeRealmProperty[] = [...HELD_GLOBALS.values()]
   .filter(({ name }) => !realmStringKeys(GLOBAL_OBJECT_ID).has(name))
   .map(({ name, id }) => ({
     kind: "data",
@@ -1017,14 +1016,6 @@ export const FUNCTION_INHERITED_ROOT_KEYS: ReadonlySet<string> = new Set(
 /** (#7354 P1) Object.prototype's keys the realm's Object.prototype does not hold. */
 const UNPOPULATED_OBJECT_PROTOTYPE_KEYS = new Set(
   [...OBJECT_PROTOTYPE_KEYS].filter((key) => nativeObjectPrototypeMethod(key) === undefined),
-);
-
-/**
- * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family (the Annex B
- * helpers): an own-property query of the root with one of them is unknown, never absent.
- */
-export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
-  [...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter((key) => !OBJECT_FAMILY_ROOT_KEYS.has(key)),
 );
 
 /**

@@ -3,7 +3,7 @@
 // #2790 — Hybrid IR: the i32 arm of the no-box NUMBER-local proof gate (the
 // fast-follow #2782 explicitly DEFERRED, unblocked by #2785).
 //
-// #2782 added `proveUnboxedNumberLocal` in `lowerVarDecl` (`src/ir/from-ast.ts`)
+// #2782 added the proof (now `src/legacy/ir-bridge/scalar-local-proof.ts`, #9382)
 // but scoped it to the `f64` representation ONLY, deferring the `i32` arm: an
 // `i32` local that escapes to an `any` sink was boxed type-blind via
 // `__box_number`, which would corrupt an i32-backed boolean. #2785 fixed the
@@ -19,7 +19,7 @@
 // the intrinsic `boolean` (`true | false`) as `"unprovable"`, so a naive
 // "gate i32 on `classifyPrimitiveProof === 'number'`" would demote EVERY boolean
 // local (growing an IR-fallback bucket). The fix keys on the TS *type*: a
-// `boolean` is recognised by a SEPARATE `isProvablyBoolean` proof and kept
+// `boolean` is recognised by a proof of its own and kept
 // unboxed — it must NEVER enter the *number* no-box path (which boxes
 // `__box_number`, corrupting it). Only a genuinely-unprovable `i32` local
 // (`any` / mixed union — no determinable brand) is demoted to the SAFE legacy
@@ -84,7 +84,7 @@ describe("#2790 — IR no-box NUMBER-local proof gate, i32 arm", () => {
   describe("i32 boolean — recognised as boolean, NOT demoted by the number gate", () => {
     it("a `boolean` local stays unboxed (i32), NO no-box-number demotion", async () => {
       // boolean collapses to i32; the number proof reports it `unprovable`, so a
-      // naive i32-number gate would demote it. The separate `isProvablyBoolean`
+      // naive i32-number gate would demote it. Its own
       // proof keeps it unboxed instead. Exports the raw i32 (1 == true).
       const src = `export function f(): boolean { let b = true; return b; }`;
       expect(isClaimed(src, "f"), "function IR-claimed").toBe(true);

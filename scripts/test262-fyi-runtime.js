@@ -88,7 +88,12 @@ var $262 = {
       global: realmGlobal,
       IsHTMLDDA: $262.IsHTMLDDA,
       createRealm: $262.createRealm,
-      evalScript: $262.evalScript,
+      evalScript:
+        typeof __js2wasm_create_realm === "function"
+          ? function (sourceText) {
+              return realmGlobal.eval(sourceText);
+            }
+          : $262.evalScript,
       gc: $262.gc,
       detachArrayBuffer: $262.detachArrayBuffer,
     };

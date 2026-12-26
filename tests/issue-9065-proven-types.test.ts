@@ -93,7 +93,7 @@ const KEPT: Readonly<Record<string, readonly [string, string, string[]]>> = {
   "a missing element": [
     `function first(list) { return list[0]; }`,
     `return (first([]) === undefined ? 1 : 2) + first([5]);`,
-    [],
+    ["first(list number[])"],
   ],
   "a function that is handed out": [
     `function inc(n) { return n + 1; }`,

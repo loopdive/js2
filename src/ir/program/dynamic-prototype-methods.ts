@@ -207,6 +207,7 @@ import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { realmCodeRungs } from "./dynamic-realm-code.js";
 import { iteratorSetter } from "./dynamic-iterator-setters.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { protoGetter, protoSetter } from "./dynamic-proto-accessor.js";
@@ -594,6 +595,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
+    ...realmCodeRungs(program),
     ...abstractConstructorRungs(program),
     // (#9249) A setter stores into any object, and a program that asks an iterator for its `constructor` hardly writes one:
     // the setters of every program with an iterator would more than double it (19 KB to 47).

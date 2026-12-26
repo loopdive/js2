@@ -832,10 +832,11 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
+export const EVAL_ID = "%eval%";
 // (#8213) These rows supply the function values. (#8928) A call through a value runs those that are "native"; `eval`
 // retains the named unavailable algorithm. Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [
-  callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
+  callable(EVAL_ID, "eval", 1, "eval", ["PerformEval"]),
   callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"], [], false, "native"),
   callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"], [], false, "native"),
   ...GLOBAL_NUMBER_PREDICATES.map((name) =>
@@ -2104,7 +2105,8 @@ export const NATIVE_REALM_CATALOG = freeze({
 });
 
 // The second Math selector requests its own properties. Keep both meanings at their original
-// positions when appending selectors. The second Object selector certifies that source static calls read their method.
+// positions when appending selectors: each new one goes last.
+// The second Object selector certifies that source static calls read their method.
 export const MATH_OWN_PROPERTIES_SELECTOR = originalValueIntrinsics.length;
 export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...originalValueIntrinsics,
@@ -2203,35 +2205,29 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8361) Appended, so no earlier selector moves.
   realmMethodId("Iterator", "concat"),
   ...lazyIteratorIds("helper"),
-  // (#8653) Appended alike.
   ...BIGINT_ARRAY_IDS,
+  // (#8781) The prototypes of the native errors.
+  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
   // (#8551) The second global object selector: the program reads it by a key it does not spell.
   GLOBAL_OBJECT_ID,
-  // (#8415) Appended alike.
   realmMethodId("Array", "fromAsync"),
-  // (#8371) Appended alike.
   ...lazyIteratorIds("wrapper"),
-  // (#8927) Appended alike.
   ERROR_CAPTURE_STACK_TRACE_ID,
-  // (#8847) Appended alike.
   REGEXP_ESCAPE_ID,
-  // (#8898) Appended alike.
   ...disposableStackRows("asyncDisposableStack").map(({ id }) => id),
-  // (#8994) Appended alike.
   SYMBOL_TO_PRIMITIVE_ID,
-  // (#9201) Appended alike.
   MAP_GROUP_BY_ID,
-  // Appended alike.
   PROTO_GETTER_ID,
   PROTO_SETTER_ID,
-  // (#8903) Appended alike.
   DATE_TO_PRIMITIVE_ID,
-  // (#9214) Appended alike.
   throwTypeError,
-  // (#8791) Appended alike.
+  // (#9445) The second %RegExp% selector certifies that the source reads none of its legacy statics.
+  REGEXP_ID,
+  // (#8791) %IteratorPrototype%[Symbol.dispose] and its async sibling.
   ITERATOR_DISPOSE_ID,
   ASYNC_ITERATOR_DISPOSE_ID,
 ]);
+export const REGEXP_WITHOUT_STATICS_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(REGEXP_ID);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
