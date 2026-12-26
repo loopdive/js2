@@ -9170,6 +9170,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-unheld-symbol-owners.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/dynamic/guarded-keys.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9251,6 +9256,14 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "Syntax rule for the keys that are numbers by the names a program binds (#9092), asked by realm-member-writes.ts; moves with it under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/realm-library-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9753",
+      "nextBoundary": "Writes a library into the code of every realm (#9753); clean once realm-code-text.ts, whose scope queries it asks, is."
     },
     {
       "path": "src/ir/realm/realm-member-writes.ts",
@@ -9857,6 +9870,14 @@
       "destination": "compiler",
       "owner": "9351",
       "nextBoundary": "The timer libraries' supplies (#9351), taken out of global-libraries.ts; moves with it."
+    },
+    {
+      "path": "src/unreached-declarations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9577",
+      "nextBoundary": "A source-text pass over the parsed modules (#9577); moves with deadcode-elide.ts, whose isPureInitializer it shares."
     },
     {
       "path": "src/compiler/web-library.ts",
