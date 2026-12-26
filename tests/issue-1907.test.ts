@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -26,8 +27,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   assertNoBannedImports(result.imports);
   expect(WebAssembly.validate(result.binary), "module must validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { run: () => number }).run();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { run: () => number }).run();
 }
 
 describe("#1907 standalone built-in static method value reads", () => {
@@ -89,8 +90,8 @@ describe("#1907 standalone built-in static method value reads", () => {
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     assertNoBannedImports(result.imports);
     expect(WebAssembly.validate(result.binary), "module must validate").toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect(() => (instance.exports as { run: () => number }).run()).toThrow();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect(() => (wrapCompiledExports(result, instance) as { run: () => number }).run()).toThrow();
   });
 
   // #1907 reopened (2026-07-20): after #838 landed BigInt64Array / BigUint64Array

@@ -19,8 +19,9 @@
 // `allowJs`, run on the gc host and standalone lanes, and compared against
 // node evaluating the same source.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { buildImports, compile } from "../src/index.js";
 
 type Lane = "gc" | "standalone";
 
@@ -40,12 +41,12 @@ async function runLane(src: string, lane: Lane): Promise<unknown> {
   let exports: Record<string, unknown>;
   if (lane === "standalone") {
     const mod = await WebAssembly.compile(result.binary);
-    exports = (await WebAssembly.instantiate(mod, {})).exports as Record<string, unknown>;
+    exports = (await WebAssembly.instantiate(mod, result.importObject)).exports as Record<string, unknown>;
   } else {
     const imports = buildImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     imports.setInstance?.(instance);
-    exports = instance.exports as Record<string, unknown>;
+    exports = wrapCompiledExports(result, instance) as Record<string, unknown>;
   }
   return (exports.main as () => unknown)();
 }

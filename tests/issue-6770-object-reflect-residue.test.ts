@@ -10,6 +10,7 @@
 // "RED on base" marks a probe that answers differently on `origin/main` @
 // a37e18b919 (measured by swapping `.tmp/6770/base-src/src` in); the expected
 // value is node's. Guards answer the same on both trees.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { bothAnswers } from "./helpers/both-answers.js";
@@ -24,7 +25,7 @@ async function probe(source: string): Promise<number | string> {
   } as never);
   try {
     const { instance } = await WebAssembly.instantiate(r.binary, (r as { importObject?: object }).importObject ?? {});
-    const ex = instance.exports as { __module_init?: () => void; readResult: () => number };
+    const ex = wrapCompiledExports(r, instance) as { __module_init?: () => void; readResult: () => number };
     ex.__module_init?.();
     return ex.readResult();
   } catch (e) {

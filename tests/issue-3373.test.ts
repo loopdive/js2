@@ -9,16 +9,15 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runNumber(source: string): Promise<number> {
   const result = await compile(source, { fileName: "issue-3373.js", allowJs: true });
   if (!result.success) {
     throw new Error(result.errors.map((error) => error.message).join("\n"));
   }
-  const imports: any = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).test as () => number)();
 }
 
 function runtimeProbe(expression: string): string {

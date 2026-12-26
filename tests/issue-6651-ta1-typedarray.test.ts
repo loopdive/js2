@@ -24,6 +24,7 @@
  * dispatch), and `join`/`toString` must not move — they are different methods
  * and take no element Invoke.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -36,8 +37,8 @@ async function run(body: string): Promise<unknown> {
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
 }
 
 /** The `testWithTypedArrayConstructors` shape: the ctor arrives as a parameter. */

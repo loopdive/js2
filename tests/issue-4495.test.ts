@@ -18,7 +18,7 @@
 // a wrong value, so "no throw" means spec-correct.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 const PRELUDE = `function id(x) { return x; }
 function chk(a, e) { if (a !== e) throw new Error('got ' + a + ' want ' + e); }
@@ -39,9 +39,9 @@ async function runScript(
   });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const imports = lane === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-  (instance.exports as { __module_init: () => void }).__module_init();
+  (wrapCompiledExports(r, instance) as { __module_init: () => void }).__module_init();
 }
 
 function bothLanesBothScopes(
@@ -304,9 +304,9 @@ export function aliased(): number {
       const body = r.wat.slice(start, r.wat.indexOf("\n  (func ", start + 1));
       expect(/\(local \$x ([^\n]+)\)/.exec(body)?.[1]).toBe("f64");
       const imports = lane === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
-      const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+      const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
       (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-      const exports = instance.exports as { nested: () => number; aliased: () => number };
+      const exports = wrapCompiledExports(r, instance) as { nested: () => number; aliased: () => number };
       expect(exports.nested()).toBe(7);
       expect(exports.aliased()).toBe(22);
     });

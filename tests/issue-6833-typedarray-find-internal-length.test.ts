@@ -5,6 +5,7 @@
  * undefined-value, expando-detached and entry-OOB failures. Their original
  * correct-expectation probes are preserved in the follow-up evidence.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -19,8 +20,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.imports ?? [], "standalone compiler imports").toEqual([]);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module), "standalone Wasm imports").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { probe: () => number }).probe();
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return (wrapCompiledExports(result, instance) as { probe: () => number }).probe();
 }
 
 const METHODS = ["find", "findIndex"] as const;

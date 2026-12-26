@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 // #820m Phase A (Slice 1) — class-as-value field-type widening.
 // `{ id: class {} }` inside a function body used to drop the class value to
@@ -22,11 +22,8 @@ async function runWithCheck<T>(src: string, check: (o: unknown) => T): Promise<T
   };
   imports.env = imports.env ?? {};
   imports.env.check = check as (o: unknown) => unknown;
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  const exp = instance.exports as Record<string, unknown>;
-  if (typeof (imports as { setExports?: (e: unknown) => void }).setExports === "function") {
-    (imports as { setExports: (e: unknown) => void }).setExports(exp);
-  }
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const exp = wrapCompiledExports(r, instance) as Record<string, unknown>;
   const fn = exp.test as () => unknown;
   if (typeof fn !== "function") throw new Error("no test() export");
   return fn() as T;

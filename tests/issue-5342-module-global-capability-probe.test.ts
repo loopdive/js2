@@ -35,6 +35,7 @@
 // The script-goal control at the bottom is not decoration: it is the half of
 // #4500 this change must NOT take away.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
@@ -144,7 +145,7 @@ if (p2 !== 5) { throw new Error('globalThis["p2"] write'); }
     });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    (instance.exports as { __module_init?: () => void }).__module_init?.();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    (wrapCompiledExports(result, instance) as { __module_init?: () => void }).__module_init?.();
   });
 });

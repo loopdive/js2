@@ -16,6 +16,7 @@
 //
 // The fix is `src/codegen/object-model/native-carrier-get-prototype.ts`, prepended to
 // `__getPrototypeOf` at finalize. No eval anywhere in this suite.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -41,8 +42,8 @@ async function protoCodes(checks: string): Promise<string> {
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return String((instance.exports as { test: () => number }).test());
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return String((wrapCompiledExports(result, instance) as { test: () => number }).test());
 }
 
 const check = (expr: string, proto: string): string =>

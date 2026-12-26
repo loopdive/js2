@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 import { parseMeta, wrapTest } from "./test262-runner.js";
 
 /**
@@ -60,8 +60,8 @@ async function compileAndRun(source: string): Promise<number | undefined> {
   // Use the sync Module/Instance path so the assertion stays synchronous —
   // these modules have no start-function side effects to await.
   const mod = new WebAssembly.Module(result.binary);
-  const instance = new WebAssembly.Instance(mod, imports as WebAssembly.Imports);
-  return (instance.exports as { test?: () => number | undefined }).test?.();
+  const instance = new WebAssembly.Instance(mod, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test?: () => number | undefined }).test?.();
 }
 
 describe("#1671 object-method trampoline must forward the real receiver", () => {
@@ -145,9 +145,9 @@ describe("#1671 object-method trampoline must forward the real receiver", () => 
       (result as unknown as { stringPool: unknown }).stringPool as never,
     );
     const mod = new WebAssembly.Module(result.binary);
-    const instance = new WebAssembly.Instance(mod, imports as WebAssembly.Imports);
+    const instance = new WebAssembly.Instance(mod, result.importObject);
     // Must not throw "dereferencing a null pointer" — the generator + first
     // .next() are driven synchronously inside `test()`.
-    expect(() => (instance.exports as { test?: () => unknown }).test?.()).not.toThrow();
+    expect(() => (wrapCompiledExports(result, instance) as { test?: () => unknown }).test?.()).not.toThrow();
   });
 });

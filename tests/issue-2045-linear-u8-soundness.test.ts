@@ -17,6 +17,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const STDIN_DECL = `declare const process: {
   stdin: { read(b: Uint8Array, off?: number): number };
@@ -57,7 +58,9 @@ async function runWasiMain(binary: Uint8Array): Promise<number[]> {
       throw new Error("__proc_exit");
     },
   };
-  const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
+  const instance = await WebAssembly.instantiate(module, {
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
+  });
   const exports = instance.exports as Record<string, unknown>;
   memRef.value = exports.memory as WebAssembly.Memory;
   const entry = (exports.main ?? exports._start) as undefined | (() => void);

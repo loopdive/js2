@@ -19,6 +19,7 @@
 // We therefore assert COMPILES for the write/computed-key cases and COMPILES +
 // RUNS for the bare value reads (which fold to a constant and fully work).
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -39,7 +40,7 @@ async function runStandalone(src: string): Promise<unknown> {
   const r = await compileStandalone(src);
   assertCompiles(r);
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject ?? {});
-  return (instance.exports as Record<string, () => unknown>).test?.();
+  return (wrapCompiledExports(r, instance) as Record<string, () => unknown>).test?.();
 }
 
 describe("#2610 standalone Symbol.<wellKnown> value-read folds to its i32 sentinel", () => {

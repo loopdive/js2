@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { buildImports, compile, instantiateWasm } from "../src/index.js";
 import { restoreHostBuiltins } from "./test262-restore-builtins.js";
 import { runTest262File } from "./test262-runner.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 type Lane = "host" | "standalone" | "wasi";
 
@@ -57,7 +58,7 @@ async function runControl(source: string, lane: Lane): Promise<{ value: number; 
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   if (lane === "standalone" || lane === "wasi") {
     expect(imports, `${lane} join controls must emit zero imports`).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    const { instance } = await instantiateOnWasi(result.binary);
     return { value: (instance.exports as { test: () => number }).test(), imports };
   }
 

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -15,8 +16,8 @@ async function runStandaloneNumber(source: string): Promise<number> {
     .map((i) => `${i.module}::${i.name}`);
   expect(leaks).toEqual([]);
 
-  const instance = await WebAssembly.instantiate(mod, {});
-  return (instance.exports as { test: () => number }).test();
+  const instance = await WebAssembly.instantiate(mod, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 describe("#682 standalone RegExp literal-substring backend", () => {
@@ -163,9 +164,9 @@ describe("#682 standalone RegExp literal-substring backend", () => {
     expect(r.success, r.success ? "" : r.errors?.[0]?.message).toBe(true);
     // Still no JS-host RegExp import — it runs on the pure-WasmGC engine.
     expect(r.imports.some((i) => HOST_REGEXP_IMPORT_RE.test(`${i.module}::${i.name}`))).toBe(false);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     // boolean exports lower to i32 1/0 across the WASM boundary.
-    expect((instance.exports as { test(): number }).test()).toBe(1);
+    expect((wrapCompiledExports(r, instance) as { test(): number }).test()).toBe(1);
   });
 
   it("runtime-brand-checks opaque RegExp receivers without host imports", async () => {
@@ -176,8 +177,8 @@ describe("#682 standalone RegExp literal-substring backend", () => {
 
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(r.imports.some((i) => HOST_REGEXP_IMPORT_RE.test(`${i.module}::${i.name}`))).toBe(false);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect(() => (instance.exports as { test(re: RegExp): number }).test(/abc/)).toThrow();
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect(() => (wrapCompiledExports(r, instance) as { test(re: RegExp): number }).test(/abc/)).toThrow();
   });
 
   it("runtime-brand-checks mutable RegExp receivers after an opaque overwrite", async () => {
@@ -197,8 +198,8 @@ describe("#682 standalone RegExp literal-substring backend", () => {
 
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(r.imports.some((i) => HOST_REGEXP_IMPORT_RE.test(`${i.module}::${i.name}`))).toBe(false);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect(() => (instance.exports as { test(re: RegExp): number }).test(/abc/)).toThrow();
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect(() => (wrapCompiledExports(r, instance) as { test(re: RegExp): number }).test(/abc/)).toThrow();
   });
 
   it("RegExp-consuming string methods (String.prototype.replace) compile standalone (no host import)", async () => {
@@ -210,9 +211,9 @@ describe("#682 standalone RegExp literal-substring backend", () => {
     });
     expect(r.success, r.success ? "" : r.errors?.[0]?.message).toBe(true);
     expect(r.imports.some((i) => HOST_REGEXP_IMPORT_RE.test(`${i.module}::${i.name}`))).toBe(false);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     // "banana".replace(/a/g, "o") === "bonono"
-    const str = (instance.exports as { test(): unknown }).test();
+    const str = (wrapCompiledExports(r, instance) as { test(): unknown }).test();
     // The export returns a WasmGC string; round-trip length via a second probe
     // would need the string ABI, so we just assert it compiled + ran without trap.
     expect(str).toBeDefined();
@@ -229,7 +230,7 @@ describe("#682 standalone RegExp literal-substring backend", () => {
 
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(r.imports.some((i) => HOST_REGEXP_IMPORT_RE.test(`${i.module}::${i.name}`))).toBe(false);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports.test as () => number)()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(1);
   });
 });

@@ -18,6 +18,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const HOST_GEN_ITER_RE = /^(__gen_|__create_generator|__create_async_generator|__iterator)/;
 
@@ -37,7 +38,7 @@ describe("#1665 standalone Wasm-native generator for-of", () => {
 export function test(): number { let s = 0; for (const x of gen()) s += x; return s; }`;
     const { binary, imports } = await compileStandalone(src);
     expect(imports, "no __gen_*/__create_generator*/__iterator* host import in standalone").toEqual([]);
-    const { instance } = await WebAssembly.instantiate(binary, {});
+    const { instance } = await instantiateOnWasi(binary);
     const exports = instance.exports as { test(): number };
     expect(exports.test()).toBe(3);
   });
@@ -47,7 +48,7 @@ export function test(): number { let s = 0; for (const x of gen()) s += x; retur
 export function test(): number { let p = 1; for (const x of gen()) p *= x; return p; }`;
     const { binary, imports } = await compileStandalone(src);
     expect(imports).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(binary, {});
+    const { instance } = await instantiateOnWasi(binary);
     const exports = instance.exports as { test(): number };
     expect(exports.test()).toBe(24);
   });
@@ -61,7 +62,7 @@ export function test(): number {
 }`;
     const { binary, imports } = await compileStandalone(src);
     expect(imports).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(binary, {});
+    const { instance } = await instantiateOnWasi(binary);
     const exports = instance.exports as { test(): number };
     expect(exports.test()).toBe(3); // 1 + 2, breaks before adding 3
   });

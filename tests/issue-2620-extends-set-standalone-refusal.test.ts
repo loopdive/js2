@@ -50,6 +50,7 @@
 // methods and explicit constructors likewise; (3) a declared field/accessor is
 // still a clean CE with no leak and no invalid binary; (4) gc/host mode is
 // UNAFFECTED.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -81,8 +82,8 @@ async function expectNativeCollectionSubclass(parent: string, body: string, expe
     labels.filter((l) => l.startsWith("env::")),
     `extends ${parent} leaked host imports: ${labels.join(", ")}`,
   ).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   expect(ex.test!(), `extends ${parent} instanceof answered incorrectly`).toBe(expected);
 }
 
@@ -143,8 +144,8 @@ describe("#2620/#3972 standalone subclass of a native collection", () => {
       labels.filter((l) => l.startsWith("env::")),
       `leaked: ${labels.join(", ")}`,
     ).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    const ex = instance.exports as Record<string, () => number>;
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
     expect(ex.test!()).toBe(0);
   });
 

@@ -22,7 +22,7 @@ import {
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
-import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
+import { type BridgedExport, callableExports, isIdentifierName } from "../value-bridge-exports.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
@@ -183,7 +183,9 @@ function programLacks(
 ): Lack[] {
   const functions = hasBridge(options) ? lost.filter((symbol) => isFunction(symbol, ast)) : [];
   const exports = functions.map((symbol) => ({
-    what: `the export '${symbol.name}', which takes or returns more than data,`,
+    what: isIdentifierName(symbol.name)
+      ? `the export '${symbol.name}', which takes or returns more than data,`
+      : `the export name '${symbol.name}', which is no identifier,`,
     at: declarationOf(symbol, ast),
   }));
   return [...programNeeds(ast, joined, libraries), ...exports];

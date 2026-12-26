@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 // (#6768) These cases inspect the emitted body of a function that is dead in
 // the test program (never called, or inlined away); the standalone reachability
 // sweep would stub it to `unreachable`.
@@ -52,7 +53,7 @@ async function compileStandalone(source: string): Promise<Awaited<ReturnType<typ
 
 async function runStandalone(source: string): Promise<number> {
   const r = await compileStandalone(source);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as Record<string, () => number>).run();
 }
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile, compileToWat } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 /**
  * #1432 — Parameter list: rest/destructuring iterator semantics + default
@@ -28,10 +28,8 @@ import { buildImports } from "../src/runtime.js";
 async function run(src: string): Promise<{ exports: Record<string, any> }> {
   const r = await compile(src, { fileName: "test.ts" });
   expect(r.success, JSON.stringify(r.errors)).toBe(true);
-  const imports = buildImports(r.imports, undefined, r.stringPool) as any;
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  if (typeof imports.setExports === "function") imports.setExports(instance.exports);
-  return { exports: instance.exports as Record<string, any> };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return { exports: wrapCompiledExports(r, instance) as Record<string, any> };
 }
 
 describe("#1432 — parameter destructuring iterator semantics", () => {

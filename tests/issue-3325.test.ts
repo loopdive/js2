@@ -14,17 +14,15 @@
 // so the historical no-op is preserved.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runWithDeps(src: string, deps: Record<string, unknown>): Promise<number | undefined> {
   const result = await compile(src, { fileName: "t.ts" });
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const imports = buildImports(result.imports, deps, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  if (imports.setExports) imports.setExports(instance.exports as Record<string, Function>);
-  return (instance.exports.test as (() => number) | undefined)?.();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).test as (() => number) | undefined)?.();
 }
 
 describe("#3325 — ambient declare function host-dep wiring", () => {

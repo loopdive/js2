@@ -17,6 +17,7 @@
 // every late-import shifter) and adds the missing ctx.liveBodies walk to
 // fixupModuleGlobalIndices (parity with addStringImports/addUnionImports,
 // #1384/#779d).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -43,7 +44,7 @@ describe("#1712 — then-branch module-global reads survive a late string-import
     await expect(WebAssembly.compile(r.binary)).resolves.toBeDefined();
     const importObject = (r as { importObject?: WebAssembly.Imports }).importObject ?? {};
     const { instance } = await WebAssembly.instantiate(r.binary, importObject);
-    const pick = instance.exports.pick as (x: number, obj: unknown) => number;
+    const pick = wrapCompiledExports(r, instance).pick as (x: number, obj: unknown) => number;
     expect(pick(1, null)).toBe(5); // FLAG_A | FLAG_C = 1 | 4
   });
 });

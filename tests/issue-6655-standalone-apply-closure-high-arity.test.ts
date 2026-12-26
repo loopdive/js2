@@ -28,6 +28,7 @@
  * that the trap is not simply "declared arity > 8": some above-cap shapes
  * never reach the dynamic bridge at all.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -75,8 +76,8 @@ async function runCase(decl: string, read: string): Promise<string> {
   for (const imported of WebAssembly.Module.imports(module)) {
     (imports[imported.module] ??= {})[imported.name] = () => null;
   }
-  const instance = await WebAssembly.instantiate(module, imports);
-  const exports = instance.exports as unknown as Record<string, (index?: number) => number>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as unknown as Record<string, (index?: number) => number>;
   try {
     const length = exports.p!();
     let text = "";

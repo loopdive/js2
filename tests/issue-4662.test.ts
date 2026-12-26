@@ -42,6 +42,7 @@
 // §13.4.4 throw this module exists for still fires. A fix that widened the decline
 // too far would break the negatives; a fix that "repaired eval scope" wholesale would
 // not be distinguishable from one that did nothing without (a).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -63,8 +64,8 @@ async function compileStandalone(body: string, prelude = "") {
 /** Run host-free — NO imports at all, so no provider can influence the answer. */
 async function run(body: string, prelude = ""): Promise<number> {
   const result = await compileStandalone(body, prelude);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 /** 1 when `body` threw a ReferenceError, 2 for any other throw, 0 for no throw. */

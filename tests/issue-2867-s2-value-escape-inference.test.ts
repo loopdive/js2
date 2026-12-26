@@ -32,6 +32,7 @@
 // explicit `any` annotation short-circuits the inference before it can fire.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 type CarrierTarget = "standalone" | "wasi";
 const CARRIER_TARGETS: readonly CarrierTarget[] = ["standalone", "wasi"];
@@ -71,7 +72,7 @@ async function buildAndRun(src: string, target: CarrierTarget): Promise<number> 
   // `__make_callback` host imports to get this right.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { run(): number }).run();
 }
 

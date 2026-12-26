@@ -12,28 +12,18 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileAndRun(source: string): Promise<Record<string, any>> {
   const result = await compile(source, { allowJs: true, fileName: "test.js" });
   if (!result.success) {
     throw new Error(`Compile error: ${result.errors.map((e) => e.message).join(", ")}`);
   }
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return instance.exports as Record<string, any>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, any>;
 }
 
-async function getExportNames(source: string): Promise<string[]> {
-  const result = await compile(source, { allowJs: true, fileName: "test.js" });
-  if (!result.success) {
-    throw new Error(`Compile error: ${result.errors.map((e) => e.message).join(", ")}`);
-  }
-  const mod = new WebAssembly.Module(result.binary);
-  return WebAssembly.Module.exports(mod)
-    .filter((e) => e.kind === "function")
-    .map((e) => e.name);
-}
+const getExportNames = async (source: string) => Object.keys(await compileAndRun(source));
 
 describe("CJS module.exports = <identifier>", () => {
   it("exports a top-level function as default", async () => {

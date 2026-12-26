@@ -177,6 +177,9 @@ export interface CallableExport extends Omit<BridgedExport, "localName"> {
   readonly unaided: boolean;
 }
 
+/** `export { f as "a name" }` has no wrapper: its name would have to be one. */
+export const isIdentifierName = (name: string): boolean => /^[\p{ID_Continue}$]+$/u.test(name);
+
 export function callableExports(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
@@ -196,8 +199,7 @@ export function callableExports(
   const exports: CallableExport[] = [];
   for (const exported of checker.getExportsOfModule(module)) {
     const signatures = checker.getTypeOfSymbolAtLocation(exported, entry).getCallSignatures();
-    // `export { f as "a name" }` has no wrapper: its name would have to be one.
-    if (signatures.length === 0 || !/^[\p{ID_Continue}$]+$/u.test(exported.name)) continue;
+    if (signatures.length === 0 || !isIdentifierName(exported.name)) continue;
     const types = signatures.flatMap(signatureTypes);
     // A function cannot cross; such an export keeps handing over the module's own closures.
     if (types.some(callable)) continue;

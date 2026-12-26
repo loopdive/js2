@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
@@ -181,8 +182,8 @@ describe("#1712 standalone reflection identity", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(result.imports).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(0);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(0);
   });
 
   it.each([
@@ -294,8 +295,8 @@ describe("#1712 standalone reflection identity", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(result.imports).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(0);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(0);
   });
 
   it("stamp-dispatches JSDoc descriptor unions while keeping classes nominal", async () => {
@@ -365,8 +366,8 @@ describe("#1712 standalone reflection identity", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(result.imports).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(0);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(0);
   });
 
   it.each(PROPERTY_HELPER_CASES)(

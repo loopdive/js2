@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 type Target = "standalone" | "gc";
 
@@ -20,9 +20,9 @@ async function stringifiesTo(target: Target, body: string, want: string): Promis
   );
   expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
   const imports = target === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-  return (instance.exports.test as () => number)();
+  return (wrapCompiledExports(r, instance).test as () => number)();
 }
 
 const ROWS: [string, string, string][] = [
@@ -63,9 +63,9 @@ describe.each<Target>(["standalone"])("#7862 JSON.stringify of a tuple (%s)", (t
     );
     expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
     const imports = target === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-    expect((instance.exports.test as () => number)()).toBe(1);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(1);
   });
 
   // The awaited value is #7869's (null today), so this row pins only that the tuple-typed result compiles.

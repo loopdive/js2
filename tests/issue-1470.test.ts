@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const PROCESS_DECL = `declare const process: {
   stdout: { write(chunk: string): void };
@@ -55,7 +56,9 @@ async function runWasi(source: string): Promise<{
     },
   };
 
-  const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
+  const instance = await WebAssembly.instantiate(module, {
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
+  });
   ref.mem = (instance.exports as { memory: WebAssembly.Memory }).memory;
   (instance.exports as { main?: () => void }).main?.();
 

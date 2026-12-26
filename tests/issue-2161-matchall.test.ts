@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -32,8 +33,8 @@ async function standaloneExports(source: string) {
       `leaked ${re}`,
     ).toEqual([]);
   }
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return instance.exports as Record<string, (...a: unknown[]) => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return wrapCompiledExports(r, instance) as Record<string, (...a: unknown[]) => number>;
 }
 
 describe("#2161 — standalone String.prototype.matchAll(/re/g)", () => {

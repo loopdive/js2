@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -27,9 +28,9 @@ describe("realm bridge prototype validation", () => {
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     const imports = result.importObject ?? {};
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports);
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject);
     (imports as { __setInstance?: (instance: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    (instance.exports.__module_init as () => void)();
-    expect((instance.exports.run as () => number)()).toBe(9);
+    (wrapCompiledExports(result, instance).__module_init as () => void)();
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(9);
   });
 });

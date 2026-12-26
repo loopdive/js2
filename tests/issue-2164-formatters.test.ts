@@ -10,6 +10,7 @@
 // timestamp. Standalone has no timezone DB, so every format is rendered in UTC
 // (matching the deterministic-clock / UTC-for-local decisions of the earlier
 // #2164 slices); the expected values below are Node's output under `TZ=UTC`.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -30,8 +31,8 @@ async function dateFormat(method: string, ts: number): Promise<string> {
   // No host-import leak — pure standalone module.
   expect((r.imports ?? []).map((i) => i.name)).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as { build(): void; len(): number; at(i: number): number };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as { build(): void; len(): number; at(i: number): number };
   ex.build();
   let s = "";
   for (let i = 0; i < ex.len(); i++) s += String.fromCharCode(ex.at(i));
@@ -124,8 +125,8 @@ describe("#2164 (formatters) — standalone Date string formats", () => {
       `;
       const r = await compile(src, { target: "standalone" });
       expect(r.success, JSON.stringify(r.errors)).toBe(true);
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
-      const ex = instance.exports as { build(): void; len(): number; at(i: number): number };
+      const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+      const ex = wrapCompiledExports(r, instance) as { build(): void; len(): number; at(i: number): number };
       ex.build();
       let s = "";
       for (let i = 0; i < ex.len(); i++) s += String.fromCharCode(ex.at(i));

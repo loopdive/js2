@@ -22,6 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Host-import names that must NOT appear once the Ryū formatter is used. */
 const HOST_NUMBER_IMPORT_RE = /^number_toString$/;
@@ -130,7 +131,7 @@ describe("#1537 property test — shortest === V8 over random f64", () => {
 export function sat(x: number, i: number): number { return (x.toString()).charCodeAt(i); }`;
     const r = await compile(src, { fileName: "test.ts", target: "wasi" });
     expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     const ex = instance.exports as { slen(x: number): number; sat(x: number, i: number): number };
     return (x: number) => {
       const len = ex.slen(x);

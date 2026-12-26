@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile, compileMulti } from "../src/index.js";
@@ -68,21 +69,17 @@ async function runModule(target: "standalone"): Promise<number> {
     target,
   } as never);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const imports = (result.importObject ?? {}) as Record<string, unknown>;
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports as never);
-  (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return (instance.exports.test as () => number)();
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject);
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
+  return (wrapCompiledExports(result, instance).test as () => number)();
 }
 
 async function runProgram(target: "standalone"): Promise<number> {
   const result = await compile(NULL_PROTO_PROGRAM, { fileName: "null-proto.ts", target });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const imports = (result.importObject ?? {}) as Record<string, unknown>;
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports as never);
-  (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return (instance.exports.test as () => number)();
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject);
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
+  return (wrapCompiledExports(result, instance).test as () => number)();
 }
 
 describe("#6651 N2 instanceof Object over a null-prototype object", () => {

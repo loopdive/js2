@@ -23,6 +23,7 @@
 // 3d-iii). gc/host keeps the legacy path byte-identically.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 interface GenExports {
   outer: (...args: number[]) => unknown;
@@ -40,7 +41,7 @@ async function instantiate(src: string, target: "wasi" | "standalone" = "wasi"):
   // Host-free: the module must request no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as unknown as GenExports;
 }
 
@@ -153,7 +154,7 @@ describe("#2570 — async-generator yield* delegation (lazy, suspending)", () =>
     `;
     const r = await compile(src, { fileName: "test.ts", target: "wasi" });
     expect(r.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     const ex = instance.exports as unknown as GenExports;
     const frame = ex.outer();
     const p = ex.__async_gen_next_outer(frame);

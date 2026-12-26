@@ -27,7 +27,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, {
@@ -36,12 +36,8 @@ async function runStandalone(source: string): Promise<number> {
     skipSemanticDiagnostics: true,
   });
   expect(result.errors ?? []).toEqual([]);
-  const imports = buildImports(result.imports, undefined, result.stringPool, {}) as unknown as {
-    setExports?: (e: unknown) => void;
-  } & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports);
-  const testFn = instance.exports.test as () => number;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const testFn = wrapCompiledExports(result, instance).test as () => number;
   return testFn();
 }
 

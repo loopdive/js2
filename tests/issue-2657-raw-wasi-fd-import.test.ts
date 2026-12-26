@@ -122,7 +122,7 @@ async function runWithFdShim(binary: Uint8Array, stdinBytes: Uint8Array): Promis
     },
   };
   const { instance } = await WebAssembly.instantiate(binary, {
-    wasi_snapshot_preview1: wasi as unknown as WebAssembly.ModuleImports,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi } as unknown as WebAssembly.ModuleImports,
     env: {},
   });
   ref.mem = instance.exports.memory as WebAssembly.Memory;
@@ -178,6 +178,7 @@ function jsonArrayBody(approx: number): Buffer {
 const RAW_ECHO_SRC = `
 import { fd_read, fd_write } from "wasi_snapshot_preview1";
 import { store32, load32, store8, load8 } from "wasm:memory";
+import { buildWasiPolyfill } from "../src/runtime.js";
 type i32 = number;
 const IOV: i32 = 0;
 const RESULT: i32 = 8;

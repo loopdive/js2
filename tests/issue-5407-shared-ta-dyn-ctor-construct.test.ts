@@ -19,6 +19,7 @@
 // Both are size/compile-time changes. The behaviour checks below pin the
 // outcomes the inline construct produced, for real TypedArray constructors and
 // for non-TypedArray targets reaching the same dispatch.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -45,8 +46,8 @@ async function instantiate(source: string): Promise<Record<string, (...args: unk
   if (!result.success) throw new Error(`compile failed: ${result.errors?.[0]?.message}`);
   const module = await WebAssembly.compile(result.binary as Uint8Array);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return instance.exports as Record<string, (...args: unknown[]) => unknown>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => unknown>;
 }
 
 describe("#5407 dynamic TypedArray construct is shared, not inlined per site", () => {

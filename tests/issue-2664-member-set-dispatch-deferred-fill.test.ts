@@ -24,8 +24,7 @@ async function run(src: string): Promise<any> {
   const result: any = await compile(src, { fileName: "probe.ts" });
   expect(result.success).toBe(true);
   const io: any = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, io);
-  io.__setExports?.(instance.exports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   return { exp: jsFacingExports(result, instance), wat: result.wat as string };
 }
 

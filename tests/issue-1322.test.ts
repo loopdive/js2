@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1322 — `Math.random()` has no standalone fallback.
@@ -42,6 +43,7 @@ async function runWasi(src: string): Promise<{ exports: Record<string, unknown>;
   const state: { memory: WebAssembly.Memory | null } = { memory: null };
   const imports = {
     wasi_snapshot_preview1: {
+      ...buildWasiPolyfill(),
       random_get: (ptr: number, len: number): number => {
         const view = new Uint8Array(state.memory!.buffer);
         for (let i = 0; i < len; i++) view[ptr + i] = Math.floor(Math.random() * 256);
@@ -67,7 +69,7 @@ describe("#1322 — Math.random() in WASI mode uses random_get", () => {
     const module = await WebAssembly.compile(r.binary);
     const names = WebAssembly.Module.imports(module).map((entry) => `${entry.module}.${entry.name}`);
     expect(names).not.toContain("env.Math_random");
-    const instance = await WebAssembly.instantiate(module, {});
+    const instance = await instantiateOnWasi(module);
     const sample = instance.exports.sample as () => number;
     const values = Array.from({ length: 20 }, sample);
     expect(values.every((value) => value >= 0 && value < 1)).toBe(true);

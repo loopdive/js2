@@ -21,17 +21,15 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileAndInstantiate(source: string): Promise<Record<string, Function>> {
   const r = await compile(source, { fileName: "test.ts" });
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors[0]?.message ?? "unknown"}`);
   }
-  const built = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, built);
-  if (built.setExports) built.setExports(instance.exports as Record<string, Function>);
-  return instance.exports as Record<string, Function>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return wrapCompiledExports(r, instance) as Record<string, Function>;
 }
 
 async function watOf(source: string): Promise<string> {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #3900 — gc-native `toLowerCase`/`toUpperCase` grew an ASCII fast path and
@@ -81,7 +82,7 @@ async function checkAll(target: "standalone" | "wasi"): Promise<number> {
   const result = await compile(`export function test(): number {\n${checks}\n  return 0;\n}`, { target });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   return (instance.exports as Record<string, () => number>).test();
 }
 

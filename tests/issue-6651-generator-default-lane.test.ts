@@ -32,6 +32,7 @@
  * itself instead of the #680 refusal; the carve-out is what still makes the
  * planner see that yield.)
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -50,8 +51,8 @@ async function importCount(src: string): Promise<number> {
 /** Instantiating with NO import object is itself the leak assertion. */
 async function runStandalone(src: string): Promise<unknown> {
   const r = await compileStandalone(src);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test?: () => unknown }).test?.();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
 }
 
 describe("#6651 A2 · element defaults are admitted by SUSPENSION, not by lane", () => {

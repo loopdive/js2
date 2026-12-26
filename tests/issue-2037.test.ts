@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #2037 — standalone NamedEvaluation: the `.name` of an anonymous
@@ -38,7 +39,7 @@ async function runStandalone(src: string): Promise<number> {
       env[i.name] = () => 0;
     }
   }
-  const { instance } = await WebAssembly.instantiate(r.binary, { env });
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { test(): number }).test();
 }
 

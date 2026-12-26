@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1896 prerequisite — `__call_fn_N` / `__call_fn_method_N` argument coercion.
@@ -96,7 +97,7 @@ describe("#1896 prereq: __call_fn ref-arg coercion", () => {
        export function test(): number { return f("ab", "cde"); }`,
       "standalone",
     );
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     const out = (instance.exports as { test: () => number }).test();
     expect(out).toBe(5); // "ab".length (2) + "cde".length (3)
   });

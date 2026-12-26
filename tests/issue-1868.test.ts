@@ -12,6 +12,7 @@
 //
 // Fix: surface `ctx.errors` via `mod.codegenErrors` and fail the compile
 // (`success: false`) instead of emitting the invalid binary.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -44,8 +45,8 @@ describe("#1868 — linear backend never emits invalid wasm with success:true", 
     it(`lowers ${label} to valid wasm with the JS result`, async () => {
       const result = await compile(src, { target: "linear" });
       expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-      const { instance } = await WebAssembly.instantiate(result.binary);
-      expect((instance.exports as Record<string, Function>).run()).toBe(expected);
+      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+      expect((wrapCompiledExports(result, instance) as Record<string, Function>).run()).toBe(expected);
     });
   }
 
@@ -77,8 +78,8 @@ describe("#1868 — linear backend never emits invalid wasm with success:true", 
       target: "linear",
     });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    expect((instance.exports as Record<string, Function>).run()).toBe(2);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as Record<string, Function>).run()).toBe(2);
   });
 
   it("string/split compiles to valid wasm (the benchmark that crashed CI)", async () => {
@@ -90,7 +91,7 @@ describe("#1868 — linear backend never emits invalid wasm with success:true", 
       { target: "linear" },
     );
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    expect((instance.exports as Record<string, Function>).run()).toBe(4);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as Record<string, Function>).run()).toBe(4);
   });
 });

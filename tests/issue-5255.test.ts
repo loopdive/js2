@@ -5,6 +5,7 @@
  * callable-property result, and the property-call receiver must survive until
  * the later `.next()` resumes the body.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -22,8 +23,8 @@ async function runStandalone(source: string): Promise<Record<string, Function>> 
   const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(imports, "native generator receiver transport must remain host-free").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as Record<string, Function>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, Function>;
   exports.__module_init?.();
   return exports;
 }
@@ -37,11 +38,8 @@ async function runHost(source: string): Promise<Record<string, Function>> {
   });
   expect(result.success, result.success ? "" : result.errors.map((error) => error.message).join("; ")).toBe(true);
   if (!result.success) return {};
-
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  const exports = instance.exports as Record<string, Function>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, Function>;
   exports.__module_init?.();
   return exports;
 }

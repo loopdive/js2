@@ -19,6 +19,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const PARSE_IMPORT_RE = /^(parseInt|parseFloat)$/;
 
@@ -31,7 +32,7 @@ async function runStandalone(expr: string, target: "wasi" | "standalone" = "wasi
     .filter((i) => PARSE_IMPORT_RE.test(i.name))
     .map((i) => `${i.module}::${i.name}`);
   expect(parseImports, "no parseInt/parseFloat host import should be emitted").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as Record<string, () => number>).test();
 }
 

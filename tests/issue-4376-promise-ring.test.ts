@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 import { readFileSync } from "node:fs";
@@ -95,35 +96,37 @@ it.each(["eager", "staged"])("runs a pending op through unchanged Deno infrastru
       throw new Error(`unexpected external call: ${item.module}::${item.name}`);
     };
   }
-  const instance = new WebAssembly.Instance(module, imports);
+  const instance = new WebAssembly.Instance(module, result.importObject);
   try {
-    (instance.exports.__module_init as () => void)();
-    expect((instance.exports.run as () => number)()).toBe(42);
-    const promise = (instance.exports.returnedPromise as () => unknown)();
-    const readState = instance.exports.__promise_boundary_state as (promise: unknown) => number;
+    (wrapCompiledExports(result, instance).__module_init as () => void)();
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(42);
+    const promise = (wrapCompiledExports(result, instance).returnedPromise as () => unknown)();
+    const readState = wrapCompiledExports(result, instance).__promise_boundary_state as (promise: unknown) => number;
     expect(typeof readState).toBe("function");
     expect(readState(promise)).toBe(0);
-    const pendingCount = instance.exports.__microtasks_pending as () => number;
+    const pendingCount = wrapCompiledExports(result, instance).__microtasks_pending as () => number;
     expect(typeof pendingCount).toBe("function");
     expect(pendingCount()).toBe(0);
-    (instance.exports.settlePending as () => void)();
+    (wrapCompiledExports(result, instance).settlePending as () => void)();
     expect(readState(promise)).toBe(0);
     expect(pendingCount()).toBeGreaterThan(0);
-    const drain = instance.exports.__drain_microtasks as () => void;
+    const drain = wrapCompiledExports(result, instance).__drain_microtasks as () => void;
     expect(typeof drain).toBe("function");
     drain();
     expect(pendingCount()).toBe(0);
     expect(readState(promise)).toBe(1);
-    const readValue = instance.exports.__promise_boundary_value as (promise: unknown) => unknown;
+    const readValue = wrapCompiledExports(result, instance).__promise_boundary_value as (promise: unknown) => unknown;
     expect(typeof readValue).toBe("function");
     expect(readValue(promise)).toBe(42);
   } catch (error: any) {
-    if (error.getArg && instance.exports.__exn_render_prepare) {
-      const payload = error.getArg(instance.exports.__exn_tag, 0);
-      const length = (instance.exports.__exn_render_prepare as (payload: unknown) => number)(payload);
-      const char = instance.exports.__exn_render_char as (index: number) => number;
+    if (error.getArg && wrapCompiledExports(result, instance).__exn_render_prepare) {
+      const payload = error.getArg(wrapCompiledExports(result, instance).__exn_tag, 0);
+      const length = (wrapCompiledExports(result, instance).__exn_render_prepare as (payload: unknown) => number)(
+        payload,
+      );
+      const char = wrapCompiledExports(result, instance).__exn_render_char as (index: number) => number;
       throw new Error(
-        `stage ${(instance.exports.probeStage as () => number)()}: ` +
+        `stage ${(wrapCompiledExports(result, instance).probeStage as () => number)()}: ` +
           Array.from({ length }, (_, index) => String.fromCharCode(char(index))).join(""),
       );
     }
@@ -154,7 +157,7 @@ export function run():number {
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-  expect((instance.exports.run as () => number)()).toBe(expected);
+  expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(expected);
 });
 
 it("preserves a rebound fill method through descriptor publication", async () => {
@@ -259,7 +262,7 @@ it.each([
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-  expect((instance.exports.run as () => number)()).toBe(expected);
+  expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(expected);
 });
 
 it.each(["direct", "primordial", "reflected", "aliased"])(
@@ -295,12 +298,14 @@ export function run(): number { boot(); return published.setPromise(0); }
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
     try {
-      expect((instance.exports.run as () => number)()).toBe(42);
+      expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(42);
     } catch (error: any) {
-      if (error.getArg && instance.exports.__exn_render_prepare) {
-        const payload = error.getArg(instance.exports.__exn_tag, 0);
-        const length = (instance.exports.__exn_render_prepare as (payload: unknown) => number)(payload);
-        const char = instance.exports.__exn_render_char as (index: number) => number;
+      if (error.getArg && wrapCompiledExports(result, instance).__exn_render_prepare) {
+        const payload = error.getArg(wrapCompiledExports(result, instance).__exn_tag, 0);
+        const length = (wrapCompiledExports(result, instance).__exn_render_prepare as (payload: unknown) => number)(
+          payload,
+        );
+        const char = wrapCompiledExports(result, instance).__exn_render_char as (index: number) => number;
         throw new Error(Array.from({ length }, (_, index) => String.fromCharCode(char(index))).join(""));
       }
       throw error;
@@ -362,7 +367,7 @@ export function run():number {
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-    expect((instance.exports.run as () => number)()).toBe(42);
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(42);
   },
 );
 
@@ -386,7 +391,7 @@ export function read():number { return seen; }
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-  const exports = instance.exports as Record<string, CallableFunction>;
+  const exports = wrapCompiledExports(result, instance) as Record<string, CallableFunction>;
   exports.init();
   expect(exports.read()).toBe(-1);
   exports.settle();

@@ -27,6 +27,7 @@
 //    never ran (a `TypeError` surfaced instead of the receiver's own error),
 //    while the sibling `slice` propagated it correctly — which is what named
 //    the defect as a missing member rather than a coercion-order bug.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -38,8 +39,8 @@ async function runStandalone(source: string): Promise<number> {
   const leaked = r.imports.filter((i) => i.module === "env").map((i) => i.name);
   expect(leaked, `--target standalone leaked env imports: ${leaked.join(", ")}`).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => number>).run();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => number>).run();
 }
 
 describe("#6651 I3 — instanceof against %Function.prototype% (§7.3.20 steps 5-7)", () => {

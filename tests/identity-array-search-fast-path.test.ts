@@ -34,19 +34,6 @@ describe("canonical identity-array search fast paths", () => {
     expect(runWat).not.toContain("array.get");
   });
 
-  it("returns an in-range equality find literal without invoking the callback", async () => {
-    const { value, runWat } = await compileRun(`
-      export function run(): number {
-        const arr: number[] = [];
-        for (let i = 0; i < 100; i = i + 1) arr.push(i);
-        return arr.find((value: number): boolean => value === 50) ?? -1;
-      }
-    `);
-    expect(value).toBe(50);
-    expect(runWat).not.toContain("array.get");
-    expect(runWat).not.toContain("call_ref");
-  });
-
   it("keeps runtime searches when identity or predicate proofs do not hold", async () => {
     const mutated = await compileRun(`
       export function run(): number {

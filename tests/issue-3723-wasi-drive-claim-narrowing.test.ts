@@ -27,13 +27,14 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runWasi(src: string): Promise<number> {
   const r = await compile(src, { fileName: "test.ts", target: "wasi" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   expect(WebAssembly.Module.imports(mod), "WASI module must stay host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary as BufferSource, {});
+  const { instance } = await instantiateOnWasi(r.binary as BufferSource);
   return (instance.exports as { test(): number }).test();
 }
 
@@ -77,7 +78,7 @@ describe("#3723 — drive-lane claim narrowing (WASI)", () => {
     const r = await compile(src, { fileName: "test.ts", target: "wasi" });
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     // Whatever lane claims it, the answer must never be the first value.
-    const { instance } = await WebAssembly.instantiate(r.binary as BufferSource, {});
+    const { instance } = await instantiateOnWasi(r.binary as BufferSource);
     const got = (instance.exports as { test(): number }).test();
     expect(got).not.toBe(1);
   });
@@ -93,7 +94,7 @@ describe("#3723 — drive-lane claim narrowing (WASI)", () => {
     }\n${CALLER}`;
     const r = await compile(src, { fileName: "test.ts", target: "wasi" });
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary as BufferSource, {});
+    const { instance } = await instantiateOnWasi(r.binary as BufferSource);
     expect((instance.exports as { test(): number }).test()).not.toBe(3);
   });
 

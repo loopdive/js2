@@ -21,6 +21,7 @@
 // host-free (no imports); gc/host + standalone stay byte-identical (legacy path).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Compile a host-free async program and instantiate it (imports must be empty). */
 async function instantiateWasi(
@@ -31,7 +32,7 @@ async function instantiateWasi(
   // The drive layer is host-free: the module must request no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as Record<string, () => number> & { __drain_microtasks: () => void };
 }
 

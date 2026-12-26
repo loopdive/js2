@@ -35,6 +35,7 @@
  * collision, reduced in `.tmp/s71/probes/collide.mts` and recorded as a
  * residual in the issue file.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -128,8 +129,8 @@ async function runProbes(): Promise<Record<string, string>> {
   for (const imported of WebAssembly.Module.imports(module)) {
     (imports[imported.module] ??= {})[imported.name] = () => null;
   }
-  const instance = await WebAssembly.instantiate(module, imports);
-  const exports = instance.exports as unknown as Record<string, (index?: number) => number>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as unknown as Record<string, (index?: number) => number>;
 
   const answers: Record<string, string> = {};
   for (let i = 0; i < CASES.length; i++) {

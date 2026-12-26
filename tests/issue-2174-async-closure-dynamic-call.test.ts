@@ -26,6 +26,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 // Compile + instantiate + run `test()`. `test()` returns 1 on pass, a
 // fail-assert index (>1) on assertion failure, or -1 on a caught exception
@@ -38,7 +39,7 @@ async function runWasi(src: string): Promise<number> {
   // CompileResult whose binary V8 rejected at WebAssembly.compile().
   await WebAssembly.compile(res.binary);
   const importObj: any = buildImports(res.imports, undefined, res.stringPool);
-  const { instance } = await WebAssembly.instantiate(res.binary, importObj);
+  const { instance } = await instantiateOnWasi(res.binary);
   if (typeof importObj.setExports === "function") importObj.setExports(instance.exports);
   return (instance.exports as any).test() as number;
 }
@@ -153,7 +154,7 @@ describe("#2174 — async closure returned then called via value-call dispatch",
     expect(res.success).toBe(true);
     await WebAssembly.compile(res.binary);
     const importObj: any = buildImports(res.imports, undefined, res.stringPool);
-    const { instance } = await WebAssembly.instantiate(res.binary, importObj);
+    const { instance } = await instantiateOnWasi(res.binary);
     if (typeof importObj.setExports === "function") importObj.setExports(instance.exports);
     expect((instance.exports as any).test()).toBe(1);
   });
@@ -172,7 +173,7 @@ describe("#2174 — async closure returned then called via value-call dispatch",
     expect(res.success).toBe(true);
     await WebAssembly.compile(res.binary);
     const importObj: any = buildImports(res.imports, undefined, res.stringPool);
-    const { instance } = await WebAssembly.instantiate(res.binary, importObj);
+    const { instance } = await instantiateOnWasi(res.binary);
     if (typeof importObj.setExports === "function") importObj.setExports(instance.exports);
     return (instance.exports as any).test() as number;
   }

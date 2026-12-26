@@ -33,7 +33,7 @@
 // asserted below rather than assumed.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 type Probes = Record<string, number>;
 
@@ -44,9 +44,9 @@ async function runStandalone(src: string): Promise<Probes> {
   // A host import on the standalone lane is an automatic fail — the whole point
   // of the arms under test is that they answer without one.
   expect(r.imports ?? [], "standalone module must import nothing").toStrictEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   const out: Probes = {};
-  for (const [name, value] of Object.entries(instance.exports)) {
+  for (const [name, value] of Object.entries(wrapCompiledExports(r, instance))) {
     if (name.startsWith("probe_")) out[name] = (value as () => number)();
   }
   return out;
@@ -55,12 +55,9 @@ async function runStandalone(src: string): Promise<Probes> {
 async function runGc(src: string): Promise<Probes> {
   const r = await compile(src, {} as never);
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(
-    r.binary,
-    buildImports(r.imports, undefined, r.stringPool) as never,
-  );
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   const out: Probes = {};
-  for (const [name, value] of Object.entries(instance.exports)) {
+  for (const [name, value] of Object.entries(wrapCompiledExports(r, instance))) {
     if (name.startsWith("probe_")) out[name] = (value as () => number)();
   }
   return out;

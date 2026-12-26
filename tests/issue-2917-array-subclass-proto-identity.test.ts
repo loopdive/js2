@@ -78,7 +78,10 @@ describe("#2917 — Array-subclass prototype identity (standalone)", () => {
       for (const imported of WebAssembly.Module.imports(module)) {
         (imports[imported.module] ??= {})[imported.name] = () => null;
       }
-      const exports = (await WebAssembly.instantiate(module, imports)).exports as Record<string, () => number>;
+      const exports = (await WebAssembly.instantiate(module, result.importObject)).exports as Record<
+        string,
+        () => number
+      >;
       (exports as Record<string, (() => unknown) | undefined>).__module_init?.();
       const answers: Record<string, number | string> = {};
       for (const name of Object.keys(EXPECTED)) {

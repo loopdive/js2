@@ -22,6 +22,7 @@
 // equality instead of the retired inertness claim.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 describe("#2895 __drain_microtasks intrinsic (native-$Promise carrier)", () => {
   it("an in-source __drain_microtasks() drives a genuinely-pending continuation", async () => {
@@ -42,7 +43,7 @@ export function run(): number {
     // Host-free: the intrinsic + carrier request no imports.
     expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
     expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expect((instance.exports as { run(): number }).run()).toBe(41);
   });
 

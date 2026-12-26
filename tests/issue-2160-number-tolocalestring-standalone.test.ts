@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -21,8 +22,8 @@ async function compileStandalone(src: string) {
 async function runStandalone(src: string): Promise<number> {
   const r = await compileStandalone(src);
   if (!r.success) throw new Error("compile failed: " + (r.errors[0]?.message ?? "unknown"));
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance).test as () => number)();
 }
 
 describe("#2160 Number.prototype.toLocaleString() standalone", () => {

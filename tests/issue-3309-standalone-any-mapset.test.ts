@@ -34,17 +34,15 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runHost(source: string): Promise<unknown> {
   const result: any = await compile(source, { fileName: "test.ts" });
   if (!result.success) {
     throw new Error("compile: " + result.errors.map((e: any) => e.message).join("; "));
   }
-  const built = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-  built.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports as any).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as any).test();
 }
 
 /** Compile host-free (`target: standalone`), assert 0 function imports, run. */
@@ -58,8 +56,8 @@ async function runStandaloneHostFree(source: string): Promise<unknown> {
   // The whole point of the fix: this dispatch is host-free. If a host bridge
   // import sneaks back in (env.WeakMap_* / env.Set_*), fail loudly.
   expect(fnImports.map((i) => `${i.module}.${i.name}`)).toEqual([]);
-  const instance: any = await WebAssembly.instantiate(mod, {});
-  return instance.exports.test();
+  const instance: any = await WebAssembly.instantiate(mod, result.importObject);
+  return wrapCompiledExports(result, instance).test();
 }
 
 describe("#3309 — standalone any-receiver Map/Set methods dispatch native (host-free)", () => {

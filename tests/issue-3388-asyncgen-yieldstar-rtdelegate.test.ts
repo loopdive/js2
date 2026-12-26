@@ -19,6 +19,7 @@
 // forwarding into the delegate is #3389. gc/host keeps the legacy path.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 interface GenExports {
   [k: string]: (...args: unknown[]) => unknown;
@@ -30,7 +31,7 @@ async function instantiate(src: string, target: "wasi" | "standalone" = "wasi"):
   // Host-free: the rtDelegate lane requests no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as unknown as GenExports;
 }
 

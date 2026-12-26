@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import { mixedBenchmarks } from "../benchmarks/suites/mixed.js";
 import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 type Lane = "host-call" | "gc-native" | "linear-memory";
 
@@ -41,9 +41,9 @@ async function compileLane(source: string, lane: Lane, emitWat = false) {
 async function runLane(source: string, lane: Lane): Promise<{ value: number; wat: string }> {
   const result = await compileLane(source, lane, true);
   const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  const run = (instance.exports as Record<string, unknown>).run;
+  const run = (wrapCompiledExports(result, instance) as Record<string, unknown>).run;
   expect(typeof run).toBe("function");
   return { value: (run as () => number)(), wat: result.wat ?? "" };
 }

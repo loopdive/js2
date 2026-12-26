@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -36,8 +37,8 @@ describe("#1903 standalone __obj_find hash call remains type-correct", () => {
     expect(objFind).toMatch(/local\.get 1\s+call \d+\s+local\.get 4\s+i32\.and/);
 
     expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(42);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance) as Record<string, () => number>).run()).toBe(42);
   });
 
   it("does not double-shift native string helpers across late import flushes", async () => {
@@ -117,8 +118,8 @@ describe("#1903 standalone __obj_find hash call remains type-correct", () => {
     expect(WebAssembly.validate(r.binary)).toBe(true);
     assertNoBannedObjectImports(r.imports);
 
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     // o[k] = 10, sum = 2+4+6 = 12, "HELLO".length = 5 → 10 + 12 + 5 = 27
-    expect((instance.exports as Record<string, () => number>).run()).toBe(27);
+    expect((wrapCompiledExports(r, instance) as Record<string, () => number>).run()).toBe(27);
   });
 });

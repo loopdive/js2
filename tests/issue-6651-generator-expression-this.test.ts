@@ -21,7 +21,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runStandalone(src: string): Promise<{ value: unknown; genImports: string[] }> {
   const r = await compile(src, { fileName: "test.ts", skipSemanticDiagnostics: true, target: "standalone" });
@@ -29,10 +29,8 @@ async function runStandalone(src: string): Promise<{ value: unknown; genImports:
   const genImports = r.imports
     .map((i) => `${i.module}::${i.name}`)
     .filter((n) => n.includes("__gen_") || n.includes("__create_generator"));
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  (imports as { setExports?: (e: unknown) => void }).setExports?.(instance.exports);
-  return { value: (instance.exports as { test(): unknown }).test(), genImports };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return { value: (wrapCompiledExports(r, instance) as { test(): unknown }).test(), genImports };
 }
 
 describe("#6651 A1 — `this` in a standalone native generator function expression", () => {

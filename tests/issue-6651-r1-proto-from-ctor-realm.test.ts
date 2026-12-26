@@ -24,6 +24,7 @@
 // The fix adds an array arm to `__getPrototypeOf` (`object-runtime-prototype.ts`)
 // keyed on `__extern_is_array`, the same §7.2.2 predicate `Array.isArray` uses,
 // answering the reserve-then-fill `%Array.prototype%` singleton.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -44,8 +45,8 @@ async function protoCode(body: string): Promise<number> {
   const result = await compile(source, { target: "standalone" });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 describe("#6651 R1 — Object.getPrototypeOf over a dynamically-typed array (standalone)", () => {

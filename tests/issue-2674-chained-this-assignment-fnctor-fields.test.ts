@@ -20,15 +20,17 @@
 // this-assignment), not acorn-specific.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { wrapExports, wrapCompiledExports } from "../src/runtime.js";
 
 async function run(src: string): Promise<{ exp: any; wat: string }> {
   const r: any = await compile(src, { fileName: "probe.ts" });
   expect(r.success).toBe(true);
   const io: any = r.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(r.binary, io);
-  io.__setExports?.(instance.exports);
-  return { exp: wrapExports(instance.exports, { signatures: r.exportSignatures }), wat: r.wat as string };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return {
+    exp: wrapExports(wrapCompiledExports(r, instance), { signatures: r.exportSignatures }),
+    wat: r.wat as string,
+  };
 }
 
 describe("#2674 — chained `this` assignment fnctor field collection", () => {

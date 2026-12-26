@@ -21,7 +21,7 @@ async function run(source: string): Promise<unknown> {
   expect(r.binary?.length ?? 0).toBeGreaterThan(0);
   const module = await WebAssembly.compile(r.binary as BufferSource);
   expect(WebAssembly.Module.imports(module).length).toBe(0);
-  const { exports } = await WebAssembly.instantiate(module, {});
+  const { exports } = await WebAssembly.instantiate(module, r.importObject);
   return (exports as { test?: () => unknown }).test?.();
 }
 

@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compileMulti } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function run(files: Record<string, string>): Promise<number> {
   const result = await compileMulti(files, "./entry.ts", {
@@ -13,10 +13,8 @@ async function run(files: Record<string, string>): Promise<number> {
     skipSemanticDiagnostics: true,
   });
   expect(result.success).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).test as () => number)();
 }
 
 describe("#3747 CommonJS callable value linking", () => {

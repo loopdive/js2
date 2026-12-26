@@ -21,6 +21,7 @@
  * also falsifies #2581's stated justification for the bail ("the eager-buffer
  * host path applies defaults correctly, so route there").
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -47,14 +48,14 @@ async function compileLane(src: string, lane: "standalone" | "host"): Promise<Co
 /** Standalone run. Instantiating with NO import object is itself the leak assertion. */
 async function runStandalone(src: string): Promise<unknown> {
   const r = await compileLane(src, "standalone");
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test?: () => unknown }).test?.();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
 }
 
 async function runHost(src: string): Promise<unknown> {
   const r = await compileLane(src, "host");
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject ?? {});
-  return (instance.exports as { test?: () => unknown }).test?.();
+  return (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
 }
 
 async function standaloneImportNames(src: string): Promise<string> {

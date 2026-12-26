@@ -50,6 +50,7 @@
 // its before/after numbers live in
 // `plan/issues/4485-builtin-surface-smalls.md`; the full sweep is the
 // directory run, not this file.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -106,8 +107,8 @@ async function runStandalone(body: string): Promise<number> {
     target: "standalone",
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe.skipIf(!TEST262)("#4485 A — Error.prototype.toString composition (rows that flipped)", () => {

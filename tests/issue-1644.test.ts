@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { compileToWasm } from "./equivalence/helpers.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runWasiNumber(source: string): Promise<{ value: number; envImports: string[]; wat: string }> {
   const result = await compile(source, { fileName: "issue-1644.ts", target: "wasi" });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
   const envImports = result.imports.filter((i) => i.module === "env").map((i) => i.name);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   const test = instance.exports.test as () => number;
   return { value: test(), envImports, wat: result.wat };
 }

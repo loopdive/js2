@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #3975 — the literal Test262 runtime now routes `$262.detachArrayBuffer` to
 // the native detached-buffer marker.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -66,8 +67,8 @@ describe("#3975 Test262 detachArrayBuffer runtime", () => {
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.test as () => number)()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1);
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.

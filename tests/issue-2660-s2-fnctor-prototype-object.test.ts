@@ -20,6 +20,7 @@
 // uses the instance dynamically (`child.zzz` — a non-own-field read), which marks
 // `Con` reconstruct and arms S2. Gated on standalone; host/GC is byte-identical.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -27,8 +28,8 @@ async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "invalid wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 // Reconstruct-arming prelude: `new Con()` + a dynamic member read on the instance

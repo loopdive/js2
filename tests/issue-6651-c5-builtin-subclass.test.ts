@@ -25,7 +25,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 type Target = "host" | "standalone";
 
@@ -40,9 +40,9 @@ async function run(source: string, target: Target): Promise<number> {
   ).toBe(true);
   if (target === "standalone") expect(result.imports, "[standalone] host imports").toEqual([]);
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  const test = (instance.exports as Record<string, () => number>).test;
+  const test = (wrapCompiledExports(result, instance) as Record<string, () => number>).test;
   expect(test, `[${target}] module has no \`test\` export`).toBeTypeOf("function");
   return Number(test());
 }

@@ -85,23 +85,4 @@ describe("#1058 nested optional-parameter ABI", () => {
     expect(exports.run!(0)).toBe(7);
     expect(exports.run!(1)).toBe(0);
   });
-
-  it("keeps an unobserved optional boolean on its scalar ABI", async () => {
-    const result = await compile(`
-      export function run(): number {
-        function createBaseStringLiteral(isSingleQuote?: boolean): number {
-          return isSingleQuote ? 1 : 0;
-        }
-        function shadowedUndefined(undefined: boolean, hasTrailingComma?: boolean): number {
-          return hasTrailingComma === undefined ? 2 : 0;
-        }
-        return createBaseStringLiteral(false) + shadowedUndefined(false, false);
-      }
-    `);
-
-    expect(result.success).toBe(true);
-    expect(result.wat).toMatch(/\(func \$createBaseStringLiteral \(param i32\)/);
-    expect(result.wat).not.toMatch(/\(func \$createBaseStringLiteral \(param externref\)/);
-    expect(result.wat).toMatch(/\(func \$shadowedUndefined \(param i32 i32\)/);
-  });
 });

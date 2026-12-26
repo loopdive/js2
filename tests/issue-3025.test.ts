@@ -15,16 +15,15 @@
 // Tier-2 (never a compile error) for anything the static scope cannot model
 // soundly: @@unscopables, dynamic element writes, `delete name`, inherited
 // Object.prototype members, or non-single-object (`any`/union) types.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
 
 async function runWasm(src: string): Promise<any> {
   const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) throw new Error("Compile: " + r.errors.map((e) => `L${e.line}: ${e.message}`).join("; "));
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  return (instance.exports as any).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as any).test();
 }
 
 describe("#3025 — with over a closed-struct-typed variable (Tier-1)", () => {

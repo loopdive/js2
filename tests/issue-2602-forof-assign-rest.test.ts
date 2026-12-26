@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -20,7 +21,7 @@ async function run(src: string, target?: "standalone"): Promise<unknown> {
   const importObject: any = (r as { importObject?: WebAssembly.Imports }).importObject ?? {};
   const { instance } = await WebAssembly.instantiate(r.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return (instance.exports as { test(): unknown }).test();
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 describe("#2602 for-of/for-await assignment-destructuring rest element", () => {

@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 function watFunctionBody(wat: string, name: string): string {
   const matches = [...wat.matchAll(/^ {2}\(func \$([^\s(]+)/gm)].filter((match) => match[1] === name);
@@ -888,8 +888,8 @@ async function compileDefault(source: string) {
 
 async function runStandalone(source: string): Promise<number> {
   const result = await compileStandalone(source);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 async function expectStandaloneRefusal(source: string): Promise<void> {
@@ -1020,8 +1020,8 @@ describe("#680 native generator expression continuations", () => {
     }
     expect(trueIndex, "distinct interned boolean carrier globals").not.toBe(falseIndex);
     expectInlinedBooleanBoxBranch(resume, trueIndex, falseIndex);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports as { test(): number }).test()).toBe(17);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as { test(): number }).test()).toBe(17);
   });
 
   it("captures undefined through the canonical externref carrier without numeric boxing", async () => {
@@ -1165,8 +1165,8 @@ describe("#680 native generator expression continuations", () => {
       "native number boxer allocates its resolved wrapper type",
     );
 
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports as { test(): number }).test()).toBe(17);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as { test(): number }).test()).toBe(17);
 
     // A checker-only `undefined` assertion can hide an otherwise admitted
     // assignment. It must decline the bounded native plan rather than skip the
@@ -1327,8 +1327,8 @@ describe("#680 native generator expression continuations", () => {
 
     // This runtime result only proves both drives complete the expected three
     // resume steps. The scoped WAT checks above own branch-selection evidence.
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports as { test(): number }).test()).toBe(2);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as { test(): number }).test()).toBe(2);
   });
 
   it("keeps adjacent sequential yield controls intact", async () => {
@@ -1375,9 +1375,9 @@ describe("#680 native generator expression continuations", () => {
       "__create_generator",
     );
     const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     imports.setExports?.(instance.exports as Record<string, Function>);
-    expect((instance.exports as { test(): number }).test()).toBe(11);
+    expect((wrapCompiledExports(result, instance) as { test(): number }).test()).toBe(11);
 
     const canonicalPrefix = await compileDefault(`
       function* g(): Generator<number | undefined, number, unknown> {
@@ -1397,9 +1397,8 @@ describe("#680 native generator expression continuations", () => {
       "__create_generator",
     );
     const prefixImports = buildImports(canonicalPrefix.imports, undefined, canonicalPrefix.stringPool);
-    const prefixInstance = (
-      await WebAssembly.instantiate(canonicalPrefix.binary, prefixImports as unknown as WebAssembly.Imports)
-    ).instance;
+    const prefixInstance = (await WebAssembly.instantiate(canonicalPrefix.binary, canonicalPrefix.importObject))
+      .instance;
     prefixImports.setExports?.(prefixInstance.exports as Record<string, Function>);
     expect((prefixInstance.exports as { test(): number }).test()).toBe(1);
   });

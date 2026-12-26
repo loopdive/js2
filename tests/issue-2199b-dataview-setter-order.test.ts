@@ -29,6 +29,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runNum(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
@@ -39,7 +40,7 @@ async function runNum(src: string): Promise<number> {
     labels.filter((l) => !l.startsWith("wasi")),
     "standalone module must have zero host imports",
   ).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { test: () => number }).test();
 }
 

@@ -6,6 +6,7 @@
 //
 // Each case compiles a self-contained module with `--target standalone`
 // (zero imports — the standalone floor) and asserts the exported probe value.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -14,9 +15,9 @@ async function runStandalone(src: string): Promise<unknown> {
   expect(r.success, JSON.stringify(r.errors?.slice(0, 2))).toBe(true);
   const imports = WebAssembly.Module.imports(new WebAssembly.Module(r.binary));
   expect(imports, "standalone module must not leak host imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  (instance.exports as { _start?: () => void })._start?.();
-  return (instance.exports as { test(): unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  (wrapCompiledExports(r, instance) as { _start?: () => void })._start?.();
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 describe("#3173 standalone DataView get*/set* spec semantics", () => {

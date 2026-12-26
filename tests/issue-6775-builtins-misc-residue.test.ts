@@ -5,6 +5,7 @@
 // Each probe asserts the spec answer; every probe FAILS on the base sources
 // (before-state recorded in the issue file). Probe sources live in
 // `.tmp/6775/pins/` during development and are inlined here.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -20,7 +21,7 @@ async function run(source: string): Promise<number> {
     r.binary,
     (r as { importObject?: WebAssembly.Imports }).importObject ?? {},
   );
-  const ex = instance.exports as { __module_init?: () => void; readResult: () => number };
+  const ex = wrapCompiledExports(r, instance) as { __module_init?: () => void; readResult: () => number };
   ex.__module_init?.();
   return ex.readResult();
 }

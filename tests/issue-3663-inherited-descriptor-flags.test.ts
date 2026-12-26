@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 /**
  * #3663 — ToPropertyDescriptor uses prototype-inclusive [[HasProperty]]/[[Get]].
@@ -105,12 +105,8 @@ async function run(target: "host" | "standalone"): Promise<number> {
   if (!result.success) {
     throw new Error(`Compile failed (${target}):\n${result.errors.map((e) => e.message).join("\n")}`);
   }
-  const imports = target === "host" ? buildImports(result.imports, undefined, result.stringPool) : {};
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports as never);
-  (imports as { setExports?: (exports: Record<string, Function>) => void }).setExports?.(
-    instance.exports as Record<string, Function>,
-  );
-  return (instance.exports as unknown as { test(): number }).test();
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject);
+  return (wrapCompiledExports(result, instance) as unknown as { test(): number }).test();
 }
 
 describe("#3663 inherited descriptor flags", () => {

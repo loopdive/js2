@@ -10,6 +10,7 @@
  * The control rows pin the fast path: a program that never writes a Math
  * member keeps the direct `Math_random` kernel call.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -29,8 +30,8 @@ async function runStandalone(source: string): Promise<unknown> {
   const result = await compileStandalone(source);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module).map((i) => `${i.module}.${i.name}`)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports.main as () => unknown)();
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return (wrapCompiledExports(result, instance).main as () => unknown)();
 }
 
 describe("#6957 standalone Math.<method> override", () => {

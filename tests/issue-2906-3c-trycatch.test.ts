@@ -29,7 +29,7 @@ async function driveCap(src: string, target: Target = "wasi"): Promise<number> {
   const r = await compile(src, { fileName: "test.ts", target });
   expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
   // Some throw paths pull the wasi fd_write error sink — stub it; no JS host.
-  const imports = { wasi_snapshot_preview1: { fd_write: () => 0, proc_exit: () => {} } };
+  const imports = { wasi_snapshot_preview1: { ...buildWasiPolyfill(), fd_write: () => 0, proc_exit: () => {} } };
   const { instance } = await WebAssembly.instantiate(r.binary, imports);
   const ex = instance.exports as {
     kick: () => number;

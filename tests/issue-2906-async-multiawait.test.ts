@@ -10,6 +10,7 @@ import { describe, it, expect } from "vitest";
 // Import the top compiler entry first so the codegen module graph initializes in
 // the correct order (matches issue-2895-async-frame.test.ts).
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Compile a host-free async program and instantiate it (imports must be empty). */
 async function instantiateWasi(src: string): Promise<WebAssembly.Exports> {
@@ -17,7 +18,7 @@ async function instantiateWasi(src: string): Promise<WebAssembly.Exports> {
   expect(r.success, r.success ? "" : JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports;
 }
 

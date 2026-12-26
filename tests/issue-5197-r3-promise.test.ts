@@ -11,6 +11,7 @@
 // record in plan/issues/5197-es2015-standalone-promise-r2.md); the "guard" rows
 // answer the node value on both trees and must keep doing so.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -27,7 +28,11 @@ async function run(name: string, source: string): Promise<string> {
   const imports = WebAssembly.Module.imports(mod).map((i) => `${i.module}::${i.name}`);
   expect(imports, "standalone module must have zero host imports").toEqual([]);
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-  const ex = instance.exports as { __module_init?: () => void; __drain_microtasks?: () => void; readResult(): unknown };
+  const ex = wrapCompiledExports(r, instance) as {
+    __module_init?: () => void;
+    __drain_microtasks?: () => void;
+    readResult(): unknown;
+  };
   ex.__module_init?.();
   ex.__drain_microtasks?.();
   return String(ex.readResult());

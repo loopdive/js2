@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function compileStandalone(source: string) {
   const result = await compile(source, {
@@ -37,12 +37,8 @@ function genImportNames(result: { imports?: { name?: string; field?: string }[] 
 
 async function runStandalone(source: string): Promise<number> {
   const result = await compileStandalone(source);
-  const imports = buildImports(result.imports, undefined, result.stringPool, {}) as unknown as {
-    setExports?: (e: unknown) => void;
-  } & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports);
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).test as () => number)();
 }
 
 describe("#3132 S2a — bounded async-gen class-method drive", () => {
@@ -70,9 +66,9 @@ describe("#3132 S2a — bounded async-gen class-method drive", () => {
     const imports = buildImports(r.imports, undefined, r.stringPool, {}) as unknown as {
       setExports?: (e: unknown) => void;
     } & WebAssembly.Imports;
-    const { instance } = await WebAssembly.instantiate(r.binary, imports);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     imports.setExports?.(instance.exports);
-    expect((instance.exports.test as () => number)()).toBe(9);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(9);
   });
 
   it("STATIC async-gen method drives host-free (the #2938 landmine path)", async () => {
@@ -121,9 +117,9 @@ describe("#3132 S2a — bounded async-gen class-method drive", () => {
     const imports = buildImports(r.imports, undefined, r.stringPool, {}) as unknown as {
       setExports?: (e: unknown) => void;
     } & WebAssembly.Imports;
-    const { instance } = await WebAssembly.instantiate(r.binary, imports);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     imports.setExports?.(instance.exports);
-    expect((instance.exports.test as () => number)()).toBe(19);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(19);
   });
 });
 
@@ -157,9 +153,9 @@ describe("#3132 S2 — receiver threading + object-literal async-gen method driv
     const imports = buildImports(r.imports, undefined, r.stringPool, {}) as unknown as {
       setExports?: (e: unknown) => void;
     } & WebAssembly.Imports;
-    const { instance } = await WebAssembly.instantiate(r.binary, imports);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     imports.setExports?.(instance.exports);
-    expect((instance.exports.test as () => number)()).toBe(9);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(9);
   });
 
   it("object-literal method reading this drives with correct values", async () => {

@@ -236,7 +236,8 @@ async function output(result: CompileResult, target: "standalone" | "wasi" = "st
     view.setUint32(written, total, true);
     return 0;
   };
-  const imports = target === "wasi" ? { wasi_snapshot_preview1: { fd_write, proc_exit() {} } } : {};
+  const imports =
+    target === "wasi" ? { wasi_snapshot_preview1: { ...buildWasiPolyfill(), fd_write, proc_exit() {} } } : {};
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, imports);
   const exports = instance.exports as Record<string, any>;
   (exports.__module_init ?? exports._start)?.();

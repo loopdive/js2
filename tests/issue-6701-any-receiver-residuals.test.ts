@@ -20,7 +20,7 @@ async function runStandalone(src: string, js = false): Promise<unknown> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const mod = new WebAssembly.Module(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = new WebAssembly.Instance(mod, {});
+  const { exports } = new WebAssembly.Instance(mod, r.importObject);
   return (exports as { test: () => unknown }).test();
 }
 

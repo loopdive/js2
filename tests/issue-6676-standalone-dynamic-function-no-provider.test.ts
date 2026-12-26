@@ -27,7 +27,7 @@ async function compileStandalone(files: Record<string, string>, extra: Record<st
 }
 
 async function run(module: WebAssembly.Module) {
-  const instance = await WebAssembly.instantiate(module, {});
+  const instance = await instantiateOnWasi(module);
   (instance.exports.__module_init as (() => void) | undefined)?.();
   return instance.exports as Record<string, (...args: unknown[]) => unknown>;
 }
@@ -48,6 +48,7 @@ export function constructTemplate(source) { return new Function('a', 'return ' +
 const MAIN = `
 import { rootIsGlobal } from "./root.js";
 import { compileTemplate, runTemplate, constructTemplate } from "./template.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 export function root() { return rootIsGlobal(); }
 function classify(f) { try { f(); return 0; } catch (e) { return e instanceof EvalError ? 1 : 2; } }
 export function valueForm() { return classify(() => compileTemplate('a', 'a + 1')); }

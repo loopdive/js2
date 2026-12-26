@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const HOST_LEAK_RE = /__extern_|__register_|__iterator|__array_from/;
 
@@ -27,7 +28,7 @@ async function runWasi(src: string): Promise<unknown> {
     .map((i) => `${i.module}::${i.name}`);
   expect(leaks, `unexpected host-import leak: ${leaks.join(", ")}`).toEqual([]);
   // Instantiating a compiled Module (not bytes) returns the Instance directly.
-  const instance = await WebAssembly.instantiate(mod, {});
+  const instance = await instantiateOnWasi(mod);
   return (instance.exports as Record<string, () => unknown>).test?.();
 }
 

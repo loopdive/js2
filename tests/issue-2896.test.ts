@@ -2,6 +2,7 @@
 // answer their spec `name`/`length` own properties through the REFLECTIVE
 // runtime paths (getOwnPropertyDescriptor / dynamic key read / hasOwnProperty /
 // getOwnPropertyNames / delete), host-free.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -11,8 +12,8 @@ async function runStandalone(src: string): Promise<unknown> {
   const mod = await WebAssembly.compile(r.binary!);
   const envImports = WebAssembly.Module.imports(mod).filter((i) => i.module === "env");
   expect(envImports, "must stay host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary!, {});
-  return (instance.exports as { test?: () => unknown }).test?.();
+  const { instance } = await WebAssembly.instantiate(r.binary!, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
 }
 
 describe("#2896 standalone builtin function-object metadata", () => {

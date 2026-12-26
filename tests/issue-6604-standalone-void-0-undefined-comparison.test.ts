@@ -26,6 +26,7 @@
 // evaluated lowering (the arm recognises its operand instead of compiling it,
 // so folding a side-effectful `void` would drop the effect), and the identifier
 // form and non-nullish comparisons must be unchanged.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -51,8 +52,8 @@ export function at(i) { return __s.charCodeAt(i); }`;
   let exports: { prepare(): number; at(i: number): number };
   try {
     const module = await WebAssembly.compile(result.binary as Uint8Array);
-    const instance = await WebAssembly.instantiate(module, {});
-    exports = instance.exports as unknown as { prepare(): number; at(i: number): number };
+    const instance = await WebAssembly.instantiate(module, result.importObject);
+    exports = wrapCompiledExports(result, instance) as unknown as { prepare(): number; at(i: number): number };
   } catch (error) {
     return `!instantiate ${String((error as Error)?.message ?? error)}`;
   }

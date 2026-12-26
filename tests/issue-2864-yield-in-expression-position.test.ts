@@ -32,6 +32,7 @@
  * claimed them) and the gc lane, which no longer has an eager host buffer
  * (#7010).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -41,8 +42,8 @@ async function runStandalone(src: string): Promise<number> {
   const mod = await WebAssembly.compile(r.binary);
   const imports = WebAssembly.Module.imports(mod).map((i) => `${i.module}::${i.name}`);
   expect(imports, "standalone module must have zero host imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 /** `.next(0)` to start, then `.next(7)`; the value of the second yield. */

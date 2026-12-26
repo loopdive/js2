@@ -35,7 +35,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 /** 25 flow-grown externref fields; at K=20 the split moves `f5`..`f9` to the tail. */
 const N = 25;
@@ -64,20 +64,16 @@ export function main() {
 async function runStandalone(source: string): Promise<unknown> {
   const r = await compile(source, { fileName: "t.mjs", skipSemanticDiagnostics: true, target: "standalone" });
   if (!r.success) throw new Error(`compile failed: ${r.errors.map((e) => e.message).join("; ")}`);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  (instance.exports as Record<string, () => void>).__module_init?.();
-  return (instance.exports as Record<string, () => unknown>).main!();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  (wrapCompiledExports(r, instance) as Record<string, () => void>).__module_init?.();
+  return (wrapCompiledExports(r, instance) as Record<string, () => unknown>).main!();
 }
 
 async function runHost(source: string): Promise<unknown> {
   const r = await compile(source, { fileName: "t.mjs", skipSemanticDiagnostics: true });
   if (!r.success) throw new Error(`compile failed: ${r.errors.map((e) => e.message).join("; ")}`);
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  (imports as { setExports?: (e: Record<string, Function>) => void }).setExports?.(
-    instance.exports as Record<string, Function>,
-  );
-  return (instance.exports as Record<string, () => unknown>).main!();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => unknown>).main!();
 }
 
 describe("#4225 — the static own-property fold is blind to the cold tail", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
-import { buildImports, wrapExports } from "../src/runtime.js";
+import { buildWasiPolyfill, buildImports, wrapExports } from "../src/runtime.js";
 
 function expectCompileSuccess(result: CompileResult): void {
   expect(result.success, result.success ? "" : result.errors.map((e) => e.message).join("\n")).toBe(true);
@@ -15,7 +15,9 @@ async function instantiateWithRuntime(result: CompileResult): Promise<WebAssembl
 
 function instantiateNoImports(result: CompileResult): WebAssembly.Exports {
   expectCompileSuccess(result);
-  return new WebAssembly.Instance(new WebAssembly.Module(result.binary), {}).exports;
+  return new WebAssembly.Instance(new WebAssembly.Module(result.binary), {
+    wasi_snapshot_preview1: buildWasiPolyfill(),
+  }).exports;
 }
 
 describe("#1755 Uint8Array<ArrayBuffer> generic typed-array annotation", () => {

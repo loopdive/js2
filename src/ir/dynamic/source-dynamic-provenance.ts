@@ -153,6 +153,8 @@ interface ProgramKnowledge {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
   readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
+  /** The native async family resumes each frame with the value's own type. */
+  readonly awaitsTyped?: boolean;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
@@ -162,7 +164,7 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, awaitsTyped }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -372,8 +374,7 @@ function provenanceWith(
     if (question === "in-function")
       return (
         ts.isObjectLiteralExpression(node) ||
-        ts.isAwaitExpression(node) ||
-        ts.isYieldExpression(node) ||
+        (!awaitsTyped && (ts.isAwaitExpression(node) || ts.isYieldExpression(node))) ||
         isRealmValue(node) ||
         node.kind === ts.SyntaxKind.ThisKeyword ||
         dispatcherResult(node) ||

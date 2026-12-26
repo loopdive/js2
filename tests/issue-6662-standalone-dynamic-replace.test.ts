@@ -11,6 +11,7 @@
 // runtime: a backend RegExp runs the §22.2.6.11 `@@replace` body, anything else
 // takes the §22.1.3.19 string path (ToString + GetSubstitution, or a per-match
 // `Call` for a callable replacer).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runModule(src: string): Promise<number> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const module = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { test: () => number }).test();
+  const instance = await WebAssembly.instantiate(module, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 // `rep` takes untyped parameters, so every operand is `any` — the exact shape

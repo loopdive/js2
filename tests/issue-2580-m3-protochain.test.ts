@@ -28,6 +28,7 @@
 // larger `_objProto`-WeakMap + setPrototypeOf-stub follow-on, tracked) — these
 // tests are standalone-only.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -35,8 +36,8 @@ async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "invalid wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 describe("#2580 M3 Stage A — inline-literal proto link (standalone)", () => {

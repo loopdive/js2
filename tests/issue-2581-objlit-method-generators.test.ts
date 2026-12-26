@@ -22,6 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const HOST_GEN_RE = /^(__gen_|__create_generator|__create_async_generator)/;
 
@@ -38,7 +39,7 @@ async function compileNoHost(src: string): Promise<{ binary: Uint8Array; genImpo
 async function runNative(src: string): Promise<number> {
   const { binary, genImports } = await compileNoHost(src);
   expect(genImports, "native object-literal method generator must emit NO __gen_* host import").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(binary, {});
+  const { instance } = await instantiateOnWasi(binary);
   return (instance.exports as { test(): number }).test();
 }
 

@@ -17,6 +17,7 @@
 //
 // Now the instance is a `$Map`-subtype carrier (standalone-collection-carrier.ts):
 // every case below compiles with zero imports and computes the native answer.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -55,8 +56,8 @@ async function runStandalone(source: string, js: boolean): Promise<number> {
   expect(r.success, errors.join("\n")).toBe(true);
   const mod = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(mod), "standalone must stay host-free").toEqual([]);
-  const instance = await WebAssembly.instantiate(mod, {});
-  return (instance.exports as { test: () => number }).test();
+  const instance = await WebAssembly.instantiate(mod, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 describe("#6754 standalone native-collection subclass with own fields", () => {

@@ -29,7 +29,7 @@ async function run(src: string) {
   // stringPool (3rd arg) is required for string-literal args to marshal at the
   // host boundary (e.g. readFile("/path")).
   const imports = buildImports(result.imports, deps, (result as { stringPool?: unknown }).stringPool);
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports);
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject);
   imports.setInstance?.(instance);
   return { result, instance: { exports: wrapExports(instance, { signatures: result.exportSignatures }) } };
 }

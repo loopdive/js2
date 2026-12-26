@@ -22,6 +22,7 @@
 //     handle is carried as, so ToString rendered a digit instead of throwing.
 //
 // No eval anywhere: CI's changed-test lane runs a refusal-only eval provider.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -37,8 +38,8 @@ async function run(body: string): Promise<number> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const leaked = r.imports.filter((i) => i.module === "env").map((i) => i.name);
   expect(leaked, `--target standalone leaked env imports: ${leaked.join(", ")}`).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   ex.__module_init?.();
   return ex.run!();
 }

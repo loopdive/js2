@@ -9,6 +9,7 @@
 // against it via a post-deliver hook. Host-free: the module requests NO imports.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Compile a host-free async program and instantiate it (imports must be empty). */
 async function instantiateWasi(src: string): Promise<Record<string, () => number>> {
@@ -17,7 +18,7 @@ async function instantiateWasi(src: string): Promise<Record<string, () => number
   // The de-leak proof: the driven module must request no host imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as Record<string, () => number>;
 }
 

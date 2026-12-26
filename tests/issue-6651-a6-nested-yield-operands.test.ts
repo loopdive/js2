@@ -20,6 +20,7 @@
  * with the #680 diagnostic. The last group pins the order against #680's
  * comma / short-circuit statement desugar, which landed beside this slice.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -33,8 +34,8 @@ async function run(src: string): Promise<number> {
   expect(r.imports ?? []).toEqual([]);
   const mod = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const instance = await WebAssembly.instantiate(mod, {});
-  return (instance.exports as { test(): number }).test();
+  const instance = await WebAssembly.instantiate(mod, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 describe("#6651 A6 — a yield inside a yield operand", () => {

@@ -19,6 +19,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** env imports leaked by the compiled module (must be empty in standalone). */
 function envImports(result: Awaited<ReturnType<typeof compile>>): string[] {
@@ -30,7 +31,7 @@ async function runStandalone(src: string): Promise<unknown> {
   const result = await compile(src, { fileName: "t.ts", target: "wasi" });
   expect(result.success, `compile failed: ${result.errors?.map((e) => e.message).join("; ")}`).toBe(true);
   expect(envImports(result), "standalone module must leak no env imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   const ret = (instance.exports as Record<string, () => unknown>).test?.();
   return ret;
 }

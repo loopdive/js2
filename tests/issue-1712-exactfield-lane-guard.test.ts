@@ -23,6 +23,7 @@
 //   - the widened defineProperty data read the lane was built for (#3367) must
 //     keep returning its struct-stored value (2010).
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
@@ -163,8 +164,10 @@ describe("#1712 exact-struct-field read lane guard (PR #3267 479f747c regression
       skipSemanticDiagnostics: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports as { probeFactoryUpdate: () => number }).probeFactoryUpdate()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as { probeFactoryUpdate: () => number }).probeFactoryUpdate()).toBe(
+      1,
+    );
   });
 
   it("reads a computed-key-populated object through a typed fnctor field", async () => {
@@ -175,8 +178,8 @@ describe("#1712 exact-struct-field read lane guard (PR #3267 479f747c regression
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module).filter((entry) => entry.kind === "function")).toEqual([]);
-    const instance = await WebAssembly.instantiate(module, {});
-    const exports = instance.exports as {
+    const instance = await WebAssembly.instantiate(module, result.importObject);
+    const exports = wrapCompiledExports(result, instance) as {
       probeOpenOptions: () => number;
       probeOpenOptionsParameter: () => number;
       probeReplacedOptions: () => number;

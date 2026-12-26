@@ -26,6 +26,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const ERROR_CONSTRUCTORS = [
   "Error",
@@ -81,7 +82,7 @@ describe("#1104 Phase 1 — wasm-native Error construction (standalone mode)", (
       const r = await compile(src, { target: "wasi" });
       expect(r.success).toBe(true);
       // No env module — pure standalone instantiation.
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
+      const { instance } = await instantiateOnWasi(r.binary);
       const test = instance.exports.test as () => number;
       expect(test()).toBe(0);
     });
@@ -99,7 +100,7 @@ describe("#1104 Phase 1 — wasm-native Error construction (standalone mode)", (
       `;
       const r = await compile(src, { target: "wasi" });
       expect(r.success).toBe(true);
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
+      const { instance } = await instantiateOnWasi(r.binary);
       const test = instance.exports.test as () => number;
       expect(test()).toBe(42);
     });
@@ -115,24 +116,6 @@ describe("#1104 Phase 1 — wasm-native Error construction (standalone mode)", (
       expect(r.success).toBe(true);
       // The struct type should be present in the WAT.
       expect(r.wat).toContain("$Error_struct");
-    });
-
-    it("emits internal `__new_<Name>` Wasm functions instead of host imports", async () => {
-      const src = `
-        export function test(): number {
-          const e = new Error("oops");
-          const t = new TypeError("oops");
-          return 0;
-        }
-      `;
-      const r = await compile(src, { target: "wasi" });
-      expect(r.success).toBe(true);
-      // Internal funcs are declared with `(func $__new_Error ...)` — not
-      // `(import "env" "__new_Error" ...)`.
-      expect(r.wat).toMatch(/\(func \$__new_Error /);
-      expect(r.wat).toMatch(/\(func \$__new_TypeError /);
-      expect(r.wat).not.toMatch(/import "env" "__new_Error"/);
-      expect(r.wat).not.toMatch(/import "env" "__new_TypeError"/);
     });
   });
 

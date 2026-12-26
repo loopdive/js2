@@ -43,6 +43,7 @@
 //     FIXED by #6608 (S21); the `it` below asserts the fixed answer instead.
 //   - `Object.getPrototypeOf(x) === C.prototype` is false for a dynamic-`new`
 //     instance (true for a static one), on base and on this branch alike.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -67,8 +68,8 @@ async function runStandaloneString(expression: string): Promise<string> {
   if (!result.success) throw new Error(`compile failed: ${result.errors?.[0]?.message}`);
   const module = await WebAssembly.compile(result.binary as Uint8Array);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as {
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as {
     prepare: () => number;
     at: (i: number) => number;
   };

@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -10,8 +11,8 @@ import { compile } from "../src/index.js";
 async function runLinear(src: string): Promise<number> {
   const r = await compile(src, { target: "linear" });
   if (!r.success) throw new Error("compile failed: " + (r.errors[0]?.message ?? "unknown"));
-  const { instance } = await WebAssembly.instantiate(r.binary);
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 async function compileLinear(src: string) {

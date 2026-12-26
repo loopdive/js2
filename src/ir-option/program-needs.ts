@@ -37,7 +37,10 @@ function declaredNames(statements: readonly ts.Statement[]): string[] {
     .flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : []));
 }
 
-/** The names the program declares without a value: a `declare function` and its like, also inside `declare global`. */
+/**
+ * The names the program declares without a value: a `declare function` and its like, also inside `declare global`. A
+ * built-in declared again, as `declare const Math: any`, is still the built-in.
+ */
 function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
   const declared = files.flatMap((file) => file.statements.filter(isDeclaredOnly));
   const inGlobal = declared.flatMap((statement) =>
@@ -49,7 +52,7 @@ function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
   const values = [...declared, ...inGlobal].filter(
     (statement) => !ts.isInterfaceDeclaration(statement) && !ts.isEnumDeclaration(statement),
   );
-  return new Set(declaredNames(values));
+  return new Set(declaredNames(values).filter((name) => !GLOBAL_VALUE_NAMES.has(name)));
 }
 
 /** The names Node, Deno and Bun define beyond the ones the checker's library or {@link HOST_ONLY_GLOBAL_NAMES} has. */

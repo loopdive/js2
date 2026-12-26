@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -11,7 +12,7 @@ describe("#1667 compile() returns ready-to-pass importObject (JS-host mode)", ()
     expect(r.success).toBe(true);
     expect(r.importObject).toBeDefined();
     const { instance } = await WebAssembly.instantiate(r.binary, r.importObject!);
-    expect((instance.exports.add as Function)(2, 3)).toBe(5);
+    expect((wrapCompiledExports(r, instance).add as Function)(2, 3)).toBe(5);
   });
 
   it("default mode with string literals: importObject wires string_constants", async () => {
@@ -23,7 +24,7 @@ describe("#1667 compile() returns ready-to-pass importObject (JS-host mode)", ()
     expect(r.success).toBe(true);
     expect(r.importObject).toBeDefined();
     const { instance } = await WebAssembly.instantiate(r.binary, r.importObject!);
-    const out = (instance.exports.greet as Function)();
+    const out = (wrapCompiledExports(r, instance).greet as Function)();
     expect(String(out)).toBe("hello world");
   });
 

@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -22,8 +23,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   assertNoStandaloneObjectImports(r.imports);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => number>).run();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => number>).run();
 }
 
 describe("#1888 standalone open-any method dispatch", () => {
@@ -108,7 +109,7 @@ describe("#1888 S6 — standalone built-in static globals", () => {
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     assertNoStandaloneObjectImports(r.imports);
     expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance) as Record<string, () => number>).run()).toBe(1);
   });
 });

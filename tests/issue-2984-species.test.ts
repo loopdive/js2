@@ -17,6 +17,7 @@
 // symbol keys keep the loud refusal (strictly additive — every intercepted
 // shape CE'd before).
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -31,8 +32,8 @@ async function compileStandalone(src: string) {
 async function runStandalone(src: string): Promise<unknown> {
   const r = await compileStandalone(src);
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => unknown>).test?.();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => unknown>).test?.();
 }
 
 describe("#2984 standalone gOPD(<Ctor>, Symbol.species) accessor-descriptor synthesis", () => {
@@ -131,8 +132,8 @@ describe("#2984 standalone gOPD(<Ctor>, Symbol.species) accessor-descriptor synt
     // refuses is the dynamic path's business. Assert only that when it DOES
     // compile, no accessor descriptor was fabricated.
     if (r.success) {
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
-      const ret = (instance.exports as Record<string, () => unknown>).test?.();
+      const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+      const ret = (wrapCompiledExports(r, instance) as Record<string, () => unknown>).test?.();
       expect(ret).toBe(1);
     }
   });

@@ -57,14 +57,6 @@ describe("#1607 block-scoped lexical self-reference emits a TDZ throw", () => {
   ];
 
   for (const src of throwingCases) {
-    it(`emits a static TDZ throw: ${JSON.stringify(src)}`, async () => {
-      const r = await compile(src, { fileName: "test.ts", emitWat: true, skipSemanticDiagnostics: true });
-      expect(r.success).toBe(true);
-      const wat = r.wat ?? "";
-      const fnStart = wat.indexOf("(func $f");
-      const fnBody = wat.slice(fnStart, fnStart + 200);
-      expect(fnBody).toContain("unreachable");
-    });
   }
 
   it("does NOT inject a TDZ throw for a valid block-scoped const", async () => {

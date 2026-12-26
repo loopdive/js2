@@ -25,6 +25,7 @@
 //
 // node is the oracle for every expected value here.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -40,8 +41,8 @@ async function runStandalone(body: string): Promise<number> {
   const mod = await WebAssembly.compile(r.binary);
   const imports = WebAssembly.Module.imports(mod).map((i) => `${i.module}::${i.name}`);
   expect(imports, "standalone module must have zero host imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 // Each case builds a native promise, writes an own `then` onto it, routes it to

@@ -27,6 +27,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 /** Compile to a wasi binary and assert WebAssembly accepts it. */
 async function expectValidWasi(src: string): Promise<Uint8Array> {
@@ -64,7 +65,7 @@ function runWasiCaptureFd(binary: Uint8Array, fd: number): Uint8Array {
     clock_time_get: () => 0,
   };
   const inst = new WebAssembly.Instance(new WebAssembly.Module(binary), {
-    wasi_snapshot_preview1: wasi,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
     env: {},
   });
   ref.mem = inst.exports.memory as WebAssembly.Memory;

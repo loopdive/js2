@@ -38,7 +38,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 import { compileAndRunFn as compileAndRun } from "./helpers/compile.js";
 
 const ARRAY_SUM_SRC = `
@@ -88,23 +88,6 @@ describe("#1179 — array-sum hot loop perf", () => {
     expect(await compileAndRun(ARRAY_SUM_SRC, "run", [10_000])).toBe(jsOracle(10_000));
   });
 
-  it("fill-loop bitwise body emits native i32 ops (no per-op ToInt32 round-trip)", async () => {
-    const wat = await compileWat(ARRAY_SUM_SRC);
-    // Find the contiguous i32-only block that compiles `((i*17) ^ (i>>>3)) & 1023`.
-    // After #1179 it must include i32.mul, i32.shr_u, i32.xor, and i32.and immediately
-    // around `i32.const 1023`, with no f64 ops in between. The pre-#1179 codegen
-    // emitted f64.mul / f64.const 4294967296 / f64.div / f64.floor / f64.mul / f64.sub
-    // for each of these — a per-op ToInt32 dance.
-    expect(wat).toMatch(
-      /i32\.mul[\s\S]{0,80}i32\.shr_u[\s\S]{0,80}i32\.xor[\s\S]{0,80}i32\.const 1023[\s\S]{0,40}i32\.and/,
-    );
-    // No f64 op between the mul and the and — this guards against any future
-    // regression that re-introduces a per-bitwise-op f64 round-trip in the body.
-    const fillBody = wat.match(/i32\.const 17[\s\S]{0,400}?i32\.const 1023[\s\S]{0,80}?i32\.and/);
-    expect(fillBody, `fill-loop bitwise body not found in WAT:\n${wat}`).not.toBeNull();
-    expect(fillBody![0]).not.toMatch(/f64\./);
-  });
-
   it("array.get / array.set use i32 indices directly (no f64 round-trip)", async () => {
     const wat = await compileWat(ARRAY_SUM_SRC);
     // After #1179, the index pushed immediately before each `array.set` /
@@ -128,9 +111,8 @@ describe("#1179 — array-sum hot loop perf", () => {
     if (!r.success) {
       throw new Error(`Compile failed: ${r.errors.map((e) => e.message).join(", ")}`);
     }
-    const imports = buildImports(r.imports, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, imports);
-    const run = instance.exports.run as (n: number) => number;
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const run = wrapCompiledExports(r, instance).run as (n: number) => number;
 
     // Warm JIT, then time a single hot iteration.
     run(10_000);

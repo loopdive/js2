@@ -24,14 +24,14 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function runStandalone(body: string): Promise<number> {
   const src = `export function test(): number { ${body} }`;
   const r = await compile(src, { target: "standalone", skipSemanticDiagnostics: true });
   expect(r.success, r.errors?.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 async function runHost(body: string): Promise<number> {
@@ -39,10 +39,10 @@ async function runHost(body: string): Promise<number> {
   const r = await compile(src, { skipSemanticDiagnostics: true });
   expect(r.success, r.errors?.map((e) => e.message).join("\n")).toBe(true);
   const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   (imports as { setInstance?: (e: WebAssembly.Instance) => void }).setInstance?.(instance);
-  return (instance.exports as { test(): number }).test();
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 // The test262 harness shape: descriptor attributes flow as `any`-typed

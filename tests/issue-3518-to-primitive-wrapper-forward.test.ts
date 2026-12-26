@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { setImmediate } from "node:timers/promises";
@@ -53,8 +54,8 @@ async function execute(body: string) {
   expect(WebAssembly.validate(result.binary)).toBe(true);
   const module = new WebAssembly.Module(result.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = new WebAssembly.Instance(module, {});
-  const actual = completion(instance.exports as Record<string, (seed?: number) => number>);
+  const instance = new WebAssembly.Instance(module, result.importObject);
+  const actual = completion(wrapCompiledExports(result, instance) as Record<string, (seed?: number) => number>);
   console.info("ToPrimitive wrapper completion", JSON.stringify({ sourceSha256: sha(source), native, actual }));
   expect(actual).toEqual(native);
   return result;

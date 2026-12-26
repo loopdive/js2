@@ -5,7 +5,7 @@
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 type Target = "gc" | "standalone";
 
@@ -13,10 +13,11 @@ type Target = "gc" | "standalone";
 async function runMain(source: string, target: Target): Promise<{ value: number; irCompiled: readonly string[] }> {
   const result = await compile(source, { fileName: "test.ts", target });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join(" | "));
-  const built = buildImports(result.imports, {}, result.stringPool);
-  const imports = target === "standalone" ? {} : { env: built.env, string_constants: built.string_constants };
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  return { value: (instance.exports.main as () => number)(), irCompiled: result.irCompiledFuncs ?? [] };
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return {
+    value: (wrapCompiledExports(result, instance).main as () => number)(),
+    irCompiled: result.irCompiledFuncs ?? [],
+  };
 }
 
 function nodeMain(source: string): number {

@@ -9,6 +9,7 @@
  * TypeScript can otherwise alias an anonymous default class to the enclosing
  * class's GC type.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -92,8 +93,8 @@ describe("#4769 C02 — selected class/object method families", () => {
       WebAssembly.Module.imports(await WebAssembly.compile(result.binary)).map((i) => i.module + "::" + i.name),
     ).toEqual([]);
 
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.test as () => number)()).toBe(42);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(42);
   });
 
   it("admits zero-suspend class-expression methods with class defaults", async () => {
@@ -125,8 +126,8 @@ describe("#4769 C02 — selected class/object method families", () => {
     expect(result.success, result.success ? "" : result.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     expect(result.imports ?? []).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.test as () => number)()).toBe(28);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(28);
   });
 
   it("refuses yielding class-expression methods instead of the host buffer (#7010)", async () => {

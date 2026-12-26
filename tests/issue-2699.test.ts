@@ -7,7 +7,7 @@
 // worked via the `__node_os` module route; this covers the destructured form.
 import { describe, it, expect } from "vitest";
 import { createRequire } from "node:module";
-import { compile, buildImports } from "../src/index.js";
+import { compile } from "../src/index.js";
 
 const require = createRequire(import.meta.url);
 const deps = {
@@ -19,11 +19,7 @@ const deps = {
 async function run(src: string) {
   const result = await compile(src, { fileName: "test.ts" });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  // Pass the stringPool (3rd arg) so string-literal args resolve to JS strings
-  // at the host-import boundary (e.g. `pathToFileURL("/tmp/x.js")`).
-  const imports = buildImports(result.imports, deps, (result as { stringPool?: unknown }).stringPool);
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports);
-  if (imports.setExports) imports.setExports(instance.exports as Record<string, Function>);
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject);
   return { result, instance };
 }
 

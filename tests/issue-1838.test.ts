@@ -6,6 +6,7 @@
 // Until a Wasm-EH try/catch lowering lands, the backend now raises a clear
 // compile error for try/catch instead of miscompiling. A try/finally (no
 // catch handler to lose) still compiles and inlines both blocks.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -35,7 +36,7 @@ describe("#1838 — linear backend try/catch", () => {
     expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
     const importObject = (r as { importObject?: WebAssembly.Imports }).importObject ?? {};
     const { instance } = await WebAssembly.instantiate(r.binary, importObject);
-    expect((instance.exports.test as () => number)()).toBe(6);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(6);
   });
 
   it("WasmGC (default) backend still compiles try/catch normally", async () => {

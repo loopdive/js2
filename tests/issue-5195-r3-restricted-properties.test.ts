@@ -14,6 +14,7 @@
 // DECLARES a static member named `caller`/`arguments` shadows the inherited
 // accessor and keeps its value on BOTH lanes.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -36,8 +37,8 @@ async function runStandalone(source: string, exportName: string, fileName: strin
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
   expect(result.imports, "#5195 standalone controls must stay host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as Record<string, () => unknown>)[exportName]!();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, () => unknown>)[exportName]!();
 }
 
 function runHost(source: string, exportName: string): unknown {

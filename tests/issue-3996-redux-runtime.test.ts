@@ -3,7 +3,7 @@ import { compile, compileProject, instantiateWithRuntime } from "./equivalence/s
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function run(source: string, fileName = "redux-shape.js"): Promise<Record<string, WebAssembly.ExportValue>> {
   const result = await compile(source, {
@@ -124,10 +124,10 @@ export function test() {
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect(typeof instance.exports.__call_fn_2).toBe("function");
-      expect((instance.exports.test as () => number)()).toBe(42);
+      expect(typeof wrapCompiledExports(result, instance).__call_fn_2).toBe("function");
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(42);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -186,9 +186,9 @@ export function test() {
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(1);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -214,9 +214,9 @@ export function test() { return invoke(reducers.reducer); }
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(42);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(42);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -268,9 +268,9 @@ export function test() { return createStore(reducers.reducer).length === 1 ? 42 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(42);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(42);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -306,9 +306,9 @@ export function test() {
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(1243);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1243);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -355,9 +355,9 @@ export function test() {
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(1);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

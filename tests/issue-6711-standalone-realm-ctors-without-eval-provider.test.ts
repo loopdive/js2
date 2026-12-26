@@ -9,6 +9,7 @@
  * no carriers. lodash's `runInContext` then threw at
  * `var Function = context.Function; Function.prototype` during module init.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -54,8 +55,8 @@ async function runStandalone(source: string, options: Record<string, unknown>): 
   expect(result.success).toBe(true);
   const module = new WebAssembly.Module(result.binary!);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = new WebAssembly.Instance(module, {});
-  return (instance.exports.run as () => number)();
+  const instance = new WebAssembly.Instance(module, result.importObject);
+  return (wrapCompiledExports(result, instance).run as () => number)();
 }
 
 describe("#6711 standalone realm constructors without a runtime-eval provider", () => {

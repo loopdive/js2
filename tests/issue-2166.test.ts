@@ -18,6 +18,7 @@
 // in-module literal) and return a boolean — matching how test262 exercises this.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 type Mode = { label: string; opts: Record<string, unknown> };
 const MODES: Mode[] = [
@@ -91,7 +92,7 @@ async function standaloneNum(body: string, target: "standalone" | "wasi" = "stan
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const labels = r.imports.map((i) => `${i.module}::${i.name}`);
   expect(labels.some((l) => /JSON_stringify|JSON_parse/.test(l))).toBe(false);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { test: () => number }).test();
 }
 
@@ -194,7 +195,7 @@ async function stringifyDynamic(build: string, target: "standalone" | "wasi" = "
   // No JSON_* host import may leak into the standalone/wasi module.
   const labels = r.imports.map((i) => `${i.module}::${i.name}`);
   expect(labels.some((l) => /JSON_stringify|JSON_parse/.test(l))).toBe(false);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   const ex = instance.exports as { run: () => void; len: () => number; ch: (i: number) => number };
   ex.run();
   let out = "";
@@ -288,7 +289,7 @@ async function stringifyDynamicSpace(
   // No JSON_* host import may leak into the standalone/wasi module.
   const labels = r.imports.map((i) => `${i.module}::${i.name}`);
   expect(labels.some((l) => /JSON_stringify|JSON_parse/.test(l))).toBe(false);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   const ex = instance.exports as { run: () => void; len: () => number; ch: (i: number) => number };
   ex.run();
   let out = "";
@@ -410,7 +411,7 @@ async function parseInternal(body: string, target: "standalone" | "wasi" = "stan
   const labels = r.imports.map((i) => `${i.module}::${i.name}`);
   expect(labels.some((l) => /JSON_stringify|JSON_parse/.test(l))).toBe(false);
   const importObject: Record<string, unknown> = {};
-  const { instance } = await WebAssembly.instantiate(r.binary, importObject);
+  const { instance } = await instantiateOnWasi(r.binary);
   (importObject as { __setExports?: (e: unknown) => void }).__setExports?.(instance.exports);
   return (instance.exports as { test(): number }).test();
 }

@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 describe("#8169 program-level DOM certification", () => {
   it("dispatches an IR-retained and a directly compiled callback owner through one dispatcher", async () => {
@@ -61,9 +61,9 @@ async function render(
   expect(result.errors).toEqual([]);
   const root = new FakeRoot("body");
   const imports = buildCompiledImports(result, { dateNow: () => CLOCK_EPOCH_MS }, { domRoot: root });
-  const { instance } = await WebAssembly.instantiate(result.binary!, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
   imports.setInstance?.(instance);
-  start(instance.exports);
+  start(wrapCompiledExports(result, instance));
   return { root, result };
 }
 

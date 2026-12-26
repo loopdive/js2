@@ -40,6 +40,7 @@
 // Measured, authoritative lane (`tests/test262-shared.ts::runTest262Chunk`,
 // `TEST262_PATH_FILTER_FILE`, `TEST262_IT_TIMEOUT_MS=420000`, pool 2,
 // shard-completion manifest checked on every sweep quoted).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -62,13 +63,13 @@ async function runTest262Shaped(body: string, target: "standalone" | "gc" = "sta
   if (target === "standalone") {
     const leaked = r.imports.filter((i) => i.module === "env").map((i) => i.name);
     expect(leaked, `--target standalone leaked env imports: ${leaked.join(", ")}`).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    const ex = instance.exports as Record<string, () => number>;
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
     ex.__module_init?.();
     return ex.run!();
   }
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject!);
-  const ex = instance.exports as Record<string, () => number>;
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   ex.__module_init?.();
   return ex.run!();
 }

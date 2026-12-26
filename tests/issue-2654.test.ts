@@ -17,6 +17,7 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runF64(expr: string, target?: "standalone" | "wasi"): Promise<number> {
   const opts: Record<string, unknown> = { fileName: "test.ts" };
@@ -24,7 +25,7 @@ async function runF64(expr: string, target?: "standalone" | "wasi"): Promise<num
   const r = await compile(`export function test(): number { return ${expr}; }`, opts);
   if (!r.success) throw new Error("compile error: " + (r.errors?.[0]?.message ?? "unknown"));
   const imports = buildImports(r.imports, undefined, r.stringPool, {});
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports.test as () => number)();
 }
 

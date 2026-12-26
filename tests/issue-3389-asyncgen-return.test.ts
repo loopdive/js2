@@ -10,6 +10,7 @@
 // done: true}`. Correct-or-refused: a return nested in control flow, or
 // `return await P`, is a compile-time refusal (#7010 retired the legacy
 // host buffer those shapes used to fall back to).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -25,8 +26,8 @@ async function drive(code: string): Promise<number> {
   expect(r.success, r.success ? "" : JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as unknown as Ex;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as unknown as Ex;
   ex.test();
   ex.__drain_microtasks?.();
   return ex.probe();

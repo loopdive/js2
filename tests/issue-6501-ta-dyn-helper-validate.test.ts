@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -27,8 +28,8 @@ async function run(src: string): Promise<number> {
   };
   expect(res.success, res.errors?.[0]?.message ?? "compile failed").toBe(true);
   expect(res.imports, "standalone must emit zero host imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(res.binary, {} as never);
-  const ex = instance.exports as Record<string, CallableFunction>;
+  const { instance } = await WebAssembly.instantiate(res.binary, res.importObject);
+  const ex = wrapCompiledExports(res, instance) as Record<string, CallableFunction>;
   if (typeof ex._start === "function") ex._start();
   return ex.probe() as number;
 }

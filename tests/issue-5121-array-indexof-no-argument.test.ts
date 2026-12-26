@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
@@ -47,13 +48,13 @@ async function build(src: string, standalone: boolean): Promise<CompileResult> {
 async function runGc(src: string): Promise<unknown> {
   const r = await build(src, false);
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject ?? {});
-  return (instance.exports as { test(): unknown }).test();
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 async function runStandalone(src: string): Promise<unknown> {
   const r = await build(src, true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 async function digestGc(src: string): Promise<string> {

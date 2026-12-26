@@ -19,41 +19,23 @@
 // the export-discovery gap.
 
 import { describe, expect, it } from "vitest";
-import { compile, compileMulti } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { type CompileResult, compile, compileMulti } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+
+async function exportsOf(result: CompileResult): Promise<Record<string, any>> {
+  expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance);
+}
+
+const load = async (source: string) =>
+  exportsOf(await compile(source, { fileName: "test.js", skipSemanticDiagnostics: true, allowJs: true }));
 
 async function runExport(source: string, exportName: string, args: unknown[]): Promise<unknown> {
-  const r = await compile(source, {
-    fileName: "test.js",
-    skipSemanticDiagnostics: true,
-    allowJs: true,
-  });
-  if (!r.success) {
-    throw new Error(`compile failed: ${r.errors.map((e) => e.message).join("; ")}`);
-  }
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  if (imports.setExports) imports.setExports(instance.exports as Record<string, Function>);
-  const fn = (instance.exports as Record<string, unknown>)[exportName];
-  if (typeof fn !== "function") {
-    throw new Error(`export '${exportName}' missing. Available: ${Object.keys(instance.exports).join(", ")}`);
-  }
-  return (fn as (...a: unknown[]) => unknown)(...args);
+  return (await load(source))[exportName](...args);
 }
 
-async function getExports(source: string): Promise<string[]> {
-  const r = await compile(source, {
-    fileName: "test.js",
-    skipSemanticDiagnostics: true,
-    allowJs: true,
-  });
-  if (!r.success) {
-    throw new Error(`compile failed: ${r.errors.map((e) => e.message).join("; ")}`);
-  }
-  // Synchronous parse of WebAssembly module bytes via WebAssembly.Module
-  const m = new WebAssembly.Module(r.binary);
-  return WebAssembly.Module.exports(m).map((e) => e.name);
-}
+const getExports = async (source: string) => Object.keys(await load(source));
 
 describe("Issue #1277 — CJS module.exports → Wasm export mapping", () => {
   // ── Pre-existing behaviour (regression guards for #1075) ─────────
@@ -142,10 +124,7 @@ module.exports = identity;`,
       "./identity.js",
       { allowJs: true, skipSemanticDiagnostics: true },
     );
-    expect(r.success).toBe(true);
-    if (!r.success) return;
-    const m = new WebAssembly.Module(r.binary);
-    const exps = WebAssembly.Module.exports(m).map((e) => e.name);
+    const exps = Object.keys(await exportsOf(r));
     expect(exps).toContain("identity");
     expect(exps).toContain("default");
   });
@@ -160,10 +139,7 @@ module.exports = { inc, dec };`,
       "./mod.js",
       { allowJs: true, skipSemanticDiagnostics: true },
     );
-    expect(r.success).toBe(true);
-    if (!r.success) return;
-    const m = new WebAssembly.Module(r.binary);
-    const exps = WebAssembly.Module.exports(m).map((e) => e.name);
+    const exps = Object.keys(await exportsOf(r));
     expect(exps).toContain("inc");
     expect(exps).toContain("dec");
   });

@@ -13,6 +13,7 @@
 //
 // Host-free: `hostBridge: "off"` and an empty import object; every probe
 // answers a number so the comparison happens inside the module.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
@@ -69,10 +70,9 @@ async function compileStandalone(): Promise<Record<string, () => number>> {
   } as never);
   expect(result.success, result.errors.map((item) => item.message).join("\n")).toBe(true);
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return instance.exports as unknown as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  (wrapCompiledExports(result, instance) as { __module_init?: () => void }).__module_init?.();
+  return wrapCompiledExports(result, instance) as unknown as Record<string, () => number>;
 }
 
 describe("#6692 standalone: computed this[key] closure called as a method", () => {

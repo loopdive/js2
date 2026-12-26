@@ -23,6 +23,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 interface RunResult {
   exitCode: number;
@@ -81,7 +82,9 @@ async function runWasi(src: string, name: string): Promise<RunResult> {
   };
 
   try {
-    const { instance } = await WebAssembly.instantiate(r.binary!, { wasi_snapshot_preview1: wasi });
+    const { instance } = await WebAssembly.instantiate(r.binary!, {
+      wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
+    });
     mem = instance.exports.memory as WebAssembly.Memory;
     (instance.exports._start as (() => void) | undefined)?.();
   } catch (e) {

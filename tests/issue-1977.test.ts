@@ -9,6 +9,7 @@
 // record in the old header) plus forwarding resolution and bounds/length
 // semantics in __arr_push / __arr_get / __arr_set / __arr_len.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -18,8 +19,8 @@ async function run(source: string, fn = "test"): Promise<unknown> {
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors[0]?.message ?? "<unknown>"}`);
   }
-  const { instance } = await WebAssembly.instantiate(r.binary, { env: {} });
-  return (instance.exports as any)[fn]();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as any)[fn]();
 }
 
 describe("#1977 — linear array growth and bounds", () => {

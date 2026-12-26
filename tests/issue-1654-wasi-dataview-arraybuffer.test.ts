@@ -17,6 +17,7 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 /** Run a compiled WASI module, returning the raw bytes written to fd=1. */
 function runWasiCaptureStdout(binary: Uint8Array): Uint8Array {
@@ -48,7 +49,7 @@ function runWasiCaptureStdout(binary: Uint8Array): Uint8Array {
     },
   };
   const inst = new WebAssembly.Instance(new WebAssembly.Module(binary), {
-    wasi_snapshot_preview1: wasi,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
     env: {},
   });
   ref.mem = inst.exports.memory as WebAssembly.Memory;

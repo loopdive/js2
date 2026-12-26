@@ -20,7 +20,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileStandalone(source: string) {
   const result = await compile(source, {
@@ -40,12 +40,8 @@ function genImportNames(result: { imports?: { name?: string; field?: string }[] 
 
 async function runStandalone(source: string): Promise<number> {
   const result = await compileStandalone(source);
-  const imports = buildImports(result.imports, undefined, result.stringPool, {}) as unknown as {
-    setExports?: (e: unknown) => void;
-  } & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports);
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).test as () => number)();
 }
 
 describe("#3132 S1 producer — yield* array-literal unrolls into the driven native async gen", () => {

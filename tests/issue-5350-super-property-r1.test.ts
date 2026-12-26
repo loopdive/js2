@@ -21,6 +21,7 @@
 //     before `super()` but invoked after it — must still answer.
 //  5. An object literal's `super.m(args)` is INVOKED with the call-time
 //     receiver, rather than leaving a default where its value belongs.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, { target: "standalone", skipSemanticDiagnostics: true });
   expect(result.errors ?? []).toEqual([]);
   expect(result.imports ?? []).toEqual([]);
-  const instance = await WebAssembly.instantiate(result.binary!, {});
-  const exports = instance.instance.exports as { test?: () => number };
+  const instance = await WebAssembly.instantiate(result.binary!, result.importObject);
+  const exports = wrapCompiledExports(result, instance.instance) as { test?: () => number };
   expect(typeof exports.test).toBe("function");
   return exports.test!();
 }

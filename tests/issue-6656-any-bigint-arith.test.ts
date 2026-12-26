@@ -40,6 +40,7 @@
 // Host-free: `hostBridge: "off"` and an EMPTY import object. Every probe
 // answers a NUMBER, because a standalone module's string is a WasmGC array the
 // host cannot decode — every comparison happens INSIDE the module.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
@@ -53,11 +54,9 @@ async function singleModule(source: string): Promise<Record<string, () => unknow
     ...STANDALONE,
   } as never);
   expect(result.success, result.errors.map((item) => item.message).join("\n")).toBe(true);
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { __setInstance?: (i: unknown) => void }).__setInstance?.(instance);
-  (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return instance.exports as unknown as Record<string, () => unknown>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  (wrapCompiledExports(result, instance) as { __module_init?: () => void }).__module_init?.();
+  return wrapCompiledExports(result, instance) as unknown as Record<string, () => unknown>;
 }
 
 // 1 = the spec answer, 0 = any other value, -1 = threw.

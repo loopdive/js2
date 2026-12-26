@@ -2,6 +2,7 @@
 //
 // #2175 D5 — distinguish the implicit Object.prototype terminal from an
 // explicitly null [[Prototype]] during standalone OrdinaryToPrimitive.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { type CompileResult, compile } from "../src/index.js";
 
@@ -20,9 +21,8 @@ async function runStandalone(source: string): Promise<number> {
   const result = await compileStandalone(source);
   const wasmModule = new WebAssembly.Module(result.binary);
   expect(WebAssembly.Module.imports(wasmModule)).toEqual([]);
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 function watFunctionStart(wat: string, name: string): number {

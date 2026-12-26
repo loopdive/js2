@@ -14,6 +14,7 @@
 // DYNAMIC (`new C(…)` through a value). Written as a direct `new PD(1, 2, 3, x)`
 // every case passes on both trees — the static call site coerces at compile
 // time and never reaches this marshal — and the witness is vacuous.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
@@ -32,12 +33,8 @@ export function at(i) { return __s.charCodeAt(i); }`;
     ...STANDALONE,
   } as never);
   if (!result.success) return `CE ${result.errors?.[0]?.message?.slice(0, 160)}`;
-  const imports = (result.importObject ?? {}) as Record<string, unknown> & {
-    __setInstance?: (i: WebAssembly.Instance) => void;
-  };
-  const { instance } = await WebAssembly.instantiate(result.binary as Uint8Array, imports as never);
-  imports.__setInstance?.(instance);
-  const exports = instance.exports as Record<string, (...args: number[]) => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary as Uint8Array, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, (...args: number[]) => number>;
   exports.__module_init?.();
   let out = "";
   const len = exports.prepare!();

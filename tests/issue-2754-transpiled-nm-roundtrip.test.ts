@@ -37,6 +37,7 @@ import * as esbuild from "esbuild";
 import { describe, expect, it } from "vitest";
 import { compile, compileProject, entryHasRelativeImports } from "../src/index.js";
 import { readFileSync } from "node:fs";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const NM_DIR = join(__dirname, "..", "examples", "native-messaging");
 const MiB = 1024 * 1024;
@@ -158,7 +159,7 @@ async function runFdShim(binary: Uint8Array, stdin: Uint8Array): Promise<Uint8Ar
     },
   };
   const { instance } = await WebAssembly.instantiate(binary, {
-    wasi_snapshot_preview1: wasi as unknown as WebAssembly.ModuleImports,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi } as unknown as WebAssembly.ModuleImports,
     env: {},
   });
   ref.mem = instance.exports.memory as WebAssembly.Memory;

@@ -17,6 +17,7 @@
 // (`o.p1` stayed `'a'`; `delete p3` left `o.p3 === 'c'`) — see the issue file's
 // A/B table. Fix: pin such a `with` target to the `$Object` representation
 // (src/codegen/declarations/dynamic-with-shape.ts).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runStandalone(src: string): Promise<number> {
   // an import assertion alone can never catch it — the behavioural assertions
   // below are what actually pin the fix.
   expect(r.imports.map((i) => `${i.module}::${i.name}`)).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { f: () => number }).f();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { f: () => number }).f();
 }
 
 describe("#4206 standalone Tier-2 dynamic `with`", () => {

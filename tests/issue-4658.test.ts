@@ -44,6 +44,7 @@
 // is pinned through root 1's own general shape — a define with no `[[Value]]`
 // on a vec receiver under a tampered `Object.prototype` — which is what
 // `language/arguments-object/10.6-13-a-1` actually exercised.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -56,8 +57,8 @@ async function runModule(src: string): Promise<number> {
   });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 /** `<body>` as the body of `f()`, its result exported through `test`. */
@@ -135,8 +136,8 @@ describe("#4658 root 2 — §10.4.4 length descriptor on an arguments object", (
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(r.wat).toContain("__arguments_vec");
     expect(r.wat).not.toContain("__args_brand_mark");
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as { test: () => number }).test()).toBe(100);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance) as { test: () => number }).test()).toBe(100);
   });
 
   it("gOPD(arguments, 'length') reports writable+configurable, non-enumerable", async () => {

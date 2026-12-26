@@ -12,11 +12,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function run(src: string, target?: "wasi" | "standalone"): Promise<unknown> {
   const r = await compile(src, { fileName: "t.ts", ...(target ? { target } : {}) });
   const io = (r as { importObject?: Record<string, unknown> }).importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(r.binary, io as WebAssembly.Imports);
+  const { instance } = await instantiateOnWasi(r.binary);
   (io as { __setExports?: (e: unknown) => void }).__setExports?.(instance.exports);
   return (instance.exports.test as (() => unknown) | undefined)?.();
 }

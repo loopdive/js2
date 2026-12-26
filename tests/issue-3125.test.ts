@@ -25,6 +25,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runWasi(src: string): Promise<number> {
   const r = await compile(src, { fileName: "test.ts", target: "wasi" });
@@ -32,7 +33,7 @@ async function runWasi(src: string): Promise<number> {
   const mod = await WebAssembly.compile(r.binary);
   const imports = WebAssembly.Module.imports(mod).map((i) => `${i.module}::${i.name}`);
   expect(imports, "module must have zero host imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { test(): number }).test();
 }
 

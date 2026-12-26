@@ -22,6 +22,7 @@
 // brand-recovery prologue + native member body. Reaching the spec's `.call(re,
 // s)` form end-to-end depends on that separate `.call`-on-closure-value work and
 // is out of S1's representation+dispatch scope.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -34,8 +35,8 @@ async function runStandalone(source: string): Promise<unknown> {
   // host-proxy dependence, it must not reintroduce one).
   const envImports = result.imports.filter((i) => i.module === "env");
   expect(envImports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
 }
 
 async function compileStandalone(source: string) {

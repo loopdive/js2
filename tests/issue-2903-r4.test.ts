@@ -52,8 +52,8 @@ function importNames(result: { imports?: { name: string }[] }): string[] {
 async function runStandalone(source: string): Promise<number> {
   const result = await compileStandalone(source);
   expect(importNames(result)).toEqual([]); // host-free: no __make_callback
-  const { instance } = await WebAssembly.instantiate(result.binary!, {}); // zero imports
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject); // zero imports
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#2903 R4 — standalone TypedArray scalar callback HOFs are native + host-free", () => {

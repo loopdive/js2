@@ -19,6 +19,7 @@
 // that the i32 (reference-element) path is unregressed. They stay at the
 // source level on purpose: the defect was a local-slot ValType mismatch, which
 // only a real instantiate can catch.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -27,8 +28,8 @@ async function instantiateLinear(source: string) {
   expect(result.errors.map((e) => e.message)).toEqual([]);
   expect(result.success).toBe(true);
   // The bug was invisible until instantiation — validation is the assertion.
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return instance.exports as Record<string, Function>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, Function>;
 }
 
 /** The body of one `(func $name …)` in the emitted WAT. */

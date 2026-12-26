@@ -24,6 +24,7 @@
  * hanging fields on a builtin, then passed as the `Attributes` argument
  * (test262 `15.2.3.6-3-91`, `-253`, and 36 siblings).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -34,8 +35,8 @@ async function runStandalone(source: string): Promise<unknown> {
   );
   expect(result.imports ?? [], "must stay host-free").toEqual([]);
   expect(WebAssembly.validate(result.binary!), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  return (instance.exports as { main: () => unknown }).main();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  return (wrapCompiledExports(result, instance) as { main: () => unknown }).main();
 }
 
 describe("#4199 top-level expando writes on builtin namespace singletons (standalone)", () => {

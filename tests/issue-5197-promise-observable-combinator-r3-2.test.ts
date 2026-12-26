@@ -8,6 +8,7 @@
 // to the repository's externref vector; generic iterator draining and closing
 // remain R3-4 work.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runStandalone(source: string): Promise<number> {
   const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(imports, "the standalone protocol controls must remain host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 /**
@@ -53,8 +54,8 @@ async function runStandaloneDeferredModuleInit(source: string): Promise<number> 
   const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(imports, "the standalone module-init control must remain host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as { __module_init?: () => void; test(): number };
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as { __module_init?: () => void; test(): number };
   expect(exports.__module_init).toBeTypeOf("function");
   exports.__module_init?.();
   return exports.test();

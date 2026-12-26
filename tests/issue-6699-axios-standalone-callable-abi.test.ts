@@ -28,7 +28,10 @@ async function compileStandalone(src: string) {
     validationError = (error as Error).message;
   }
   expect(validationError).toBe("");
-  return new WebAssembly.Instance(new WebAssembly.Module(r.binary), {}).exports as Record<string, () => number>;
+  return new WebAssembly.Instance(new WebAssembly.Module(r.binary), r.importObject).exports as Record<
+    string,
+    () => number
+  >;
 }
 
 describe("#6699 — axios standalone callable ABI", () => {

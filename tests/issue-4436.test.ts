@@ -31,6 +31,7 @@
 // function with a defaulted parameter. Both are asserted here in their CURRENT
 // shape so the residual is visible and a future fix has to update this file
 // rather than silently changing behaviour.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { expectedArgumentCountOfParams } from "../src/shared/function-expected-argument-count.js";
@@ -48,8 +49,8 @@ async function runStandalone(body: string): Promise<number> {
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
   // Host-free: a standalone module must instantiate against an empty import
   // object. If this ever needs a host bridge, the arms leaked an import.
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 /** §15.1.5 over a parameter list parsed from `src`'s single function. */

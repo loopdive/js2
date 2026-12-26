@@ -22,6 +22,7 @@
 // the already-correct legacy sync path (Await(v)=v).
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Compile a host-free async program and instantiate it (imports must be empty). */
 async function instantiateWasi(src: string): Promise<Record<string, () => number>> {
@@ -30,7 +31,7 @@ async function instantiateWasi(src: string): Promise<Record<string, () => number
   // The drive layer is host-free: the module must request no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as Record<string, () => number>;
 }
 

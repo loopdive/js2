@@ -11,6 +11,7 @@
  * evaluation and coercion are interchangeable; each control only observes the
  * `valueOf` conversions that this lowering owns.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -18,8 +19,8 @@ async function run(source: string): Promise<number> {
   const result = await compile(source, { fileName: "issue-6651-subarray-detached-ordering.ts", target: "standalone" });
   expect(result.success, (result.errors ?? []).map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports.filter((entry) => entry.module === "env")).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 const dynamicFloat64 = `const ctors: any[] = [Float64Array]; const C: any = ctors[0];`;

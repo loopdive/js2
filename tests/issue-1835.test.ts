@@ -8,6 +8,7 @@
 // Return marshaling exposes (data ptr, len); param marshaling rehydrates an
 // internal header object from a raw (ptr, len) pair via __str_from_data /
 // __arr_from_data.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -29,9 +30,9 @@ describe("#1835 C ABI string return marshaling", () => {
     });
     expect(result.success).toBe(true);
 
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    const mem = instance.exports.memory as WebAssembly.Memory;
-    const greet = instance.exports.greet as () => [number, number];
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const mem = wrapCompiledExports(result, instance).memory as WebAssembly.Memory;
+    const greet = wrapCompiledExports(result, instance).greet as () => [number, number];
     const ret = greet();
     expect(Array.isArray(ret)).toBe(true);
     const [ptr, len] = ret;
@@ -45,9 +46,9 @@ describe("#1835 C ABI string return marshaling", () => {
       abi: "c",
     });
     expect(result.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    const mem = instance.exports.memory as WebAssembly.Memory;
-    const [ptr, len] = (instance.exports.s as () => [number, number])();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const mem = wrapCompiledExports(result, instance).memory as WebAssembly.Memory;
+    const [ptr, len] = (wrapCompiledExports(result, instance).s as () => [number, number])();
     expect(len).toBe(11);
     expect(decodeStr(mem, ptr, len)).toBe("hello world");
   });
@@ -71,12 +72,12 @@ describe("#1835 C ABI string param marshaling", () => {
       abi: "c",
     });
     expect(result.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    const mem = instance.exports.memory as WebAssembly.Memory;
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const mem = wrapCompiledExports(result, instance).memory as WebAssembly.Memory;
     // Scratch region clear of the runtime heap.
     const ptr = 60000;
     const len = writeStr(mem, ptr, "hello");
-    const out = (instance.exports.lenOf as (p: number, l: number) => number)(ptr, len);
+    const out = (wrapCompiledExports(result, instance).lenOf as (p: number, l: number) => number)(ptr, len);
     expect(out).toBe(5);
   });
 
@@ -86,8 +87,8 @@ describe("#1835 C ABI string param marshaling", () => {
       abi: "c",
     });
     expect(result.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    const out = (instance.exports.lenOf as (p: number, l: number) => number)(60000, 0);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const out = (wrapCompiledExports(result, instance).lenOf as (p: number, l: number) => number)(60000, 0);
     expect(out).toBe(0);
   });
 });
@@ -99,9 +100,9 @@ describe("#1835 C ABI array return marshaling", () => {
       abi: "c",
     });
     expect(result.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    const mem = instance.exports.memory as WebAssembly.Memory;
-    const ret = (instance.exports.mk as () => [number, number])();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const mem = wrapCompiledExports(result, instance).memory as WebAssembly.Memory;
+    const ret = (wrapCompiledExports(result, instance).mk as () => [number, number])();
     expect(Array.isArray(ret)).toBe(true);
     const [ptr, len] = ret;
     expect(len).toBe(3);
@@ -118,9 +119,9 @@ describe("#1835 C ABI array return marshaling", () => {
       abi: "c",
     });
     expect(result.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    const mem = instance.exports.memory as WebAssembly.Memory;
-    const [ptr, len] = (instance.exports.mk as () => [number, number])();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const mem = wrapCompiledExports(result, instance).memory as WebAssembly.Memory;
+    const [ptr, len] = (wrapCompiledExports(result, instance).mk as () => [number, number])();
     expect(len).toBe(3);
     const doubles = new Float64Array(mem.buffer, ptr, len);
     expect(Array.from(doubles)).toEqual([1.5, -2.25, 3.75]);
@@ -134,7 +135,7 @@ describe("#1835 scalar returns remain unaffected", () => {
       abi: "c",
     });
     expect(result.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    expect((instance.exports.add as (a: number, b: number) => number)(3, 4)).toBe(7);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).add as (a: number, b: number) => number)(3, 4)).toBe(7);
   });
 });

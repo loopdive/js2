@@ -14,16 +14,15 @@
 // configurable delete still succeeds and removes the property).
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runHost(source: string): Promise<Record<string, (...a: number[]) => unknown>> {
   const result = await compile(source);
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
-  return instance.exports as unknown as Record<string, (...a: number[]) => unknown>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as unknown as Record<string, (...a: number[]) => unknown>;
 }
 
 describe("#2703 delete throw semantics", () => {

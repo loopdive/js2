@@ -22,7 +22,7 @@ async function runStandalone(src: string, opts: Record<string, unknown> = {}): P
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const mod = new WebAssembly.Module(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = new WebAssembly.Instance(mod, {});
+  const { exports } = new WebAssembly.Instance(mod, r.importObject);
   return (exports as { test: () => unknown }).test();
 }
 

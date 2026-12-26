@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 /**
  * #2740 — instanceof residual: non-callable RHS eval-order & Symbol.hasInstance
@@ -31,11 +31,8 @@ async function run(src: string): Promise<unknown> {
   const r = await compile(src, {});
   expect(r.success, r.success ? "" : r.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   if (!r.success) throw new Error("unreachable");
-  // (#6779) The `Function(params, body)` guard below needs the hostEval policy.
-  const imports = buildImports(r.imports, undefined, r.stringPool, { dynamicCode: "hostEval" });
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as never);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => unknown }).test();
 }
 
 describe("#2740 — @@hasInstance dispatch", { timeout: 20000 }, () => {

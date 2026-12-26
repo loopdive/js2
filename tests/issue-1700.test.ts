@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports, wrapExports } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1700 — TypedArray (Uint8Array) export-parameter ABI gap.
@@ -142,7 +143,7 @@ describe("#1700 TypedArray export-parameter marshalling", () => {
     });
     expect(r.success, JSON.stringify(r.errors)).toBe(true);
     expect(r.exportSignatures?.echoBytes?.result).toBe("uint8array");
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     const exports = wrapExports(instance.exports, {
       marshal: false,
       signatures: r.exportSignatures,

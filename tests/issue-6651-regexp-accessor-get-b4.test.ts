@@ -25,6 +25,7 @@
  * the STATIC `re.flags` / `re.global` spelling must keep reading the struct
  * (byte-identical binary), and an own property must still shadow.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,8 +71,8 @@ async function runStandalone(source: string, fileName: string): Promise<number> 
   const result = await compile(source, { fileName, target: "standalone" });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toHaveLength(0);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 async function compiledBytes(source: string, fileName: string): Promise<Uint8Array> {

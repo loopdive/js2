@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 // #1629 descriptor slice S1 — storage consolidation + the canonical
 // Object.getOwnPropertyDescriptor / Object.getOwnPropertyDescriptors read-back.
@@ -23,13 +23,13 @@ async function runHost(src: string): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) throw new Error(`compile error: ${r.errors[0]?.message}`);
   const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   // Make __sget_* struct getters discoverable to the runtime, as the real
   // test262 runner does after instantiation.
   if (typeof (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance === "function") {
     (imports as { setInstance: (i: WebAssembly.Instance) => void }).setInstance(instance);
   }
-  return (instance.exports as { test?: () => unknown }).test?.();
+  return (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
 }
 
 describe("#1629 S1 — getOwnPropertyDescriptors read-back", () => {

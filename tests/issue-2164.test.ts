@@ -14,6 +14,7 @@
 // (0) directly — deterministic, no import leak, module instantiates. Tests that
 // construct explicit timestamps (the bulk of the gap) then work; only tests
 // asserting a *real* current time stay failing (they need a clock, not an import).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -27,8 +28,8 @@ async function runStandalone(src: string): Promise<number> {
     "no __date_now leak",
   ).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => number>).run();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => number>).run();
 }
 
 describe("#2164 standalone Date.now() / new Date() (no host-import leak)", () => {

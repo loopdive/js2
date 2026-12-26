@@ -17,6 +17,7 @@
  * throw caught inside the loop body leaves no stale inner for the next
  * iteration. The last case of each group is a CONTROL that must keep refusing.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -30,8 +31,8 @@ async function run(src: string): Promise<number> {
   expect(r.imports ?? []).toEqual([]);
   const mod = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const instance = await WebAssembly.instantiate(mod, {});
-  return (instance.exports as { test(): number }).test();
+  const instance = await WebAssembly.instantiate(mod, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 async function refuses(src: string): Promise<void> {

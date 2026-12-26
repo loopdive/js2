@@ -14,6 +14,7 @@
  * against a vacuous run (a module that stops early reports 0 failures over
  * fewer rows).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -40,8 +41,8 @@ export function getFirstFail() { return firstFail; }
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const ex = wrapCompiledExports(result, instance) as Record<string, () => number>;
   (ex.__module_init as () => void)();
   return { failed: ex.getFailed!(), checked: ex.getChecked!(), firstFail: ex.getFirstFail!() };
 }
