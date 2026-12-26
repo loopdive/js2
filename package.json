@@ -291,6 +291,7 @@
     "refresh:benchmarks:octane": "node benchmarks/octane/run.mjs --lanes node,ir --timeout 600 && node benchmarks/octane/publish.mjs",
     "check:speed": "node benchmarks/speed-guard/run.mjs",
     "check:npm": "npx tsx scripts/npm-corpus/run.mts --guard --compare scripts/npm-corpus/guard.jsonl --out .tmp/npm-guard.jsonl --jobs 4",
+    "check:library": "bash scripts/build-test262-bundles.sh && node scripts/library-guard/run.mjs",
     "refresh:benchmarks:acorn": "pnpm run build:compiler-bundle && node scripts/generate-acorn-benchmark.mjs",
     "benchmark:octane": "node benchmarks/octane/run.mjs",
     "benchmark:octane:fetch": "node benchmarks/octane/fetch.mjs",
