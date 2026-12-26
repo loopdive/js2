@@ -1,0 +1,6 @@
+tests/issue-9549-library-order.test.ts
+tests/issue-9351-web-classes.test.ts
+tests/issue-8635-program-on-compiled-library.test.ts
+tests/issue-9554-javascript-without-inference.test.ts
+tests/issue-9339-text-encoding.test.ts
+tests/issue-7363-prepared-eval-refusal.test.ts

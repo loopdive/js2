@@ -491,7 +491,9 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
   });
 
   it("every gate step names a lane that exists, and every lane runs a gate", () => {
-    expect(new Set(lanes)).toEqual(new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed", "npm"]));
+    expect(new Set(lanes)).toEqual(
+      new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed", "npm", "library", "library-tests"]),
+    );
     // A step gated on a misspelt lane would never run anywhere, silently.
     for (const [, lane] of lanesJob.matchAll(/matrix\.lane [!=]= '([a-z-]+)'/g)) expect(lanes).toContain(lane);
     for (const lane of lanes) expect(lanesJob, lane).toContain(`matrix.lane == '${lane}'`);
