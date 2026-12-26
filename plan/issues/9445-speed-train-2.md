@@ -124,3 +124,6 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
 - **#9165, right behind the train**: `const same = imported` counted as an unknown value, because the initializer of a variable was
   taken for its name. A program that converts `same` to a string trapped: the class kept its fixed fields. Found and fixed by
   the lane of #9622; a row in `issue-9165-sealed-classes-of-modules` holds it.
+- **#9190, right behind the train**: `standaloneSourceAnalysis` dropped `guardsKeys`, so a guarded build took types from the
+  object flow. 30 programs with guarded keys answered the same with and without it: the flow proves something only for a key
+  that is spelled as a constant, and the guard lets those through. The option arrives again; found by the lane of #9652.
