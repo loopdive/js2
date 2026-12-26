@@ -35,8 +35,7 @@ export function lowerPreparedTemplate(
 
 /**
  * The call of the function value `callee`, the tag's, with the site's template object, which (#8955) `home` holds from
- * the site's first run on, and the substitutions. The text of an `eval` or `Function` call has
- * none.
+ * the site's first run on, and the substitutions. The text of an `eval` or `Function` call has no home.
  */
 export function callTemplateTag(
   expr: ts.TaggedTemplateExpression,

@@ -30,11 +30,11 @@ Five of the eleven places at which the compiled eslint would throw at run time (
 
 ## Implementation Plan
 
-- `src/ir/dynamic/source-dynamic-contracts.ts`: the operand of a `yield` lands in the carrier unless an annotation types
-  the generator's result, the rule that `returnLands` has for a returned value; both ask one function.
+- `src/ir/dynamic/source-dynamic-contracts.ts`: the operand of a `yield` lands in the carrier. This lane erases written
+  types before it asks (`typesAreHints`), so no annotation can type the generator's result.
 - `src/ir/arrays/template-homes.ts`: every source with a module-init owns homes, but not the text of an `eval` or
   `Function` call, each run of which is a site of its own. The lowering no longer asks that a second time.
-- Code quality: no new mechanism; one rule for returned and yielded values, one place that says which code has homes.
+- Code quality: no new mechanism; one place that says which code has homes.
 - Acceptance: `tests/issue-9670.test.ts`; the programs of `scripts/prepared-byte-identity.mts` stay byte-identical.
 
 ## Result
