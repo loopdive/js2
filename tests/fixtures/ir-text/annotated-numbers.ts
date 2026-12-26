@@ -15,10 +15,9 @@ export function hypotenuse(a: number, b: number): number { //| tail-calling func
                                                            //| }
 }
 export const five: number = hypotenuse(3, 4);              //| func @<module-init>() {
-                                                           //|   %0: f64 = const f64 25
-                                                           //|   %1: f64 = intrinsic math.sqrt (%0)
-                                                           //|   global.set @five %1
-                                                           //|   %2: i32 = const i32 1
-                                                           //|   global.set @five$tdz %2
+                                                           //|   %0: f64 = const f64 5
+                                                           //|   global.set @five %0
+                                                           //|   %1: i32 = const i32 1
+                                                           //|   global.set @five$tdz %1
                                                            //|   return
                                                            //| }
