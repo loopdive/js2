@@ -22,6 +22,7 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { registeredI31Difference } from "./number-projection.js";
+import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
@@ -74,7 +75,10 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
           outlineRelationalMissArms(
             specializeNumberRegions(
               mod,
-              outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+              keepSmallIntegers(
+                mod,
+                outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+              ),
               onProject,
             ),
             registeredI31Difference(mod.types),
