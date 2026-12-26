@@ -51,7 +51,7 @@ export function branchOnOperands(fn: IrFunction): IrFunction {
 }
 
 class OperandBranches {
-  private readonly useCounts: Map<IrValueId, number>;
+  private readonly useCounts: ReturnType<typeof useCountsOf>;
   private readonly constants = new Map<IrValueId, boolean>();
   private readonly effects = new Map<IrInstr, IrEffects>();
   private valueCount: number;
