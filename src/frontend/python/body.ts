@@ -4,6 +4,7 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
+import { isOptionalValue, isOptional, unboxed } from "./optionals.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
@@ -26,6 +27,8 @@ export interface PythonValue {
   readonly id: IrValueId;
   /** For an `int`. */
   readonly range?: IntRange;
+  /** For a value that can be None: it surely is not. */
+  readonly isPresent?: true;
 }
 
 export type ListValue = PythonValue & { readonly type: ListType };
@@ -61,6 +64,11 @@ export interface Lowering {
   condition(body: PythonBody, expression: Expression): IrValueId;
 }
 
+/** Stands among the bound names for: the variable `name` is not None. */
+const presenceOf = (name: string): string => `${name} is not None`;
+/** Stands among the bound names for: the variable `name` has a value of the type of `place`. */
+const versionOf = (name: string, { type }: Place): string => `${name}: ${type}`;
+
 export class PythonBody {
   bound: Bound;
   readonly loops: Loop[] = [];
@@ -75,7 +83,10 @@ export class PythonBody {
   inferred: Inference | undefined;
   /** In a generator. */
   suspension: Suspension | undefined;
-  private readonly places = new Map<string, Place>();
+  /** How many `try` with handlers are around this place. */
+  guards = 0;
+  /** A variable of a function without types has a place for each type of its values. */
+  private readonly places = new Map<string, readonly Place[]>();
   /** How often the text assigns each local variable; the module's own code has none. */
   private readonly assignments: Map<string, number>;
   private readonly globals: ReadonlySet<string>;
@@ -110,7 +121,7 @@ export class PythonBody {
     const constant = this.constants.get(name);
     if (constant) return constant.kind === "none";
     const type = this.typeOf(name);
-    return type === undefined || isInstance(type) ? undefined : false;
+    return type === undefined || isInstance(type) || isOptional(type) ? undefined : false;
   }
 
   /** Whether a name is a variable here, whatever else it could mean. */
@@ -146,6 +157,12 @@ export class PythonBody {
   }
 
   private valueOf(name: string, at: Node): PythonValue {
+    const value = this.held(name, at);
+    return isOptionalValue(value) && this.bound?.has(presenceOf(name)) ? unboxed(this, value) : value;
+  }
+
+  /** The value as the variable `name` holds it. */
+  private held(name: string, at: Node): PythonValue {
     const place = this.placeOf(name);
     if (this.constants.has(name)) refuse(`'${name}' is None or a function here, which is no value`, at);
     if (!place) return refuse(`the name '${name}' is not defined`, at);
@@ -167,9 +184,10 @@ export class PythonBody {
 
   /** The local variables that surely have a value here and can change. */
   get slots(): readonly { readonly name: string; readonly type: ValueType; readonly slot: number }[] {
-    return [...this.places].flatMap(([name, place]) =>
-      place.kind === "slot" && this.bound?.has(name) ? { name, type: place.type, slot: place.slot } : [],
-    );
+    return [...this.places.keys()].flatMap((name) => {
+      const place = this.placeOf(name);
+      return place?.kind === "slot" && this.bound?.has(name) ? { name, type: place.type, slot: place.slot } : [];
+    });
   }
 
   /** Lower code with variables of its own, `names`, which hide those outside. */
@@ -241,13 +259,58 @@ export class PythonBody {
     if (name === this.initialization?.self && this.places.has(name)) refuse(`'${name}' cannot change here`, at);
     if (this.constants.has(name) && !once) refuse(`'${name}' may have a value of another type behind this`, at);
     this.constants.delete(name);
-    const place = this.placeOf(name) ?? this.define(name, value, at, once);
+    const place = this.placeFor(name, value, at, once);
     if (place.type !== value.type)
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);
+    this.forget([name]);
     this.bind(name);
+    if (this.hasVersions) this.bind(versionOf(name, place));
+    if (value.isPresent && this.changesOnlyHere(name)) this.learn([name]);
     if (place.kind === "value") return;
     if (place.kind === "slot") this.writeSlot(place.slot, value);
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
+  }
+
+  /** From here on, the variables `names` are not None. */
+  learn(names: readonly string[]): void {
+    if (this.bound && names.length) this.bound = new Set([...this.bound, ...names.map(presenceOf)]);
+  }
+
+  /** Forget what the code has found out about variables that it can change before it comes back here. */
+  forget(names: readonly string[]): void {
+    const changed = new Set(names.map(presenceOf));
+    if (this.bound) this.bound = new Set([...this.bound].filter((name) => !changed.has(name)));
+  }
+
+  /** What `lower` answers where `names` are not None. */
+  where<T>(names: readonly string[], lower: () => T): T {
+    const { bound } = this;
+    this.learn(names);
+    const answer = lower();
+    this.bound = bound;
+    return answer;
+  }
+
+  /** Whether no other code changes the variable `name`. */
+  changesOnlyHere(name: string): boolean {
+    return this.isLocal(name) || (!this.owner && !this.module.changedByFunctions.has(name));
+  }
+
+  isLocal(name: string): boolean {
+    return this.assignments.has(name);
+  }
+
+  /** `name` always stands for `constant` here, which is no value. */
+  define(name: string, constant: Constant): void {
+    this.constants.set(name, constant);
+    this.bind(name);
+  }
+
+  /** Whether the variable `name` can get a value of another type than it has. */
+  canChangeType(name: string): boolean {
+    if (!this.hasVersions || !this.isLocal(name) || this.suspension) return false;
+    // Code that is translated already, or a handler, can still ask for the value that is there.
+    return !this.bound?.has(name) || !(this.loops.length || this.guards);
   }
 
   /** The type the variable already has. */
@@ -314,9 +377,25 @@ export class PythonBody {
   }
 
   private placeOf(name: string): Place | undefined {
-    if (this.assignments.has(name)) return this.places.get(name);
+    if (this.assignments.has(name)) {
+      const places = this.places.get(name);
+      return places?.find((place) => this.bound?.has(versionOf(name, place))) ?? places?.at(-1);
+    }
     const variable = this.module.variable(name);
     return variable && { kind: "global", ...variable };
+  }
+
+  private get hasVersions(): boolean {
+    return this.owner?.constants !== undefined;
+  }
+
+  /** The place for a new value of the variable `name`. */
+  private placeFor(name: string, value: PythonValue, at: Node, once: boolean): Place {
+    const place = this.placeOf(name);
+    if (!place) return this.declare(name, value, at, once);
+    if (place.type === value.type || !this.canChangeType(name)) return place;
+    if (this.bound) this.bound = new Set([...this.bound].filter((each) => each !== versionOf(name, place)));
+    return this.places.get(name)!.find(({ type }) => type === value.type) ?? this.declare(name, value, at, once);
   }
 
   private declareSlot(name: string, storage: IrType): number {
@@ -328,7 +407,7 @@ export class PythonBody {
     );
   }
 
-  private define(name: string, value: PythonValue, at: Node, once: boolean): Place {
+  private declare(name: string, value: PythonValue, at: Node, once: boolean): Place {
     const { type } = value;
     if (!this.assignments.has(name)) {
       if (this.owner) refuse(`the module does not assign the global variable '${name}'`, at);
@@ -342,7 +421,7 @@ export class PythonBody {
             type,
             slot: this.declareSlot(name, ownStorage(type)),
           };
-    this.places.set(name, place);
+    this.places.set(name, [...(this.places.get(name) ?? []), place]);
     return place;
   }
 }

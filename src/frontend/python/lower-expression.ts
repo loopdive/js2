@@ -17,8 +17,19 @@ import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } 
 import { iterableCall, sort } from "./iteration.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { calculated, floatConstant, intConstant, MAX_INT, negated, numberOf } from "./numbers.js";
+import {
+  boxed,
+  isNothing,
+  isOptional,
+  isOptionalValue,
+  nothing,
+  nothingOf,
+  type OptionalValue,
+  presentWhere,
+  unboxed,
+} from "./optionals.js";
 import { runtimeCall } from "./runtime-calls.js";
-import type { ArithmeticOperator, Expression, ExpressionOf, Node } from "./syntax.js";
+import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
 import { textOf } from "./texts.js";
 import { isTuple, newTuple } from "./tuples.js";
 import { irTypeOf, isList, isNumeric, listOf, type ValueType } from "./types.js";
@@ -69,7 +80,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   none: (body, at, expected) =>
     expected && isInstance(expected)
       ? none(body, expected)
-      : refuse("None is only supported where an instance of a class is expected: name: 'C | None' = None", at),
+      : refuse("None needs a type here: name: int | None = None", at),
   str: (body, at) => {
     // The runtime's strings are UTF-16: only without surrogates does one element stand for one character.
     if (/[\ud800-\udfff]/.test(at.value)) refuse("characters beyond U+FFFF are not supported", at);
@@ -79,7 +90,10 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     at.name === "__name__" && !body.isVariable(at.name) ? textConstant(body, "__main__") : body.read(at.name, at),
   list: (body, at, expected) => {
     if (at.elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
-    let element = expected && isList(expected) ? expected.element : undefined;
+    let element =
+      expected && isList(expected)
+        ? expected.element
+        : withNone(body, at.elements, (each) => lowerExpression(body, each));
     const values = at.elements.map((each) => {
       const value = lowerExpression(body, each, element);
       element ??= value.type;
@@ -106,8 +120,12 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   or: (body, at) => shortCircuit(body, at),
   comparison: (body, at) => {
     const next = (left: PythonValue, index: number): PythonValue => {
-      const right = lowerExpression(body, at.operands[index + 1]!, left.type);
-      const result = comparison(body, at.operators[index]!, left, right, at);
+      const operand = at.operands[index + 1]!;
+      const operator = at.operators[index]!;
+      const missing = comparedToNothing(body, operator, left, operand);
+      if (missing && index + 1 === at.operators.length) return missing;
+      const right = lowerExpression(body, operand, left.type);
+      const result = comparison(body, operator, left, right, at);
       if (index + 1 === at.operators.length) return result;
       return body.choose(
         "bool",
@@ -119,14 +137,21 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     return next(lowerExpression(body, at.operands[0]!), 0);
   },
   conditional: (body, at, expected) => {
-    const known = decided(body, at.condition);
-    if (known !== undefined) return lowerExpression(body, known ? at.whenTrue : at.whenFalse, expected);
+    const { condition, whenTrue, whenFalse } = at;
+    const known = decided(body, condition);
+    if (known !== undefined) return lowerExpression(body, known ? whenTrue : whenFalse, expected);
+    const arm = (value: Expression, outcome: boolean, type: ValueType | undefined) =>
+      body.where(presentWhere(body, condition, outcome), () => lowerExpression(body, value, type));
+    let wanted = expected ?? withNone(body, [whenTrue, whenFalse], (each) => arm(each, each === whenTrue, undefined));
+    // An empty list has the type of the other value.
+    if (!wanted && whenTrue.kind === "list" && !whenTrue.elements.length)
+      wanted = typeBy(body, () => arm(whenFalse, false, undefined));
     return chosen(
       body,
       at,
-      lowerCondition(body, at.condition),
-      () => lowerExpression(body, at.whenTrue, expected),
-      (type) => lowerExpression(body, at.whenFalse, type),
+      lowerCondition(body, condition),
+      () => arm(whenTrue, true, wanted),
+      (type) => arm(whenFalse, false, type),
     );
   },
   attribute: (body, at) => {
@@ -152,7 +177,47 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
 
 /** `expected`: the type the context asks for, which only an empty list and None need. */
 export function lowerExpression(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue {
-  return (LOWER[expression.kind] as Lower<Expression["kind"]>)(body, expression, expected);
+  const lower = LOWER[expression.kind] as Lower<Expression["kind"]>;
+  if (!expected || !isOptional(expected)) return lower(body, expression, expected);
+  if (nothingOf(body, expression) === expected.nothing) return nothing(body, expected);
+  // The parts of a condition become optional themselves.
+  const value = lower(body, expression, expression.kind === "conditional" ? expected : expected.element);
+  return value.type === expected.element ? boxed(body, expected, value) : value;
+}
+
+/** The type of what `lower` gives, whose code is thrown away. */
+function typeBy({ builder }: PythonBody, lower: () => PythonValue): ValueType {
+  let type!: ValueType;
+  builder.collectBodyInstrs(() => {
+    type = lower().type;
+  });
+  return type;
+}
+
+/** The type that holds each of `values` if one of them is None and another one is not. */
+function withNone(
+  body: PythonBody,
+  values: readonly Expression[],
+  lower: (value: Expression) => PythonValue,
+): ValueType | undefined {
+  const other = values.find(({ kind }) => kind !== "none");
+  if (!other || values.every(({ kind }) => kind !== "none")) return undefined;
+  const type = typeBy(body, () => lower(other));
+  return isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
+}
+
+/** `value is None`, or the same for another nothing; undefined for a comparison of two values. */
+function comparedToNothing(
+  body: PythonBody,
+  operator: ComparisonOperator,
+  value: PythonValue,
+  other: Expression,
+): PythonValue | undefined {
+  const missing = ["is", "is not", "==", "!="].includes(operator) ? nothingOf(body, other) : undefined;
+  const id = missing === undefined ? undefined : isNothing(body, value, missing);
+  if (id === undefined) return undefined;
+  const isNegated = operator === "is not" || operator === "!=";
+  return { type: "bool", id: isNegated ? body.builder.emitUnary("i32.eqz", id, irBool()) : id };
 }
 
 /** Whether `expression` is true, whose parts can be of different types. */
@@ -162,7 +227,10 @@ export function lowerCondition(body: PythonBody, expression: Expression): IrValu
     return builder.emitUnary("i32.eqz", lowerCondition(body, expression.operand), irBool());
   if (expression.kind !== "and" && expression.kind !== "or") return truth(body, lowerExpression(body, expression));
   const left = lowerCondition(body, expression.left);
-  const right = (): IrValueId => lowerCondition(body, expression.right);
+  const right = (): IrValueId =>
+    body.where(presentWhere(body, expression.left, expression.kind === "and"), () =>
+      lowerCondition(body, expression.right),
+    );
   return expression.kind === "and"
     ? body.choose("bool", left, right, () => left).id
     : body.choose("bool", left, () => left, right).id;
@@ -243,11 +311,14 @@ interface Arm {
 
 function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonValue {
   const left = lowerExpression(body, at.left);
-  const right = (): PythonValue => lowerExpression(body, at.right, left.type);
+  const isAnd = at.kind === "and";
+  // `left or right` is only `left` if that is not None.
+  const type = !isAnd && isOptionalValue(left) ? left.type.element : left.type;
+  const kept = (): PythonValue => (type !== left.type ? unboxed(body, left as OptionalValue) : left);
+  const right = (): PythonValue =>
+    body.where(presentWhere(body, at.left, isAnd), () => lowerExpression(body, at.right, type));
   const condition = truth(body, left);
-  return at.kind === "and"
-    ? chosen(body, at, condition, right, () => left)
-    : chosen(body, at, condition, () => left, right);
+  return isAnd ? chosen(body, at, condition, right, kept) : chosen(body, at, condition, kept, right);
 }
 
 /** Undefined: the call returns None. */
@@ -256,6 +327,7 @@ export function lowerCall(body: PythonBody, at: ExpressionOf<"call">): PythonVal
   if (callee.kind === "attribute") return lowerAttributeCall(body, at, callee);
   if (callee.kind !== "name") return refuse("only a function can be called by its name", at);
   const constant = body.constants.get(callee.name);
+  if (constant && body.isLocal(callee.name)) body.checkBound(callee.name, callee);
   if (constant?.kind === "function") return callNamed(body, constant.module, constant.name, at);
   if (body.isVariable(callee.name)) return refuse(`'${callee.name}' is a variable, no function`, at);
   return callNamed(body, body.module, callee.name, at);

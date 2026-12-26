@@ -6,12 +6,14 @@ import { meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
-import { decided } from "./generic.js";
+import { constantOf, decided } from "./generic.js";
 import { guarded } from "./handlers.js";
 import { iteratorOf, lowerIterable } from "./iteration.js";
 import { advance, current } from "./iterators.js";
 import { forEach, whileLoop } from "./loops.js";
 import { lowerAs, lowerCall, lowerCondition, lowerExpression, operated } from "./lower-expression.js";
+import { assignedNames } from "./names.js";
+import { nothingOf, presentWhere } from "./optionals.js";
 import { raise } from "./raising.js";
 import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
 import { isForeignField, isPattern, store, targetOf, targetType } from "./targets.js";
@@ -72,6 +74,11 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
       assignEach(body, target, value, !nested);
       return;
     }
+    const constant = target.kind === "name" && constantOf(body, target.name, value);
+    if (constant) {
+      body.define(target.name, constant);
+      return;
+    }
     const lowered = annotation
       ? lowerAs(body, value, body.typeNamed(annotation), "the value", isForeignField(body, target))
       : valueFor(body, target, value);
@@ -94,23 +101,32 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     const cond = conditionOf(body, statement, then);
     const before = body.bound;
-    const thenCode = lowerBlock(body, then);
+    const [ifTrue, ifFalse] = [true, false].map((outcome) => presentWhere(body, condition, outcome));
+    body.learn(ifTrue!);
+    const thenCode = lowerBlock(body, returnsEmpty(body, condition, then) ? [emptyReturn(then[0]!)] : then);
     const afterThen = body.bound;
     body.bound = before;
+    body.learn(ifFalse!);
     const elseCode = lowerBlock(body, otherwise);
     body.bound = meet(afterThen, body.bound);
     body.builder.emitIfStmt({ cond, then: thenCode, else: elseCode });
   },
   while: (body, statement) => {
     const { condition, body: statements } = statement;
+    body.forget(assignedNames([statement]).locals);
     whileLoop(
       body,
       () => conditionOf(body, statement, statements),
-      () => lowerStatements(body, statements, true),
+      () => {
+        body.learn(presentWhere(body, condition, true));
+        lowerStatements(body, statements, true);
+      },
       condition.kind === "bool" && condition.value,
     );
   },
-  for: (body, { target, iterable, body: statements }) => {
+  for: (body, statement) => {
+    const { target, iterable, body: statements } = statement;
+    body.forget(assignedNames([statement]).locals);
     const { suspension } = body;
     if (!suspension?.isIn(statements)) {
       forEach(body, iterable, (value) => {
@@ -139,7 +155,10 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     const { returns, owner, builder, inferred } = body;
     if (!owner) return refuse("'return' outside of a function", at);
     if (inferred) {
-      inferred.add(at.value && at.value.kind !== "none" ? lowerExpression(body, at.value).type : "None", at);
+      const nothing = at.value ? nothingOf(body, at.value) : "None";
+      if (at.value && isEmptyList(at.value)) inferred.addEmpty(at);
+      else if (nothing === undefined) inferred.add(lowerExpression(body, at.value!).type, at);
+      else inferred.addNothing(nothing, at);
       builder.emitEarlyReturn(null);
     } else if (returns !== "None") {
       const value = at.value ?? { kind: "none", position: at.position };
@@ -184,8 +203,30 @@ function assignEach(
 /** The value of `value`, which is assigned to `target`. */
 function valueFor(body: PythonBody, target: Expression, value: Expression): PythonValue {
   const known = targetType(body, target);
+  if (target.kind === "name" && body.canChangeType(target.name)) return lowerExpression(body, value, known);
   return known ? lowerAs(body, value, known, "the value", isForeignField(body, target)) : lowerExpression(body, value);
 }
+
+const isEmptyList = (value: Expression): boolean => value.kind === "list" && !value.elements.length;
+
+/**
+ * Whether `if condition: then` is `if not result: return result` for a list of the library's code, whose elements can be
+ * of another type than those of the list that the function returns otherwise.
+ */
+function returnsEmpty(body: PythonBody, condition: Expression, [first, ...more]: readonly Statement[]): boolean {
+  if (!body.owner?.constants || condition.kind !== "not" || condition.operand.kind !== "name") return false;
+  if (more.length || first?.kind !== "return" || first.value?.kind !== "name") return false;
+  const { name } = condition.operand;
+  const type = body.typeOf(name);
+  const isParameter = body.owner.definition.parameters.some((parameter) => parameter.name === name);
+  return first.value.name === name && !isParameter && type !== undefined && isList(type);
+}
+
+const emptyReturn = ({ position }: Node): Statement => ({
+  kind: "return",
+  value: { kind: "list", elements: [], position },
+  position,
+});
 
 function bindClass(body: PythonBody, { name, methods }: ClassDefinition): void {
   for (const method of methods) body.bind(methodName(name, method.name));

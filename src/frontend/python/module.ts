@@ -20,6 +20,7 @@ import type {
   Parameter,
   Statement,
 } from "./syntax.js";
+import type { OptionalType, OptionalTypes } from "./optionals.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
@@ -66,6 +67,7 @@ export interface ModuleStorage {
    */
   readonly raise: ((builder: IrFunctionBuilder, name: IrValueId, message: IrValueId) => void) | undefined;
   readonly tuples: TupleTypes;
+  readonly optionals: OptionalTypes;
   /** The program has a `try`, so exceptions are objects. */
   readonly canHandle: boolean;
   /** What an import from a file of the program stands for, under its local names. */
@@ -123,6 +125,8 @@ export class PythonModule {
       if (origin === "program" && statement.kind === "import" && this.isOwnFunction(statement.module))
         refuse(`'${statement.module}' is defined twice`, statement);
   }
+
+  private changed: ReadonlySet<string> | undefined;
 
   get isPrelude(): boolean {
     return this.origin === "prelude";
@@ -304,7 +308,7 @@ export class PythonModule {
       case "optional": {
         const type = this.typeOf(annotation.type, element);
         // Every instance can be None.
-        return isInstance(type) ? type : refuse(`'${type} | None' is not supported`, annotation);
+        return isInstance(type) ? type : this.storage.optionals.of(type);
       }
       case "iterator":
         return refuse(`'${annotation.name}' is only supported as what a function with 'yield' returns`, annotation);
@@ -328,6 +332,10 @@ export class PythonModule {
     }
   }
 
+  optionalOf(element: ValueType): OptionalType {
+    return this.storage.optionals.of(element);
+  }
+
   tupleOf(elements: readonly ValueType[]): TupleType {
     return this.storage.tuples.of(elements);
   }
@@ -349,6 +357,11 @@ export class PythonModule {
 
   /** The names that a function assigns through `global`. */
   get changedByFunctions(): ReadonlySet<string> {
+    this.changed ??= this.namesChanged();
+    return this.changed;
+  }
+
+  private namesChanged(): ReadonlySet<string> {
     const bodies = [...this.definitions.values()].flatMap((definition) =>
       definition.kind === "function" ? [definition.body] : [],
     );

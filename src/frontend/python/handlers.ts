@@ -6,7 +6,8 @@ import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { asked, caught } from "./exception-values.js";
 import { handledBy } from "./exceptions.js";
-import { deletedNames } from "./names.js";
+import { failureOf } from "./generic.js";
+import { assignedNames, deletedNames } from "./names.js";
 import { throwAgain } from "./raising.js";
 import type { ExceptionHandler, Statement, StatementOf } from "./syntax.js";
 import { I32, irTypeOf } from "./types.js";
@@ -15,18 +16,29 @@ import { I32, irTypeOf } from "./types.js";
 type LowerNested = (statements: readonly Statement[]) => void;
 
 export function guarded(body: PythonBody, statement: StatementOf<"try">, lower: LowerNested): void {
+  const { cleanup, handlers, otherwise } = statement;
+  body.forget(assignedNames([statement]).locals);
+  if (settled(body, statement, lower)) return;
   if (!body.module.canHandle)
     refuse(
       `'try' in a ${body.module.raise ? "file that TypeScript imports" : "module of the library"} is not supported`,
       statement,
     );
-  const { cleanup, handlers, otherwise } = statement;
   if (body.suspension?.isIn(cleanup ? [statement] : [...handlers.flatMap((each) => each.body), ...otherwise]))
     refuse("'yield' in an 'except', an 'else' or with a 'finally' is not supported", statement);
-  if (!cleanup) {
-    handled(body, statement, lower);
-    return;
-  }
+  body.guards++;
+  if (cleanup) finished(body, statement, cleanup, lower);
+  else handled(body, statement, lower);
+  body.guards--;
+}
+
+/** A `try` with the `finally` `cleanup`. */
+function finished(
+  body: PythonBody,
+  statement: StatementOf<"try">,
+  cleanup: readonly Statement[],
+  lower: LowerNested,
+): void {
   const { builder, bound: before } = body;
   const deleted = deletedNames(cleanup);
   let after: Bound;
@@ -43,6 +55,21 @@ export function guarded(body: PythonBody, statement: StatementOf<"try">, lower: 
   body.handled.pop();
   body.bound = after && body.bound && new Set([...after, ...body.bound]);
   builder.emitTry({ body: code, finallyBody });
+}
+
+/** Emit a `try` that is known to go one way, which needs no handler; false for any other. */
+function settled(body: PythonBody, statement: StatementOf<"try">, lower: LowerNested): boolean {
+  const { body: statements, cleanup, handlers, otherwise } = statement;
+  const failure = cleanup ? undefined : failureOf(body, statements);
+  if (failure === undefined) return false;
+  if (!failure) {
+    [statements, otherwise].forEach(lower);
+    return true;
+  }
+  const handler = handlers.find(({ type }) => handledBy(type, () => false)?.includes(failure) ?? true);
+  if (!handler || handler.name !== undefined) return false;
+  lower(handler.body);
+  return true;
 }
 
 /** All but the `finally`. */

@@ -11,6 +11,7 @@ import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, rangeOf } from "./numbers.js";
+import { isOptionalValue, mapped } from "./optionals.js";
 import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
@@ -205,6 +206,10 @@ export function truth(body: PythonBody, value: PythonValue): IrValueId {
   if (value.type === "bool") return value.id;
   const { builder } = body;
   if (isInstanceValue(value)) return isNotNone(body, value);
+  if (isOptionalValue(value)) {
+    const no = (): IrValueId => truthConstant(body, false).id;
+    return mapped(body, value, "bool", (inside) => truth(body, inside), no).id;
+  }
   if (isIterator(value.type)) return truthConstant(body, true).id;
   const size = length(body, value);
   return size === undefined

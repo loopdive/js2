@@ -6,18 +6,22 @@
 import { boundArguments } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { builtin } from "./builtins.js";
+import { isInstance } from "./classes.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
-import { elementOf } from "./iterators.js";
+import { elementOf, isIterator } from "./iterators.js";
 import { ITERABLES_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
-import type { Expression, ExpressionOf, FunctionDefinition, Node } from "./syntax.js";
+import { valuesOf } from "./names.js";
+import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
 import { keyOf, type ValueType } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
 export type Constant =
   | { readonly kind: "none" }
   /** What `name` means in `module`: a function or a class of the program, of the library or of Python itself. */
-  | { readonly kind: "function"; readonly module: PythonModule; readonly name: string };
+  | { readonly kind: "function"; readonly module: PythonModule; readonly name: string }
+  /** An `object()` that stands for a missing value, or `...`; the name says which one. */
+  | { readonly kind: "sentinel"; readonly name: string };
 
 export interface GenericFunction {
   readonly module: PythonModule;
@@ -30,7 +34,11 @@ export type ArgumentType = ValueType | Constant;
 export const isConstant = (type: ArgumentType): type is Constant => typeof type === "object" && "kind" in type;
 
 const nameOf = (constant: Constant): string =>
-  constant.kind === "none" ? "None" : `${constant.module.name}.${constant.name}`;
+  constant.kind === "none"
+    ? "None"
+    : constant.kind === "sentinel"
+      ? constant.name
+      : `${constant.module.name}.${constant.name}`;
 
 /** The same text for the same function. */
 export const argumentKey = (type: ArgumentType): string => (isConstant(type) ? nameOf(type) : keyOf(type));
@@ -86,15 +94,44 @@ function called(
 
 function argumentOf(body: PythonBody, value: Expression, lower: (expression: Expression) => PythonValue): Argument {
   if (value.kind === "none") return { kind: "none" };
-  if (value.kind !== "name") return lower(value);
+  if (value.kind === "ellipsis") return { kind: "sentinel", name: "..." };
+  return (value.kind === "name" && functionNamed(body, value)) || lower(value);
+}
+
+/** The function or another constant that `value` stands for. */
+function functionNamed(body: PythonBody, value: ExpressionOf<"name">): Constant | undefined {
   const { name } = value;
   const { module } = body;
   const constant = body.constants.get(name);
-  if (constant) return constant;
-  if (body.isVariable(name)) return lower(value);
+  if (constant || body.isVariable(name)) return constant;
   if (module.isOwnFunction(name)) body.useOfCallee({ module, name }, value);
-  else if (!builtin(name)) return lower(value);
+  else if (!builtin(name)) return undefined;
   return { kind: "function", module, name };
+}
+
+/** What `name` always is in a function without types, whose statement `name = value` this is; undefined for a variable. */
+export function constantOf(body: PythonBody, name: string, value: Expression): Constant | undefined {
+  const { owner } = body;
+  if (!owner?.constants) return undefined;
+  const isSame = (other: Expression): boolean =>
+    value.kind === "name" ? other.kind === "name" && other.name === value.name : other === value;
+  if (!valuesOf(owner.definition.body, name)?.every(isSame)) return undefined;
+  if (value.kind === "name") return functionNamed(body, value);
+  if (value.kind !== "call" || value.callee.kind !== "name" || value.callee.name !== "object" || value.args.length)
+    return undefined;
+  return { kind: "sentinel", name: `${owner.module.name}.${owner.definition.name}.${name}` };
+}
+
+/** Whether `statements` surely raise an exception, whose name this is, or surely none (""); undefined: only the run knows. */
+export function failureOf(body: PythonBody, statements: readonly Statement[]): string | undefined {
+  const [first, more] = statements;
+  if (!body.owner?.constants || more || first!.kind !== "assign" || first!.target.kind !== "name") return undefined;
+  const { value } = first as StatementOf<"assign">;
+  if (value.kind !== "call" || value.callee.kind !== "name" || value.callee.name !== "len") return undefined;
+  const [of] = value.args;
+  const type = of?.kind === "name" ? body.typeOf(of.name) : undefined;
+  if (type === undefined || isInstance(type)) return undefined;
+  return isIterator(type) ? "TypeError" : "";
 }
 
 /** What `condition` surely is in a function made for a call, by the types alone, such as whether a name is None. */
@@ -107,9 +144,16 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
   if (!body.owner?.constants || condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
   const [operator] = condition.operators;
   const [left, right] = condition.operands;
-  if ((operator !== "is" && operator !== "is not") || left!.kind !== "name" || right!.kind !== "none") return undefined;
-  const isNone = body.isNone(left!.name);
+  if ((operator !== "is" && operator !== "is not") || left!.kind !== "name") return undefined;
+  const isNone = right!.kind === "ellipsis" ? isMissing(body, left!.name) : body.isNone(left!.name);
+  if (right!.kind !== "ellipsis" && right!.kind !== "none") return undefined;
   return isNone === undefined ? undefined : isNone === (operator === "is");
+}
+
+/** Whether the parameter `name` has its default `...`. */
+function isMissing(body: PythonBody, name: string): boolean {
+  const constant = body.constants.get(name);
+  return constant?.kind === "sentinel" && constant.name === "...";
 }
 
 /** `_gives_float(name)` in `iterables.ts`; undefined for another call. */

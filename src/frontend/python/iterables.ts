@@ -93,10 +93,10 @@ def _float_sum(iterable, total):
         total = next_total
     return total + lost if lost != 0.0 and abs(lost) <= 1.7976931348623157e308 else total
 
-def _least(iterable, key=None, default=None):
+def _least(iterable, key=None, default=...):
     items = iter(iterable)
     if not _advance(items):
-        if default is None:
+        if default is ...:
             raise ValueError("min() iterable argument is empty")
         return default
     best = _current(items)
@@ -113,10 +113,10 @@ def _least(iterable, key=None, default=None):
             best_key = each_key
     return best
 
-def _greatest(iterable, key=None, default=None):
+def _greatest(iterable, key=None, default=...):
     items = iter(iterable)
     if not _advance(items):
-        if default is None:
+        if default is ...:
             raise ValueError("max() iterable argument is empty")
         return default
     best = _current(items)

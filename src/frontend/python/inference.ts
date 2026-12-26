@@ -1,20 +1,44 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** What a function without types returns. */
+/** What a function without types returns, which its code tells. */
 import { refuse } from "./diagnostics.js";
+import { isInstance } from "./classes.js";
+import type { OptionalTypes } from "./optionals.js";
 import type { Node } from "./syntax.js";
-import type { ResultType } from "./types.js";
+import { isList, type ResultType, type ValueType } from "./types.js";
 
 export class Inference {
-  private found: ResultType | undefined;
+  private found: ValueType | undefined;
+  /** What it returns where it has no value: None, or an `object()`. */
+  private nothing: string | undefined;
+
+  private empty: Node | undefined;
+
+  constructor(private readonly optionals: OptionalTypes) {}
 
   /** The code returns a value of `type` at `at`. */
-  add(type: ResultType, at: Node): void {
+  add(type: ValueType, at: Node): void {
     this.found ??= type;
     if (this.found !== type) refuse(`it returns ${this.found} or ${type}`, at);
   }
 
+  /** The code returns an empty list, which can be one of any type. */
+  addEmpty(at: Node): void {
+    this.empty = at;
+  }
+
+  addNothing(nothing: string, at: Node): void {
+    this.nothing ??= nothing;
+    if (this.nothing !== nothing) refuse(`it returns ${this.nothing} or ${nothing}`, at);
+  }
+
   /** The code of a function that never returns has no value either. */
   get type(): ResultType {
-    return this.found ?? "None";
+    const { found, nothing, empty } = this;
+    if (empty && !(found && isList(found))) refuse("nothing says of what the returned empty list is", empty);
+    if (!found) return "None";
+    // Every instance can be None.
+    return nothing === undefined || (nothing === "None" && isInstance(found))
+      ? found
+      : this.optionals.of(found, nothing);
   }
 }

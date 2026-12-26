@@ -62,6 +62,13 @@ parameter and those the class declares (`x: int`); each has to have its value
 before other code can see the instance. A field that `__init__` of one class
 needs before `__init__` of another gave it a type has to be declared.
 
+## Values that can be None
+
+`int | None` ([#9642](../../../plan/issues/9642-python-optionals.md)) is a reference to a box with the value, or null (`optionals.ts`). Where the code
+has asked (`is None`, `is not None`, `if x`, with `and`, `or`, `not`), the value is used like an `int`; anywhere else an operation on it is refused, as a
+type checker does. That holds for a variable that no other code can change, so not for a field or a variable that a function changes through
+`global`: put it into a variable first.
+
 A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
 to an attribute checks it and raises Python's `AttributeError`.
@@ -103,8 +110,8 @@ handler. `except` asks for the names of the built-in exceptions below the one it
 text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, and its `repr` are refused. After
 `except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
 
-A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple or an iterator stays in
-Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
+A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple, an iterator or a value
+like `int | None` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## Importing a Python file into TypeScript
 
@@ -193,7 +200,8 @@ that only the run knows.
 ([#9621](../../../plan/issues/9621-python-library-from-its-source.md)). Its functions have no types, so `generic.ts` makes one function of the
 program for each combination of argument types that is called, as a C++ template does. What it returns comes from a first translation of its
 code that is thrown away (`inference.ts`). An argument that is None or the name of a function belongs to the combination:
-`key is None` is decided by the compiler, and `key(x)` is a direct call.
+`key is None` is decided by the compiler, and `key(x)` is a direct call. An `object()` that stands for a missing value is None under
+another name. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
 
 A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
 refusal inside of a function stands at the call. These names win over a file of the program with the same name.

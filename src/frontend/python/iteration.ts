@@ -6,6 +6,8 @@ import { newList } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { callGeneric, callInstance } from "./generic.js";
 import { advance, current, elementOf, isIteratorValue, type IteratorValue } from "./iterators.js";
+import { isInstance } from "./classes.js";
+import { boxed, isOptional } from "./optionals.js";
 import { ITERABLES_MODULE } from "./library.js";
 import { callOf, rangeArguments } from "./loops.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
@@ -45,7 +47,7 @@ const nextOf: Call = (body, at) => {
   const iterator = of && body.value(of);
   if (!iterator || more || at.keywords.length || !isIteratorValue(iterator))
     return refuse("next takes an iterator and a value for its end", at);
-  const { element } = iterator.type;
+  const element = iterator.type.element!;
   if (!standard) {
     if (!body.module.canHandle)
       refuse("next without a value for the end is not supported in a file that TypeScript imports", at);
@@ -54,11 +56,14 @@ const nextOf: Call = (body, at) => {
     body.failIf(ended, "_no_next");
     return current(body, iterator);
   }
-  const instead = body.valueAs(standard, element!, "the value for the end");
+  const isNone = standard.kind === "none" && !isInstance(element);
+  const type = isNone ? body.module.optionalOf(element) : element;
+  const instead = body.valueAs(standard, type, "the value for the end");
+  const next = (): PythonValue => current(body, iterator);
   return body.choose(
-    element!,
+    type,
     advance(body, iterator).id,
-    () => current(body, iterator).id,
+    () => (isOptional(type) ? boxed(body, type, next()) : next()).id,
     () => instead.id,
   );
 };

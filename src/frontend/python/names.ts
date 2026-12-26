@@ -58,6 +58,16 @@ export function hasTry(statements: readonly Statement[]): boolean {
   return found;
 }
 
+/** What the statements `name = value` assign; undefined if other statements assign `name` too. */
+export function valuesOf(statements: readonly Statement[], name: string): readonly Expression[] | undefined {
+  const values: Expression[] = [];
+  eachStatement(statements, (statement) => {
+    if (statement.kind === "assign" && !statement.also && namesIn(statement.target).includes(name))
+      if (statement.target.kind === "name") values.push(statement.value);
+  });
+  return assignedNames(statements).locals.filter((each) => each === name).length === values.length ? values : undefined;
+}
+
 /** Whether the code can raise `StopIteration`, which a generator takes. */
 export function raisesStop(code: unknown): boolean {
   if (typeof code !== "object" || code === null) return false;

@@ -12,7 +12,7 @@ import { pythonProgram } from "../src/frontend/python/program.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
-const FIXTURES = ["algorithms", "classes", "exceptions", "iterators", "library", "numbers", "tuples"];
+const FIXTURES = ["algorithms", "classes", "exceptions", "iterators", "library", "numbers", "optionals", "tuples"];
 const NODE = `class Node:
     def __init__(self, value: int, next: "Node | None" = None) -> None:
         self.value = value
@@ -104,7 +104,7 @@ it("refuses what it would not run as Python does", () => {
     "def f(x) -> int:\n    return x": /the parameter 'x' needs a type/,
     "x = []": /an empty list needs a type/,
     "x = [True]": /a list of bool is not supported/,
-    "x = None": /None is only supported where an instance/,
+    "x = None": /None needs a type here/,
     "x = [1]\nx *= 2": /'\*=' on a list/,
     "import math\ndef math() -> int:\n    return 1\nprint(math.sqrt(4.0))": /'math'/,
     [`x = [${"1, ".repeat(10_001)}]`]: /more than 10000 elements/,

@@ -10,6 +10,7 @@ import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
 import type { Annotation, Definition, Expression, ImportedNames } from "../syntax.js";
 import { isIterator } from "../iterators.js";
+import { isOptional } from "../optionals.js";
 import { isTuple } from "../tuples.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
 import { Entries, type Entry } from "./entries.js";
@@ -65,11 +66,11 @@ const staysInPython = (type: ResultType): boolean => {
   if (type === "None") return false;
   return isList(type)
     ? staysInPython(type.element)
-    : isTuple(type) || isIterator(type) || (isInstance(type) && type.module.isPrelude);
+    : isTuple(type) || isIterator(type) || isOptional(type) || (isInstance(type) && type.module.isPrelude);
 };
 const canCross = ({ parameters, returns }: PythonFunction): boolean => ![...parameters, returns].some(staysInPython);
-const isOptional = (annotation: Annotation): boolean =>
-  annotation.kind === "optional" || (annotation.kind === "quoted" && isOptional(annotation.type));
+const takesNone = (annotation: Annotation): boolean =>
+  annotation.kind === "optional" || (annotation.kind === "quoted" && takesNone(annotation.type));
 const elementOf = (annotation: Annotation): Annotation | undefined =>
   annotation.kind === "quoted"
     ? elementOf(annotation.type)
@@ -276,7 +277,7 @@ class FacadeText {
   private typeText(type: ValueType, annotation: Annotation | undefined): string {
     if (typeof type === "string") return SCALARS[type].type;
     if (isList(type)) return `(${this.typeText(type.element, annotation && elementOf(annotation))})[]`;
-    return `$_${type}${!annotation || isOptional(annotation) ? " | null" : ""}`;
+    return `$_${type}${!annotation || takesNone(annotation) ? " | null" : ""}`;
   }
 
   /** The Python value for the value `text` of JavaScript, or a `TypeError` that names its place, `where`. */

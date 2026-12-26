@@ -29,6 +29,7 @@ import {
   type PythonFunction,
   PythonModule,
 } from "./module.js";
+import { isOptional, nothing, OptionalTypes } from "./optionals.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
 import { reporting } from "./exception-values.js";
@@ -91,6 +92,7 @@ export class PythonCode implements ModuleStorage {
   private readonly constructors = new Map<InstanceType, PlacedFunction>();
   private readonly libraries = new Map<string, PythonModule>();
   readonly tuples = new TupleTypes(() => this.classId());
+  readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));
   private classCount = 0;
   /** The names that surely have a value once the module's own code has run. */
   private bound: ReadonlySet<string> = new Set();
@@ -157,9 +159,9 @@ export class PythonCode implements ModuleStorage {
       return type;
     }
     const body = this.openBody(builder, owner);
-    body.inferred = new Inference();
+    body.inferred = new Inference(this.optionals);
     lowerStatements(body, owner.definition.body, false);
-    if (body.bound) body.inferred.add("None", owner.definition);
+    if (body.bound) body.inferred.addNothing("None", owner.definition);
     return body.inferred.type;
   }
 
@@ -355,6 +357,8 @@ export class PythonCode implements ModuleStorage {
     if (!body.bound) builder.terminate({ kind: "unreachable" });
     else if (returns === "None") builder.terminate({ kind: "return", values: [] });
     else if (isInstance(returns)) builder.terminate({ kind: "return", values: [none(body, returns).id] });
+    else if (isOptional(returns) && returns.nothing === "None")
+      builder.terminate({ kind: "return", values: [nothing(body, returns).id] });
     else refuse(`${name}() can end without returning a value of type ${returns}`, definition);
     return builder.finish();
   }

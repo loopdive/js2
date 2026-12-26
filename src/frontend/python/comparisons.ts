@@ -7,6 +7,7 @@ import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isSame, nameOf, ordered, orderOf, raiseNoOrder } from "./instances.js";
 import { compared, textsOrdered } from "./numbers.js";
+import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import type { ComparisonOperator, Expression, OrderComparison } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { irTypeOf, isList, isNumeric, type ValueType } from "./types.js";
@@ -71,6 +72,8 @@ function equal(
   if (isInstanceValue(left) && left.type === right.type)
     return unless(body, isNegated, isSame(body, left, { ...right, type: left.type }));
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
+  if (isOptionalValue(left)) return unless(body, isNegated, equalOptional(body, left, right, at));
+  if (isOptionalValue(right)) return unless(body, isNegated, equalOptional(body, right, left, at));
   return refused(operator, left, right, at);
 }
 
@@ -87,6 +90,11 @@ function inOrder(
   if (isInstanceValue(left) && left.type === right.type)
     return ordered(body, operator, left, { ...right, type: left.type }, at) ?? refused(operator, left, right, at);
   return refused(operator, left, right, at);
+}
+
+function equalOptional(body: PythonBody, left: OptionalValue, right: PythonValue, at: Expression): IrValueId {
+  const missing = (): IrValueId => (isOptionalValue(right) ? isMissing(body, right) : truthConstant(body, false).id);
+  return mapped(body, left, "bool", (inside) => equalElements(body, inside, right, at), missing).id;
 }
 
 function equalTuples(body: PythonBody, left: TupleValue, right: TupleValue, at: Expression): IrValueId {
@@ -150,6 +158,8 @@ function orderedElements(
 /** Whether the values are surely of two kinds. Instances of two classes can both be None. */
 function areUnlike(left: ValueType, right: ValueType): boolean {
   if (isInstance(left) && isInstance(right)) return false;
+  // Two of them can both be None.
+  if (isOptional(left) || isOptional(right)) return false;
   return kindOf(left) !== kindOf(right);
 }
 

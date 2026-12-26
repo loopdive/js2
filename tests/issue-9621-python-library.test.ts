@@ -71,7 +71,7 @@ it("refuses a call at its own place", () => {
     [`${list}bisect.insort(h, 1, y=2)`]: /has no parameter 'y'/,
     [`${list}bisect.bisect(h, None)`]: /'x' is None or a function here/,
     [`${list}print(heapq.merge(h, h))`]: /heapq\.merge\(\) is not supported/,
-    [`${list}print(heapq.nsmallest(1, h))`]: /line 4, .*the module heapq: the function 'object'/,
+    [`${list}print(heapq.nsmallest(1, range(3)))`]: /line 4, .*the function 'range'/,
     "from heapq import nope": /heapq\.nope is not supported/,
     "from heapq import *": /'import \*' is not supported/,
     "def f() -> None:\n    heappop([1])\nf()\nfrom heapq import heappop": /f\(\) may run before 'heappop' has a value/,
