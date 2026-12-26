@@ -85,6 +85,9 @@ exports.resolve = exports.join;`,
   ),
 };
 
+/** Begins the name of a test that React expects to fail in this build. */
+export const GATED = "[GATED, SHOULD FAIL] ";
+
 export const REACT_JEST_SHIM = String.raw`
 function __jestText(value) {
   if (typeof value === "string") return value;
@@ -171,9 +174,15 @@ Object.assign(jest, {
   setTimeout: () => jest,
 });
 
-expect.assertions = (count) => { __jestExpected = __upstreamAssertion + count; };
-expect.hasAssertions = () => {};
+/** How many assertions the running test must make, where it says so. */
 let __jestExpected;
+expect.assertions = (count) => { __jestExpected = count; };
+function __jestCheckAssertions() {
+  const expected = __jestExpected;
+  __jestExpected = undefined;
+  if (expected !== undefined && expected !== __upstreamAssertion)
+    throw new Error("expected " + expected + " assertions, not " + __upstreamAssertion);
+}
 
 /** What the modules know as "Error". A production build throws numbers, which React's tests turn into texts again. */
 let __reactError = Error;
@@ -221,7 +230,9 @@ function __reactSetup(consoleMock, featureFlags) {
   jest.useFakeTimers();
   const { patchConsoleMethods, resetAllUnexpectedConsoleCalls, assertConsoleLogsCleared } = __jestRun(consoleMock);
   patchConsoleMethods({ includeLog: true });
+  beforeEach(() => { __jestExpected = undefined; });
   beforeEach(resetAllUnexpectedConsoleCalls);
+  afterEach(__jestCheckAssertions);
   afterEach(assertConsoleLogsCleared);
   globalThis.__assertConsoleLogsCleared = assertConsoleLogsCleared;
   globalThis.__resetAllUnexpectedConsoleCalls = resetAllUnexpectedConsoleCalls;
@@ -230,7 +241,7 @@ function __reactSetup(consoleMock, featureFlags) {
 /** A test whose condition does not hold must fail. */
 function _test_gate(condition, name, callback) {
   if (gate(condition)) return test(name, callback);
-  test("[GATED, SHOULD FAIL] " + name, async () => {
+  test("${GATED}" + name, async () => {
     let didError = false;
     const onError = () => { didError = true; };
     if (typeof window === "object") window.addEventListener("error", onError);
@@ -246,11 +257,11 @@ function _test_gate(condition, name, callback) {
   });
 }
 
-const __jestGlobals = (names) => names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+const __jestGlobals = (names) => names.map((name) => [name, Object.hasOwn(globalThis, name), globalThis[name]]);
 function __jestSetGlobals(globals) {
-  for (const [name, property] of globals) {
-    if (property === undefined) delete globalThis[name];
-    else Object.defineProperty(globalThis, name, property);
+  for (const [name, isSet, value] of globals) {
+    if (!isSet) delete globalThis[name];
+    else if (globalThis[name] !== value) globalThis[name] = value;
   }
 }
 
@@ -269,6 +280,7 @@ function __jestRunFiles(ids, globals) {
       __jestMocks = mocks;
       __jestCache = new Map();
       __jestSetGlobals(own);
+      jest.useRealTimers();
       jest.useFakeTimers();
     };
     const first = __upstreamTests.length;

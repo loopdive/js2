@@ -12,12 +12,14 @@ import {
   type PageRequest,
   WINDOW,
   type Wire,
+  CONVERSION,
 } from "../shared/contracts/page-abi.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { type ElementDescription, ProgramElements } from "./page-elements.js";
 import { hostError } from "./thrown-value.js";
 import { pageExchange } from "./page-line.js";
 import {
+  conversionKey,
   copyOfBytes,
   type Holder,
   isBytes,
@@ -325,12 +327,15 @@ export class PageHost {
     return (wire as readonly Wire[]).map((entry) => this.fromProgram(entry));
   }
 
-  /** What converts the record is no entry of it, as in a class. */
+  /** What converts the record is a member of it, but no entry, as in a class. */
   private recordOf(entries: Readonly<Record<string, Wire>>): object {
     const descriptors = Object.entries(entries).map(([key, wire]) => {
-      const value = this.fromProgram(wire);
-      const enumerable = typeof value !== "function" || !(key in Object.prototype);
-      return [key, { value, enumerable, writable: true, configurable: true }] as const;
+      const isEntry = !key.startsWith(CONVERSION);
+      const name = isEntry ? key : conversionKey(key.slice(CONVERSION.length));
+      return [
+        name,
+        { value: this.fromProgram(wire), enumerable: isEntry, writable: true, configurable: true },
+      ] as const;
     });
     return Object.defineProperties({}, Object.fromEntries(descriptors));
   }

@@ -55,4 +55,7 @@ export const isIterator = (value: Holder): boolean => tagOf(value).endsWith(" It
 export const keyOf = (member: string): string =>
   member === ITERATOR ? (Symbol.iterator as unknown as string) : member;
 
+/** The key of what converts an object: `toString`, `valueOf` or `Symbol.toPrimitive`. */
+export const conversionKey = (name: string): string | symbol => (name === "toPrimitive" ? Symbol.toPrimitive : name);
+
 export const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));

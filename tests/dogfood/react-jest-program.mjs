@@ -120,13 +120,11 @@ class ModuleGraph {
     const isPublished = !id.startsWith(this.suiteRoot);
     const code = isPublished ? transformPublished(id, this.build) : transformSource(id, this.build);
     this.modules.set(id, code);
-    const resolved = code.replace(REQUIRES, (text, _quote, specifier) => {
+    for (const [, , specifier] of code.matchAll(REQUIRES)) {
       const target = this.resolve(specifier, id);
       if (target) this.add(target);
       else this.missing.add(specifier);
-      return text;
-    });
-    this.modules.set(id, resolved);
+    }
   }
 
   /** The names under which each module may require others. */

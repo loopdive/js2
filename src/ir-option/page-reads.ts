@@ -56,6 +56,8 @@ class GlobalThisReads {
   /** The page's names behind a dot, and those behind `globalThis` itself. */
   private readonly members: ts.Identifier[] = [];
   readonly direct: ts.Identifier[] = [];
+  /** What the program reads of its window by the window's name. */
+  private readonly ofWindow = new Set<string>();
   /** The files that name `globalThis`; where one does more than read its members, another name may stand for it. */
   private readonly files = new Set<ts.SourceFile>();
   private isRenamed = false;
@@ -76,9 +78,10 @@ class GlobalThisReads {
   /** Notes the member `name`, and says whether it is one of `globalThis` itself. */
   addMember(name: ts.Identifier, { expression }: ts.PropertyAccessExpression): boolean {
     this.members.push(name);
-    const isDirect = ts.isIdentifier(expression) && expression.text === "globalThis";
-    if (isDirect) this.direct.push(name);
-    return isDirect;
+    const holder = ts.isIdentifier(expression) ? expression.text : undefined;
+    if (holder === "globalThis") this.direct.push(name);
+    if (holder === "window" || holder === "self") this.ofWindow.add(name.text);
+    return holder === "globalThis";
   }
 
   /** The names that need a copy of the page's value, of those that `isGlobal` finds in the page. */
@@ -90,6 +93,10 @@ class GlobalThisReads {
   replaced(isGlobal: (name: string) => boolean): Set<string> {
     const assigned = this.own.filter(({ parent }) => isAssigned(parent as ts.Expression)).map(({ text }) => text);
     return new Set([...assigned, ...(this.isRenamed ? this.texts : [])].filter(isGlobal));
+  }
+
+  isOfWindow(name: string): boolean {
+    return this.ofWindow.has(name);
   }
 
   addText(text: string): void {
@@ -140,6 +147,7 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   };
 
   const warnings: PageWarning[] = [];
+  const replacements: ts.Identifier[] = [];
   const reads: { readonly file: ts.SourceFile; readonly name: ts.Identifier }[] = [];
   const ofGlobal = new GlobalThisReads();
   const warnUnreached = (at: ts.Identifier): void => {
@@ -154,7 +162,9 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
     } else if (ts.isIdentifier(node) && symbolOf(node.text)) {
       const { text: name, parent } = node;
       if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
-        if (ofGlobal.addMember(node, parent) && isAssigned(parent) && !isReplaceable(name)) warnUnreached(node);
+        if (ofGlobal.addMember(node, parent) && isAssigned(parent)) replacements.push(node);
+      } else if (ts.isPropertyAssignment(parent) && parent.name === node) {
+        ofGlobal.addText(name);
       } else if (valueSymbol(node, checker) === symbolOf(name)) {
         if (isAssigned(node)) {
           assigned.add(name);
@@ -165,6 +175,7 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
     ts.forEachChild(node, (child) => visit(file, child));
   };
   for (const file of files) visit(file, file);
+  for (const at of replacements) if (!isReplaceable(at.text) || ofGlobal.isOfWindow(at.text)) warnUnreached(at);
 
   const byFile = new Map<string, Set<string>>();
   for (const { file, name } of reads.filter(({ name }) => declarationOf(name.text)))

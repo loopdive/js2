@@ -16,6 +16,7 @@ export function texts() {
   image.setAttribute("alt", Object.create({ toString: () => "inherited" })); out.push(image.getAttribute("alt"));
   div.title = { toString: () => "own" }; out.push(div.title);
   div.id = {}; out.push(div.id);
+  div.lang = { [Symbol.toPrimitive]: (hint) => hint }; out.push(div.lang);
   image.width = new Size(); out.push(image.width);
   for (const value of [Object.create(null), { toString() { throw new RangeError("mine"); } }])
     try { div.lang = value; out.push(div.lang); } catch (error) { out.push(error.name); }
@@ -25,7 +26,10 @@ export function details() {
   let keys = "";
   addEventListener("sent", (event) => { keys = Object.keys(event.detail).join(); });
   dispatchEvent(new CustomEvent("sent", { detail: new Day("a") }));
-  return keys;
+  let word;
+  addEventListener("back", (event) => { word = event.detail.toString() + event.detail.word; });
+  dispatchEvent(new CustomEvent("back", { detail: { word: "a", toString() { return "T"; } } }));
+  return keys + word;
 }
 export function replaced() {
   const input = document.body.appendChild(document.createElement("input"));
@@ -47,6 +51,9 @@ export function ownGlobals() {
   out.push(new Headers({}).mine, new Node().mine, new URLSearchParams().mine, globalThis.Headers === Own);
   globalThis.Headers = headers; globalThis.Node = node; put("URLSearchParams", params);
   out.push(Headers === headers, document.body instanceof Node);
+  if (!globalThis.IntersectionObserver) globalThis.IntersectionObserver = Own;
+  Object.assign(globalThis, { fetch: () => "mine" });
+  out.push(new IntersectionObserver().mine, fetch("/x"));
   return out.join();
 }
 let chunk = "";
@@ -65,6 +72,7 @@ export function iterated() {
   for (const [name, value] of headers.entries()) out.push(name + value);
   out.push([...headers.keys()], Array.from(headers.values()), new Map(headers).size);
   out.push(new URLSearchParams("x=1").entries().next().value, headers.keys().map((name) => name + name).toArray());
+  out.push(new Headers(headers.entries()).get("b"), [...new Map([[1, 2]]).keys()]);
   out.push([Symbol.iterator in Object(headers), typeof headers[Symbol.iterator], typeof document.body[Symbol.iterator]]);
   return out.join();
 }`;
@@ -74,11 +82,11 @@ describe.each(["standalone", "linear"] as const)("#9760 objects for the page on 
     const result = await compileApart(PROGRAM, { ir: true, target, allowJs: true, fileName: "page.js" });
     expect(result.errors).toEqual([]);
     const { api } = run(result, { ReadableStream }, new JSDOM(""));
-    expect(api.texts!()).toBe("2020-01-01|inherited|own|[object Object]|7|TypeError|RangeError");
-    expect(api.details!()).toBe("text");
+    expect(api.texts!()).toBe("2020-01-01|inherited|own|[object Object]|string|7|TypeError|RangeError");
+    expect(api.details!()).toBe("textTa");
     expect(api.replaced!()).toBe("inputinput,77,true");
-    expect(api.ownGlobals!()).toBe("true,true,1,1,1,true,true,true");
-    expect(api.iterated!()).toBe("a1,b2,a1,b2,a,b,1,2,2,x,1,aa,bb,true,function,undefined");
+    expect(api.ownGlobals!()).toBe("true,true,1,1,1,true,true,true,1,mine");
+    expect(api.iterated!()).toBe("a1,b2,a1,b2,a,b,1,2,2,x,1,aa,bb,2,1,true,function,undefined");
     expect(api.givenAway!()).toBe("0,0,1");
     await vi.waitFor(() => expect(api.read!()).toBe("false,1,2,3"));
   });

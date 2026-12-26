@@ -154,6 +154,8 @@ export const REPLY = { none: 0, read: 1, lost: 2 } as const;
 
 /** The member `Symbol.iterator`, whose name is no text. */
 export const ITERATOR = "@@iterator";
+/** Begins the key of a function in a record that converts the record and is no entry of it: `@@toString`. */
+export const CONVERSION = "@@";
 
 /** `object` is 0 and `member` is empty where they say nothing. */
 export type PageRequest =

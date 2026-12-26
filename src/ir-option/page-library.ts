@@ -4,6 +4,7 @@
  * `page-abi.ts` says what it sends to the page.
  */
 import {
+  CONVERSION,
   EXCHANGE_CALL,
   ITERATOR,
   KEPT_TEXT,
@@ -85,9 +86,14 @@ const ITERATORS = {
 `,
   helper: `
 class PageIterator extends Iterator {
-  constructor(id) { super(); this.${B}id = id; }
+  constructor(id) {
+    super();
+    Object.defineProperty(this, "${B}id", { value: id });
+  }
   next() { return ask(${operation("call")}, this.${B}id, "next", []); }
 }
+`,
+  toPage: `  if (value instanceof PageIterator) return objectOf(value.${B}id);
 `,
   fromPage: `    case ${TAG.iterator}: return new PageIterator(value.content);
 `,
@@ -96,10 +102,13 @@ class PageIterator extends Iterator {
 /** (#9760) The page has a copy of an object without its class. Where it needs a text or a number, the object says which. */
 const CONVERSIONS = `
 function addConversions(entries, value) {
-  if (value.toString !== Object.prototype.toString && !Object.hasOwn(value, "toString"))
-    entries.push("toString", () => value.toString());
-  if (value.valueOf !== Object.prototype.valueOf && !Object.hasOwn(value, "valueOf"))
-    entries.push("valueOf", () => value.valueOf());
+  const { toString, valueOf, [Symbol.toPrimitive]: toPrimitive } = value;
+  const isOwn = (name) => Object.prototype.propertyIsEnumerable.call(value, name);
+  if (toString !== Object.prototype.toString && !isOwn("toString"))
+    entries.push("${CONVERSION}toString", toString && (() => value.toString()));
+  if (valueOf !== Object.prototype.valueOf && !isOwn("valueOf"))
+    entries.push("${CONVERSION}valueOf", valueOf && (() => value.valueOf()));
+  if (toPrimitive) entries.push("${CONVERSION}toPrimitive", (hint) => value[Symbol.toPrimitive](hint));
   return entries;
 }
 `;
@@ -347,13 +356,12 @@ for (const name of ${JSON.stringify([...names])}) {
 }
 `;
 
-/** (#9760) What a program puts into such a member of `globalThis` is also what the name alone stands for. */
-const replaceable = (name: string): string => `if (${pageGlobal(name)} !== undefined)
-  Object.defineProperty(globalThis, "${name}", {
-    configurable: true,
-    get: () => ${pageGlobal(name)},
-    set: (value) => { ${pageGlobal(name)} = value; },
-  });`;
+/** (#9760) What a program puts into such a member of `globalThis`, as a polyfill does, its name alone stands for too. */
+const replaceable = (name: string): string => `Object.defineProperty(globalThis, "${name}", {
+  configurable: true,
+  get: () => ${pageGlobal(name)},
+  set: (value) => { ${pageGlobal(name)} = value; },
+});`;
 
 /** (#9699) Read when the program asks for it: a program may lack the global that it asks its window for. */
 const windowGlobal = (name: string): string =>
@@ -434,7 +442,7 @@ function toPage(value) {
   if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(toPage);
   if (value instanceof Error) return new Tagged(${TAG.error}, [String(value.name), String(value.message), false]);
-${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}  const entries = Object.keys(value).flatMap((key) => [key, toPage(value[key])]);
+${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}${when("iterators", ITERATORS.toPage)}  const entries = Object.keys(value).flatMap((key) => [key, toPage(value[key])]);
   return new Tagged(${TAG.record}, ${when("conversions", "addConversions(entries, value)", "entries")});
 }
 

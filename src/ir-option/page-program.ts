@@ -17,8 +17,11 @@ import {
 import { runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
+/** The methods that answer an iterator. */
+const ITERATED = new Set(["entries", "keys", "values"]);
+
 /** What gives an object a text or a number of its own. */
-const CONVERTED = new Set(["toString", "valueOf", "Date"]);
+const CONVERTED = new Set(["toString", "valueOf", "toPrimitive", "Date"]);
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
 
@@ -55,7 +58,7 @@ function pageMembers(library: ts.SourceFile): Map<string, PageMember> {
   for (const member of interfaces.flatMap(({ members }) => [...members]))
     if (member.name && ts.isIdentifier(member.name)) add(member.name.text, kindOf(member), member.getText(library));
   // TypeScript declares these apart, in lib.dom.iterable.
-  for (const name of ["entries", "keys", "values"]) add(name, "method", `${name}(): Iterator`);
+  for (const name of ITERATED) add(name, "method", `${name}(): Iterator`);
   return all;
 }
 
@@ -88,12 +91,15 @@ function memberName(node: ts.Node): ts.Identifier | ts.StringLiteralLike | undef
   return ts.isIdentifier(name) ? name : undefined;
 }
 
-/** Whether `node` reads a member of a built-in, such as `Object.keys`. */
+/** Whether `node` reads a member of a built-in, such as `Object.keys`, or an iterator of a `Map` or the like. */
 function isOfRealm(node: ts.Node, checker: ts.TypeChecker): boolean {
-  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression)) return false;
-  const { text } = node.expression;
-  const isBuiltIn = text !== "globalThis" && GLOBAL_VALUE_NAMES.has(text);
-  return isBuiltIn && checker.getSymbolAtLocation(node.expression)?.declarations?.every(isAmbient) === true;
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const { expression, name } = node;
+  const isLanguages = (symbol: ts.Symbol | undefined): boolean =>
+    symbol?.declarations?.every((of) => isAmbient(of) && !isDomDeclaration(of)) === true;
+  if (ITERATED.has(name.text) && isLanguages(checker.getTypeAtLocation(expression).symbol)) return true;
+  if (!ts.isIdentifier(expression) || expression.text === "globalThis") return false;
+  return GLOBAL_VALUE_NAMES.has(expression.text) && isLanguages(checker.getSymbolAtLocation(expression));
 }
 
 /** Whether `node` names an entry of a page's object that takes any name, such as `dataset`. */

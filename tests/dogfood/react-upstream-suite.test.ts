@@ -142,6 +142,7 @@ describe("things", () => {
     });
     const report = JSON.parse(out);
     expect(report.extraction.filesWithoutResultDetail).toEqual([]);
+    expect(report.extraction.failedTogether).toEqual([]);
     expect(report.compile.validated).toBe(report.compile.modules);
     expect(report.results.scored).toBeGreaterThanOrEqual(FLOORS[name].scored);
     expect(report.results.passed).toBeGreaterThanOrEqual(FLOORS[name].passed);

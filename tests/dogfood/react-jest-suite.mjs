@@ -10,6 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { reactJestProgram } from "./react-jest-program.mjs";
+import { GATED } from "./react-jest-shim.mjs";
 import { installReactTestEnvironment } from "./react-test-environment.mjs";
 import { setupReactPackages, setupReactUpstreamSuite } from "./setup-react-upstream-suite.mjs";
 import {
@@ -61,9 +62,14 @@ function inPrograms(modulesOf) {
   return programs;
 }
 
-/** What `result`, of a program of many files, says about `file`: the name of each test begins with its file. */
+/**
+ * What `result` says about `file`: the name of each test begins with its file. A test that React expects to fail in
+ * this build is left out, because it would pass with any fault of js2.
+ */
 function ofFile(result, file) {
-  const own = result.native.names.flatMap((name, index) => (name.startsWith(`${file} > `) ? [index] : []));
+  const own = result.native.names.flatMap((name, index) =>
+    name.startsWith(`${file} > `) && !name.includes(GATED) ? [index] : [],
+  );
   const pick = (run) => {
     if (!run?.names) return run;
     const [names, statuses, errors] = [run.names, run.statuses, run.errors].map((all) =>
@@ -75,6 +81,7 @@ function ofFile(result, file) {
 }
 
 const passes = ({ statuses }) => statuses.filter(Boolean).length;
+const passedNames = ({ result: { native } }) => native.names.filter((_name, index) => native.statuses[index]);
 
 /**
  * @param {"react" | "react-dom"} name
@@ -91,11 +98,18 @@ async function runReactJestSuite(name, { quiet = false, only = "" } = {}) {
   // A file without a test that can pass here is not worth compiling.
   const runs = [];
   const scorable = new Map();
+  const missing = {};
+  const alone = [];
+  let gated = 0;
   for (const file of selectedFiles) {
-    const { source, sizes } = reactJestProgram([file], setup);
-    const run = await runUpstreamFile(file, async () => ({
+    const { source, sizes, missing: missingOfFile } = reactJestProgram([file], setup);
+    if (missingOfFile.length > 0) missing[file] = missingOfFile;
+    const all = await runUpstreamFile(file, async () => ({
       native: await onPage(() => runNative(join(GENERATED, `${basename(file, ".js")}.ts`), source)),
     }));
+    const run = ofFile(all.result, file);
+    gated += all.result.native.count - run.result.native.count;
+    alone.push(...passedNames(run));
     if (passes(run.result.native) > 0) scorable.set(file, sizes);
     else runs.push(run);
   }
@@ -128,6 +142,8 @@ async function runReactJestSuite(name, { quiet = false, only = "" } = {}) {
   }
 
   const report = summarizeUpstreamRuns({ name: `${name}@${pin.tag}`, pin, testFiles, selectedFiles, runs, programs });
+  const together = new Set(runs.flatMap(passedNames));
+  Object.assign(report.extraction, { gated, missing, failedTogether: alone.filter((name) => !together.has(name)) });
   const reportPath = join(HERE, "report", `${name}-upstream-suite.json`);
   writeUpstreamReport(reportPath, report);
   log(`[dogfood] ${report.summary.headline}`);
