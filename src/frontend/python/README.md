@@ -70,6 +70,15 @@ Not supported: inheritance, other special methods, class variables, properties,
 decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
 generators, slices, and everything else.
 
+## A Python file as a program
+
+`compileMulti({ "main.py": text }, "main.py")` compiles a file that starts the program, as the
+[playground](https://js2.loopdive.com/playground/?example=python/primes.py) does
+([#9877](../../../plan/issues/9877-python-in-the-playground.md)). It may be one [without types](#programs-without-types),
+and import other Python files beside it then. `__name__` is `__main__` there and the name of the file
+in one that is imported. The host can call its functions; no `main` is called by itself. An exception that nobody catches
+is an `Error`.
+
 ## Importing a Python file into TypeScript
 
 ```ts
@@ -159,7 +168,13 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
-- WasmGC backend only.
+- A program that calls kernels compiles for the WasmGC backend only.
+
+A program that starts with a Python file and has no other files than Python takes this way by itself if the typed
+frontend refuses it ([#9886](../../../plan/issues/9886-python-without-types-in-the-playground.md)), as in the
+playground. Without kernels, `imported/` takes the residual program like any typed one, for both backends; with them,
+`compileWithKernels` does. If both ways refuse a program, the message is that of the evaluation, which knows more of the
+language. A Python file that TypeScript imports needs types: its callers are not known to it.
 
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
 that only the run knows.

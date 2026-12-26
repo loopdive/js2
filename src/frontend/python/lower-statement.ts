@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's statements as IR. */
-import { RAISED_MARK } from "../../shared/contracts/python-raised.js";
+import { RAISED_MARK } from "../../shared/contracts/native-output.js";
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";

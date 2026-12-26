@@ -335,6 +335,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const python = await withPythonModules({ ...provided, files });
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  if (python.withKernels) {
+    const { compileWithKernels } = await import("../compiler/python-program.js");
+    return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
+  }
   const isCommand = isWasiCommand(options);
   const program = await withNodeModules(python.program, {
     isForNode: options.platform === "node",
@@ -361,7 +365,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);
-  const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
+  const isPython = isPythonFile(given.entry);
+  const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
@@ -439,7 +445,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       })),
     ],
     // The bridge adds a statement and exports of its own.
-    hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),
+    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
