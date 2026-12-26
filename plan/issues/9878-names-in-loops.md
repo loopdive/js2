@@ -62,7 +62,7 @@ them, any property may be the one, as before.
 - esbuild's bundles of CommonJS files. There a UMD wrapper asks `typeof exports === "object"`, and its other branch stores
   in the global object.
 
-## Results (2026-12-26, base main `b531bc09c`, four-core cloud VM)
+## Results (2026-12-26, base main `19559ff71`, four-core cloud VM)
 
 Property reads that are known to run no getter, by the object flow over the whole program:
 
@@ -74,9 +74,12 @@ Property reads that are known to run no getter, by the object flow over the whol
 
 The rest are Acorn's own getters and the exports of the bundle. Small programs in the style of webpack and Rolldown work too.
 
-- **Speed of the compiled Acorn: no measurable change.** No pass uses the proof yet; that is the next step.
-- **Size:** the minified bundle grows from 1,612,949 to 1,984,657 bytes, about what the unbundled module takes: its functions
-  get versions for the types that are known now. The bundle that is one module is byte-identical.
+- **Speed:** the minified bundle, which wraps everything in a function, parses its own source in 55.4 ms instead of 68.7 ms
+  (best of ten; median 57.3 and 69.5). The types known now give its functions versions of their own.
+- **Cost of that:** its size grows from 1,613,054 to 1,984,762 bytes, about what the unbundled module takes, and compiling
+  it with `-O3` from 40 to 67 s.
+- The bundle that is one module is byte-identical: no pass uses the proof about getters yet. That is the next step.
+- 805 small programs (`scripts/prepared-byte-identity.mts`) are byte-identical to main.
 
 ## Review
 

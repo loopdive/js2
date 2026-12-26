@@ -43,7 +43,8 @@ export class Statements {
       const { flow, valueHere } = this.evaluation;
       const values = this.evaluation.expression(node.expression);
       this.#assignLoop(node.initializer, flow.iterate(values, node, { isAwaited: node.awaitModifier !== undefined }));
-      this.#eachTurn(node, flow.givesElements(values, node) ? listedNames(node.expression, valueHere) : undefined);
+      const names = listedNames(node.expression, valueHere);
+      this.#eachTurn(node, names && flow.givesElements(values, node) ? names : undefined);
     } else if (api.isWithStatement(node)) {
       this.evaluation.stores.scopeObjects.add(this.evaluation.expression(node.expression));
       this.statement(node.statement);
