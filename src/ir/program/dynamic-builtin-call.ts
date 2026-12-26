@@ -24,7 +24,7 @@ import { argumentOf, builtinFunctionHelper } from "./dynamic-realm-calls.js";
 import { proxyCall } from "./dynamic-proxy-invocation.js";
 import { heldStringStaticIds, stringStaticTests } from "./dynamic-string-statics.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 import { wrapsFunction } from "./prototype-chain-links.js";
 
 /** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, `Atomics.wait`'s and `Reflect.set`'s four. */
@@ -104,10 +104,17 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
   return builtinMethodChain(b, variadic, fixed, CARRIER)(instr.result!);
 }
 
-/** Whether the callee is a proxy, answering its [[Call]]. */
+/**
+ * Whether the callee is a proxy, answering its [[Call]], or a value of the proxy kind that is no function, whose answer is
+ * the TypeError. (#9756) A built-in that inherits from a proxy is of that kind too: the ladder answers it.
+ */
 function proxyTest(b: FunctionMethodBuilders, call: CallerCall): BuiltinMethodTest {
   const { instr, callee, receiver, argumentVector } = call;
   const cond = b.fresh();
-  const instrs = wrapsFunction(b, callee, cond);
+  const notCallable: Arm = (r) => {
+    const callable = b.callable(instr, callee);
+    return [...callable.instrs, { kind: "unary", op: "i32.eqz", rand: callable.cond, result: r, resultType: BOOLEAN }];
+  };
+  const instrs = wrapsFunction(b, callee, cond, notCallable);
   return { instrs, cond, answer: proxyCall(b, instr, callee, receiver, argumentVector) };
 }
