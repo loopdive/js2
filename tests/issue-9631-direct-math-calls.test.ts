@@ -90,4 +90,22 @@ describe("#9631 methods of Math", { timeout: 120_000 }, () => {
         `keys, Object.values({}), ${DIRECT}`,
       ),
     ));
+
+  it("are looked up in a with body", async () => {
+    const source = program(
+      "function within(o) { with (o) { return Math.sqrt(16); } }",
+      `within({ Math: { sqrt() { return 7; } } }), within({}), ${DIRECT}`,
+    );
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
+  });
+
+  it("are looked up where another realm's Math is read, as code may find the program's own the same way", async () => {
+    const source = program(
+      `var $262 = { createRealm() { return typeof __js2wasm_create_realm === "function" ? __js2wasm_create_realm() : undefined; } };
+       var other = $262.createRealm(), found = { global() { return super.valueOf(); } }.global;
+       found().Math.sqrt = function () { return 7; };`,
+      "a.length(), Math.sqrt(16)",
+    );
+    expect((await run(source)).answer).toBe("7,7");
+  });
 });

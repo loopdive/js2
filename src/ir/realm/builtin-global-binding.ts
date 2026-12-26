@@ -338,7 +338,16 @@ function builtinGlobalFacts(
   // One answer per program, before any caller's closed sites are known: literal code counts as code that may write.
   for (const name of own) if (mayWriteKey(name, NO_SITES)) live.add(name);
   let globalsMayEscape: boolean | undefined;
+  // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
+  // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
+  const stored = new Set([...own, ...namesOfOtherRealms(sourceFiles)]);
   let mathIsUnreached: boolean | undefined;
+  const isUnreached = (name: string): boolean =>
+    name === "Math" && (mathIsUnreached ??= isMathUnreached(sourceFiles, stored));
+  const keepsMember = (name: string, member: ts.PropertyAccessExpression): boolean =>
+    writtenKeys?.has(member.name.text) === false &&
+    !escaped.has(name) &&
+    (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
   // The TS binder can expose a cancelled block function as a global in another Script.
   // Its declaration still belongs to that other Script's block, never this read's scope.
   const hasBinding = (id: ts.Identifier): boolean => {
@@ -420,17 +429,12 @@ function builtinGlobalFacts(
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
         !runsAfterUnseenCode(identifier.getSourceFile()) &&
-        ((identifier.text === "Math" && (mathIsUnreached ??= isMathUnreached(sourceFiles))) ||
-          (writtenKeys?.has(member.name.text) === false &&
-            !escaped.has(identifier.text) &&
-            (!(written.has(identifier.text) || writesArraysByKey) || isDirectMathCallee(member)))) &&
+        (isUnreached(identifier.text) || keepsMember(identifier.text, member)) &&
         pristine(identifier)
       );
     },
     mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
-    // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
-    // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
-    globalNames: { stored: new Set([...own, ...namesOfOtherRealms(sourceFiles)]), live },
+    globalNames: { stored, live },
   };
   byRepeated.set(repeated, facts);
   return facts;

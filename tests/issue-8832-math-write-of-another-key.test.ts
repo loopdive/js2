@@ -70,10 +70,10 @@ describe("#8832 — which writes leave Math.floor the built-in", () => {
   it.each([
     ["random", "Math.floor = 1;", "Math.random()", true, true],
     ["pow", "Math.random = 1;", "Math.pow(2, 3)", true, true],
+    ["sinh", "Math.random = 1;", "Math.sinh(x)", true, true],
     ["a spread argument", "Math.random = 1;", "Math.max(...a)", false, true],
     ["an optional call", "Math.random = 1;", "Math.floor?.(1)", false, true],
     ["a method without a direct form", "Math.random = 1;", "Math.hypot(3, 4)", false, true],
-    ["a method whose direct form is not exact", "Math.random = 1;", "Math.sinh(x)", false, true],
     ["an inherited method", "Math.random = 1;", 'Math.hasOwnProperty("floor")', false, true],
     ["JSON", "JSON.parse = 1;", "JSON.stringify(x)", false, true],
     ["Number", "Number.parseInt = 1;", "Number.isNaN(x)", false, true],
