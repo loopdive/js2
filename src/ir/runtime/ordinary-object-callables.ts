@@ -273,13 +273,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
   "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
-  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), (#8692) and whether a
-  // resizable one answers a resizable one.
-  "js.object.transfer-array-buffer": declaration(
-    "js.object.transfer-array-buffer",
-    [EXTERNAL, FLAGS, BOOLEAN],
+  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), and what it answers
+  // (`BUFFER_TRANSFER_MODE`).
+  "js.object.transfer-array-buffer": declaration("js.object.transfer-array-buffer", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
+  // (#9725) An immutable copy of an ArrayBuffer's bytes: from an index, their count, and the end that it must still
+  // reach; and whether a buffer, or the one that a view is on, is immutable.
+  "js.object.buffer-slice-immutable": declaration(
+    "js.object.buffer-slice-immutable",
+    [EXTERNAL, FLAGS, FLAGS, FLAGS],
     [EXTERNAL],
   ),
+  "js.object.buffer-is-immutable": declaration("js.object.buffer-is-immutable", [EXTERNAL], [BOOLEAN]),
   // (#8692) An ArrayBuffer of a checked byte length under a checked maximum (NaN: a fixed length); the TypeError where
   // one has a fixed length; its new checked byte length; whether a TypedArray follows its buffer's length.
   "js.object.create-resizable-array-buffer": declaration(

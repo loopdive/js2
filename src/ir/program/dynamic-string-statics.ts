@@ -4,7 +4,7 @@
  * whole argument vector ({@link STATIC_ANSWERS}): §22.1.2.1 fromCharCode, §22.1.2.2 fromCodePoint and (#8215) §22.1.2.4
  * raw (`dynamic-string-raw.ts`). The first two convert the arguments left to right into one flat UTF-16 buffer
  * ({@link fromCodes}); they differ in the code units one argument writes. (#7682) A site that names fromCharCode with
- * few arguments answers it over them, without a vector ({@link charCodeSiteTests}).
+ * few arguments or known numbers answers it over them, without a vector ({@link charCodeSiteTests}).
  */
 import { NATIVE_STRING_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -172,8 +172,18 @@ export const stringStaticTests = (b: FunctionMethodBuilders, call: CallerCall): 
       identityTest(b, call.instr, stringStaticId(name), call.callee, (r) => STATIC_ANSWERS[name](b, call, r)),
   );
 
-/** The most arguments a site keeps as operands of its own; a longer list is a loop over the vector in the caller. */
-const SITE_ARGUMENTS = 2;
+/** Bound the generated stores. Only a short list can afford general ToNumber
+ * branches. Known Numbers use the same conversion and keep the original f64. */
+function scalarCodes(b: ObjectStaticBuilders, { args }: BuiltinCall): boolean {
+  return (
+    args.length <= 2 ||
+    (args.length <= 64 &&
+      args.every((value) => {
+        const kinds = b.kinds.kindsOf(value);
+        return kinds.length === 1 && kinds[0] === "number";
+      }))
+  );
+}
 
 /** (#7682) The rung of a site that calls the member `name` of its receiver, where that may be String.fromCharCode. */
 export const charCodeSiteTests = (
@@ -181,6 +191,6 @@ export const charCodeSiteTests = (
   call: BuiltinCall,
   name: string | undefined,
 ): (() => BuiltinMethodTest)[] =>
-  name === "fromCharCode" && call.args.length <= SITE_ARGUMENTS && heldStringStatics(b.program).includes(name)
+  name === "fromCharCode" && scalarCodes(b, call) && heldStringStatics(b.program).includes(name)
     ? [() => identityTest(b, call.instr, stringStaticId(name), call.callee, (result) => fromCharCode(b, call, result))]
     : [];

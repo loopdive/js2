@@ -10,7 +10,7 @@ import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { unlessAbstract } from "./dynamic-abstract-constructors.js";
 import { requireBrand } from "./dynamic-builtin-methods.js";
 import { constructValue, whereConstructor } from "./dynamic-function-operations.js";
-import { requireInBounds } from "./dynamic-array-like.js";
+import { requireInBounds, requireMutable } from "./dynamic-array-like.js";
 import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructInCalleesRealm } from "./dynamic-proxy-invocation.js";
@@ -66,7 +66,7 @@ export function typedArrayCreate(
         : {
             boxing: [b.intrinsic(instr, "js.number.box", [args], boxed)],
             values: [boxed],
-            checked: ofLength(b, instr, object, args),
+            checked: (s: IrValueId) => [...requireMutable(b, object), ...ofLength(b, instr, object, args)(s)],
           };
     b.kinds.learn(object, b.functionOperations.objects);
     return [

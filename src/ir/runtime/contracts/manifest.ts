@@ -328,6 +328,14 @@ export type StringConcatManyRuntimeProviderId = (typeof STRING_CONCAT_MANY_RUNTI
  */
 export const STRING_CONCAT_MANY_NATIVE_ARITY = Object.freeze({ min: 3, max: 8 } as const);
 
+/** Every arity of {@link STRING_CONCAT_MANY_NATIVE_ARITY}, in ascending order. */
+export const STRING_CONCAT_MANY_NATIVE_ARITIES: readonly number[] = Object.freeze(
+  Array.from(
+    { length: STRING_CONCAT_MANY_NATIVE_ARITY.max - STRING_CONCAT_MANY_NATIVE_ARITY.min + 1 },
+    (_, index) => STRING_CONCAT_MANY_NATIVE_ARITY.min + index,
+  ),
+);
+
 /**
  * (#3526 F2-S8) The string LITERAL STORAGE seam's requirements — TWO features,
  * one per import NAMESPACE, not one per authority.
@@ -566,6 +574,8 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.view-fixed-length",
   "js.object.create-growable-shared-array-buffer",
   "js.object.grow-shared-array-buffer",
+  "js.object.buffer-slice-immutable",
+  "js.object.buffer-is-immutable",
   "js.object.create-error",
   "js.object.error-to-string",
   "js.object.init-function",
@@ -913,6 +923,8 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.view-fixed-length",
   "native.js.object.create-growable-shared-array-buffer",
   "native.js.object.grow-shared-array-buffer",
+  "native.js.object.buffer-slice-immutable",
+  "native.js.object.buffer-is-immutable",
   "native.js.object.create-error",
   "native.js.object.error-to-string",
   "native.js.object.init-function",

@@ -12,10 +12,10 @@ import { VALUES_BEGIN, VALUES_END } from "../../shared/contracts/value-bridge-ab
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { Collector } from "./collector.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { call, get, I32, i32, op, set, tee, when } from "./emit.js";
-import { BLOCK_SIZE, type MemoryRegions, word } from "./memory-regions.js";
+import { call, get, I32, i32, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
+import { type MemoryRegions, word } from "./memory-regions.js";
 import type { ModuleSink } from "./module-sink.js";
-import { CALL_REGION } from "./static-image.js";
+import { CALL_REGION, REGION_SIZE } from "./static-image.js";
 
 export interface Callee {
   readonly index: number;
@@ -25,7 +25,6 @@ export interface Callee {
 /** What a call allocated and the next one finds (#9441): nothing, objects that must stay in place, or others. */
 export type BetweenCalls = "nothing" | "fixed" | MovingObjects;
 interface MovingObjects {
-  readonly collector: Collector;
   /** The host may call the program while another call waits for it, whose variables the collector cannot see. */
   readonly nested: boolean;
 }
@@ -39,11 +38,11 @@ export class HostRegions {
   readonly #regions: MemoryRegions;
   readonly #allocator: BumpAllocator;
   readonly #keepsNothing: boolean;
-  readonly #collector: Collector | undefined;
+  readonly #collector: Collector;
   /** The global with the region around several calls, or 0; undefined in a module that has none. */
   readonly #around: number | undefined;
-  /** The globals that are not zero while something refers to objects that the collector does not know of. */
-  readonly #busy: number[] = [];
+  /** Those that are not zero while something refers to objects the collector does not know of; see `beforeCall`. */
+  readonly #busy: readonly number[] | undefined;
   /** The global with the top of the heap when the call began, or 0, in a program that keeps nothing. */
   #callStart: number | undefined;
 
@@ -54,18 +53,19 @@ export class HostRegions {
     regions: MemoryRegions,
     allocator: BumpAllocator,
     exported: readonly string[],
+    collector: Collector,
     between: BetweenCalls,
   ) {
     this.#sink = sink;
     this.#types = types;
     this.#regions = regions;
     this.#allocator = allocator;
+    this.#collector = collector;
     if (exported.includes(VALUES_BEGIN)) this.#around = zeroGlobal(sink, "__region_around_calls");
     this.#keepsNothing = between === "nothing";
     if (typeof between === "string") return;
-    this.#collector = between.collector;
-    if (this.#around !== undefined) this.#busy.push(this.#around);
-    if (between.nested) this.#busy.push(zeroGlobal(sink, CALLS_WAITING));
+    const waiting = between.nested ? zeroGlobal(sink, CALLS_WAITING) : undefined;
+    this.#busy = [this.#around, waiting].filter((index) => index !== undefined);
   }
 
   /** The function a host calls as `name`. The program itself calls `callee`. */
@@ -80,7 +80,7 @@ export class HostRegions {
 
   /** `[] -> []`, before any region begins. */
   #collect(): Instr[] {
-    return this.#collector?.beforeCall(this.#busy) ?? [];
+    return this.#collector.beforeCall(this.#busy);
   }
 
   /** `[] -> [results]`: calls `callee` with the parameters of the function around it. */
@@ -92,7 +92,7 @@ export class HostRegions {
   #beginCall(region: number): Instr[] {
     let end = this.#regions.abandon();
     if (this.#around !== undefined)
-      end = [{ op: "global.get", index: this.#around }, tee(region), when(this.#regions.closeInner(region), end)];
+      end = [readGlobal(this.#around), tee(region), when(this.#regions.closeInner(region), end)];
     return [...end, i32(CALL_REGION), set(region), ...this.#regions.begin(region)];
   }
 
@@ -104,13 +104,13 @@ export class HostRegions {
     const { params, results } = callee.signature;
     const { top } = this.#allocator;
     this.#callStart ??= zeroGlobal(this.#sink, "__call_start");
-    const start: Instr = { op: "global.get", index: this.#callStart };
-    const setStart: Instr = { op: "global.set", index: this.#callStart };
+    const start: Instr = readGlobal(this.#callStart);
+    const setStart: Instr = writeGlobal(this.#callStart);
     return this.#sink.helper(`__entry_${callee.index}`, params, results, [], () => [
-      ...[start, when(this.#allocator.release([start])), ...this.#regions.forget()],
+      ...[start, when(this.#allocator.release([start])), ...this.#regions.forget(), ...this.#collect()],
       ...[top, setStart],
       ...this.#forward(callee),
-      ...[top, start, op("i32.ne"), when(this.#allocator.release([start]))],
+      ...this.#allocator.releaseAny(start),
       ...[i32(0), setStart],
     ]);
   }
@@ -145,12 +145,12 @@ export class HostRegions {
     return this.#sink.helper(`__entry_${callee.index}`, params, results, [I32], () => [
       ...this.#collect(),
       ...this.#regions.abandon(),
-      i32(BLOCK_SIZE),
+      i32(REGION_SIZE),
       call(this.#allocator.allocate),
       set(region),
       ...this.#regions.begin(region),
       get(region),
-      { op: "global.set", index: around },
+      writeGlobal(around),
       ...this.#forward(callee),
     ]);
   }
@@ -161,7 +161,7 @@ export class HostRegions {
     const region = params.length;
     return this.#sink.helper(`__entry_${callee.index}`, params, results, [I32], () => [
       ...this.#forward(callee),
-      { op: "global.get", index: around },
+      readGlobal(around),
       set(region),
       get(region),
       when([
@@ -169,9 +169,9 @@ export class HostRegions {
         i32(0),
         this.#regions.giveBack(),
         op("drop"),
-        ...this.#regions.leave(region),
+        ...this.#regions.leave(get(region)),
         i32(0),
-        { op: "global.set", index: around },
+        writeGlobal(around),
       ]),
       // A call of the program may be waiting for the host: it goes on as after any other call from there.
       ...this.#beginCall(region),
