@@ -37,8 +37,6 @@ export interface DetachedGlobalFunctions {
    * aborts. A direct call of `eval` checks this at its own site (`eval/literal-dynamic-code.ts`).
    */
   readonly pinned: readonly string[];
-  /** (#9812) A write or `delete` names the function: a use of the name asks the property, which may be gone. */
-  readonly replaced: readonly string[];
 }
 
 export function detachedGlobalFunctions(
@@ -58,15 +56,13 @@ export function detachedGlobalFunctions(
   const scripts = sourceFiles.filter((file) => !isModuleSourceFile(file));
   const declared = new Set(scripts.flatMap((file) => scriptGlobalDeclarations(file).names));
   const names = [...GLOBAL_FUNCTION_IDS.keys()];
-  const replaced = names.filter((name) => replacesGlobalFunction(checker, sourceFiles, name));
   return {
-    replaced,
     unseeded: names.filter((name) => declared.has(name)),
     pinned: names.filter(
       (name) =>
         !declared.has(name) &&
         called.has(name) &&
-        !replaced.includes(name) &&
+        !replacesGlobalFunction(checker, sourceFiles, name) &&
         mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
     ),
   };

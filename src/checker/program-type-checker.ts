@@ -37,17 +37,19 @@ export function programTypeChecker(program: ts.Program): ts.TypeChecker {
   return checker;
 }
 
-/** Takes the lib's declarations from the symbol of every function that the Script `file` declares at its top. */
+/** Whether `d` declares a function in a declaration file, the library's or the program's. */
+const isAmbientFunction = (d: ts.Declaration): boolean =>
+  ts.isFunctionDeclaration(d) && d.getSourceFile().isDeclarationFile;
+
+/** Takes the ambient declarations from the symbol of every function that the Script `file` declares at its top. */
 function replaceLibFunctions(checker: ts.TypeChecker, file: ts.SourceFile): void {
   for (const statement of file.statements) {
     if (!ts.isFunctionDeclaration(statement) || !statement.name) continue;
     const symbol = checker.getSymbolAtLocation(statement.name);
     // A merged symbol is the checker's own copy, never the binder's, which programs share.
     if (!symbol || (symbol.flags & ts.SymbolFlags.Transient) === 0) continue;
-    const isReplaced = (d: ts.Declaration): boolean =>
-      ts.isFunctionDeclaration(d) && d.getSourceFile().isDeclarationFile;
-    if (symbol.valueDeclaration && isReplaced(symbol.valueDeclaration)) symbol.valueDeclaration = statement;
-    symbol.declarations = symbol.declarations?.filter((declaration) => !isReplaced(declaration));
+    if (symbol.valueDeclaration && isAmbientFunction(symbol.valueDeclaration)) symbol.valueDeclaration = statement;
+    symbol.declarations = symbol.declarations?.filter((declaration) => !isAmbientFunction(declaration));
   }
 }
 

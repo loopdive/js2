@@ -308,12 +308,11 @@ function builtinGlobalFacts(
     patternKeys,
     computedKeys(sourceFiles, replacesByName),
   );
-  const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
-  const live = new Set(replaced.filter((name) => !declaredByScript(name)));
+  const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>
+    new Set([...rebound].filter((name) => builtIns.has(name) && !lexical.has(name) && !declaredByScript(name)));
+  const live = replacedOf(HELD_GLOBALS);
   // (#9812) The realm seeds each global function's property, so a name of one is live without being asked for.
-  const liveFunctions = new Set(
-    [...rebound].filter((name) => GLOBAL_FUNCTION_IDS.has(name) && !lexical.has(name) && !declaredByScript(name)),
-  );
+  const liveFunctions = replacedOf(GLOBAL_FUNCTION_IDS);
   const isBuiltinsProperty = (name: string): boolean => lexical.has(name) || !declaredByScript(name);
   const own = new Set([...[...spelled].filter(isBuiltinsProperty), ...live]);
   const computed = namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, computedKeys(sourceFiles));

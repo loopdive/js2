@@ -30,9 +30,10 @@ itself or nothing. The constructors (`delete Array`, `Math = 3`) already had the
    constructors are (#8762). So `unboundGlobal` answers "the property of the global object" for reads, calls, `typeof`
    and `delete`, which all have their lowering already. One new question, `replacesGlobalFunction`.
 2. `global-function-values.ts`: such a name is no longer _pinned_ (the call that kept the built-in's plan beside a write).
-3. `declared-global-keys.ts`: a deleted property may be missing, so the realm knows the object's own keys then.
-4. `source-plain-objects.ts`: a call of the name goes through a value, so the realm holds the callable functions.
-5. `src/checker/program-type-checker.ts`: TypeScript takes a Script's `function isNaN() {}` for one more overload of the
+3. `declared-global-keys.ts`: the property may be missing (a `delete` counts as a write), so the realm knows the object's own keys then.
+4. `nested-eval-texts.ts`: the script's own `eval` runs no text, also where a text calls it.
+5. `source-plain-objects.ts`: a call of the name goes through a value, so the realm holds the callable functions.
+6. `src/checker/program-type-checker.ts`: TypeScript takes a Script's `function isNaN() {}` for one more overload of the
    library's declaration, which comes first. About 30 places ask a symbol for its declaration, so the symbol is put
    right once, where the checker is made, and none of them changes.
 
@@ -47,6 +48,7 @@ Measured on 2026-12-26 on the branch of issue 9786 with this change, main 1b66e9
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
 - `tests/issue-9812-replaced-global-functions.test.ts` compares 21 programs with Node; 15 of them did not compile.
 
-Left open: `sm/extensions/recursion.js` compiles now, but needs a `catch` for the stack overflow that the engine raises
-(`function e() { e(); } try { e(); } catch (x) {}` stops the program). An access of a declared function by its key
+Left open: beside a script's own `function eval`, a direct `eval(…)` in a text of `Function` does not compile; `sm/extensions/recursion.js` compiles now, but needs a `catch` for the stack overflow that the engine raises
+(`function e() { e(); } try { e(); } catch (x) {}` stops the program). `var parseInt; parseInt("12")`, `class escape {}` and a block function of such a name at the top of a
+Script are refused as before. An access of a declared function by its key
 (`function isNaN() {} this.isNaN()`) stops as before.

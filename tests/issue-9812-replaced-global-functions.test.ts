@@ -40,6 +40,8 @@ describe("#9812 a Script's function with the name of a global one", () => {
     "its value": `function escape() { return 5; } var g = escape; print(g()); print(escape.name);`,
     "called before its place, then written": `function f() { return isNaN(2) + unescape.name; } function isNaN(a) { return a + 1; } function unescape() {} print(f()); isNaN = null; print(isNaN);`,
     "a function of a page": `function alert(a, b) { return a + b; } function close() { return typeof alert; } print(alert(1, "x")); print(close());`,
+    "eval in texts of Function": `function eval(s) { return "mine"; } print(new Function("return (0,eval)('1+1')")()); print(new Function("var e = eval; return e('5')")());`,
+    "eval, then replaced": `function eval(s) { return "mine"; } var f = new Function("return (0,eval)('1+1')"); print(f()); eval = () => "other"; print(f());`,
     "a local one leaves the global one": `function f() { function isNaN() { return 8; } return isNaN(); } print(f()); print(isNaN(NaN));`,
   });
 });

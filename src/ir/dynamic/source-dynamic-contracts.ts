@@ -125,6 +125,7 @@ import {
   programParts,
 } from "../realm-library/program-parts.js";
 import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { detachedGlobalFunctions } from "../realm/global-function-values.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { makesRealms } from "../realm/realm-entry.js";
@@ -1001,10 +1002,13 @@ export function programDynamicContracts(
     evalGlobalNames,
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
-    globalKeyPlan: globalKeyPlans(nativeDynamicLane(policy) ? startupSources : [], sourceGoal, propertyVars, {
-      ...globalNames,
-      ...detachedGlobalFunctions(checker, sourceFiles, literalCallees),
-    }),
+    globalKeyPlan: globalKeyPlans(
+      nativeDynamicLane(policy) ? startupSources : [],
+      sourceGoal,
+      propertyVars,
+      { ...globalNames, ...detachedGlobalFunctions(checker, sourceFiles, literalCallees) },
+      [...GLOBAL_FUNCTION_IDS.keys()].some(globals.replacesFunction),
+    ),
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,

@@ -1007,7 +1007,7 @@ export function programObjects(
  * which reaches no object. `notesFoldedStatic` hears of each folded static of `Object`.
  */
 const realmReader =
-  (globals: SurveyedGlobals, isolatedSymbolBinding: (node: ts.Identifier) => boolean, notesFoldedStatic: () => void) =>
+  (globals: RealmGlobals, isolatedSymbolBinding: (node: ts.Identifier) => boolean, notesFoldedStatic: () => void) =>
   (node: ts.Identifier) => {
     const ctor = realmConstructorId(node.text);
     const object = realmObjectOf(node.text);
@@ -1024,7 +1024,7 @@ type RealmRead = NonNullable<ReturnType<ReturnType<typeof realmReader>>>;
 /** Whether `node` reads the global object: a script's top-level `this`, `globalThis` or a script's property. */
 const readsGlobalObject = (
   node: ts.Node,
-  globals: SurveyedGlobals,
+  globals: RealmGlobals,
   topLevelThis: TopLevelThisPlan,
   readsScriptProperty: (node: ts.Identifier) => boolean,
 ): boolean =>
