@@ -77,9 +77,9 @@ preloadLibFiles(TYPESCRIPT_LIBRARY);
 // Compiled here once, instead of from its text for every program that names it.
 const libraries = [];
 async function prepare() {
-  for (const { library, text } of TEST262_REALM_LIBRARIES) {
+  for (const { library, text, sources } of TEST262_REALM_LIBRARIES) {
     const compiled = decodeLibrary(await compileRealmLibrary(text));
-    libraries.push({ library, kind: "compiled", load: () => compiled, text });
+    libraries.push({ library, kind: "compiled", load: () => compiled, sources });
   }
   // What the first compile reads and builds is stored with it.
   const first = "console.log('' + [1].map((x) => x + 1));";

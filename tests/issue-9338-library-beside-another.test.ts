@@ -25,11 +25,17 @@ describe("#9338 a program on a compiled library", { timeout: 180_000 }, () => {
       loads++;
       return stored;
     };
+    const library = { name: "answer", globals: ["Answer"], members: [] };
+    const other = { name: "other", globals: ["Other"], members: [] };
     supply = {
-      library: { name: "answer", globals: ["Answer"], members: [] },
+      library: { ...library, globals: ["Answer", "Other"] },
       kind: "compiled",
       load,
-      text: TEXT,
+      sources: [
+        { library, kind: "source", text: TEXT },
+        // (#9704) Fails in every program that gets it: none names it.
+        { library: other, kind: "source", text: "throw new Error('other');\nexport {};\n" },
+      ],
     };
   }, 300_000);
   afterAll(() => rmSync(directory, { recursive: true }));
@@ -74,8 +80,8 @@ describe("#9338 a program on a compiled library", { timeout: 180_000 }, () => {
     });
   });
 
-  it("is refused with timers where the library has no text", async () => {
-    await expect(run("setTimeout(() => Answer.of(1), 1);", { ...supply, text: undefined })).rejects.toThrow(
+  it("is refused with timers where the library has no sources", async () => {
+    await expect(run("setTimeout(() => Answer.of(1), 1);", { ...supply, sources: undefined })).rejects.toThrow(
       "a program on the compiled realm library answer can have no other library",
     );
   });

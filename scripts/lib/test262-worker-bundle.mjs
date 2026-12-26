@@ -57,7 +57,7 @@ export async function bundleTest262Worker(outfile) {
     entryPoints: ["scripts/test262-worker.mjs"],
     outfile,
     ...PACKAGE_SCRIPT,
-    plugins: [packageImports, inlineRealmLibraries],
+    plugins: [packageImports, inlineRealmLibraries()],
     metafile: true,
   });
   assertNoBundledCompiler(Object.keys(metafile.inputs), outfile);

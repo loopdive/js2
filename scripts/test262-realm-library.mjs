@@ -38,19 +38,19 @@ export function takesCompiledLibraries(raw) {
 /**
  * `supplies` with each library as the pre-warm step compiled it. A worker reads the file for the first test that names
  * the library. A missing or damaged file fails that test and every later one by name: the text in its place would take
- * the time the runner allows for a whole test. (#9509) A program that needs another library too, such as Intl's, cannot
+ * the time the runner allows for a whole test. (#9509) A program that needs another library too, such as the one of timers, cannot
  * be put on a compiled one: it takes both as text.
  *
- * @param {{ library: object, text: string }[]} supplies
+ * @param {{ library: object, text: string, sources?: object[] }[]} supplies
  * @param {(stored: Uint8Array) => object} decode the compiler's `decodeLibrary`
  */
 export const compiledSupplies = (supplies, decode, place) =>
-  supplies.map(({ library, text }) => {
+  supplies.map(({ library, text, sources }) => {
     // The path names the compiler this process has loaded, whatever is built while it runs.
     const path = realmLibraryPath(library.name, text, place);
     let loaded;
     const load = () => (loaded ??= decode(readFileSync(path)));
-    return { library, kind: "compiled", load, text };
+    return { library, kind: "compiled", load, sources };
   });
 
 function removeDamaged(path, check) {

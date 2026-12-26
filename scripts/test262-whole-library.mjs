@@ -12,8 +12,8 @@ import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 export async function wholeRealmLibraries(intlText) {
   // The worker of the npm package has this function too, and no run there calls it: the package does not need esbuild.
   const { build } = await import("esbuild");
-  const [{ text: temporalText }] = TEST262_REALM_LIBRARIES;
-  const texts = { temporal: temporalText, intl: intlText };
+  const [temporal] = TEST262_REALM_LIBRARIES;
+  const texts = { temporal: temporal.text, intl: intlText };
   const plugin = {
     name: "texts",
     setup(builder) {
@@ -32,9 +32,8 @@ export async function wholeRealmLibraries(intlText) {
   });
   const library = {
     name: "temporal-intl",
-    globals: ["Temporal", "Intl"],
-    members: ["toTemporalInstant"],
-    isLarge: true,
+    globals: [...temporal.library.globals, "Intl"],
+    members: temporal.library.members,
   };
-  return [{ library, text: `${outputFiles[0].text}export {};\n` }];
+  return [{ library, text: `${outputFiles[0].text}export {};\n`, sources: [temporal] }];
 }

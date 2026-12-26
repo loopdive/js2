@@ -251,6 +251,31 @@ const MODULES: Readonly<Record<string, Module>> = {
   },
 };
 
+// (#9704) Nothing is exported, so nobody calls `unused`. A library is compiled with it all the same.
+describe("a call that never runs", () => {
+  const library = (given: string) => `
+    function append(list, value) { list[list.length] = value; }
+    function same(n) { return n; }
+    function unused(box, all) { append([], ${given}); }
+    const list = [];
+    same(1);
+    append(list, "x");
+    append(list, "z");
+    export {};`;
+  const appendIn = (text: string) => proven({ "main.js": text }).filter((fn) => fn.startsWith("append"));
+
+  it.each([`"a"`, `all ? "a" : "b"`, "typeof box", "box.first", "box.first.name"])("keeps the type for %s", (given) => {
+    expect(appendIn(library(given))).toEqual(["append(list, value string)"]);
+  });
+
+  it.each(["1", "all ? 1 : 'a'", "{}", "same(2)", "same(box).size"])(
+    "takes the type away where it passes %s",
+    (given) => {
+      expect(appendIn(library(given))).toEqual([]);
+    },
+  );
+});
+
 describe("across modules", () => {
   it.each(Object.entries(MODULES))("%s", async (_name, { main, lib = "", mid = "", types, answer }) => {
     const files = { "lib.js": LIB + lib, "mid.ts": mid, "main.ts": main };

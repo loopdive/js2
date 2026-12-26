@@ -7,7 +7,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { INTL_PARTS } from "../stdlib/generated/intl-library.js";
 import { ts } from "../ts-api.js";
-import type { RealmLibrarySupply } from "./realm-library-supply.js";
+import type { SourceSupply } from "./realm-library-supply.js";
 
 const INTL = "Intl";
 /** The members of Intl that not every program with the library gets. */
@@ -66,7 +66,7 @@ function reachedMembers(sources: readonly ts.SourceFile[]): ReadonlySet<string> 
 }
 
 /** The library for the program of `ast` and the texts of code that it runs. */
-export function intlLibrary({ sourceFiles }: MultiTypedAST, dynamicCode: readonly ts.SourceFile[]): RealmLibrarySupply {
+export function intlLibrary({ sourceFiles }: MultiTypedAST, dynamicCode: readonly ts.SourceFile[]): SourceSupply {
   return {
     library: { name: "intl", globals: [INTL], members: [] },
     kind: "source",

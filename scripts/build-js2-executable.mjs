@@ -11,7 +11,9 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { tsImport } from "tsx/esm/api";
 import { inlineRealmLibraries } from "./lib/inline-realm-libraries.mjs";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(process.argv[2] ?? join(ROOT, "dist", "js2"));
@@ -44,6 +46,9 @@ const typescriptLibrary = Object.fromEntries(
     .map((name) => [name, readFileSync(join(libraryFolder, name), "utf8")]),
 );
 
+const { wholeIntlLibraryText } = await tsImport("../src/compiler/intl-library.ts", import.meta.url);
+const libraries = await wholeRealmLibraries(wholeIntlLibraryText());
+
 const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const work = mkdtempSync(join(tmpdir(), "js2-executable-"));
 try {
@@ -57,7 +62,7 @@ try {
     format: "cjs",
     target: `node${major}`,
     external: ["binaryen", "typescript7", "typescript7/*"],
-    plugins: [inlineRealmLibraries, withoutOldPath],
+    plugins: [inlineRealmLibraries(libraries), withoutOldPath],
     define: {
       JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version),
       TYPESCRIPT_LIBRARY: JSON.stringify(typescriptLibrary),

@@ -26,6 +26,7 @@ import {
   type NamedFunction,
   passedArguments,
 } from "./calls-in-sight.js";
+import { fittingCallsThatNeverRun } from "./calls-that-never-run.js";
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
@@ -80,10 +81,11 @@ export function provenTypes(
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
   const types = knownTypes(source, checker, { proven: numberOf, isScript });
-  for (const fn of calls.keys() as Iterable<NamedFunction>)
-    if (fn.getSourceFile() === source)
-      proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
-  return proven;
+  const byFlow = ([...calls.keys()] as NamedFunction[])
+    .filter((fn) => fn.getSourceFile() === source)
+    .flatMap((fn) => typesInFunction(fn, types, calls))
+    .filter(({ declaration }) => !declared.has(declaration));
+  return [...proven, ...fittingCallsThatNeverRun(byFlow, [...proven, ...byFlow], types, calls, checker)];
 }
 
 function declaredByGroup({ type, places }: TypedArrayGroup, checker: ts.TypeChecker): readonly ProvenDeclaration[] {
