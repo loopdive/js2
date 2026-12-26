@@ -8,7 +8,8 @@ import { indexTestOf } from "../analysis/index-conversions.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
-import { WIDE_ARITHMETIC, WideValues } from "../analysis/wide-values.js";
+import { WideValues } from "../analysis/wide-values.js";
+import { ARITHMETIC } from "../analysis/word-operations.js";
 import {
   collectTerminatorUses,
   mapArray,
@@ -108,7 +109,7 @@ class IntegerWidening {
         this.rename.set(number, toWide(instr.rand));
         return;
       case "binary": {
-        const op = WIDE_ARITHMETIC.get(instr.op)!;
+        const op = ARITHMETIC.get(instr.op)!.wide;
         out.push({ ...instr, op, lhs: toWide(instr.lhs), rhs: toWide(instr.rhs), resultType: I64 });
         return;
       }

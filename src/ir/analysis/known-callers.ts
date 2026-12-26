@@ -9,12 +9,16 @@ import type { IrFuncRef, IrFunction, IrGlobalRef, IrInstr, IrInstrCall } from ".
  * is compiled alone, for callers that are not here. A call from a function that suspends does not count as a known one: it
  * stands in the states of its plan, which the passes on numbers leave as they are.
  */
-export function functionsWithKnownCallers(functions: readonly IrFunction[]): ReadonlyMap<IrUnitId, IrFunction> {
+export function functionsWithKnownCallers(
+  functions: readonly IrFunction[],
+  visit?: (instr: IrInstr) => void,
+): ReadonlyMap<IrUnitId, IrFunction> {
   const called = new Set<IrUnitId>();
   const otherwise = new Set<IrUnitId>();
   for (const fn of functions) {
     const isPlain = !suspendsFunction(fn);
     forEachBodyInstruction(fn, (instr) => {
+      visit?.(instr);
       const binding = namedBy(instr)?.binding;
       if (binding?.kind !== "unit") return;
       if (instr.kind !== "call" || !isPlain) otherwise.add(binding.unitId);
