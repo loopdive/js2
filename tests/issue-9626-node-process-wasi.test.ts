@@ -77,6 +77,8 @@ setTimeout(() => {
 process.env.COUNT = 1;
 process.stdout.write(new TextEncoder().encode(typeof process.env.COUNT + " as bytes\\n"));
 process.stderr.write("to stderr\\n");
+// A command cannot signal: this says so, and Node does nothing.
+try { process.kill(process.pid, 0); } catch ({ message }) { process.stderr.write(message + "\\n"); }
 let input = "";
 process.stdin.setEncoding("utf8").on("data", (part) => { input += part; }).on("close", () => say("closed"));
 process.stdin.on("end", () => say("read", JSON.stringify(input)));
@@ -89,6 +91,6 @@ describe("#9626 a WASI command", () => {
     const { wasi, node } = await runOnWasiAndNode(PROGRAM, { input: "héllo\nworld\n" });
     expect(node.lines).toContain("exit 3 3");
     expect(wasi.lines).toEqual(node.lines);
-    expect([wasi.code, wasi.errors]).toEqual([5, "to stderr\n"]);
+    expect([wasi.code, wasi.errors]).toEqual([5, "to stderr\njs2 does not provide process.kill\n"]);
   }, 900_000);
 });
