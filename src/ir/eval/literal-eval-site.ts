@@ -54,7 +54,7 @@ export interface LiteralEvalSite {
   readonly text: string;
   readonly script: ParsedEvalScript;
   readonly names: FoldedEvalDeclarationNames;
-  /** The refusal check (`foldedEvalStaticSyntaxError`): every parse diagnostic and every early error it finds counts. */
+  /** The refusal check (`foldedEvalStaticSyntaxError`), whose every parse diagnostic and early error counts, or the proof. */
   readonly mayThrow: boolean;
   /** An otherwise valid text has an error that the scopes around the call give it: the site throws. */
   readonly callerRejects: boolean;
@@ -81,7 +81,9 @@ export function evalTextSite(call: ts.CallExpression, direct: boolean, text: str
   const inheritedStrict = direct && isStrictContext(call);
   const script = parseEvalSource(text, inheritedStrict, inheritedStrict);
   const names = foldedEvalDeclarationNames(script.sourceFile);
-  const ownError = foldedEvalStaticSyntaxError(call, direct, script, names, undefined) !== undefined;
+  const ownError =
+    foldedEvalStaticSyntaxError(call, direct, script, names, undefined) !== undefined ||
+    evalTextCertainlyThrows(call, direct, script);
   const callerRejects = !ownError && !script.evalIsStrict && collidesWithCallerLexical(call, direct, names.varNames);
   return {
     direct,

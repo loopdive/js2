@@ -1402,7 +1402,7 @@ export class IrFunctionBuilder {
    * `args[i]` matches `shape.constructorParams[i]`. The arity check below
    * catches mistakes early.
    */
-  emitClassNew(shape: IrClassShape, args: readonly IrValueId[]): IrValueId {
+  emitClassNew(shape: IrClassShape, args: readonly IrValueId[], isTemporary = false): IrValueId {
     if (args.length !== shape.constructorParams.length) {
       throw new Error(
         `IrFunctionBuilder: class.new arg count ${args.length} != constructor arity ${shape.constructorParams.length} (func ${this.id.name}, class ${shape.className})`,
@@ -1416,6 +1416,7 @@ export class IrFunctionBuilder {
     this.pushInstr({
       kind: "class.new",
       shape,
+      ...(isTemporary && { isTemporary }),
       ...(shape.constructorTarget ? { target: shape.constructorTarget } : {}),
       args: [...args],
       result,
@@ -2075,10 +2076,7 @@ export class IrFunctionBuilder {
     if (valueType.kind !== "closure" || !closureSignatureEquals(valueType.signature, signature)) {
       throw new Error(`IrFunctionBuilder: callable pack requires an exact closure signature (func ${this.id.name})`);
     }
-    const resultType: IrType = { kind: "callable", signature };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
-    return result;
+    return this.#callable(value, signature);
   }
 
   /**
@@ -2100,9 +2098,18 @@ export class IrFunctionBuilder {
       definition.args.length !== 3
     )
       throw new Error(`IrFunctionBuilder: callable result requires its actual ordinary Get (func ${this.id.name})`);
+    return this.#callable(value, signature);
+  }
+
+  /** (#9173) The dynamic `value` as the function of `signature` that it is known to be. */
+  emitCallableOf(value: IrValueId, signature: IrClosureSignature): IrValueId {
+    return this.#callable(this.emitCoerceToExternref(value), signature, { isKnownCallable: true });
+  }
+
+  #callable(value: IrValueId, signature: IrClosureSignature, known?: { readonly isKnownCallable: true }): IrValueId {
     const resultType: IrType = { kind: "callable", signature };
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
+    this.pushInstr({ kind: "coerce.to_externref", value, ...known, result, resultType });
     return result;
   }
 

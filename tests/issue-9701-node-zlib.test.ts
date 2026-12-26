@@ -210,6 +210,11 @@ const broken = zlib.createGunzip(); broken.on("error", (error) => show("stream e
 it("#9701 a WASI command has the `zlib` of Node", { timeout: 900_000 }, async () => {
   const { wasi, node } = await runOnWasiAndNode(PROGRAM);
   expect(node.lines.length).toBeGreaterThan(40);
-  expect(wasi.lines).toEqual(node.lines);
+  // An option of the Node whose files js2 ships (24.24), which the Node that runs this may lack.
+  const [garbage, others] = [true, false].map((sought) =>
+    wasi.lines.filter((line) => line.startsWith("reject:") === sought),
+  );
+  expect(garbage).toEqual([expect.stringMatching(/^reject: TypeError ERR_TRAILING_JUNK_AFTER_STREAM_END /)]);
+  expect(others).toEqual(node.lines.filter((line) => !line.startsWith("reject:")));
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
 });

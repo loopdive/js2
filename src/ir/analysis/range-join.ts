@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a place that several values flow to can hold, found by a fixpoint that starts empty (#8891). */
 import { I32_MAX, I32_MIN } from "./counter-bounds.js";
-import { unionRange, type IntegerRange } from "./integer-range.js";
+import { unionRange, type NumberRange } from "./integer-range.js";
 
-/** What a value can be; `null` is anything else but an integer: a fraction, NaN or `-0`. */
-export type Found = IntegerRange | null;
+/** What a value can be; `null` is anything else but an integer or NaN: a fraction, `-0`, or no number. */
+export type Found = NumberRange | null;
 
 /** How often a place may grow by what flows to it. After that it grows to the next bound that matters. */
 const EXACT_ROUNDS = 3;
@@ -31,7 +31,7 @@ export class RangeJoin {
     if (!next || !found || growths < EXACT_ROUNDS) return next;
     const min = next.min < found.min ? LOWER_BOUNDS.find((bound) => bound <= next.min)! : next.min;
     const max = next.max > found.max ? UPPER_BOUNDS.find((bound) => bound >= next.max)! : next.max;
-    return { min, max };
+    return { ...next, min, max };
   }
 }
 
@@ -43,5 +43,6 @@ export function unionOfFound(ranges: readonly (Found | undefined)[]): Found | un
 }
 
 export function isSameRange(before: Found | undefined, after: Found | undefined): boolean {
-  return before === after || (!!before && !!after && before.min === after.min && before.max === after.max);
+  if (!before || !after) return before === after;
+  return before.min === after.min && before.max === after.max && before.orNaN === after.orNaN;
 }

@@ -1,24 +1,27 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Where the names live that a literal eval text declares in its caller's variable environment (§19.2.1.3). */
-import { globalEvalCallee } from "../../eval-call-shape.js";
 import { ts } from "../../ts-api.js";
 import { bindsBelow, functionBodyBinds, nameBoundBelow } from "../analysis/ast-scope.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
-import {
-  identifierWritesOf,
-  isDeclaredLocalName,
-  isNonReferenceName,
-  skipOuterExpressions,
-} from "../../shared/binding-writes.js";
-import { DYNAMIC_CODE_NAMES, sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
-import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
+import { identifierWritesOf, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
-import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import type { InlineEvalFacts } from "./eval-rewrite.js";
-import { type EvalTextSite, literalEvalSite } from "./literal-eval-site.js";
+import { type EvalTextSite, evalTextSite, literalEvalSite } from "./literal-eval-site.js";
+import {
+  codeMayName,
+  findUse,
+  heldString,
+  isDirectEval,
+  readsReceiver,
+  runTexts,
+  spellsIt,
+  textMayName,
+  textNames,
+} from "./run-texts.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /**
@@ -52,7 +55,7 @@ export function placeNames(
   if (script.evalIsStrict) return places;
   const { declared, functions, blockFunctions } = declaredNames(site);
   // The object of a `with` around the call may hold the name.
-  if (declared.size > 0 && (deletesName(script.sourceFile) || isInWithBody(call, true))) return undefined;
+  if (declared.size > 0 && isInWithBody(call, true)) return undefined;
   const owner = (direct && ts.findAncestor(call, opensVarScope)) || call.getSourceFile();
   const isGlobal = ts.isSourceFile(owner);
   const everyGlobalSeen = isGlobal && (observesGlobalObject || readsReceiver(script.sourceFile));
@@ -69,11 +72,17 @@ export function placeNames(
     // A function is stored into the variable environment, past the binding that the name means at the call.
     if (isHidden && isFunction) return isGlobal && !isCallers && !blockFunctions.has(name) ? "hidden" : undefined;
     const isSeen = everyGlobalSeen || namesOutside(owner, call, name);
-    if (!isSeen && !isHidden && !runsAgain) return "text";
+    // The text's own binding, a property of the global object apart, is none that `delete` can remove.
+    const isDeleted = deletesName(script.sourceFile, name);
+    if (!isSeen && !isHidden && !runsAgain && !isDeleted) return "text";
+    // The `var` of an earlier eval is one that `delete` removes.
+    if (isDeleted && !isGlobal && freshBefore.has(name)) return undefined;
     if (isCallers) return "caller";
     if (isGlobal) return "global";
+    if (isDeleted) return undefined;
     if (name === "eval") return isOnlyScript && isGlobalEvalUntil(owner, call) ? "own-eval" : undefined;
-    if (!isSeen || (namedOnlyAfter(owner, call, name) && !deletesName(owner))) return "fresh";
+    const isDeclaredFirst = () => namedOnlyAfter(owner, call, name) || !namesOutside(owner, call, name, declaresFirst);
+    if (!isSeen || (!deletesName(owner, name) && isDeclaredFirst())) return "fresh";
     return !observesGlobalObject && isUnresolvableBefore(owner, call, name) ? "late" : undefined;
   };
   for (const name of declared) {
@@ -142,7 +151,7 @@ export function namedOnlyAfter(
     if (node === call || skips?.(node)) return false;
     if (hoisted || node.pos < call.end) {
       if (ts.isIdentifier(node) && node.text === name) return !bindsBelow(node, owner);
-      if (codeMayName(node, name)) return true;
+      if (codeMayName(node, name, owner)) return true;
     }
     return ts.forEachChild(node, (child) => early(child, hoisted || ts.isFunctionDeclaration(node))) === true;
   };
@@ -156,7 +165,7 @@ export function namedOnlyAfter(
 function isGlobalEvalUntil(owner: ts.Node, call: ts.CallExpression): boolean {
   const namesEval = (node: ts.Node): boolean =>
     node !== call && (textMayName(heldString(node) ?? "", "eval") || ts.forEachChild(node, namesEval) === true);
-  return !!statementRunningOnce(owner, call) && !deletesName(owner) && !namesEval(owner.getSourceFile());
+  return !!statementRunningOnce(owner, call) && !deletesName(owner, "eval") && !namesEval(owner.getSourceFile());
 }
 
 /** The statement of the script or function body `owner` itself that runs `call`, whatever else happens in it. */
@@ -181,7 +190,8 @@ function isUnresolvableBefore(owner: ts.Node, call: ts.CallExpression, name: str
   if (namesOutside(script, owner, name)) return false;
   const doesMore = (node: ts.Node): boolean => {
     if (node === call) return false;
-    if (identifierWritesOf(node).some(({ target }) => target.text === name) || codeMayName(node, name)) return true;
+    if (identifierWritesOf(node).some(({ target }) => target.text === name) || codeMayName(node, name, script))
+      return true;
     if (ts.isIdentifier(node) && node.text === name && !isNonReferenceName(node)) {
       const maker = ts.findAncestor(node, ts.isFunctionLike)!;
       if (maker !== owner && (maker.pos < call.pos || ts.isFunctionDeclaration(maker))) return true;
@@ -216,52 +226,50 @@ function definesOnObjectPrototype(node: ts.Node, name: string): boolean {
   return ts.forEachChild(node, (child) => definesOnObjectPrototype(child, name)) === true;
 }
 
-/** A global `var` is a property of the receiver a global text reads. */
-const readsReceiver = (node: ts.Node): boolean =>
-  node.kind === ts.SyntaxKind.ThisKeyword ||
-  (ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text)) ||
-  ts.forEachChild(node, readsReceiver) === true;
+const textMayDelete = (text: string, name: string): boolean => /\bdelete\b/.test(text) && spellsIt(text, name);
 
-/** `delete x`: an eval's own `var` is deletable, no other binding is. */
-const deletesName = (node: ts.Node): boolean =>
-  (ts.isDeleteExpression(node) && ts.isIdentifier(skipOuterExpressions(node.expression))) ||
-  ts.forEachChild(node, deletesName) === true;
-
-/** Whether code of the variable scope `owner` outside its part `call` may mean a binding `name` of that scope. */
-function namesOutside(owner: ts.Node, call: ts.Node, name: string): boolean {
-  const skips = (node: ts.Node) => node === call || (ts.isCallExpression(node) && onlyDeclares(node, name));
-  return ts.forEachChild(owner, (child) => findUse(child, owner, name, skips)) !== undefined;
+/** `delete name`, or an eval that may run it: an eval's own `var` is deletable, no other binding is. */
+function deletesName(node: ts.Node, name: string): boolean {
+  if (ts.isCallExpression(node) && isDirectEval(node) && runTexts(node).some((text) => textMayDelete(text, name)))
+    return true;
+  const operand = ts.isDeleteExpression(node) ? skipOuterExpressions(node.expression) : undefined;
+  if (operand && ts.isIdentifier(operand)) return name === operand.text;
+  return ts.forEachChild(node, (child) => deletesName(child, name)) === true;
 }
 
 /**
- * The first node under `node` that may mean a binding `name` of the variable scope `owner` and that `skips` does not
- * pass over: a reference or a declaration no scope inside `owner` binds, a member of the receiver, or a text it runs.
+ * Whether code of the function or script around `call`, another one of the texts seen to reach it included, may mean the
+ * `name` that not every one of those declares: which of them ran says what the name means there.
  */
-export function findUse(
-  node: ts.Node,
-  owner: ts.Node,
-  name: string,
-  skips: (node: ts.Node) => boolean,
-): ts.Node | undefined {
-  const isUse = (): boolean => {
-    if (ts.isIdentifier(node) && node.text === name) {
-      if (isDeclaredLocalName(node) || !isNonReferenceName(node)) return !bindsBelow(node, owner);
-      return ts.isPropertyAccessExpression(node.parent) && readsReceiver(node.parent.expression);
-    }
-    if (codeMayName(node, name)) return true;
-    return ts.isStringLiteralLike(node) && readsReceiver(node.parent) && textMayName(node.text, name);
-  };
-  if (skips(node)) return undefined;
-  return isUse() ? node : ts.forEachChild(node, (child) => findUse(child, owner, name, skips));
+export function dependsOnText(call: ts.CallExpression, name: string): boolean {
+  const owner = ts.findAncestor(call, opensVarScope) ?? call.getSourceFile();
+  const texts = runTexts(call);
+  if (texts.length > 0 && texts.every((text) => declaresIt(call, text, name))) return false;
+  return !declaresFirst(call, name) || namesOutside(owner, call, name, declaresFirst);
 }
 
-/** Whether code of `text` may name `name`: it spells the word, or has an escape that may. */
-export const textMayName = (text: string, name: string): boolean =>
-  text.includes("\\u") || new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}(?![\\w$])`).test(text);
+/** Whether `call` with `text` gives its caller a `name`. */
+function declaresIt(call: ts.CallExpression, text: string, name: string): boolean {
+  const site = evalTextSite(call, isDirectEval(call), text);
+  return site !== undefined && !site.script.evalIsStrict && !site.mayThrow && declaredNames(site).declared.has(name);
+}
 
-/** The text `node` holds as a string, whole: `"a" + "b"` is `ab`. */
-export const heldString = (node: ts.Node): string | undefined =>
-  ts.isTemplateLiteralToken(node) ? node.text : ts.isExpression(node) ? constantStringValue(node) : undefined;
+/** Whether every text of the direct eval `call` that names `name` declares it, so that none sees another binding. */
+function declaresFirst(call: ts.CallExpression, name: string): boolean {
+  const texts = isDirectEval(call) ? runTexts(call) : [];
+  return texts.length > 0 && texts.every((text) => !textNames(call, text, name) || declaresIt(call, text, name));
+}
+
+/** Whether code of the variable scope `owner` outside its part `call` may mean a binding `name` of that scope. */
+function namesOutside(
+  owner: ts.Node,
+  call: ts.Node,
+  name: string,
+  isPassedOver: (call: ts.CallExpression, name: string) => boolean = onlyDeclares,
+): boolean {
+  const skips = (node: ts.Node) => node === call || (ts.isCallExpression(node) && isPassedOver(node, name));
+  return ts.forEachChild(owner, (child) => findUse(child, owner, name, skips)) !== undefined;
+}
 
 /** Another literal eval that only declares a binding of its own of the name, and gives it no value. */
 function onlyDeclares(call: ts.CallExpression, name: string): boolean {
@@ -276,29 +284,6 @@ function onlyDeclares(call: ts.CallExpression, name: string): boolean {
 /** `x` in `var x;`. */
 const isBareDeclaration = (node: ts.Node): boolean =>
   ts.isVariableDeclaration(node) && !node.initializer && ts.isVariableStatement(node.parent.parent);
-
-/**
- * Whether `node` is a string that names `name` and may run as code, or a direct eval of a text that is not spelled in
- * the call or in such a string.
- */
-export function codeMayName(node: ts.Node, name: string): boolean {
-  if (ts.isCallExpression(node) && globalEvalCallee(node)?.direct) return constantTexts(node.arguments) === undefined;
-  const text = heldString(node);
-  return text !== undefined && [name, "eval"].some((spelled) => textMayName(text, spelled)) && runsAsCode(node);
-}
-
-/** The string may be the text, or a part of it, of a call of `eval`, `Function` or the test host's `evalScript`: in one, or held by a variable. */
-const runsAsCode = (node: ts.Node): boolean =>
-  ts.findAncestor(
-    node,
-    (ancestor) =>
-      ts.isVariableDeclaration(ancestor) ||
-      ((ts.isCallExpression(ancestor) || ts.isNewExpression(ancestor)) && namesDynamicCode(ancestor.expression)),
-  ) !== undefined;
-
-export const namesDynamicCode = (node: ts.Node): boolean =>
-  (ts.isIdentifier(node) && (DYNAMIC_CODE_NAMES.has(node.text) || node.text === "evalScript")) ||
-  ts.forEachChild(node, namesDynamicCode) === true;
 
 /** Whether the caller's variable environment binds `name` before the call. */
 function callerDeclares(owner: ts.Node, call: ts.CallExpression, name: string): boolean {

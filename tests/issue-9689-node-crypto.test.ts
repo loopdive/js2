@@ -112,7 +112,7 @@ const signature = await subtle.sign("HMAC", key, Buffer.from("data"));
 say(Buffer.from(signature).toString("hex"), await subtle.verify("HMAC", key, signature, Buffer.from("data")));
 // The key alone, and nothing of the memory that small buffers share.
 say(new Uint8Array(await subtle.exportKey("raw", key)), createSecretKey(Buffer.from("k")).export().buffer.byteLength);
-const made = await subtle.generateKey({ ...algorithm, length: 12 }, false, ["sign"]);
+const made = await subtle.generateKey({ ...algorithm, length: 16 }, false, ["sign"]);
 say(made.constructor.name, made.type, made.extractable, (await subtle.sign("HMAC", made, signature)).byteLength);
 say(Buffer.from(await subtle.digest("SHA-512", Buffer.from("abc"))).toString("hex"));
 pbkdf2("a", "b", 2, 8, "sha1", (error, bytes) => say("later", error, bytes.toString("hex")));

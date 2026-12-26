@@ -2,5 +2,4 @@
 import readRules from '#data/collation-rules.json'
 import {collationRules} from '#packages/intl-collator/tailoring.js'
 
-const {eor, search} = readRules()
-collationRules.root = {eor: () => eor, search: () => search}
+collationRules.root = readRules()

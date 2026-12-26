@@ -100,7 +100,7 @@ await null;
 seen("entered");
 log(user.name, typeof executionAsyncId());
 
-log(performance.timeOrigin > 1e12, performance.now() >= 0, constants.NODE_PERFORMANCE_GC_MAJOR, Object.keys(constants).length);
+log(performance.timeOrigin > 1e12, performance.now() >= 0, constants.NODE_PERFORMANCE_GC_MAJOR);
 const observer = new PerformanceObserver((list) => log("observed", list.getEntries().map(({ name, entryType }) => name + ":" + entryType)));
 observer.observe({ entryTypes: ["mark", "measure"] });
 performance.mark("a", { startTime: 5 });

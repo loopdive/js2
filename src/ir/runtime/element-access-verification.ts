@@ -14,6 +14,14 @@ import { asVal, irTypeEquals, type IrType, irVal } from "../core/types.js";
 /** A type in a message. */
 export const describeKind = (type: IrType): string => asVal(type)?.kind ?? type.kind;
 
+/** (#8495) Two numbers of an array side by side. */
+const areLanes = (
+  instr: IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet,
+  accessed: IrType,
+  element: IrType,
+): boolean =>
+  "vec" in instr && irTypeEquals(accessed, irVal({ kind: "v128" })) && irTypeEquals(element, irVal({ kind: "f64" }));
+
 /**
  * The index is an i32, and the element read or stored has the type the array has them in. The value of a buffer is a
  * vector of its elements.
@@ -39,7 +47,13 @@ export function elementAccessMismatches(
         : undefined;
   const [role, accessed] =
     "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
-  if (elementType && accessed && !irTypeEquals(accessed, elementType) && !isUnpackedElement(accessed, elementType))
+  if (
+    elementType &&
+    accessed &&
+    !irTypeEquals(accessed, elementType) &&
+    !isUnpackedElement(accessed, elementType) &&
+    !areLanes(instr, accessed, elementType)
+  )
     mismatches.push(
       `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
     );
