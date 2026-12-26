@@ -192,6 +192,12 @@ it("forwards profiles through both compiler entries and the Prepared benchmark w
     const program = typedEntryProgram("export function branch(n) { return n ? 7 : 11; }", [
       { name: "branch", arity: 1 },
     ]);
+    const training = await compilePreparedBenchmark(program, {
+      target: "standalone",
+      optimizeLevel: 1,
+      preserveNames: true,
+    });
+    expect(training).toMatchObject({ ok: true, optimized: true });
     const bench = await compilePreparedBenchmark(program, {
       target: "standalone",
       optimizeLevel: 1,
@@ -204,7 +210,7 @@ it("forwards profiles through both compiler entries and the Prepared benchmark w
       optimized: false,
       optimizeWarning: expect.stringMatching(/optimizeLevel/),
     });
-    expect(calls()).toEqual(Array.from({ length: 3 }, () => ({ names: true, hints: 0 })));
+    expect(calls()).toEqual(Array.from({ length: 4 }, () => ({ names: true, hints: 0 })));
   });
 });
 
