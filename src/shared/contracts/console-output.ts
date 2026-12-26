@@ -1,7 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { RealmMethod } from "./realm-method.js";
+
 /** Console methods served by the native output providers and existing host adapters. */
 export const CONSOLE_METHODS = ["log", "warn", "error", "info", "debug"] as const;
 export const CONSOLE_METHOD_NAMES: ReadonlySet<string> = new Set(CONSOLE_METHODS);
+
+/** (#7709, #9761) Output is native. A demanded realm library installs createTask before user code runs. */
+export const CONSOLE_OBJECT = Object.freeze({
+  name: "console",
+  methods: [
+    ...CONSOLE_METHODS.map((name): RealmMethod => [name, 0, ["Formatter"]]),
+    ["createTask", 0, ["OrdinaryObjectCreate"]],
+  ],
+  nativeMethods: CONSOLE_METHODS,
+  // Other host members must still abort on read instead of answering undefined.
+  identityOnly: [...CONSOLE_METHODS, "createTask"],
+  enumerable: true,
+  tagged: true,
+} as const);
 
 /** Symbolic native-console callable ABI, shared by the IR producer and provider. */
 export const IR_CONSOLE_SINK_APPEND_FN = "__ir_console_sink_append";
