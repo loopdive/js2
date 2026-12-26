@@ -2,223 +2,168 @@
 
 ## Unreleased
 
+## v0.73.0 - 2026-12-26
+
+**This release has breaking changes.** The compiler has a new core, and it only
+produces modules that run without a JavaScript host. If your compiled code calls
+functions of the browser or of Node.js through imports, stay on 0.71.0 or use the
+branch [`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode).
+
+Version 0.72.0 was prepared but not published. This entry covers everything since 0.71.0.
+
 ### Changed: the new compiler core is the default
 
-- **`compile()` and the command line use the IR path**, the compiler core that 0.72.0
-  offered as `ir: true`. It passes 46,429 of 48,735 test262 files in our full list, the
-  legacy compiler 42,796.
-- **`ir: false` or `--no-ir` chooses the legacy compiler of 0.72.0.** It runs only when
-  you ask for it.
-- **What the IR path does not support yet is an error** that names it, its place in the
-  source and `--no-ir`: WIT, `--link`, `--utf8-storage`, and programs that use functions of
-  the host or Node's modules other than `node:path`, and `node:fs` under WASI. A build that
-  uses one of these needs
-  `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
-- **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
-  - about 670 run a text through `eval` or `new Function`, which throws on the IR
-    path, also for a literal text;
-  - about 100 use a second realm, an environment of its own inside the test;
-  - about 460 are single cases, among them module features, iterator helpers and dates.
-  - Modules are larger, about 3 times on nine playground examples, and take 2.4 times
-    as long to compile.
-  - Typed number code is slower: a loop over a `Float64Array` took 18 times as long in our
-    test, a recursive number function 4 times. `ir: false` keeps its speed.
-  - An error thrown by a function that takes and returns only numbers, or by the top
-    level, reaches JavaScript as a `WebAssembly.Exception` without its text.
+- **`compile()` and the command line use the IR path**, the new compiler core. It passes
+  47,815 of 48,168 official test262 tests, the older compiler 42,562.
+- **`ir: false` or `--no-ir` chooses the older compiler**, also called the direct path or
+  the legacy compiler. It runs only when you ask for it. **A later release removes it**, so
+  please report what only works there.
+- **What the IR path does not support is an error** that names it, its place in the
+  source and `--no-ir`: `--wit`, `--link`, `--utf8-storage`, functions of the host that a
+  program declares and calls, and Node's modules other than `node:path`, and `node:fs`
+  under WASI. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list. With `--ir`
+  (`ir: true`) such a program compiles, and the code that needs what is missing throws
+  when it is reached.
+- **What gets worse compared to the older compiler:**
+  - Modules are larger and compiling takes longer: six playground
+    examples with `-O3` have 64 to 363 KB instead of 3 to 247 KB and take 1 to 10 seconds
+    instead of 0.3 to 2.7 (Node 25, 4 cores).
+  - `Temporal` and `Intl` are refused. `ir: false` has `Temporal` and `Intl.ListFormat`,
+    and with `ir: true` part of `Intl` works, in English only.
+  - Some code works only with the older compiler: 353 official test262 tests fail on the
+    IR path, and the older compiler passes a part of them.
   - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
     arrays and objects.
 
-### Added
-
-- `--target wasi` on the IR path. The command starts with the exported `main`, writes
-  `console.error` to the error stream, waits for timers, and ends with status 1 after an
-  error or a rejected promise that nothing handles.
-- `process` and `node:fs` for `--target wasi` on the IR path: arguments, environment, exit
-  status, `stdin` as a stream, `stdout.write`, and reading and writing files.
-- Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time on the IR
-  path without `--target wasi`: the program returns to its host, which calls it again when
-  the next timer is due.
-- `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
-  compiled program contains that part of Node's own library. Such a program takes about 80
-  seconds to compile and is about 150 KB larger.
-- `scripts/wasi-p3-component.mjs` makes a program compiled with `--target wasi` a component
-  of WASI 0.3, which runs in Wasmtime 46 or later. In Wasmtime 52, its timers go off while
-  it waits for input.
-- `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
-  small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
-  and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
-
-### Changed
-
-- With `ir: true`, strings pass between JavaScript and the module 12 times faster on the way
-  in and 7 times faster on the way out (1,024 characters, Node 22, WasmGC and linear memory).
-- The optimizer runs as a native program on all cores: npm installs it with js2 on Node.js
-  24.14 or newer (not on Intel Macs). The output keeps its bytes. For Acorn it takes 4
-  instead of 40 seconds on 4 cores. The `binaryen` package is only needed elsewhere.
-- A missing expression, as in `let x = ;` or `while () {}`, is an error. It was a warning.
-- With `ir: true`, syntax errors that TypeScript does not report are errors, as on the default path.
-- The command line refuses a program that needs a Node module js2 does not have, such as
-  `node:crypto`, and names the module. It wrote a module that could not start.
-  `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
-- For other imports that something has to provide, the command line lists them.
-- The folder of `-o` is created if it does not exist.
-
-### Fixed: wrong results
-
-- `console.log` of a program without WASI shows its text on the console of the JavaScript that
-  runs it: at the start, after each call of an export, and after timers and page events. It showed
-  nothing. This needs `wrapExports`, `wrapCompiledExports`, the generated `.imports.js`, or
-  `result.importObject.__setInstance(instance)`. The option `print` of `wrapExports` receives the
-  lines instead.
-- On the IR path `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
-  time. A waiting program returns to its host, which needs the instance for it: `imports.setInstance(instance)`.
-- Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
-  `undefined`, `null` stays `null`, and a callback with a typed parameter works
-  (default path).
-- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
-  Node does, on both paths. It printed `[object Object]`, or `[object]` under WASI. A
-  program that prints such values grows by about 340 KB (240 KB with `-O3`) and takes
-  some seconds longer to compile. Classes, typed arrays, error stacks and symbol keys
-  are still shortened on the default path.
-- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
-  at run time print the text instead of `[object]`.
-- Under WASI, `new Promise((r) => setTimeout(r, ms))` settles, `await` at top level
-  waits, and an unhandled rejection prints its error and ends the program with exit
-  code 1. The program went on or ended silently.
-
-## v0.72.0 - 2026-12-24
-
-**This release has breaking changes.** The compiler now only produces modules
-that run without a JavaScript host. If you compile for the browser or Node.js
-and call host APIs from the compiled code, stay on 0.71.0 or use the branch
-[`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode).
-
 ### Breaking changes
 
-- **The default target is `standalone`.** Before, the default module needed
-  `result.importObject`. Now you instantiate it with `{}`.
-- **Values are copied through `wrapExports`.** Numbers, BigInts and booleans
-  (returned as `0` and `1` by a module that exchanges nothing else) cross by
-  themselves. Strings, arrays, plain objects, `Map`, `Set`, `Date`, typed arrays,
-  promises and thrown errors need the wrapped exports: `wrapExports`, or
-  `instantiateBytes` of the generated `.imports.js`. A class instance arrives as a
-  plain object. A function or a symbol cannot cross. Give a default export a name:
-  `export default (s) => s` cannot take or return a string.
+- **The default target is `standalone`.** The default module of 0.71.0 needed the
+  functions of `result.importObject`. Now most programs start with `{}`. Programs with
+  timers, `performance.now()` or a `Date` of now need two or three functions of the host:
+  `buildCompiledImports(result)` or `instantiateBytes` of the generated `.imports.js`
+  provides them.
+- **The time of day is given to a module on purpose.** A program that calls `Date.now()`
+  or `new Date()` starts only with a clock:
+  `buildCompiledImports(result, { dateNow: Date.now })`, or
+  `instantiateBytes(bytes, { dateNow: Date.now })`. Under WASI nothing is needed.
+- **Values are copied through `wrapExports`.** Strings, arrays, plain objects, `Map`,
+  `Set`, `Date`, typed arrays, promises and thrown errors need the wrapped exports:
+  `wrapExports`, or `instantiateBytes` of the generated `.imports.js`. A class instance
+  arrives as a plain object. A function or a symbol cannot cross.
 - **The targets `gc`, `web`, `node` and `deno` are gone**, and so are the CLI
   options `--allow-fs` and `--semantic-providers`. Naming one of these targets is
   an error that says what to use instead. The targets are `standalone`, `wasi`
   and `linear`.
 - **`nativeStrings: false` is an error** on the WasmGC backend. Strings are
   always native.
-- **Code strings are denied by default.** The runtime helper's `dynamicCode`
-  policy is now `"deny"`: a string passed to `eval` or `new Function` at run time
-  throws `EvalError` instead of running in the host.
+- **A module does not run code strings in the host.** `eval` and `new Function` with a
+  text that is known when compiling work. With a text made at run time they throw.
 - **An invalid module is a compile error.** `compile()` checks the binary with
   the engine and returns `success: false`. Turn it off with `validate: false`.
   `CompileError.code` can now be a string.
-
-### New: the IR path as an option
-
-- **`compile(source, { ir: true })`, or `js2wasm --ir`, uses the new compiler
-  core.** It gives JavaScript's answer for 26 of 28 everyday programs that the
-  default path still gets wrong (see "Known limits"), and stops with an error on
-  the other two. It works with `standalone` and `linear`. It refuses some
-  programs, its modules are larger, and typed arrays and recursive number
-  functions run 8 to 9 times slower than on the default path.
-  [`docs/cli.md`](docs/cli.md) lists what it does not do yet.
-- **Code that path cannot compile throws a clear error** with the reason and the
-  place in your source when it is reached, and the compile lists it as a warning.
-  [`docs/cli.md`](docs/cli.md) names the cases where the message does not arrive.
+- A missing expression, as in `let x = ;` or `while () {}`, is an error. It was a warning.
 
 ### Fixed: wrong results
 
 - 0.71.0 computed a **wrong SHA-256** for a program that keeps its state in a
   `Uint32Array`. This release computes the right one.
+- Everyday code that 0.71.0 got wrong with `target: "standalone"` gives JavaScript's answer:
+  `list.push(...more)`, linked objects, `o[k]++`, `join` on mixed values, reading past the
+  end of an array, `find` without a match, and `JSON.stringify` with `undefined`.
+- A variable that changes from one type to another keeps its value. It read as `NaN` in
+  some programs.
+- Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
+  `undefined`, `null` stays `null`, and a callback with a typed parameter works.
+- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
+  Node does. A program that prints such values is larger and takes some seconds longer to
+  compile.
+- The text of `console.log` appears on the console of the JavaScript that runs the
+  module. `wrapExports`, `wrapCompiledExports` and the generated `.imports.js` do that.
+  The option `print` of `wrapExports` gets the lines instead.
 - BigInt values beyond 64 bits are exact. `(2n ** 70n) % 1000n` was `0`, now `424`.
 - Date strings with a time zone name, such as `EST`, are no longer hours off.
-- `s?.toUpperCase()`, `a?.push(3)` and `m?.set(k, v)` on a value that exists call
-  the method. They returned `undefined`.
 - `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
-- An optional number that is missing is `undefined` with `-O2` and `-O3` too. In
-  some programs it became `NaN`.
-- Parsed JSON read through an `interface` answers as in JavaScript, also where the
-  type is wrong: a missing member is `undefined`, `null` stays `null`, and
-  `JSON.stringify` keeps members that the type does not name. Arrays of objects
-  trapped, and optional numbers were `NaN`.
-- `Object.keys`, `for…in` and spread see the properties of an object that is typed
-  with an `interface` and passed on as `any`.
 
 ### Test262
 
-| Standalone | v0.71.0 | v0.72.0 | Change |
+| Standalone | v0.71.0 | v0.73.0 | Change |
 | --- | ---: | ---: | ---: |
-| Official tests, default path | 33,687 / 48,232 (69.8 %) | **42,560 / 48,232 (88.2 %)** | **+8,873** |
-| Official tests, `ir: true` | | **45,609 / 48,232 (94.6 %)** | |
+| Official tests, default | 33,687 / 48,232 (69.8 %) | **47,815 / 48,168 (99.3 %)** | **+14,128** |
+| Official tests, `ir: false` | 33,687 / 48,232 (69.8 %) | 42,562 / 48,168 (88.4 %) | +8,875 |
 
-On the default path ES5 passes completely (8,987 of 8,987) and ES2015 passes 11,594 of 11,729
-(98.8 %).
+The suite had 48,232 official tests at v0.71.0 and has 48,168 now. Sources: v0.71.0 from its
+release notes (snapshot `35d7edf5`), the default from the
+[full run of 2026-12-26](https://github.com/loopdive/js2/actions/runs/51883504573) at `03f906ae`,
+`ir: false` from the [daily run](https://github.com/loopdive/js2/actions/runs/51876085916)
+at `a2ba4c3d`, five merges earlier.
 
-Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figures from the
-[full run of 2026-12-24](https://github.com/loopdive/js2/actions/runs/51630333097) at
-`d554daa4`.
+In 4,603 of these tests the test runner adds js2's `Temporal` library to the program.
+`compile()` does that only with `ir: false`: the default refuses `Temporal`.
 
 ### New
 
-- **`Temporal` works without a host**, for example
+- **Faster number code.** A recursive number function took 7.5 ms instead of 12.1 ms with
+  `ir: false`, and a loop over a `Float64Array` 14.1 ms instead of 19.2 ms (Node 25).
+- **Timers**, `queueMicrotask`, `performance.now()` and `setImmediate` in real time. Outside
+  WASI the program returns to its host, which calls it again when the next timer is due:
+  `imports.setInstance(instance)`.
+- **WASI programs:** `--target wasi` starts with the exported `main`, waits for timers and
+  promises, writes `console.error` to the error stream, and ends with status 1 after an
+  error that nothing handles. It has the part of `process` and `node:fs` that commands use:
+  arguments, environment, exit status, `stdin`, `stdout.write`, reading and writing files.
+- **Native programs:** `js2wasm app.js --native` writes a program for the machine you are
+  on. It needs clang 15 or newer to build ([`docs/cli.md`](docs/cli.md#--native)).
+- **Source maps** on the IR path, for WasmGC and linear memory.
+- **`Temporal` without a host** with `ir: false`, for example
   `Temporal.PlainDate.from("2026-12-24").add({ days: 1 })`.
-- **CLI:** `--skip-semantic-diagnostics` compiles plain JavaScript packages that
-  TypeScript would reject, and `--cache-dir` sets where compiled packages are
-  cached. The CLI starts faster because Node caches the compiled compiler.
-- **Smaller modules.** Optimized with `-O3`: a module with one `add` function went
-  from 22.6 KB to 11.4 KB, and five of six larger test programs shrank by 18 to
-  32 %. The sixth stayed the same size.
+- `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
+  compiled program contains that part of Node's own library, which takes about 80 seconds
+  to compile and adds about 150 KB.
+- `result.performanceReport` lists for every function what the compiler could not prove
+  and what that costs. `performanceReport: false` leaves it out.
+- `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
+  small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
+  and slower, `fast` made them 4 % to 7 % faster.
+- `--js-string-builtins` copies long strings to and from JavaScript faster, in engines that
+  have `wasm:js-string`.
+- **Protection of what all code of a program shares.** `--freeze-built-ins` freezes the
+  built-ins before the program starts, `--guard-keys` keeps data from reaching them through
+  computed keys (prototype pollution), and `import "ses"` gives `lockdown` and `harden`
+  ([`docs/hardened-javascript.md`](docs/hardened-javascript.md)).
+- `--skip-semantic-diagnostics` compiles plain JavaScript packages that TypeScript would
+  reject, and `--cache-dir` sets where compiled packages are cached.
+- `scripts/wasi-p3-component.mjs` in the repository makes a program compiled with
+  `--target wasi` a component of WASI 0.3, which runs in Wasmtime 46 or later. In Wasmtime
+  52, its timers go off while it waits for input.
+
+### Changed
+
+- The optimizer runs as a native program on all cores: npm installs it with js2 on Node.js
+  24.14 or newer (not on Intel Macs). The output keeps its bytes. For Acorn it takes 4
+  instead of 40 seconds on 4 cores. The `binaryen` package is only needed elsewhere.
+- The command line refuses a program that needs a Node module js2 does not have, such as
+  `node:crypto`, and names the module. It wrote a module that could not start.
+  `--no-ir --allow-host-imports` still writes it, for JavaScript code that provides the imports.
+- For other imports that something has to provide, the command line lists them.
+- The folder of `-o` is created if it does not exist.
 
 ### Known limits
 
-- **`--target wasi` prints `[object]`** when `console.log` gets a value whose
-  static type is not a plain string, number or boolean, for example
-  `console.log("caught: " + e.message)`. A few programs that printed correctly
-  with 0.71.0 are affected
-  ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
-  Assigning the text to a `const` first avoids it in this example.
-- **The default path still gives wrong answers for some everyday programs**, and
-  `ir: true` gets them right:
-  - `list.push(...more)` on an array of numbers loses elements, and on an array of
-    strings it traps (*).
-  - Linked objects: reversing a linked list of class instances traps (*), and a
-    `null` property that gets an object in a loop can stay `null`.
-  - `join` on an array with mixed values and a `null` (*).
-  - `o[k]++` with a computed key changes nothing.
-  - A string stored in a number array becomes `NaN`. Reading past its end, and
-    `find` without a match, give `NaN` instead of `undefined`. Past the
-    end of a typed array it is `0` (*).
-  - `join` on a `Uint32Array` writes values from 2^31 on as negative numbers (*).
-  - `JSON.stringify` writes an `undefined` property as `null`.
-  - Data typed with an `interface`: a missing optional number is right in
-    comparisons and with `??`, but prints as `NaN`, and a `null` in a `number`
-    property reads as `0`. A callback with a typed parameter on untyped parsed
-    JSON traps, as in `data.lines.filter((l: Line) => …)`
-    ([issue 8916](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8916-parsed-json-read-through-a-declared-type)).
-  - `++` on an `Int32Array` element does not wrap around.
-
-  0.71.0 fails on all of them too with `target: "standalone"`. **Those with (*) worked with
-  its default target**, so check them when you upgrade.
-  [Issue 8937](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8937-ordinary-pipeline-wrong-results)
-  has the whole list. Tagged templates with your own function, and
-  `JSON.stringify` of a `Date` inside an object, work on neither path.
-- **`eval` and `new Function` with a string built at run time** need a provider
-  module that the package does not contain. Such a module does not instantiate
-  with `{}`.
-- `Intl` is limited to `Intl.ListFormat`.
-- **Timers do not work.** With `standalone`, `setTimeout` needs a host import. With
-  `wasi`, a program that waits for `new Promise((r) => setTimeout(r, ms))` ends
-  without an error and without the rest of its output
-  ([issue 8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)).
-  With `ir: true`, `setTimeout` is not defined.
+- `eval` and `new Function` with a text made at run time throw `Not supported by js2`.
+- `toLocaleString` ignores the language and the options: numbers and dates are written as in
+  US English, dates in UTC.
+- An error that the top level of a module throws reaches JavaScript as a
+  `WebAssembly.Exception` without its text.
+- `Temporal`, `Intl`, `structuredClone`, and `process` or `node:fs` without WASI are refused with an
+  error. `fetch` and `crypto.randomUUID` throw when they are called.
+- Exported values that are no functions are left out, with a warning.
 - With `--target wasi` a module is a program: its exports do not take or return
   strings, arrays or objects.
-- `--target linear` supports a small part of the language on the default path. With
-  `--ir` it runs the same programs as `standalone`, without input or output.
+- `--target linear` runs the same programs as `standalone`, without input or output from
+  a file or a terminal.
+- `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the older
+  compiler. It still gives wrong answers for some everyday programs
+  ([issue 8937](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8937-ordinary-pipeline-wrong-results)).
 
 ## Historical sprint tags
 

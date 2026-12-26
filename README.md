@@ -83,7 +83,7 @@ js2wasm input.ts --target standalone          # writes input.wasm (+ .wat, .d.ts
 js2wasm input.ts --target standalone -o dist  # -o is an existing output DIRECTORY, not a file
 ```
 
-`standalone` is the default on `main`. Release 0.71.0 still defaults to the former
+`standalone` is the default. Version 0.71.0 and older default to the former
 JavaScript-host mode, so name the target there. The
 [getting-started guide](docs/getting-started.md) goes from the install to a running
 program in Node.js, the browser and Wasmtime.
