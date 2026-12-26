@@ -3,12 +3,13 @@ import { strict as assert } from "node:assert";
 import { test } from "vitest";
 import { needsIteratorBinding } from "../scripts/test262-iterator-binding.mjs";
 
-test("messages, tag strings and comments do not require a global Iterator", () => {
+test("messages, tag strings, comments and tests of two realms do not require a global Iterator", () => {
   for (const source of [
     'assert.sameValue(done, true, "Iterator was closed.");',
     'var s = "Array Iterator";',
     "/* Iterator.prototype.drop */ let it = [][Symbol.iterator]();",
     "class Iterator {}",
+    "$262.createRealm().global.Iterator === Iterator;",
   ])
     assert.equal(needsIteratorBinding(source), false, source);
 });

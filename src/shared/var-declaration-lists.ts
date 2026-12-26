@@ -30,9 +30,20 @@ export function isResourceDeclarationList(list: ts.VariableDeclarationList): boo
   return (list.flags & ts.NodeFlags.Using) !== 0;
 }
 
+/** Whether `node` declares resources of the statement list it is in. */
+export function isResourceStatement(node: ts.Node): node is ts.VariableStatement {
+  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
+}
+
 /** A list whose bindings are immutable: `const`, `using` or `await using`. */
 export function isConstantDeclarationList(list: ts.VariableDeclarationList): boolean {
   return (list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Using)) !== 0;
+}
+
+/** How the names of `list` are bound: those of resources as `const` binds them. */
+export function declarationListKind(list: ts.VariableDeclarationList): "const" | "let" | "var" {
+  if (isConstantDeclarationList(list)) return "const";
+  return isVarDeclarationList(list) ? "var" : "let";
 }
 
 /**

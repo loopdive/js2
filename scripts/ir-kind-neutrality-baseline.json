@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-25",
+  "generated": "2026-12-26",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
     "jsInCore": 0
   },
   "counts": {
-    "total": 106,
-    "neutral": 60,
+    "total": 110,
+    "neutral": 64,
     "js": 43,
     "unresolved": 3,
-    "core": 63,
+    "core": 67,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -548,6 +548,34 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrLoopParam",
       "why": "A value that a loop carries from one pass to the next, of any IR type.",
       "evidence": ["src/ir/core/nodes.ts#f7e6c2f10b21"]
+    },
+    "memory.bulk": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryBulk",
+      "why": "Copies or fills a stretch of the same memory, as `memmove` and `memset` of C do.",
+      "evidence": ["src/ir/core/nodes.ts#ab169eb513b1"]
+    },
+    "memory.grow": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryGrow",
+      "why": "More of the same memory, for the allocator that the program brings along.",
+      "evidence": ["src/ir/core/nodes.ts#c8ba16e56bc0"]
+    },
+    "memory.load": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryLoad",
+      "why": "A read from an address that the program computed itself. JavaScript has no addresses; C has.",
+      "evidence": ["src/ir/core/nodes.ts#7effeb4c91d1"]
+    },
+    "memory.store": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryStore",
+      "why": "The store that belongs to `memory.load`.",
+      "evidence": ["src/ir/core/nodes.ts#a813c94b55bc"]
     },
     "object.get": {
       "verdict": "neutral",
