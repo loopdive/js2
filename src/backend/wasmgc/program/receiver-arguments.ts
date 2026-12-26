@@ -13,7 +13,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { operandPlace } from "./call-operands.js";
+import { callOperands, operandPlace } from "./call-operands.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
@@ -541,7 +541,7 @@ function analyzeReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, d: R
   const functions = mod.functions;
   const normalizer = functions[d.receiver]?.body;
   if (mod.imports.length || normalizer?.length !== 1 || !local(normalizer[0], 0)) return;
-  const types = indexPhysicalTypes(mod.types).entries;
+  const { types, target, signature } = callOperands(mod);
   const receiver = types[d.receiverType]?.definition;
   const slot = receiver?.kind === "struct" ? receiver.fields[d.field] : undefined;
   const misses = mod.globals[d.misses];
@@ -556,12 +556,6 @@ function analyzeReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, d: R
     misses.type.typeIdx !== d.propMap
   )
     return;
-  const target: Target = (o) => (o?.op === "call" ? physicalFunctionIndex(mod, o.funcIdx) : undefined);
-  const signature: Signature = (i) => {
-    const fn = functions[i];
-    const t = fn && types[fn.typeIdx]?.definition;
-    return t?.kind === "func" ? t : undefined;
-  };
   const norm = signature(d.receiver);
   if (
     norm?.params.length !== 1 ||
@@ -847,9 +841,6 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
       },
     };
   }
-  // Fold small bit-producing methods into the existing checked hit. The
-  // public entry still serves arbitrary receivers and first-class calls.
-  const inlined = new Map<number, number>();
   const direct = new Map<number, { entry: number; receiver: number; call: number }>();
   for (const [id, wrapper] of wrappers) {
     const bridge = bridges.get(id)!;
@@ -857,13 +848,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
     if (bridge.adapter) continue;
     const entry = entries.get(bridge.entry)!;
     const view = views.get(bridge.entry)!;
-    const replacement = inlinePredicate(functions[wrapper]!, bridge.sig, functions[entry]!, view.sig, entry, target);
-    if (!replacement) {
-      direct.set(wrapper, { entry, receiver: view.argument, call: bridge.call + 1 });
-      continue;
-    }
-    functions[wrapper] = replacement;
-    inlined.set(wrapper, entry);
+    direct.set(wrapper, { entry, receiver: view.argument, call: bridge.call + 1 });
   }
   let wordValues: AsciiWordValueSite[] | undefined;
   if (d.wordProof) {
@@ -896,7 +881,6 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
   }
   return {
     entries,
-    inlined,
     direct,
     cursors,
     profiledCalls,
@@ -905,6 +889,29 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
     receiverPairs: (physical: PhysicalModuleStorage<NeutralInstr>) =>
       receiverPairCensus(physical, d, pairs, entries, origins, knownCalls),
   };
+}
+
+// Grouped comparisons need the direct edge from each checked wrapper.
+// Read the current projected bodies after grouping, then retire only the
+// edges actually folded so later passes cannot reuse a stale call site.
+export function inlineReceiverPredicates(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  direct: NonNullable<ReturnType<typeof passReceiverArguments>>["direct"],
+) {
+  const inlined = new Map<number, number>();
+  const { signature, target } = callOperands(mod);
+  for (const [wrapper, { entry }] of direct) {
+    const fn = mod.functions[wrapper]!;
+    const caller = signature(wrapper);
+    const callee = signature(entry);
+    if (!caller || !callee || fn.locals.length) continue;
+    const replacement = inlinePredicate(fn, caller, mod.functions[entry]!, callee, entry, target);
+    if (!replacement) continue;
+    mod.functions[wrapper] = replacement;
+    direct.delete(wrapper);
+    inlined.set(wrapper, entry);
+  }
+  return inlined;
 }
 
 // Inline only a tail hit returning an unboxed bit. Preserve the receiver
@@ -934,8 +941,8 @@ function inlinePredicate(
   // The self argument must be unused. Evaluate its original checked cast
   // regardless. Every other argument (including the layout) must be a
   // simple, read-only local. No operand, call or mutation is reordered.
-  const n = callee.params.length + 1,
-    m = caller.params.length + 1;
+  const n = callee.params.length,
+    m = caller.params.length;
   const args = block.body.slice(12, -2);
   const cast = block.body[11];
   if (!local(block.body[10], 1) || cast?.op !== "object.as" || cast.nullable || args.length !== n - 1) return;
