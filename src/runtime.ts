@@ -37,6 +37,7 @@ import { linkedClosureDispatch } from "./runtime/linked-closure-dispatch.js";
 import { rawExportsStructDecodeError } from "./runtime/raw-exports-struct-authority.js"; // (#6438)
 import { getWasmVecPrototypeMember as vecProtoGet, WASM_VEC_PROTOTYPE_MISS } from "./runtime/wasm-vec-prototype.js";
 export { buildStringConstants, buildStringConstants16 };
+export { linkRegExpModule } from "./runtime/regexp-link.js";
 export { _installIteratorHelperPolyfills, _resetIteratorRuntimeIntrinsicsForRealmIsolation };
 // (#6492 r5 / #5967, #7431) The test262 worker primes the selected Promise
 // installs (keyed statics; Promise.try below Node 23) BEFORE its realm-canary
@@ -4523,8 +4524,9 @@ export function wrapExports(
         result = (val as Function).apply(this, marshalled);
         afterCall();
       } catch (error) {
+        const thrown = moduleExceptionToHost(error, exportsForMarshal);
         printConsoleOutput(rawExports);
-        throw moduleExceptionToHost(error, exportsForMarshal);
+        throw thrown;
       }
       if (sig?.result === "boolean") {
         if (typeof result !== "number" || (result !== 0 && result !== 1) || Object.is(result, -0)) {
@@ -4541,12 +4543,10 @@ export function wrapExports(
         if (symbolValue !== _MISS) return symbolValue;
       }
       if (result == null || !_isWasmStruct(result)) return result;
-      const boundaryError = _nativeErrorToHost(result, exportsForMarshal);
-      if (boundaryError !== _MISS) return boundaryError;
-      const boundaryPrimitive = _nativePrimitiveToHost(result, exportsForMarshal);
-      if (boundaryPrimitive !== _MISS) return boundaryPrimitive;
-      const boundaryPromise = _nativePromiseToHost(result, exportsForMarshal);
-      if (boundaryPromise !== _MISS) return boundaryPromise;
+      for (const toHost of [_nativeErrorToHost, _nativePrimitiveToHost, _nativePromiseToHost]) {
+        const converted = toHost(result, exportsForMarshal);
+        if (converted !== _MISS) return converted;
+      }
       const marshalable = looksMarshalable(result);
       const resultMarshal = hasMarshalOverride
         ? marshal
@@ -4614,9 +4614,7 @@ export function wrapCompiledExports(
   });
 }
 
-/** Instantiate a Wasm module, trying native wasm:js-string builtins first
- *  (Chrome 130+, Firefox 135+), falling back to the JS polyfill.
- *  Uses importedStringConstants to provide string literals as globals. */
+/** Try native wasm:js-string builtins with importedStringConstants first, then the JS polyfill. */
 export async function instantiateWasm(
   binary: ArrayBuffer | ArrayBufferView,
   env: Record<string, Function>,

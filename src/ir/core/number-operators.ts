@@ -15,7 +15,7 @@ import {
 import type { IrBinop, IrUnop } from "./nodes.js";
 
 type ExperimentalBackend = "bytecode" | "porffor";
-export type WordOperation = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" | "i32.shr_s" | "i32.shr_u";
+export type WordOperation = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" | "i32.shr_s" | "i32.shr_u" | "i32.mul";
 
 /** A number, or as many of them as a vector holds. */
 type OperandKind = NumberKind | "v128";
@@ -25,7 +25,7 @@ interface NumberOperator {
   readonly operand?: OperandKind;
   /** The Wasm type of the result; absent if the instruction chooses between two. */
   readonly result?: OperandKind;
-  /** The i32 operation that a JS bitwise operator does between ToInt32 of its operands. */
+  /** The i32 operation that a JS bitwise operator or `Math.imul` does between ToInt32 of its operands. */
   readonly word?: WordOperation;
   /** WasmGC and linear memory have every operator. */
   readonly experimental: readonly ExperimentalBackend[];
@@ -102,6 +102,7 @@ export const NUMBER_OPERATORS: Readonly<Record<IrBinop | IrUnop, NumberOperator>
   "js.bitand": wordOperator("i32.and"),
   "js.bitor": wordOperator("i32.or"),
   "js.bitxor": wordOperator("i32.xor"),
+  "js.imul": wordOperator("i32.mul"),
   "js.shl": wordOperator("i32.shl"),
   "js.shr_s": wordOperator("i32.shr_s"),
   "js.shr_u": wordOperator("i32.shr_u"),

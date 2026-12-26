@@ -9,6 +9,7 @@ import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { type CallGraph, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
+import { assignedIn } from "./local-facts.js";
 
 interface Field {
   readonly type: number;
@@ -39,11 +40,10 @@ export class LoopFields {
    */
   constant(loop: readonly NeutralInstr[]): readonly FieldOfLocal[] {
     const reads = new Map<string, FieldOfLocal>();
-    const assigned = new Set<number>();
+    const assigned = assignedIn(loop);
     let before: NeutralInstr | undefined;
     walkInstructionDag(loop, (instr) => {
-      if (instr.op === "local.set" || instr.op === "local.tee") assigned.add(instr.index);
-      else if (instr.op === "record.get" && before?.op === "local.get") {
+      if (instr.op === "record.get" && before?.op === "local.get") {
         const read = { local: before.index, type: instr.type, field: instr.field };
         reads.set(keyOfField(read), read);
       }

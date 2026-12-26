@@ -100,6 +100,8 @@ import {
   BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_IDS,
   BUFFER_TRANSFER_METHODS,
+  IMMUTABLE_BUFFER_IDS,
+  IMMUTABLE_BUFFER_METHODS,
   NAMED_BUFFER_ACCESSORS,
   NAMED_BUFFER_GETTER_IDS,
   DATA_VIEW_METHODS,
@@ -534,7 +536,12 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(
     WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
   ),
-  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer],
+  "ArrayBuffer.prototype": [
+    "slice",
+    ...BUFFER_TRANSFER_METHODS,
+    BUFFER_RESIZE_METHODS.ArrayBuffer,
+    ...IMMUTABLE_BUFFER_METHODS,
+  ],
   "SharedArrayBuffer.prototype": ["slice", BUFFER_RESIZE_METHODS.SharedArrayBuffer],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
@@ -714,29 +721,34 @@ const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.proto
 export const DATE_TO_PRIMITIVE_ID = "%Date.prototype[@@toPrimitive]%";
 /** (#8903) §21.4.4.45: the owner of an `@@toPrimitive`, with its method. */
 const TO_PRIMITIVE_METHODS: ReadonlyMap<string, string> = new Map([[DATE_PROTOTYPE_ID, DATE_TO_PRIMITIVE_ID]]);
-/** Its row, held with itself. */
-const dateToPrimitiveRow = (): NativeRealmIntrinsic => ({
-  ...callable(
-    DATE_TO_PRIMITIVE_ID,
-    "[Symbol.toPrimitive]",
-    1,
-    "Date.prototype [ @@toPrimitive ]",
-    ["OrdinaryToPrimitive"],
-    [],
-    false,
-    "native",
-  ),
-  heldWith: DATE_TO_PRIMITIVE_ID,
+/** (#8791) §27.1.3.15, §27.1.4.2: what a resource that is an iterator is disposed by. */
+export const ITERATOR_DISPOSE_ID = "%IteratorPrototype[@@dispose]%";
+export const ASYNC_ITERATOR_DISPOSE_ID = "%AsyncIteratorPrototype[@@asyncDispose]%";
+const ITERATOR_DISPOSERS: ReadonlyMap<string, string> = new Map([[ITERATOR_PROTOTYPE_ID, ITERATOR_DISPOSE_ID]]);
+const ASYNC_ITERATOR_DISPOSERS: ReadonlyMap<string, string> = new Map([
+  [ASYNC_ITERATOR_PROTOTYPE_ID, ASYNC_ITERATOR_DISPOSE_ID],
+]);
+/** The row of the function `id` that `owner` holds under the well-known `symbol`, held with itself. */
+const symbolKeyedRow = (
+  id: string,
+  owner: string,
+  symbol: WellKnownSymbolName,
+  length: number,
+  requires: readonly string[],
+): NativeRealmIntrinsic => ({
+  ...callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires, [], false, "native"),
+  heldWith: id,
 });
 /**
- * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
- * symbol, each with its owner: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for
- * the key.
+ * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key
+ * (`ProgramObjects.symbolKeys`), by symbol, each with its owner: elsewhere their owners are unheld for the key.
  */
 export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> = new Map([
   ["hasInstance", new Map([[FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID]])],
   ["unscopables", UNSCOPABLES_OBJECTS],
   ["toPrimitive", TO_PRIMITIVE_METHODS],
+  ["dispose", ITERATOR_DISPOSERS],
+  ["asyncDispose", ASYNC_ITERATOR_DISPOSERS],
 ]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
@@ -758,17 +770,21 @@ type SymbolKeyedOwners = readonly [
   owners: ReadonlyMap<string, string>,
   property: (value: string) => NativeRealmProperty,
 ];
+/** The methods of `owners` under the well-known `symbol`: writable and configurable. */
+const methodsUnder = (symbol: WellKnownSymbolName, owners: ReadonlyMap<string, string>): SymbolKeyedOwners => [
+  owners,
+  (method) => symbolKeyed(reference("", method), `Symbol.${symbol}`),
+];
 /** (#8565, #8898) A stack's prototype, which holds the function object of its disposer under the disposer's symbol. */
-const DISPOSERS = Object.values(DISPOSABLE_STACKS).map(
-  ({ prototype, disposer, symbol }): SymbolKeyedOwners => [
-    new Map([[intrinsicId(prototype), realmMethodId(prototype, disposer)]]),
-    (method) => symbolKeyed(reference("", method), `Symbol.${symbol}`),
-  ],
+const STACK_DISPOSERS = Object.values(DISPOSABLE_STACKS).map(({ prototype, disposer, symbol }) =>
+  methodsUnder(symbol, new Map([[intrinsicId(prototype), realmMethodId(prototype, disposer)]])),
 );
 const SYMBOL_KEYED_OWNERS: readonly SymbolKeyedOwners[] = [
   [SPECIES_ROWS, (getter) => symbolKeyed(accessor("", getter), "Symbol.species")],
-  [DEFAULT_ITERATORS, (iterator) => symbolKeyed(reference("", iterator), "Symbol.iterator")],
-  ...DISPOSERS,
+  methodsUnder("iterator", DEFAULT_ITERATORS),
+  ...STACK_DISPOSERS,
+  methodsUnder("dispose", ITERATOR_DISPOSERS),
+  methodsUnder("asyncDispose", ASYNC_ITERATOR_DISPOSERS),
   [UNSCOPABLES_OBJECTS, (names) => symbolKeyed(reference("", names, false), "Symbol.unscopables")],
   [TO_PRIMITIVE_METHODS, (method) => symbolKeyed(reference("", method, false), "Symbol.toPrimitive")],
 ];
@@ -1675,7 +1691,7 @@ function generatorObjectRows(
     ...members(`${name}Prototype`, methods),
   ];
 }
-/** (#8386) §27.1.3, §27.4, §27.6.1: %AsyncIteratorPrototype%, whose one own property is @@asyncIterator, and the rows of its heirs. */
+/** (#8386) §27.1.3, §27.4, §27.6.1: %AsyncIteratorPrototype%, with its own @@asyncIterator, and the rows of its heirs. */
 const asyncGeneratorRows = (): NativeRealmIntrinsic[] =>
   [
     ordinaryObject(
@@ -1844,12 +1860,18 @@ const BUFFER_RESIZES = {
   ArrayBuffer: [BUFFER_RESIZE_METHODS.ArrayBuffer, 1, ["ToIndex", "HostResizeArrayBuffer"]],
   SharedArrayBuffer: [BUFFER_RESIZE_METHODS.SharedArrayBuffer, 1, ["ToIndex", "HostGrowSharedArrayBuffer"]],
 } as const satisfies Record<string, Method>;
+const IMMUTABLE_GETTER_ID = bufferGetterId("ArrayBuffer", "immutable");
 /** (#8571) §25.1.6.7-8: ArrayBufferCopyAndDetach, whose length argument is optional. */
 const BUFFER_TRANSFERS: readonly Method[] = BUFFER_TRANSFER_METHODS.map((name) => [
   name,
   0,
   ["ToIndex", "ArrayBufferCopyAndDetach"],
 ]);
+/** (#9725) The two whose answer is an immutable buffer (ES2027). */
+const IMMUTABLE_BUFFERS: readonly Method[] = [
+  ["transferToImmutable", 0, ["ToIndex", "ArrayBufferCopyAndDetach"]],
+  ["sliceToImmutable", 2, ["ToClampedIndex", "AllocateImmutableArrayBuffer"]],
+];
 const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   name,
   TYPED_ARRAY_STATIC_LENGTHS[name],
@@ -2005,7 +2027,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
     ...bigintRows(),
     ...symbolRows(),
-    dateToPrimitiveRow(),
+    symbolKeyedRow(DATE_TO_PRIMITIVE_ID, "Date.prototype", "toPrimitive", 1, ["OrdinaryToPrimitive"]),
+    symbolKeyedRow(ITERATOR_DISPOSE_ID, "%IteratorPrototype%", "dispose", 0, ["GetMethod", "Call"]),
+    symbolKeyedRow(ASYNC_ITERATOR_DISPOSE_ID, "%AsyncIteratorPrototype%", "asyncDispose", 0, ["GetMethod", "Call"]),
     ...promiseRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
@@ -2020,7 +2044,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bufferRows(
       "ArrayBuffer",
       { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
-      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZES.ArrayBuffer],
+      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZES.ArrayBuffer, ...IMMUTABLE_BUFFERS],
     ),
     ...bufferRows(
       "DataView",
@@ -2175,7 +2199,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer.prototype", "slice"),
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
-  ...NAMED_BUFFER_GETTER_IDS,
+  ...NAMED_BUFFER_GETTER_IDS.filter((id) => id !== IMMUTABLE_GETTER_ID),
   realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHODS.ArrayBuffer),
   ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.
@@ -2210,8 +2234,14 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   PROTO_SETTER_ID,
   DATE_TO_PRIMITIVE_ID,
   throwTypeError,
+  // (#9725) Appended, so no earlier selector moves.
+  ...IMMUTABLE_BUFFER_IDS,
+  IMMUTABLE_GETTER_ID,
   // (#9445) The second %RegExp% selector certifies that the source reads none of its legacy statics.
   REGEXP_ID,
+  // (#8791) %IteratorPrototype%[Symbol.dispose] and its async sibling.
+  ITERATOR_DISPOSE_ID,
+  ASYNC_ITERATOR_DISPOSE_ID,
 ]);
 export const REGEXP_WITHOUT_STATICS_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(REGEXP_ID);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);

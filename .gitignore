@@ -172,6 +172,7 @@ tests/fixtures/*.d.ts
 tests/fixtures/*.imports.js
 .claude/nonces/
 *.jsonl
+!scripts/npm-corpus/guard.jsonl
 benchmarks/results/runs/
 benchmarks/wasmtime-cold-host/target/
 .js2wasm-cache/

@@ -29,6 +29,7 @@ import {
   scriptProperty,
 } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
+import { counterPlansOf, i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
 import { emitScannerLookahead, readScannerLookahead } from "./strings/scanner-lookahead-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
 import {
@@ -75,7 +76,6 @@ import {
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { hideShadowed } from "./bindings/block-shadowing.js";
-import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
 import { guardedKey } from "./dynamic/guarded-keys.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
@@ -199,11 +199,14 @@ import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
 import { liftFunction } from "./functions/lifted-helper-function.js";
 import type { SealedFunction } from "./classes/sealed-callables.js";
+import { storeFields } from "./classes/sealed-instances.js";
+import type { SealedBodyApart } from "./classes/sealed-program.js";
 import {
   callFromEntry,
   enterSealedBody,
   inputsOf,
   resultTypesOf,
+  runBody,
   type SealedBody,
   type SealedSignature,
 } from "./classes/sealed-calls.js";
@@ -238,7 +241,6 @@ import {
   JS_BITWISE_BINOPS,
   jsBitwiseBinop,
   peelExpr,
-  planI32Slots,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
 import { readsAtInteger, type CheckedBounds } from "./analysis/loop-counter.js";
@@ -362,7 +364,7 @@ import {
   usesCarrierMethodCall,
   keyMayRunCode,
   memberReference,
-  storesPlainField,
+  storeMember,
   writeMember,
   type DynamicMember,
 } from "./dynamic/dynamic-member-keys.js";
@@ -443,7 +445,7 @@ import {
   inferredEmptyArrayVecHint,
   isNarrowedI32Vec,
   lowerNarrowedI32Element as lowerNarrowedI32ElementWith,
-  planI32ArrayElements,
+  plannedExactInt32Proof,
   tryLowerVecPush,
 } from "./arrays/array-element-lowering.js";
 import { lowerVectorMethod } from "./arrays/vector-method-lowering.js";
@@ -491,7 +493,6 @@ import {
   type ProvenCharReads,
 } from "./strings/char-read-loop.js";
 import {
-  computeI32PureNames,
   computesWithBigInt,
   type I32PureNames,
   isI32PureExprIR,
@@ -1213,12 +1214,8 @@ export function lowerFunctionAstToIr(
   const liftedCounter = { value: 0 };
   const ownedStringAppendSymbols = collectOwnedStringAppendSymbols(fn.body, options, dynamicStringLocals);
   const i32PureNames = i32PureNamesOf(fn, options.resolver, dynamicStringLocals);
-  const { i32Slots, emptyArrayInference } = planI32ArrayElements(
-    fn,
-    mutatedLets,
-    answersFrame,
-    options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined),
-  );
+  const i32Slots = answersFrame ? undefined : i32SlotsOf(fn, options.resolver, mutatedLets);
+  const oracle = options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined);
   const cx: LowerCtx = {
     ...sourceScope,
     builder,
@@ -1257,7 +1254,7 @@ export function lowerFunctionAstToIr(
     i32Slots,
     planCounters: isAsync || isGenerator ? undefined : counterPlansOf(fn, options, mutatedLets, dynamicStringLocals),
     ownedStringAppendSymbols,
-    emptyArrayInference,
+    emptyArrayInference: inferEmptyArrayElementTypes(fn, oracle, plannedExactInt32Proof(i32Slots)),
     // (#2972) statically-known literal string lengths — proven-in-bounds
     // string element reads (`hex[(n >> 4) & 0xf]`) consult this.
     stringLiteralLens: collectStringLiteralLens(fn),
@@ -2452,45 +2449,10 @@ const IR_I64: IrType = irVal({ kind: "i64" });
  */
 const IR_BOOL: IrType = irBool();
 
-/**
- * (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) created with a BigInt, is never an i32-pure
- * name; nor (#8378) is a variable of the module's initialization with a dynamic home, or one a function of the module
- * writes.
- */
-function i32PureNamesOf(
-  fn: ts.FunctionLikeDeclaration,
-  resolver: IrFromAstResolver | undefined,
-  widenedStringLocals?: ReadonlySet<string>,
-  checked?: CheckedBounds,
-): I32PureNames {
-  return computeI32PureNames(
-    fn,
-    (d) =>
-      widensLocalToDynamic(d, resolver, widenedStringLocals) ||
-      writtenInTopLevelFunction(d) ||
-      (ts.isIdentifier(d.name) && resolver?.resolveModuleBinding?.(d.name)?.type.kind === "dynamic") ||
-      (d.initializer !== undefined && computesWithBigInt(d.initializer, resolver?.mayBeBigInt)),
-    checked,
-  );
-}
-
 /** `isI32PureExprIR` of this function: its proven names and character reads, and the operands that may be a BigInt. */
 function isI32Pure(e: ts.Expression, cx: LowerCtx): boolean {
   return isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads, cx.resolver?.mayBeBigInt);
 }
-
-/** (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. */
-const counterPlansOf =
-  (
-    fn: ts.FunctionLikeDeclaration,
-    options: { readonly resolver?: IrFromAstResolver },
-    mutatedLets: ReadonlySet<string>,
-    widenedStringLocals: ReadonlySet<string>,
-  ) =>
-  (checked: CheckedBounds): CounterPlan => ({
-    i32PureNames: i32PureNamesOf(fn, options.resolver, widenedStringLocals, checked),
-    i32Slots: planI32Slots(fn, mutatedLets, checked),
-  });
 
 /** `cx`-bound "is this name an i32-promoted slot right now?" predicate. */
 function promotedI32Probe(cx: LowerCtx): IsPromotedI32 {
@@ -5001,19 +4963,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
   const ordinary = lowerPreparedOrdinaryPropertyRead(expr, cx);
   if (ordinary !== null) return ordinary;
-  // #3000 — private-field read (`this.#x`). A PrivateIdentifier is not an
-  // Identifier, so the pre-#3000 guard rejected it. Private names lower to the
-  // SAME mangled struct-slot key the legacy path registers
-  // (`resolveClassMemberName`: `#x` → `__priv_x`), so the class shape / fieldIdx
-  // resolve the identical slot. Only class receivers carry private slots; on any
-  // other receiver kind the mangled name won't be found and the function
-  // demotes to legacy cleanly.
-  if (!ts.isIdentifier(expr.name) && !ts.isPrivateIdentifier(expr.name)) {
-    demoteToLegacy(
-      "property-access-unsupported",
-      `ir/from-ast: computed property access not in slice 2 (${cx.funcName})`,
-    );
-  }
+  // #3000 — a private field (`this.#x`) has the mangled struct-slot key that the legacy path registers
+  // (`resolveClassMemberName`: `#x` → `__priv_x`); on a receiver that is no class the function demotes to legacy.
   const staticField = staticPrivateFieldStorage(expr, cx);
   if (staticField) return cx.builder.emitGlobalGet(staticField.globalRef, staticField.type);
   const propName = irPrivateFieldName(expr.name);
@@ -5530,10 +5481,11 @@ function dynamicMember(
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
   const dynamic = (recvType.kind === "dynamic" || isBoxedReceiver(recvType, cx)) && cx.functionCodeStrict !== undefined;
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
-  if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
+  const sealed = cx.resolver?.sealedSites?.member(lhs);
+  const isKey = sealed || name === undefined || ts.isIdentifier(name);
+  if (!isKey || !(dynamic || (moduleVec && name !== undefined))) return undefined;
   const target = moduleVec ? boxVecToDynamic(recv, cx) : memberCarrier(recv, lhs.expression, cx);
   const sloppy = moduleVec || !cx.functionCodeStrict;
-  const sealed = cx.resolver?.sealedSites?.member(lhs);
   if (ts.isPropertyAccessExpression(lhs)) {
     const key = cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String));
     return { target, key, sloppy, sealed };
@@ -5760,8 +5712,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
     const key = sealed ? lowerSiteKey(arg, cx) : elementKey(arg, cx);
     const result = lowerExpr(rhs, cx, irDynamic());
     const member: DynamicMember = { target: carrier, key, sloppy: cx.functionCodeStrict === false, sealed };
-    const isPlain = storesPlainField(member, cx.builder.typeOf(result));
-    writeMember(cx.builder, member, isPlain ? result : boxDynamicStoreOperand(result, rhs, cx));
+    storeMember(cx.builder, member, result, () => boxDynamicStoreOperand(result, rhs, cx));
     return result;
   }
   const recvVal = asVal(recvType);
@@ -9018,11 +8969,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
   const member = ts.isPropertyAccessExpression(lhs) ? dynamicMember(lhs, recv, cx) : undefined;
   if (member) {
     const result = lowerExpr(expr.right, cx, irDynamic());
-    writeMember(
-      cx.builder,
-      member,
-      storesPlainField(member, cx.builder.typeOf(result)) ? result : boxDynamicStoreOperand(result, expr.right, cx),
-    );
+    storeMember(cx.builder, member, result, () => boxDynamicStoreOperand(result, expr.right, cx));
     return result;
   }
 
@@ -15182,6 +15129,7 @@ function liftSealedBody(
   signature: SealedSignature,
   cx: LowerCtx,
   { functionCodeStrict }: ExactClosureLoweringOptions = {},
+  { before, fields = [] }: Partial<Pick<SealedBodyApart, "before" | "fields">> = {},
 ): IrFunction {
   const { unitId, name } = liftedIdentity;
   const builder = new IrFunctionBuilder(
@@ -15202,6 +15150,7 @@ function liftSealedBody(
   const bindInputs = (): void => {
     const { self, parameters } = enterSealedBody(builder, signature, inputs);
     if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic() });
+    if (before) runBody(builder, before, self, parameters);
     fn.parameters.forEach((parameter, index) => {
       const { text } = parameter.name as ts.Identifier;
       const content = typed(signature.parameters[index]!);
@@ -15218,7 +15167,7 @@ function liftSealedBody(
   builder.openBlock();
   if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", fn, bindInputs);
   else bindInputs();
-  lowerStatementList(fn.body.statements, {
+  const inner: LowerCtx = {
     ...liftedBodyContext(cx, fn),
     ...sourceScope,
     builder,
@@ -15227,7 +15176,11 @@ function liftSealedBody(
     returnType: irDynamic(),
     functionCodeStrict,
     mutatedLets,
-  });
+  };
+  const lower = (initializer: ts.Expression) => lowerExpr(initializer, inner, irDynamic());
+  const box = (value: IrValueId, initializer: ts.Expression) => boxDynamicStoreOperand(value, initializer, inner);
+  storeFields(builder, fields, cx.resolver!.sealedSites!, () => requireThisValue(inner), { lower, box });
+  lowerStatementList(fn.body.statements, inner);
   return builder.finish();
 }
 
@@ -15240,30 +15193,36 @@ function lowerSealedDeclaration(
   options: ExactClosureLoweringOptions,
 ): void {
   const { builder, returnType } = cx;
-  addSealedBody(identity as IrLiftedFunctionArtifactIdentity, fn, signature, cx, options);
+  addSealedBody({ identity: identity as IrLiftedFunctionArtifactIdentity, signature }, fn, cx, options);
   const readThis = (): IrValueId => builder.emitDynCurrentThis(options.ambientThisStrict === true);
   const value = callFromEntry(builder, irUnitFuncRef(identity), signature, args, readThis);
   builder.terminate({ kind: "return", values: returnType ? [unboxed(builder, value, returnType)] : [] });
 }
 
-/** (#9117) The bodies of `fn` that only direct calls run. */
-function liftBodiesApart(fn: ts.Node, cx: LowerCtx, exact?: ExactClosureLoweringOptions): void {
-  for (const { identity, signature, sites } of cx.resolver?.sealedBodiesOf?.(fn)?.apart ?? []) {
-    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
-    addSealedBody(identity, fn as SealedFunction, signature, inner, exact);
+/** (#9117) The bodies that only direct calls run: those of `fn` or, (#9530) in the unit of a class's fields, theirs. */
+function liftBodiesApart(
+  fn: ts.Node,
+  cx: LowerCtx,
+  exact?: ExactClosureLoweringOptions & Pick<AstToIrOptions, "classInitializer">,
+): void {
+  const initializer = exact?.classInitializer;
+  if (initializer?.placement === "static") return;
+  for (const body of cx.resolver?.sealedBodiesOf?.(initializer?.node ?? fn)?.apart ?? []) {
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites } };
+    addSealedBody(body, fn as SealedFunction, inner, exact);
   }
 }
 
 /** Lifts a body whose unit is derived from that of `fn`. */
 function addSealedBody(
-  identity: IrLiftedFunctionArtifactIdentity,
+  body: Pick<SealedBodyApart, "identity" | "signature"> & Partial<SealedBodyApart>,
   fn: SealedFunction,
-  signature: SealedSignature,
   cx: LowerCtx,
   exact?: ExactClosureLoweringOptions,
 ): void {
+  const { identity, signature } = body;
   recordLiftedUnitProvenance(identity, cx);
-  cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn, signature, cx, exact)));
+  cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn, signature, cx, exact, body)));
   recordSourceMapDerived(cx, identity, fn);
 }
 

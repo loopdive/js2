@@ -114,5 +114,6 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   setsPrototypeOf: true,
   recompilesRegExp: true,
   resizableBuffers: true,
+  immutableBuffers: true,
   onlyRegExpPatterns: false,
 };

@@ -166,6 +166,7 @@
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/function-contents.ts",
         "src/ir/analysis/number-homes.ts",
+        "src/ir/analysis/parameter-guesses.ts",
         "src/ir/analysis/tested-numbers.ts",
         "src/ir/analysis/slot-ssa.ts",
         "src/ir/analysis/inline-cfg.ts",
@@ -178,6 +179,7 @@
         "src/ir/analysis/prepared-guarded-exits.ts",
         "src/ir/analysis/prepared-call-plan.ts",
         "src/ir/analysis/slot-tests.ts",
+        "src/ir/analysis/checked-magnitudes.ts",
         "src/ir/analysis/integer-range.ts",
         "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/value-ranges.ts",
@@ -3480,6 +3482,14 @@
     },
     {
       "path": "src/stdlib/web/url.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/web/structured-clone.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9285,6 +9295,11 @@
     },
     {
       "path": "src/ir/analysis/slot-tests.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/checked-magnitudes.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
