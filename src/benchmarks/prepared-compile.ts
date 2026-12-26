@@ -22,8 +22,10 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
   requiredPreparedPerformanceReport,
+  requiredPreparedTypedOperations,
 } from "../test262/test262-prepared-entry.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
+import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts } from "../ts-api.js";
@@ -85,7 +87,11 @@ export interface PreparedBenchmarkBinary extends PreparedBenchmarkBuildBase {
   /** Names a run-time abort: a trap leaves its index in the exported global `__js_value_unsupported_site`. */
   readonly abortSites: readonly AbortSiteRow[];
   /** The performance report, and the module before wasm-opt: its functions still have the names that the report knows. */
-  readonly reported?: { readonly report: PerformanceReport; readonly binary: Uint8Array };
+  readonly reported?: {
+    readonly report: PerformanceReport;
+    readonly binary: Uint8Array;
+    readonly operations: readonly ProvenOperation[];
+  };
 }
 
 export interface PreparedBenchmarkRefusal extends PreparedBenchmarkBuildBase {
@@ -258,6 +264,10 @@ async function buildPrepared(
     ...(warning ? { optimizeWarning: warning } : {}),
     ...(optimized.branchHints === undefined ? {} : { branchHints: optimized.branchHints }),
     abortSites: requiredPreparedAbortSites(result) ?? [],
-    ...(report ? { reported: { report, binary: result.binary } } : {}),
+    ...(report
+      ? {
+          reported: { report, binary: result.binary, operations: requiredPreparedTypedOperations(result)! },
+        }
+      : {}),
   };
 }

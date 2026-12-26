@@ -248,6 +248,7 @@ import {
   type FrontendSourceScope,
   type IrFunctionSourceMapContext,
   nestedSourceScope,
+  placeOfStatement,
   recordSourceMapDerived,
   scaffoldBinding,
   selectFrontendControlScopes,
@@ -1637,7 +1638,8 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
 
 function lowerListedStatement(stmts: readonly ts.Statement[], i: number, cx: LowerCtx): boolean {
   const s = stmts[i]!;
-  if (loweringTrace.misses(s)) return loweringTrace.within(s, () => lowerListedStatement(stmts, i, cx));
+  if (loweringTrace.misses(s))
+    return loweringTrace.within(s, () => lowerListedStatement(stmts, i, cx), placeOfStatement(s));
   if (lowerResolvedReferenceStatement(s, cx)) return false;
   if (ts.isVariableStatement(s)) {
     lowerVarDecl(s, cx);
@@ -10774,10 +10776,7 @@ const lowerForCondition = (condition: ts.Expression, cx: LowerCtx): IrValueId =>
 
 /** Slice 12 (#1280): the update clause of a `for` loop, whose value is dropped: a mutation as a statement. */
 function lowerForUpdateExpr(expr: ts.Expression, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
-    withNodeSourceSite(cx, expr, () => lowerForUpdateExpr(expr, cx));
-    return;
-  }
+  if (entersSourceSite(cx, expr, lowerForUpdateExpr)) return;
   // (#5164 S2) Comma incrementor — mirrors `isPhase1ForUpdateExpr`'s comma arm:
   // each side is its own update clause, lowered left to right through THIS
   // dispatcher so both keep the mutation lowerings rather than the

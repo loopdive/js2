@@ -86,8 +86,7 @@ import {
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
-import type { SourceFunction } from "../ir/text/slow-spots.js";
-import { reportedFunctions } from "./program-performance-report.js";
+import { type ReportedProgram, reportedProgram } from "./program-performance-report.js";
 import { loweringTrace } from "../ir/lowering/lowering-trace.js";
 import { buildLinearOptions } from "./linear-options.js";
 import {
@@ -188,7 +187,7 @@ export type IrProgramPresentationStartup =
  */
 export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi"> & {
   /** (#9476) What the performance report needs of the bodies, for a compile that asks for one. */
-  readonly sourceFunctions?: readonly SourceFunction[];
+  readonly reported?: ReportedProgram;
 };
 export type IrProgramPresentationResult =
   | {
@@ -1019,7 +1018,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
   const isReported = capture.context.options.performanceReport === true;
   const isTraced = capture.backend.sourceMap || isReported;
-  const result = isTraced ? loweringTrace.record(run) : run();
+  const result = isTraced ? loweringTrace.record(run, { placesCode: capture.backend.sourceMap }) : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1155,7 +1154,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       units,
       derivedUnits,
       abi,
-      ...(isReported && { sourceFunctions: reportedFunctions(program, capture.context.sourcesContent) }),
+      ...(isReported && { reported: reportedProgram(program, capture.input.sourceFiles) }),
     }),
     emission,
     output: Object.freeze({ ...capture.context, preparedStartup: startup }),

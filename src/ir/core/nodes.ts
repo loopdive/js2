@@ -13,7 +13,7 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
-import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
+import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
@@ -212,25 +212,8 @@ export type IrConst =
 //
 // An IrInstr defines zero or one SSA values (`result`). Multi-result support
 // (for destructuring / tuple returns) is deferred to Phase 2.
-//
-// `site` carries source-location info for diagnostics and source maps: the
-// file, the line from 1 and the column from 0. It is optional so Phase 1
-// builders can omit it without the verifier complaining.
 
-export type IrSiteId =
-  | { readonly line: number; readonly column: number; readonly file?: string; readonly origin?: never }
-  | {
-      readonly line: number;
-      readonly column: number;
-      readonly file?: never;
-      readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }>;
-    }
-  | {
-      readonly line?: never;
-      readonly column?: never;
-      readonly file?: never;
-      readonly origin: Extract<IrSourceMapOrigin, { kind: "generated" }>;
-    };
+export type { IrSiteId } from "./site-id.js";
 
 export interface IrInstrBase {
   /** SSA def produced by this instr. `null` for void instrs. */
