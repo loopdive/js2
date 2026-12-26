@@ -57,6 +57,7 @@ const cases = [
   ["ok", "Object.defineProperty(scan,'skip',{get:function(){throw 71;}});"],
   ["ok", "var original = methods.skip; delete methods.skip; methods.skip = original;"],
   ["ok", "scan.context.preserve = true; Object.defineProperty(scan,'skip',{get:function(){throw 89;}});"],
+  ["relink", "Object.setPrototypeOf(methods.current, null);"],
 ] as const;
 const subject =
   prefix +
@@ -223,15 +224,19 @@ function observe(mod: WasmModule, forceMiss = false) {
     if (
       fast?.op !== "block" ||
       fast.body.at(-1)?.op !== "br" ||
-      (op.body[1]?.op !== "local.get" && op.body[1]?.op !== "global.get") ||
-      !op.body.some(
-        (o) =>
-          o.op === "call" &&
-          mod.functions[absoluteFuncIndex(mod, o.funcIdx)]?.name?.startsWith("__resume_method_region_"),
-      )
+      (op.body[1]?.op !== "local.get" && op.body[1]?.op !== "global.get")
     )
       return;
-    if (fast.body.filter((o) => o.op === "ref.test").length === 1) {
+    // Each method has one resume call. The number of type checks depends on
+    // whether the program can replace a closure's bag after initialization.
+    const members = op.body.filter(
+      (o) =>
+        o.op === "call" &&
+        mod.functions[absoluteFuncIndex(mod, o.funcIdx)]?.name?.startsWith("__resume_method_region_"),
+    ).length;
+    if (!members) return;
+    expect(fast.body.filter((o) => o.op === "ref.test").length).toBeGreaterThanOrEqual(members);
+    if (members === 1) {
       fast.body.splice(-1, 0, ...late);
       op.body.splice(1, 0, ...lateMiss);
       return;
@@ -294,7 +299,8 @@ it("recovers after deletion, shadowing, reinsertion and accessor conversion", as
         }
         if (i === 0) baselineMiss = count("lateMiss");
         if (i >= 14 && i <= 18) expect(count("lateMiss"), cases[i]![1]).toBeGreaterThan(baselineMiss);
-        if ([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13].includes(i)) expect(count("slowPair")).toBeGreaterThan(1);
+        if (cases[i]![0] === "relink" || [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13].includes(i))
+          expect(count("slowPair")).toBeGreaterThan(1);
       }
     }
   }

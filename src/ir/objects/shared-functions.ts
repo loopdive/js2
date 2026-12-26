@@ -13,7 +13,8 @@
  * (`program/dynamic-shared-collection-fill.ts`), the coroutines of (#8415) Array.fromAsync and (#8898)
  * AsyncDisposableStack.prototype.disposeAsync, which the built-ins' algorithms call, (#9600) an access by a name
  * the program uses often (`program/dynamic-shared-named-access.ts`), and (#8781) ArraySpeciesCreate's
- * test for another realm's %Array% (`program/dynamic-array-species.ts`).
+ * test for another realm's %Array% (`program/dynamic-array-species.ts`) and a constructor's default prototype in its
+ * own realm (`program/default-prototype-family.ts`).
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
 import { IR_DYN_DISPOSE_ASYNC } from "../../shared/contracts/dynamic-disposal-helper.js";
@@ -21,6 +22,7 @@ import { liftDisposeAsync } from "../async/async-disposal.js";
 import { liftArrayFromAsync } from "../async/array-from-async.js";
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
+import { sharedDefaultPrototype } from "../program/default-prototype-family.js";
 import { sharedRealmArray } from "../program/dynamic-array-species.js";
 import { sharedConstruct } from "../program/dynamic-construct.js";
 import { sharedPropertyError } from "../program/dynamic-property-errors.js";
@@ -45,6 +47,7 @@ function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undef
     sharedConstruct(symbol) ??
     sharedNamedAccess(symbol) ??
     sharedRealmArray(symbol) ??
+    sharedDefaultPrototype(symbol) ??
     sharedPropertyError(symbol);
   if (shared === undefined) return undefined;
   const { name, parameters, result: resultType, parameterTypes, realmOfParameter } = shared;

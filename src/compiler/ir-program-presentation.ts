@@ -86,8 +86,7 @@ import {
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
-import type { SourceFunction } from "../ir/text/slow-spots.js";
-import { reportedFunctions } from "./program-performance-report.js";
+import { type ReportedProgram, reportedProgram } from "./program-performance-report.js";
 import { loweringTrace } from "../ir/lowering/lowering-trace.js";
 import { buildLinearOptions } from "./linear-options.js";
 import {
@@ -117,10 +116,17 @@ export interface PreparedProfileOptions {
    */
   experimentalCompactRecordParentCache?: boolean;
   /**
-   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, time
-   * stands still and there is no page.
+   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, only
+   * its own questions let time pass, and there is no page.
    */
   hostServices?: boolean;
+  /**
+   * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
+   * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes
+   * attacks such as Spectre harder and does not prevent them: whoever sees from outside how long the program runs can
+   * still measure. Keep secrets in another process. See docs/untrusted-code.md.
+   */
+  hideTime?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -181,7 +187,7 @@ export type IrProgramPresentationStartup =
  */
 export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi"> & {
   /** (#9476) What the performance report needs of the bodies, for a compile that asks for one. */
-  readonly sourceFunctions?: readonly SourceFunction[];
+  readonly reported?: ReportedProgram;
 };
 export type IrProgramPresentationResult =
   | {
@@ -623,12 +629,17 @@ function checkAbiExports(
   const closureBodies = new Set<IrUnitId | undefined>(
     native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
   );
+  // (#9569) Only bodies call the versions of a function, so one gets whatever the function holds: a closure's captures.
+  const versions = new Set<IrUnitId | undefined>(
+    program.derivedUnits.filter(({ role }) => role === "parameter-guess").map(({ id }) => id),
+  );
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
     if (contract.kind === "callable") {
       const unitId =
         plan.intent.kind === "callable" && plan.intent.origin === "source" ? plan.intent.unitId : undefined;
-      if (contract.promise || !callableCarried(program, contract, inCall, closureBodies.has(unitId)))
+      const isCarried = versions.has(unitId) || callableCarried(program, contract, inCall, closureBodies.has(unitId));
+      if (contract.promise || !isCarried)
         gap(
           "abi.callable",
           "non-numeric-contract",
@@ -1012,7 +1023,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
   const isReported = capture.context.options.performanceReport === true;
   const isTraced = capture.backend.sourceMap || isReported;
-  const result = isTraced ? loweringTrace.record(run) : run();
+  const result = isTraced ? loweringTrace.record(run, { placesCode: capture.backend.sourceMap }) : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1148,7 +1159,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       units,
       derivedUnits,
       abi,
-      ...(isReported && { sourceFunctions: reportedFunctions(program, capture.context.sourcesContent) }),
+      ...(isReported && { reported: reportedProgram(program, capture.input.sourceFiles) }),
     }),
     emission,
     output: Object.freeze({ ...capture.context, preparedStartup: startup }),

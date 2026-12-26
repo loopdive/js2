@@ -4,13 +4,21 @@
 // Japanese and Thai have no spaces between words, and the library has no dictionary: each of their letters is a word.
 import { defineMember, defineToStringTag } from "../shared/define-member.js";
 import { type PropertyBag, getOption, getOptionsObject } from "../shared/get-option.js";
-import { type SlotMap, createObject, createSlotMap, requireSlots, setSlots, sliceText } from "../shared/intrinsics.js";
+import {
+  type SlotMap,
+  ITERATOR,
+  createObject,
+  createSlotMap,
+  requireSlots,
+  setSlots,
+  sliceText,
+} from "../shared/intrinsics.js";
+import { splitList } from "../shared/table.js";
 import { SEGMENTER_LANGUAGES } from "./break-data.js";
-import { ITERATOR, iteratorPrototype, toOptions } from "./intrinsics.js";
+import { iteratorPrototype, toOptions } from "./intrinsics.js";
 import { canonicalizeLocaleList } from "./locale-list.js";
 import { filterLocales, resolveLocale } from "./locale-match.js";
 import { segmenterSlots } from "./slots.js";
-import { splitList } from "./table.js";
 import { graphemeEnd, hasWord, sentenceEnd, wordEnd } from "./text-breaks.js";
 
 /** The locales with the default first. */

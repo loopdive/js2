@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { writeGenerated } from "./lib/generated-library.mjs";
+import { SHARED_MODULES } from "./lib/temporal-library.mjs";
 
 const STDLIB = fileURLToPath(new URL("../src/stdlib/", import.meta.url));
 
@@ -18,6 +19,31 @@ function linkedModule(name) {
     .outputText.replace(/^import [^;]*;\n/gm, "")
     .replace(/^export \{\};\n/gm, "")
     .replace(/^export /gm, "");
+}
+
+const declaredNames = (statement) =>
+  ts.isVariableStatement(statement)
+    ? statement.declarationList.declarations.map(({ name }) => name.text)
+    : ts.isFunctionDeclaration(statement)
+      ? [statement.name.text]
+      : [undefined];
+
+/** (#9628) What `own` uses of the text `shared`, whose functions and constants serve several libraries. */
+function usedBy(own, shared) {
+  const names = (shared + own).match(/[\w$]+/g) ?? [];
+  const isUsed = (name) => name === undefined || names.indexOf(name) !== names.lastIndexOf(name);
+  const { statements } = ts.createSourceFile("shared.js", shared, ts.ScriptTarget.ESNext, false);
+  const used = statements.filter((statement) => declaredNames(statement).some(isUsed));
+  if (used.length === statements.length) return shared;
+  return usedBy(own, used.map(({ pos, end }) => `${shared.slice(pos, end).trimStart()}\n`).join(""));
+}
+
+/** The text of `modules`, of which those of `shared/` come first. */
+function linkedPart(library, modules) {
+  const isShared = (module) => module.startsWith("../shared/");
+  const textOf = (names) => names.map((module) => linkedModule(`${library}/${module}`)).join("");
+  const own = textOf(modules.filter((module) => !isShared(module)));
+  return usedBy(own, textOf(modules.filter(isShared))) + own;
 }
 
 /** Each library: its modules by the constant that holds their text, a module after those it uses while it starts. */
@@ -49,6 +75,9 @@ const LIBRARIES = {
       ...["ordinary/function-text", "inspect", "error-kind", "ordinary/kinds", "ordinary/writes-itself", "format"],
     ],
   },
+  iterator: {
+    JOINT_ITERATION: [...SHARED_MODULES.map((module) => `../${module}`), ...["records", "joint-iteration"]],
+  },
   timers: {
     TIMERS: ["index"],
     PERFORMANCE: ["performance"],
@@ -66,6 +95,7 @@ const LIBRARIES = {
     WEB_HEADERS: ["headers"],
     WEB_EXCEPTION: ["dom-exception"],
     WEB_BASE64: ["base64"],
+    WEB_CLONE: ["structured-clone"],
     WEB_EVENTS: ["events"],
     WEB_ABORT: ["abort"],
     WEB_STREAMS: ["streams"],
@@ -74,6 +104,7 @@ const LIBRARIES = {
     WEB_CRYPTO: ["digests", "crypto"],
     WEB_MESSAGES: ["body", "request", "response"],
   },
+  lockdown: { LOCKDOWN: ["realm", "harden", "options", "tame", "index"] },
   system: {
     MEMORY: ["memory"],
     TEXT: ["../encoding/utf8", "text-coding"],
@@ -83,6 +114,9 @@ const LIBRARIES = {
     ENDING: ["ending"],
     OUTPUT: ["output"],
     INPUT: ["input"],
+  },
+  webgpu: {
+    WEBGPU: ["request", "values", "errors", "buffer", "pipelines", "commands", "device"],
   },
 };
 
@@ -95,7 +129,7 @@ const checkable = (text) =>
 
 function generatedFile(library, parts) {
   const constants = Object.entries(parts).map(([name, modules]) => {
-    const linked = modules.map((module) => linkedModule(`${library}/${module}`)).join("");
+    const linked = linkedPart(library, modules);
     return `export const ${name} = ${JSON.stringify(name.startsWith("ORDINARY_") ? checkable(linked) : linked)};\n`;
   });
   const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.

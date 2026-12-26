@@ -37,7 +37,7 @@ import {
   requireCompletedNativeStringFlatten,
   type NativeStringFlattenReservations,
 } from "./native-string-flatten.js";
-import { createTailStringShape } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { createRoomyStringShape, createTailStringShape } from "../../../runtime/wasmgc/values/string-layouts.js";
 import {
   buildStringConcatDefinition,
   buildStringBatchedConcatDefinition,
@@ -100,8 +100,11 @@ export function declareNativeStringOutputResources(
   ) => add({ key: `${key}:${suffix}`, role: ["output", ...role], space: "function", name, signature }, signatureName);
   if (selected.binaryConcat) {
     const data = { kind: "ref" as const, typeKey: keys.data };
-    const shape = createTailStringShape(data, { kind: "resource" as const, typeKey: keys.flat });
-    add({ key: `${key}:tail`, role: ["output", "tail"], space: "type", shape });
+    const parent = (typeKey: string) => ({ kind: "resource" as const, typeKey });
+    const tail = createTailStringShape(data, parent(keys.flat));
+    add({ key: `${key}:tail`, role: ["output", "tail"], space: "type", shape: tail });
+    const roomy = createRoomyStringShape(data, parent(keys.hashed));
+    add({ key: `${key}:roomy`, role: ["output", "roomy"], space: "type", shape: roomy });
     fn("concat", ["concat"], "__str_concat", { params: [ref, ref], results: [ref] });
   }
   for (const arity of selected.batchArities)
@@ -160,6 +163,8 @@ export interface NativeStringOutputDependencies {
 export interface NativeStringOutputReservations {
   /** The growing right part of ropes. */
   readonly tail: TypeReservation;
+  /** Short texts with room for more. */
+  readonly roomy: TypeReservation;
   readonly concat: FunctionReservation;
   readonly batches: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly stdout?: {
@@ -265,6 +270,7 @@ export function reserveNativeStringOutputResources(
   const global = (role: string) => requireNativeDeclaredReservation(records, `${plan.key}:${role}`, "global");
   const pack = Object.freeze({
     tail: requireNativeDeclaredReservation(records, `${plan.key}:tail`, "type"),
+    roomy: requireNativeDeclaredReservation(records, `${plan.key}:roomy`, "type"),
     concat: fn("concat"),
     batches: Object.freeze(plan.batchArities.map((arity) => Object.freeze({ arity, function: fn(`batch:${arity}`) }))),
     ...(plan.stdout
@@ -313,8 +319,8 @@ export function nativeStringOutputReservationInventory(
 export function fillNativeStringOutputResources(
   tx: PhysicalModuleReservations,
   pack: NativeStringOutputReservations,
-  /** Whether ropes grow a shared tail. Linear memory keeps the rope layout of its strings, which has no such tail. */
-  growsTails = true,
+  /** Whether texts grow in shared data. The string layout of linear memory has no such texts. */
+  growsInPlace = true,
 ): void {
   const owner = ownerFor(tx, pack);
   if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
@@ -328,7 +334,7 @@ export function fillNativeStringOutputResources(
     anyStrTypeIdx: l.anyStrTypeIdx,
     consStrTypeIdx: l.consStrTypeIdx,
     hashedStrTypeIdx: l.hashedStrTypeIdx,
-    ...(growsTails && { tailStrTypeIdx: pack.tail.typeIndex }),
+    ...(growsInPlace && { growing: { tail: pack.tail.typeIndex, roomy: pack.roomy.typeIndex } }),
   };
   const literal = (): NeutralInstr[] => {
     const binding = requireNativeStringLiteral(tx, strings, "undefined");

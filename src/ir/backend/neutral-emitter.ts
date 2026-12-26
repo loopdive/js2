@@ -3,6 +3,8 @@
 // (#1713, #8405) The emitter of the Wasm backends. It writes neutral object operations: WasmGC resolves the finished body
 // to GC instructions (`neutral-to-gc.ts`), linear memory lowers it to addresses.
 
+import type { IrMemoryInstr } from "../core/nodes.js";
+import { memoryInstruction } from "./memory-instruction.js";
 import { emitConstInstr } from "./wasm-constants.js";
 import type { IrLowerResolver } from "./lower-contracts.js";
 import {
@@ -18,6 +20,7 @@ import {
 } from "../nodes.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
 import type { BlockType, ValType } from "../types.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../try-table.js";
@@ -179,12 +182,28 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
   }
 
+  emitLanesGet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.get_lanes", type: layout.arrayTypeIdx });
+  }
+
+  emitLanesSet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.set_lanes", type: layout.arrayTypeIdx });
+  }
+
   emitBufferGet(array: number, packed: boolean, out: LoweredInstr[]): void {
     out.push({ op: packed ? "sequence.get_unsigned" : "sequence.get", type: array, inBounds: true });
   }
 
   emitBufferSet(array: number, out: LoweredInstr[]): void {
     out.push({ op: "sequence.set", type: array, inBounds: true });
+  }
+
+  emitBufferMatches(type: number, relation: OrderRelation, direction: 1 | -1, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.matches", type, relation, direction });
+  }
+
+  emitMemory(instr: IrMemoryInstr, out: LoweredInstr[]): void {
+    out.push(memoryInstruction(instr));
   }
 
   emitVecSetLength(layout: IrVecLowering, out: LoweredInstr[]): void {
@@ -247,7 +266,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitUnary(op: IrUnop, out: LoweredInstr[]): void {
-    out.push(op === "ref.is_null" ? { op: "object.is_null" } : { op });
+    out.push((op === "ref.is_null" ? { op: "object.is_null" } : { op }) as LoweredInstr);
   }
 
   emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {
@@ -450,8 +469,13 @@ export class NeutralEmitter implements BackendEmitter {
 
   // ---- (a2) struct/object family (#1584 §2a). The bytecode backend realizes
   // the same intent as OP.STRUCT_NEW / STRUCT_GET / STRUCT_SET over a VM heap.
-  emitAggregateNew(layout: IrObjectStructLowering, _fieldCount: number, out: LoweredInstr[]): void {
-    out.push({ op: "record.new", type: layout.typeIdx });
+  emitAggregateNew(
+    layout: IrObjectStructLowering,
+    _fieldCount: number,
+    out: LoweredInstr[],
+    isTemporary?: boolean,
+  ): void {
+    out.push({ op: "record.new", type: layout.typeIdx, ...(isTemporary && { isTemporary }) });
   }
 
   emitFieldGet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: LoweredInstr[]): void {

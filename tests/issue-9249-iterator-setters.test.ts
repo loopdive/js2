@@ -2,7 +2,7 @@
 // The setters of %IteratorPrototype%'s `constructor` and @@toStringTag (SetterThatIgnoresPrototypeProperties) on the
 // Prepared path.
 import { it } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const program = (
   key: string,
@@ -21,4 +21,28 @@ it.each(["'constructor'", "Symbol.toStringTag"])(
   "%s: a TypeError at home and for a primitive, else a property of the receiver's own",
   { timeout: 60_000 },
   (key) => agreesWithNode(program(key) + OUT, false, runnerOptions()),
+);
+
+// The realm leaves `flat` out, which a freeze makes read-only: the write may not create a property.
+const write = "function key(a, b) { return a + b; } var list = [], heir = Object.create(Array.prototype);";
+it.each([`list[key("fl", "at")] = 1;`, `(function () { "use strict"; heir[key("fl", "at")] = 1; })();`])(
+  "a frozen Array.prototype stops an inherited write of a key it leaves out: %s",
+  { timeout: 60_000 },
+  (body) =>
+    agreesWithNode(
+      `${write} Object.freeze(Array.prototype); var out = "written"; try { ${body} } catch (e) { out = e.name; }
+out += [Object.keys(list), Object.keys(heir)].join();`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+);
+it("any other key, and the same key past an extensible prototype, is written", { timeout: 60_000 }, () =>
+  agreesWithNode(
+    `${write} list[key("fl", "at")] = 1; Object.freeze(Array.prototype); heir[key("ot", "her")] = 2;
+var out = [list.flat, Object.keys(list), heir.other, Object.keys(heir)].join();`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  ),
 );

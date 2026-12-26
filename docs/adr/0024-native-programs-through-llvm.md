@@ -34,6 +34,14 @@ Acorn parses its own source (231 KB) in 61 ms, against 95 ms in V8 and in Wasmti
 time within 5 %: clang makes LLVM of C, so the choice between them is about meaning and not about speed. clang needs 0.2 to
 4 s for the 14 programs and 25 s for a program that prints objects, whose module is 1 MB.
 
+## The graphics processor
+
+(#9529) A program calculates there through the standard `navigator.gpu`, and not because the compiler decides so: WGSL has
+no 64 bit floating-point numbers, so a loop that moved there by itself would give other results. The API is a library in
+JavaScript that writes its requests as words into the shared memory and makes one host call, `js2.webgpu`. The C part of
+the program reads them and calls wgpu-native, whose header is that of the WebGPU project. wgpu-native is not part of js2:
+it has about 10 MB, and `--native-webgpu` names the user's copy.
+
 ## Consequences
 
 - Building needs clang 15 or newer; gcc cannot read LLVM's text. Running needs nothing.

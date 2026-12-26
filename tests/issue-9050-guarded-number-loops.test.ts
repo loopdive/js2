@@ -47,6 +47,16 @@ const ROWS: readonly (readonly [string, string])[] = [
 });`,
   ],
   [
+    "a jump past the code behind the loop",
+    `each(function (x, y) {
+  past: {
+    for (var i = 0; i < 6; i++) { x = x - 1; y = y + x; if (x < 1) break past; }
+    x = x + 100;
+  }
+  return x + "/" + y;
+});`,
+  ],
+  [
     "jumps out of and between nested loops",
     `each(function (x, y) {
   outer: for (var i = 0; i < 6; i++) {
@@ -152,9 +162,10 @@ describe("#9050 number loops behind one test", () => {
     SLOW,
   );
 
-  const call = (body: string): string => `var out = ""; var o = { x: 1, y: 2 };
-function f(x, y) { ${body} return x; }
-out += f(o.x, o.y); out += f("a", o);`;
+  // No parameters: a function gets a version of its own for numbers in them (#9569).
+  const call = (body: string): string => `var out = "";
+function f(o) { var x = o.x, y = o.y; ${body} return x; }
+out += f({ x: 1, y: 2 }); out += f({ x: "a", y: {} });`;
 
   it(
     "a loop is copied once, behind the test, and only where the copy saves something",

@@ -34,7 +34,7 @@ export class LiveHeap {
     this.#layouts = layouts;
     this.#source = new DataView(memory);
     this.#staticEnd = staticEnd;
-    this.#typeOfNumber = new Map(types.objects().map((type) => [types.range(type).first, type]));
+    this.#typeOfNumber = types.byNumber();
     this.#copy = new DataView(memory.slice(0, staticEnd));
     this.#end = staticEnd;
   }

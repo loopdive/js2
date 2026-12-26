@@ -79,6 +79,13 @@ export class Entries {
     );
   }
 
+  /** Makes the instance that stands for an object of JavaScript. */
+  wrap(type: InstanceType): string {
+    return this.entry(`wrap ${type}`, ["js"], type, ({ builder }, args) =>
+      builder.emitClassNew(type.present.shape, args),
+    );
+  }
+
   hold(type: InstanceType): string {
     return this.entry(`hold ${type}`, [type, "js"], "None", ({ builder }, [self, holder]) => {
       builder.emitClassSet(builder.emitFrameHeld(self!, type.present), HOLDER, holder!);

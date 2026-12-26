@@ -81,7 +81,7 @@ describe("issue 3525 canonical numeric remainder callables", () => {
       `export function accumulate(seed: number, limit: number): number {
     let total = seed;
     for (let i = 0; i < limit; i++) {
-      if (i % 2 === 0) total = total + i;
+      if (i % 2.5 === 0) total = total + i;
       else total = total - i;
     }
     return total;
