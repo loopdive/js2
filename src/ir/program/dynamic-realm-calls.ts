@@ -372,11 +372,10 @@ export function realmConstructorOf(
  * present element's index (an f64) and value, in source order. The legalization writes it as the realm's array.
  */
 export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
+const isHelperCall = (instr: IrInstr | undefined, ...helpers: readonly string[]): boolean =>
+  instr?.kind === "call" && instr.target.binding.kind === "runtime" && helpers.includes(instr.target.binding.symbol);
 /** Whether `instr` is the front end's array literal call. */
-export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
-  instr?.kind === "call" &&
-  instr.target.binding.kind === "runtime" &&
-  instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
+export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean => isHelperCall(instr, ARRAY_LITERAL_HELPER);
 
 /** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
 export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
@@ -400,6 +399,11 @@ export const REFERENCE_KEY_HELPER = "__ir_reference_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
+/** (#9741) {@link LITERAL_PROTOTYPE_HELPER} where the literal is the home object of a method. */
+export const HOME_PROTOTYPE_HELPER = "__ir_home_prototype";
+/** Whether `instr` answers an object literal whose prototype it set. */
+export const isLiteralPrototypeCall = (instr: IrInstr | undefined): boolean =>
+  isHelperCall(instr, LITERAL_PROTOTYPE_HELPER, HOME_PROTOTYPE_HELPER);
 /**
  * The front end's helper symbol for a computed key an object pattern evaluates (`dynamic-binding-pattern.ts`): the
  * observable half of ToPropertyKey, an object's conversion, with a primitive left as it is (`dynamicEvaluatedKey`).

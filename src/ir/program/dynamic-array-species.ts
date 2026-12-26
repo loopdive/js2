@@ -9,11 +9,11 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { whereConstructor, whereSourceClosure } from "./dynamic-function-operations.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructSpecies, liveProxyBase } from "./dynamic-proxy-invocation.js";
+import { constructShared, constructSpecies, liveProxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readProxySpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
-import { crossesRealms, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { crossesRealms, objectKinds, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 import { BOOLEAN, CARRIER, booleanConst } from "./dynamic-value-types.js";
 
@@ -44,8 +44,8 @@ export const isArray = (b: ObjectStaticBuilders, { instr, args: [value] }: Built
 
 /**
  * `ordinary` of the constructor `ctor`, unless it is a function the realm made (no source closure's layout): the
- * TypeError where that is no constructor, else the run-time abort of `operation`, as the realm's [[Call]] of it is no
- * [[Construct]].
+ * TypeError where that is no constructor, else `construct`, or the run-time abort of `operation` where that is left out,
+ * as the realm's [[Call]] of it is no [[Construct]].
  */
 export function unlessBuiltinSpecies(
   b: ObjectStaticBuilders,
@@ -53,14 +53,11 @@ export function unlessBuiltinSpecies(
   ctor: IrValueId,
   ordinary: Arm,
   operation: string,
+  construct: Arm = (r) => b.abort(instr, `${operation} with a built-in constructor`, r),
 ): Arm {
   const operations = b.functionOperations;
-  const builtin = whereConstructor(
-    operations,
-    instr,
-    ctor,
-    (r) => b.abort(instr, `${operation} with a built-in constructor`, r),
-    (r) => typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", r),
+  const builtin = whereConstructor(operations, instr, ctor, construct, (r) =>
+    typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", r),
   );
   const fn = operations.program.objects.functions ? whereSourceClosure(operations, ctor, ordinary, builtin) : builtin;
   return (r) =>
@@ -115,19 +112,24 @@ export function arraySpeciesCreate(
   const ordinary: Arm = (r) => [realmCall("js.object.create-array", [length], r)];
   const whereArrayElse = (ctor: IrValueId, array: Arm, otherwise: Arm): Arm =>
     builtinMethodChain(b, [() => identityTest(b, instr, ARRAY_ID, ctor, array)], otherwise, CARRIER);
-  const constructed =
-    (species: IrValueId): Arm =>
+  const constructedBy =
+    (construct: typeof constructSpecies, species: IrValueId): Arm =>
     (r) => {
       const boxed = b.fresh();
-      return [b.intrinsic(instr, "js.number.box", [length], boxed), ...constructSpecies(b, instr, species, [boxed])(r)];
+      return [b.intrinsic(instr, "js.number.box", [length], boxed), ...construct(b, instr, species, [boxed])(r)];
     };
+  const bySpeciesConstructor = (species: IrValueId): Arm =>
+    unlessBuiltinSpecies(
+      b,
+      instr,
+      species,
+      constructedBy(constructSpecies, species),
+      "ArraySpeciesCreate",
+      sharesConverting(b.program) ? constructedBy(constructShared, species) : undefined,
+    );
   const fromSpecies = (ctor: IrValueId): Arm => {
     const bySpecies = readProxySpecies(b, instr, ctor, ordinary, (species) =>
-      whereArrayElse(
-        species,
-        ordinary,
-        unlessBuiltinSpecies(b, instr, species, constructed(species), "ArraySpeciesCreate"),
-      ),
+      whereArrayElse(species, ordinary, bySpeciesConstructor(species)),
     );
     // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
     const own = b.admitted.includes("symbol") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);

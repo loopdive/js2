@@ -10,6 +10,7 @@ import {
   isStoreTarget,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { ts } from "../../ts-api.js";
 import type { RealmConstructor } from "../program/builtin-prototype-keys.js";
 import { literalFieldName } from "./literal-field-name.js";
@@ -30,8 +31,9 @@ function memberName(node: ts.Node): string | undefined {
   return key && (ts.isIdentifier(key) || ts.isStringLiteral(key)) ? key.text : undefined;
 }
 
-/** The value of `F.prototype = value`, the prototype of what `new F` makes. */
-function instancePrototype(node: ts.Node): ts.Expression | undefined {
+/** The prototype that `{ __proto__: value }` gives its object, or `F.prototype = value` what `new F` makes. */
+function givenPrototype(node: ts.Node): ts.Expression | undefined {
+  if (setsLiteralPrototype(node)) return node.initializer;
   if (!ts.isBinaryExpression(node) || !isAssignmentOperator(node.operatorToken.kind)) return undefined;
   return memberName(skipOuterExpressions(node.left)) === "prototype" ? assignedValue(node) : undefined;
 }
@@ -63,7 +65,7 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
     note(node: ts.Node, objectStatic: string | undefined, value: RealmConstructor | undefined): void {
       functionIsValue ||= value !== undefined && isFunctionConstructor(value);
       reflectsNewTarget ||= mayReflectNewTarget(node);
-      const given = objectStatic === "create" ? (node as ts.CallExpression).arguments[0] : instancePrototype(node);
+      const given = objectStatic === "create" ? (node as ts.CallExpression).arguments[0] : givenPrototype(node);
       if (given) {
         const value = skipOuterExpressions(given);
         givesFunction ||= spellsFunction(value);

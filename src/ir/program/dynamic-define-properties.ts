@@ -41,7 +41,7 @@ function describeProperties(b: ObjectStaticBuilders, instr: IrInstr, source: IrV
 const defineOnTypedArray =
   (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, described: IrValueId): Arm =>
   (result) => [
-    ...forEachKey(b, instr, "defined key", ownKeyList(b, instr, b.program, described, "js.object.own-keys"), (key) => {
+    ...forEachKey(b, instr, "defined key", ownKeyList(described, "js.object.own-keys"), (key) => {
       const attributes = b.fresh();
       b.kinds.learn(attributes, ["object"]);
       return [

@@ -31,7 +31,7 @@ import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
-import { mayBeString, stringLane } from "./string-lane.js";
+import { mayBePrimitive, stringLane } from "./string-lane.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import { arrayTypes } from "./source-number-vectors.js";
@@ -114,7 +114,7 @@ import {
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { varOfRealmGlobalRefusal } from "../realm/var-of-realm-global.js";
 import { scriptFunctionProperties } from "../realm/script-function-properties.js";
-import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
+import { excludedGlobalKey, scriptVarProperties, isInWithBody } from "../realm/script-var-properties.js";
 import {
   libraryFreezesBuiltIns,
   libraryGlobals,
@@ -1107,7 +1107,8 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     heldRealmObject: (name) => heldRealmObject(objects.realmFamilies, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: forInPlanOf(
-      (node) => mayBeString(checker.getTypeAtLocation(node)),
+      // The checker types no expression inside a with statement.
+      (node) => isInWithBody(node) || mayBePrimitive(checker.getTypeAtLocation(node)),
       objects.realmFamilies.has("proxy"),
     ),
   }) satisfies ProgramDynamicContracts["resolver"];

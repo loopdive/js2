@@ -903,6 +903,9 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
   const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
   if (new Set(names).size !== names.length) return undefined;
   const key = access.argumentExpression;
+  // `arguments[Symbol.iterator]` names no element.
+  if (ts.isPropertyAccessExpression(key) && ts.isIdentifier(key.expression) && key.expression.text === "Symbol")
+    return undefined;
   if (!ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return "computed";
   const index = Number(key.text);
   if (

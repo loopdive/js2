@@ -10,7 +10,10 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
+import {
+  NATIVE_FUNCTION_SOURCE,
+  NATIVE_FUNCTION_SOURCE_AROUND_NAME,
+} from "../../shared/contracts/native-function-source.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
@@ -250,22 +253,38 @@ export const whereSourceClosure =
     ];
   };
 
+type SourceTextBuilders = Pick<Builders, "fresh" | "branch" | "text" | "framed" | "intrinsic" | "program">;
 /** The contract that reads the text a source function keeps. */
 export const SOURCE_TEXT_READ = "js.object.source-text";
 
 /**
  * §20.2.3.5: the text of the function `value`: (#8327) the one a source or bound function keeps, (#8631) a built-in's
- * NativeFunction text, else `unknown` (a function of a TypeScript source, `functionSourceTextOf`). (#8853) Where the build
+ * NativeFunction text (#9741) with its name, else `unknown` (a function of a TypeScript source, `functionSourceTextOf`). (#8853) Where the build
  * omits the texts, step 4 answers the NativeFunction text for every function.
  */
 export const functionSourceText =
-  (b: Pick<Builders, "fresh" | "branch" | "text" | "program">, value: IrValueId, unknown: Arm): Arm =>
+  (b: SourceTextBuilders, instr: IrInstr, value: IrValueId, unknown: Arm): Arm =>
   (r) => {
-    const native: Arm = (s) => {
+    const nameless: Arm = (s) => {
       const string = b.fresh();
       return [b.text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
     };
-    if (b.program.omitsFunctionSource) return native(r);
+    if (b.program.omitsFunctionSource) return nameless(r);
+    const [name, none] = [b.fresh(), b.fresh()];
+    const named: Arm = (s) => {
+      const [text, string] = [b.fresh(), b.fresh()];
+      const [before, after] = NATIVE_FUNCTION_SOURCE_AROUND_NAME;
+      return [
+        b.intrinsic(instr, "js.value.as_string", [name], text),
+        ...b.framed(before, text, after, string),
+        carried(string, s),
+      ];
+    };
+    const native: Arm = (s) => [
+      realmCall("js.object.built-in-name", [value], name),
+      { kind: "unary", op: "ref.is_null", rand: name, result: none, resultType: BOOLEAN },
+      b.branch(none, nameless, named, s, CARRIER),
+    ];
     const hasText = b.fresh();
     const kept: Arm = (s) => [realmCall(SOURCE_TEXT_READ, [value], s)];
     return [

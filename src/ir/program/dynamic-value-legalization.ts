@@ -194,7 +194,8 @@ import { CREATE_REALM_ENTRY, hostCreateRealm } from "./host-realm-entry.js";
 import { INTERNAL_SLOT_ALGORITHMS } from "./dynamic-internal-slots.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
-import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
+import { linksByProxy } from "./prototype-chain-links.js";
+import { literalPrototype } from "./dynamic-literal-prototype.js";
 import {
   classHeritageAlgorithm,
   derivedResult,
@@ -211,6 +212,7 @@ import {
   NUMBER_REPRESENTATION_HELPER,
   CLASS_HERITAGE_HELPER,
   CONSTRUCT_SPREAD_HELPER,
+  HOME_PROTOTYPE_HELPER,
   LITERAL_PROTOTYPE_HELPER,
   DERIVED_RESULT_HELPER,
   IS_OBJECT_HELPER,
@@ -418,7 +420,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [BIGINT_LITERAL_HELPER, bigintLiteral],
   [NUMBER_REPRESENTATION_HELPER, numberRepresentation],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
-  [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
+  [LITERAL_PROTOTYPE_HELPER, literalPrototype(linksByProxy)],
+  [HOME_PROTOTYPE_HELPER, literalPrototype(() => false)],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [SUPER_CONSTRUCT_LIST_HELPER, superConstructList],

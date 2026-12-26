@@ -240,22 +240,10 @@ export function unlessStringObject(
 }
 
 /**
- * (#7574, #7710, #8005) The own-key list `contract` of `object`, behind {@link unlessUnheldOwnKey}, the abort where
- * the realm may not hold every key it lists; an enumerable list needs no guard (every key a partial intrinsic lacks is
- * a non-enumerable built-in). (#8399) None guards against a String object: the realm that lists keys formats its
- * virtual indices and reads their attribute. (#8547) In a program that spells `Reflect.ownKeys` the kernel's own refusal
- * guards that list (`partialOwnKeys`, the root and Function.prototype included).
+ * (#7574, #7710, #8005) The own-key list `contract` of `object`. (#8399) It lists a String object's virtual indices, and
+ * (#9741) it refuses each built-in the realm does not hold every listed key of (`partialOwnKeyRows`), Object.prototype
+ * and Function.prototype too.
  */
-export function ownKeyList(
-  b: ChainBuilders,
-  instr: IrInstr,
-  program: LegalizationProgram,
-  object: IrValueId,
-  contract: OwnKeyListContract,
-): Arm {
-  const list: Arm = (r) => [realmCall(contract, [object], r)];
-  const { keys } = OWN_KEY_LISTS[contract];
-  return keys === "enumerable-strings" || (keys === "all" && program.objects.listsOwnKeys)
-    ? list
-    : unlessUnheldOwnKey(b, instr, program, object, "every", list);
-}
+export const ownKeyList =
+  (object: IrValueId, contract: OwnKeyListContract): Arm =>
+  (r) => [realmCall(contract, [object], r)];

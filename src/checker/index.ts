@@ -22,6 +22,7 @@ import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
+import { shadowedLibTypes, withoutLibTypes } from "./shadowed-lib-types.js";
 import { separateWrittenDefaultExport } from "./written-default-export.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
@@ -381,13 +382,14 @@ export function isCurrentCompilerLibrarySourceFile(source: ts.SourceFile): boole
 export function getLibSourceFile(
   name: string,
   languageVersion: ts.ScriptTarget | ts.CreateSourceFileOptions,
+  shadowed: readonly string[] = [],
 ): ts.SourceFile | undefined {
   const content = getLibSource(name);
   if (content === undefined) return undefined;
-  const key = `${name}:${JSON.stringify(languageVersion)}`;
+  const key = [name, JSON.stringify(languageVersion), ...shadowed].join(":");
   let sf = LIB_SOURCE_FILES.get(key);
   if (!sf) {
-    sf = ts.createSourceFile(name, content, languageVersion);
+    sf = ts.createSourceFile(name, withoutLibTypes(content, shadowed), languageVersion);
     LIB_SOURCE_FILES.set(key, sf);
   }
   return sf;
@@ -1088,9 +1090,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
       if (injectJsCollections && name === JS_COLLECTION_INFERENCE_DTS_NAME) {
         return jsCollectionInferenceSourceFile(languageVersion);
       }
-      const libSf = getLibSourceFile(name, languageVersion);
-      if (libSf) return libSf;
-      return undefined;
+      return getLibSourceFile(name, languageVersion);
     },
     getDefaultLibFileName: () => defaultLibName,
     writeFile: () => {},
@@ -1211,6 +1211,9 @@ export function analyzeMultiSource(
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
   const jsDocParsingMode = analyzeOptions?.jsDocIsComment ? ts.JSDocParsingMode.ParseNone : undefined;
+  const defaultLib = defaultLibNameForPlatform(analyzeOptions);
+  const isJavaScript = (name: string) => multiFileScriptKind(name) === ts.ScriptKind.JS;
+  const shadowed = shadowedLibTypes(normalizedFiles, isJavaScript, defaultLib, getLibSource);
   const compilerHost: ts.CompilerHost = {
     // createProgram forwards this into the options each source is parsed with.
     jsDocParsingMode,
@@ -1220,12 +1223,10 @@ export function analyzeMultiSource(
         const goal = moduleGoal?.has(name) ? asModule(languageVersion) : languageVersion;
         return separateWrittenDefaultExport(parseUserSource(name, userContent, goal, true, multiFileScriptKind(name)));
       }
-      const libSf = getLibSourceFile(name, languageVersion);
-      if (libSf) return libSf;
-      return undefined;
+      return getLibSourceFile(name, languageVersion, shadowed);
     },
     // #2528 — select the DOM-free composite under `--platform node`.
-    getDefaultLibFileName: () => defaultLibNameForPlatform(analyzeOptions),
+    getDefaultLibFileName: () => defaultLib,
     writeFile: () => {},
     getCurrentDirectory: () => "",
     getCanonicalFileName: (f) => f,

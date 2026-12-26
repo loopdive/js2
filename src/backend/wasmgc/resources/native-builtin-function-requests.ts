@@ -575,11 +575,7 @@ function partialOwnKeyRows(
         .map(({ initialName }) => ({ key: initialName })),
     ],
   };
-  const rows: readonly HeldOwnKeys[] = [
-    ...requests.intrinsics,
-    ...(requests.objects ?? []),
-    ...(allKeys ? [root] : []),
-  ];
+  const rows: readonly HeldOwnKeys[] = [...requests.intrinsics, ...(requests.objects ?? []), root];
   return rows.flatMap((held) => {
     const row = NATIVE_REALM_CATALOG.intrinsics.find(
       ({ id, callable }) =>

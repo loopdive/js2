@@ -310,12 +310,6 @@ export const nativeRowPartialReceivers = (
 ): PartialOwnKeyReceiver[] => nativePartialOwnKeyReceivers(d, kernel, PARTIAL_RECEIVER_ROWS[feature](kernel.requests));
 const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow => feature in PARTIAL_RECEIVER_ROWS;
 
-/**
- * (#8781) The prototypes the front end refuses by identity before it lists their own keys (`PARTIAL_PROTOTYPES`,
- * `ir/program/own-property-guards.ts`): it knows the program's realm's only.
- */
-const FRONT_END_PARTIALS: readonly string[] = [OBJECT_PROTOTYPE_ID, FUNCTION_PROTOTYPE_ID];
-
 export { STRING_KEY_LISTS };
 /** (#9011) Whether the operation `feature` lists the string keys of an object. */
 const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(feature);
@@ -339,7 +333,6 @@ export function nativePartialReceiverRefusals(
     const listed = list !== undefined && OWN_KEY_LISTS[list].keys !== "enumerable-strings";
     const ids = [
       ...PARTIAL_RECEIVER_ROWS[feature](kernel.requests),
-      ...(listed ? FRONT_END_PARTIALS : []),
       ...(listed && listsStringKeys(feature) ? [GLOBAL_OBJECT_ID] : []),
     ];
     const receivers = held.flatMap(({ id, receiver, abort }) =>

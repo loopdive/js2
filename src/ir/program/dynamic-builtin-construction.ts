@@ -208,7 +208,6 @@ export const constructBuiltin =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
     const named = namedConstructors(b)
       .filter((ctor) => (known ?? ctor).id === ctor.id)
-      .filter(({ family }) => family !== "regexp" || !namesUnheldSymbol(b.program.objects))
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)

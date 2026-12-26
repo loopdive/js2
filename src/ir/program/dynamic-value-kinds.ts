@@ -19,7 +19,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
-import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
+import { isArrayLiteralCall, isLiteralPrototypeCall } from "./dynamic-realm-calls.js";
 import {
   FUNCTION_KINDS,
   FUNCTION_PROTOTYPE_METHODS,
@@ -312,6 +312,8 @@ export interface ProgramObjects {
   readonly argumentLists?: true;
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
+  /** (#9741) The source lists the own names of an object and reads a member by a computed key: `__proto__` may be one. */
+  readonly readsListedNames?: true;
   /**
    * (#8972) An operation of the program queries every own key of a value: it lists them (`listsOwnKeys`) or copies its
    * properties (an object spread or rest, `Object.assign`, a keyed Promise combinator). The rows such a query can reach
@@ -641,7 +643,8 @@ export function carrierKindOf(
   const produced = (id: IntrinsicId) => definition?.kind === "intrinsic" && definition.id === id;
   if (boxTag === JS_TAG_IDS.Boolean || produced("js.boolean.box")) return "boolean";
   if (boxTag === JS_TAG_IDS.Null || (definition?.kind === "const" && definition.value.kind === "null")) return "null";
-  if (isArrayLiteralCall(definition) || definition?.kind === "dyn.global_object") return "object";
+  if (isArrayLiteralCall(definition) || isLiteralPrototypeCall(definition)) return "object";
+  if (definition?.kind === "dyn.global_object") return "object";
   if (type?.kind === "dynamic") return type.tag === JS_TAG_IDS.Function ? "function" : "dynamic";
   if (type?.kind === "string") return type.kind;
   // (#8948) A sealed instance is an object. A nullable reference to one, and what its slot holds on the carrier, is any value.

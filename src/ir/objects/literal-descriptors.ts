@@ -5,6 +5,7 @@ import { ordinaryElementKey, setLiteralPrototype } from "./element-key.js";
 import { usesSuperProperty } from "./super-syntax.js";
 import type { OrdinaryObjectClosureDeclaration } from "./ordinary-object-closure-signatures.js";
 import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -81,13 +82,19 @@ interface LiteralHost {
 /** Evaluate keys before creating methods, sharing one home object across the literal. */
 export function emitOrdinaryLiteral(expr: ts.ObjectLiteralExpression, cx: LiteralHost): IrValueId {
   const object = createLiteralObject(cx.builder);
+  // The literal's value: `object`, or the one that links it to its prototype (`setLiteralPrototype`).
+  let literal = object;
   const { prepared } = cx;
+  const isHome = prepared && expr.properties.some(usesSuperProperty);
   for (const property of expr.properties) {
     if (ts.isSpreadAssignment(property)) {
       emitCopyDataProperties(cx.builder, object, cx.lowerDynamic(property.expression));
       continue;
     }
-    if (prepared && setLiteralPrototype(property, object, cx)) continue;
+    if (prepared && setsLiteralPrototype(property)) {
+      literal = setLiteralPrototype(property, object, isHome, cx);
+      continue;
+    }
     const { value: key, functionName: runtimeName } = ordinaryElementKey(property, cx, prepared);
     const home = prepared && usesSuperProperty(property) ? object : undefined;
     if (ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property)) {
@@ -102,5 +109,5 @@ export function emitOrdinaryLiteral(expr: ts.ObjectLiteralExpression, cx: Litera
     else demoteToLegacy("body-shape-rejected", "unsupported ordinary descriptor member");
     defineLiteralData(cx.builder, object, key, value, cx.box(value));
   }
-  return object;
+  return literal;
 }

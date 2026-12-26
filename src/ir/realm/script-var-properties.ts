@@ -384,7 +384,7 @@ const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
   node.getSourceFile() === script &&
   !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
 
-const isInWithBody = (node: ts.Node): boolean =>
+export const isInWithBody = (node: ts.Node): boolean =>
   ts.findAncestor(node, (each) => each.parent && ts.isWithStatement(each.parent) && each.parent.statement === each) !==
   undefined;
 

@@ -587,7 +587,7 @@ export function conversionBuilders(
     const sourceText: Arm = (r) => {
       if (variant.receiver === "proxy") return functionToString(statics(), { instr, receiver: value }, r);
       if (hint === "number") return boxedNaN(instr, r);
-      return functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
+      return functionSourceText({ ...builders, program }, instr, value, unknownText)(r);
     };
     const b = {
       carrier: CARRIER,

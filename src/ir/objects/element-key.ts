@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
-import { objectLiteralDataPropertyName, setsLiteralPrototype } from "../../shared/property-key-fold.js";
+import { objectLiteralDataPropertyName } from "../../shared/property-key-fold.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { irDynamic, type IrValueId } from "../nodes.js";
+import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import {
   KEY_FUNCTION_NAME_HELPER,
+  HOME_PROTOTYPE_HELPER,
   LITERAL_PROTOTYPE_HELPER,
   PROPERTY_KEY_HELPER,
 } from "../program/dynamic-realm-calls.js";
@@ -35,18 +36,19 @@ export function emitComputedElementKey(cx: ElementKeyHost, computed: ts.Expressi
 }
 
 /**
- * (#8462) Evaluate a literal's `__proto__: value` and set the [[Prototype]] of `object`, the literal's
- * (`dynamic-literal-prototype.ts`). `false` for any other element, which defines a property.
+ * (#8462) Evaluate a literal's `__proto__: value`, the [[Prototype]] of `object`, the literal's so far. The answer is the
+ * literal's value (`dynamic-literal-prototype.ts`): (#9741) one that holds `object` where the prototype is a function or
+ * a proxy. No method may have `object` as its home object then (`isHome`): it has no prototype itself.
  */
 export function setLiteralPrototype(
-  property: ts.ObjectLiteralElementLike,
+  property: ts.PropertyAssignment,
   object: IrValueId,
+  isHome: boolean,
   cx: ElementKeyHost,
-): boolean {
-  if (!setsLiteralPrototype(property)) return false;
+): IrValueId {
   const value = cx.lowerDynamic(property.initializer);
-  cx.builder.emitCall(irRuntimeFuncRef(LITERAL_PROTOTYPE_HELPER), [value, object], irDynamic());
-  return true;
+  const helper = isHome ? HOME_PROTOTYPE_HELPER : LITERAL_PROTOTYPE_HELPER;
+  return cx.builder.emitCall(irRuntimeFuncRef(helper), [value, object], irVal({ kind: "externref" }))!;
 }
 
 /**

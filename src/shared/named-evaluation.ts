@@ -6,7 +6,7 @@
  */
 import { outermostTransparent } from "./transparent-expressions.js";
 import { storesRightOperand } from "./binding-writes.js";
-import { phase1PropertyName } from "./property-key-fold.js";
+import { phase1PropertyName, setsLiteralPrototype } from "./property-key-fold.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -156,7 +156,10 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   ) {
     return "default";
   }
-  if ((ts.isVariableDeclaration(parent) || ts.isBindingElement(parent)) && parent.initializer === node) {
+  if (
+    (ts.isVariableDeclaration(parent) || ts.isBindingElement(parent) || ts.isParameter(parent)) &&
+    parent.initializer === node
+  ) {
     return ts.isIdentifier(parent.name) ? parent.name.text : "";
   }
   // (#5144 cluster F) Shorthand DEFAULT in an object ASSIGNMENT pattern —
@@ -166,7 +169,11 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   if (ts.isShorthandPropertyAssignment(parent) && parent.objectAssignmentInitializer === node) {
     return parent.name.text;
   }
-  if (ts.isPropertyAssignment(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
+  if (ts.isPropertyAssignment(parent) && parent.initializer === node) {
+    // §13.2.5.5: a literal's `__proto__: value` defines no property.
+    const definesNone: boolean = setsLiteralPrototype(parent);
+    return definesNone ? "" : propertyKeyFunctionName(parent.name);
+  }
   if (ts.isPropertyDeclaration(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
   if (
     ts.isBinaryExpression(parent) &&
