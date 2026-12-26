@@ -34,6 +34,9 @@ var Class = other.eval("(class { #p = 1; read(o) { return o.#p; } })");
 out += ";" + [new Class().read(new Class()), Object.getPrototypeOf(Class) === other.Function.prototype].join();
 var generator = Object.getPrototypeOf(other.eval("(0, function* () {})")).constructor;
 out += ";" + [generator("yield 1;")().next().value, generator !== Object.getPrototypeOf(function* () {}).constructor].join();`,
+  "declares the functions of an eval's text in the realm of that eval (#9733)": `
+var out = [other.eval("function f(a) { return a + 1; } var n = 2; f(n)"), other.f(4), typeof f].join();
+out += ";" + [other.f instanceof other.Function, other.f instanceof Function, String(other.f)].join();`,
   "looks a function's inherited names up in the function's realm": `
 var f = other.eval("(function () {})");
 class D extends f {}
@@ -114,6 +117,8 @@ var host = $262.createRealm();
 host.global.eval("var kept = 1; kept");
 host.evalScript("var kept = 1; kept");`,
   "a var of a global object that takes none": `Object.preventExtensions(other); other.eval("var late = 1; late");`,
+  "a function whose name a built-in has": `other.eval("function parseInt() {} 1");`,
+  "a function whose name is read-only": `Object.defineProperty(other, "fixed", { value: 1 }); other.eval("function fixed() {} 1");`,
   "a var whose name the program's prototypes have": `other.Object.prototype.known = 1; other.eval("var known; known");`,
   "a Function text that names a replaced built-in": `other.Map = 7; new other.Function("return Map");`,
   "a second evaluation of a text with a tagged template": `
