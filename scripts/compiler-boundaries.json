@@ -164,6 +164,7 @@
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/function-contents.ts",
         "src/ir/analysis/number-homes.ts",
         "src/ir/analysis/tested-numbers.ts",
         "src/ir/analysis/slot-ssa.ts",
@@ -2709,6 +2710,14 @@
       "nextBoundary": "Frontend switch case-test admission shared by the selector and from-ast; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/function-objects/flat-data.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9188",
+      "nextBoundary": "Imports nothing. Moves with relocatable-function.ts, its only reader."
+    },
+    {
       "path": "src/ir/function-objects/function-stage.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2747,6 +2756,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Source positions of the AST lowering, split out of src/ir/from-ast.ts (#9286); moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/lowering/ast-context.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Options, context and result types of the AST lowering, split out of src/ir/from-ast.ts (#9398); moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/control-flow/switch-dispatch.ts",
@@ -3475,7 +3492,7 @@
       "layer": "backend-wasmgc"
     },
     {
-      "path": "src/backend/wasmgc/resources/native-math-random.ts",
+      "path": "src/backend/wasmgc/resources/native-stateful-numbers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -7274,6 +7291,11 @@
     },
     {
       "path": "src/runtime/wake-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/console-output.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },

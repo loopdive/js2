@@ -52,6 +52,7 @@ import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import type { ClassValueResolver } from "./classes/class-values.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
 import type { SealedProgram } from "./classes/sealed-program.js";
+import type { LocalDeclaration } from "./dynamic/source-dynamic-locals.js";
 import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import type { VectorMethodResolver } from "./arrays/vector-method-lowering.js";
 import type { NumberBufferResolver } from "./arrays/number-buffer-lowering.js";
@@ -858,7 +859,7 @@ export interface IrFromAstResolver
    */
   ensureNativeMapStorageType?(): IrType | undefined;
   /** Shared binding inference, settled before the initializer is lowered. */
-  localNeedsDynamicCarrier?(declaration: ts.VariableDeclaration): boolean;
+  localNeedsDynamicCarrier?(declaration: LocalDeclaration): boolean;
   /**
    * The backend's plan for a `String.prototype` call (`string-method-surface.ts`),
    * the helper picked for the receiver's proven encoding. `null`: the backend
