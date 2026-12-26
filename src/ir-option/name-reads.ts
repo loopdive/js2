@@ -3,6 +3,7 @@
 import { isModuleObject } from "../cjs-module-loader.js";
 import { foldAmbientTypeofComparison } from "../ir/realm/ambient-typeof.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { isLabelName, isPropertyKeyName } from "../shared/identifier-positions.js";
 import { ts } from "../ts-api.js";
 
 /** Whether `name` stands in a type such as `typeof fetch`. */
@@ -22,7 +23,8 @@ export function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Sy
   }
   if ((parent as Partial<ts.NamedDeclaration>).name === name || ts.isPartOfTypeNode(name) || isInTypeQuery(name))
     return "none";
-  if (ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent)) return "none";
+  // (#9770) Of the key in `({ top: p }) => p` the checker answers the variable of that name.
+  if (isPropertyKeyName(name) || isLabelName(name)) return "none";
   const symbol = checker.getSymbolAtLocation(name);
   return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 }

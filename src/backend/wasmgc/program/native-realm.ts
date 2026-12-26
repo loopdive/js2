@@ -1213,6 +1213,7 @@ export function requireCompletedNativeRuntimeSlots(
   const fresh = intrinsicIndex(DISTINCT_RECORD_INITIALIZER);
   const literal = intrinsicIndex("js.object.create-default");
   const define = intrinsicIndex("js.object.define-data");
+  const element = intrinsicIndex("js.object.define-element-data");
   const storage = k &&
     pack && {
       object: k.layouts.object.typeIndex,
@@ -1258,7 +1259,7 @@ export function requireCompletedNativeRuntimeSlots(
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
           set,
-          define: intrinsicIndex("js.object.define-element-data"),
+          define: element,
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;
@@ -1266,6 +1267,11 @@ export function requireCompletedNativeRuntimeSlots(
   const cursors = intrinsicIndices(cursorFeatures);
   const hintedLookups = intrinsicIndices(hintedLookupFeatures);
   const receiver = invocation?.receiver;
+  // Publishing a new table after layout selection would bypass retirement
+  // of receiver views and prototype witnesses. Keep the original calls
+  // whenever the receiver pass can install them.
+  const recordsOnly = !receiver || !methods;
+  const batchElement = recordsOnly ? element : undefined;
   const usesLayout =
     (receiver && (methods || records || cursors.length > 0)) ||
     hintedLookups.length > 0 ||
@@ -1291,9 +1297,16 @@ export function requireCompletedNativeRuntimeSlots(
     ...(k && {
       builtinSingletons: {
         ...(storage &&
-          literal !== undefined &&
-          define !== undefined && {
-            literals: { ...storage, literal, define, fields: firstSlot(k.layouts.object) },
+          ((literal !== undefined && define !== undefined) || batchElement !== undefined) && {
+            literals: {
+              ...storage,
+              literal,
+              define,
+              fields: firstSlot(k.layouts.object),
+              element: batchElement,
+              undefinedValue: dynamic?.undefinedValue && tx.physicalIndex(dynamic.undefinedValue),
+              stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
+            },
           }),
         state: tx.physicalIndex(k.kernel.globals.state),
         initialize: tx.physicalIndex(k.kernel.functions.initialize),
@@ -1316,7 +1329,7 @@ export function requireCompletedNativeRuntimeSlots(
       usesLayout && {
         receiverLayout: {
           records: receiver ? records : undefined,
-          recordsOnly: !receiver || !methods,
+          recordsOnly,
           ...(hintedLookups.length > 0 && { hintedLookups }),
           ...(receiver &&
             cursors.length > 0 && {

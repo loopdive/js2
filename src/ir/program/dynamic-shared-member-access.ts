@@ -23,3 +23,6 @@ export type SharedMemberAccess = keyof typeof PARAMETERS;
 export const SHARED_MEMBER_ACCESS = sharedFunctionFamily("member", PARAMETERS, (access) =>
   access === "set_from" ? BOOLEAN : CARRIER,
 );
+
+/** (#9768) The writes to a constant key off a receiver that is no ordinary object (`dynamic-member-writes.ts`). */
+export const SHARED_NAMED_WRITE = sharedFunctionFamily("named_write", { throw: WRITE, ignore: WRITE });
