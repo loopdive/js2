@@ -8,7 +8,7 @@ export interface SwitchTable {
 
 const [I32_MIN, I32_MAX] = [-0x80000000, 0x7fffffff];
 /** A switch whose tests all lie within this span is one table. */
-export const ONE_TABLE = 128;
+const ONE_TABLE = 128;
 /** In a wider switch, tests no further apart share a table, and a table with fewer tests is not worth its jump. */
 const LARGEST_GAP = 32;
 const FEWEST_TESTS = 4;
