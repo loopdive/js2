@@ -8,7 +8,7 @@ export const UNKNOWN: unique symbol = Symbol("unknown");
 export type Unknown = typeof UNKNOWN;
 
 export type Primitive = string | number | bigint | boolean | null | undefined;
-export type Value = Primitive | Unknown | List | Obj | Fn | BuiltIn;
+export type Value = Primitive | Unknown | List | Obj | Fn | BuiltIn | Bound;
 
 /** An array. */
 export class List {
@@ -39,6 +39,15 @@ export class BuiltIn {
   constructor(readonly path: string) {}
 }
 
+/** What `bind` makes of `target`. */
+export class Bound {
+  constructor(
+    readonly target: Value,
+    readonly receiver: Value,
+    readonly args: readonly Value[],
+  ) {}
+}
+
 export const isPrimitive = (value: Value): value is Primitive =>
   value === null || (typeof value !== "object" && value !== UNKNOWN);
 
@@ -48,7 +57,7 @@ export const truth = (value: Value): boolean | undefined =>
 
 export const typeName = (value: Value): string | Unknown => {
   if (value === UNKNOWN) return UNKNOWN;
-  if (value instanceof Fn) return "function";
+  if (value instanceof Fn || value instanceof Bound) return "function";
   if (value instanceof BuiltIn) return /^(?:Math|JSON|Reflect)$/.test(value.path) ? "object" : "function";
   return isPrimitive(value) && value !== null ? typeof value : "object";
 };
