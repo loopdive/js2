@@ -14,14 +14,23 @@ import { BOOLEAN, CARRIER, statementIf } from "./dynamic-value-types.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
 import { getSymbolProperty } from "./string-symbol-protocol.js";
 
-/** (#7699) Whether `value` has [[RegExpMatcher]], into `result`: an object the realm made a RegExp. */
-export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+/**
+ * (#7699) Whether `value` has [[RegExpMatcher]], into `result`: an object the realm made a RegExp. (#9735) `test` may ask
+ * for one that can be compiled again, too.
+ */
+export function isRealmRegExp(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+  test: "js.object.is-regexp" | "js.object.regexp-recompiles" = "js.object.is-regexp",
+): IrInstr[] {
   const isObject = b.fresh();
   return [
     ...b.anyKind(instr, ["object"], value, isObject),
     b.branch(
       isObject,
-      (r) => [realmCall("js.object.is-regexp", [value], r)],
+      (r) => [realmCall(test, [value], r)],
       (r) => [booleanConst(false, r)],
       result,
       BOOLEAN,

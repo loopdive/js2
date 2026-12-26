@@ -163,7 +163,8 @@ it("sets an ordinary object in place, leaves other receivers to the shared write
     const special = instrument(mod, "writeArguments");
     const exports = run(binaryEmitter.emitBinary(mod));
     expect(special(exports)).toEqual({
-      "js.object.has-own": [1],
+      // `caller`, then (#9735) `prototype`.
+      "js.object.has-own": [1, 1],
       "js.object.is-ordinary-carrier": [2],
       "js.object.set": [1, 1],
     });

@@ -689,8 +689,9 @@ export const requiresNew = (
   instr.kind === "dyn.construct" ? undefined : typeErrorAnswer(b, instr, `Constructor ${name} requires 'new'`, result);
 
 /**
- * A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. `resultType`: the
- * access's answer, (#8005) a Boolean for Reflect.set.
+ * A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. Of the functions that
+ * own `caller`, (#9735) Function.prototype owns no `prototype`. `resultType`: the access's answer, (#8005) a Boolean for
+ * Reflect.set and a delete.
  */
 export function accessFunctionArguments(
   b: RealmErrorBuilders & Pick<ChainBuilders, "branch" | "selectorCall">,
@@ -702,12 +703,16 @@ export function accessFunctionArguments(
   resultType: IrType = b.carrier,
 ): IrInstr[] {
   if (name !== "arguments") return ordinary(result);
-  const [text, key, owns] = [b.fresh(), b.fresh(), b.fresh()];
+  const owns = (own: string, held: IrValueId): IrInstr[] => {
+    const [text, key] = [b.fresh(), b.fresh()];
+    return [b.text(own, text), carried(text, key), ...b.selectorCall("js.object.has-own", [recv, key], 0, held)];
+  };
+  const [caller, prototype, sloppy] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    b.text(SLOPPY_FUNCTION_OWN_CALLER_KEY, text),
-    carried(text, key),
-    ...b.selectorCall("js.object.has-own", [recv, key], 0, owns),
-    b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, resultType),
+    ...owns(SLOPPY_FUNCTION_OWN_CALLER_KEY, caller),
+    ...owns("prototype", prototype),
+    { kind: "binary", op: "i32.and", lhs: caller, rhs: prototype, result: sloppy, resultType: BOOLEAN },
+    b.branch(sloppy, (r) => abort("a function's own arguments object", r), ordinary, result, resultType),
   ];
 }
 

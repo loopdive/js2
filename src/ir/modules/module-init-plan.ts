@@ -15,10 +15,10 @@ import {
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
-import { templateBindings } from "../arrays/template-homes.js";
+import { siteBindings, type HomeSite } from "./site-homes.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/annexb-block-function-values.js";
 import type { AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
-import { importsName } from "./module-declares.js";
+import { localExportSpecifiers } from "./module-declares.js";
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import {
@@ -118,8 +118,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, for their new var bindings (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
-  /** (#8955) The source's tagged templates, whose homes come last (`templateBindings`). */
-  readonly templateSites?: readonly ts.TaggedTemplateExpression[];
+  /** The source's tagged templates and classes with a home, which come last (`siteBindings`). */
+  readonly homeSites?: readonly HomeSite[];
 }
 
 export interface LegacyModuleInitStaticEntry {
@@ -261,32 +261,6 @@ export function localExportTargets(
     if (unitId && statement.name) targets.set(statement.name.text, irUnitCallableBindingId(unitId));
   }
   return targets;
-}
-
-/**
- * The value specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. (#8162)
- * One that names an import is an indirect export (§16.2.1.6.1 step 10.a.ii.4), as `export … from` is: its binding is
- * another module's, which `indirect` imports it from.
- */
-export function localExportSpecifiers(statement: ts.Statement):
-  | readonly {
-      readonly element: ts.ExportSpecifier;
-      readonly localName: string;
-      readonly indirect: ts.ImportDeclaration | undefined;
-    }[]
-  | undefined {
-  if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) return undefined;
-  if (!ts.isNamedExports(statement.exportClause)) return [];
-  const { statements } = statement.getSourceFile();
-  return statement.exportClause.elements
-    .filter((element) => !ts.isTypeOnlyImportOrExportDeclaration(element))
-    .map((element) => {
-      const localName = (element.propertyName ?? element.name).text;
-      const indirect = statements.find(
-        (other): other is ts.ImportDeclaration => ts.isImportDeclaration(other) && importsName(other, localName),
-      );
-      return { element, localName, indirect };
-    });
 }
 
 type ValueHomes = ReadonlyMap<ts.FunctionDeclaration | ts.ClassDeclaration, IrBindingId>;
@@ -588,7 +562,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   bindings.push(
     ...globalFunctionBindings(sourceFile, sourceId, declarationValues, bindings.length, input.scriptVarProperty),
   );
-  bindings.push(...templateBindings(sourceFile, sourceId, input.templateSites ?? [], bindings));
+  bindings.push(...siteBindings(sourceFile, sourceId, input.homeSites ?? [], bindings));
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
