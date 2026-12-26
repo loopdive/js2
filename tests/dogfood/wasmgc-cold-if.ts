@@ -14,12 +14,19 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { inlineHotCalls, MAX_HOT_BODY_BYTES, type HotCall } from "../../src/emit/hot-calls.js";
+import {
+  hottestOutlinedCalls,
+  inlineHotCalls,
+  MAX_HOT_BODY_BYTES,
+  MAX_OUTLINED_BODY_BYTES,
+  type HotCall,
+} from "../../src/emit/hot-calls.js";
 import { specializeTypedBranches, typedBranchSites, type TypedBranch } from "../../src/emit/typed-branches.js";
 import { Reader } from "../../src/wasm/code-immediates.js";
 import {
   applyWasmBranchProfile,
   inspectWasmCode,
+  outlineProfiledArms,
   type WasmBranchProfile,
   withoutBranchHints,
 } from "../../src/emit/branch-hints.js";
@@ -164,11 +171,12 @@ export function recordIfEdges(training: Uint8Array, workloads: readonly Run[], i
 }
 function recordEdges(
   training: Uint8Array,
-  { parts, functions }: ReturnType<typeof inspectWasmCode>,
+  { parts: original, functions }: ReturnType<typeof inspectWasmCode>,
   workloads: readonly Run[],
   initialize?: Initialization,
   instrument: (i: number, memory: number) => Uint8Array = (i, memory) => probe(i, false, memory),
 ): EdgeRow[] {
+  const parts = original.map((part) => ({ ...part }));
   assert(workloads.length >= 2);
   // Only a caller that explicitly requested automatic initialization can run a start.
   assert.equal(
@@ -225,12 +233,13 @@ function recordEdges(
 
 // A call profile guides copying only. Recompute branch directions and
 // cold masks on the expanded training module so inserted arms stay aligned.
-function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization) {
+function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization, outlined = false) {
   const code = inspectWasmCode(training, false);
   for (const f of code.functions) {
     f.offsets = f.refs.filter((r) => r.kind === "func" && f.body[r.offset - 1] === 0x10).map((r) => r.offset - 1);
   }
-  const sites: HotCall[] = [];
+  const sites: { edge: HotCall; hits: number }[] = [];
+  const maxBytes = outlined ? MAX_OUTLINED_BODY_BYTES : MAX_HOT_BODY_BYTES;
   for (const { j, edges } of recordEdges(training, code, workloads, initialize, (i, memory) =>
     probe(i, true, memory),
   )) {
@@ -242,10 +251,12 @@ function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?
       const target = reader.u32(),
         size = code.functions[target]!.body.length;
       const hits = Math.min(edge.then[1]!, edge.then[3]!);
-      if (j !== target && size <= MAX_HOT_BODY_BYTES && hits >= 40 && hits >= size * 0.65) sites.push([j, off, target]);
+      if (j === target || size > maxBytes || hits < (outlined ? 4096 : 40) || hits < size * (outlined ? 2 : 0.65))
+        continue;
+      sites.push({ edge: [j, off, target], hits });
     }
   }
-  return sites;
+  return outlined ? hottestOutlinedCalls(code, sites) : sites.map((site) => site.edge);
 }
 
 // Four independent lanes must agree. Hints influence layout only, even when
@@ -328,8 +339,11 @@ export function recordBranchProfile(
       functions.set(key, { ...sample, coldArms });
     } else functions.set(key, sample);
   }
+  const split = inlineHot && outlineCold && outlineProfiledArms(training, source, functions);
+  const outlinedCalls = split && trainCalls(split.binary, workloads, initialize, true);
   return {
     schema: "wasmgc-branch-hints-v1",
+    ...(outlinedCalls && outlinedCalls.length && { outlinedCalls }),
     functions: [...functions.values()],
     ...(hotCalls?.length && { hotCalls }),
     ...(typedBranches?.length && { typedBranches }),
