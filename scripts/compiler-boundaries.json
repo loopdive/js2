@@ -2252,6 +2252,10 @@
       "reason": "Folder documentation; not implementation or type code."
     },
     {
+      "path": "src/frontend/rust/README.md",
+      "reason": "Folder documentation; not implementation or type code."
+    },
+    {
       "path": "src/experimental/README.md",
       "reason": "Folder documentation; not implementation or type code."
     },
@@ -2557,6 +2561,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "C source to typed IR (#9535) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
+    },
+    {
+      "path": "src/frontend/rust",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "rustc's MIR to typed IR (#9561) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
     },
     {
       "path": "src/interp",
@@ -6838,6 +6850,14 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/native/webgpu-c.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
       "path": "src/linked-import-getter-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7526,6 +7546,14 @@
     },
     {
       "path": "src/ir-option/system-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/webgpu-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -9759,6 +9787,14 @@
       "nextBoundary": "The libraries of the globals that every host has (#8917, #9339); moves with realm-library-supply.ts."
     },
     {
+      "path": "src/compiler/library-image.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9482",
+      "nextBoundary": "The libraries compiled as one for quick builds (#9482); moves with realm-library-supply.ts."
+    },
+    {
       "path": "src/compiler/timer-libraries.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -10019,7 +10055,7 @@
       "nextBoundary": "Moves with the strict Test262 frontend analysis the library is compiled through (#8759)."
     },
     {
-      "path": "src/ir-option/on-compiled-console.ts",
+      "path": "src/ir-option/on-stored-image.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -10129,6 +10165,30 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "The program input of every source that is not TypeScript (#9535); it follows src/ir/abi-bindings.ts."
+    },
+    {
+      "path": "src/frontend/addressed-module.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The functions of a program in C or Rust (#9561); it follows src/ir/builder.ts."
+    },
+    {
+      "path": "src/frontend/machine-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The arithmetic of a program in C or Rust (#9561); it follows src/ir/builder.ts."
+    },
+    {
+      "path": "src/frontend/flow.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Blocks and jumps as nested code (#9561); it follows src/ir/builder.ts."
     },
     {
       "path": "src/ir/passes/rewriting.ts",

@@ -22,6 +22,9 @@ import { ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { isNodeBuiltin, normalizeNodeBuiltin } from "./import-resolver.js";
 
+/** The variable that holds `module.exports` of a CommonJS module that became an ES module. */
+export const DEFAULT_EXPORT = "__cjs_default_export";
+
 /** A single require() call rewrite plan. */
 interface RequireRewrite {
   /** Position in the original source where the variable statement starts. */
@@ -135,7 +138,7 @@ export function rewriteCjsRequireWithMap(
         rewrites.push({
           start: node.getStart(sf),
           end: node.end,
-          text: "__cjs_default_export",
+          text: DEFAULT_EXPORT,
         });
         return;
       }
