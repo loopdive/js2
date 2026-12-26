@@ -58,3 +58,14 @@ Time of one round of `measure`, best of 25 runs of 300 rounds, Node 22, one cont
 | TypeScript alone, linear | 65.4 | 17.3 |
 
 With Python the lists are still copied at the border, which is the next step.
+
+## Review
+
+A review with fresh context (270 programs by hand, 200 random ones; no wrong answer that main does not give) found one
+unsound fact and seven points of structure:
+
+- `Array.from.call(Uint8Array, …)` converts the elements, so only the built-in `Array` as `this` counts as keeping them.
+- What the program leaves of `Array` is asked once and has its own module, `array-prototypes.ts`. The proof takes 0.1 s
+  instead of 0.3 s for 2,000 functions with two `map` each.
+- The array that `map` makes stands beside the call (`SealedArrayCall.made`), so `madeAt` needs no exception.
+- Kept: `new Array(x)` does not use `arrayToFill`, because undefined is an element there.

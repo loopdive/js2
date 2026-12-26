@@ -36,12 +36,15 @@ const likeArrays = (value: Known): Known => ({
   types: new Set(objectsOf(value).filter(({ isIterable }) => !isIterable)),
 });
 
+const isOnlyArray = ({ types, open }: Known): boolean =>
+  !open && [...types].every((type) => typeof type !== "string" && type.isBuiltIn && type.origin.at === "Array");
+
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
-  // (#9848) It hands the elements to the function and keeps what that gives.
-  if (path === "Array.from") return likeArrays(argument(args, 0));
+  // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
+  if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];

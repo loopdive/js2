@@ -1,17 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9115) Which arrays are only used as such: made by the code of `array-makers.ts`, read and written under a number, asked
+// (#9115) Which arrays are only used as such: made by the code of `array-makers.ts` or by `map` on another, read and written under a number, asked
 // for or given their `length`, changed by the methods below, and otherwise handed from one place of the file to another.
 // Nothing can tell such an array from its elements and its length. It may have holes: a read then finds undefined,
 // because no index is found on its prototypes. (#9151) The elements are numbers, or any values whose types are known.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isArrayMaker } from "./array-makers.js";
+import { inheritsIndexes, iteratesByIndex, mapsToArrays } from "./array-prototypes.js";
 import { type ArrayMethod, ArrayUses, isNumberOrHole, methodOf } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import { type AbstractObject, SYMBOL } from "./objects.js";
+import type { AbstractObject } from "./objects.js";
 
 /** `number`: the elements are numbers, and undefined. (#9480) `int32`: they are nothing else, in a fixed array. */
 export type ElementKind = "int32" | "number" | "value";
@@ -37,10 +38,11 @@ export interface ProvenArrays {
 
 export function provenArrays(known: KnownTypes): ProvenArrays {
   const { flow } = known;
-  const isOrdinary = iteratesByIndex();
+  const isOrdinary = iteratesByIndex(flow);
+  const isMapOrdinary = mapsToArrays(flow);
   const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => {
     const method = methodOf(call, known);
-    return method === "map" && !mapsToArrays() ? undefined : method;
+    return method === "map" && !isMapOrdinary ? undefined : method;
   };
   /** The arrays that a literal, `Array` or a call makes that an array of these can stand for. */
   const isMaker = (at: ts.Node | string): at is ts.Expression =>
@@ -64,7 +66,7 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   const refuse = (array: AbstractObject): void => {
     if (accepted.delete(array)) objectsOf(array.held()).forEach(refuse);
   };
-  if (uses.areAll || inheritsIndexes()) accepted.clear();
+  if (uses.areAll || inheritsIndexes(flow)) accepted.clear();
   uses.others.forEach(refuse);
   // `map` passes a hole over, and nothing tells one from undefined here.
   const mayLack = (array: AbstractObject): boolean =>
@@ -126,43 +128,6 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     const { types, open } = array.indexed();
     if (open) return undefined;
     return [...types].some(isNumber) && [...types].every(isNumberOrHole) ? "number" : "value";
-  }
-
-  /**
-   * Whether the file leaves the iteration of arrays as it is, which reads one index after the other. An object that the
-   * analysis does not know can be a prototype of an array or of its iterator, as that of `JSON.parse("[1]")` is.
-   */
-  function iteratesByIndex(): boolean {
-    const { builtIns } = flow;
-    return (
-      isPlain(builtIns.prototype("Array"), [SYMBOL]) && isPlain(builtIns.prototype("%Iterator%"), ["next", "return"])
-    );
-  }
-
-  /** Whether what `map` makes is an array of the language: no constructor of the file takes the place of `Array`. */
-  function mapsToArrays(): boolean {
-    const { builtIns } = flow;
-    return isPlain(builtIns.prototype("Array"), ["constructor"]) && isPlain(builtIns.global("Array")!, [SYMBOL]);
-  }
-
-  /** Whether the file leaves alone what stands under the `keys` in the object and in those it inherits from. */
-  function isPlain(object: Known, keys: readonly string[]): boolean {
-    return objectsOf(join(object, flow.outside.anyObject))
-      .flatMap((each) => [...each.chain()])
-      .every((each) => each.names()?.every((name) => !keys.includes(name)) && !keys.some((key) => each.isRemoved(key)));
-  }
-
-  function inheritsIndexes(): boolean {
-    return objectsOf(flow.builtIns.prototype("Array")).some((above) =>
-      [...above.chain()].some((each) => {
-        const { types, open } = each.indexed();
-        const isKey = (name: string): boolean =>
-          String(Number(name)) === name || name === "undefined" || name === "null";
-        return (
-          types.size > 0 || open !== undefined || each.isFixed("0") || !each.names()?.every((name) => !isKey(name))
-        );
-      }),
-    );
   }
 }
 

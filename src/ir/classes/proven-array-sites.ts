@@ -15,7 +15,7 @@ import { arrayToFill } from "./proven-array-making.js";
 import { growingArray, provenArray } from "./proven-array-forms.js";
 import { elementKey, isNumberAlone, lengthKey, numberKey } from "./proven-array-keys.js";
 import { receiverOf, type SealedCallSource } from "./sealed-calls.js";
-import type { SealedArray, SealedArrays } from "./sealed-facts.js";
+import type { SealedArray, SealedArrayCall, SealedArrays } from "./sealed-facts.js";
 import type { MemberSite } from "./sealed-members.js";
 import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed, nullishTest, numberOf } from "./sealed-values.js";
@@ -115,7 +115,7 @@ export function lowerArrayCall(
   const known = arrays.calls.get(call);
   if (!known) return undefined;
   const receiver = receiverOf(call.expression as ts.PropertyAccessExpression, known, builder, source);
-  if (known.method === "map") return mapArray(call, builder, receiver, known, arrays, shapes, source);
+  if (known.method === "map") return mapArray(call, builder, receiver, known, shapes, source);
   const elements = arrayElements(builder, known, shapes);
   const given = call.arguments.map((argument) => elements.into(source.value(argument)));
   const array = growingArray(builder, receiver, known, shapes, elements);
@@ -127,15 +127,14 @@ function mapArray(
   call: ts.CallExpression,
   builder: IrFunctionBuilder,
   receiver: IrValueId,
-  known: SealedArray,
-  { madeAt }: SealedArrays,
+  known: SealedArrayCall,
   shapes: SealedShapes,
   source: SealedCallSource,
 ): IrValueId {
   const array = provenArray(builder, receiver, known, shapes);
   const callback = source.value(call.arguments[0]!);
   const length = array.length();
-  const made = arrayToFill(builder, madeAt(call), shapes, length);
+  const made = arrayToFill(builder, known.made, shapes, length);
   indexLoop(builder, length, (index) => {
     const element = array.elements.from(array.read(numberKey(builder, index)));
     const given = [boxed(builder, element), boxed(builder, index), receiver];

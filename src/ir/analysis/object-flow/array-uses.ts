@@ -39,13 +39,14 @@ export function methodOf(call: ts.CallExpression, known: KnownTypes): ArrayMetho
 
 /** (#9848) Whether the call hands one function of the program over, whose own uses show what it does with the array. */
 const isOwnCallback = ([callback, ...others]: readonly ts.Expression[], known: KnownTypes): boolean =>
-  callback !== undefined && others.length === 0 && areFunctions(known.expression(callback), (isBuiltIn) => !isBuiltIn);
+  callback !== undefined && others.length === 0 && isOwnCode(known.expression(callback));
 
-/** Whether every value is a function, and `isWanted`. */
-export const areFunctions = ({ types, open }: Known, isWanted = (_isBuiltIn: boolean): boolean => true): boolean =>
-  !open &&
-  types.size > 0 &&
-  [...types].every((type) => typeof type !== "string" && type.code !== undefined && isWanted(type.isBuiltIn));
+const isOwnCode = (value: Known): boolean =>
+  areFunctions(value) && objectsOf(value).every(({ isBuiltIn }) => !isBuiltIn);
+
+/** Whether every value is a function. */
+export const areFunctions = ({ types, open }: Known): boolean =>
+  !open && types.size > 0 && [...types].every((type) => typeof type !== "string" && type.code !== undefined);
 
 /** What the file does with the values of its expressions. */
 export class ArrayUses {

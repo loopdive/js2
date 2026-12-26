@@ -2,6 +2,7 @@
 /** #9848: `for-of`, `map` and `Array.from` with a length leave a proven array what it is. */
 import { describe, expect, it } from "vitest";
 import { checkArrays } from "./helpers/array-claims.js";
+import { checkClaims } from "./helpers/type-claims.js";
 import { engineAnswerOf, POINT, run } from "./helpers/sealed-programs.js";
 
 const SHOW = `function show(v) { return v === 0 && 1 / v < 0 ? "-0" : typeof v === "object" && v ? "object" : typeof v + v; }
@@ -203,4 +204,13 @@ describe("#9848 proven arrays", { timeout: 120_000 }, () => {
   it("are made by `Array.from` with a length", () => check(COUNTED));
   it("are mapped and made by `map`", () => check(MAPPED));
   it.each(PATCHED)("are no more than that beside %s", (...program) => check([program]));
+  it.each(["Array.from.call(Uint8Array, ", "Array.from.bind(Uint8Array)("])(
+    "count as converted by %s",
+    async (call) => {
+      const { wrong } =
+        await checkClaims(`class K { constructor() { this.n = 1; } valueOf() { this.n = "q"; return 5; } }
+      const k = new K(); try { ${call}{ length: 1 }, () => k); } catch {} const n = k.n;`);
+      expect(wrong).toEqual([]);
+    },
+  );
 });

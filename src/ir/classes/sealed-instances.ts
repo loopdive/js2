@@ -224,7 +224,7 @@ export function sealedSites(
       return array && new ProvenArrayMember(node, array, shapes);
     },
     array(expr, builder, source) {
-      const array = arrays.calls.has(expr as ts.CallExpression) ? undefined : arrays.madeAt(expr); // `map` is a call of an array
+      const array = arrays.madeAt(expr);
       return array && makeProvenArray(builder, expr, array, shapes, source);
     },
     elementsInTurn(loop, builder, iterated) {

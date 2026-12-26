@@ -44,7 +44,7 @@ export function arrayToFill(
     return { value, store };
   }
   const elements = arrayElements(builder, array, shapes);
-  const value = growingStruct(builder, array, shapes, [], () => noOthers(builder));
+  const value = growingStruct(builder, array, shapes, elements, [], () => noOthers(builder));
   const own = growingArray(builder, value, array, shapes, elements);
   own.setLength(length);
   return { value, store: (index, element) => own.write(numberKey(builder, index), elements.into(element)) };
@@ -64,10 +64,10 @@ function growingStruct(
   builder: IrFunctionBuilder,
   array: SealedArray,
   shapes: SealedShapes,
+  elements: ArrayElements,
   contents: readonly IrValueId[],
   others: (made: IrValueId) => IrValueId,
 ): IrValueId {
-  const elements = arrayElements(builder, array, shapes);
   const made = vectorOf(builder, elements, contents, irVec(elements.type));
   // No null prototype: that is the mark of an instance that stands for undefined.
   const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
@@ -86,7 +86,7 @@ export function makeProvenArray(
   const elements = arrayElements(builder, array, shapes);
   const { hole, into } = elements;
   const make = (contents: readonly IrValueId[], others = (_made: IrValueId) => noOthers(builder)): IrValueId =>
-    growingStruct(builder, array, shapes, contents, others);
+    growingStruct(builder, array, shapes, elements, contents, others);
   if (ts.isArrayLiteralExpression(node)) {
     const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.lower(element)));
     const contents = node.elements.map(each);
@@ -101,6 +101,7 @@ export function makeProvenArray(
   const length = source.lower(argument);
   const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true));
   const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));
+  // Not `arrayToFill`: undefined is an element here, and the ordinary code tells it from a length.
   return make([], (made) => {
     const fill = () => {
       const last = builder.emitBinary("i32.sub", index, word(builder, 1), I32);
