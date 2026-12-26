@@ -62,6 +62,8 @@ it, and it had no way to the sockets of a WASI host.
   modules did not count as such, so that a command read no arguments. They do now (`node-library-files.ts`).
 - **A program on a stored library** was refused where one of the two names `Error.prepareStackTrace` and the other does
   not: both now have the body that calls the hook. This stopped Node's own tests.
+- **`TextEncoder` and `TextDecoder`** of js2 were enumerable globals: Node's test helper reports such a global as leaked, which
+  failed every one of its tests. They are defined as the classes of the web platform are.
 - **Simplified:** the choice of `HTTP`'s methods left `http_parser.js` for `http/methods.js`; `net/outside.js` and
   `net/readiness.js` export as the other parts do; one table names the globals of a command that are Node's.
 
