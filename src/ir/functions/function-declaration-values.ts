@@ -16,6 +16,7 @@
  * path), the home is mutable and untagged, and a call of the name reads it: the call planner plans no direct call of a
  * reassigned declaration (`imported-functions.ts`).
  */
+import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { runInitializer } from "../classes/class-initializer-units.js";
 import { defaultDerivedConstruction, derivedConstruction, parentSource } from "../classes/derived-constructors.js";
 import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
@@ -231,7 +232,8 @@ export function declarationsReadAsValues(
       const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.valueDeclaration;
       if (declaration) exported.add(declaration);
     } else if (ts.isIdentifier(node) && (readsValue(node) || isCallee(node))) {
-      if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
+      // Script properties can name global functions. Modules resolve namespace members separately below.
+      if (!modules || (isNonPropertyIdentifier(node) && isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
         // (#8135) Under a `with`, a name is resolved when it runs, and a call gets its callee's value from the
         // Reference: no direct call.
         const withSymbol = withBodyReferenceSymbol(node, checker);
