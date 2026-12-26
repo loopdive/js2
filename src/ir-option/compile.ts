@@ -37,6 +37,8 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
+import { requestedOptimization } from "../optimize.js";
+import { optimizedLibrary } from "./compiled-library-store.js";
 import { compileOnStoredImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
@@ -313,6 +315,18 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
   return JSON.stringify(map);
 }
 
+const WHOLE_ANYWAY =
+  "This program is one file: it needs none of js2's compiled libraries, or something that none of them has (docs/cli.md, --library-link).";
+
+/** The library beside a program, optimized as the program is. */
+async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
+  const requested = requestedOptimization(options);
+  if (!requested || !result.success || !result.libraryModule) return result;
+  const { library, warning } = await optimizedLibrary(result.libraryModule, requested);
+  if (warning) result.errors.push({ message: `Library: ${warning}`, line: 0, column: 0, severity: "warning" });
+  return { ...result, libraryModule: library };
+}
+
 /**
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
  * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
@@ -404,11 +418,18 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
-  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
-  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it and no text.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false, emitWat = false, libraryLink } = options;
+  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime || emitWat;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
+  const { result, warnings: libraryWarnings } = await compileOnStoredImage(
+    ast,
+    isOther || usesHost,
+    libraryLink,
+    compileWith,
+  );
+  if (libraryLink === "dynamic" && result.success && !result.libraryModule)
+    libraryWarnings.push(entryRow(given.entry, WHOLE_ANYWAY, "warning"));
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   const present = (result: CompileResult): CompileResult => ({
@@ -442,7 +463,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   });
-  const compiled = await applyOptimize(present(result), options, ast.entryFile);
+  const compiled = await withOptimizedLibrary(await applyOptimize(present(result), options, ast.entryFile), options);
   if (!options.besideLinear || !compiled.success) return compiled;
   const linearOptions: CompileOptions = { ...options, target: "linear", besideLinear: false };
   const shared = linearResult(result);

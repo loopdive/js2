@@ -7,7 +7,8 @@ import { CONSOLE_IMAGE, type LibraryImage, type LibraryImageSource, WEB_IMAGE } 
 import { spelledNames, obtainableGlobals } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { ts } from "../ts-api.js";
-import { compiledLibrary } from "./compiled-library-store.js";
+import type { LibraryLink } from "../shared/contracts/library-link.js";
+import { compiledLibrary, ensureLibraryStore } from "./compiled-library-store.js";
 
 /** The globals whose library no image holds. */
 const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name));
@@ -31,17 +32,20 @@ function imageFor({ sourceFiles, checker }: MultiTypedAST): LibraryImageSource |
 /**
  * (#9263) The compile of a program with a compiled image of libraries, where there is a library store and the program
  * may (#9828) need a class of the web platform or print objects. A program that needs more than that, by the names it uses
- * or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known about it
+ * or as `fitsNone` says, is compiled as ever. (#9862) A program is on one without a store too if `libraryLink` asks for
+ * that, and on none if it asks for the whole program. The result stays the object the compiler made: what is known about it
  * (`requiredPreparedUnsupportedCode`) hangs on that.
  */
 export async function compileOnStoredImage(
   ast: MultiTypedAST,
   fitsNone: boolean,
+  libraryLink: LibraryLink | undefined,
   compileWith: (libraryImages: readonly LibraryImage[]) => Promise<CompileResult>,
-): Promise<{ readonly result: CompileResult; readonly warnings: readonly CompileError[] }> {
+): Promise<{ readonly result: CompileResult; readonly warnings: CompileError[] }> {
   const warnings: CompileError[] = [];
-  const source = fitsNone ? undefined : imageFor(ast);
+  const source = fitsNone || libraryLink === "whole-program" ? undefined : imageFor(ast);
   if (!source) return { result: await compileWith([]), warnings };
+  if (libraryLink) ensureLibraryStore();
   const library = await compiledLibrary(source.text).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
     const message = `A compiled library cannot be made, so this build takes longer (${reason}).`;

@@ -68,6 +68,47 @@ The default `static` keeps a single deployable binary. Use it with hosts that
 start a Wasm file directly. Separate linking requires an import-free standalone
 IR program and introduces some additional code for linking.
 
+### `--library-link <whole-program|static|dynamic>`
+
+How a program gets js2's own libraries: `console`'s printing of objects, timers, and
+the web platform's classes such as `URL` and `Response`. `--library-link=<m>` also works.
+
+| Value | Build | File | Speed of the program |
+|-------|-------|------|----------------------|
+| `whole-program` (default) | Compiles and optimizes the libraries with the program. | One, the smallest in total. | The fastest. |
+| `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB. | Slower. |
+| `dynamic` | Writes that library beside the program. | A small one per program, and one library of 2 to 3 MB for all of them. | As `static`. |
+
+```sh
+js2wasm example.ts --library-link dynamic -o dist
+```
+
+This writes `example.wasm` and `js2-library-<digest>.wasm`. The digest names the
+library's content, so a program never starts on another library than its own.
+Programs built by the same js2 name the same file (one library prints objects, the
+other one also has the timers and web classes), so a page or a server loads and
+compiles it once. Each program gets an instance of its own: what one does to
+`Array.prototype` no other program sees.
+
+```js
+import { instantiateFromUrl } from "./dist/example.imports.js";
+
+// Loads js2-library-<digest>.wasm from the same directory.
+const { instance } = await instantiateFromUrl("./dist/example.wasm");
+```
+
+`instantiateBytes` takes the bytes of the library as `options.libraryModule`. With the
+compiler API, pass `libraryLink: "dynamic"` to `compile` and give the result, which has
+the library as `libraryModule`, to `instantiateLinkedProject(result)`.
+
+The npm package brings both libraries. With the optimizer on, the first `dynamic`
+build optimizes the library too, which takes some seconds, and keeps it in the cache
+directory (`--cache-dir`). A program that needs no library, or one with `crypto`,
+`Temporal`, `Intl`, WASI, linear memory, `--emit-wat`, `--freeze-built-ins`,
+`--guard-keys` or `--hide-time`, is compiled whole. With `dynamic`, a warning says so.
+`--explain` and `--cpu-profile` always compile whole. Builds for development use
+`static` where you don't choose (see `--cache-dir`).
+
 ### `--wat`
 
 Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /

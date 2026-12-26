@@ -77,9 +77,12 @@ export function computeRecGroups(
 /** How many entries of a module another one carries already (#8635). */
 export type ModuleStart = Readonly<Record<"types" | "functions" | "tags" | "globals" | "declaredFuncRefs", number>>;
 
-/** Emit a complete Wasm binary from an IR module, or what comes after its `start` (for `appendModule`). */
-export function emitBinary(mod: WasmModule, start?: ModuleStart): Uint8Array {
-  return emitBinaryInternal(mod, "plain", start).binary;
+/**
+ * Emit a complete Wasm binary from an IR module, or what comes after its `start` (for `appendModule`). `layout` is for a
+ * module whose code refers to entries by the indices they had in another one.
+ */
+export function emitBinary(mod: WasmModule, start?: ModuleStart, layout?: ModuleLayout): Uint8Array {
+  return emitBinaryInternal(mod, "plain", start, layout).binary;
 }
 
 /**
@@ -110,14 +113,14 @@ function emitBinaryInternal(
   mod: WasmModule,
   encoding: BodyEncoding,
   start?: ModuleStart,
+  finalLayout: ModuleLayout = resolveLayout(mod),
 ): EmitResult & RelocatableEmitResult {
   const relocations: CodeRelocation[] = [];
   try {
     setValidationCtx(readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod));
-    // #1916/#2710 — resolve the final index layout once, at serialization: the
+    // #1916/#2710 — the final index layout is resolved once, at serialization: the
     // single point that sees the fully-settled index space (post late imports,
     // post DCE). All func/global references below dereference through it.
-    const finalLayout = resolveLayout(mod);
     setIndexResolution({ layout: finalLayout, relocations: encoding === "relocatable" ? relocations : null });
     setInstrArrayEmitCache(null);
     const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain", start);

@@ -286,6 +286,7 @@ export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { IrObservedOutcome } from "./ir/outcomes.js";
 import type { BuildPreference, LaneWidth } from "./shared/contracts/build-preference.js";
+import type { LibraryLink, LibraryModule } from "./shared/contracts/library-link.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
@@ -294,6 +295,8 @@ import type { BuildPreference, LaneWidth } from "./shared/contracts/build-prefer
 export interface CompileResult {
   /** Optional Wasm companion. Instantiate the pair with instantiateLinkedProject. */
   regExpModule?: Uint8Array;
+  /** (#9862) The library that a program compiled with `libraryLink: "dynamic"` imports, the same for many programs. */
+  libraryModule?: LibraryModule;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
   /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
@@ -969,6 +972,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   prefer?: BuildPreference;
   /**
+   * (#9862) How the program gets js2's own libraries, such as `console` and `URL` (default: `"whole-program"`, compiled
+   * and optimized with it). `"static"` puts a library that was compiled before into the module, which builds faster and
+   * gives a larger, slower program. `"dynamic"` leaves it beside the program, as {@link CompileResult.libraryModule}: one
+   * file for all programs. A program that needs no such library, or more than one has, is compiled whole.
+   */
+  libraryLink?: LibraryLink;
+  /**
    * (#8495) How wide the vectors are in which independent iterations of a loop run side by side (default: 128 bits, as
    * Wasm has them, where the target is linear memory). `"open"` leaves the loops as they are for a compiler behind this
    * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
@@ -1272,6 +1282,7 @@ import type { IrPathProgram } from "./ir-option/compile.js";
 import { refusedOnDirectPath } from "./compiler/python-modules.js";
 import { guardOf, usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
+import { linkLibrary } from "./runtime/library-link.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, instantiateLinkedConsumer } from "./linked-provider-runtime.js";
 
@@ -1379,6 +1390,7 @@ function withImportObject(result: CompileResult): CompileResult {
       if (result.linkedModules && result.linkedModules.length > 0) {
         instantiateLinkedProviders(result.linkedModules, cached);
       }
+      if (result.libraryModule) linkLibrary(result.libraryModule, cached);
       return cached;
     },
   });

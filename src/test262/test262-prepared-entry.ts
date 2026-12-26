@@ -1075,7 +1075,7 @@ function presentAnalyzed(
           }
         : {}),
       ...(reported &&
-        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: result.binary })),
+        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: library ? undefined : result.binary })),
       ...(throws && {
         unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
       }),

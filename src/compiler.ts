@@ -97,7 +97,8 @@ import {
   rewriteEvalSuperCallWithMap,
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
-import { lowerPreparedProgram } from "./compiler/prepared-lowering.js";
+import { type LoweredPreparedProgram, lowerPreparedProgram } from "./compiler/prepared-lowering.js";
+import type { LibraryModule } from "./shared/contracts/library-link.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
 import { emitObject } from "./emit/object.js";
 import {
@@ -1349,7 +1350,8 @@ function finalizePipelineModule(
   let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
-  let emitOnLibrary: (() => Uint8Array) | undefined;
+  let emitOnLibrary: LoweredPreparedProgram["emitOnLibrary"];
+  let libraryModule: LibraryModule | undefined;
   try {
     if (input.preparedStartup)
       ({
@@ -1359,6 +1361,8 @@ function finalizePipelineModule(
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
+    else if (options.libraryLink && options.libraryLink !== "whole-program")
+      return fail(`libraryLink: '${options.libraryLink}' needs the IR path.`);
   } catch (e) {
     return emitFailed(e);
   }
@@ -1406,7 +1410,7 @@ function finalizePipelineModule(
   let sourceMapJson: string | undefined;
   try {
     if (emitOnLibrary) {
-      binary = profilePhase("emit-binary", emitOnLibrary);
+      ({ binary, libraryModule } = profilePhase("emit-binary", emitOnLibrary));
     } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
@@ -1500,17 +1504,20 @@ function finalizePipelineModule(
   // Step 7: Generate the helper from the same frozen adapter plan returned to
   // API callers. The serialized helper therefore cannot silently recover the
   // low-level buildImports compatibility defaults.
-  const importsHelper = generateImportsHelper(adapterManifest, !!regExpModule);
+  const importsHelper = generateImportsHelper(adapterManifest, !!regExpModule, libraryModule?.name);
 
   // #4420, #6776 Validate every emitted binary before async optimization.
   // Keep the bytes on failure for diagnostics.
   const emittedBinaryAccepted =
     gateEmittedModule(binary, options, errors, diagnosticAnchor) &&
-    (!regExpModule || gateEmittedModule(regExpModule, options, errors, diagnosticAnchor));
+    [regExpModule, libraryModule?.binary].every(
+      (companion) => !companion || gateEmittedModule(companion, options, errors, diagnosticAnchor),
+    );
 
   return {
     binary,
     ...(regExpModule && { regExpModule }),
+    ...(libraryModule && { libraryModule }),
     wat,
     dts,
     importsHelper,

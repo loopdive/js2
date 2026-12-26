@@ -290,6 +290,9 @@ export function withHostServices<M extends Module>(program: M, hidesTime: boolea
  */
 const LIBRARY_HOSTS: readonly Host[] = [CLOCK, MONOTONIC_CLOCK, WAKE];
 export const HOST_SLOTS = LIBRARY_HOSTS.length;
+/** The imports that the first `slots` of them stand for. */
+export const slotImports = (slots: number): readonly Pick<Import, "module" | "name">[] =>
+  LIBRARY_HOSTS.slice(0, slots).map(({ module, name }) => ({ module, name }));
 /** The slots of a program that asks for the date alone. */
 export const DATE_SLOTS = 1;
 
