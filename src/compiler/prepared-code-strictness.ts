@@ -9,9 +9,9 @@ import type { CompileOptions } from "../index.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
-import { isRealmCode } from "../ir/realm/realm-code.js";
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { exportCarrierProjection } from "../ir/dynamic/source-dynamic-contracts.js";
+import { isRealmCode } from "../ir/realm/realm-code.js";
 
 /**
  * `inferModuleStrictArguments` is the compile option: whether a top-level `import`/`export` makes code strict. It states
