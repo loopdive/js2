@@ -36,6 +36,7 @@ import { isClassFrameMethod } from "../async/generator-selection.js";
 import { isDynamicFunction } from "../eval/function-site-texts.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { declareDynamicSlot, type SlotContext } from "./closure-captures.js";
+import { dynamicCell } from "./entry-lexical-cells.js";
 import type { PendingParameterBinding } from "./parameter-entry-bindings.js";
 
 /**
@@ -92,9 +93,8 @@ export interface ArgumentsFrame {
  * Install the invocation's own ordinary arguments object before evaluating the function body, from its arguments as a
  * vector: (#7929) the first `count` formals' incoming values, then the extras, taken before the count consumes them.
  * `callee` reads the invocation's function object: a closure's own, or (#8151) a top-level declaration's home. (#8269)
- * A body that rebinds the name gets the object in a slot marked as its `var`, which a `var` declaration names. No
- * function can capture the slot: a nested function has its own `arguments`, and an arrow naming it keeps the entry from
- * building the object (`mappedArgumentNames`). (#8900) An arrow captures the object of any other body.
+ * A body that rebinds the name gets the object in a slot marked as its `var`, which a `var` declaration names, or in a
+ * cell where an arrow captures the binding. (#8900) An arrow captures the object of any other body.
  */
 export function entryArgumentsObject(
   owner: ts.SignatureDeclaration,
@@ -114,11 +114,13 @@ export function entryArgumentsObject(
     [argv, calleeValue, strictValue],
     irDynamic(),
   )!;
-  if (rebindsStableArguments(owner)) {
+  if (!rebindsStableArguments(owner)) scope.set("arguments", { kind: "local", value, type: irDynamic() });
+  else if (argumentsUsePlan(owner).inArrow) scope.set("arguments", dynamicCell(value, owner.body!, builder));
+  else {
     const binding = declareDynamicSlot("arguments", owner.body, cx);
     builder.emitSlotWrite(binding.slotIndex, value);
     scope.set("arguments", binding);
-  } else scope.set("arguments", { kind: "local", value, type: irDynamic() });
+  }
   const mapped = mappedArgumentNames(owner);
   if (strict || !mapped || !mapped.size) return { count, vector: argv };
   const parameters = new Set<string>();

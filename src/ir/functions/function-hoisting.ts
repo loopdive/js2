@@ -151,15 +151,15 @@ export function parameterNames(formals: readonly { readonly name: ts.BindingName
   return new Set(formals.flatMap((formal) => [...collectPatternBindingNames(formal.name)]));
 }
 
-/** The parameters that a function in the parameter list names, which the code of the list shares with it. */
-export function parametersInListClosures(parameters: readonly ts.ParameterDeclaration[]): Set<string> {
+/** What functions in the parameter list name. */
+export function namedInListClosures(parameters: readonly ts.ParameterDeclaration[]): ReadonlySet<string> {
   const named = new Set<string>();
   const collect = (node: ts.Node): void => {
     if (isFunctionScopeBoundary(node)) collectReferencedIdentifiers(node, named);
     else ts.forEachChild(node, collect);
   };
   parameters.forEach(collect);
-  return new Set([...parameterNames(parameters)].filter((name) => named.has(name)));
+  return named;
 }
 
 /**
@@ -183,7 +183,9 @@ export function functionEntry(
   for (const name of parameters) names.delete(name);
   for (const declaration of declarations) names.set(declaration.name!.text, "cell");
   const { vars } = bodyBindings(body, checker);
-  const apart = [...parametersInListClosures(formals)].filter((name) => vars.has(name) && !names.has(name));
+  const inClosures = namedInListClosures(formals);
+  const entryNames = rebindsStableArguments(body.parent) ? [...parameters, "arguments"] : [...parameters];
+  const apart = entryNames.filter((name) => inClosures.has(name) && vars.has(name) && !names.has(name));
   return { declarations, parameters, names, apart };
 }
 

@@ -313,6 +313,7 @@ import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
 import {
+  dynamicCell,
   bindEntryLexicals,
   bindUninitialized,
   type CellBinding,
@@ -1518,13 +1519,8 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     else bindHoistedSlot(name, body, cx);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
-  for (const name of apart) {
-    const value = cx.builder.emitRefCellNew(
-      lowerDynamicStoreOperand(ts.factory.createIdentifier(name), cx),
-      irDynamic(),
-    );
-    cx.scope.set(name, { kind: "local", value, type: { kind: "boxed", inner: irDynamic() }, bodyVar: body });
-  }
+  for (const name of apart)
+    cx.scope.set(name, dynamicCell(lowerDynamicStoreOperand(ts.factory.createIdentifier(name), cx), body, cx.builder));
   hideShadowed(body, cx); // the function's own name, a local one: only `<module-init>` has module bindings
   bindEntryLexicals(body.statements, cx);
   assignFunctionValues(declarations, cx);

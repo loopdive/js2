@@ -715,9 +715,6 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (!hasArgumentsFrame(fn) || !fn.body || !needsArgumentsObject(fn)) return false;
-  const { inArrow, rebinds } = argumentsUsePlan(fn);
-  // An arrow captures the object, not a binding that is written.
-  if (inArrow && rebinds) return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
   // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22), and none in class code.

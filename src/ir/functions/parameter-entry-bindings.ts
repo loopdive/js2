@@ -8,7 +8,7 @@ import { ts } from "../../ts-api.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { readsPendingName } from "../bindings/binding-evaluation-order.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { parameterNames, parametersInListClosures } from "./function-hoisting.js";
+import { parameterNames, namedInListClosures } from "./function-hoisting.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { IrClosureSignature, IrType, IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
@@ -72,7 +72,7 @@ export interface TdzReads {
 /** The TDZ reads of an all-dynamic entry; undefined where one has no lowering. Nothing writes a `checked` parameter. */
 function dynamicTdzReads(parameters: readonly ts.ParameterDeclaration[], body: ts.Node): TdzReads | undefined {
   const defaults = directDefaults(parameters);
-  const inClosures = parametersInListClosures(parameters);
+  const inClosures = namedInListClosures(parameters);
   const checked = new Set(
     parameters.filter(
       ({ name }) =>

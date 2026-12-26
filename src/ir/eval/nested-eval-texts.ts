@@ -3,7 +3,7 @@
  * The literal evals of an eval text written into it, where they declare nothing: a direct one needs only the scopes
  * around its call, which an arrow function there has, and one by a name that holds `eval` the global scope alone.
  */
-import { placeTextAt } from "../../frontend/eval/early-errors.js";
+import { placeTextAt } from "../../shared/eval-text-callers.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isStoredInto } from "../../shared/binding-writes.js";

@@ -33,6 +33,14 @@ export type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
 export const isCell = (binding: ScopeBinding): binding is CellBinding =>
   binding.kind === "local" && binding.type.kind === "boxed";
 
+/** A new cell with the value `first`, for a `var` of `bodyVar`. */
+export const dynamicCell = (first: IrValueId, bodyVar: ts.Block, builder: IrFunctionBuilder): CellBinding => ({
+  kind: "local",
+  value: builder.emitRefCellNew(first, irDynamic()),
+  type: { kind: "boxed", inner: irDynamic() },
+  bodyVar,
+});
+
 /** Bind the entry lexicals of the list `statements` stand in, before a function of the list is made. */
 export function bindEntryLexicals(statements: readonly ts.Statement[], cx: CaptureCellContext & LaneContext): void {
   const list = lexicalListOf(statements[0]);

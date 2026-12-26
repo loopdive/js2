@@ -5,6 +5,7 @@
  * only rules whose answer is fully syntactic. Unsupported node kinds remain
  * the responsibility of eval-inline's conservative dynamic-eval fallback.
  */
+import { callerOfText } from "../../shared/eval-text-callers.js";
 import { ts } from "../typescript.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isImportMeta, isNewTargetMeta } from "../../shared/new-target-reads.js";
@@ -221,14 +222,6 @@ function isMetaOpaqueFunctionForm(node: ts.Node): boolean {
   );
 }
 
-/** The direct eval whose text a file is. */
-const callersOfTexts = new WeakMap<ts.SourceFile, ts.CallExpression>();
-
-/** Lets what the code around the direct eval `caller` allows hold in `text`, the file of its text. */
-export function placeTextAt(text: ts.SourceFile, caller: ts.CallExpression): void {
-  callersOfTexts.set(text, caller);
-}
-
 /**
  * Classify a direct-eval CALL SITE for the rules above. Arrow functions are
  * transparent for `super` (an arrow borrows its method's [[HomeObject]]) but
@@ -237,7 +230,7 @@ export function placeTextAt(text: ts.SourceFile, caller: ts.CallExpression): voi
  */
 export function evalCallerCapabilities(callSite: ts.Node, directEval: boolean): EvalCallerCapabilities {
   if (!directEval) return NO_CAPABILITIES;
-  const caller = callersOfTexts.get(callSite.getSourceFile());
+  const caller = callerOfText(callSite.getSourceFile());
   const around = caller ? evalCallerCapabilities(caller, true) : NO_CAPABILITIES;
   const declaresPrivateName = (name: ts.PrivateIdentifier) =>
     privateNameDeclaration(name, callSite) !== undefined || around.declaresPrivateName(name);
