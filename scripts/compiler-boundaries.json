@@ -207,6 +207,7 @@
         "src/ir/analysis/evaluate-function.ts",
         "src/ir/analysis/fold-machine-operators.ts",
         "src/ir/analysis/operator-results.ts",
+        "src/ir/analysis/stored-reads.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
         "src/ir/analysis/element-dependence.ts",
@@ -6187,14 +6188,6 @@
     },
     {
       "path": "src/ir/passes/memory-versions.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-passes",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Only gvn-core.ts uses it; place both in ir-passes together."
-    },
-    {
-      "path": "src/ir/passes/stored-reads.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
