@@ -19,7 +19,8 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
     requireIsOrdinary: true,
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (checker, sources, entry) => provenTypes(checker, sources, entry, goal, flows),
-    // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference.
+    // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference. Like that, the flow takes
+    // the built-ins for unchanged, also where another module could change them.
     findTypes: (source, checker, entry) =>
       foundTypes(
         flows.has(source)

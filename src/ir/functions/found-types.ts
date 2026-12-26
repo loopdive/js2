@@ -51,8 +51,8 @@ function oneType({ types, open }: Known, orUndefined: boolean): FoundType | unde
 function foundType(type: Type): FoundType | undefined {
   if (isNumber(type)) return "number";
   // A String object is iterated and joined as a string is, which "object" would deny.
-  if (type === "symbol" || type === "String") return undefined;
-  return isPrimitive(type) ? (type as Exclude<FoundType, "object">) : "object";
+  if (!isPrimitive(type)) return type.name === "String" ? undefined : "object";
+  return type === "symbol" ? undefined : (type as Exclude<FoundType, "object">);
 }
 
 /** The type of a parameter that the compiler proved for every call (`proven-types.ts`) and declared. */

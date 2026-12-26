@@ -4,8 +4,8 @@ title: "IR: js2's own flow types the values of JavaScript files, not TypeScript"
 status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
-completed: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: m
 complexity: M
@@ -59,6 +59,7 @@ expressions, declarations and results where the checker's type was asked, on two
 | The checker for a graph's JavaScript files: names, annotations and the library from TypeScript, values from the flow, everything else `any` | `src/checker/flow-checker.ts` (new) |
 | What the flow finds, as one primitive type or as an object | `src/ir/functions/found-types.ts` (new), over `knownTypes`; the interface in `src/shared/found-types.ts` (new) |
 | The flow reaches the checker as an option, like `provenTypes`, so `src/checker` does not import `src/ir` | `AnalyzeOptions.findTypes`, given by `standaloneSourceAnalysis` |
+| A file whose flow takes over two million calls has no known values, instead of a compile that does not end | `knownTypesInTime` in `known-types.ts`, for `provenTypes`, too |
 | The flow that `provenTypes` ran over a file of its own is used again | the `flows` it fills |
 | A result that the flow knows as a number and the propagation does not is an `f64` | `propagatedResult` in `source-dynamic-contracts.ts` |
 | `n += null` with a number `n`, refused before where the checker typed `n` as well | `lowerForToNumber` in `from-ast.ts`, which the prefix operators share |
@@ -94,6 +95,16 @@ Measured on 2026-12-25 against the base fab4ca5e1:
 
 - A review with fresh context ran 145 more programs and found no wrong answer. It found that programs with array patterns
   grew by 10 to 13 kB, because the flow's answer "an object" was dropped; they now have the size of the base.
+
+Measured again on 2026-12-26 after merging main c1943e2d2f, with that main as the base:
+
+- The same of the 529 `.js` programs compile, 445 to the same bytes, the others -4 to +35 bytes, all together +0.14 %. The
+  8 speed programs have the same bytes. Of 256 small programs three that aborted now run, the others answer as before.
+- Twelve files of npm packages (immer, preact, redux, hono, underscore, marked and others) with a driver: the same result,
+  ten with the same bytes or the same refusal, marked +180 and hono +9 bytes.
+- Acorn with a driver: 2,130,626 bytes (2,130,661 before).
+- 792 files of npm packages analysed on their own: the longest flow takes 722,056 calls (two seconds). That is where the
+  limit of two million comes from.
 
 ## Not done
 
