@@ -78,7 +78,10 @@ class ProofChecks {
     const range = this.ranges.rangeOf(value);
     if (!range) return;
     const type = asVal(instr.resultType!)?.kind;
-    if (type === "i32") return this.checkWord(instr, value, range, out);
+    if (type === "i32") {
+      this.checkWord(instr, value, range, out);
+      return;
+    }
     // A signed remainder is computed as an i64.
     const number =
       type === "i64" ? this.added.number({ kind: "unary", op: "f64.convert_i64_s", rand: value }, instr, out) : value;
