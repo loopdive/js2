@@ -21,7 +21,7 @@ import type { NativeStringValueDemands } from "../../../ir/program/native-string
 import type { NativeStringValueReservationInput } from "./native-string-values.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { preparedValueTypes } from "../../../ir/program/prepared-value-types.js";
-import { preparedIrCallableSignature } from "../../../ir/program/abi-signatures.js";
+import { preparedIrCallableSignature, preparedIrTypeKeys } from "../../../ir/program/abi-signatures.js";
 import {
   preparedIrRuntimeAbiAnchor,
   preparedIrRuntimeCallableBindingId,
@@ -153,6 +153,7 @@ export function nativeCallAbiBindings(
   const bindings = new Map<string, NativeCallAbiBinding>();
   const entries = new Map(demands.program.abi.entries.map((row) => [row.plan.id, row]));
   const ownerTypes = new Map(demands.projection.prepared.functions.map((fn) => [fn.unitId, preparedValueTypes(fn)]));
+  const typeKey = preparedIrTypeKeys();
   for (const use of uses) {
     const call = demands.occurrences[use.occurrence]!.instruction;
     if (call.kind !== "call") throw new Error(`${label}: lost selected call`);
@@ -161,6 +162,7 @@ export function nativeCallAbiBindings(
     const signature = preparedIrCallableSignature(
       call.args.map((id) => types.get(id)!),
       call.resultType ? [call.resultType] : [],
+      typeKey,
     );
     const intent = { kind: "callable", origin: "intrinsic", signature } as const;
     const reference = call.target;
