@@ -107,11 +107,13 @@ import { hasCountedStringAppend } from "../strings/counted-string-append-provena
 import type { IrUnitId } from "../identity.js";
 import { forkAllocInInstr, retireAllocsIn } from "./alloc-discipline.js";
 import { planInlineCfg } from "../analysis/inline-cfg.js";
-import { directInlinePredicates } from "../analysis/prepared-return-facts.js";
+import { memoized } from "../analysis/least-fixpoint.js";
+import { ValueSources } from "../analysis/value-sources.js";
 import {
   isIntegerPredicate,
   type InlinePredicateFold,
   type IntegerTarget,
+  preparedIntegerContexts,
 } from "../analysis/prepared-integer-contexts.js";
 import type { preparedCallPlan } from "../analysis/prepared-call-plan.js";
 
@@ -191,7 +193,13 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
 
   const targets = options.integerPredicates && !options.hotCalls ? new Map<IrInstrCall, IntegerTarget>() : undefined;
   const { edges, callSiteCounts: localUnitCallSiteCounts } = collectLocalUnitCalls(mod, byUnitId, targets);
-  const predicates = options.hotCalls?.inlinePredicates ?? (targets && directInlinePredicates(targets));
+  const predicates =
+    options.hotCalls?.inlinePredicates ??
+    (targets &&
+      preparedIntegerContexts(
+        memoized((fn: IrFunction) => new ValueSources(fn)),
+        targets,
+      ).inlinePredicates);
   const recursiveSet = computeRecursiveSet(edges);
   const externalCapabilityBoundaryUnits = computeExternalCapabilityBoundaryUnits(mod);
   const provenanceBearingUnitIds = new Set(mod.functions.filter(hasCountedStringAppend).map((fn) => fn.unitId));

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dominanceOf } from "../analysis/dominance.js";
-import { preparedReturnedArguments } from "../analysis/prepared-call-effects.js";
+import { preparedReturnedArguments } from "../analysis/prepared-return-facts.js";
 import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import type { IntrinsicId } from "../core/intrinsics.js";

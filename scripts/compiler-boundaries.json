@@ -164,6 +164,7 @@
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/value-sources.ts",
         "src/ir/analysis/number-homes.ts",
         "src/ir/analysis/tested-numbers.ts",
         "src/ir/analysis/slot-ssa.ts",
@@ -222,6 +223,7 @@
         "src/ir/analysis/allocation-evidence/metadata.ts",
         "src/ir/analysis/allocation-evidence/verify.ts",
         "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/value-sources.ts",
         "src/ir/analysis/number-homes.ts"
       ],
       "minModules": 19

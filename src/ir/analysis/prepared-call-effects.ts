@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import {
-  asValueId,
   directUses,
   forEachInstrDeep,
   type IrBranch,
@@ -9,20 +8,9 @@ import {
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
-import { irValueTypes } from "./value-types.js";
+import { directTargets } from "./prepared-return-facts.js";
 
-type Origin = number | "unknown";
 type Call = { target: IrFunction; args: readonly IrValueId[]; result: IrValueId | null };
-
-function directTargets(functions: readonly IrFunction[]) {
-  const targets = new Map<IrFunction["unitId"], IrFunction | undefined>();
-  for (const fn of functions) targets.set(fn.unitId, targets.has(fn.unitId) ? undefined : fn);
-  return (call: Extract<IrInstr, { kind: "call" }>) => {
-    const binding = call.target.binding;
-    const target = binding.kind === "unit" ? targets.get(binding.unitId) : undefined;
-    return target?.params.length === call.args.length ? target : undefined;
-  };
-}
 
 function callersOf(bodies: ReadonlyMap<IrFunction, { calls: readonly Call[] }>) {
   const callers = new Map<IrFunction, Set<IrFunction>>();
@@ -34,147 +22,6 @@ function callersOf(bodies: ReadonlyMap<IrFunction, { calls: readonly Call[] }>) 
     }
   }
   return callers;
-}
-
-/** Most values have one use, and a push onto an empty array reserves room for 17. */
-function addUse(edges: Map<IrValueId, IrValueId[]>, from: IrValueId, to: IrValueId): void {
-  const uses = edges.get(from);
-  if (uses) uses.push(to);
-  else edges.set(from, [to]);
-}
-
-function inspect(
-  fn: IrFunction,
-  types: ReturnType<typeof irValueTypes>,
-  resolve: (fn: Extract<IrInstr, { kind: "call" }>) => IrFunction | undefined,
-) {
-  const origins = new Map<IrValueId, Origin>();
-  const edges = new Map<IrValueId, IrValueId[]>();
-  const returned = asValueId(fn.valueCount);
-  const calls: Call[] = [];
-  const blocks = new Map(fn.blocks.map((block) => [block.id, block]));
-  const deferred = !!fn.asyncPlan || fn.funcKind === "generator" || fn.funcKind === "async";
-  if (deferred || fn.resultTypes.length !== 1) origins.set(returned, "unknown");
-  fn.params.forEach(({ value }, index) => origins.set(value, index));
-
-  function edge(from: IrValueId | null | undefined, to: IrValueId) {
-    if (from == null) {
-      origins.set(to, "unknown");
-      return;
-    }
-    addUse(edges, from, to);
-  }
-  function branch({ target, args }: IrBranch) {
-    blocks.get(target)?.blockArgs.forEach((value, i) => edge(args[i], value));
-  }
-  function visit(i: IrInstr) {
-    if (i.kind === "call") {
-      const target = resolve(i);
-      if (target) {
-        calls.push({ target, args: i.args, result: i.result });
-        return;
-      }
-    }
-    if (i.kind === "early.return") {
-      edge(i.value, returned);
-      return;
-    }
-    if (i.kind === "raw.wasm") origins.set(returned, "unknown");
-    if (i.result !== null) {
-      if (i.kind === "if" || i.kind === "select") {
-        edge(i.kind === "if" ? i.thenValue : i.whenTrue, i.result);
-        edge(i.kind === "if" ? i.elseValue : i.whenFalse, i.result);
-        return;
-      }
-      if (i.kind === "coerce.to_externref") {
-        const input = types.get(i.value);
-        if (input?.kind === "val" && input.val.kind === "externref") {
-          edge(i.value, i.result);
-          return;
-        }
-      }
-      origins.set(i.result, "unknown");
-    }
-  }
-  for (const block of fn.blocks) {
-    for (const root of block.instrs) forEachInstrDeep(root, visit);
-    const t = block.terminator;
-    if (t.kind === "return") edge(t.values.length === 1 ? t.values[0] : undefined, returned);
-    if (t.kind === "br") branch(t.branch);
-    if (t.kind === "br_if") {
-      branch(t.ifTrue);
-      branch(t.ifFalse);
-    }
-  }
-  return { origins, edges, returned, calls };
-}
-
-/** The parameter, any explicit receiver included, that each function returns whatever path it takes. It never licenses
- * removing the call. A single parameter is a must-alias. Different inputs widen to unknown.
- * Propagate each callee's return position through its own call arguments,
- * keeping different callers separate even at recursive edges. */
-export function preparedReturnedArguments(
-  functions: readonly IrFunction[],
-  typesOf: typeof irValueTypes = irValueTypes,
-): ReadonlyMap<IrFunction, number> {
-  const resolve = directTargets(functions);
-  const bodies = new Map(functions.map((fn) => [fn, inspect(fn, typesOf(fn), resolve)]));
-  const callers = callersOf(bodies);
-  const pending = new Set(functions);
-  function invalidate(fn: IrFunction) {
-    for (const caller of callers.get(fn) ?? []) pending.add(caller);
-  }
-  function solveOrigins() {
-    for (const fn of pending) {
-      pending.delete(fn);
-      const { origins, edges, calls, returned } = bodies.get(fn)!;
-      const before = origins.get(returned);
-      const changed = new Set<IrValueId>();
-      function merge(value: IrValueId, incoming: Origin | undefined) {
-        const old = origins.get(value);
-        if (incoming === undefined || old === "unknown" || old === incoming) return;
-        origins.set(value, old === undefined ? incoming : "unknown");
-        changed.add(value);
-      }
-      for (const { target, args, result } of calls) {
-        if (result === null) continue;
-        const callee = bodies.get(target)!;
-        const index = callee.origins.get(callee.returned);
-        if (index === "unknown") merge(result, "unknown");
-        else if (index !== undefined) {
-          const source = args[index]!;
-          if (!edges.get(source)?.includes(result)) addUse(edges, source, result);
-        }
-      }
-      for (const source of edges.keys()) if (origins.has(source)) changed.add(source);
-      for (const value of changed) {
-        changed.delete(value);
-        for (const dest of edges.get(value) ?? []) merge(dest, origins.get(value));
-      }
-      if (origins.get(returned) !== before) invalidate(fn);
-    }
-  }
-  solveOrigins();
-  // An ungrounded recursive cycle or a missing incoming definition gives no proof.
-  for (const [fn, { origins, edges, returned }] of bodies) {
-    for (const source of edges.keys()) {
-      if (origins.has(source)) continue;
-      origins.set(source, "unknown");
-      pending.add(fn);
-    }
-    if (!origins.has(returned)) {
-      origins.set(returned, "unknown");
-      invalidate(fn);
-    }
-  }
-  solveOrigins();
-
-  const results = new Map<IrFunction, number>();
-  for (const [fn, { origins, returned }] of bodies) {
-    const position = origins.get(returned);
-    if (typeof position === "number") results.set(fn, position);
-  }
-  return results;
 }
 
 /** Conservative reachability of a fresh argument's identity. `escapes` includes
