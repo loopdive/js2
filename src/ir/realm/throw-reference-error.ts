@@ -15,7 +15,7 @@ export function emitThrowNativeError(
   const error = builder.emitCall(
     irIntrinsicFuncRef("js.object.create-error"),
     [
-      builder.emitCoerceToExternref(builder.emitStringConst(message)),
+      builder.emitCoerceToExternref(builder.emitStringConst(message, true)),
       builder.emitConst({ kind: "i32", value: realmConstructorId(name)!.selector }, irVal({ kind: "i32" })),
     ],
     carrier,

@@ -56,9 +56,14 @@ function assertCounters(counters: GvnCounters): void {
 
 const frozen = new WeakSet<IrFunction>();
 
-/** A function that the last build of this process had as well is frozen already (#9663). */
-function freezeFunctions(functions: readonly IrFunction[]): void {
-  for (const fn of functions) if (!frozen.has(fn)) frozen.add(freezePreparedIrRuntimeValue(fn));
+/**
+ * A function that the last build of this process had as well is frozen already (#9663). `sources` are the functions that
+ * these were made of, in the same order.
+ */
+function freezeFunctions(functions: readonly IrFunction[], sources?: readonly IrFunction[]): void {
+  functions.forEach((fn, index) => {
+    if (!frozen.has(fn)) frozen.add(freezePreparedIrRuntimeValue(fn, sources?.[index]));
+  });
   Object.freeze(functions);
 }
 
@@ -159,8 +164,8 @@ export function prepareTypedIrProgram(
     });
     if (projection.kind !== "prepared") return projection;
     const { functions, ...others } = projection.runtime;
-    freezeFunctions(functions);
-    freezePreparedIrRuntimeValue(others);
+    freezeFunctions(functions, semantic.ir.functions);
+    freezePreparedIrRuntimeValue(others, semantic.ir);
     runtime.push(Object.freeze({ backend: policy.backend, target: policy.target, prepared: projection.runtime }));
   }
   const program: PreparedIrProgram = Object.freeze({

@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import type { BlockPublication } from "./block-publication.js";
 import { ts } from "../../ts-api.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { identifierWritesOf, skipOuterExpressions } from "../../shared/binding-writes.js";
-import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { catchParameterIsRedeclared } from "../../shared/var-declaration-lists.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
@@ -30,7 +30,7 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
       !fn.body ||
       fn.asteriskToken ||
       ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async ||
-      evalBodyHasUseStrictDirective(fn.body.statements)
+      hasUseStrictPrologue(fn.body.statements)
     )
       return;
     if (!lexical.has(fn)) names.add(fn.name.text);

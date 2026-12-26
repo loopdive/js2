@@ -623,6 +623,8 @@ export interface IrInstrStringConst extends IrInstrBase {
   readonly kind: "string.const";
   /** Raw JS string; the lowerer treats `value.length` as UTF-16 code units. */
   readonly value: string;
+  /** (#9555) `value` is an error's message and may name a source line: no pass over one function may read it. */
+  readonly message?: true;
   /**
    * Exact immutable storage selected during final program preparation.
    *

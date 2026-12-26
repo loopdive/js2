@@ -7,7 +7,6 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolGet } from "./dynamic-member-access.js";
-import { unmodelledKeyPath } from "./unmodelled-keys.js";
 import { requireCallable } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, operand as argument, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -22,18 +21,8 @@ export const getSymbolProperty =
   (b: ObjectStaticBuilders, instr: IrInstr, method: string, object: IrValueId, name: RegExpSymbolMethod["name"]): Arm =>
   (result) => {
     const key = b.fresh();
-    const path = unmodelledKeyPath(b, instr, object, key, false);
-    return [
-      ...wellKnownSymbol(b, name, key),
-      ...path.instrs,
-      b.branch(
-        path.unmodelled,
-        (r) => b.abort(instr, `${method}: unknown @@${name} lookup`, r),
-        (r) => wellKnownSymbolGet(b.memberAccess, instr, object, name, key, r),
-        result,
-        CARRIER,
-      ),
-    ];
+    const read = wellKnownSymbolGet(b.memberAccess, instr, object, name, key, `${method}: unknown @@${name} lookup`);
+    return [...wellKnownSymbol(b, name, key), ...read(result)];
   };
 
 /**
