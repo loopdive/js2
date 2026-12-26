@@ -163,6 +163,14 @@ function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string
   ].join("\n");
 }
 
+/** `.on`, `.emit`: the methods of an emitter that the program reads, of whatever object. */
+const EMITTER_METHOD =
+  /(?<=\.\s*)(?:addListener|emit|eventNames|getMaxListeners|listenerCount|listeners|off|on|once|prependListener|prependOnceListener|rawListeners|removeAllListeners|removeListener|setMaxListeners)\b/g;
+
+/** The methods that the outputs of `process` may be asked for (`scripts/node-lib/runtime/process.js`). */
+const readEmitterMethods = (files: ProgramFiles["files"]): ReadonlySet<string> =>
+  new Set(Object.values(files).flatMap((text) => text.match(EMITTER_METHOD) ?? []));
+
 /**
  * The checker takes `node:` in a text for a program that runs in Node, so that an import says `node|path`: a name of the
  * same length, which keeps the places of errors.
@@ -218,6 +226,9 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   }
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   if (uses.size > 0) {
+    const ofProcess = uses.get(PROCESS);
+    if (ofProcess !== undefined && ofProcess !== "all" && (ofProcess.has("stdout") || ofProcess.has("stderr")))
+      addUse(uses, PROCESS, readEmitterMethods(program.files));
     const ownProcess = isCommand ? commandProcess(uses) : undefined;
     const taking = new Map([...(ownProcess?.modules ?? []), ...uses]);
     const text = libraryText(library, taking, (name) => words.has(name), ownProcess?.parts);
