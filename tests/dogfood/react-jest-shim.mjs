@@ -11,26 +11,28 @@ exports.printExpected = __jestText;`,
   "@jest/expect-utils": `exports.equals = __upstreamSame;`,
   "node:worker_threads": `exports.MessageChannel = __nodeMessageChannel;`,
   // The server's build for Node writes into streams, which the tests of this suite only read out again.
-  stream: `class Writable {
+  stream: `class Stream {
   constructor(options) { this.options = options; this.listeners = {}; }
   on(name, listener) { (this.listeners[name] ??= []).push(listener); return this; }
   once(name, listener) { return this.on(name, listener); }
   removeListener(name, listener) { this.listeners[name] = (this.listeners[name] ?? []).filter((of) => of !== listener); return this; }
   emit(name, ...args) { for (const listener of (this.listeners[name] ?? []).slice()) listener.apply(this, args); }
+  destroy(error) { this.destroyed = true; if (error) this.emit("error", error); this.emit("close"); return this; }
+  setEncoding() {}
+}
+/** Node's bytes read as text. */
+const textOf = (chunk) => (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
+class Writable extends Stream {
   cork() {}
   uncork() {}
-  /** Node's bytes read as text. */
   write(chunk, encoding, callback) {
-    const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
-    this._write(text, encoding, callback ?? (() => {}));
+    this._write(textOf(chunk), encoding, callback ?? (() => {}));
     return true;
   }
   end(chunk) {
     if (chunk !== undefined) this.write(chunk);
     queueMicrotask(() => { this.emit("finish"); this.emit("end"); this.emit("close"); });
   }
-  destroy(error) { this.destroyed = true; if (error) this.emit("error", error); this.emit("close"); return this; }
-  setEncoding() {}
 }
 class PassThrough extends Writable {
   _write(chunk, encoding, callback) {
@@ -38,7 +40,25 @@ class PassThrough extends Writable {
     callback();
   }
 }
-module.exports = { Writable, PassThrough };`,
+/** Asks for its text once somebody listens to "data". */
+class Readable extends Stream {
+  on(name, listener) {
+    super.on(name, listener);
+    if (name === "data") queueMicrotask(() => this.options.read.call(this));
+    return this;
+  }
+  push(chunk) {
+    if (chunk === null) queueMicrotask(() => { this.emit("end"); this.emit("close"); });
+    else this.emit("data", textOf(chunk));
+    return true;
+  }
+  pipe(target) {
+    this.on("data", (chunk) => target.write(chunk));
+    this.on("end", () => target.end());
+    return target;
+  }
+}
+module.exports = { Readable, Writable, PassThrough };`,
   crypto: `module.exports = {};`,
   async_hooks: `exports.AsyncLocalStorage = class {
   getStore() { return this.store; }
@@ -234,7 +254,10 @@ function __jestSetGlobals(globals) {
   }
 }
 
-/** Runs the test files of the program. Each has modules, mocks, a clock and those of the globals that it sets of its own. */
+/**
+ * Runs the test files of the program. Each has modules, mocks, a clock and those of the globals that it sets of its own.
+ * The name of a test begins with its file.
+ */
 function __jestRunFiles(ids, globals) {
   const commonMocks = __jestMocks;
   const commonGlobals = __jestGlobals(globals);
@@ -248,6 +271,7 @@ function __jestRunFiles(ids, globals) {
       __jestSetGlobals(own);
       jest.useFakeTimers();
     };
+    const first = __upstreamTests.length;
     describe(id, () => {
       beforeAll(begin);
       begin();
@@ -257,6 +281,7 @@ function __jestRunFiles(ids, globals) {
     });
     __jestSetGlobals(commonGlobals);
     __jestMocks = commonMocks;
+    for (const registered of __upstreamTests.slice(first)) registered.name = id + " > " + registered.name;
   }
 }
 `;

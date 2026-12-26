@@ -4,7 +4,11 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import * as ts from "typescript";
-import { readWorkerCompileDuration, stripWorkerProtocol } from "./upstream-suite-worker-protocol.mjs";
+import {
+  readWorkerCompileDuration,
+  stripWorkerProtocol,
+  withUpstreamTestTimeout,
+} from "./upstream-suite-worker-protocol.mjs";
 import { standaloneTestModuleSource, assertStandaloneUpstreamLane } from "./upstream-standalone-lane.mjs";
 import {
   attributeRejections,
@@ -58,7 +62,8 @@ function __upstreamValue(value) {
 class __UpstreamMatcher {
   constructor(matches) { this.matches = matches; }
 }
-function __upstreamSame(a, b) {
+/** 'keysOf': which properties of an object count. */
+function __upstreamSame(a, b, keysOf = Object.keys) {
   if (Object.is(a, b)) return true;
   if (b instanceof __UpstreamMatcher) return b.matches(a);
   if (a == null || b == null || typeof a !== typeof b) return false;
@@ -69,7 +74,7 @@ function __upstreamSame(a, b) {
   const bIsArray = Array.isArray(b);
   if (aIsArray || bIsArray) {
     if (!aIsArray || !bIsArray || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!__upstreamSame(a[i], b[i])) return false;
+    for (let i = 0; i < a.length; i++) if (!__upstreamSame(a[i], b[i], keysOf)) return false;
     return true;
   }
   const aIsSet = a instanceof Set;
@@ -78,7 +83,7 @@ function __upstreamSame(a, b) {
     if (!aIsSet || !bIsSet || a.size !== b.size) return false;
     const unmatched = Array.from(b);
     for (const value of a) {
-      const index = unmatched.findIndex((candidate) => __upstreamSame(value, candidate));
+      const index = unmatched.findIndex((candidate) => __upstreamSame(value, candidate, keysOf));
       if (index < 0) return false;
       unmatched.splice(index, 1);
     }
@@ -91,7 +96,7 @@ function __upstreamSame(a, b) {
     const unmatched = Array.from(b);
     for (const [key, value] of a) {
       const index = unmatched.findIndex(
-        (candidate) => __upstreamSame(key, candidate[0]) && __upstreamSame(value, candidate[1]),
+        (candidate) => __upstreamSame(key, candidate[0], keysOf) && __upstreamSame(value, candidate[1], keysOf),
       );
       if (index < 0) return false;
       unmatched.splice(index, 1);
@@ -100,17 +105,19 @@ function __upstreamSame(a, b) {
   }
   if (typeof a.length === "number" || typeof b.length === "number") {
     if (typeof a.length !== "number" || typeof b.length !== "number" || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!__upstreamSame(a[i], b[i])) return false;
+    for (let i = 0; i < a.length; i++) if (!__upstreamSame(a[i], b[i], keysOf)) return false;
     return true;
   }
-  const ak = Object.keys(a), bk = Object.keys(b);
+  const ak = keysOf(a), bk = keysOf(b);
   if (ak.length !== bk.length) return false;
   for (let i = 0; i < ak.length; i++) {
     const key = ak[i];
-    if (!Object.prototype.hasOwnProperty.call(b, key) || !__upstreamSame(a[key], b[key])) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !__upstreamSame(a[key], b[key], keysOf)) return false;
   }
   return true;
 }
+/** Jest's toEqual takes a property that is undefined for none. */
+const __upstreamDefinedKeys = (value) => Object.keys(value).filter((key) => value[key] !== undefined);
 function __upstreamSubset(actual, expected) {
   if (Object.is(actual, expected)) return true;
   if (actual == null || expected == null || typeof expected !== "object") return false;
@@ -235,7 +242,7 @@ function __upstreamNot(actual, positive, names) {
 function __upstreamExpect(actual) {
   const positive = {
     toBe(expected) { const n = ++__upstreamAssertion; if (!Object.is(actual, expected)) __upstreamFail("assertion " + n + " toBe: " + __upstreamValue(actual) + " != " + __upstreamValue(expected)); },
-    toEqual(expected) { const n = ++__upstreamAssertion; if (!__upstreamSame(actual, expected)) __upstreamFail("assertion " + n + " toEqual mismatch"); },
+    toEqual(expected) { const n = ++__upstreamAssertion; if (!__upstreamSame(actual, expected, __upstreamDefinedKeys)) __upstreamFail("assertion " + n + " toEqual mismatch: " + __upstreamValue(actual) + " != " + __upstreamValue(expected)); },
     toStrictEqual(expected) { const n = ++__upstreamAssertion; if (!__upstreamSame(actual, expected)) __upstreamFail("assertion " + n + " toStrictEqual mismatch"); },
     toBeUndefined() { const n = ++__upstreamAssertion; if (actual !== undefined) __upstreamFail("assertion " + n + " expected undefined, got " + __upstreamValue(actual)); },
     toBeDefined() { const n = ++__upstreamAssertion; if (actual === undefined) __upstreamFail("assertion " + n + " expected defined value"); },
@@ -982,7 +989,11 @@ function installNativeLateErrorBoundary() {
   process.on("uncaughtException", record("uncaughtException"));
 }
 
-async function runNative(generatedPath, source) {
+/** A test that waits for what never comes costs this long, and not the whole program. */
+const NATIVE_TEST_LIMIT_MS = 60_000;
+
+/** Runs a program of `UPSTREAM_TEST_EXPORTS` in Node, which says what each test should do. */
+export async function runNative(generatedPath, source) {
   installNativeLateErrorBoundary();
   nativeLateCurrentFile = generatedPath;
   const transpiled = ts.transpileModule(source, {
@@ -1010,7 +1021,7 @@ async function runNative(generatedPath, source) {
       let value;
       let thrown = null;
       try {
-        value = await module.runUpstreamTest(index);
+        value = await withUpstreamTestTimeout(() => module.runUpstreamTest(index), NATIVE_TEST_LIMIT_MS, "test");
       } catch (error) {
         thrown = error;
       }
@@ -1280,7 +1291,8 @@ export async function compileProjectInWorker({
   return runIsolatedCompile(join(generatedRoot, entryFile), timeoutMs, workerEnv);
 }
 
-export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, runs }) {
+/** `programs`: what was compiled, where that is not one program for each of the `runs`. */
+export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, runs, programs = runs }) {
   const report = {
     generatedAt: new Date().toISOString(),
     package: name,
@@ -1314,7 +1326,7 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
       filesWithoutResult: 0,
       filesWithoutResultDetail: [],
     },
-    compile: { modules: runs.length, succeeded: 0, validated: 0, durationMs: 0, binaryBytes: 0 },
+    compile: { modules: programs.length, succeeded: 0, validated: 0, durationMs: 0, binaryBytes: 0 },
     results: { scored: 0, passed: 0, failed: 0, runtimeFailed: 0, tests: [] },
   };
 
@@ -1331,10 +1343,6 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
     report.extraction.testsRegistered += native.count;
     report.extraction.nativePassed += native.statuses.filter(Boolean).length;
     report.extraction.nativeFailed += native.statuses.filter((status) => !status).length;
-    if (run.result.compile?.success) report.compile.succeeded++;
-    if (run.result.compile?.validates) report.compile.validated++;
-    report.compile.durationMs += run.result.compile?.durationMs ?? 0;
-    report.compile.binaryBytes += run.result.compile?.binaryBytes ?? 0;
 
     for (let index = 0; index < native.count; index++) {
       const nativePassed = native.statuses[index] === true;
@@ -1363,6 +1371,12 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
       });
     }
   }
+  for (const { result } of programs) {
+    if (result.compile?.success) report.compile.succeeded++;
+    if (result.compile?.validates) report.compile.validated++;
+    report.compile.durationMs += result.compile?.durationMs ?? 0;
+    report.compile.binaryBytes += result.compile?.binaryBytes ?? 0;
+  }
   const registrationSites = Number(pin.registrationSites);
   if (Number.isFinite(registrationSites)) {
     // `testsRegistered` may include expanded `test.each`/`it.each` cases and
@@ -1377,7 +1391,7 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
     report.extraction.deferredRegistrations = Math.max(0, registrationSites - registeredForInventory);
     report.extraction.unavailableInfra = report.extraction.deferredRegistrations;
   }
-  report.compile.details = runs.map((run) => ({
+  report.compile.details = programs.map((run) => ({
     file: run.file,
     ...run.result.compile,
     // A rejection that belongs to no test is still the module's, and it must
