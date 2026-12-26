@@ -6,6 +6,15 @@
 import { DOMException } from "./dom-exception.js";
 import { argumentCount, defineGlobal, isObject } from "./values.js";
 
+/** What ES2024 adds to an ArrayBuffer; the project's own library is older. */
+interface NewerBuffer extends ArrayBuffer {
+  readonly detached: boolean;
+  readonly resizable: boolean;
+  readonly maxByteLength: number;
+  transfer(): ArrayBuffer;
+}
+type NewerBufferClass = new (length: number, options: { readonly maxByteLength: number }) => ArrayBuffer;
+
 /** The clones so far, by what they were made from: an object that is met again has one clone. */
 type Clones = Map<unknown, unknown>;
 
@@ -30,7 +39,7 @@ function cloneOf(value: unknown, clones: Clones): unknown {
   if (value instanceof Date) return remember(new Date(value.getTime()));
   if (value instanceof RegExp) return remember(new RegExp(value.source, value.flags));
   if (value instanceof Error) return cloneError(value, remember, clones);
-  if (value instanceof ArrayBuffer) return remember(cloneBuffer(value));
+  if (value instanceof ArrayBuffer) return remember(cloneBuffer(value as NewerBuffer));
   if (ArrayBuffer.isView(value)) return remember(cloneView(value, clones));
   if (WRAPPERS.some((wrapper) => value instanceof wrapper)) return remember(cloneWrapper(value));
   if (UNCLONABLE.some((kind) => value instanceof kind)) throw refusal(`#<${value.constructor.name}>`);
@@ -71,10 +80,10 @@ function cloneError(from: Error, remember: <T>(clone: T) => T, clones: Clones): 
   return clone;
 }
 
-function cloneBuffer(from: ArrayBuffer): ArrayBuffer {
+function cloneBuffer(from: NewerBuffer): ArrayBuffer {
   if (from.detached) throw refusal("An ArrayBuffer is detached and");
   if (!from.resizable) return from.slice(0);
-  const clone = new ArrayBuffer(from.byteLength, { maxByteLength: from.maxByteLength });
+  const clone = new (ArrayBuffer as NewerBufferClass)(from.byteLength, { maxByteLength: from.maxByteLength });
   new Uint8Array(clone).set(new Uint8Array(from));
   return clone;
 }
@@ -97,16 +106,16 @@ function cloneWrapper(from: object): object {
 }
 
 /** The ArrayBuffers that the caller gives away. */
-function transferred(options: unknown): ArrayBuffer[] {
+function transferred(options: unknown): NewerBuffer[] {
   if (options === undefined || options === null) return [];
   if (!isObject(options)) throw new TypeError("The options of structuredClone are no object");
   const { transfer } = options as { readonly transfer?: Iterable<unknown> };
   const list = transfer === undefined ? [] : [...transfer];
   list.forEach((item, index) => {
-    if (!(item instanceof ArrayBuffer) || item.detached || list.indexOf(item) !== index)
+    if (!(item instanceof ArrayBuffer) || (item as NewerBuffer).detached || list.indexOf(item) !== index)
       throw new DOMException("Value not transferable", "DataCloneError");
   });
-  return list as ArrayBuffer[];
+  return list as NewerBuffer[];
 }
 
 function structuredClone(value: unknown, options: unknown = undefined): unknown {
