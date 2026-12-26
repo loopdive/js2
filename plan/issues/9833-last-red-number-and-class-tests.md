@@ -51,7 +51,7 @@ Four tests stay red on main. None of them ran in a check of the merge queue.
 | `initialValue` is shared with the module that asks for missing elements | `src/ir/dynamic/missing-numbers.ts` |
 | A derived constructor takes direct calls only with a leading `super(…)` | `isClassCode` in `src/ir/classes/sealed-callables.ts` |
 | Standalone and WASI share one test for deep tail calls; the comment that sent WASI another way goes | `tests/issue-8731-proper-tail-calls.test.ts`, `internal-gc-carriers.ts` |
-| The queue runs the repaired files from now on (#9796) | `scripts/library-guard/root-tests.txt` |
+| The queue runs the tests of 8456, 8891 and 8963, repaired by #9798, with each compiler change (#9796). Those of 8731 and 9091 take too long for that | `scripts/library-guard/root-tests.txt` |
 
 ### Acceptance criteria
 
