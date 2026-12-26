@@ -17,7 +17,7 @@ import {
   IR_CLOSURE_PUBLISH_CONSTRUCT,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
-import { unwrapBound } from "./dynamic-bound-construction.js";
+import { constructorBase, unwrapBound } from "./dynamic-bound-construction.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -131,13 +131,16 @@ export function constructValue(
  * realm's bit answers a source function and a built-in alike (the catalog sets a built-in's, and Symbol's and BigInt's
  * are set though their [[Construct]] throws); a bound function delegates this test to its ultimate target.
  */
-export const whereConstructor = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm => {
-  const chain: Arm = (r) => {
-    const walk = bindsFunctions(b.program) ? unwrapBound(b, instr, value) : undefined;
-    return [...(walk?.instrs ?? []), ...constructorBit(b, instr, walk?.target ?? value, then, otherwise)(r)];
+export const whereConstructor = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  whereFunction(b, instr, value, whereConstructs(b, instr, value, then, otherwise), otherwise);
+
+/** {@link whereConstructor} of a function object, or (#9676) of the proxy a bound one ends at. */
+const whereConstructs =
+  (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (r) => {
+    const walk = bindsFunctions(b.program) ? constructorBase(b, instr, value) : undefined;
+    return [...(walk?.instrs ?? []), ...constructorBit(b, walk?.target ?? value, then, otherwise)(r)];
   };
-  return whereFunction(b, instr, value, chain, otherwise);
-};
 
 /**
  * (#8083) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`: the constructor-generic step of
@@ -374,7 +377,7 @@ export function constructSourceClosure(
   return builtinMethodChain(
     b,
     boundTests(b, callee, () => boundConstruct(b, instr, args, callee, boundBuiltin, nonConstructor)),
-    constructorBit(b, instr, callee, construct, nonConstructor),
+    constructorBit(b, callee, construct, nonConstructor),
     CARRIER,
   );
 }
@@ -385,7 +388,7 @@ export const constructOther = (b: Builders, instr: IrInstr, callee: IrValueId): 
   const builtin = builtinMethodChain(
     b,
     throwingConstructors(b, instr, callee, typeError),
-    constructorBit(b, instr, callee, refused, typeError),
+    constructorBit(b, callee, refused, typeError),
     CARRIER,
   );
   return whereFunction(b, instr, callee, b.program.objects.functions ? builtin : refused, typeError);
@@ -412,24 +415,12 @@ const throwingConstructors = (
 const boundTests = (b: Builders, value: IrValueId, bound: (record: IrValueId) => Arm): (() => BuiltinMethodTest)[] =>
   bindsFunctions(b.program) ? [() => boundFunctionTest(b, value, bound)] : [];
 
-/**
- * `then` where `value`, a function object or what a bound one ends at, carries the realm's IsConstructor bit, else
- * `otherwise`. (#8602) A bound function may end at a proxy, whose [[Construct]] is not written through it.
- */
+/** `then` where the function object `value`, not bound, carries the realm's IsConstructor bit, else `otherwise`. */
 const constructorBit =
-  (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     const test = b.fresh();
-    const bit: Arm = (s) => [
-      realmCall("js.object.is-constructor", [value], test),
-      b.branch(test, then, otherwise, s, CARRIER),
-    ];
-    if (!bindsFunctions(b.program) || !b.admitted.includes("proxy")) return bit(r);
-    const isProxy = b.fresh();
-    return [
-      realmCall("js.object.is-proxy", [value], isProxy),
-      b.branch(isProxy, (s) => b.abort(instr, "[[Construct]] of a bound proxy", s), bit, r, CARRIER),
-    ];
+    return [realmCall("js.object.is-constructor", [value], test), b.branch(test, then, otherwise, r, CARRIER)];
   };
 
 /** Construct(target, list, newTarget) over operands that passed their checks. */
@@ -460,7 +451,7 @@ export function constructList(
     const args = walk?.args?.list ?? list;
     const construct = ordinaryConstruct(b, instr, fn, callWithVector(args), nt, readPrototype?.(nt));
     const invoke = whereSourceClosure(b, fn, construct, builtin(fn, args, nt));
-    const valid = nonConstructor ? constructorBit(b, instr, fn, invoke, nonConstructor) : invoke;
+    const valid = nonConstructor ? whereConstructs(b, instr, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
 }

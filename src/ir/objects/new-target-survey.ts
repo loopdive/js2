@@ -47,12 +47,8 @@ function newTargetConstructor(node: ts.Node): NamedConstructor | undefined {
   const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
   const name = access ? memberKeyOf(callee) : callee;
   const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
-  if (builtin === undefined || !isNamedConstructor(builtin)) return undefined;
-  return !ts.isClassLike(node) && !isServedTarget(builtin) ? undefined : builtin;
+  return builtin !== undefined && isNamedConstructor(builtin) ? builtin : undefined;
 }
-
-/** `Reflect.construct(RegExp, …)`, `new RegExp(...list)` and a proxy's of it are not served (`constructBuiltin`). */
-const isServedTarget = ({ family }: RealmConstructor): boolean => family !== "regexp";
 
 /** Whether `value` may be a built-in: it is no function, class or object that it creates itself. */
 function mayBeBuiltin(value: ts.Expression): boolean {
@@ -115,7 +111,7 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   /** Each constructor that a parameter, a list's variable or a {@link listConstructTarget} may hold. */
   const unnamed = (): readonly NamedConstructor[] => {
     const extended = anyHeritage || [...heritageNames].some((name) => listElements.has(name));
-    return [...values].filter((ctor) => extended || (anyOverList && isServedTarget(ctor)));
+    return extended || anyOverList ? [...values] : [];
   };
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
@@ -139,7 +135,7 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
     unnamed,
     held(bindsFunctions: boolean): Pick<ProgramObjects, "newTargetConstructors"> {
       const named = [...targets].filter((ctor) => read.has(ctor));
-      const passedOn = anyProxied || bindsFunctions ? [...values].filter(isServedTarget) : [];
+      const passedOn = anyProxied || bindsFunctions ? values : [];
       const newTargetConstructors = new Set([...named, ...unnamed(), ...passedOn]);
       return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
     },

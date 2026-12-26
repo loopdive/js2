@@ -11,7 +11,7 @@
  * change is involved. (The compile-time literal-alternation trie is a pure
  * speed optimisation and is not reproduced.)
  */
-import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S } from "../../../contracts/regexp-bytecode.js";
+import { BACKREF_CODE_POINTS, ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S } from "../../../contracts/regexp-bytecode.js";
 import {
   ERR_UNSUPPORTED,
   F_CI,
@@ -161,7 +161,7 @@ function defineEmitNode(E: RxEnv): void {
       // The matcher compares a backreference by ASCII letters alone.
       ...on(K_BACKREF, [
         ...if_(allOf(sg(E, F_CI), or(sg(E, F_UMODE), sg(E, F_WIDE))), bail(E, ERR_UNSUPPORTED)),
-        ...emitV(E, ReOp.BACKREF, get(A), sg(E, F_CI)),
+        ...emitV(E, ReOp.BACKREF, get(A), sel(I32, sg(E, F_UMODE), c(BACKREF_CODE_POINTS), sg(E, F_CI))),
       ]),
       ...on(K_LOOK, [
         ...set(PC, emit(E, ReOp.LOOKAROUND, c(0), or(get(A), shl(nf(E, get(N), N_B), c(1))))),

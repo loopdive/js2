@@ -34,6 +34,9 @@ const constructedByIdentity = (program: LegalizationProgram): readonly RealmCons
 export const constructsByIdentity = (program: LegalizationProgram): boolean =>
   constructedByIdentity(program).length > 0;
 
+/** Whether a value of `program` may be a built-in constructor whose `new` the realm answers. */
+export const holdsConstructors = (program: LegalizationProgram): boolean => heldConstructors(program).length > 0;
+
 /** The [[Call]] rungs of the held constructors: each reads no `this`, and retains its [[Construct]]. */
 export const heldConstructorRungs = (program: LegalizationProgram): BuiltinRung[] =>
   heldConstructors(program).map((ctor) => ({

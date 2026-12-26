@@ -4,7 +4,7 @@ import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
-import { realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { realmCall, unlessUndefined, type Allocation, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isRegExp } from "./is-regexp.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
@@ -26,12 +26,16 @@ function initializerString(
   return [...unlessUndefined(b, instr, value, { absent, present }, text, STRING), carried(text, result)];
 }
 
-/** RegExp(pattern, flags) or `new RegExp(pattern, flags)` of evaluated arguments; only the call may answer `pattern`. */
+/**
+ * RegExp(pattern, flags) or `new RegExp(pattern, flags)` of evaluated arguments; only the call may answer `pattern`.
+ * (#9676) `allocate` is RegExpAlloc for another newTarget, whose `prototype` is read before the conversions.
+ */
 export const dynamicRegExpConstruction = (
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
-): IrInstr[] => regExpOf(b, instr, args, instr.kind === "call")(instr.result!);
+  allocate?: Allocation,
+): IrInstr[] => regExpOf(b, instr, args, instr.kind === "call", allocate)(instr.result!);
 
 /** (#8411) Construct(%RegExp%, « `pattern`, `flags` »), a built-in's own step. */
 export const constructRegExp = (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId, flags: IrValueId): Arm =>
@@ -83,23 +87,28 @@ export const initializeRegExp =
     ];
   };
 
+/** RegExpAlloc for `new`, which reads nothing. */
+const plainly: Allocation = (make) => make;
+
 /**
  * A new RegExp from the slots of the realm RegExp `pattern`, with its flags where `flags` is `undefined`. The slots are
- * read before `flags` is converted, whose code may call `compile`: such a program converts them past a copy.
+ * read before `allocate` and before `flags` is converted, whose code may call `compile`: such a program does both past a
+ * copy.
  */
 export const copyRegExp =
-  (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId, flags: IrValueId | undefined): Arm =>
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    pattern: IrValueId,
+    flags: IrValueId | undefined,
+    allocate = plainly,
+  ): Arm =>
   (r) => {
     const flagText = b.fresh();
-    const held = flags !== undefined && b.program.objects.recompilesRegExp ? b.fresh() : pattern;
+    const runsCode = flags !== undefined || allocate !== plainly;
+    const held = runsCode && b.program.objects.recompilesRegExp ? b.fresh() : pattern;
     const own = b.fresh();
-    return [
-      ...(held === pattern
-        ? []
-        : [
-            b.intrinsic(instr, "js.value.undefined", [], own),
-            realmCall("js.object.construct-regexp", [pattern, own], held),
-          ]),
+    const make: Arm = (made) => [
       ...unlessUndefined(
         b,
         instr,
@@ -111,21 +120,36 @@ export const copyRegExp =
         flagText,
         CARRIER,
       ),
-      ...realmRegExp(b, instr, held, flagText)(r),
+      ...realmRegExp(b, instr, held, flagText)(made),
+    ];
+    return [
+      ...(held === pattern
+        ? []
+        : [
+            b.intrinsic(instr, "js.value.undefined", [], own),
+            realmCall("js.object.construct-regexp", [pattern, own], held),
+          ]),
+      ...allocate(make)(r),
     ];
   };
 
 /** RegExp(pattern, flags) over its argument values; `returnsPattern` as §22.2.4.1 step 2.b of a call. */
-function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], returnsPattern: boolean): Arm {
+function regExpOf(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  args: readonly IrValueId[],
+  returnsPattern: boolean,
+  allocate = plainly,
+): Arm {
   const [pattern, flags] = args;
-  const construct = initializeRegExp(b, instr, pattern, flags);
+  const construct = allocate(initializeRegExp(b, instr, pattern, flags));
   if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind])) return construct;
   const get = (name: string, value: IrValueId) => {
     const property = getNamedOf(b, pattern, name, value);
     return [...property.instrs, property.get];
   };
   // Branded objects provide internal slots even if public source and flags are shadowed.
-  const copy = copyRegExp(b, instr, pattern, flags);
+  const copy = copyRegExp(b, instr, pattern, flags, allocate);
   // An ordinary object inheriting @@match uses observable Get(source), Get(flags),
   // before either conversion. Explicit flags suppress the second property access.
   const fromProperties: Arm = (r) => {
@@ -143,11 +167,11 @@ function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
         options,
         CARRIER,
       ),
-      ...initializeRegExp(b, instr, source, options)(r),
+      ...allocate(initializeRegExp(b, instr, source, options))(r),
     ];
   };
   const [branded, matches] = [b.fresh(), b.fresh()];
-  const allocate: Arm = (r) => [b.branch(branded, copy, fromProperties, r, CARRIER)];
+  const copied: Arm = (r) => [b.branch(branded, copy, fromProperties, r, CARRIER)];
   const isOwnConstructor: Arm = (r) => {
     const [actual, intrinsic] = [b.fresh(), b.fresh()];
     return [
@@ -157,7 +181,7 @@ function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
     ];
   };
   const fromRegExp: Arm = (r) => {
-    if (!returnsPattern) return allocate(r);
+    if (!returnsPattern) return copied(r);
     const same = b.fresh();
     return [
       ...unlessUndefined(
@@ -168,7 +192,7 @@ function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
         same,
         BOOLEAN,
       ),
-      b.branch(same, (s) => [carried(pattern, s)], allocate, r, CARRIER),
+      b.branch(same, (s) => [carried(pattern, s)], copied, r, CARRIER),
     ];
   };
   // (#8410) A RegExp whose @@match a program made false is still copied by its slots.

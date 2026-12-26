@@ -150,10 +150,8 @@ function iteratorConstruct(
 
 /**
  * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` (#9280) of a proxy without a trap or (#9097) of
- * a bound function: a
- * TypedArray constructor, which any value may be, or one the program names; only `known` where the call spells its
- * target. RegExp is not served: it reads newTarget's `prototype` between its reads of the pattern, and its construction
- * refuses a program that names `Symbol`.
+ * a bound function: a TypedArray constructor, which any value may be, or one the program names; only `known` where the
+ * call spells its target.
  */
 export const constructBuiltin =
   (
@@ -172,7 +170,7 @@ export const constructBuiltin =
     const mayBeTypedArray =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
     const named = namedConstructors(b)
-      .filter((ctor) => ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
+      .filter((ctor) => (known ?? ctor).id === ctor.id)
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
@@ -275,8 +273,8 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Concrete
     case "array":
       return first(wherePassed(1, over(1), (r) => argumentArray(b, list, undefined, r)));
     case "error":
-    case "regexp":
       return first(over(3));
+    case "regexp":
     case "buffer":
     case "sharedBuffer":
     case "collection":

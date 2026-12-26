@@ -20,6 +20,8 @@
  * entries leak into the outer attempt).
  */
 import {
+  BACKREF_CODE_POINTS,
+  BACKREF_FOLDS,
   REGEX_STEP_CAP,
   REGEX_STEP_CAP_LEN_SATURATION,
   REGEX_STEP_CAP_PER_UNIT,
@@ -175,7 +177,7 @@ export function runAt(
         break;
       }
       case ReOp.BACKREF: {
-        // a = group index, b = case-insensitive. An unset group matches the
+        // a = group index, b = its two bits. An unset group matches the
         // empty string (§22.2.2.9 BackreferenceMatcher step 3). Backwards
         // (dir=-1) the captured span is matched against the units ENDING at
         // sp — same left-to-right unit comparison from base = sp - blen.
@@ -195,7 +197,7 @@ export function runAt(
         for (let j = 0; j < blen; j++) {
           let c1 = input.charCodeAt(gs + j);
           let c2 = input.charCodeAt(base + j);
-          if (b !== 0) {
+          if (b & BACKREF_FOLDS) {
             c1 = asciiFold(c1);
             c2 = asciiFold(c2);
           }
@@ -204,8 +206,10 @@ export function runAt(
             break;
           }
         }
+        const end = sp + dir * blen;
+        if (b & BACKREF_CODE_POINTS && end < len && forwardCodePoint(input, end) < 0) ok = false;
         if (ok) {
-          sp += dir * blen;
+          sp = end;
           pc++;
         } else failed = true;
         break;

@@ -3,9 +3,59 @@ import { IR_CLOSURE_ARGUMENTS, IR_CLOSURE_BOUND } from "../core/closure-invocati
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import { readSlot, writeSlot, VALUE } from "./dynamic-index-loop.js";
-import { argumentOf, closureCall } from "./dynamic-realm-calls.js";
+import { argumentOf, closureCall, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+
+/** Whether the function object `fn` is a bound one. */
+const isBound =
+  (b: FunctionOperationBuilders, fn: IrValueId): Arm =>
+  (r) => {
+    const [record, absent] = [b.fresh(), b.fresh()];
+    return [
+      closureCall(IR_CLOSURE_BOUND, [fn], record),
+      { kind: "unary", op: "ref.is_null", rand: record, result: absent, resultType: BOOLEAN },
+      { kind: "unary", op: "i32.eqz", rand: absent, result: r, resultType: BOOLEAN },
+    ];
+  };
+
+/** The loop that runs `body` while `more` answers true. */
+const loopWhile = (more: IrValueId, cond: IrInstr[], body: IrInstr[]): IrInstr => ({
+  kind: "while.loop",
+  cond,
+  condValue: more,
+  body,
+  result: null,
+  resultType: null,
+});
+
+/**
+ * (#9676) What decides whether the function object `fn` has a [[Construct]]: the target of its binds and, where the
+ * program holds proxies, of the proxies among them (§10.5.14), in any order.
+ */
+export function constructorBase(b: FunctionOperationBuilders, instr: IrInstr, fn: IrValueId) {
+  if (!b.admitted.includes("proxy")) return unwrapBound(b, instr, fn);
+  const slot = b.slot("constructor base", VALUE);
+  const [probe, isProxy, more, wrapper, proxied, next, base] = Array.from({ length: 7 }, b.fresh);
+  const ofProxy: Arm = (r) => [realmCall("js.object.proxy-target", [wrapper], r)];
+  const ofBound: Arm = (r) => {
+    const record = b.fresh();
+    const target = argumentOf(b, record, 0);
+    return [closureCall(IR_CLOSURE_BOUND, [wrapper], record), ...target.instrs, carried(target.value, r)];
+  };
+  const wraps = [
+    readSlot(slot, probe, CARRIER),
+    realmCall("js.object.is-proxy", [probe], isProxy),
+    b.branch(isProxy, (r) => [booleanConst(true, r)], isBound(b, probe), more, BOOLEAN),
+  ];
+  const unwrap = [
+    readSlot(slot, wrapper, CARRIER),
+    realmCall("js.object.is-proxy", [wrapper], proxied),
+    b.branch(proxied, ofProxy, ofBound, next, CARRIER),
+    writeSlot(slot, next),
+  ];
+  return { instrs: [writeSlot(slot, fn), loopWhile(more, wraps, unwrap), readSlot(slot, base, CARRIER)], target: base };
+}
 
 /**
  * The function `fn` binds, through any number of binds (§10.4.1.2), or `fn` itself. A bound target always predates its
@@ -31,12 +81,8 @@ export function unwrapBound(
     return { slot, current, final };
   }
   const target = state("bound target", fn);
-  const probe = b.fresh(),
-    candidate = b.fresh(),
-    absent = b.fresh(),
-    bound = b.fresh(),
-    more = unwraps ? b.fresh() : bound;
-  const record = b.fresh();
+  const [probe, bound, record] = Array.from({ length: 3 }, b.fresh);
+  const more = unwraps ? b.fresh() : bound;
   const next = argumentOf(b, record, 0);
   body.push(
     closureCall(IR_CLOSURE_BOUND, [target.current], record),
@@ -64,19 +110,10 @@ export function unwrapBound(
     );
     args = { list: list.final, newTarget: nt.final };
   }
-  const loop: IrInstr = {
-    kind: "while.loop",
-    cond: [
-      readSlot(target.slot, probe, CARRIER),
-      closureCall(IR_CLOSURE_BOUND, [probe], candidate),
-      { kind: "unary", op: "ref.is_null", rand: candidate, result: absent, resultType: BOOLEAN },
-      { kind: "unary", op: "i32.eqz", rand: absent, result: bound, resultType: BOOLEAN },
-      ...(unwraps ? [b.branch(bound, unwraps(probe), (r) => [booleanConst(false, r)], more, BOOLEAN)] : []),
-    ],
-    condValue: more,
-    body,
-    result: null,
-    resultType: null,
-  };
-  return { instrs: [...init, loop, ...done], target: target.final, args };
+  const wraps = [
+    readSlot(target.slot, probe, CARRIER),
+    ...isBound(b, probe)(bound),
+    ...(unwraps ? [b.branch(bound, unwraps(probe), (r) => [booleanConst(false, r)], more, BOOLEAN)] : []),
+  ];
+  return { instrs: [...init, loopWhile(more, wraps, body), ...done], target: target.final, args };
 }

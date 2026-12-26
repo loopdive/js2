@@ -8,7 +8,12 @@ import { REALM_BRAND } from "../../runtime/contracts/native-realm-catalog.js";
 import { createDataProperty } from "./dynamic-array-like.js";
 import { whereBranded } from "./dynamic-builtin-methods.js";
 import { forEachEnumerableOwn } from "./dynamic-copy-properties.js";
-import { TO_PROPERTY_DESCRIPTOR, definePropertyOrThrow, describedBy } from "./dynamic-define-property.js";
+import {
+  TO_PROPERTY_DESCRIPTOR,
+  defineOnProxy,
+  definePropertyOrThrow,
+  describedBy,
+} from "./dynamic-define-property.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { carried, type Arm } from "./dynamic-value-chains.js";
@@ -16,6 +21,7 @@ import { holdsFamily, isUncoercible, type CarrierKind } from "./dynamic-value-ki
 import { CARRIER } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
 import { byKernelObject, ownKeyList, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import type { ProxyArms } from "./dynamic-member-access.js";
 import { withProxies } from "./proxy-dispatch.js";
 
 /**
@@ -34,19 +40,22 @@ function describeProperties(b: ObjectStaticBuilders, instr: IrInstr, source: IrV
   ];
 }
 
+/** DefinePropertyOrThrow(object, `key`, `attributes`), its answer unread. */
+type DefineStep = (key: IrValueId, attributes: IrValueId) => Arm;
+
 /**
- * Step 5 for the TypedArray `object`, answering it: DefinePropertyOrThrow of each of the `described` properties
- * ({@link describeProperties}). An element converts its value, which may call the program.
+ * Step 5 for an `object` whose define may call the program, a proxy or a TypedArray, answering it: `define` of each of
+ * the `described` properties ({@link describeProperties}).
  */
-const defineOnTypedArray =
-  (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, described: IrValueId): Arm =>
+const defineEach =
+  (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, described: IrValueId, define: DefineStep): Arm =>
   (result) => [
     ...forEachKey(b, instr, "defined key", ownKeyList(b, instr, b.program, described, "js.object.own-keys"), (key) => {
       const attributes = b.fresh();
       b.kinds.learn(attributes, ["object"]);
       return [
         realmCall("js.object.get", [described, key, described], attributes),
-        ...definePropertyOrThrow(b, instr, object, key, attributes, (r) => [carried(object, r)])(b.fresh()),
+        ...define(key, attributes)(b.fresh()),
       ];
     }),
     carried(object, result),
@@ -57,7 +66,7 @@ const defineOnTypedArray =
  * A number or a Boolean `map` becomes a wrapper without own properties. (#8399) A string or a String object with
  * characters is a TypeError before any define: its first own key is the enumerable index 0, whose value is a string and no
  * descriptor; the empty string's object owns no enumerable property. `undefined` is ToObject's TypeError, but no
- * properties at all to `create`.
+ * properties at all to `create`. (#9676) `proxies` are the arms of an `object` that is a proxy.
  */
 export function defineProperties(
   b: ObjectStaticBuilders,
@@ -65,16 +74,20 @@ export function defineProperties(
   name: "defineProperties" | "create",
   object: IrValueId,
   map: IrValueId,
+  proxies?: ProxyArms,
 ): Arm {
   const unchanged: Arm = (r) => [carried(object, r)];
   const indexed: Arm = (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r);
   const ordinary =
     (properties: IrValueId): Arm =>
     (r) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(r)];
-  const byTarget = (typedArray: Arm, other: Arm): Arm =>
-    name === "defineProperties" && holdsFamily(b.program, "typedArray")
-      ? whereBranded(b, instr, object, REALM_BRAND.typedArray, typedArray, other)
+  /** `each` where the IR runs the defines, else `other`. */
+  const byTarget = (each: Arm, other: Arm): Arm => {
+    if (proxies !== undefined) return each;
+    return name === "defineProperties" && holdsFamily(b.program, "typedArray")
+      ? whereBranded(b, instr, object, REALM_BRAND.typedArray, each, other)
       : other;
+  };
   /** `define` with the descriptors of `source`, read before any define. */
   const describing =
     (source: IrValueId, define: (described: IrValueId) => Arm): Arm =>
@@ -82,10 +95,15 @@ export function defineProperties(
       const described = b.fresh();
       return [...describeProperties(b, instr, source, described), ...define(described)(r)];
     };
-  const typedArray = (described: IrValueId) => defineOnTypedArray(b, instr, object, described);
+  const define: DefineStep = (key, attributes) =>
+    proxies === undefined
+      ? // An element converts its value.
+        definePropertyOrThrow(b, instr, object, key, attributes, unchanged)
+      : defineOnProxy(b, instr, proxies, object, key, attributes);
+  const each = (described: IrValueId) => defineEach(b, instr, object, described, define);
   const ofObject = (properties: IrValueId): Arm => {
-    const define = byTarget(describing(properties, typedArray), ordinary(properties));
-    const listed = unlessStringObject(b, instr, b.program, properties, undefined, define, indexed);
+    const defined = byTarget(describing(properties, each), ordinary(properties));
+    const listed = unlessStringObject(b, instr, b.program, properties, undefined, defined, indexed);
     return unlessUnheldOwnKey(b, instr, b.program, properties, "every", listed);
   };
   const ofPrimitive = (properties: IrValueId) => (kind: CarrierKind, r: IrValueId) => {
@@ -105,7 +123,7 @@ export function defineProperties(
     instr,
     map,
     // (#9082) A proxy's descriptors are read by its traps.
-    (_proxies, proxy) => describing(proxy, (described) => byTarget(typedArray(described), ordinary(described))),
+    (_proxies, proxy) => describing(proxy, (described) => byTarget(each(described), ordinary(described))),
     (properties) => (r) => byKernelObject(b, instr)(properties, ofObject(properties), ofPrimitive(properties), r),
     CARRIER,
   );
