@@ -105,6 +105,69 @@ interface ChildLifetime {
   exit?: { code: number | null; signal: NodeJS.Signals | null };
 }
 
+/** What a test needs beside its source. The pool forwards an explicit list of these ({@link CompilerPool.runTest}). */
+export interface RunTestOptions {
+  wholeProgram?: PreparedPoolOptions["wholeProgram"];
+  backend?: PreparedPoolOptions["backend"];
+  isNegative?: boolean;
+  isRuntimeNegative?: boolean;
+  expectedErrorType?: string;
+  /** Preserve upstream negative.phase; resolution is not frontend-certified. */
+  negativePhase?: "parse" | "early" | "resolution" | "runtime";
+  /** Execute literal upstream harness source; success is module-init completion. */
+  originalHarness?: boolean;
+  /** Wait for the upstream doneprintHandle completion marker. */
+  asyncTest?: boolean;
+  /** (#8657) Compile this file with every Prepared self-check on. */
+  preparedSelfChecks?: boolean;
+  /** Static Test262 module dependencies, keyed by pinned virtual path. */
+  fixtureFiles?: Record<string, string>;
+  /** (#8894) Literal `import()` fixtures and what they import; null: the file does not exist. */
+  dynamicFixtureFiles?: Record<string, string | null>;
+  /** Virtual entry path used to resolve `fixtureFiles` imports. */
+  entryFile?: string;
+  /** Explicit request for a revalidated entry-only value self-import graph. */
+  requiresEntrySelfImportGraph?: boolean;
+  wasmPath?: string;
+  metaPath?: string;
+  label?: string;
+  target?: "linear" | "wasi" | "standalone";
+  // (#2119) false ⇒ do not infer module-strictness (→ keep mapped
+  // arguments) despite the synthetic `export function test()` wrapper.
+  inferModuleStrictArguments?: boolean;
+  // (#6491 r3) Explicit SCRIPT goal (metadata-derived, see `isScriptGoal`).
+  // The pool forwards an explicit ALLOW-LIST rather than spreading `opts`,
+  // so a new option that is not named here is silently dropped — which is
+  // exactly what happened to this flag first time round: the rule fired in
+  // a unit probe and did nothing in the runner.
+  scriptGoal?: boolean;
+  // (#3461) Fast native-harness oracle (host lane): when set, `source` is
+  // the body-only `bindingShim + body` unit and `harnessPrefix` is run
+  // NATIVELY in the per-test sandbox before instantiation. Absent ⇒ honest
+  // whole-assembly compile (unchanged).
+  nativeHarness?: boolean;
+  harnessPrefix?: string;
+  // (#5353) Link the compile-once `Temporal` provider (#4628) for this row.
+  // The PARENT decides (it owns the path + `features:` gate); the worker
+  // still refuses unless the host lane is in play and a pre-warm stamp
+  // certifies the provider is a cache read rather than a 50 s cold build.
+  temporal?: boolean;
+  // (#3451 slice 3) Linked-harness shadow oracle (host lane): `source` stays
+  // the honest body UNIT (so the worker can reconstruct the whole assembly
+  // for a per-row fallback), while the prefix, the raw body and the
+  // strictness flag travel separately. The body and the flag are separate
+  // from `source` on purpose: the getter prelude must put `"use strict"`
+  // ahead of its own `import`, and a directive after an import is not a
+  // prologue — reusing `source` would run every strict rerun sloppy.
+  linkedHarness?: boolean;
+  linkedHarnessPrefix?: string;
+  linkedHarnessBody?: string;
+  linkedHarnessStrict?: boolean;
+  // (#6723 D3) The honest whole-assembly text of the same variant — what
+  // the worker's per-row fallback compiles.
+  linkedHarnessHonestSource?: string;
+}
+
 type QueueItem = {
   id: number;
   msg: Record<string, any>;
@@ -116,6 +179,10 @@ type QueueItem = {
   /** Number of times an unexpectedly-dead worker has retried this job. */
   workerCrashRetries?: number;
   compilerAttempts?: number;
+  /** The process that ran the job last. */
+  proc?: ChildProcess;
+  /** (#9668) The same program on another target, which starts behind this job, in its process while that lives. */
+  next?: QueueItem;
   resolve: (r: any) => void;
 };
 
@@ -370,125 +437,85 @@ export class CompilerPool {
   }
 
   /** Compile + execute a test — returns full TestResult. */
-  runTest(
-    source: string,
-    opts: {
-      wholeProgram?: PreparedPoolOptions["wholeProgram"];
-      backend?: PreparedPoolOptions["backend"];
-      isNegative?: boolean;
-      isRuntimeNegative?: boolean;
-      expectedErrorType?: string;
-      /** Preserve upstream negative.phase; resolution is not frontend-certified. */
-      negativePhase?: "parse" | "early" | "resolution" | "runtime";
-      /** Execute literal upstream harness source; success is module-init completion. */
-      originalHarness?: boolean;
-      /** Wait for the upstream doneprintHandle completion marker. */
-      asyncTest?: boolean;
-      /** (#8657) Compile this file with every Prepared self-check on. */
-      preparedSelfChecks?: boolean;
-      /** Static Test262 module dependencies, keyed by pinned virtual path. */
-      fixtureFiles?: Record<string, string>;
-      /** (#8894) Literal `import()` fixtures and what they import; null: the file does not exist. */
-      dynamicFixtureFiles?: Record<string, string | null>;
-      /** Virtual entry path used to resolve `fixtureFiles` imports. */
-      entryFile?: string;
-      /** Explicit request for a revalidated entry-only value self-import graph. */
-      requiresEntrySelfImportGraph?: boolean;
-      wasmPath?: string;
-      metaPath?: string;
-      label?: string;
-      target?: "linear" | "wasi" | "standalone";
-      // (#2119) false ⇒ do not infer module-strictness (→ keep mapped
-      // arguments) despite the synthetic `export function test()` wrapper.
-      inferModuleStrictArguments?: boolean;
-      // (#6491 r3) Explicit SCRIPT goal (metadata-derived, see `isScriptGoal`).
-      // The pool forwards an explicit ALLOW-LIST rather than spreading `opts`,
-      // so a new option that is not named here is silently dropped — which is
-      // exactly what happened to this flag first time round: the rule fired in
-      // a unit probe and did nothing in the runner.
-      scriptGoal?: boolean;
-      // (#3461) Fast native-harness oracle (host lane): when set, `source` is
-      // the body-only `bindingShim + body` unit and `harnessPrefix` is run
-      // NATIVELY in the per-test sandbox before instantiation. Absent ⇒ honest
-      // whole-assembly compile (unchanged).
-      nativeHarness?: boolean;
-      harnessPrefix?: string;
-      // (#5353) Link the compile-once `Temporal` provider (#4628) for this row.
-      // The PARENT decides (it owns the path + `features:` gate); the worker
-      // still refuses unless the host lane is in play and a pre-warm stamp
-      // certifies the provider is a cache read rather than a 50 s cold build.
-      temporal?: boolean;
-      // (#3451 slice 3) Linked-harness shadow oracle (host lane): `source` stays
-      // the honest body UNIT (so the worker can reconstruct the whole assembly
-      // for a per-row fallback), while the prefix, the raw body and the
-      // strictness flag travel separately. The body and the flag are separate
-      // from `source` on purpose: the getter prelude must put `"use strict"`
-      // ahead of its own `import`, and a directive after an import is not a
-      // prologue — reusing `source` would run every strict rerun sloppy.
-      linkedHarness?: boolean;
-      linkedHarnessPrefix?: string;
-      linkedHarnessBody?: string;
-      linkedHarnessStrict?: boolean;
-      // (#6723 D3) The honest whole-assembly text of the same variant — what
-      // the worker's per-row fallback compiles.
-      linkedHarnessHonestSource?: string;
-    } = {},
-    timeoutMs = 30_000,
-  ): Promise<TestResult> {
+  runTest(source: string, opts: RunTestOptions = {}, timeoutMs = 30_000): Promise<TestResult> {
+    return this.enqueue(this.testMessage(source, opts), timeoutMs, opts.label);
+  }
+
+  /**
+   * (#9668) `runTest` for "standalone" and for "linear". The first job lowers its program for both, so the second only
+   * runs it. Each has its own time limit and result.
+   */
+  runTestBesideLinear(source: string, opts: Omit<RunTestOptions, "target">, timeoutMs: number) {
+    const [standalone, linear] = (["standalone", "linear"] as const).map((target) =>
+      this.createJob(this.testMessage(source, { ...opts, target }), timeoutMs, opts.label),
+    ) as [ReturnType<typeof this.createJob>, ReturnType<typeof this.createJob>];
+    standalone.job.next = linear.job;
+    standalone.job.msg.besideLinear = true;
+    linear.job.msg.compiledWith = standalone.job.id;
+    this.queue.push(standalone.job);
+    this.dispatch();
+    return { standalone: standalone.result as Promise<TestResult>, linear: linear.result as Promise<TestResult> };
+  }
+
+  private testMessage(source: string, opts: RunTestOptions): Record<string, any> {
     const prepared = capturePreparedJobRequest(opts);
     const forwarded = { wholeProgram: prepared?.wholeProgram, backend: prepared?.backend, target: prepared?.target };
     refusePreparedArtifactPaths(prepared, opts.wasmPath, opts.metaPath);
     if (prepared && !this.#preparedUnified)
       throw new Error("PREPARED_TRANSPORT_INVALID: strict execution requires the builtin unified worker");
-    return this.enqueue(
-      {
-        source,
-        execute: true,
-        isNegative: opts.isNegative || false,
-        isRuntimeNegative: opts.isRuntimeNegative || false,
-        expectedErrorType: opts.expectedErrorType,
-        negativePhase: opts.negativePhase,
-        originalHarness: opts.originalHarness || false,
-        asyncTest: opts.asyncTest || false,
-        preparedSelfChecks: opts.preparedSelfChecks || false,
-        fixtureFiles: opts.fixtureFiles,
-        dynamicFixtureFiles: opts.dynamicFixtureFiles,
-        entryFile: opts.entryFile,
-        requiresEntrySelfImportGraph: opts.requiresEntrySelfImportGraph,
-        wasmPath: opts.wasmPath,
-        metaPath: opts.metaPath,
-        target: forwarded.target ?? opts.target,
-        wholeProgram: forwarded.wholeProgram,
-        backend: forwarded.backend,
-        inferModuleStrictArguments: opts.inferModuleStrictArguments,
-        scriptGoal: opts.scriptGoal,
-        // (#3461) forwarded only in fast native-harness mode; undefined ⇒ the
-        // worker takes its unchanged honest path.
-        nativeHarness: opts.nativeHarness || false,
-        harnessPrefix: opts.harnessPrefix,
-        temporal: opts.temporal || false,
-        // (#3451) forwarded only in linked mode; undefined ⇒ the worker takes
-        // its unchanged honest path.
-        linkedHarness: opts.linkedHarness || false,
-        linkedHarnessPrefix: opts.linkedHarnessPrefix,
-        linkedHarnessBody: opts.linkedHarnessBody,
-        linkedHarnessStrict: opts.linkedHarnessStrict || false,
-        linkedHarnessHonestSource: opts.linkedHarnessHonestSource,
-      },
-      timeoutMs,
-      opts.label,
-    );
+    return {
+      source,
+      execute: true,
+      isNegative: opts.isNegative || false,
+      isRuntimeNegative: opts.isRuntimeNegative || false,
+      expectedErrorType: opts.expectedErrorType,
+      negativePhase: opts.negativePhase,
+      originalHarness: opts.originalHarness || false,
+      asyncTest: opts.asyncTest || false,
+      preparedSelfChecks: opts.preparedSelfChecks || false,
+      fixtureFiles: opts.fixtureFiles,
+      dynamicFixtureFiles: opts.dynamicFixtureFiles,
+      entryFile: opts.entryFile,
+      requiresEntrySelfImportGraph: opts.requiresEntrySelfImportGraph,
+      wasmPath: opts.wasmPath,
+      metaPath: opts.metaPath,
+      target: forwarded.target ?? opts.target,
+      wholeProgram: forwarded.wholeProgram,
+      backend: forwarded.backend,
+      inferModuleStrictArguments: opts.inferModuleStrictArguments,
+      scriptGoal: opts.scriptGoal,
+      // (#3461) forwarded only in fast native-harness mode; undefined ⇒ the
+      // worker takes its unchanged honest path.
+      nativeHarness: opts.nativeHarness || false,
+      harnessPrefix: opts.harnessPrefix,
+      temporal: opts.temporal || false,
+      // (#3451) forwarded only in linked mode; undefined ⇒ the worker takes
+      // its unchanged honest path.
+      linkedHarness: opts.linkedHarness || false,
+      linkedHarnessPrefix: opts.linkedHarnessPrefix,
+      linkedHarnessBody: opts.linkedHarnessBody,
+      linkedHarnessStrict: opts.linkedHarnessStrict || false,
+      linkedHarnessHonestSource: opts.linkedHarnessHonestSource,
+    };
   }
 
   private enqueue(msg: Record<string, any>, timeoutMs: number, label?: string): Promise<any> {
-    return new Promise((resolve) => {
+    const { job, result } = this.createJob(msg, timeoutMs, label);
+    this.queue.push(job);
+    this.dispatch();
+    return result;
+  }
+
+  private createJob(msg: Record<string, any>, timeoutMs: number, label?: string) {
+    let job!: QueueItem;
+    const result = new Promise<any>((resolve) => {
       const id = this.nextId++;
       // #1227: do NOT start the timeout timer here. We only know the user-
       // observable wall-clock budget once a fork has accepted the job —
       // otherwise queue-wait time on a saturated pool gets counted against
       // the user's timeout, producing false `compile_timeout` results for
       // tests that compile in <1 s in isolation.
-      const job: QueueItem = {
+      job = {
         id,
         msg,
         preparedRequest: capturePreparedJobRequest(msg),
@@ -509,20 +536,23 @@ export class CompilerPool {
               }),
             );
           resolve(result);
+          if (job.next) this.queue.unshift(job.next);
         },
       };
-      this.queue.push(job);
-      this.dispatch();
     });
+    return { job, result };
   }
 
   private dispatch() {
     if (this.shuttingDown) return;
     while (this.queue.length > 0) {
-      const free = this.forks.find((f) => f.ready && !f.busy);
+      const idle = this.forks.filter((f) => f.ready && !f.busy);
+      const free = idle.find((f) => f.proc === this.queue[0]!.proc) ?? idle[0];
       if (!free) break;
 
       const job = this.queue.shift()!;
+      job.proc = free.proc;
+      if (job.next) job.next.proc = free.proc;
       if (job.preparedRequest && !this.#preparedChildren.has(free.proc)) {
         job.resolve({
           ok: false,

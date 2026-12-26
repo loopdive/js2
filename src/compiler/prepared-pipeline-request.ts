@@ -3,10 +3,16 @@
 // What the compiler's options and checked sources ask of the prepared driver, and which fields of its output a caller sees.
 
 import type { PipelineInput } from "../compiler.js";
-import type { CompileResult } from "../index.js";
+import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import type { AbortBodies } from "../ir/control-flow/abort-bodies.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
-import { defersTopLevelInit, preparedBackendTarget, type resolveCompileTargetProfile } from "../target-profile.js";
+import type { WasmModule } from "../ir/types.js";
+import {
+  type CompileTargetProfile,
+  defersTopLevelInit,
+  preparedBackendTarget,
+  resolveCompileTargetProfile,
+} from "../target-profile.js";
 import {
   preparedBackendOptions,
   type IrProgramPresentationRequest,
@@ -21,11 +27,13 @@ export type PreparedPipelineInput = PipelineInput &
   Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
+    /** (#9668) Lower the program for linear memory too. A program on a compiled library has one backend only. */
+    readonly besideLinear?: boolean;
   };
 
 export function preparedPresentationRequest(
   input: PreparedPipelineInput,
-  targetProfile: ReturnType<typeof resolveCompileTargetProfile>,
+  targetProfile: CompileTargetProfile,
   unlowerableBodies: AbortBodies | undefined,
 ): IrProgramPresentationRequest {
   const { options, entryAst, multiAst, errors, literalDynamicCodeSources } = input;
@@ -94,4 +102,14 @@ export function preparedPipelineArtifacts(
     adapterManifest: result.adapterManifest,
     explanation: result.explanation,
   };
+}
+
+/** (#9668) The arguments that finalize `emitted` for linear memory, from those that finalized it for WasmGC. */
+export function inLinearMemory<
+  Output extends { readonly options: CompileOptions; readonly errors: CompileError[] },
+  Form extends { targetProfile: CompileTargetProfile },
+>(output: Output, form: Form, emitted: WasmModule): [Output, WasmModule, undefined, Form] {
+  const options: CompileOptions = { ...output.options, target: "linear" };
+  const targetProfile = resolveCompileTargetProfile(options);
+  return [{ ...output, options, errors: [...output.errors] }, emitted, undefined, { ...form, targetProfile }];
 }

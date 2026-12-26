@@ -49,6 +49,7 @@ export {
   requiredPreparedFailure,
   requiredPreparedFrontendFailure,
   requiredPreparedAbortBodies,
+  linearResult,
   requiredPreparedAbortSites,
 } from "../src/test262/test262-prepared-entry.ts";
 export {
