@@ -36,6 +36,11 @@ describe("#9659 a loop is checked in front", () => {
       `${ITEMS} let m = n; for (let i = 0; i < m; i++) { s += a[i] | 0; m -= 0.5; } return s;`,
       0,
     ],
+    [
+      "a sum that is read behind a `try`",
+      `${ITEMS} try { for (let i = 0; i < n; i++) s += a[i] | 0; if (s < 0) throw 1; } catch { return -1; } return s;`,
+      1,
+    ],
     ["`do`", `${ITEMS} let i = 0; do { s += a[i] | 0; i++; } while (i < n); return s;`, 0],
     ["no index", `let s = 0; for (let i = 0; i < n; i++) s += i / 3; return s;`, 0],
   ])("%s", async (_name, body, checks) => {
@@ -56,6 +61,14 @@ describe("#9659 a loop is checked in front", () => {
     [
       "a variable that a handler reads",
       `${ITEMS} let k = 5; try { for (let i = 0; i < n; i++) { k = i; s += a[i] | 0; if (i > 2) throw 1; } } catch { s += 1000; } return s + k * 100;`,
+    ],
+    [
+      "a variable that a `finally` writes on the way out",
+      `${ITEMS} let k = 1; b: { for (let i = 0; i < n; i++) { try { s += a[i & 7]; if (a[i & 7] === 4) break b; } finally { k = i + 50; } } s += 1000; } return s * 1000 + k;`,
+    ],
+    [
+      "a counter that a `finally` raises on the way out",
+      `${ITEMS} let i = 0; b: { for (; i < n; i++) { try { s += a[i & 7]; if (i > 1) break b; } finally { i += 1; } } s += 1000; } return s * 1000 + i;`,
     ],
     [
       "a value of the condition behind the loop",

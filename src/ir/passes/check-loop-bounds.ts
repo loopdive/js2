@@ -13,11 +13,11 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { MAX_CHECKED_BOUND } from "../analysis/counter-bounds.js";
 import { loopVariablesOf } from "../analysis/loop-variables.js";
-import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
+import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa } from "../analysis/slot-ssa.js";
 import { savedConversions, unprovenBoundsOf, type UnprovenBounds } from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { labelRangeOf } from "../core/labels.js";
-import { sizeOf } from "../core/node-questions.js";
+import { countInstrs, sizeOf } from "../core/node-questions.js";
 import {
   flatMapArray,
   forEachNestedBuffer,
@@ -29,13 +29,14 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
-import { countInstrs } from "./inline-small.js";
-import { copyOf, isUsedBehind, withOwnVariables } from "./loop-copies.js";
+import { copyOf, isUsedOutside, leavesThroughFinally, withOwnVariables } from "./loop-copies.js";
 import { NewValues } from "./new-values.js";
 
 /** The instructions of the greatest loop, or nest of loops, that is copied, and of all of them in one function. */
 const MAX_LOOP_INSTRS = 300;
 const MAX_COPIED_INSTRS = 400;
+/** Each trial goes through the whole function. */
+const MAX_TRIALS = 8;
 
 type RangesOf = (fn: IrFunction) => IntegerRanges;
 
@@ -47,21 +48,24 @@ export function checkLoopBounds(
 ): IrFunction {
   // A counted string append is planned for one place in the function.
   if (countInstrs(fn, isIrLoop) === 0 || hasCountedStringAppend(fn)) return fn;
-  return new LoopChecks(fn, rangesOf, allocations).apply();
+  const ranges = rangesOf(fn);
+  const ssa = slotSsaOf(fn, ranges.defs);
+  return ssa ? new LoopChecks(fn, ranges, ssa, rangesOf, allocations).apply() : fn;
 }
 
 class LoopChecks {
   private checked: IrFunction;
   private room = MAX_COPIED_INSTRS;
-  private readonly ranges: IntegerRanges;
+  private trials = MAX_TRIALS;
 
   constructor(
     private readonly fn: IrFunction,
+    private readonly ranges: IntegerRanges,
+    private readonly ssa: SlotSsa,
     private readonly rangesOf: RangesOf,
     private readonly allocations: AllocSiteRegistry | undefined,
   ) {
     this.checked = fn;
-    this.ranges = rangesOf(fn);
   }
 
   apply(): IrFunction {
@@ -81,15 +85,17 @@ class LoopChecks {
     forEachNestedBuffer(instr, (buffer) => {
       for (const nested of buffer) isCopied = this.visit(nested, isInTry || instr.kind === "try") || isCopied;
     });
+    // Without a copy since, `attempt` still is the function with one more.
     return isCopied || (!!attempt && attempt.saved > 0 && this.keep(attempt));
   }
 
   /** The function with a check of `loop`, and how many of its conversions that saves. */
   private attempt(loop: IrLoop, unproven: UnprovenBounds, isInTry: boolean) {
     const size = sizeOf(loop);
-    if (size > Math.min(this.room, MAX_LOOP_INSTRS)) return undefined;
+    if (this.trials === 0 || size > Math.min(this.room, MAX_LOOP_INSTRS)) return undefined;
     const fn = this.withCheck(loop, unproven, isInTry);
     if (!fn) return undefined;
+    this.trials--;
     return { fn, size, saved: savedConversions(unproven, this.rangesOf(fn)) };
   }
 
@@ -100,14 +106,17 @@ class LoopChecks {
   }
 
   /** The function with `loop` in two copies. The first one, behind the check, keeps the values of the loop. */
-  private withCheck(loop: IrLoop, { bounds, computations }: UnprovenBounds, isInTry: boolean): IrFunction | undefined {
+  private withCheck(loop: IrLoop, unproven: UnprovenBounds, isInTry: boolean): IrFunction | undefined {
+    const { bounds, computations, counters } = unproven;
     const { checked, allocations } = this;
     const moved = new Set(computations);
-    if (isUsedBehind(loop, this.fn, moved)) return undefined;
-    const ssa = slotSsaOf(this.fn, this.ranges.defs);
-    const variables = ssa && loopVariablesOf(loop, this.fn, ssa);
-    // A handler would read the variables that the copy keeps to itself.
-    if (!variables || (isInTry && [...variables.values()].some(({ goesOut }) => goesOut))) return undefined;
+    if (isUsedOutside(loop, this.fn, moved)) return undefined;
+    // A handler or a `finally` runs before the copy could hand a variable of its own on.
+    const keepsShared = isInTry || leavesThroughFinally(loop);
+    const variables = new Map(
+      [...loopVariablesOf(loop, this.fn, this.ssa)].filter(([, { goesOut }]) => !(keepsShared && goesOut)),
+    );
+    if (![...counters.keys()].every((slot) => variables.has(slot))) return undefined;
     const values = new NewValues(checked.valueCount);
     const slots = [...checked.slots!];
     const withoutMoved = (instr: IrInstr): IrInstr =>

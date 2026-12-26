@@ -2,7 +2,7 @@
 /**
  * How far from 0 a number is where a branch around it has checked that (#9526): behind `Math.abs(n) <= 2 ** 30`, both
  * `n` and `n - 1` are finite, and a counter that stays below one of them has an end. Neither has to be an integer, so a
- * range of integers cannot say this. The front end emits that check in front of a loop (`lowerCheckedCounterLoop`); a call of
+ * range of integers cannot say this. `checkLoopBounds` puts that check in front of a loop; a call of
  * `Math.abs` in the source is an intrinsic and not one of these.
  */
 import {

@@ -22,6 +22,7 @@ import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import { labelRangeOf, relabelled } from "../core/labels.js";
 import { sizeOf } from "../core/node-questions.js";
+import { forkAllocInInstr } from "../passes/alloc-discipline.js";
 import {
   asLabelId,
   flatMapArray,
@@ -203,10 +204,8 @@ class LoopCopies {
     return boxedNumber(value, result, this.allocations);
   }
 
-  /** A copy that allocates is another allocation site than the instruction it was copied from. */
   withOwnAllocation(instr: IrInstr): IrInstr {
-    const site = instr.alloc === undefined ? null : this.allocations.resolve(instr.alloc);
-    return site ? { ...instr, alloc: this.allocations.fresh(site.kind, site.type, site.origin) } : instr;
+    return forkAllocInInstr(instr, this.allocations);
   }
 }
 

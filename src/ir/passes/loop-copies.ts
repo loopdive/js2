@@ -3,7 +3,7 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { LoopVariable } from "../analysis/loop-variables.js";
 import { labelOf, relabelled } from "../core/labels.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
+import { forEachBodyInstruction, sizeOf } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -17,7 +17,7 @@ import {
 } from "../core/nodes.js";
 import { forkAllocInInstr } from "./alloc-discipline.js";
 import { renameDirectOperands } from "./inline-small.js";
-import { F64, type NewValues } from "./new-values.js";
+import type { NewValues } from "./new-values.js";
 import { rewriteBuffer } from "./rewriting.js";
 
 /** `loop` once more, with values, labels and allocations of its own. A jump out of it still finds its target. */
@@ -57,7 +57,7 @@ export function withOwnVariables(
     slots.push({ ...slots[slot]!, index: slots.length });
   }
   const move = (from: number, to: number, out: IrInstr[]): void => {
-    const value = values.number({ kind: "slot.read", slotIndex: from } as IrInstr, loop, out);
+    const value = values.number({ kind: "slot.read", slotIndex: from }, loop, out);
     out.push({ kind: "slot.write", slotIndex: to, value, result: null, resultType: null, site: loop.site });
   };
   const moveOut = (out: IrInstr[]): void => {
@@ -77,8 +77,11 @@ export function withOwnVariables(
   return out;
 }
 
-/** Whether code of `fn` behind `loop` uses a value of its condition, which runs in any case. `moved` leaves the loop. */
-export function isUsedBehind(loop: IrInstr, fn: IrFunction, moved: ReadonlySet<IrInstr>): boolean {
+/**
+ * Whether `fn` uses a value of `loop` outside of it, which a copy would not define. The condition runs in any case, so code
+ * behind the loop may read what it computed. `moved` leaves the loop.
+ */
+export function isUsedOutside(loop: IrInstr, fn: IrFunction, moved: ReadonlySet<IrInstr>): boolean {
   const inside = new Set<IrInstr>();
   const defined = new Set<IrValueId>();
   forEachInstrDeep(loop, (instr) => {
@@ -89,6 +92,13 @@ export function isUsedBehind(loop: IrInstr, fn: IrFunction, moved: ReadonlySet<I
   let isUsed = fn.blocks.some((block) => collectTerminatorUses(block).some(isDefined));
   forEachBodyInstruction(fn, (instr) => (isUsed ||= !inside.has(instr) && directUses(instr).some(isDefined)));
   return isUsed;
+}
+
+/** Whether a way out of `loop` passes a `finally` in it, which may still write a variable. */
+export function leavesThroughFinally(loop: IrInstr): boolean {
+  const own = labelsIn(loop);
+  const jumpsOut = (instr: IrInstr): boolean => instr.kind === "br.label" && !own.has(instr.label);
+  return sizeOf(loop, ({ kind }) => kind === "try") > 0 && sizeOf(loop, jumpsOut) > 0;
 }
 
 /** The labels that `root` sets. */

@@ -12,12 +12,12 @@ import { slotTestsOf } from "./slot-tests.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
 export interface UnprovenBounds {
-  /** What the loop, or one in it, compares a counter with: numbers without a limit that no pass changes. */
+  /** What limits the counters of the loop, and of those in it: numbers without a limit that no pass changes. */
   readonly bounds: readonly IrValueId[];
   /** The instructions of the loop that compute `bounds`, in their order. They do the same in front of it. */
   readonly computations: readonly IrInstr[];
-  /** What reads the counters at these comparisons. */
-  readonly counters: readonly IrValueId[];
+  /** The slots of the counters, each with a read of it at such a comparison. */
+  readonly counters: ReadonlyMap<number, IrValueId>;
   /** What the loop makes integers of that is computed from the counters. */
   readonly conversions: readonly Conversion[];
 }
@@ -30,6 +30,9 @@ interface Conversion {
 
 /** More would seldom be a bound, and each of them runs also where the loop does not. */
 const MAX_COMPUTATIONS = 8;
+
+/** What `CheckedMagnitudes` follows from its operands. */
+const SUMS: ReadonlySet<string> = new Set(["f64.add", "f64.sub", "f64.mul"]);
 
 /** `undefined` for a loop that gains nothing from a check of its bounds. */
 export function unprovenBoundsOf(loop: IrLoop, ranges: IntegerRanges): UnprovenBounds | undefined {
@@ -55,29 +58,37 @@ export function unprovenBoundsOf(loop: IrLoop, ranges: IntegerRanges): UnprovenB
     return def.kind === "const";
   };
 
-  const bounds = new Set<IrValueId>();
-  const counters = new Set<IrValueId>();
-  const slots = new Set<number>();
-  for (const { slot, reads, bound } of inside.filter(isIrLoop).flatMap((inner) => unlimitedTestsOf(inner, ranges))) {
+  /** What limits `value` as soon as it has a limit itself: the parts of a sum or a product that no pass changes. */
+  const steadyParts = (value: IrValueId): readonly IrValueId[] => {
+    if (ranges.numbersOf(value)) return [];
     const steps = new Set<IrInstr>();
-    if (!written.has(slot) || !isSteady(bound, steps)) continue;
-    for (const step of steps) computations.add(step);
-    bounds.add(bound);
-    counters.add(reads[0]!);
-    slots.add(slot);
+    if (isSteady(value, steps)) {
+      for (const step of steps) computations.add(step);
+      return [value];
+    }
+    const def = defs.get(value);
+    return def?.kind === "binary" && SUMS.has(def.op) ? [def.lhs, def.rhs].flatMap(steadyParts) : [];
+  };
+
+  const bounds = new Set<IrValueId>();
+  const counters = new Map<number, IrValueId>();
+  for (const { slot, reads, bound } of inside.filter(isIrLoop).flatMap((inner) => unlimitedTestsOf(inner, ranges))) {
+    const parts = written.has(slot) ? steadyParts(bound) : [];
+    for (const part of parts) bounds.add(part);
+    if (parts.length > 0) counters.set(slot, reads[0]!);
   }
   if (bounds.size === 0 || computations.size > MAX_COMPUTATIONS) return undefined;
 
-  const counted = computedFrom(slots, inside);
+  const counted = computedFrom(counters.keys(), inside);
   const conversions = inside.flatMap(conversionsIn).filter(({ value }) => counted.has(value));
   if (conversions.length === 0) return undefined;
   const steps = inside.filter((instr) => computations.has(instr));
-  return { bounds: [...bounds], computations: steps, counters: [...counters], conversions };
+  return { bounds: [...bounds], computations: steps, counters, conversions };
 }
 
 /** How many of the conversions start from an integer of 32 bits. None does as long as a counter is a Number. */
 export function savedConversions({ counters, conversions }: UnprovenBounds, ranges: IntegerRanges): number {
-  if (!counters.every((counter) => int32Range(ranges.rangeOf(counter)))) return 0;
+  if (![...counters.values()].every((counter) => int32Range(ranges.rangeOf(counter)))) return 0;
   return conversions.filter(({ value, isIndex }) => {
     const range = ranges.rangeOf(value);
     return int32Range(range) || (!isIndex && uint32Range(range));
@@ -93,7 +104,7 @@ function conversionsIn(instr: IrInstr): Conversion[] {
 }
 
 /** The values of `instrs` that arithmetic makes of what `slots` hold, also by way of other slots. */
-function computedFrom(slots: ReadonlySet<number>, instrs: readonly IrInstr[]): ReadonlySet<IrValueId> {
+function computedFrom(slots: Iterable<number>, instrs: readonly IrInstr[]): ReadonlySet<IrValueId> {
   const values = new Set<IrValueId>();
   const holders = new Set(slots);
   for (let size = -1; size !== values.size + holders.size; ) {
@@ -111,13 +122,17 @@ function computedFrom(slots: ReadonlySet<number>, instrs: readonly IrInstr[]): R
   return values;
 }
 
-/** The comparisons that hold in each pass of `loop` of a counter that is no int32 with a number without a limit. */
+/**
+ * The comparisons that hold in each pass of `loop` of a counter that is no int32 with a number without a limit. A counter
+ * that may be a fraction stays one behind any check.
+ */
 function unlimitedTestsOf(loop: IrLoop, ranges: IntegerRanges) {
   if (loop.kind === "while.loop" && loop.postCond) return [];
   return slotTestsOf(loop.condValue, true, ranges.defs).filter(({ comparison, power, relation, reads, bound }) => {
     const def = ranges.defs.get(comparison);
     const comparesNumbers = def?.kind === "binary" && numberComparisonOf(def.op)?.operands === "f64";
     if (!comparesNumbers || power !== 1 || relation === "eq" || relation === "ne") return false;
-    return !ranges.numbersOf(bound) && !int32Range(ranges.rangeOf(reads[0]!));
+    const counter = ranges.rangeOf(reads[0]!);
+    return !ranges.numbersOf(bound) && counter !== undefined && !int32Range(counter);
   });
 }

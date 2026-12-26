@@ -7,6 +7,7 @@ import {
   type IrInstrConst,
   type IrInstrIf,
   type IrInstrSelect,
+  type IrInstrSlotRead,
   type IrInstrUnary,
   type IrInstrVecLen,
   type IrValueId,
@@ -23,6 +24,7 @@ export type Computation =
   | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
   | Pick<IrInstrConst, "kind" | "value">
   | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
+  | Pick<IrInstrSlotRead, "kind" | "slotIndex">
   | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">
   | Pick<IrInstrUnary, "kind" | "op" | "rand">
   | Pick<IrInstrVecLen, "kind" | "vec" | "integer">;

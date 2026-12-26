@@ -1,9 +1,10 @@
 ---
 id: 9659
 title: "On the IR path, the IR decides which loops run in two copies"
-status: in-progress
+status: done
 created: 2026-12-26
 updated: 2026-12-26
+completed: 2026-12-26
 priority: medium
 horizon: m
 complexity: M
@@ -40,10 +41,10 @@ copies are worth having, and the decision can move.
    `narrowIntegers` picks one representation for each slot. `src/ir/analysis/loop-variables.ts` (new) says what such a
    slot has to take over from the code around the loop, and hand back.
 4. `counterPlansOf` in `src/ir/numeric/early-words.ts` answers nothing where the words are picked late. The ordinary
-   pipeline and functions that suspend keep the front end's copies.
+   pipeline keeps the front end's copies. A function that suspends never had any.
 
 `guarded-number-loops.ts` copies loops too, for another question (are the variables Numbers?), and rewrites them on the
-way. It shares `sizeOf`.
+way. Both count instructions with `sizeOf`, now beside `countInstrs`, and fork allocation sites with `forkAllocInInstr`.
 
 ### Acceptance
 
@@ -53,4 +54,24 @@ way. It shares `sizeOf`.
 
 ## Result
 
-Open: see the pull request.
+Measured on 2026-12-26 against cbbe0b24ee, on one machine:
+
+- 805 of the 805 programs of the byte comparison keep their bytes, and six of the eight programs of the speed guard.
+  Crypto gets 0.35 % larger and Splay 4 bytes smaller, both as fast as before (Splay: 24 runs of each build, medians
+  within 2 %).
+- 24 small loops, fastest of 8 runs: none more than 2 % slower. Those that had no check before:
+
+  | Loop | Before | After |
+  | --- | --- | --- |
+  | `i < n / 2`, reads `v[i * 2]` | 16.1 ms | 2.2 ms |
+  | a bound from the `length` of an unknown value | 31.7 ms | 4.5 ms |
+  | `while (i < n)` | 31.4 ms | 4.4 ms |
+  | counting down | 30.5 ms | 4.4 ms |
+  | `s ^= i * 3` | 5.8 ms | 2.3 ms |
+
+- 2,870 calls of random functions with loops, `try`, `switch` and jumps answer what Node does, 1,190 of them compiled with
+  `JS2WASM_IR_CHECK_PROOFS=1`. 338 files of test262 with loops on the IR path: 333 pass, the other five also fail before.
+- Random programs and a review with fresh context found three wrong answers in earlier versions, each with a test now: a
+  loop without a pass handed on a variable it never got, code behind a loop used a value of its condition that the second
+  copy did not define, and a jump out through a `finally` lost what that wrote. The review also found loops in a `try`
+  that lost their second copy, and trials whose time grew with the square of the number of loops. Both are fixed.

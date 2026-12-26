@@ -9,7 +9,7 @@ import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
 import { reentryIn } from "../src/ir/analysis/reentry.js";
-import { countInstrs } from "../src/ir/passes/inline-small.js";
+import { countInstrs } from "../src/ir/core/node-questions.js";
 import { unfoldRecursion } from "../src/ir/passes/unfold-recursion.js";
 import { verifyIrFunction } from "../src/ir/runtime/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

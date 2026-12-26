@@ -106,7 +106,7 @@ import {
 } from "../nodes.js";
 import { strongComponents } from "../../shared/contracts/strong-components.js";
 import { labelRangeOf, relabelled } from "../core/labels.js";
-import { isLoop, suspendsFunction } from "../core/node-questions.js";
+import { countInstrs, isLoop, suspendsFunction } from "../core/node-questions.js";
 import { isNumberBox } from "../analysis/number-homes.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
@@ -600,16 +600,6 @@ function isCycle(units: readonly IrUnitId[], edges: ReadonlyMap<IrUnitId, Readon
 // ---------------------------------------------------------------------------
 // Value-id remapping helpers
 // ---------------------------------------------------------------------------
-
-/** The instructions of `fn`, nested ones included, that `counts` accepts. */
-export function countInstrs(fn: IrFunction, counts: (instr: IrInstr) => boolean = () => true): number {
-  let count = 0;
-  const visit = (instr: IrInstr): void => {
-    if (counts(instr)) count++;
-  };
-  for (const { instrs } of fn.blocks) for (const instr of instrs) forEachInstrDeep(instr, visit);
-  return count;
-}
 
 function mapId(rename: ReadonlyMap<IrValueId, IrValueId>, v: IrValueId): IrValueId {
   return rename.get(v) ?? v;
