@@ -179,7 +179,10 @@ export type PageRequest =
   /** A new element of such a class, for the class's own constructor. */
   | readonly [operation: "element", type: number, member: string];
 
-/** What the request answers or throws. `written` has the bytes after a call, for each argument that has any. */
+/**
+ * What the request answers or throws. `written` has the bytes after a call, for each argument that has any, and false
+ * for one whose bytes the page gave away, as a stream of bytes does with those it is handed.
+ */
 export type PageReply =
-  | { readonly value: Wire; readonly written?: readonly ({ readonly b: ArrayBuffer | Uint8Array } | null)[] }
+  | { readonly value: Wire; readonly written?: readonly ({ readonly b: ArrayBuffer | Uint8Array } | false | null)[] }
   | { readonly error: Wire };

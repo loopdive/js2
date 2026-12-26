@@ -151,7 +151,7 @@ const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "U
 export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const { checker } = ast;
   const own = ownSources(ast);
-  const { files, globals, mirrored, declarationOf, library, warnings } = pageReads(own, checker, forPage);
+  const { files, globals, mirrored, replaced, declarationOf, library, warnings } = pageReads(own, checker, forPage);
   if (!library) return { warnings };
 
   const all = pageMembers(library);
@@ -193,7 +193,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   if (extendsPageClass(own, isPageClass)) parts.add("subclasses");
   for (const name of members.keys()) addParts(parts, all.get(name)?.declared ?? "");
   for (const name of globals) addParts(parts, declarationOf(name)!.getText());
-  return { warnings, joined: { files, globals, members, realm, statics, probed, mirrored, parts } };
+  return { warnings, joined: { files, globals, members, realm, statics, probed, mirrored, replaced, parts } };
 }
 
 /** Joins the page library to the program. */

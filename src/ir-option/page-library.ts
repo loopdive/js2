@@ -56,6 +56,8 @@ export interface PageNames {
   readonly probed: ReadonlyMap<string, ReadonlySet<string>>;
   /** The page's globals that the program may read as members of `globalThis`. */
   readonly mirrored: ReadonlySet<string>;
+  /** Those of them that the program may replace there, and then reads by their name alone too. */
+  readonly replaced: ReadonlySet<string>;
   readonly parts: ReadonlySet<LibraryPart>;
 }
 
@@ -84,7 +86,8 @@ const BYTES = {
   fromPage: `  if (value instanceof ArrayBuffer || value instanceof Uint8Array) return value;
 `,
   written: `  read()?.forEach((bytes, index) => {
-    if (bytes !== null) viewOf(args[index]).set(viewOf(bytes));
+    if (bytes === false) viewOf(args[index]).buffer.transfer();
+    else if (bytes !== null) viewOf(args[index]).set(viewOf(bytes));
   });
 `,
   helpers: `
@@ -311,15 +314,24 @@ const pageObject = (id) => new Proxy(new PageObject(id), traps);
 const mirror = (names: ReadonlySet<string>): string => `
 for (const name of ${JSON.stringify([...names])}) {
   const value = ask(${operation("global")}, 0, name, []);
-  if (value !== undefined && !(name in globalThis)) globalThis[name] = value;
+  if (value !== undefined) globalThis[name] = value;
 }
 `;
+
+/** (#9760) What a program puts into such a member of `globalThis` is also what the name alone stands for. */
+const replaceable = (name: string): string => `if (${pageGlobal(name)} !== undefined)
+  Object.defineProperty(globalThis, "${name}", {
+    configurable: true,
+    get: () => ${pageGlobal(name)},
+    set: (value) => { ${pageGlobal(name)} = value; },
+  });`;
 
 /** (#9699) Read when the program asks for it: a program may lack the global that it asks its window for. */
 const windowGlobal = (name: string): string =>
   `Object.defineProperty(objectOf(${WINDOW}), "${name}", { configurable: true, get: () => ${name} });`;
 
-export function pageLibrary({ globals, members: used, realm, statics, probed, mirrored, parts }: PageNames): string {
+export function pageLibrary(names: PageNames): string {
+  const { globals, members: used, realm, statics, probed, mirrored, replaced, parts } = names;
   const when = (part: LibraryPart, text: string, otherwise = ""): string => (parts.has(part) ? text : otherwise);
   const isExtended = parts.has("subclasses");
   // The program's `define` stands for the registry's.
@@ -455,8 +467,9 @@ function exchange(operation, object, name, values) {
   return value;
 }
 
-${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
+${[...globals].map((name) => `export ${replaced.has(name) ? "let" : "const"} ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
 ${[...realm].map(windowGlobal).join("\n")}
+${[...replaced].map(replaceable).join("\n")}
 ${mirrored.size > 0 ? mirror(mirrored) : ""}${probed.size > 0 ? probes(probed) : ""}
 function ${RUN_REALM_JOBS}() {}
 

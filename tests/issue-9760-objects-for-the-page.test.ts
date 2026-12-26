@@ -2,7 +2,7 @@
 //
 // (#9760) The page gets a copy of a program's object. Where it needs a text or a number, the object still says which.
 import { JSDOM } from "jsdom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { compileApart } from "./helpers/child-compile.js";
 import { run } from "./helpers/web-page.js";
 
@@ -37,15 +37,37 @@ export function replaced() {
   prototype.focus = focus;
   input.focus();
   return [seen, input.offsetHeight, document.activeElement === input].join();
-}`;
+}
+export function ownGlobals() {
+  const out = [], { Headers: headers, Node: node } = globalThis;
+  class Own { constructor() { this.mine = 1; } }
+  out.push(headers === Headers, node === Node);
+  globalThis.Headers = globalThis.Node = Own;
+  out.push(new Headers({}).mine, new Node().mine, globalThis.Headers === Own);
+  globalThis.Headers = headers; globalThis.Node = node;
+  out.push(Headers === headers, document.body instanceof Node);
+  return out.join();
+}
+let chunk = "";
+export function givenAway() {
+  const whole = new Uint8Array([1, 2, 3, 4]), part = new Uint8Array(whole.buffer, 0, 3), kept = new Uint8Array([5]);
+  const stream = new ReadableStream({ type: "bytes", start(controller) { controller.enqueue(part); } });
+  new Blob([kept]);
+  stream.getReader().read().then(({ done, value }) => { chunk = [done, ...value].join(); });
+  return [whole.length, part.length, kept.length].join();
+}
+export const read = () => chunk;`;
 
 describe.each(["standalone", "linear"] as const)("#9760 objects for the page on %s", (target) => {
   it("converts an object as the program does", { timeout: 240_000 }, async () => {
     const result = await compileApart(PROGRAM, { ir: true, target, allowJs: true, fileName: "page.js" });
     expect(result.errors).toEqual([]);
-    const { api } = run(result, {}, new JSDOM(""));
+    const { api } = run(result, { ReadableStream }, new JSDOM(""));
     expect(api.texts!()).toBe("2020-01-01|inherited|own|[object Object]|7|TypeError|RangeError");
     expect(api.details!()).toBe("text");
     expect(api.replaced!()).toBe("inputinput,77,true");
+    expect(api.ownGlobals!()).toBe("true,true,1,1,true,true,true");
+    expect(api.givenAway!()).toBe("0,0,1");
+    await vi.waitFor(() => expect(api.read!()).toBe("false,1,2,3"));
   });
 });

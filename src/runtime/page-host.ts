@@ -21,6 +21,7 @@ import {
   copyOfBytes,
   type Holder,
   isBytes,
+  isGivenAway,
   isError,
   isHolder,
   isList,
@@ -237,7 +238,9 @@ export class PageHost {
     const value = this.toProgram(
       operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),
     );
-    const written = args.map((arg) => (isHolder(arg) && isBytes(arg) ? { b: copyOfBytes(arg) } : null));
+    const written = args.map((arg) =>
+      isHolder(arg) && isBytes(arg) ? !isGivenAway(arg) && { b: copyOfBytes(arg) } : null,
+    );
     return { value, written: written.some((bytes) => bytes !== null) ? written : undefined };
   }
 

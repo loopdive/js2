@@ -39,7 +39,11 @@ export const isError = (value: Holder): boolean => ERRORS.has(tagOf(value));
 
 export const isBytes = (value: Holder): value is ArrayBuffer | Uint8Array => BYTES.has(tagOf(value));
 
-/** The bytes as they are now. Throws where the page gave them away, as a transfer to a worker does. */
+/** Whether the page moved the bytes elsewhere, as a transfer to a worker does. */
+export const isGivenAway = (bytes: ArrayBuffer | Uint8Array): boolean =>
+  ((ArrayBuffer.isView(bytes) ? bytes.buffer : bytes) as ArrayBuffer & { readonly detached: boolean }).detached;
+
+/** The bytes as they are now. Throws where the page gave them away. */
 export const copyOfBytes = (bytes: ArrayBuffer | Uint8Array): ArrayBuffer | Uint8Array =>
   ArrayBuffer.isView(bytes) ? bytes.slice() : bytes.slice(0);
 
