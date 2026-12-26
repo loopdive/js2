@@ -16,7 +16,8 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
 - **`compile()` and the command line use the IR path**, the new compiler core. It passes
   47,815 of 48,168 official test262 tests, the older compiler 42,562.
 - **`ir: false` or `--no-ir` chooses the older compiler**, also called the direct path or
-  the legacy compiler. It runs only when you ask for it.
+  the legacy compiler. It runs only when you ask for it. **A later release removes it**, so
+  please report what only works there.
 - **What the IR path does not support is an error** that names it, its place in the
   source and `--no-ir`: `--wit`, `--link`, `--utf8-storage`, functions of the host that a
   program declares and calls, and Node's modules other than `node:path`, and `node:fs`
