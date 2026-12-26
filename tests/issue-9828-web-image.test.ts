@@ -65,6 +65,7 @@ const f = new FormData(); f.append("k", "v"); console.log(f.get("k"), f.has("x")
 console.log(to.d.getTime(), to.m.get(1)[0], to.m !== from.m); try { structuredClone(() => 1); } catch (e) { console.log(e.name); }`,
     `new ReadableStream({ start(c) { c.enqueue("a"); c.enqueue("b"); c.close(); } }).getReader().read()
   .then(({ value, done }) => console.log(value, done)); queueMicrotask(() => console.log("job"));`,
+    `const f = new FormData(); f.append("f", new Blob(["abc"])); console.log(f.get("f").lastModified > 1e12);`,
     `const name = ["sq", "rt"].join(""); console.log(Math[name](9), new Headers([["a", "b"]]).get("a"));`,
     `setTimeout(() => console.log("late", performance.now() > 0), 5); console.log(new TextDecoder().decode(new TextEncoder().encode("é")));`,
   ])("prints on the image what node prints: %s", async (source) => {
@@ -76,6 +77,17 @@ console.log(to.d.getTime(), to.m.get(1)[0], to.m !== from.m); try { structuredCl
       expect(printed().split("\n").length).toBeGreaterThan(source.split("console.log(").length - 1);
       expect(printed()).toBe(expected());
     }, 5_000);
+  });
+
+  it.each([
+    `const wait = globalThis[["set", "Timeout"].join("")]; console.log(typeof wait, new URL("https://x.example").host);`,
+    `console.log(new URL("https://x.example").host, crypto.randomUUID().length);`,
+    `/* Response */ console.log("plain");`,
+  ])("is on no image where its host could not serve it there, or where it needs none: %s", async (source) => {
+    asked.length = 0;
+    const result = await compile(source, { ir: true, fileName: "input.js", target: "standalone" });
+    expect(result.success).toBe(true);
+    expect(asked).toEqual([]);
   });
 
   it.each([

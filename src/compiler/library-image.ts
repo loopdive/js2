@@ -9,7 +9,7 @@ import { HOST_LIBRARIES } from "./global-libraries.js";
 import { globalConflict } from "../ir/realm-library/demand.js";
 import { DATE_SLOTS } from "../runtime/platform/embedder/host-services.js";
 import type { CompiledLibrary } from "./program-library.js";
-import type { SourceSupply } from "./realm-library-supply.js";
+import { type SourceSupply, withUses } from "./realm-library-supply.js";
 import { namesBuiltinsAtRunTime, obtainableGlobals } from "./run-time-names.js";
 import { PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
 import { CRYPTO_LIBRARY, joinWebLibrary, WEB_LIBRARY_PARTS } from "./web-library.js";
@@ -46,18 +46,25 @@ const imageWith = (libraries: readonly SourceSupply[]): LibraryImageSource => ({
 export const HOST_IMAGE = imageWith(HOST_LIBRARIES);
 
 /** (#9828) The same, and the classes of the web platform but `crypto`: an image cannot ask the host for random bits. */
-export const WEB_IMAGE = imageWith([...HOST_LIBRARIES, ...WEB_LIBRARY_PARTS.filter((part) => part !== CRYPTO_LIBRARY)]);
+const IMAGE_LIBRARIES = [...HOST_LIBRARIES, ...WEB_LIBRARY_PARTS.filter((part) => part !== CRYPTO_LIBRARY)];
+export const WEB_IMAGE = imageWith(IMAGE_LIBRARIES);
+
+/** The globals of an image whose library, or one it uses, is as `matches` says. */
+const globalsThat = (matches: (supply: SourceSupply) => boolean): readonly string[] =>
+  IMAGE_LIBRARIES.filter((supply) => withUses(supply).some(matches)).flatMap(({ library }) => library.globals);
+
+/** What asks for a wait or the monotonic clock, and what asks for the date alone. */
+const NEED_ALL_SLOTS = ["Atomics", ...globalsThat((used) => used === TIMER_LIBRARY || used === PERFORMANCE_LIBRARY)];
+const NEED_DATE_SLOTS = ["Date", ...globalsThat(({ text }) => text.includes("Date.now()"))];
 
 /**
- * (#9595) How many slots of its library a program that needs `sources` can ask, and undefined where that may be all: also
- * a wait and the monotonic clock. Its text tells: the realm brings a clock with things that never read it, such as every
- * `constructor`.
+ * (#9595) How many slots of its library a program can ask, and undefined where that may be all. Its text tells, with what
+ * the libraries it can obtain ask: the realm brings a clock with things that never read it, such as every `constructor`.
  */
-function neededSlots(sources: readonly SourceSupply[], { sourceFiles, checker }: MultiTypedAST): number | undefined {
-  if (sources.includes(TIMER_LIBRARY) || sources.includes(PERFORMANCE_LIBRARY)) return undefined;
+function neededSlots({ sourceFiles, checker }: MultiTypedAST): number | undefined {
   const mayObtain = obtainableGlobals(sourceFiles, checker);
-  if (mayObtain("Atomics")) return undefined;
-  return mayObtain("Date") ? DATE_SLOTS : 0;
+  if (NEED_ALL_SLOTS.some(mayObtain)) return undefined;
+  return NEED_DATE_SLOTS.some(mayObtain) ? DATE_SLOTS : 0;
 }
 
 /**
@@ -75,7 +82,7 @@ export function imageOf(
   const conflict = image && globalConflict(ast.entryFile, image.source.globals, scriptGoal);
   if (conflict) throw new Error(conflict);
   if (!image) return undefined;
-  // The libraries themselves pick no built-in by a value and read no time unasked, so only the program counts.
+  // The libraries pick no built-in by a value that the program has not obtained already, so only the program counts.
   const onlyReached = !namesBuiltinsAtRunTime(ast.sourceFiles, ast.checker);
-  return { ...image.load(), globals: image.source.globals, onlyReached, neededSlots: neededSlots(sources, ast) };
+  return { ...image.load(), globals: image.source.globals, onlyReached, neededSlots: neededSlots(ast) };
 }

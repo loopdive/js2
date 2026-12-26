@@ -506,9 +506,9 @@ program that prints objects is linked to a compiled console library, and one
 that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
 `structuredClone` and so on) to a compiled library of these. Such a build takes
 less than half the time. The npm package brings both libraries; in a checkout of js2 the first
-build makes the one it needs, which takes about a minute. The module has about
-2 MB, or 3 MB with the web classes or where the program picks built-ins by
-names made at run time (`Math[name]()`). `crypto`, `Temporal`, `Intl` and
+build makes the one it needs, which takes about a minute. The module has 2 to
+5 MB, more with the web classes or where the program picks built-ins by names
+made at run time (`Math[name]()`). `crypto`, `Temporal`, `Intl` and
 `--emit-wat` compile without a library. A program that does not fit on the
 library is compiled as without the cache, and a warning says why.
 

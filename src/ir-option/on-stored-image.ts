@@ -2,21 +2,29 @@
 
 import type { MultiTypedAST } from "../checker/index.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
-import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
+import { DEFERRING_GLOBALS, LIBRARY_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
 import { CONSOLE_IMAGE, type LibraryImage, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
+import { spelledNames, obtainableGlobals } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
+import type { ts } from "../ts-api.js";
 import { compiledLibrary } from "./compiled-library-store.js";
 
-const anyOf = (names: readonly string[]): RegExp => new RegExp(`\\b(?:${names.join("|")})\\b`);
-const NAMES_WEB_IMAGE = anyOf(WEB_IMAGE.globals);
-/** What needs a library that no image holds. */
-const NEEDS_MORE = anyOf([...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name)));
+/** The globals whose library no image holds. */
+const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name));
 
-/** The smallest image a program can use, if any: by the names in its text, and by whether it may print objects. */
+/**
+ * Whether a program can obtain a timer without a name that tells: the host could not resume it (`mayRunLater`). Only on
+ * the image is there a timer that the program does not name.
+ */
+const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean =>
+  !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
+
+/** The smallest image a program can use, if any: by the names it has, and by whether it may print objects. */
 function imageFor({ sourceFiles, checker }: MultiTypedAST): LibraryImageSource | undefined {
   const own = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
-  if (own.some(({ text }) => NEEDS_MORE.test(text))) return undefined;
-  if (own.some(({ text }) => NAMES_WEB_IMAGE.test(text))) return WEB_IMAGE;
+  const names = spelledNames(own);
+  if (NEED_MORE.some((name) => names.has(name))) return undefined;
+  if (WEB_IMAGE.globals.some((name) => names.has(name))) return hidesTimers(own, checker) ? undefined : WEB_IMAGE;
   return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
 }
 

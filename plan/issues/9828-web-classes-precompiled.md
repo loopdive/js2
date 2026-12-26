@@ -31,13 +31,15 @@ for the fastest build, used no library at all.
 - `crypto` stays out. It asks the host for random bits, and a compiled library can ask its host for the time only (#9595).
 - `src/ir-option/on-stored-image.ts` picks the smallest image: none for a program that names something no image holds
   (`Temporal`, `Intl`, `crypto`), the web image for one that names a global of it, the console image for one that prints
-  objects. The console image stays, because a program on it is half as large (1.8 instead of 3.3 MB).
-- `neededSlots` gives a program that demands the timers or `performance` all of the library's host functions: such a program
-  reads the time without a `Date` in its text.
+  objects. The names are the program's identifiers and strings, not the words of its comments. The console image stays, because a program on it is half as large (1.8 instead of 3.3 MB).
+- `neededSlots` asks for the globals of the image too, whose code reads the time: `new File(…)` does without a `Date` in the
+  program's text. A program that can obtain a timer only by a name made at run time goes on no image, because its host
+  could not resume it.
 - `scripts/build-compiled-libraries.mts` ships both. `src/cli.ts` uses the store for `--prefer quick-build` too.
 - That a program keeps only what it reaches (#9366) holds only if the library never picks a built-in by a name made at
   run time. Read by hand in `src/stdlib/web`: computed reads are on the user's objects (`structuredClone`, `Headers`, the
-  `init` of `Request`) or on the library's own tables, and `Reflect` calls name their keys.
+  `init` of `Request`) or on the library's own tables, and `Reflect` calls name their keys. One reads the global object:
+  the clone of a typed array finds its class by the array's own name, and who made the array has obtained that class.
 
 Acceptance criteria
 
