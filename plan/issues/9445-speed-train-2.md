@@ -121,3 +121,20 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
   it makes patterns, has a field `input` and spells the text `constructor`. A name read of `this` alone counts now only where the
   source hands %RegExp% on, and a second selector of %RegExp% tells the realm that the source reads none of the statics.
   `issue-9445-parser-gives-memory-back` holds that. `issue-3518-native-realm-requirements` and `issue-8157` know the new getters.
+- **#9165, right behind the train**: `const same = imported` counted as an unknown value, because the initializer of a variable was
+  taken for its name. A program that converts `same` to a string trapped: the class kept its fixed fields. Found and fixed by
+  the lane of #9622; a row in `issue-9165-sealed-classes-of-modules` holds it.
+- **#9190, right behind the train**: `standaloneSourceAnalysis` dropped `guardsKeys`, so a guarded build took types from the
+  object flow. 30 programs with guarded keys answered the same with and without it: the flow proves something only for a key
+  that is spelled as a constant, and the guard lets those through. The option arrives again; found by the lane of #9652.
+
+## npm packages (2026-12-26)
+
+PR 9155 lets programs of several modules reach the object flow, so npm packages got there for the first time. is-regex,
+react and qs then stopped with a stack overflow, and programs with Node's library (picocolors) took minutes. Repairs, with
+`tests/issue-9445-analysis-ends.test.ts`:
+
+- What stands for all objects that outside code has can be handed out itself. It no longer refers to itself (`release`).
+- A RegExp method that is a setter writes `lastIndex` inside `runs.run`, which knows what is running already.
+- The analysis gives up after 200,000 calls, and the program compiles without structs. Counted on 2026-12-26: Octane up to
+  5,270, Acorn 30,795, is-regex over 28 million.

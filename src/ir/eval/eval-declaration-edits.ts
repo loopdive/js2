@@ -9,6 +9,7 @@ import { isStoredInto } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { insertion, nameMark, type TextEdit } from "../../shared/written-over-source.js";
+import { collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { NamePlaces } from "./eval-name-places.js";
 import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
@@ -22,7 +23,7 @@ export interface DeclarationEdits {
 }
 
 /**
- * Undefined where a declaration has no such store: a pattern, or a list that mixes both kinds of name. `receiver` is
+ * Undefined where a declaration has no such store. `receiver` is
  * the global object at the call. The global properties of an eval's text are deletable, those of a Script are not:
  * `held` names the built-ins that define them. Where the program `observesGlobalObject`, it may have changed a property
  * that it declares.
@@ -37,6 +38,8 @@ export function declarationEdits(
   const { sourceFile } = script;
   const functions = new Map<string, string>();
   const edits: TextEdit[] = [];
+  /** The names of the text's own that share a list with one from outside. */
+  const own = new Set<string>();
   const visit = (node: ts.Node): boolean => {
     if (ts.isFunctionDeclaration(node) && ts.isSourceFile(node.parent)) {
       const { text } = node.name!;
@@ -57,12 +60,11 @@ export function declarationEdits(
       edits.push(insertion(node.getStart(sourceFile), `let ${node.name!.text} = `), insertion(node.end, ";"));
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return true;
     if (ts.isVariableDeclarationList(node) && isVarDeclarationList(node)) {
-      const stored = node.declarations.filter(({ name }) => !ts.isIdentifier(name) || places.has(name.text));
-      if (stored.some(({ name }) => !ts.isIdentifier(name))) return false;
-      // `for (var k = 1 in o)` (B.3.5) has no form without its `var`.
-      if (stored.length > 0 && ts.isForInStatement(node.parent) && node.declarations[0]!.initializer) return false;
-      if (stored.length > 0 && stored.length < node.declarations.length) return false;
-      if (stored.length > 0) edits.push(...storesOf(node, sourceFile));
+      const names = node.declarations.flatMap(({ name }) => [...collectPatternBindingNames(name)]);
+      if (names.some((name) => places.has(name)) || startsForIn(node)) {
+        for (const name of names) if (!places.has(name)) own.add(name);
+        edits.push(...storesOf(node, sourceFile));
+      }
     }
     return ts.forEachChild(node, (child) => !visit(child)) !== true;
   };
@@ -77,8 +79,11 @@ export function declarationEdits(
     if (!written) return undefined;
     edits.push(...written);
     const { text } = row.declaration.name;
-    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${text} = ${WRITTEN_VALUE}; };`);
+    const target = places.get(text) === "hidden" ? `${receiver}.${text}` : text;
+    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${target} = ${WRITTEN_VALUE}; };`);
   }
+  // A `var` that the text creates here is undefined, whatever its name meant before.
+  const reset = [...places].flatMap(([name, place]) => (place === "own-eval" ? [`${name} = void 0;`] : []));
   const globals = [...places].flatMap(([name, place]) => (place === "global" || place === "hidden" ? [name] : []));
   const checked = observesGlobalObject ? [...places.keys()] : globals;
   // §16.1.7 asks of every name whether it can be declared, then makes the functions, then the `var`s.
@@ -87,7 +92,8 @@ export function declarationEdits(
     ...globals.filter((name) => functions.has(name)).map((name) => createFunction(name, receiver, held)),
     ...globals.filter((name) => !functions.has(name)).map((name) => createVar(name, receiver, held)),
   ];
-  return { hoisted: [...created, ...functions.values(), ...new Set(setters)], edits };
+  if (own.size > 0) created.push(`var ${[...own].join(", ")};`);
+  return { hoisted: [...reset, ...created, ...functions.values(), ...new Set(setters)], edits };
 }
 
 const has = (test: string, global: string, name: string): string => `({}).${test}.call(${global}, "${name}")`;
@@ -171,16 +177,37 @@ function namedBefore({ name, parent, pos }: ts.ClassDeclaration): boolean {
 const namesIt = (node: ts.Node, name: string): boolean =>
   (ts.isIdentifier(node) && node.text === name) || ts.forEachChild(node, (child) => namesIt(child, name)) === true;
 
-/** `var a = 1, b` as `a = 1, 0`; the target of a for-in or for-of loop as the name alone. */
+/** `var k = 1` in `for (var k = 1 in o)` (B.3.5). */
+const startsForIn = ({ parent, declarations: [first] }: ts.VariableDeclarationList): boolean =>
+  ts.isForInStatement(parent) && first!.initializer !== undefined;
+
+/**
+ * `var a = 1, b` as `a = 1, 0`; the target of a for-in or for-of loop as the name or the pattern alone, whose start
+ * value is stored before the object is evaluated.
+ */
 function storesOf(list: ts.VariableDeclarationList, sourceFile: ts.SourceFile): readonly TextEdit[] {
   const start = list.getStart(sourceFile);
   const [first] = list.declarations;
-  if (ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent))
-    return [{ pos: start, end: list.end, text: first!.name.getText(sourceFile) }];
+  if (ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent)) {
+    const target = { pos: start, end: list.end, text: first!.name.getText(sourceFile) };
+    const { expression } = list.parent;
+    return startsForIn(list)
+      ? [
+          target,
+          insertion(expression.getStart(sourceFile), `(${first!.getText(sourceFile)}, `),
+          insertion(expression.end, ")"),
+        ]
+      : [target];
+  }
   // What was a declaration may not go on in the next line, as an expression would.
   const ends = ts.isVariableStatement(list.parent) && !list.parent.getText(sourceFile).endsWith(";");
   return [
-    { pos: start, end: first!.getStart(sourceFile), text: "" },
+    // No statement starts with the brace of a pattern, and its bracket would go on from the line before.
+    {
+      pos: start,
+      end: first!.getStart(sourceFile),
+      text: list.declarations.some(({ name }) => !ts.isIdentifier(name)) ? "void 0, " : "",
+    },
     ...list.declarations
       .filter(({ initializer }) => !initializer)
       .map((declaration) => ({ pos: declaration.getStart(sourceFile), end: declaration.end, text: "0" })),

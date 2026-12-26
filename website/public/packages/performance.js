@@ -40,11 +40,8 @@ function unprovenRow({ name, count, cost }) {
   return element("li", {}, ...withCode(`${name}: ${count} ${count === 1 ? "place" : "places"}, ${percent(cost)}`));
 }
 
-/** The section about the speed of `pkg`. */
-export async function performanceSection(pkg) {
-  const response = await fetch(`./${pkg.name}.performance.json`);
-  if (!response.ok) return element("p", { textContent: `The report failed to load: HTTP ${response.status}` });
-  const { functions, unproven } = await response.json();
+/** The section about the speed of a package, from its performance report. */
+export function performanceSection({ functions, unproven }) {
   return element(
     "div",
     { className: "performance" },

@@ -104,9 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
-  | { type: "page_exchange" }
-  | { type: "monotonic_now" }
-  | { type: "wake_after" }
+  | { type: "page_exchange" | "random_bits" | "monotonic_now" | "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -287,7 +285,7 @@ export type { IrModuleBindingRefusal, IrModuleBindingRefusalArm } from "./ir/mod
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { IrObservedOutcome } from "./ir/outcomes.js";
-import type { BuildPreference } from "./shared/contracts/build-preference.js";
+import type { BuildPreference, LaneWidth } from "./shared/contracts/build-preference.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
@@ -955,6 +953,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    * once. Both turn `optimize` on, unless that is `false`. (#9354) `"quick-build"` runs no optimizer. None changes a result.
    */
   prefer?: BuildPreference;
+  /**
+   * (#8495) How wide the vectors are in which independent iterations of a loop run side by side (default: 128 bits, as
+   * Wasm has them, where the target is linear memory). `"open"` leaves the loops as they are for a compiler behind this
+   * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
+   */
+  laneWidth?: LaneWidth;
   /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes

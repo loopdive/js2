@@ -2,6 +2,7 @@ node_modules/
 dist/
 test262/
 benchmarks/results/
+website/public/packages/*.performance.json
 website/public/benchmarks/results/npm-compat.json
 website/public/benchmarks/results/npm-compat-perf.json
 website/public/benchmarks/results/npm-compat-history.json
@@ -16,6 +17,8 @@ website/public/benchmarks/results/test262-file-editions.json
 public/benchmarks/results/
 website/public/benchmarks/results/test262-report.json
 website/public/benchmarks/results/test262-standalone-report.json
+# (#9387) Written minified by the generator of the package pages; a merge of main would spread them over 38,000 lines.
+website/public/packages/*.performance.json
 .test262-cache/
 .test-src/
 scripts/compiler-bundle.mjs

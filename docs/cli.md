@@ -213,6 +213,11 @@ to whoever called the program. After an error in its start a program gets no fur
 timer with it fires only while the program has others that wait. A script with timers is
 compiled as a module.
 
+A program that uses `crypto` gets its random numbers from its host's secure generator:
+`random_get` under `--target wasi`, else the import `env.__random_bits()`, which answers a
+whole number from 0 to 4294967295. `buildCompiledImports` has it, and fails on a host without
+one. There is no other source: where the host answers anything else, the call throws.
+
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
 `JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
@@ -335,6 +340,12 @@ It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs
 Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
 they are. `--target linear` refuses the option: strings are always copied through its
 memory there, which needs no import.
+
+### `--hide-time`
+
+For code you do not trust, on the IR path with every target: the program cannot measure how long its own code runs.
+From JavaScript: `compile(source, { hideTime: true })`. This makes attacks such as Spectre harder. It does not prevent
+them, so keep secrets in another process. [What it does and what it does not](untrusted-code.md).
 
 ### `--native`
 
@@ -572,6 +583,15 @@ which has a `schemaVersion` of its own.
 
 Leave out the performance report. By default every compile writes it to
 `<name>.performance.json`; the module is the same with and without it.
+
+Its field `types` counts the operations of the source that need to know a type
+(calculations, comparisons, conditions, calls, reading or writing a property):
+
+- `proven`: the compiler knows the type, nothing is checked.
+- `guessed`: a check at run time leads to code for one type, beside general code
+  or without it.
+- `dynamic`: each run finds out what the value is. This includes every property
+  that is looked up by its name.
 
 ### `--cpu-profile <file>`
 

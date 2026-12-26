@@ -21,7 +21,7 @@ import {
   type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
-import { foldOperator } from "./constant-fold.js";
+import { foldOperator } from "../analysis/operator-results.js";
 import { renameDirectOperands } from "./inline-small.js";
 import { rewriteBlocks } from "./rewriting.js";
 

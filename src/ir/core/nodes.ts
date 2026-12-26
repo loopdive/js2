@@ -13,7 +13,7 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
-import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
+import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
@@ -212,25 +212,8 @@ export type IrConst =
 //
 // An IrInstr defines zero or one SSA values (`result`). Multi-result support
 // (for destructuring / tuple returns) is deferred to Phase 2.
-//
-// `site` carries source-location info for diagnostics and source maps: the
-// file, the line from 1 and the column from 0. It is optional so Phase 1
-// builders can omit it without the verifier complaining.
 
-export type IrSiteId =
-  | { readonly line: number; readonly column: number; readonly file?: string; readonly origin?: never }
-  | {
-      readonly line: number;
-      readonly column: number;
-      readonly file?: never;
-      readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }>;
-    }
-  | {
-      readonly line?: never;
-      readonly column?: never;
-      readonly file?: never;
-      readonly origin: Extract<IrSourceMapOrigin, { kind: "generated" }>;
-    };
+export type { IrSiteId } from "./site-id.js";
 
 export interface IrInstrBase {
   /** SSA def produced by this instr. `null` for void instrs. */
@@ -321,6 +304,8 @@ export type IrBinop =
   | "f64.mul"
   | "f64.div"
   | "f64.copysign"
+  // (#8495) The same on two numbers side by side, a `v128`. Only a backend that has them asks for them (`widen-loops.ts`).
+  | `f64x2.${"add" | "sub" | "mul" | "div"}`
   // f64 comparison → i32 (bool)
   | "f64.eq"
   | "f64.ne"
@@ -413,6 +398,8 @@ export type IrBinop =
  */
 export type IrUnop =
   | "f64.neg"
+  // (#8495) One number as both of a `v128`.
+  | "f64x2.splat"
   // (#3214 A) Bit-exact caller-side sNaN sentinel for expression defaults.
   | "f64.reinterpret_i64"
   // Reverse bit-cast used by a lifted closure to recognize that sentinel.
@@ -622,6 +609,8 @@ export interface IrInstrStringConst extends IrInstrBase {
   readonly kind: "string.const";
   /** Raw JS string; the lowerer treats `value.length` as UTF-16 code units. */
   readonly value: string;
+  /** (#9555) `value` is an error's message and may name a source line: no pass over one function may read it. */
+  readonly message?: true;
   /**
    * Exact immutable storage selected during final program preparation.
    *
@@ -1147,6 +1136,8 @@ export const IN_BOUNDS: IrVecAccess = Object.freeze({ inBounds: true });
  * against the vec struct's data array's element type).
  *
  * Lowering: `<emit vec>; struct.get $vec data; <emit index>; array.get $arr`.
+ *
+ * (#8495) With a `v128` as its result it reads two numbers, at `index` and behind it. `vec.set` of a `v128` stores two.
  */
 export interface IrInstrVecGet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.get";
