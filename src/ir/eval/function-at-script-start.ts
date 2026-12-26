@@ -5,11 +5,11 @@ import { textMark } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { fitsProgram } from "./expected-texts.js";
+import type { FunctionKeyword } from "./function-kinds.js";
 import {
   certainDeclaration,
   declarationOfTexts,
   functionLeavingItsScope,
-  type FunctionKeyword,
   hasFunctionText,
   sourceTextOfTexts,
 } from "./function-site-texts.js";
@@ -94,7 +94,7 @@ function functionExpression(
   keyword: FunctionKeyword,
   rewrite: EvalRewrite,
 ): string | undefined {
-  const code = withOwnEvals(declaration.getText(), rewrite, true);
+  const code = withOwnEvals(declaration.getText(), rewrite, "function");
   if (hasDirectEval(code)) return undefined;
   const mark = textMark(sourceTextOfTexts(texts, keyword));
   return `({ anonymous: ${code.replace(`${keyword} anonymous`, () => `${keyword} ${mark}`)} }).anonymous`;
@@ -107,7 +107,7 @@ function textsWithOwnEvals(
   rewrite: EvalRewrite,
 ): readonly string[] | undefined {
   const text = declaration.getText();
-  const code = withOwnEvals(text, rewrite, true);
+  const code = withOwnEvals(text, rewrite, "function");
   const head = text.slice(0, declaration.body!.getStart() - declaration.getStart() + "{\n".length);
   if (code === text || !code.startsWith(head) || hasDirectEval(code)) return undefined;
   return [...texts.slice(0, -1), textMark(sourceTextOfTexts(texts, "function")) + code.slice(head.length, -2)];

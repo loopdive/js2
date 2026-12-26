@@ -733,6 +733,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.proxy-handler",
   "js.object.create-linked",
   "js.object.proxy-link",
+  "js.object.link-proxy",
   "js.object.proxy-callable",
   "js.object.proxy-revoke",
   "js.object.create-promise",
@@ -799,6 +800,10 @@ export const OWN_KEY_LIST_CONTRACTS = Object.keys(OWN_KEY_LISTS) as readonly Own
 /** (#8644) The lists a built-in's non-enumerable keys belong to: the realm must hold every key of the object they read. */
 export const WHOLE_KEY_LIST_CONTRACTS: readonly string[] = OWN_KEY_LIST_CONTRACTS.filter(
   (contract) => OWN_KEY_LISTS[contract].keys !== "enumerable-strings",
+);
+/** (#9011) The lists the names of an object are part of. */
+export const STRING_KEY_LISTS: readonly string[] = OWN_KEY_LIST_CONTRACTS.filter(
+  (contract) => OWN_KEY_LISTS[contract].keys !== "symbols",
 );
 /** The own-key list `owner.method` answers, if it answers one. */
 export const ownKeyListOf = (owner: "Object" | "Reflect", method: string | undefined): OwnKeyListContract | undefined =>
@@ -1070,6 +1075,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.proxy-handler",
   "native.js.object.create-linked",
   "native.js.object.proxy-link",
+  "native.js.object.link-proxy",
   "native.js.object.proxy-callable",
   "native.js.object.proxy-revoke",
   "native.js.object.create-promise",

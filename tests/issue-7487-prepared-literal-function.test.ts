@@ -109,18 +109,11 @@ describe("#7487 — the function site predicate", () => {
     expect(functionTexts(source)).toEqual([]);
   });
 
-  // The parse and the shared check do not report these; the compile's own gates do on the joined source, as for an
-  // eval text, so no source joins and the call keeps the built-in `Function`'s refusal.
+  // The parse and the shared check do not report these. (#9378, #9563) The rewrite of a call asks the compile's own gates
+  // and the parser of the engine.
   it.each([
     ["`super` outside a method", 'Function("super.x")'],
     ["`super` through an arrow", 'Function("return () => super.x")'],
-  ])("an early error only the compile's gates report: %s", async (_label, source) => {
-    for (const [, settings] of SETTINGS)
-      expect(errorsOf(await compile(source, settings, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
-  });
-
-  // (#9378) The rewrite of a call asks those gates, where no caller could make the text valid.
-  it.each([
     ['`"use strict"` with non-simple parameters', `Function("a = 1", "'use strict'")`],
     ["a duplicate label", 'Function("l: l: ;")'],
     ["strict `with`", `Function("'use strict'; with (o) {}")`],

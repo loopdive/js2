@@ -52,6 +52,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   exceptionKindExport: refused(undefined, false),
   hostServices: refused(INTERNAL),
   jsStringBuiltins: "read",
+  hideTime: "forwarded",
   testRuntime: refused(undefined, false),
   strictNoHostImports: "no effect", // The module imports nothing.
   runtimeEvalProvider: "no effect", // The same: code from a text throws.
@@ -89,6 +90,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // The output's form.
   prefer: "forwarded",
+  laneWidth: "forwarded",
   optimize: "read",
   preserveDebugNames: "read",
   performanceReport: "read",
