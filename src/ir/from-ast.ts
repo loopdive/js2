@@ -6819,7 +6819,9 @@ function lowerClosureCall(
     }
     args.push(argVal);
   }
-  if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
+  // (#9173) No callee of a known call, whose value is dynamic here, reads its count.
+  if (cx.builder.typeOf(callee).kind !== "dynamic" && cx.resolver?.closuresReadArgumentsEntry?.())
+    cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
   return cx.builder.emitClosureCall(
     functionObjects.knownCallee(callee, signature, cx.builder),

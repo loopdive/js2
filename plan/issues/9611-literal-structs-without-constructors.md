@@ -81,3 +81,11 @@ compile time only.
 
 **Second review** (fresh context, 2026-12-26, about 40 programs, on the join with PRs 9315 and 9356): the merges lost nothing.
 `next` lent to another generator ended the program; that is `#step` above, with seven tests. The two rules for parents are one now.
+
+## Calls of known closures do not publish their argument count (2026-12-26)
+
+Main's #9173 (PR 9444) makes calls whose every callee is known. `lowerClosureCall` published the argument count for them as well when
+any function of the program reads `arguments`, though no such callee does. The publication made the call context count as shared, so
+the direct entries of method names with several implementations (#8878) were left out. Now only other calls publish it. The row "each
+call enters one function per set of candidates" of `tests/issue-8878-polymorphic-method-calls.test.ts` gives its six methods a use of
+`this`: without one they are known closures by now, and are called directly.
