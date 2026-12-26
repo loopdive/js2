@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8537) Loops over the places of a vector: i32 indices that need no check, since the loop itself bounds them. */
 import type { IrFunctionBuilder } from "../builder.js";
-import { type IrLabelId, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { irBool } from "../numeric/boolean-brand.js";
+import { IN_BOUNDS, type IrLabelId, irVal, type IrType, type IrValueId } from "../nodes.js";
 
 export const I32: IrType = irVal({ kind: "i32" });
 
@@ -44,6 +45,19 @@ export function placeLoop(
     loopLabel,
   });
   return slot;
+}
+
+/**
+ * (#9562) The parts of a loop over the numbers of `vector`. It asks for the length before each step, as the iterator of
+ * an array does.
+ */
+export function numbersInTurn(b: IrFunctionBuilder, vector: IrValueId) {
+  const place = declarePlace(b, "__forof_i", i32(b, 0));
+  return {
+    cond: () => b.emitBinary("i32.lt_s", b.emitSlotRead(place), b.emitVecLenI32(vector), irBool()),
+    element: () => b.emitVecGet(vector, b.emitSlotRead(place), irVal({ kind: "f64" }), IN_BOUNDS),
+    update: () => b.emitSlotWrite(place, b.emitBinary("i32.add", b.emitSlotRead(place), i32(b, 1), I32)),
+  };
 }
 
 /** An i32 slot that holds `start`. */

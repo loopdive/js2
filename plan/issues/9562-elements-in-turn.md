@@ -4,8 +4,8 @@ title: "Loop over the elements of a number vector, add up popped elements, use e
 status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
-completed: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: s
 complexity: M
@@ -18,6 +18,9 @@ es_edition: multi
 goal: performance
 related: [8369, 8537, 9237, 9238, 9393]
 depends_on: [9393]
+# 2026-12-26: hooks only, 30 lines; the proofs and the loop are in src/ir/dynamic and src/ir/arrays.
+loc-budget-allow:
+  - src/ir/from-ast.ts
 ---
 
 # #9562 — Loop over the elements of a number vector, add up popped elements, use elements as indexes
@@ -68,6 +71,14 @@ arrays, each the key of the next, took 21 s to compile. Both are fixed: that pro
 
 A second review found no wrong answer, but more arrays that are vectors reach an old fault: `monomorphize` cloned a
 function that neither reads its parameter nor returns anything, and then aborted. It now leaves such a function alone.
+
+Merged with main on 2026-12-26, where the types of JavaScript files come from js2's own flow (#9554). Two repairs were
+needed:
+
+- `src/ir/functions/found-types.ts`: the element that a `for-of` head names, and what an array's `pop` and `shift`
+  answer, are numbers that may be missing, as an element read under a key already was.
+- A program with an object literal that is a struct and `a.pop()` on a number vector did not compile, on main too: the
+  facts of the whole program took the call for theirs. Four tests of #8369 failed for that reason and pass again.
 
 ## Not covered
 
