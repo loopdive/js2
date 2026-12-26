@@ -3,11 +3,11 @@
 // (#9316) The program inside the `js2` executable, which scripts/build-js2-executable.mjs makes: `js2 file.js` runs a
 // JavaScript file like the command line of any other engine. The build runs this file once and stores the started
 // compiler, so that a start of the executable does not load it again.
-import { writeSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { startupSnapshot } from "node:v8";
 import { preloadLibFiles } from "../src/checker/index.ts";
-import { HOST_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
 import { buildProgram, compileProgram, runProgram } from "../src/run/run-program.ts";
 import { cacheFolder, openProgramCache } from "../src/run/program-cache.ts";
@@ -15,8 +15,7 @@ import { withStoredBuilds } from "../src/run/stored-builds.ts";
 import { loadMachineCode, withStoredMachineCode } from "../src/run/stored-machine-code.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
 import { isBuildPreference } from "../src/shared/contracts/build-preference.ts";
-import { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
+import { EXECUTABLE_IMAGES, EXECUTABLE_LIBRARIES } from "./lib/executable-libraries.mjs";
 
 const USAGE = `Usage: js2 [--module] [--prefer <p>] [--keep-warm <s>] [--cache] [--times] <file.js>
 
@@ -92,18 +91,21 @@ async function main(args) {
 // The compiler reads what the built-ins are from the TypeScript package, which is not beside the executable.
 preloadLibFiles(TYPESCRIPT_LIBRARY);
 
-// Compiled here once, instead of from its text for every program that names it.
-const supplies = { libraries: [], images: [] };
+/** The library `name`, which the build compiled. It stays bytes until it is asked for, as every start loads what is here. */
+function compiled(name) {
+  const bytes = readFileSync(join(process.env.JS2_COMPILED_LIBRARIES, name));
+  let library;
+  return () => (library ??= decodeLibrary(bytes));
+}
+
+const supplies = {
+  libraries: EXECUTABLE_LIBRARIES.map(([name, { library, text }]) => {
+    return { library, kind: "compiled", load: compiled(name), text };
+  }),
+  images: EXECUTABLE_IMAGES.map(([name, source]) => ({ source, load: compiled(name) })),
+};
+
 async function prepare() {
-  // A program goes on the first that holds what it needs, so the small one stands first.
-  for (const source of [HOST_IMAGE, WEB_IMAGE]) {
-    const compiled = decodeLibrary(await compileRealmLibrary(source.text));
-    supplies.images.push({ source, load: () => compiled });
-  }
-  for (const { library, text } of TEST262_REALM_LIBRARIES) {
-    const compiled = decodeLibrary(await compileRealmLibrary(text));
-    supplies.libraries.push({ library, kind: "compiled", load: () => compiled, text });
-  }
   // What the first compile reads and builds is stored with it.
   const first = "console.log('' + [1].map((x) => x + 1));";
   const { success, errors } = await compileProgram(
