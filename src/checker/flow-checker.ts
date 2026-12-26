@@ -64,7 +64,7 @@ export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findT
     const closure = knownClosureOf(node);
     if (closure) return closure.result === "number" ? typeOf.number : any;
     const callee = calleeOf(node);
-    // The flow sees one file.
+    // The flow may see one file only.
     if (callee && ts.isFunctionDeclaration(callee) && (callee.type || callee.getSourceFile() !== node.getSourceFile()))
       return isInJavaScriptFile(callee) ? resultOf(callee) : checker.getTypeAtLocation(node);
     return typed(inFile(node).ofValue(node));
