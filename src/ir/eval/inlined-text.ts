@@ -18,11 +18,12 @@ import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { type DeclarationEdits, declarationEdits } from "./eval-declaration-edits.js";
-import { dependsOnText, type NamePlace, placeNames, statementRunningOnce } from "./eval-name-places.js";
+import { dependsOnText, mayRunAgain, type NamePlace, placeNames, statementRunningOnce } from "./eval-name-places.js";
 import { type EvalRewrite, heldBuiltin, runAtScriptStart } from "./eval-rewrite.js";
-import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
+import { discardsValue, evalTextSite, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
 import { globalArgumentsStores, sloppyFunctionCall } from "./sloppy-function-call.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
+import { textWithOwnTemplates } from "./templates-of-run.js";
 import { bindsTheSameAtCall, callerBody, hasOtherMeaningInCaller, namesLaterParameter } from "./text-at-call.js";
 
 const NONE: ReadonlySet<string> = new Set();
@@ -36,10 +37,12 @@ export type TextKind = "eval" | "guess" | "value" | "script";
 /** What runs the text of `site` in place of `call`; undefined where nothing there means the same. */
 export function inlinedText(
   call: ts.CallExpression,
-  site: EvalTextSite,
+  given: EvalTextSite,
   rewrite: EvalRewrite,
   kind: TextKind,
 ): string | undefined {
+  const site = siteOfRun(call, given, rewrite);
+  if (!site) return undefined;
   const { script, text, direct } = site;
   const { facts, fresh, late, ownEval, declaring } = rewrite;
   const isEval = kind !== "script";
@@ -90,6 +93,23 @@ export function inlinedText(
   return atScript
     ? runAtScriptStart(rewrite, arrowBodyOf(script, used, declarations))
     : runInPlace(script, used, declarations);
+}
+
+/**
+ * `site` with the template objects of its own that each run of its text has, where there may be more than one run.
+ * `around` is the call that the site was made with.
+ */
+export function siteOfRun(
+  call: ts.CallExpression,
+  site: EvalTextSite | undefined,
+  rewrite: EvalRewrite,
+  around = call,
+): EvalTextSite | undefined {
+  // A field's initializer runs for each instance.
+  const runsAgain = () =>
+    mayRunAgain(call, call.getSourceFile()) || ts.findAncestor(call, ts.isPropertyDeclaration) !== undefined;
+  if (!site?.text.includes("`") || !runsAgain()) return site;
+  return evalTextSite(call, site.direct, textWithOwnTemplates(site.text, rewrite), around);
 }
 
 /** The text as an expression in the scopes of its call. */

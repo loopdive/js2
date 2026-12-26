@@ -21,7 +21,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
-import { inspectReceiverSites } from "./receiver-helper-sites.js";
+import { type inspectReceiverSites } from "./receiver-helper-sites.js";
 import type { HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -205,6 +205,7 @@ export function reserveFourCopySlots(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   layout: ReturnType<typeof helperLayout>,
+  calls: typeof inspectReceiverSites,
 ): string[] {
   const target = slots.records?.copyFour;
   if (target === undefined) return [];
@@ -212,7 +213,7 @@ export function reserveFourCopySlots(
   const added = new Set<number>();
   const batches = new Map<string, number[]>();
   for (const fn of mod.functions)
-    inspectReceiverSites(fn, (ops, i, op) => {
+    calls(fn, (ops, i, op) => {
       if (!matches(op, target)) return;
       const keys = literalKeys(mod, slots, ops, i);
       if (!keys) return;

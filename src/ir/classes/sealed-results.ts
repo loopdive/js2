@@ -39,6 +39,7 @@ export function chainedResults(
   facts: SealedFacts,
   resultOf: (callable: SealedCallable) => SlotStorage | undefined,
   isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
+  isOperator: (call: ts.CallExpression) => boolean,
 ): ReadonlyMap<SealedCallable, SlotStorage> {
   const chains = new Map<SealedCallable, Chain>();
   const chainOf = (callable: SealedCallable): Chain => {
@@ -58,6 +59,8 @@ export function chainedResults(
   for (const [callable, { calls }] of facts.bodies) {
     if (ts.isClassLike(callable.fn)) continue; // the code of its fields returns nothing
     for (const call of tailCallsOf(callable.fn, isStrict(callable.fn))) {
+      // It runs no function of the program, so that the frame does not matter to it.
+      if (ts.isCallExpression(call) && isOperator(call)) continue;
       const known = ts.isCallExpression(call) ? calls.get(call) : undefined;
       if (!known) chainOf(callable).isOpen = true;
       for (const { callable: callee } of known?.targets ?? []) link(callable, callee);
