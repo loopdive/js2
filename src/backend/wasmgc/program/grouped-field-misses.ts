@@ -10,7 +10,7 @@ import {
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -18,6 +18,7 @@ import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { projectionRewriter } from "./closed-projection.js";
 import { matchPredicate } from "./guarded-field-predicates.js";
 import { guardedBridge, type ReceiverPairTransfers, type passReceiverArguments } from "./receiver-arguments.js";
 import { MIN_TYPED_HITS, type preparedGuardedCallHeat } from "./call-target-profile.js";
@@ -787,22 +788,24 @@ export function groupGuardedFieldMisses(
   // it here too. The non-null data value is exactly its original scratch.
   return (hits: readonly { original: number; hit: number }[]) => {
     const shared = new Map(hits.map(({ original, hit }) => [original, hit]));
+    const sharing = new Map<NeutralInstr[], NeutralInstr[]>();
     for (const { body, guard, method, inputs, subject } of sharedHits) {
       const hit = shared.get(guard.entry);
       if (hit === undefined) continue;
       const invoke = call(hit);
       pairTransfers?.redirect(body.at(-1), invoke, [1, ...guard.inputs]);
-      body.splice(
-        0,
-        body.length,
+      sharing.set(body, [
         get(method),
         objectAs(guard.self),
         ...guard.inputs.map((i) => get(inputs[i]!)),
         get(subject),
         invoke,
         ...(guard.boxed ? [call(box)] : []),
-      );
+      ]);
     }
+    const rewrite = projectionRewriter((ops, child) => sharing.get(ops) ?? ops.map((op) => rewriteChildren(op, child)));
+    for (const [index, fn] of mod.functions.entries())
+      if (guarded(fn.body)) mod.functions[index] = withBody(fn, rewrite(fn.body));
     for (const { index, original, guard } of recoveries.values()) {
       const hit = shared.get(guard.entry);
       if (hit !== undefined) {

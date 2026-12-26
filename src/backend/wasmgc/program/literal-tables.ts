@@ -12,8 +12,9 @@ import {
   NATIVE_OBJECT_INITIAL_CAPACITY as capacity,
 } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -198,17 +199,14 @@ export function populateLiteralTables<M extends Module>(mod: M, d: LiteralTableS
       : undefined;
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
+  const makesLiterals = callersOf(mod, [literal]);
+  const setsElements = callersOf(mod, [d.element]);
   const functions = mod.functions.map((fn, index) => {
     if (!program.has(index)) return fn;
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return fn;
-    let hasLiteral = false,
-      fields = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (literal !== undefined && match(op, literal)) hasLiteral = true;
-      if (d.element !== undefined && match(op, d.element)) fields = true;
-    });
-    if (!hasLiteral && !fields) return fn;
+    const fields = setsElements(fn.body);
+    if (!fields && !makesLiterals(fn.body)) return fn;
     const first = sig.params.length + fn.locals.length;
     let temps = 0;
     const rewrite = projectionRewriter((ops, child) => {

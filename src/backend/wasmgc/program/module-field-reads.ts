@@ -49,7 +49,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
   const sites = new WeakMap<NeutralInstr[], Map<number, Root>>();
   const affected = new Set<number>();
   const writes = new Map<number, Set<number>>();
-  const readsFields = callersOf(mod, new Set([fused]));
+  const readsFields = callersOf(mod, [fused]);
   for (const [index, fn] of mod.functions.entries()) {
     if (!readsFields(fn.body) && !containsAny(fn.body, "global.set")) continue;
     const seen = new WeakSet<NeutralInstr[]>();

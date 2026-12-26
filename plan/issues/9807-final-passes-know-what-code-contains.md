@@ -50,8 +50,10 @@ and each walks every function to find it. For Acorn that is 335,560 instructions
 2026-12-26, against the head of #9783 and #9794 (`59378c10d`):
 
 - 805 of 805 programs give the same output, and the code of Acorn behind the final passes is the same.
-- The final passes alone, on the captured neutral code of Acorn, both versions side by side, six runs each: 6.3 s before,
-  5.6 s after on average (5.9 to 7.0 and 5.3 to 6.0).
+- The final passes alone, on the captured neutral code of Acorn, both versions side by side, three runs each: 5.5, 5.8 and
+  6.0 s before, 4.5, 4.7 and 5.4 s after.
+- `groupGuardedFieldMisses` filled in the bodies of shared hits after they were part of a function, so an answer from
+  before would be out of date. It makes new bodies now; a test asks before and after.
 
 ### Why no answers per pass
 
@@ -63,3 +65,4 @@ the facts. No pass takes more than 0.7 s, so each one would gain little for that
 
 - `carryLocalReferenceFacts` (0.7 s) looks at every function; it is worked on elsewhere.
 - Passes that ask for a field of one type (`record.get` of a closure's bag) still walk: nearly every function has one.
+- `observeCalls` in `receiver-helper-sites.ts` reads the list of call sites that the receiver layout has made already.

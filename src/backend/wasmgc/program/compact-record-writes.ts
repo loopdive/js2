@@ -75,7 +75,7 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
   const keyOf = setKeys(mod);
   const helpers = new Map<number, number>();
   const extra: WasmFunction<NeutralInstr>[] = [];
-  const writes = callersOf(mod, new Set([setter]));
+  const writes = callersOf(mod, [setter]);
   const functions = mod.functions.map((fn, index) => {
     if (index === setter || !writes(fn.body)) return fn;
     const literalOf = literalOperands(fn);

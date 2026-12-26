@@ -36,7 +36,7 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage<Neutral
   let createBudget = maxCreates;
   const target = (op: NeutralInstr | undefined) =>
     op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
-  const calls = callersOf(mod, new Set([factory, ...reads.keys()]));
+  const calls = callersOf(mod, [factory, ...reads.keys()]);
   const functions = mod.functions.map((fn, index) => {
     if (index === fused || index === factory || reads.has(index) || !calls(fn.body)) return fn;
     const type = types[fn.typeIdx]?.definition;

@@ -495,7 +495,7 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
     }
     return { ...fn, body: rewrite(fn.body), locals };
   }
-  const binds = callersOf(mod, new Set([binder]));
+  const binds = callersOf(mod, [binder]);
   for (const [i, fn] of mod.functions.entries()) {
     if (binds(fn.body)) functions[i] = rewriteFunction(fn);
   }

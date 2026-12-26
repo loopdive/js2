@@ -292,7 +292,7 @@ export function receiverHelperSites(
   if (mod.imports.length || !indices.size) return sites;
   const types = indexPhysicalTypes(mod.types).entries;
   const helpers = new Map<number, Helper>();
-  const looksUp = callersOf(mod, new Set([slots.findOwn]));
+  const looksUp = callersOf(mod, [slots.findOwn]);
   for (const [i, fn] of mod.functions.entries()) {
     const sig = types[fn.typeIdx]?.definition;
     if (fn.exported || sig?.kind !== "func" || !sig.params.some((t) => t.kind === "anyref") || !looksUp(fn.body))

@@ -258,7 +258,7 @@ export function specializeBoundFourCopies<M extends PhysicalModuleStorage<Neutra
     helpers.set(id, created);
     return created;
   };
-  const copies = callersOf(mod, new Set([target]));
+  const copies = callersOf(mod, [target]);
   const functions = mod.functions.map((fn) => {
     if (!copies(fn.body)) return fn;
     let changed = false;

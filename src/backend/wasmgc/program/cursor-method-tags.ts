@@ -105,6 +105,8 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
   const calls = callersOf(mod, own);
   const holds = holdersOf(mod, own);
   for (const [owner, fn] of mod.functions.entries()) {
+    // Counted here: writes to the parameters of the cursor's own functions, allocations with a tag, writes of a bag, and
+    // every use of one of those functions.
     if (!own.has(owner) && !containsAny(fn.body, "record.new", "record.set") && !calls(fn.body) && !holds(fn.body))
       continue;
     const pending = new Set([fn.body]);

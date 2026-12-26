@@ -14,6 +14,7 @@ import {
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { bodyContents, callersOf } from "../src/wasm/physical/body-contents.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
@@ -544,10 +545,13 @@ it("shares each reached hit and stops before a nested alias write", () => {
       const { mod, group, moduleBinder, boolean, paired } = groupFixture(terminal);
       if (optimized) {
         const finish = groupGuardedFieldMisses(mod, s, binder, moduleBinder, comparator, boolean, paired);
+        // A pass that asks what the group contains before the hits are shared must get another answer afterwards (#9807).
+        bodyContents(mod.functions[group]!.body);
         const hits = specializeGuardedFieldPredicates(mod, s, binder, comparator, paired);
         finish?.(hits ?? []);
         const hit = hits?.[0]?.hit;
         expect(hit).toBeDefined();
+        expect(callersOf(mod, [hit])(mod.functions[group]!.body)).toBe(true);
         let direct = 0;
         walkInstructionDag(mod.functions[group]!.body, (op) => {
           if (op.op === "call" && op.funcIdx === hit) direct++;

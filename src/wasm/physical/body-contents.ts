@@ -60,15 +60,16 @@ export const containsAny = (body: Body, ...ops: Op[]): boolean => {
   return ops.some((op) => contents.ops.has(op));
 };
 
-type Targets = Pick<ReadonlySet<number>, "has">;
+/** Resolved function indices; one that is `undefined` stands for no function. */
+type Targets = Pick<ReadonlySet<number>, "has"> | readonly (number | undefined)[];
 
-const naming =
-  (part: "callees" | "values") =>
-  (mod: PhysicalModuleStorage<unknown>, targets: Targets) =>
-  (body: Body): boolean => {
-    for (const handle of bodyContents(body)[part]) if (targets.has(physicalFunctionIndex(mod, handle))) return true;
+const naming = (part: "callees" | "values") => (mod: PhysicalModuleStorage<unknown>, targets: Targets) => {
+  const wanted = "has" in targets ? targets : new Set(targets);
+  return (body: Body): boolean => {
+    for (const handle of bodyContents(body)[part]) if (wanted.has(physicalFunctionIndex(mod, handle))) return true;
     return false;
   };
+};
 
 /** Tells whether a body calls a function of `mod` whose resolved index is one of `targets`. */
 export const callersOf = naming("callees");

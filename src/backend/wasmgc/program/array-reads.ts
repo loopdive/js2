@@ -86,7 +86,7 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
     if (sameLocal(ops[i - 3], ops[i - 1]) && isRead(ops[i]!, general.get)) return general.get;
     return;
   };
-  const reads = callersOf(mod, new Set([general.fused, general.get]));
+  const reads = callersOf(mod, [general.fused, general.get]);
   const functions = mod.functions.map((fn, index) => {
     if (index === general.get || index === general.fused) return fn;
     if (!reads(fn.body)) return fn;

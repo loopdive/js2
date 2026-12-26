@@ -150,10 +150,7 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
   const isUnbox = (op?: NeutralInstr) => call(op, slots.unboxNumber);
   const isPrimitiveTest = (op: NeutralInstr) =>
     op.op === "object.is_null" || (op.op === "call" && primitive.has(physicalFunctionIndex(closed, op.funcIdx)));
-  const takesNumbers = callersOf(
-    closed,
-    new Set([slots.unboxNumber, ...(slots.codeUnitAt === undefined ? [] : [slots.codeUnitAt])]),
-  );
+  const takesNumbers = callersOf(closed, [slots.unboxNumber, slots.codeUnitAt]);
   const codeUnits = new Map<CodeUnitUse, number>();
   return {
     signature,
@@ -162,7 +159,7 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     isUnbox,
     isPrimitiveTest,
     /** Whether a body can test a value for being a Number or box one. */
-    testsOrBoxes: callersOf(closed, new Set([slots.isNumber, ...(boxNumber === undefined ? [] : [boxNumber])])),
+    testsOrBoxes: callersOf(closed, [slots.isNumber, boxNumber]),
     /** Whether a body can turn a value or a code unit into an f64, or an integer into one and back. */
     readsNumbers: (body: readonly NeutralInstr[]) => containsAny(body, "f64.convert_i32_s") || takesNumbers(body),
     isCodeUnitAt: (op?: NeutralInstr) => slots.codeUnitAt !== undefined && call(op, slots.codeUnitAt),

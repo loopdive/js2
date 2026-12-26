@@ -271,7 +271,7 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
     return previous.value;
   };
   const counts = new Map<number, number>();
-  const writers = callersOf(mod, new Set([setter.target]));
+  const writers = callersOf(mod, [setter.target]);
   for (const caller of mod.functions)
     if (writers(caller.body))
       inspectReceiverSites(caller, (ops, i, op) => {
@@ -309,6 +309,9 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
 
   return {
     ...mod,
-    functions: [...mod.functions.map((caller) => withBody(caller, rewrite(caller.body))), ...extra],
+    functions: [
+      ...mod.functions.map((caller) => (writers(caller.body) ? withBody(caller, rewrite(caller.body)) : caller)),
+      ...extra,
+    ],
   };
 }

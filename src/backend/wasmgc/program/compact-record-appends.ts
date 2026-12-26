@@ -268,7 +268,7 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<N
   const cacheSlots = new Map<string, number>();
   const functions = [...mod.functions];
   const prologue = receiverPrologue(mod, d, types);
-  const appends = callersOf(mod, new Set([setter]));
+  const appends = callersOf(mod, [setter]);
   const predicted = mod.functions.map((fn, index) => {
     const sites: (Site & { ordinal: number; grouped: boolean })[] = [];
     if (!appends(fn.body)) return sites;

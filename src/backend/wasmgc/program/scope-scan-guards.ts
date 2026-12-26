@@ -260,7 +260,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
   >();
   const elementField = slots.cursor?.scopeField;
   const visited = new WeakSet<NeutralInstr[]>();
-  const probes = callersOf(mod, new Set([probe]));
+  const probes = callersOf(mod, [probe]);
   for (const fn of mod.functions) {
     if (!probes(fn.body) && !containsAny(fn.body, "record.new")) continue;
     const lists = new Set([fn.body]);
@@ -339,6 +339,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
   const rewrite = projectionRewriter((ops, child) =>
     ops.map((op) => replacements.get(op) ?? rewriteChildren(op, child)),
   );
-  for (const [index, fn] of mod.functions.entries()) functions[index] = withBody(fn, rewrite(fn.body));
+  for (const [index, fn] of mod.functions.entries())
+    if (probes(fn.body)) functions[index] = withBody(fn, rewrite(fn.body));
   return { ...mod, functions };
 }

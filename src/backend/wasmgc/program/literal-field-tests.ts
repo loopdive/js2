@@ -380,7 +380,7 @@ export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
     op?.op === "object.is_null" ||
     (op?.op === "object.is" && op.type === SMALL_INTEGER) ||
     (test.isNumber !== undefined && match(op, test.isNumber));
-  const readsFields = callersOf(mod, new Set([fused]));
+  const readsFields = callersOf(mod, [fused]);
   const functions = mod.functions.map((fn) => {
     if (!readsFields(fn.body)) return fn;
     let changed = false;
@@ -477,7 +477,7 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
   const test = slots.fieldTest;
   if (!test || predicate === undefined) return mod;
   const match = directCallMatcher(mod);
-  const testsFields = callersOf(mod, new Set([predicate]));
+  const testsFields = callersOf(mod, [predicate]);
   const roots = new Map<number, Set<number>>();
   const candidates = new Map<number, Map<NeutralInstr[], Map<number, number>>>();
   for (const [id, fn] of mod.functions.entries()) {

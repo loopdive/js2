@@ -385,15 +385,18 @@ export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
       const d = factories.get(op);
       if (d && d.state === state && d.initialize === initialize) candidates.add(d);
     }
-    if (op.op === "function.value") enter(index(op.function));
   };
-  for (const global of mod.globals) walkInstructionDag(global.init, expose);
+  const enterValues = (ops: NeutralInstr[]) => {
+    for (const handle of bodyContents(ops).values) enter(index(handle));
+  };
+  for (const global of mod.globals) {
+    enterValues(global.init);
+    walkInstructionDag(global.init, expose);
+  }
   for (const [id, fn] of mod.functions.entries()) {
     if (fn.exported) enter(id);
-    if (!containsAny(fn.body, "record.new", "global.set")) {
-      for (const handle of bodyContents(fn.body).values) enter(index(handle));
-      continue;
-    }
+    enterValues(fn.body);
+    if (!containsAny(fn.body, "record.new", "global.set")) continue;
     let valid = true;
     walkInstructionDag(fn.body, (op) => {
       expose(op);

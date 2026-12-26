@@ -403,7 +403,7 @@ function outlineCheckedArms<M extends PhysicalModuleStorage<NeutralInstr>>(
   if (probe === undefined || mod.imports.length) return mod;
   const entries = indexPhysicalTypes(mod.types).entries;
   const call = directCallMatcher(mod);
-  const probes = callersOf(mod, new Set([probe]));
+  const probes = callersOf(mod, [probe]);
   const groups: ReturnType<typeof collect> = new Map();
   for (const [index, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
@@ -571,7 +571,7 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
     group.sites.push(site);
   }
   const constructs = (op: NeutralInstr | undefined) => match(op, ctor);
-  const callsConstructor = callersOf(mod, new Set([ctor]));
+  const callsConstructor = callersOf(mod, [ctor]);
   const callAndThrow = 2 + indexBytes(ctor) + indexBytes(resource.tag);
   for (const [functionIndex, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;

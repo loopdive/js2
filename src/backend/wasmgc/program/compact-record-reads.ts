@@ -119,7 +119,7 @@ export function compactReadPositions(
   for (const keys of layouts) keys.forEach((key, position) => observe(constructors, key, position));
 
   const matches = directCallMatcher(mod);
-  const initializes = callersOf(mod, new Set(d.initializers));
+  const initializes = callersOf(mod, d.initializers);
   for (const fn of mod.functions) {
     if (!initializes(fn.body)) continue;
     const literalOf = literalOperands(fn);
@@ -236,7 +236,7 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
       counts.set(key.index, (counts.get(key.index) ?? 0) + 1);
     }
   };
-  const reads = callersOf(mod, new Set([fused]));
+  const reads = callersOf(mod, [fused]);
   for (const [i, fn] of mod.functions.entries()) if (i !== fused && reads(fn.body)) scan(fn.body);
   if (![...counts.values()].some((count) => count >= 2)) return mod;
 
