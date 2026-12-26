@@ -27,6 +27,8 @@ export interface RealmLibrary {
   readonly holder?: string;
   /** (#9264) Too much code to join on a guess: a name in a text that the program composes at run time brings it not. */
   readonly isLarge?: true;
+  /** (#9315) Its code may freeze the realm's built-ins while the program runs. */
+  readonly freezesBuiltIns?: true;
 }
 
 /** What a program does with the global object. */

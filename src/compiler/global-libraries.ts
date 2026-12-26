@@ -21,7 +21,11 @@ const HOST_LIBRARIES: readonly SourceSupply[] = [
 
 /** (#9628) What the language has beyond the realm that the compiler itself writes. */
 const LANGUAGE_LIBRARIES: readonly SourceSupply[] = [
-  librarySupply("joint-iteration", JOINT_ITERATION, [], { members: ["zip", "zipKeyed"], holder: "Iterator" }),
+  librarySupply("joint-iteration", JOINT_ITERATION, [], {
+    members: ["zip", "zipKeyed"],
+    holder: "Iterator",
+    inner: ["Iterator.zip", "Iterator.zipKeyed"],
+  }),
 ];
 
 export const GLOBAL_LIBRARIES: readonly SourceSupply[] = [
