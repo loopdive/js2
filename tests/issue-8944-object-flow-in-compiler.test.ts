@@ -68,7 +68,7 @@ const LAYOUTS: Record<string, string[]> = {
   "layout-conditional-store": [],
   "layout-converts": ["Money { n int32 }"],
   "layout-converts-unseen": ["Count: use by the built-in Array.prototype.slice"],
-  "layout-default": ["Tree { root^ dynamic??, size^ number? }"],
+  "layout-default": ["Tree { root^ Record<string, any>|Record<string, any>??, size^ number? }"],
   "layout-default-changes": ["Late: `v` can change in the prototype"],
   "layout-early-pattern": [],
   "layout-eval": ["Hidden: code outside the file gets it"],
