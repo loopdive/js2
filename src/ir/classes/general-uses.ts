@@ -9,23 +9,20 @@ import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, isIndexName, SYMBOL } from "../analysis/object-flow/objects.js";
+import { isPrimitive, join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
+import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
-/** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
-export const isPlainKey = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !key.startsWith("#");
-
-/** The key that an access of an instance spells; none for one that is computed or {@link isPlainKey} excludes. */
+/** The key that an access of an instance spells; none for one that is computed or {@link canNameSlot} excludes. */
 export function spelledKey(node: Access): string | undefined {
   const key = api.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
   if (api.isPrivateIdentifier(key)) return key.text;
   const isSpelled = api.isStringLiteralLike(key) || (api.isPropertyAccessExpression(node) && api.isIdentifier(key));
-  return isSpelled && isPlainKey(key.text) ? key.text : undefined;
+  return isSpelled && canNameSlot(key.text) ? key.text : undefined;
 }
 
 /** The function whose `this` and `new.target` the code at `node` means. */
@@ -59,7 +56,7 @@ function hasInnerPattern(pattern: ts.Expression): boolean {
 
 export interface GeneralUses {
   has(object: AbstractObject): boolean;
-  /** Whether it is an instance that `+` converts, which `has` does not count. */
+  /** Whether it is an instance or the object of a literal that `+` converts, which `has` does not count. */
   isAddend(object: AbstractObject): boolean;
 }
 
@@ -72,6 +69,18 @@ export function generalUses(known: KnownTypes, privateNames: Pick<PrivateNames, 
     has: (object) => uses.areAll || uses.found.has(object),
     isAddend: (object) => addends.has(object),
   };
+}
+
+/** Whether the object is an instance or that of a literal; `sealed-layouts.ts` says which of them qualify. */
+const canBeSealed = (object: AbstractObject, flow: KnownTypes["flow"]): boolean =>
+  ["instance", "literal"].some((role) => flow.madeWith(object, role) === object);
+
+/** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
+export function comparesPrototypes({ types, open }: Known, { flow }: KnownTypes): boolean {
+  const isPlain = (object: AbstractObject): boolean =>
+    (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
+    [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+  return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
 }
 
 class Uses {
@@ -92,14 +101,15 @@ class Uses {
     if (node) this.#add(this.known.expression(node));
   }
 
-  /** Uses that show in the objects and not in the code: a prototype, a settled value and a conversion. */
+  /** Uses that show in the objects and not in the code: a prototype, a settled value, an iteration and a conversion. */
   ofObjects(): void {
     const { flow } = this.known;
     for (const object of flow.objects()) {
       this.#add(object.prototypes);
       if (object.name === PROMISE || object.name === "AsyncGenerator") this.#add(object.held());
     }
-    this.#add(only(...flow.conversions.reached((object) => flow.madeWith(object, "instance") === object)));
+    this.#add(join(flow.iterators, flow.thenables));
+    this.#add(only(...flow.conversions.reached((object) => canBeSealed(object, flow))));
   }
 
   readonly visit = (node: ts.Node): void => {
@@ -110,7 +120,8 @@ class Uses {
       this.#addAt(node.expression);
       const { awaitModifier, initializer } = node;
       this.areAll ||= awaitModifier !== undefined || isPatternLiteral(initializer);
-    } else if (api.isSpreadElement(node) || api.isAwaitExpression(node)) this.#addAt(node.expression);
+    } else if (api.isSpreadElement(node) || api.isAwaitExpression(node) || api.isWithStatement(node))
+      this.#addAt(node.expression);
     else if (api.isYieldExpression(node) && node.asteriskToken) this.#addAt(node.expression);
     else if (api.isObjectBindingPattern(node) || api.isArrayBindingPattern(node)) this.#pattern(node);
     api.forEachChild(node, this.visit);
@@ -137,17 +148,8 @@ class Uses {
       this.areAll ||= hasInnerPattern(left);
     }
     if (api.isPrivateIdentifier(left)) this.#addAt(right);
-    if (kind === api.SyntaxKind.InstanceOfKeyword && !this.#comparesPrototypes(this.known.expression(right)))
+    if (kind === api.SyntaxKind.InstanceOfKeyword && !comparesPrototypes(this.known.expression(right), this.known))
       this.#addAt(left);
-  }
-
-  /** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
-  #comparesPrototypes({ types, open }: Known): boolean {
-    const { flow } = this.known;
-    const isPlain = (object: AbstractObject): boolean =>
-      (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
-      [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
-    return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
   }
 
   #pattern(node: ts.BindingPattern): void {

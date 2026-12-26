@@ -4,6 +4,7 @@
  * each source, and a global for what no instance can see change: the `prototype` of a constructor that has the same one
  * in every `new`, and the one function that a method's key always finds. Only the first use looks it up.
  */
+import { buildLimits } from "../../shared/contracts/build-preference.js";
 import type {
   IrBindingId,
   IrFunctionIdentity,
@@ -13,9 +14,10 @@ import type {
 import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
+import { runsOnce } from "../analysis/object-flow/contexts.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
-import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
+import { isPlainLiteral, whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { irDynamic } from "../core/types.js";
@@ -83,11 +85,21 @@ export interface SealedProgramStorage {
 }
 
 /**
- * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something:
- * the source makes objects with a constructor of the program.
+ * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something
+ * that pays: a constructor of the program that `new` runs, or a literal in code that can run again. A build without
+ * optimizers does not look for the literals.
  */
-const mayHaveSealed = (source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker));
+function mayHaveSealed(
+  source: ts.SourceFile,
+  { checker, prefer }: Pick<IrProgramSourceInput, "checker" | "prefer">,
+): boolean {
+  const { optimizes } = buildLimits(prefer);
+  return contains(source, (node) =>
+    api.isNewExpression(node)
+      ? !isGlobalName(node.expression, source, checker)
+      : optimizes && isPlainLiteral(node) && !runsOnce(node),
+  );
+}
 
 const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
   isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
@@ -117,22 +129,16 @@ export interface ProgramObjectFacts {
  */
 export function programObjectFacts(
   sources: readonly ts.SourceFile[],
-  {
-    checker,
-    entrySource,
-    entrySourceGoal,
-    libraryRole,
-    guardsKeys,
-    policy,
-  }: Pick<
+  input: Pick<
     IrProgramSourceInput,
-    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy"
+    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
   >,
   exports: ModuleExports,
 ): ProgramObjectFacts {
+  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy } = input;
   if (!nativeDynamicLane(policy)) return {};
   const entry = entrySource ?? sources[0];
-  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, checker))) return {};
+  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, input))) return {};
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return {};
@@ -154,12 +160,18 @@ export function prepareSealedProgram(
   { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
-  const unitOf = ({ layout }: SealedConstructor): IrUnitId => unitOfCode(codeOf(layout.declaration), identity);
+  /** The unit of the constructor, or the one around the literal. */
+  const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
+    const unit = isLiteral
+      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
+      : codeOf(declaration);
+    return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
+  };
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
-      const { hasOnePrototype, keptKeys } = maker;
-      const keys = [...(hasOnePrototype ? ["prototype"] : []), ...[...keptKeys].map((key) => `prototype.${key}`)];
+      const { hasOnePrototype, kept } = maker;
+      const keys = [...(hasOnePrototype ? ["prototype"] : []), ...[...kept.keys()].map((key) => `prototype.${key}`)];
       homes.set(
         maker,
         new Map(
@@ -227,14 +239,15 @@ const unitOfCode = (
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.
- * (#9410) The unit of a declaration is the code of its function object, so its body is a derived one too.
+ * (#9410) The unit of a declaration, and (#9425) of a class member, is the code of its function object, so its body is a
+ * derived one too.
  */
 function bodyIdentities(
   { bodies }: SealedFacts,
   identity: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
   const others = new Map<ts.Node, SealedCallable[]>();
-  const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || api.isFunctionDeclaration(fn);
+  const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || !api.isFunctionExpression(fn);
   for (const callable of bodies.keys())
     if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
   return (callable) => {
@@ -253,9 +266,9 @@ function bodyIdentities(
 /** Adds the global among the `var`s of the constructor's source, whose module-init owns it. */
 function addHome(
   unitId: IrUnitId,
-  { ordinal }: SealedConstructor,
+  { isLiteral, ordinal, layout }: SealedConstructor,
   key: string,
-  identity: Pick<IrPlanningIdentityContext, "unitByUnitId" | "declarationByUnitId">,
+  identity: Pick<IrPlanningIdentityContext, "unitByUnitId">,
   { startup, globalById }: SealedProgramStorage,
 ): IrGlobalRef | undefined {
   const unit = identity.unitByUnitId.get(unitId);
@@ -263,10 +276,10 @@ function addHome(
   const plan = startup[row];
   if (!unit || !plan?.executable || !plan.unitId) return undefined;
   const name = `${unit.displayName}.${key}`;
-  const role = `sealed:${key}`;
+  const role = `sealed${isLiteral ? "-literal" : ""}:${key}`;
   const bindingId = createIrBindingId({ ownerId: unit.id, domain: "global", role, ordinal });
   const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type: irDynamic(), mutable: true });
-  const { pos, end } = identity.declarationByUnitId.get(unit.id)!;
+  const { pos, end } = layout.declaration;
   const binding: IrModuleInitPlan["bindings"][number] = {
     declarationOrdinal: plan.bindings.length,
     names: [name],

@@ -4,7 +4,6 @@ import binaryen from "binaryen";
 import { compilePreparedBenchmark, typedEntryProgram } from "../../src/benchmarks/prepared-compile.js";
 import { analyzeMultiSource } from "../../src/checker/index.js";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.js";
-import { sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.js";
 import { temporaries } from "../../src/ir/analysis/object-flow/temporaries.js";
 
 /** `D` with two fields, and what the program does with one. `run` sums up what it finds. */
@@ -19,7 +18,7 @@ export function run() { var found = test(); other(); other(); return found; }`;
 export function temporaryIn(source: string): string[] {
   const { entryFile, checker } = analyzeMultiSource({ "./a.js": source }, "./a.js", undefined, { allowJs: true });
   const known = knownTypes(entryFile, checker, { isCompiled: true });
-  return [...temporaries(known, sealedLayouts(known).ofInstance.keys())].map(({ name }) => name).sort();
+  return [...temporaries(known)].map(({ name }) => name).sort();
 }
 
 export const engineAnswer = (source: string): number =>

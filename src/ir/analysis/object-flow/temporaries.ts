@@ -12,7 +12,7 @@ import type { KnownTypes } from "./known-types.js";
 import { join, type Known, objectsOf } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import { type Binding, isBinding, isFunction } from "./source-index.js";
-import { isObjectPrototype, isPlainBelow } from "./sealed-layouts.js";
+import { instancesOf, isObjectPrototype, isPlainBelow } from "./sealed-layouts.js";
 import { codeAround } from "./start-up.js";
 
 const { SyntaxKind } = api;
@@ -52,10 +52,10 @@ const isKnownThroughout = (instance: AbstractObject): boolean =>
   isPlainBelow(instance) &&
   [...instance.chain()].every((each) => !each.prototypes.open && (!each.isHandedOut || isObjectPrototype(each)));
 
-/** Which of the `instances`, each made by a constructor of the program, are temporary. */
-export function temporaries(known: KnownTypes, instances: Iterable<AbstractObject>): ReadonlySet<AbstractObject> {
+/** Which of the instances that the constructors of the program make are temporary. */
+export function temporaries(known: KnownTypes): ReadonlySet<AbstractObject> {
   const { flow } = known;
-  const found = new Set([...instances].filter(isKnownThroughout));
+  const found = new Set(instancesOf(flow).filter(isKnownThroughout));
   const keep = (values: Known): void => {
     for (const object of objectsOf(values)) found.delete(object);
   };

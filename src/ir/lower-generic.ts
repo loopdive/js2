@@ -54,7 +54,7 @@ import {
 } from "./lowering/string-builder.js";
 import type { TypeConverter } from "./backend/contract.js";
 import { type IrBackendKind, verifyIrBackendLegality } from "./backend/legality.js";
-import type { IrVecLowering } from "./backend/handles.js";
+import type { IrVecLayout } from "./backend/handles.js";
 import { type WasmInt32CoercionScratch } from "./backend/wasm-int32-coercion.js";
 import { type WasmMathMinMaxScratch } from "./backend/wasm-math-minmax.js";
 import { emittedCount, placeEmitted } from "./lowering/instruction-positions.js";
@@ -110,7 +110,7 @@ import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
 import { emitBufferInstr } from "./lowering/buffer-instructions.js";
 import { emitMemoryInstr } from "./lowering/memory-instructions.js";
-import { emitVecInstr } from "./lowering/vec-instructions.js";
+import { bareArrayLowering, emitVecInstr } from "./lowering/vec-instructions.js";
 
 /**
  * Validate the one semantic-to-physical parameter exception currently owned by
@@ -784,7 +784,7 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   };
 
-  const resolveVecType = (type: IrType, alloc?: AllocSiteId): IrVecLowering | null => {
+  const resolveVecType = (type: IrType, alloc?: AllocSiteId): IrVecLayout | null => {
     if (type.kind === "vec") {
       const elementValType = lowerIrTypeToValType(type.elementType, resolver, func.name);
       if (type.layout) {
@@ -805,7 +805,7 @@ export function lowerIrFunctionBody<S, Slot>(
       return resolver.resolveVecForElement?.(elementValType, alloc) ?? null;
     }
     const valType = asVal(type);
-    return valType ? (resolver.resolveVec?.(valType) ?? null) : null;
+    return valType ? (resolver.resolveVec?.(valType) ?? null) : bareArrayLowering(type, resolver, func.name);
   };
 
   // #3733 — best-effort constant-value peek, same defensive shape as

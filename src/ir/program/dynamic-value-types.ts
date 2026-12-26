@@ -7,6 +7,8 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 
+export { statementIf } from "../core/statements.js";
+
 /** The dynamic value's carrier, the native externref. */
 export const CARRIER: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
 
@@ -44,16 +46,6 @@ export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
   value: { kind: "bool", value },
   result,
   resultType: BOOLEAN,
-});
-
-/** `if (cond) then else otherwise` as a statement. */
-export const statementIf = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr[] = []): IrInstr => ({
-  kind: "if.stmt",
-  cond,
-  then,
-  else: otherwise,
-  result: null,
-  resultType: null,
 });
 
 /**

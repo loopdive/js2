@@ -188,6 +188,8 @@
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
+        "src/ir/analysis/loop-copies.ts",
+        "src/ir/analysis/usual-turns.ts",
         "src/ir/analysis/word-operations.ts",
         "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
