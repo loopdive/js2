@@ -18,8 +18,14 @@ describe("#4666 npm performance pairing", () => {
     const standaloneOrder: string[] = [];
     measureStandalonePerf(
       "order",
-      () => standaloneOrder.push("wasm"),
-      () => standaloneOrder.push("node"),
+      () => {
+        standaloneOrder.push("wasm");
+        return 1;
+      },
+      () => {
+        standaloneOrder.push("node");
+        return 1;
+      },
       ORDER_TIMING,
     );
     expect(standaloneOrder.slice(-8)).toEqual(BALANCED_ORDER);

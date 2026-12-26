@@ -117,6 +117,10 @@ Options:
                     and macOS.
   --native-cpu <c>  The processor a native program is for, by clang's name, such
                     as x86-64-v2. The default is the one it is built on.
+  --native-webgpu <dir>
+                    Give a native program navigator.gpu for calculations on the
+                    graphics processor. <dir> is an unpacked release of
+                    wgpu-native, which the program needs beside it or there.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -187,9 +191,10 @@ Options:
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
                     The exception is --ir with -O0: a program that prints
-                    objects is linked to the compiled console library that
-                    ships with js2. The build takes about half the time, the
-                    file has about 2 MB and there is no .wat.
+                    objects and needs no clock, timer or WASI is linked to
+                    the compiled console library that ships with js2. The
+                    build takes about half the time, the file has about
+                    2 MB and there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -273,7 +278,7 @@ let jsStringBuiltins = false;
 let hideTime = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
-let nativeCpu: string | undefined;
+let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -367,12 +372,16 @@ for (let i = 0; i < args.length; i++) {
     utf8Storage = true;
   } else if (arg === "--native") {
     native = true;
-  } else if (arg === "--native-cpu" || arg.startsWith("--native-cpu=")) {
-    nativeCpu = arg === "--native-cpu" ? args[++i] : arg.slice("--native-cpu=".length);
-    if (!nativeCpu || nativeCpu.startsWith("-")) {
-      console.error("error: --native-cpu requires the name of a processor, such as x86-64-v2");
+  } else if (/^--native-(cpu|webgpu)(=|$)/.test(arg)) {
+    const [option, given] = arg.split(/=(.*)/s);
+    const value = given ?? args[++i];
+    const isCpu = option === "--native-cpu";
+    if (!value || value.startsWith("-")) {
+      const wanted = isCpu ? "the name of a processor, such as x86-64-v2" : "the folder of a release of wgpu-native";
+      console.error(`error: ${option} requires ${wanted}`);
       process.exit(1);
     }
+    nativeOptions = { ...nativeOptions, [isCpu ? "cpu" : "webgpu"]: value };
     native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
@@ -577,7 +586,14 @@ const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
-  ...(native ? { target: "linear" as const, environment: "wasi" as const, laneWidth: "open" as const } : {}),
+  ...(native
+    ? {
+        target: "linear" as const,
+        environment: "wasi" as const,
+        laneWidth: "open" as const,
+        webgpu: nativeOptions.webgpu !== undefined,
+      }
+    : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
@@ -749,7 +765,7 @@ if (native) {
   const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
-    const { compiler } = buildExecutable(result.binary, programPath, { cpu: nativeCpu });
+    const { compiler } = buildExecutable(result.binary, programPath, nativeOptions);
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
   } catch (error) {
     if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;
