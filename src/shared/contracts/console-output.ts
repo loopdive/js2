@@ -8,7 +8,10 @@ export const CONSOLE_METHOD_NAMES: ReadonlySet<string> = new Set(CONSOLE_METHODS
 /** (#7709, #9761) Output is native. A demanded realm library installs createTask before user code runs. */
 export const CONSOLE_OBJECT = Object.freeze({
   name: "console",
-  methods: [...CONSOLE_METHODS.map((name): RealmMethod => [name, 0, ["Formatter"]]), ["createTask", 0, []]],
+  methods: [
+    ...CONSOLE_METHODS.map((name): RealmMethod => [name, 0, ["Formatter"]]),
+    ["createTask", 0, ["OrdinaryObjectCreate"]],
+  ],
   nativeMethods: CONSOLE_METHODS,
   // Other host members must still abort on read instead of answering undefined.
   identityOnly: [...CONSOLE_METHODS, "createTask"],

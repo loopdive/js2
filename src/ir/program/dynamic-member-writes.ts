@@ -135,7 +135,7 @@ function writeAccess(
       const { key, instrs } = "key" in property ? { key: property.key, instrs: [] } : namedKey(b, spelled);
       const inherited: Arm = (s) => {
         const base = b.fresh();
-        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, s)];
+        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, throwTypeError, s)];
       };
       const write = isStringOwnKey(kind, spelled)
         ? stringIndexWrite(b, instr, recv, key, readOnlyOfString, inherited, r)

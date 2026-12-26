@@ -19,7 +19,6 @@ import {
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
-import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
@@ -76,6 +75,7 @@ import {
   SYMBOL_ID,
   GLOBAL_NAMES_SELECTOR,
   SYMBOL_PROTOTYPE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
   GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -910,6 +910,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.proxy-handler",
       "js.object.create-linked",
       "js.object.proxy-link",
+      "js.object.closes-cycle",
       "js.object.link-proxy",
       "js.object.proxy-callable",
       "js.object.proxy-revoke",
