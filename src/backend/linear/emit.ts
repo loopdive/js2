@@ -6,6 +6,9 @@ import { op, when } from "../../wasm/model/instruction-builders.js";
 
 export { call, get, I32, I64, i32, i64, op, set, tee, when } from "../../wasm/model/instruction-builders.js";
 
+export const readGlobal = (index: number): Instr => ({ op: "global.get", index });
+export const writeGlobal = (index: number): Instr => ({ op: "global.set", index });
+
 /** `[condition] -> []`: traps when the condition holds. */
 export const trapIf = (): Instr => when([op("unreachable")]);
 

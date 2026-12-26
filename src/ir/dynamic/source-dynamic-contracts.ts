@@ -48,6 +48,7 @@ import type { IrFunction, IrFuncRef } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { destructuredValue, isDecoratorCode, passedOn } from "./value-destinations.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
+import { F64 } from "../program/dynamic-value-types.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { ownRefusal, type AbortBodies } from "../control-flow/abort-bodies.js";
@@ -1128,8 +1129,12 @@ function propagatedResult(
   const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
   // `return undefined;` is the void result a call reads as `undefined`.
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
-  // (#9289) An object of the realm the propagation has no type for (`return Math;`).
-  if ((result.flags & ts.TypeFlags.Object) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
+  // (#9289) An object of the realm the propagation has no type for (`return Math;`), (#9554) or a string that only the
+  // flow knows (`const f = (n) => (n ? f(n - 1) : "e");`).
+  if ((result.flags & (ts.TypeFlags.Object | ts.TypeFlags.String)) !== 0 && nativeContractLane(policy, declaration))
+    return DYNAMIC;
+  // (#9554) The flow follows a value further than the propagation: `const n = true + 1; const f = () => n;`.
+  if ((result.flags & ts.TypeFlags.NumberLike) !== 0) return F64;
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",

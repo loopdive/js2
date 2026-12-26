@@ -67,6 +67,8 @@ export interface PreparedBenchmarkOptions {
   readonly optimizePasses?: number;
   /** The run-time checks that miss, so that a test runs their slow paths. */
   readonly forcedMisses?: ForcedMisses;
+  /** Keep function names in the optimized module for offline profile collection. */
+  readonly preserveNames?: boolean;
   /** Offline profile for a standalone benchmark's final Wasm. Requires optimizeLevel. */
   readonly wasmBranchProfile?: WasmBranchProfile;
   /** (#9476) Asks for `reported`. */
@@ -239,6 +241,7 @@ async function buildPrepared(
     ? await optimize(result.binary, {
         ...requestedOptimization({ optimize: level, prefer, target }),
         passes: options.optimizePasses,
+        preserveNames: options.preserveNames,
         wasmBranchProfile: target === "standalone" ? requested : undefined,
       })
     : { binary: result.binary, optimized: false, warning: undefined, branchHints: undefined };

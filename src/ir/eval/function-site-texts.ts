@@ -254,10 +254,6 @@ const rejectsFunctionPieces = (pieces: LiteralFunctionPieces): boolean =>
 const parsedPieces = ({ parameters, body }: LiteralFunctionPieces, keyword: FunctionKeyword): ts.SourceFile =>
   parseEvalSource(functionSourceText("anonymous", parameters, body, keyword), false, false).sourceFile;
 
-/** The text that a function made of `texts` answers (§20.2.1.1.1 step 17). */
-export const sourceTextOfTexts = (texts: readonly string[], keyword: FunctionKeyword): string =>
-  functionSourceText("anonymous", texts.slice(0, -1).join(","), texts.at(-1) ?? "", keyword);
-
 /** (#8141) The texts a `Function` site's arguments run as code: none where it throws, undefined when unknown. */
 export function literalFunctionSiteTexts(site: FunctionSite): readonly string[] | undefined {
   const pieces = literalFunctionPieces(site, true);

@@ -6,8 +6,10 @@ import { laneOptions } from "./helpers/backend-parity.js";
 // Construct at run time to exercise the VM even for patterns with a direct literal matcher.
 const body = String.raw`
 var out = "";
-function check(pattern, text) {
-  var m = new RegExp(pattern).exec(text);
+function check(pattern, text, flags) {
+  var re = new RegExp(pattern, flags);
+  var m = re.exec(text);
+  out += re.lastIndex + ":";
   if (!m) { out += "-;"; return; }
   out += m.index + ":";
   for (var i = 0; i < m.length; i++) out += m[i] + "/";
@@ -26,9 +28,22 @@ for (var round = 0; round < 3; round++) {
   check("((a)|(ab))c\\1", "abcab");
   check("(a+)(a)b", "a".repeat(145) + "b");
 }
+// #9745 Resume the newest choice with its original index, then try older frames.
+check("abc|ab", "xxab", "g");
+check("a(?:bc|b)d|ab", "ab", "g");
+check("(?:(a)b|a)c", "ac", "g");
+check("((a)|(b))+bc", "aabc", "g");
+check("(?:(?=(a))ab|a)c", "ac", "g");
+check("(?<=xa|ba)c", "bac", "g");
+check("(?!(?:abc|ab))a|b", "ab", "g");
+check("(a)(?:\\1x|a)", "aa", "g");
+check("(?:a?)*ab", "aab", "g");
+check("(?:.x|.)b", "😀b", "gu");
+check("a*ab", "a".repeat(145) + "b", "g");
+check("a*ab", "a".repeat(145) + "c", "y");
 `;
 
-describe("#9736 capture storage across backtracking and pooled stack reuse", () => {
+describe("#9736 #9745 capture storage across pending alternatives and pooled stack reuse", () => {
   for (const backend of ["wasmgc", "linear"] as const) {
     it(backend, async () => {
       await agreesWithNode(body, true, { ...runnerOptions(), ...laneOptions(backend) }, freshRealmOut);

@@ -6,7 +6,9 @@
  */
 import { TEXT_DECODER, TEXT_ENCODER } from "../stdlib/generated/encoding-library.js";
 import { JOINT_ITERATION } from "../stdlib/generated/iterator-library.js";
+import { INTL } from "./intl-library.js";
 import { librarySupply, type SourceSupply, withUses } from "./realm-library-supply.js";
+import { TEMPORAL_LIBRARY } from "./temporal-library.js";
 import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIME_ORIGIN_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
 import { WEB_LIBRARY_PARTS } from "./web-library.js";
 
@@ -26,6 +28,7 @@ const LANGUAGE_LIBRARIES: readonly SourceSupply[] = [
     holder: "Iterator",
     inner: ["Iterator.zip", "Iterator.zipKeyed"],
   }),
+  TEMPORAL_LIBRARY,
 ];
 
 export const GLOBAL_LIBRARIES: readonly SourceSupply[] = [
@@ -37,8 +40,8 @@ export const GLOBAL_LIBRARIES: readonly SourceSupply[] = [
 const globalsOf = (supplies: readonly SourceSupply[]): ReadonlySet<string> =>
   new Set(supplies.flatMap(({ library }) => library.globals));
 
-/** The globals of the page or of Node that js2 has itself: timers, `TextDecoder`, `URL` and the like. */
-export const LIBRARY_GLOBALS = globalsOf(GLOBAL_LIBRARIES);
+/** The globals that js2 has itself and the realm lacks: timers, `TextDecoder`, `URL`, `Temporal`, `Intl` and the like. */
+export const LIBRARY_GLOBALS: ReadonlySet<string> = new Set([...globalsOf(GLOBAL_LIBRARIES), INTL]);
 
 /** Those that a program with a page takes from js2 too: its page's functions take only the page's `Headers` or `Blob`. */
 export const LIBRARY_GLOBALS_BESIDE_PAGE = globalsOf(HOST_LIBRARIES);

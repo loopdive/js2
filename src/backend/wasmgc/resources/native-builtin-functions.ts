@@ -143,7 +143,12 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
   readonly buffer?: TypeReservation;
   /** (#8902) Where the realm holds the TypedArrays: the answers for their elements (`realm-typed-array-access.ts`). */
-  readonly ownElements?: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
+  readonly ownElements?: {
+    readonly descriptor: FunctionReservation;
+    readonly count: FunctionReservation;
+    /** (#9725) Whether a view is on an immutable buffer, where one can be. */
+    readonly isImmutable?: FunctionReservation;
+  };
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
@@ -799,6 +804,7 @@ function operands(
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
         holdsNames: heldGlobalNames(pack.requests.requirements).length > 0,
+        seeded: globalObjectProperties(pack.requests.requirements).length,
       },
     }),
     ...(pack.storedOwnKeys && { storedOwnKeys: pack.storedOwnKeys.handle }),
@@ -1086,7 +1092,11 @@ export function fillNativeBuiltinFunctionResources(
   fill("getOwn", buildBuiltinFunctionGetOwn(d));
   fill(
     "ownDescriptor",
-    withOwnElement(buildBuiltinFunctionOwnDescriptor(d), ownElements?.descriptor.handle, builtinUndefined(d)),
+    withOwnElement(
+      buildBuiltinFunctionOwnDescriptor(d),
+      ownElements && { answer: ownElements.descriptor.handle, isImmutable: ownElements.isImmutable?.handle },
+      builtinUndefined(d),
+    ),
   );
   fill("defineData", buildBuiltinFunctionDefine(d, "data"));
   fill("defineAccessor", buildBuiltinFunctionDefine(d, "accessor"));

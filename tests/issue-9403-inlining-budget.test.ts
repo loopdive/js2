@@ -2,6 +2,7 @@
 /** #9403: functions that nobody calls make half of the functions small, so that V8 inlines as much as it can. */
 import { describe, expect, it } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
+import { recordBranchProfile } from "./dogfood/wasmgc-cold-if.js";
 import { inspectWasmCode } from "../src/emit/branch-hints.js";
 import { withFullInliningBudget } from "../src/emit/inlining-budget.js";
 import { generateSourceMap, sourceMapEntries, type SourceMapV3 } from "../src/emit/sourcemap.js";
@@ -83,8 +84,13 @@ describe("#9403 withFullInliningBudget", () => {
 
   it("leaves the added functions out of what a branch profile counts", () => {
     const input = program([60, 70, 80]);
-    const names = (binary: Uint8Array) => inspectWasmCode(binary).functions.map(({ name }) => name);
-    expect(names(withFullInliningBudget(input).binary)).toEqual(names(input));
+    const { binary } = withFullInliningBudget(input);
+    const run = (e: WebAssembly.Exports) => expect((e.f2 as CallableFunction)(10)).toBe(12);
+    const profile = (wasm: Uint8Array) => recordBranchProfile(wasm, [run, run]);
+    expect(inspectWasmCode(binary).functions).toHaveLength(6);
+    const padded = profile(binary);
+    expect(padded).toEqual(profile(input));
+    expect(padded.functions.map(({ name }) => name)).toEqual(["f0", "f1", "f2"]);
   });
 });
 

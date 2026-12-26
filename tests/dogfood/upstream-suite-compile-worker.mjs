@@ -70,8 +70,9 @@ async function runStandaloneLane(result, durationMs) {
     return;
   }
   const { instance } = program;
+  let unhandledRejections;
   try {
-    initializeStandaloneProgram(program);
+    unhandledRejections = await initializeStandaloneProgram(program);
   } catch (error) {
     emit({
       compile,
@@ -86,7 +87,7 @@ async function runStandaloneLane(result, durationMs) {
     emit({ compile, wasm: { fatal: renderHarnessThrownText(error, instance), count: 0, statuses: [] } });
     return;
   }
-  emit({ compile, wasm: { count: run.count, statuses: run.statuses, errors: run.errors, names: run.names } });
+  emit({ compile, wasm: { ...run, unhandledRejections } });
 }
 
 async function main() {

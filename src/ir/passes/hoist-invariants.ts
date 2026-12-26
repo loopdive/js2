@@ -6,8 +6,8 @@
  *     →   n = size; r = 0 < n ? Math.sin(k + 1) : 0; for (; i < n; ) sum += r * i;
  *
  * The first thing a loop does runs in any case, so a read that could fail may move from there. From elsewhere only a read
- * moves that cannot fail, because the loop may end before it, and a `Math` function moves together with the question
- * whether the loop runs at all, because it costs more than many passes of a loop that does without it. What only one arm
+ * moves that cannot fail, because the loop may end before it, and costly calls move together with the question
+ * whether the loop runs at all (the native number formatter has no observable effects). What only one arm
  * of a branch needs stays there. Cheap arithmetic is copied for what moves, and stays otherwise: engines move it on their
  * own, and in front of the loop each result would need a local.
  */
@@ -15,7 +15,8 @@ import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js"
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { mayTrap, neverFails, receiverOf } from "../analysis/speculation.js";
-import { suspendsFunction } from "../core/node-questions.js";
+import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
+import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
 import {
   asValueId,
   directUses,
@@ -33,12 +34,14 @@ import { asVal, type IrType } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
 
 function zeroOf(type: IrType): IrConst {
+  // A string from the skipped arm has no readers. A typed null needs no new allocation site in a stored function.
+  if (type.kind === "string") return { kind: "null", ty: type };
   const kind = asVal(type)?.kind;
   if (kind === "i64") return { kind, value: 0n };
   return { kind: kind === "i32" || kind === "f32" ? kind : "f64", value: 0 };
 }
 
-export function hoistInvariants(fn: IrFunction): IrFunction {
+export function hoistInvariants(fn: IrFunction, nativeStrings = false): IrFunction {
   // Its locals live in its frame, and only those that the split into states has listed.
   if (suspendsFunction(fn)) return fn;
   const effects = new Map<IrInstr, IrEffects>();
@@ -48,7 +51,7 @@ export function hoistInvariants(fn: IrFunction): IrFunction {
   const visit = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
       const visited = mapNestedBuffers(instr, visit);
-      return isIrLoop(visited) ? new LoopInvariants(visited, effects, freshValue).hoisted() : visited;
+      return isIrLoop(visited) ? new LoopInvariants(visited, effects, freshValue, nativeStrings).hoisted() : visited;
     });
   const blocks = fn.blocks.map((block) => {
     const instrs = visit(block.instrs);
@@ -84,7 +87,8 @@ function isCheap(instr: IrInstr): boolean {
 }
 
 /** It only moves together with the question whether the loop runs: it is slow, or the address may be none. */
-const needsFirstPass = ({ kind }: IrInstr): boolean => kind === "intrinsic" || kind === "memory.load";
+const needsFirstPass = ({ kind }: IrInstr): boolean =>
+  kind === "intrinsic" || kind === "memory.load" || kind === "call";
 
 class LoopInvariants {
   private readonly front: IrInstr[] = [];
@@ -108,6 +112,7 @@ class LoopInvariants {
     private readonly loop: IrLoop,
     private readonly effects: Map<IrInstr, IrEffects>,
     private readonly freshValue: () => IrValueId,
+    private readonly nativeStrings: boolean,
   ) {
     this.written = effectsOf(loop, effects);
     forEachNestedBuffer(loop, (buffer) => {
@@ -148,15 +153,26 @@ class LoopInvariants {
   }
 
   private isInvariant(instr: IrInstr): boolean {
-    if (instr.result === null || !this.mayRunEarly(instr)) return false;
+    return (
+      instr.result !== null &&
+      this.canLeaveLoop(instr) &&
+      directUses(instr).every((use) => {
+        const definition = this.definitions.get(use);
+        return !definition || this.copyable.has(use) || this.moved.has(definition);
+      })
+    );
+  }
+
+  private canLeaveLoop(instr: IrInstr): boolean {
+    // The native formatter takes an f64 and returns an immutable primitive. Its private cache is invisible to JS.
+    // The same binding can be a host import outside standalone, where a call remains a full barrier.
+    if (instr.kind === "call") return this.nativeStrings && calledIntrinsic(instr) === IR_ASYNC_NUMBER_TO_STRING_FN;
+    if (!this.mayRunEarly(instr)) return false;
     const { reads, readSlots } = effectsOf(instr, this.effects);
     const { writes, writeSlots, allSlots } = this.written;
     if (memoryOverlaps(writes, reads) || (readSlots.size > 0 && allSlots)) return false;
     for (const slot of readSlots) if (writeSlots.has(slot)) return false;
-    return directUses(instr).every((use) => {
-      const definition = this.definitions.get(use);
-      return !definition || this.copyable.has(use) || this.moved.has(definition);
-    });
+    return true;
   }
 
   private mayRunEarly(instr: IrInstr): boolean {

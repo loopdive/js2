@@ -49,7 +49,9 @@ function patternSteps({ prog, classTable }: Program): PatternStep[] {
 export function directPatternSteps(program: Program): readonly PatternStep[] | undefined {
   if (program.isInterpreted || program.prog.length > MAX_INSTRUCTIONS * INSTR_WIDTH) return undefined;
   const steps = patternSteps(program);
-  return steps.every(({ op, units }) => DIRECT_OPS.has(op) && (!units || testCost(units) <= MAX_TEST_COST))
+  return steps.every(({ op, b, units }) =>
+    op === ReOp.BACKREF ? b === 0 : DIRECT_OPS.has(op) && (!units || testCost(units) <= MAX_TEST_COST),
+  )
     ? steps
     : undefined;
 }
@@ -64,7 +66,8 @@ function consumingSteps(steps: readonly PatternStep[], entries: readonly number[
     if (seen.has(at)) continue;
     seen.add(at);
     const { op, a, b, units } = steps[at]!;
-    if (op === ReOp.MATCH) return undefined;
+    // A reference may be empty or begin with any captured unit.
+    if (op === ReOp.MATCH || op === ReOp.BACKREF) return undefined;
     if (units) consuming.push(at);
     else if (op === ReOp.SPLIT) pending.push(a, b);
     else pending.push(op === ReOp.JMP ? a : at + 1);
@@ -121,6 +124,8 @@ export function matchesOnlyAtStart(steps: readonly PatternStep[]): boolean {
  * enter the loop at a later place: none may exist.
  */
 export function leadingLoop(steps: readonly PatternStep[]): number | undefined {
+  // Different starting positions can give a later reference different text, e.g. /(a+)b\1/ on "aaba".
+  if (steps.some(({ op }) => op === ReOp.BACKREF)) return undefined;
   const split = steps.findIndex(({ op, units }) => op !== ReOp.SAVE && !units);
   const looped = unitLoop(steps, split);
   if (!looped || !steps.slice(0, split).every(({ units }) => !units || sameUnits(units, looped))) return undefined;

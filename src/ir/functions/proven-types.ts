@@ -16,7 +16,7 @@ import { hasDynamicScope, identifierValueSymbol } from "../../shared/binding-wri
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isArray, isNumber, type Known, onlyHolds } from "../analysis/object-flow/known.js";
 import { INDEX } from "../analysis/object-flow/objects.js";
-import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types.js";
+import { type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isInitializedInModule, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
@@ -63,12 +63,16 @@ export interface ProgramGoal {
   readonly guardsKeys?: boolean;
 }
 
-/** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
+/**
+ * What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. `flows` gets the
+ * flow this ran over a file, which holds for the file with the proven types declared as well.
+ */
 export function provenTypes(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
   { isScript, sharesRealm, guardsKeys }: ProgramGoal = {},
+  flows?: Map<ts.SourceFile, KnownTypes | undefined>,
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (sources.some(hasDynamicScope)) return [];
@@ -81,7 +85,9 @@ export function provenTypes(
   if (others.length > 0 || sharesRealm || guardsKeys) return proven;
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
-  const types = knownTypes(source, checker, { proven: numberOf, isScript });
+  const types = knownTypesInTime(source, checker, { proven: numberOf, isScript });
+  flows?.set(source, types);
+  if (!types) return proven;
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));

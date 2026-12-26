@@ -111,6 +111,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   wasmBranchProfile: "read",
   coldRegionProfile: "forwarded",
   fieldOrderProfile: "forwarded",
+  regExpLink: "forwarded",
   experimentalCompactRecordParentCache: "forwarded",
 
   // How the legacy compiler generates code.

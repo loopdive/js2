@@ -144,6 +144,8 @@ function nativeIntrinsicRows(input: NativeStringValueReservationInput): readonly
     ),
     canonicalRow("js.extern.is_undefined", "is-undefined", policy.externIsUndefined.probe === "native"),
     canonicalRow("js.value.as_string", "as-string", true),
+    canonicalRow("js.value.emulate_undefined", "emulate-undefined", true),
+    canonicalRow("js.value.emulates_undefined", "emulates-undefined", true),
     canonicalRow("js.value.is_boolean", "typeof-boolean", true),
     canonicalRow("js.value.is_function", "typeof-function", true),
     canonicalRow("js.value.is_number", "typeof-number", true),

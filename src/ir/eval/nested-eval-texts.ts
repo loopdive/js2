@@ -4,11 +4,13 @@
  * around its call, which an arrow function there has, and one by a name that holds `eval` the global scope alone.
  */
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
+import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { applyEdits, insertion, textMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
+import { placeOfMark } from "./place-of-mark.js";
 import { callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
 import { arrowBodyOf, runInPlace } from "./inlined-text.js";
 import { INVALID_TEXT } from "./invalid-text.js";
@@ -54,17 +56,11 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
   return applyEdits(head + text, edits).slice(head.length);
 }
 
-/** The end of `function`, `function*` or `class`, for the mark of what the function answers as its text. */
-function placeOfMark(node: ts.Node): number | undefined {
-  if (!ts.isFunctionDeclaration(node) && !ts.isFunctionExpression(node) && !ts.isClassLike(node)) return undefined;
-  const head = /^(?:(?:async )?function\*?|class)/.exec(node.getText());
-  return head ? node.getStart() + head[0].length : undefined;
-}
-
 function writtenEval(call: ts.CallExpression, holders: ReadonlySet<string>, rewrite: EvalRewrite): string | undefined {
   const direct = directRun(call, rewrite);
   if (direct !== undefined) return rewrite.facts.mayReplaceEval ? guardedEvalCall(call, direct, false) : direct;
-  const held = mayCallHeldEval(call, holders) ? heldRun(call, rewrite) : undefined;
+  // A direct eval of a text without a run here has the scopes of its call.
+  const held = !isDirectEvalCall(call) && mayCallHeldEval(call, holders) ? heldRun(call, rewrite) : undefined;
   return held === undefined ? undefined : guardedEvalCall(call, held, false);
 }
 

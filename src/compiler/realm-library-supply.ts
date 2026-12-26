@@ -53,9 +53,9 @@ export const librarySupply = (
   name: string,
   text: string,
   globals: readonly string[],
-  { members = [], holder, ...more }: Partial<RealmLibrary> & Pick<SourceSupply, "uses" | "inner"> = {},
+  { members = [], holder, isLarge, ...more }: Partial<RealmLibrary> & Pick<SourceSupply, "uses" | "inner"> = {},
 ): SourceSupply => ({
-  library: { name, globals, members, holder },
+  library: { name, globals, members, holder, isLarge },
   kind: "source",
   text: `${text}export {};\n`,
   ...more,
@@ -190,15 +190,28 @@ export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: 
   }
 }
 
-/** TypeScript's "Cannot find name", without and with the advice to change the target library. */
-const MISSING_NAMES: readonly number[] = [2304, 2584];
+/** TypeScript's "Cannot find name", without and with the advice to change the target library, and "Cannot find namespace". */
+const MISSING_GLOBALS: readonly number[] = [2304, 2584, 2503];
+/** "Property 'x' does not exist on type", and with a suggestion. */
+const MISSING_MEMBERS: readonly number[] = [2339, 2551];
 
-/** (#9157) Whether `diagnostic` misses one of `globals`, which a library of the program defines: its types do not tell. */
-const missesOneOf = (globals: readonly string[], { code, file, start = 0, length = 0 }: ts.Diagnostic): boolean =>
-  file !== undefined && MISSING_NAMES.includes(code) && globals.includes(file.text.slice(start, start + length));
+/** The name that `diagnostic` misses, where its code is one of `codes`. */
+const missedName = (codes: readonly number[], { code, file, start = 0, length = 0 }: ts.Diagnostic) =>
+  codes.includes(code) ? file?.text.slice(start, start + length) : undefined;
 
-export const missesLibraryGlobal = (supplies: readonly RealmLibrarySupply[], diagnostic: ts.Diagnostic): boolean =>
-  supplies.some(({ library }) => missesOneOf(library.globals, diagnostic));
+/** (#9157) Whether `diagnostic` misses what a library of the program defines: its types do not tell. */
+export function missesLibraryName(supplies: readonly RealmLibrarySupply[], diagnostic: ts.Diagnostic): boolean {
+  const global = missedName(MISSING_GLOBALS, diagnostic);
+  const member = missedName(MISSING_MEMBERS, diagnostic);
+  const isOf = (holder = ""): boolean => diagnostic.file!.text.slice(0, diagnostic.start).endsWith(`${holder}.`);
+  return supplies.some(
+    ({ library: { globals, members, holder } }) =>
+      (global !== undefined && globals.includes(global)) ||
+      (member !== undefined && members.includes(member) && isOf(holder)),
+  );
+}
 
-export const missesCompiledGlobal = ({ globals = [] }: CompiledLibrary, diagnostic: ts.Diagnostic): boolean =>
-  missesOneOf(globals, diagnostic);
+export const missesCompiledGlobal = ({ globals = [] }: CompiledLibrary, diagnostic: ts.Diagnostic): boolean => {
+  const name = missedName(MISSING_GLOBALS, diagnostic);
+  return name !== undefined && globals.includes(name);
+};

@@ -5,7 +5,7 @@
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import { I32, i32 } from "./emit.js";
+import { i32, I32, readGlobal, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 
 interface FreeList {
@@ -23,7 +23,7 @@ export class FreeRecords {
       walkInstructionDag(body, (instr) => {
         if (instr.op !== "record.new" || !instr.isTemporary || this.#lists.has(instr.type)) return;
         const index = sink.addGlobal({ name: `__free_${instr.type}`, type: I32, mutable: true, init: [i32(0)] });
-        this.#lists.set(instr.type, { read: { op: "global.get", index }, write: { op: "global.set", index } });
+        this.#lists.set(instr.type, { read: readGlobal(index), write: writeGlobal(index) });
       });
   }
 

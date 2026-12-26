@@ -326,6 +326,7 @@ const nonRetainingTests = new Set([
   "js.value.is_function",
   "js.value.is_boolean",
   "js.value.to_boolean",
+  "js.value.emulates_undefined",
   "js.value.strict_eq",
 ]);
 

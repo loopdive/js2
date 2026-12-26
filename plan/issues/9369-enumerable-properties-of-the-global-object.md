@@ -54,8 +54,8 @@ A review with fresh context ran 39 programs against node. It found that a key wh
 define was left out; the list now holds every key, and each is tested when its turn comes. It also found the callee
 test spelled twice; `nativeObjectStaticCall` now answers it.
 
-Limit in the answer, as in `Object.keys(this)` (#9394): a built-in global that the program makes enumerable (`Map`) comes
-after the declarations, not before them, and is missed where a getter does so during the define.
+Limit in the answer: a built-in global that a getter makes enumerable during the define is missed. (#9603 put the
+built-ins that the program makes enumerable before the declarations.)
 
 Limits: these still stop the program, as before:
 

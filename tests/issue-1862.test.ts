@@ -38,7 +38,7 @@ describe("#1862 poison-class test262 worker failures", () => {
     expect(worker).toContain("if (recycleReason) {");
 
     const poisonBranch = worker.indexOf("if (recycleReason) {");
-    const negativeBranch = worker.indexOf("// Negative parse/early tests: compile error = pass");
+    const negativeBranch = worker.indexOf("Negative parse/early/resolution test, compile-FAILED arm.");
     expect(poisonBranch).toBeGreaterThan(-1);
     expect(negativeBranch).toBeGreaterThan(-1);
     expect(poisonBranch).toBeLessThan(negativeBranch);
@@ -52,10 +52,12 @@ describe("#1862 poison-class test262 worker failures", () => {
     const shared = readRepo("tests/test262-shared.ts");
 
     expect(shared).toContain('import { isPoisonCompileError } from "../scripts/test262-poison-error.mjs";');
-    expect(shared).toContain('label: relPath + " [poison retry]"');
+    expect(shared).toContain('return recordRetry("poison retry");');
     expect(shared).toContain("Poison-error retries (#1862)");
 
-    const poisonRetry = shared.indexOf('r.status === "compile_error" && isPoisonCompileError(r.error)');
+    const poisonRetry = shared.indexOf(
+      '(r.status === "compile_error" || r.status === "fail") && isPoisonCompileError(r.error)',
+    );
     const fallbackRecord = shared.indexOf(
       "const error = r.error ? adjustErrorLines(r.error, lineAdjustOffset) : r.status;",
     );

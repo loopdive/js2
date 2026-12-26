@@ -5,5 +5,7 @@ import { text } from "node:stream/consumers";
 import { serialize } from "node:v8";
 import { compile } from "../../src/index.ts";
 
-const { importObject: _, ...result } = await compile(await text(process.stdin), JSON.parse(process.argv[2]));
+const result = await compile(await text(process.stdin), JSON.parse(process.argv[2]));
+// Removed, not read: a program that reads the clock has no import object without one.
+delete result.importObject;
 process.stdout.write(serialize(result), () => process.exit());

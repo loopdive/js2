@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9401) An object whose prototype became a proxy. A record's link holds an ordinary object alone, so it holds a stand-in
- * (`$ProxyLink`) that keeps the proxy in its slot. Such an object, and each one that inherits from it, is a value of the
+ * (`$ProxyLink`) that keeps the proxy in its slot. (#9722) A function as the prototype takes the proxy's place there. Such an object, and each one that inherits from it, is a value of the
  * proxy kind from then on: `is-proxy`, `proxy-target` and `proxy-link` answer it as they do one that `create-linked` made,
  * but that it holds its own properties itself. A realm body that gets one as an ordinary object finds the proxy where it
  * goes on to the prototype (`entryLink`), and aborts there; the stand-in's mark and its unresolved null link keep the
  * quicker walks away.
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
@@ -77,11 +77,11 @@ const hasSlots = (
 };
 
 /**
- * `(object, proxy) -> i32`: links the ordinary extensible object param 0 to the proxy param 1. It answers 0 and links
- * nothing where the object has internal slots.
+ * `(object, prototype) -> i32`: links the ordinary extensible object param 0 to param 1, a proxy or (#9722) a
+ * function. It answers 0 and links nothing where the object has internal slots.
  */
 export function buildLinkProxyDefinition(
-  d: ProxyLinkOperands & { readonly proxyTypeIdx: number; readonly createNull: FuncHandle },
+  d: ProxyLinkOperands & { readonly createNull: FuncHandle },
   slotted: readonly number[],
 ): Definition {
   const [object, blank] = [2, 3];
@@ -112,7 +112,7 @@ export function buildLinkProxyDefinition(
       ),
       get(1),
       { op: "value.to_object" },
-      { op: "object.as", type: d.proxyTypeIdx },
+      { op: "object.as", type: COMPARABLE_OBJECT },
       { op: "record.new", type: d.linkTypeIdx },
       { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
       get(object),

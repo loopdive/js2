@@ -20,6 +20,8 @@ import {
   BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
   BUFFER_TRANSFER_IDS,
+  IMMUTABLE_BUFFER_CONTRACTS,
+  IMMUTABLE_BUFFER_IDS,
   NAMED_BUFFER_ACCESSORS,
   VARYING_BUFFER_CREATION,
   SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
@@ -40,6 +42,7 @@ import {
   type BufferResizeContract,
   type SharedBufferResizeContract,
   type BufferTransferContract,
+  type ImmutableBufferContract,
   type SharedBufferContract,
   type TypedArrayContract,
 } from "../../../runtime/contracts/realm-buffer-family.js";
@@ -67,6 +70,10 @@ import {
   type CarrierOperands,
   type RealmBufferOperands,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
+import {
+  buildImmutableSliceDefinition,
+  buildIsImmutableDefinition,
+} from "../../../runtime/wasmgc/values/realm-immutable-buffer-bodies.js";
 import {
   buildConvertedElementSetDefinition,
   buildElementGetDefinition,
@@ -153,7 +160,12 @@ const F64: ValType = { kind: "f64" };
 /** The body of each of the buffers' contracts; its signature is the one the IR declares for it. */
 const BUFFER_BODIES: Readonly<
   Record<
-    BufferContract | SharedBufferContract | BufferTransferContract | BufferResizeContract | SharedBufferResizeContract,
+    | BufferContract
+    | SharedBufferContract
+    | BufferTransferContract
+    | ImmutableBufferContract
+    | BufferResizeContract
+    | SharedBufferResizeContract,
     (d: RealmBufferOperands) => ReturnType<typeof buildToIndexDefinition>
   >
 > = {
@@ -168,6 +180,8 @@ const BUFFER_BODIES: Readonly<
   "js.object.detach-array-buffer": buildArrayBufferDetachDefinition,
   "js.object.create-shared-array-buffer": (d) => buildByteBufferCreateDefinition(d, "sharedArrayBuffer"),
   "js.object.transfer-array-buffer": buildArrayBufferTransferDefinition,
+  "js.object.buffer-slice-immutable": buildImmutableSliceDefinition,
+  "js.object.buffer-is-immutable": buildIsImmutableDefinition,
   "js.object.create-resizable-array-buffer": (d) => buildVaryingBufferCreateDefinition(d, "arrayBuffer"),
   "js.object.require-resizable-array-buffer": buildRequireResizableDefinition,
   "js.object.resize-array-buffer": buildBufferResizeDefinition,
@@ -285,6 +299,8 @@ export interface NativeRealmBuffers {
   readonly bigints?: NativeBigIntReservations;
   /** (#8692) The live window of a view, where the program can make a resizable buffer. */
   readonly viewByteLength?: FunctionReservation;
+  /** (#9725) The realm holds a function that makes an immutable buffer. */
+  readonly immutables: boolean;
 }
 
 /**
@@ -303,6 +319,7 @@ export function reserveNativeRealmBuffers(
   const varies = Object.values(VARYING_BUFFER_CREATION).some((name) => features.includes(name));
   const holdsTypedArrays = holds(TYPED_ARRAY_PROTOTYPE_ID);
   const holdsBigIntArrays = holds(BIGINT_ARRAY_PROTOTYPE_ID);
+  const immutables = holds(...IMMUTABLE_BUFFER_IDS);
   const uint8ArrayText = holds(...UINT8_ARRAY_FUNCTION_IDS);
   const bytes = tx.reserveType(key + ":buffers:bytes", {
     kind: "array",
@@ -329,7 +346,8 @@ export function reserveNativeRealmBuffers(
     ...BUFFER_CONTRACTS,
     ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : []),
     ...(holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
-    ...(holds(...BUFFER_TRANSFER_IDS) ? BUFFER_TRANSFER_CONTRACTS : []),
+    ...(holds(...BUFFER_TRANSFER_IDS) || immutables ? BUFFER_TRANSFER_CONTRACTS : []),
+    ...(immutables ? IMMUTABLE_BUFFER_CONTRACTS : []),
     ...(holdsBigIntArrays ? BIGINT_ARRAY_CONTRACTS : []),
     ...[...BUFFER_BIGINT_CONTRACTS, ...BUFFER_RESIZE_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS].filter((name) =>
       features.includes(name),
@@ -359,6 +377,7 @@ export function reserveNativeRealmBuffers(
         GETTERS.filter(({ id }) => holds(id)).map(({ id, name }) => [id, reserve(name, [EXT], [EXT])]),
       ),
     ),
+    immutables,
     ...(varies && {
       viewByteLength: reserve("view-byte-length", [{ kind: "ref_null", typeIdx: carrier.typeIndex }], [I32]),
     }),
@@ -403,6 +422,7 @@ export const realmBufferCarrier = (buffers: NativeRealmBuffers): CarrierOperands
   firstSlot: buffers.firstSlot,
   elementSizes: elementSizesOf(buffers),
   viewByteLength: buffers.viewByteLength?.handle,
+  immutables: buffers.immutables,
 });
 
 const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionReservation[] => {
@@ -467,6 +487,7 @@ export function fillNativeRealmBuffers(
     ...BUFFER_CONTRACTS,
     ...SHARED_BUFFER_CONTRACTS,
     ...BUFFER_TRANSFER_CONTRACTS,
+    ...IMMUTABLE_BUFFER_CONTRACTS,
     ...BUFFER_RESIZE_CONTRACTS,
     ...SHARED_BUFFER_RESIZE_CONTRACTS,
   ])

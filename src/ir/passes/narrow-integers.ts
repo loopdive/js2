@@ -99,6 +99,8 @@ class IntegerNarrowing {
       out.push({ kind: "const", value: { kind, value: constant }, result, resultType, site });
     } else if (instr.result !== null && values.isWord(instr.result)) {
       this.defineWord(instr, instr.result, out);
+    } else if (instr.kind === "binary" && this.passesWord(instr, out)) {
+      return;
     } else if (instr.kind === "unary" && values.isWordConversion(instr)) {
       this.convertWord(instr, toWord(instr.rand), out);
     } else if (
@@ -137,6 +139,21 @@ class IntegerNarrowing {
     out.push({ kind: "select", condition, whenTrue, whenFalse: word, result, resultType: I32, site });
   }
 
+  /** An i32 `x | 0` is the word of `x`, which takes its place. */
+  private passesWord(instr: IrInstrBinary, out: IrInstr[]): boolean {
+    const word = this.values.isF64(instr.result!) ? undefined : this.keptWord(instr, out);
+    if (word === undefined) return false;
+    this.rename.set(instr.result!, word);
+    return true;
+  }
+
+  /** The word of the `x` that `x | 0` converts, unless only that conversion makes it one. A truth value's is no number. */
+  private keptWord(instr: IrInstr, out: IrInstr[]): IrValueId | undefined {
+    if (instr.kind !== "binary" || instr.op !== "js.bitor" || this.ranges.constantOf(instr.rhs) !== 0) return undefined;
+    const word = this.wordOf(instr.lhs, instr, out);
+    return this.values.isF64(word) || this.values.isBoolean(word) ? undefined : word;
+  }
+
   private defineWord(instr: IrInstr, number: IrValueId, out: IrInstr[]): void {
     if (instr.kind === "unary") {
       // The front end widened a word itself.
@@ -145,7 +162,7 @@ class IntegerNarrowing {
       out.push(widened);
       return;
     }
-    const word = this.added.word(this.withWords(instr, out), instr, out);
+    const word = this.keptWord(instr, out) ?? this.added.word(this.withWords(instr, out), instr, out);
     this.words.set(number, word);
     if (this.values.isReadAsNumber(number)) this.widen(number, word, instr, out);
   }

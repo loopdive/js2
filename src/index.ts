@@ -292,6 +292,8 @@ import type { BuildPreference, LaneWidth } from "./shared/contracts/build-prefer
  * and metadata needed to instantiate, type, and debug it.
  */
 export interface CompileResult {
+  /** Optional Wasm companion. Instantiate the pair with instantiateLinkedProject. */
+  regExpModule?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
   /** WAT text representation (debug) */
@@ -1263,7 +1265,7 @@ import { refusedOnDirectPath } from "./compiler/python-modules.js";
 import { guardOf, usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
-import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
+import { instantiateLinkedProviders, instantiateLinkedConsumer } from "./linked-provider-runtime.js";
 
 /**
  * Compile TypeScript source to Wasm GC binary.
@@ -1381,13 +1383,7 @@ export async function instantiateLinkedProject(
   if (!result.success)
     throw new Error(`Cannot instantiate a failed compile: ${result.errors.map((e) => e.message).join("; ")}`);
   const rootImports: WebAssembly.Imports = imports ? { ...imports } : buildHostImportObject(result);
-  const providerExports = instantiateLinkedProviders(result.linkedModules ?? [], rootImports);
-  const instance = new WebAssembly.Instance(
-    new WebAssembly.Module(result.binary as unknown as BufferSource),
-    rootImports,
-  );
-  wireCompiledInstance(rootImports, instance, providerExports.size > 0);
-  return { instance, providers: providerExports };
+  return instantiateLinkedConsumer(result, rootImports);
 }
 
 /**

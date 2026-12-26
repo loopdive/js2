@@ -19,11 +19,13 @@ import {
   BUFFER_RESIZE_METHODS,
   MAX_BYTE_LENGTH_KEY,
   VARYING_BUFFER_CREATION,
+  BUFFER_TRANSFER_MODE,
   type BufferTransferMethod,
   type DataViewMethod,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { requireMutable } from "./dynamic-array-like.js";
 import { bigintOf } from "./dynamic-bigint.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -222,9 +224,10 @@ export const hostDetachArrayBuffer = (b: ObjectStaticBuilders, instr: Call): IrI
   holdsFamily(b.program, "buffer") ? [realmCall("js.object.detach-array-buffer", [instr.args[0]!])] : [];
 
 /**
- * (#8571) `transfer(newLength)` or `transferToFixedLength(newLength)` on the call's receiver (§25.1.6.7-8): ToIndex of
- * a given length, then the realm's ArrayBufferCopyAndDetach, whose detachment check follows it. `transfer` alone
- * answers a resizable buffer for a resizable one.
+ * (#8571) `transfer(newLength)`, `transferToFixedLength(newLength)` (§25.1.6.7-8) or (#9725)
+ * `transferToImmutable(newLength)` on the call's receiver: ToIndex of a given length, then the realm's
+ * ArrayBufferCopyAndDetach, whose detachment check follows it. `transfer` alone answers a resizable
+ * buffer for a resizable one.
  */
 export function bufferTransfer(
   b: ObjectStaticBuilders,
@@ -234,11 +237,10 @@ export function bufferTransfer(
 ): IrInstr[] {
   const { instr, receiver, args } = call;
   const transfer: Arm = (r) => {
-    const [byteLength, preserves] = [b.fresh(), b.fresh()];
+    const byteLength = b.fresh();
     return [
       ...optionalIndex(b, instr, args[0], byteLength),
-      booleanConst(name === "transfer", preserves),
-      realmCall("js.object.transfer-array-buffer", [receiver, byteLength, preserves], r),
+      ...b.selectorCall("js.object.transfer-array-buffer", [receiver, byteLength], BUFFER_TRANSFER_MODE[name], r),
     ];
   };
   return requireReceiverBrand(b, call, BYTE_BUFFERS.ArrayBuffer.brand, "ArrayBuffer", name, transfer, result);
@@ -321,6 +323,7 @@ export function dataViewMethod(
     ];
     if (stores) {
       return [
+        ...requireMutable(b, receiver),
         ...converted,
         ...b.selectorCall(contract, [receiver, index, element, little], selector, null),
         b.intrinsic(instr, "js.value.undefined", [], r),

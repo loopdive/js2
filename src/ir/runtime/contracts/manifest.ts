@@ -148,6 +148,8 @@ export type ExternBoundaryRuntimeProviderId = (typeof EXTERN_BOUNDARY_RUNTIME_PR
 /** (#7354 D1) The dynamic-value operations have one native arm each. */
 export const DYNAMIC_VALUE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.value.as_string",
+  "native.js.value.emulate_undefined",
+  "native.js.value.emulates_undefined",
   "native.js.value.is_boolean",
   "native.js.value.is_function",
   "native.js.value.is_number",
@@ -574,6 +576,8 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.view-fixed-length",
   "js.object.create-growable-shared-array-buffer",
   "js.object.grow-shared-array-buffer",
+  "js.object.buffer-slice-immutable",
+  "js.object.buffer-is-immutable",
   "js.object.create-error",
   "js.object.error-to-string",
   "js.object.init-function",
@@ -920,6 +924,8 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.view-fixed-length",
   "native.js.object.create-growable-shared-array-buffer",
   "native.js.object.grow-shared-array-buffer",
+  "native.js.object.buffer-slice-immutable",
+  "native.js.object.buffer-is-immutable",
   "native.js.object.create-error",
   "native.js.object.error-to-string",
   "native.js.object.init-function",

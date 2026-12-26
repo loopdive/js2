@@ -1,19 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// Apart from ./test262-realm-libraries.mjs, which the npm package replaces by its data (./lib/inline-realm-libraries.mjs).
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 
 /**
  * (#9333) What a run with compiled libraries supplies: one library with Temporal and with every member of Intl, because a
  * program can be on one compiled library, and tests of `intl402/Temporal` name both. The bundler renames what both texts
  * declare.
  *
- * @param {string} intlText the text of the whole Intl library, from the compiler
+ * @param {{ TEMPORAL_LIBRARY: { library: object, text: string }, wholeIntlLibraryText: () => string }} compiler
  */
-export async function wholeRealmLibraries(intlText) {
+export async function wholeRealmLibraries({ TEMPORAL_LIBRARY, wholeIntlLibraryText }) {
   // The worker of the npm package has this function too, and no run there calls it: the package does not need esbuild.
   const { build } = await import("esbuild");
-  const [{ text: temporalText }] = TEST262_REALM_LIBRARIES;
-  const texts = { temporal: temporalText, intl: intlText };
+  const texts = { temporal: TEMPORAL_LIBRARY.text, intl: wholeIntlLibraryText() };
   const plugin = {
     name: "texts",
     setup(builder) {
@@ -30,11 +27,6 @@ export async function wholeRealmLibraries(intlText) {
     charset: "utf8",
     plugins: [plugin],
   });
-  const library = {
-    name: "temporal-intl",
-    globals: ["Temporal", "Intl"],
-    members: ["toTemporalInstant"],
-    isLarge: true,
-  };
+  const library = { ...TEMPORAL_LIBRARY.library, name: "temporal-intl", globals: ["Temporal", "Intl"] };
   return [{ library, text: `${outputFiles[0].text}export {};\n` }];
 }

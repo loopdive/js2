@@ -21,6 +21,8 @@ import {
   DATA_VIEW_ELEMENTS,
   DETACHED_BUFFER_MESSAGE,
   ELEMENT_SIZE,
+  BUFFER_TRANSFER_MODE,
+  IMMUTABLE_BUFFER_MESSAGE,
   type NamedBufferAccessor,
   TYPED_ARRAY_ELEMENTS,
   type ViewElement,
@@ -42,7 +44,7 @@ const BUFFER_SLOT = Object.freeze({
   byteLength: 3,
   /**
    * (#7978) A TypedArray's element type, its position in `realmArrayElements`; 0 for a DataView; (#8692) whether a
-   * buffer is {@link resizable}.
+   * buffer is {@link resizable}, (#9725) or {@link IMMUTABLE}.
    */
   element: 4,
 } as const);
@@ -86,6 +88,8 @@ export interface RealmBufferOperands {
   readonly boxedBooleanTypeIdx: number;
   /** (#8692) The live window of a view (`realm-buffer-resize-bodies.ts`), where a buffer may be resizable. */
   readonly viewByteLength?: FuncHandle;
+  /** (#9725) The realm can make an immutable buffer. */
+  readonly immutables?: boolean;
   readonly throwTypeError: (message: string) => NeutralInstr[];
   readonly throwRangeError: (message: string) => NeutralInstr[];
 }
@@ -97,7 +101,7 @@ const I64: ValType = { kind: "i64" };
 /** What an access to the carrier's slots needs: its type, where they start and the size of what `element` names. */
 export type CarrierOperands = Pick<
   RealmBufferOperands,
-  "bufferTypeIdx" | "firstSlot" | "elementSizes" | "viewByteLength"
+  "bufferTypeIdx" | "firstSlot" | "elementSizes" | "viewByteLength" | "immutables"
 >;
 
 /** The carrier the externref in `local` is, as a non-null reference. */
@@ -155,7 +159,22 @@ export const viewLength = (d: CarrierOperands, view: NeutralInstr[]): NeutralIns
 export const resizable = (d: CarrierOperands, buffer: NeutralInstr[]): NeutralInstr[] => [
   ...buffer,
   slotOf(d, "element"),
+  ...(d.immutables ? ([i32(1), { op: "i32.and" }] as const) : []),
 ];
+/** (#9725) What an immutable buffer's element slot holds, beside the 0 of a fixed length and the 1 of a resizable one. */
+export const IMMUTABLE = BUFFER_TRANSFER_MODE.transferToImmutable;
+/** (#9725) Whether (an i32) the buffer carrier `buffer` pushes is immutable, in a realm that can make one. */
+export const immutable = (d: CarrierOperands, buffer: NeutralInstr[]): NeutralInstr[] => [
+  ...buffer,
+  slotOf(d, "element"),
+  i32(1),
+  { op: "i32.shr_u" },
+];
+/** (#9725) The TypeError where the buffer carrier `buffer` pushes is immutable. */
+export const immutableTypeError = (d: RealmBufferOperands, buffer: NeutralInstr[]): NeutralInstr[] =>
+  d.immutables
+    ? [...immutable(d, buffer), { op: "if", blockType: empty, then: d.throwTypeError(IMMUTABLE_BUFFER_MESSAGE) }]
+    : [];
 /** The complement of the i32 on the stack where `test` pushes 1, the value itself where it pushes 0. */
 const complementWhere = (test: NeutralInstr[]): NeutralInstr[] => [
   i32(0),
@@ -337,6 +356,7 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
       { op: "if", blockType: empty, then: [{ op: "return" }] },
       ...carrierOf(d, 0),
       set(buffer),
+      ...immutableTypeError(d, [get(buffer)]),
       ...detach(d, buffer),
     ],
   };
@@ -346,29 +366,37 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
  * (#8571) `js.object.transfer-array-buffer(buffer, byteLength) -> buffer`: ArrayBufferCopyAndDetach (§25.1.3.6) from its
  * detachment check on, to the index `byteLength`, or to the buffer's own length where it is NaN. A byte array of the
  * new buffer's (maximum) length moves to it; another length copies the bytes, the rest zero. (#8692) A resizable
- * buffer answers one of the same maximum where the i32 `preserves` is 1, which the new length must not pass.
+ * buffer answers one of the same maximum where the i32 `mode` ({@link BUFFER_TRANSFER_MODE}) is `transfer`, which the
+ * new length must not pass. (#9725) An immutable buffer is no source, and is the answer where the mode asks for one.
  */
 export function buildArrayBufferTransferDefinition(d: RealmBufferOperands): Definition {
-  const [byteLength, preserves, source, data, length] = [1, 2, 3, 4, 5];
+  const [byteLength, mode, source, data, length, element] = [1, 2, 3, 4, 5, 6];
   const sourceLength = [get(source), slotOf(d, "byteLength")];
   const sourceData = [get(source), slotOf(d, "data")];
+  const varies: NeutralInstr[] = [get(element), i32(1), { op: "i32.and" }];
   return {
     locals: [
       carrierLocal(d, "source"),
       { name: "data", type: { kind: "ref_null", typeIdx: d.bytesTypeIdx } },
       { name: "length", type: { kind: "i32" } },
+      { name: "element", type: { kind: "i32" } },
     ],
     body: [
       ...carrierOf(d, 0),
       set(source),
       ...detachedTypeErrorWhere(d, detached(d, [get(source)])),
+      ...immutableTypeError(d, [get(source)]),
       ...rangeErrorAbove(d, byteLength, [i32(MAX_BYTE_LENGTH)], REALM_BUFFER_LITERALS.allocation),
       ...sourceData,
       set(data),
-      get(preserves),
+      get(mode),
       ...resizable(d, [get(source)]),
       { op: "i32.and" },
-      set(preserves),
+      get(mode),
+      i32(IMMUTABLE),
+      { op: "i32.and" },
+      { op: "i32.or" },
+      set(element),
       get(byteLength),
       get(byteLength),
       { op: "f64.eq" },
@@ -379,7 +407,7 @@ export function buildArrayBufferTransferDefinition(d: RealmBufferOperands): Defi
         else: sourceLength,
       },
       set(length),
-      get(preserves),
+      ...varies,
       {
         op: "if",
         blockType: empty,
@@ -395,7 +423,7 @@ export function buildArrayBufferTransferDefinition(d: RealmBufferOperands): Defi
       get(length),
       ...maxLength(d, data),
       { op: "i32.ne" },
-      get(preserves),
+      ...varies,
       { op: "i32.eqz" },
       { op: "i32.and" },
       {
@@ -418,7 +446,7 @@ export function buildArrayBufferTransferDefinition(d: RealmBufferOperands): Defi
           { op: "sequence.copy", to: d.bytesTypeIdx, from: d.bytesTypeIdx },
         ],
       },
-      ...byteBufferOn(d, "arrayBuffer", [get(data)], [get(length)], [get(preserves)]),
+      ...byteBufferOn(d, "arrayBuffer", [get(data)], [get(length)], [get(element)]),
       ...detach(d, source),
     ],
   };
@@ -883,6 +911,8 @@ function slotValue(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, 
     case "resizable":
     case "growable":
       return boolean(resizable(d, [get(carrier)]));
+    case "immutable":
+      return boolean(immutable(d, [get(carrier)]));
     case "maxByteLength":
       return number([
         ...detached(d, [get(carrier)]),
@@ -964,6 +994,7 @@ export function buildBufferSliceCopy(d: RealmBufferOperands): Definition {
     locals: [],
     body: [
       ...detachedTypeErrorWhere(d, detached(d, carrierOf(d, 1))),
+      ...immutableTypeError(d, carrierOf(d, 1)),
       ...carrierOf(d, 0),
       ...carrierOf(d, 1),
       { op: "object.same" },

@@ -37,6 +37,37 @@ dump artifacts into `node_modules`.
 js2wasm src/main.ts -o dist/
 ```
 
+### `--regexp-link separate` and `--regexp-link static`
+
+```sh
+js2wasm example.ts --ir --target standalone --regexp-link separate -o dist
+```
+
+On standalone WasmGC and Linear Memory, the compiler turns eligible RegExp
+literals into Wasm functions. A program with no RegExp, or only direct matchers
+with no need for a safety search, produces just `example.wasm` as executable code.
+With `separate`, the runtime pattern compiler, interpreter and linear safety search
+go into `example.regexp.wasm` only when needed. Ship the pair from the same build.
+Its types, memory and function table are specific to the program. Editing the
+source can change whether a companion is necessary. Use a clean output directory.
+
+```js
+import { instantiateFromUrl } from "./dist/example.imports.js";
+
+const regExpModule = await (await fetch("./dist/example.regexp.wasm")).arrayBuffer();
+const { instance } = await instantiateFromUrl("./dist/example.wasm", {}, { regExpModule });
+```
+
+The example above is for a build that emitted a companion. Omit the fetch and
+the third argument for single-file builds. With the compiler API, pass
+`regExpLink: "separate"` to `compile` and give the result to
+`instantiateLinkedProject(result)`. It installs the optional module before startup.
+Matching runs entirely in Wasm.
+
+The default `static` keeps a single deployable binary. Use it with hosts that
+start a Wasm file directly. Separate linking requires an import-free standalone
+IR program and introduces some additional code for linking.
+
 ### `--wat`
 
 Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /
@@ -223,6 +254,24 @@ is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` an
 `JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
 through `wrapExports`, on `--target standalone` and `--target linear`. The raw
 exports of the instance hold only functions that take and return numbers.
+
+#### Temporal and Intl
+
+A program that names `Temporal` or `Intl` gets it, compiled from js2's own library, on every
+target of the IR path. No option is needed, and a program that names neither stays as small
+as it was. It adds 1 to 3 MB before the optimizer and 10 to 30 seconds to the build. A program
+that reads the time gets the clock from its host: `buildCompiledImports(result, { dateNow: Date.now })`.
+
+`Intl` has all its constructors, with English and the languages whose tags are strings of the
+program, such as `"de"` in `new Intl.NumberFormat("de")`: Arabic, Chinese (simplified and
+traditional), French, German, Hindi, Indonesian, Italian, Japanese, Korean, Manx, Polish,
+Portuguese (Brazil and Portugal), Russian, Serbian, Slovenian, Spanish and Thai, and English of
+the US, Britain and India. For any other language it uses English, as the standard says for a
+locale without data, and `resolvedOptions().locale` answers `en-US`. A warning names each place
+that asks for a language without data, and the first whose language is known only at run time.
+To support a choice of languages, spell their tags: `const LANGUAGES = ["de", "fr"]`.
+
+TypeScript has no types for `Temporal` yet: its values are `any` in the program.
 
 What it does not do yet:
 

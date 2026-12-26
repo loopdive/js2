@@ -46,6 +46,7 @@ import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
+import { regExpEngineSlots } from "./regexp-link.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import { importCount } from "../wasm/physical/validate-module.js";
 import type { WasmModule } from "../ir/types.js";
@@ -97,6 +98,8 @@ import {
 } from "../backend/wasmgc/program/module-boundary.js";
 
 export interface PreparedProfileOptions {
+  /** Keep the interpreter in the same binary (default) or emit it separately when needed. */
+  regExpLink?: "static" | "separate";
   /** Map final Prepared ToBoolean sites or consume native Boolean training counts. */
   truthinessProfiling?: import("../backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
   /** Profiled source targets for the guarded native Function.prototype.call path. */
@@ -204,6 +207,7 @@ export type IrProgramPresentationResult =
 export type PreparedIrPresentationArtifacts = Pick<
   CompileResult,
   | "binary"
+  | "regExpModule"
   | "wat"
   | "dts"
   | "importsHelper"
@@ -235,6 +239,8 @@ export type PreparedIrPipelinePresentationResult =
       readonly emission: EmittedPreparedIrProgram;
       readonly startup: IrProgramPresentationStartup;
       readonly artifacts: PreparedIrPresentationArtifacts;
+      /** (#9668) The same program in linear memory, for a compile that asks for it. */
+      readonly linearArtifacts?: PreparedIrPresentationArtifacts;
       readonly finalization?: PreparedPresentationFinalizationReceipt;
     }
   | {
@@ -1162,7 +1168,11 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       ...(isReported && { reported: reportedProgram(program, capture.input.sourceFiles) }),
     }),
     emission,
-    output: Object.freeze({ ...capture.context, preparedStartup: startup }),
+    output: Object.freeze({
+      ...capture.context,
+      preparedStartup: startup,
+      ...(capture.context.options.regExpLink === "separate" && { regExpSlots: regExpEngineSlots(support) }),
+    }),
     startup,
     ...(detached ? { requiresDetachedFinalization: true as const } : {}),
   });

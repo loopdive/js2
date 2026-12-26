@@ -84,6 +84,15 @@ export class UpstreamEmbedder {
   }
 
   /**
+   * Runs the queued jobs and what is due now. A program throws the reason of a promise that its jobs left rejected where
+   * it is entered again, and asks for that at once.
+   */
+  settle() {
+    this.drain();
+    for (let round = 0; round < MAX_ROUNDS && this.#wakeAt <= this.#now(); round++) this.#resume();
+  }
+
+  /**
    * Runs the program until `settled()`, or until it has nothing left to run within `limitMs` of its own time.
    * @returns {Promise<"settled" | "idle" | "late" | "busy">} `late`: a document's time is over, `busy`: its job queue
    * never went quiet

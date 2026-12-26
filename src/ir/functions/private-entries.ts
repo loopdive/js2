@@ -18,6 +18,7 @@ import { lowerCreateRealmCall } from "../realm/realm-entry.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
+import { EMULATES_UNDEFINED_ENTRY } from "../../shared/contracts/undefined-emulation.js";
 import { ts } from "../../ts-api.js";
 
 /** An argument as a carrier. */
@@ -44,8 +45,8 @@ const runJobs: Entry = (_expr, builder) => {
 
 /**
  * An entry on its one argument, which answers a value: (#4365) the Test262 host's agents (`dynamic-agent-waiters.ts`),
- * (#9327) the watcher of rejections (`dynamic-host-callbacks.ts`) and (#9540) the async context
- * (`dynamic-async-context.ts`).
+ * (#9327) the watcher of rejections (`dynamic-host-callbacks.ts`), (#9540) the async context
+ * (`dynamic-async-context.ts`) and (#9722) the object that emulates `undefined` (`dynamic-undefined-emulation.ts`).
  */
 const hostEntry =
   (name: string): Entry =>
@@ -71,7 +72,7 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
   [CREATE_REALM_ENTRY, lowerCreateRealmCall],
   [UNKNOWN_REALM_CODE, (_, builder) => emitUnsupportedValue(builder)],
-  ...[...Object.values(AGENT_ENTRIES), TRACK_REJECTIONS_ENTRY, ASYNC_CONTEXT_ENTRY].map(
+  ...[...Object.values(AGENT_ENTRIES), TRACK_REJECTIONS_ENTRY, ASYNC_CONTEXT_ENTRY, EMULATES_UNDEFINED_ENTRY].map(
     (name) => [name, hostEntry(name)] as const,
   ),
 ]);

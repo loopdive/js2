@@ -12,7 +12,7 @@ import {
   parsedDynamicCode,
   markLibrarySources,
   missesCompiledGlobal,
-  missesLibraryGlobal,
+  missesLibraryName,
   type RealmLibrarySupply,
   type SourceSupply,
   withLibrarySources,
@@ -62,7 +62,13 @@ import { type ProgramSpeed, programSpeed } from "../compiler/program-performance
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
-import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
+import {
+  type CompileBackend,
+  type CompileTarget,
+  preparedBackendTarget,
+  requestedCompileTarget,
+  resolveCompileTargetProfile,
+} from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
 
@@ -99,6 +105,8 @@ export interface Test262CompileOptions extends CompileOptions {
    * verdict counts it as compiled.
    */
   readonly unsupportedCode?: "throw";
+  /** (#9668) Compile the program for linear memory too, with everything before the lowering once: {@link linearResult}. */
+  readonly besideLinear?: boolean;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -379,6 +387,12 @@ interface ResultRecord extends Partial<ProgramSpeed> {
   readonly unsupportedCode?: readonly UnsupportedCode[];
 }
 const results = new WeakMap<CompileResult, ResultRecord>();
+const linearResults = new WeakMap<CompileResult, CompileResult>();
+/**
+ * (#9668) The program of `result`, compiled with `besideLinear`, for linear memory: what a compile with
+ * `target: "linear"` answers. Undefined where such a compile could go another way, so it has to be made.
+ */
+export const linearResult = (result: CompileResult): CompileResult | undefined => linearResults.get(result);
 function current(result: CompileResult): ResultRecord | undefined {
   const record = results.get(result);
   if (!record) return undefined;
@@ -660,7 +674,7 @@ function present(
     if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
     return withoutDiagnostics(
       markedAsWritten(ast, analysis.writtenOver),
-      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(analysis.libraries, diagnostic),
+      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryName(analysis.libraries, diagnostic),
     );
   };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
@@ -916,7 +930,7 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
-  const { realmLibraries: _supplied, libraryImages: _images, joinSources, ...own } = options;
+  const { realmLibraries: _supplied, libraryImages: _images, joinSources, besideLinear, ...own } = options;
   const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
   const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
@@ -947,6 +961,7 @@ function presentAnalyzed(
     literalDynamicCodeSources,
     importableModules,
     joinSources,
+    besideLinear,
     },
     abortBodies,
     library,
@@ -989,59 +1004,64 @@ function presentAnalyzed(
         }),
       ),
     ]);
-  const result: CompileResult = {
-    ...outcome.artifacts,
-    errors: [...(misfit ? [misfit] : []), ...outcome.artifacts.errors],
-    sourceMap: outcome.artifacts.sourceMap && suppliedSourceMap(outcome.artifacts.sourceMap, exactFiles),
-  };
-  if (!result.success || !result.adapterManifest || !result.targetProfile || !result.hostImportInventory)
-    throw new Error("prepared artifacts lack finalized adapter/target metadata");
   const plan = emittedPhysicalSetupPlan(outcome.emission);
-  const requestedTarget = requestedCompileTarget(options);
-  if (
-    plan.target !== preparedBackendTarget(requestedTarget) ||
-    plan.backend !== profile.backend ||
-    plan.backend !== result.targetProfile.backend ||
-    result.targetProfile.target !== requestedTarget
-  )
-    throw new Error("prepared final target association differs");
-  const base: RequiredPreparedEmissionObservation = freezePreparedIrValue({
-    schema: "test262-required-prepared-emission-v1",
-    backend: plan.backend,
-    target: plan.target,
-    requestedTarget,
-    units: {
-      sources: outcome.program.inventory.sources.map((source) => ({ id: source.id, file: source.originalFileName })),
-      original: outcome.program.inventory.terminalUnits.map((unit) => unit.id),
-      emitted: [...outcome.emission.emittedUnitIds],
-      physical: plan.functions.map((fn) => fn.unitId),
-      abi: outcome.program.abi.entries.map((entry) => entry.plan.id),
-    },
-  }) as RequiredPreparedEmissionObservation;
-  results.set(result, {
-    rows: observeResult(result),
-    emission: outcome.emission,
-    base,
-    binary: new Uint8Array(result.binary),
-    adapterManifest: freezePreparedIrValue(result.adapterManifest) as JavaScriptAdapterManifestV1,
-    hostImportInventory: freezePreparedIrValue(result.hostImportInventory) as NonNullable<
-      CompileResult["hostImportInventory"]
-    >,
-    ...(abortBodies
-      ? {
-          abortBodies: freezePreparedIrValue(abortBodies.rows()) as readonly AbortBodyRow[],
-          abortSites: freezePreparedIrValue(abortBodies.sites()) as readonly AbortSiteRow[],
-        }
-      : {}),
-    ...(outcome.program.reported &&
-      programSpeed(outcome.program.reported, exactFiles, located, {
-        emission: outcome.emission,
-        binary: result.binary,
-      })),
-    ...(throws && {
-      unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
-    }),
-  });
+  const { inventory, abi, reported } = outcome.program;
+  const units = {
+    sources: inventory.sources.map((source) => ({ id: source.id, file: source.originalFileName })),
+    original: inventory.terminalUnits.map((unit) => unit.id),
+    emitted: [...outcome.emission.emittedUnitIds],
+    physical: plan.functions.map((fn) => fn.unitId),
+    abi: abi.entries.map((entry) => entry.plan.id),
+  };
+  const withEvidence = (artifacts: Artifacts["artifacts"], requestedTarget: CompileTarget, backend: CompileBackend): CompileResult => {
+    const result: CompileResult = {
+      ...artifacts,
+      errors: [...(misfit ? [misfit] : []), ...artifacts.errors],
+      sourceMap: artifacts.sourceMap && suppliedSourceMap(artifacts.sourceMap, exactFiles),
+    };
+    if (!result.success || !result.adapterManifest || !result.targetProfile || !result.hostImportInventory)
+      throw new Error("prepared artifacts lack finalized adapter/target metadata");
+    if (
+      plan.target !== preparedBackendTarget(requestedTarget) ||
+      backend !== result.targetProfile.backend ||
+      result.targetProfile.target !== requestedTarget
+    )
+      throw new Error("prepared final target association differs");
+    results.set(result, {
+      rows: observeResult(result),
+      emission: outcome.emission,
+      base: freezePreparedIrValue({
+        schema: "test262-required-prepared-emission-v1",
+        backend,
+        target: plan.target,
+        requestedTarget,
+        units,
+      }) as RequiredPreparedEmissionObservation,
+      binary: new Uint8Array(result.binary),
+      adapterManifest: freezePreparedIrValue(result.adapterManifest) as JavaScriptAdapterManifestV1,
+      hostImportInventory: freezePreparedIrValue(result.hostImportInventory) as NonNullable<
+        CompileResult["hostImportInventory"]
+      >,
+      ...(abortBodies
+        ? {
+            abortBodies: freezePreparedIrValue(abortBodies.rows()) as readonly AbortBodyRow[],
+            abortSites: freezePreparedIrValue(abortBodies.sites()) as readonly AbortSiteRow[],
+          }
+        : {}),
+      ...(reported &&
+        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: result.binary })),
+      ...(throws && {
+        unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
+      }),
+    });
+    return result;
+  };
+  if (plan.backend !== profile.backend) throw new Error("prepared final target association differs");
+  const result = withEvidence(outcome.artifacts, requestedCompileTarget(options), profile.backend);
+  // What a compile does next, such as joining the console library, depends on these two.
+  const linear = outcome.linearArtifacts;
+  if (linear?.success && linear.startedWhileCompiling === result.startedWhileCompiling)
+    linearResults.set(result, withEvidence(linear, "linear", "linear"));
   return result;
 }
 

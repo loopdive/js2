@@ -6,7 +6,7 @@
 // a call allocates dies with it, and nobody has to look for what is still in use.
 
 import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
+import { someInstruction, walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
@@ -37,19 +37,13 @@ export function keepsObjects(
     exports.some(({ desc }) => desc.kind === "func" && functions.has(physicalFunctionIndex(program, desc.index)));
   // Where no call throws, nothing calls the readers of what one threw.
   const calledOnly = program.exports.filter(({ name }) => !readsThrownValue(name));
-  const throwing = calls.reaching(program.functions.flatMap(({ body }, index) => (hasThrow(body) ? [index] : [])));
+  const throwing = calls.reaching(
+    program.functions.flatMap(({ body }, index) => (someInstruction(body, ({ op }) => op === "throw") ? [index] : [])),
+  );
   return reachedBy(reaching, reachedBy(throwing, calledOnly) ? program.exports : calledOnly);
 }
 
-function hasThrow(code: readonly NeutralInstr[]): boolean {
-  let found = false;
-  walkInstructionDag(code, (instr) => {
-    found ||= instr.op === "throw";
-  });
-  return found;
-}
-
-function storesIn(
+export function storesIn(
   code: readonly NeutralInstr[],
   program: PhysicalModuleStorage<NeutralInstr>,
   types: DeclaredTypes,

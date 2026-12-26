@@ -6,12 +6,13 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { wholeRealmLibraries } from "../scripts/test262-whole-library.mjs";
 import { INTL_OTHER_LOCALES, wholeIntlLibraryText } from "../src/compiler/intl-library.js";
+import { TEMPORAL_LIBRARY } from "../src/compiler/temporal-library.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 describe("the library of a run with compiled libraries", () => {
   const evaluated = async (code: string) => {
-    const [{ library, text }] = await wholeRealmLibraries(wholeIntlLibraryText());
+    const [{ library, text }] = await wholeRealmLibraries({ TEMPORAL_LIBRARY, wholeIntlLibraryText });
     expect(library.globals).toEqual(["Temporal", "Intl"]);
     return runInNewContext(`${text.replace(/export \{\};\s*$/, "")}\n${code}`);
   };
