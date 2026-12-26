@@ -11,16 +11,9 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { copyLoopOf, sameNumberIn, numberOperationOf, type CopyLoop } from "../analysis/copy-loops.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import type { Definitions } from "../analysis/steady-array-reads.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
-import {
-  flatMapArray,
-  mapArray,
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrValueId,
-} from "../core/nodes.js";
+import { flatMapArray, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import { TYPED_ARRAY_COPY_END } from "../../runtime/contracts/realm-buffer-family.js";
 import { readSlot, writeSlot } from "./dynamic-index-loop.js";
@@ -29,6 +22,7 @@ import { i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { F64, I32, numberConst, statementIf, sum } from "./dynamic-value-types.js";
 import { boxedNumber, EntryTests, unboxedNumber } from "./entry-tests.js";
+import { mapBodies } from "../passes/rewriting.js";
 
 export function copyInBlocks(fn: IrFunction, allocations: AllocSiteRegistry, program: LegalizationProgram): IrFunction {
   if (!holdsFamily(program, "typedArray") || !holdsStoringLoop(fn)) return fn;
@@ -42,10 +36,7 @@ export function copyInBlocks(fn: IrFunction, allocations: AllocSiteRegistry, pro
         return mapNestedBuffers(instr, rewrite);
       return withBlockCopy(instr as IrLoop, plan, front(plan), front(plan));
     });
-  const blocks = mapArray(fn.blocks, (block) => {
-    const instrs = rewrite(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
-  });
+  const blocks = mapBodies(fn, rewrite);
   return blocks === fn.blocks ? fn : { ...fn, valueCount, blocks };
 }
 

@@ -13,7 +13,6 @@
 // Behind a branch, its condition bounds the slots that it compared.
 
 import {
-  forEachNestedBuffer,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
@@ -24,26 +23,12 @@ import {
 } from "../core/nodes.js";
 import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
 import { int32Range, rangeBetween, type IntegerRange } from "./integer-range.js";
-import { binaryRange, HOLDS, INT32, intrinsicRange, unaryRange } from "./operator-ranges.js";
+import { binaryRange, HOLDS, intrinsicRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
+import { definitionsOf, type IrDefinitions } from "./value-definitions.js";
 import { slotSsaOf, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
 import type { SlotTest } from "./slot-tests.js";
-
-export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
-
-/** The instruction defining each value of a function, in the order in which they get their values. */
-export function definitionsOf(fn: IrFunction): IrDefinitions {
-  const defs = new Map<IrValueId, IrInstr>();
-  const walk = (buffer: readonly IrInstr[]): void => {
-    for (const instr of buffer) {
-      forEachNestedBuffer(instr, walk);
-      if (instr.result !== null) defs.set(instr.result, instr);
-    }
-  };
-  for (const { instrs } of fn.blocks) walk(instrs);
-  return defs;
-}
 
 /** Where a slot gets a range of its own. */
 type SlotPlace = SlotMerge | SlotGuard;

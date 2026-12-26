@@ -23,6 +23,7 @@ import {
   type IrType,
   type IrValueId,
 } from "../nodes.js";
+import { irValueTypes } from "../analysis/value-types.js";
 
 const EXTERNREF = irVal({ kind: "externref" });
 const F64 = irVal({ kind: "f64" });
@@ -809,19 +810,6 @@ export function prepareSuspendingIrFunction(
   );
 }
 
-function valueTypesOf(fn: IrFunction): Map<IrValueId, IrType> {
-  const types = new Map(fn.params.map((param) => [param.value, param.type] as const));
-  for (const block of fn.blocks) {
-    for (let index = 0; index < block.blockArgs.length; index++) {
-      types.set(block.blockArgs[index]!, block.blockArgTypes[index]!);
-    }
-    for (const instr of block.instrs) {
-      if (instr.result !== null && instr.resultType !== null) types.set(instr.result, instr.resultType);
-    }
-  }
-  return types;
-}
-
 function usedSlotIndices(instrs: readonly IrInstr[]): ReadonlySet<number> {
   const used = new Set<number>();
   for (const instr of instrs) {
@@ -886,7 +874,7 @@ export function prepareSingleAwaitIrFunction(
   ) {
     return null;
   }
-  const valueTypes = valueTypesOf(fn);
+  const valueTypes = irValueTypes(fn);
   const operandType = valueTypes.get(awaited.operand);
   if (
     !operandType ||

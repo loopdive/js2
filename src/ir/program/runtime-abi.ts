@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { irCallableBindingKey } from "../core/callable-bindings.js";
-import { forEachInstrDeep } from "../core/nodes.js";
 import { assertPreparedIrProgramPopulation } from "./population.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { programRuntimeCallables } from "./formatter-support.js";
@@ -11,6 +10,7 @@ import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from ".
 import { irRuntimeCallableDeclaration, type IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { collectNativeAsyncCallableDemands, IrNativeAsyncCallableError } from "../runtime/native-async-callables.js";
 import { collectVectorCallableDemands, IrVectorCallableError } from "../runtime/vector-callables.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 type RuntimeCallableInput = Pick<PreparedIrProgramProducerInput, "inventory" | "ir" | "derivedUnits">;
 
@@ -49,34 +49,28 @@ export function prepareIrProgramRuntimeCallables(
       });
     }
     let failure: PreparedIrProgramFailure | undefined;
-    const buffers = [
-      ...fn.blocks.map((block) => block.instrs),
-      ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-    ];
-    for (const buffer of buffers)
-      for (const root of buffer)
-        forEachInstrDeep(root, (instruction) => {
-          if (failure) return;
-          const ref =
-            instruction.kind === "call"
-              ? instruction.target
-              : instruction.kind === "closure.new"
-                ? instruction.liftedFunc
-                : undefined;
-          const declaration = ref && callableOf(ref);
-          if (declaration) {
-            declarations.set(irCallableBindingKey(declaration.ref.binding), declaration);
-            return;
-          }
-          // Other intrinsic families retain their existing independent admission paths.
-          if (ref?.binding.kind !== "runtime") return;
-          failure = locatedFailure(input, fn.unitId, {
-            kind: "invariant",
-            code: "unknown-function-ref",
-            stage: "resolve",
-            detail: `runtime callable ${irCallableBindingKey(ref.binding)} has no canonical declaration`,
-          });
-        });
+    forEachBodyInstruction(fn, (instruction) => {
+      if (failure) return;
+      const ref =
+        instruction.kind === "call"
+          ? instruction.target
+          : instruction.kind === "closure.new"
+            ? instruction.liftedFunc
+            : undefined;
+      const declaration = ref && callableOf(ref);
+      if (declaration) {
+        declarations.set(irCallableBindingKey(declaration.ref.binding), declaration);
+        return;
+      }
+      // Other intrinsic families retain their existing independent admission paths.
+      if (ref?.binding.kind !== "runtime") return;
+      failure = locatedFailure(input, fn.unitId, {
+        kind: "invariant",
+        code: "unknown-function-ref",
+        stage: "resolve",
+        detail: `runtime callable ${irCallableBindingKey(ref.binding)} has no canonical declaration`,
+      });
+    });
     if (failure) return failure;
   }
   return Object.freeze({

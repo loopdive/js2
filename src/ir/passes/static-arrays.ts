@@ -10,7 +10,7 @@
  * A literal of constants that nothing writes to needs no such proof: its buffer holds the elements from the start.
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import {
   collectTerminatorUses,

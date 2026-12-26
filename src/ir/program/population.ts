@@ -3,7 +3,6 @@
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { forEachInstrDeep } from "../core/nodes.js";
 import { irCallableBindingKey, irUnitCallableBindingId, irUnitFuncRef } from "../core/callable-bindings.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import type { IrFuncRef } from "../core/value-references.js";
@@ -14,6 +13,7 @@ import type { PreparedIrAbiSnapshot, PreparedIrProgramProducerInput } from "./pr
 import { preparedIrCallableSignature } from "./abi-signatures.js";
 import { preparedIrProgramCallableResults } from "./callable-results.js";
 import { preparedIrDataMismatch } from "./data.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 type Population = Pick<PreparedIrProgramProducerInput, "inventory" | "ir" | "derivedUnits">;
 
@@ -150,16 +150,9 @@ export function assertPreparedIrProgramPopulation(input: Population, abi?: Prepa
     }
   };
   for (const fn of functions.values()) {
-    const buffers = [
-      ...fn.blocks.map((block) => block.instrs),
-      ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-    ];
-    for (const buffer of buffers) {
-      for (const root of buffer)
-        forEachInstrDeep(root, (instruction) => {
-          if (instruction.kind === "call") checkReference(fn.unitId, instruction.target);
-          if (instruction.kind === "closure.new") checkReference(fn.unitId, instruction.liftedFunc);
-        });
-    }
+    forEachBodyInstruction(fn, (instruction) => {
+      if (instruction.kind === "call") checkReference(fn.unitId, instruction.target);
+      if (instruction.kind === "closure.new") checkReference(fn.unitId, instruction.liftedFunc);
+    });
   }
 }

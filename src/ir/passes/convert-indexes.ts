@@ -18,7 +18,7 @@ import {
   testedConversion,
   type IndexStep,
 } from "../analysis/index-variables.js";
-import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
+import { definitionsOf, type IrDefinitions } from "../analysis/value-definitions.js";
 import type {
   IrFunction,
   IrInstr,

@@ -17,7 +17,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { dynamicOperationOf, numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
 import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
 import type { SteadyArrays, SteadySource } from "../analysis/steady-array-reads.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {

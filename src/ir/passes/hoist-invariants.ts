@@ -15,13 +15,11 @@ import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js"
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { neverFails, receiverOf } from "../analysis/speculation.js";
-import { hasNestedBuffers, suspendsFunction } from "../core/node-questions.js";
+import { suspendsFunction } from "../core/node-questions.js";
 import {
   asValueId,
   directUses,
   flatMapArray,
-  forEachInstrDeep,
-  forEachNestedBuffer,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
@@ -29,6 +27,8 @@ import {
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
+import { definitionsIn, type IrDefinitions } from "../analysis/value-definitions.js";
+import { rewriteBlocks } from "./rewriting.js";
 
 const F64 = irVal({ kind: "f64" });
 
@@ -39,16 +39,11 @@ export function hoistInvariants(fn: IrFunction): IrFunction {
   let { valueCount } = fn;
   const freshValue = (): IrValueId => asValueId(valueCount++);
   /** Inner loops first: what leaves one may leave the next one too. */
-  const visit = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => {
-      const visited = mapNestedBuffers(instr, visit);
-      return isIrLoop(visited) ? new LoopInvariants(visited, effects, freshValue).hoisted() : visited;
-    });
-  const blocks = fn.blocks.map((block) => {
-    const instrs = visit(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
+  const blocks = rewriteBlocks(fn, (instr, out) => {
+    if (isIrLoop(instr)) out.push(...new LoopInvariants(instr, effects, freshValue).hoisted());
+    else out.push(instr);
   });
-  return blocks.some((block, index) => block !== fn.blocks[index]) ? { ...fn, blocks, valueCount } : fn;
+  return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount };
 }
 
 /** Operators that take several machine instructions, or a slow one. */
@@ -73,7 +68,7 @@ class LoopInvariants {
   private readonly front: IrInstr[] = [];
   private readonly moved = new Set<IrInstr>();
   /** What defines each value of the loop, in program order. */
-  private readonly definitions = new Map<IrValueId, IrInstr>();
+  private readonly definitions: IrDefinitions;
   /** The cheap results that are the same in every pass. */
   private readonly copyable = new Set<IrValueId>();
   /** The copies in front of the loop. */
@@ -93,12 +88,7 @@ class LoopInvariants {
     private readonly freshValue: () => IrValueId,
   ) {
     this.written = effectsOf(loop, effects);
-    forEachNestedBuffer(loop, (buffer) => {
-      for (const root of buffer)
-        forEachInstrDeep(root, (instr) => {
-          if (instr.result !== null) this.definitions.set(instr.result, instr);
-        });
-    });
+    this.definitions = definitionsIn([[loop]]);
   }
 
   hoisted(): readonly IrInstr[] {

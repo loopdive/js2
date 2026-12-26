@@ -274,7 +274,6 @@ import {
   type ChainBuilders,
   conversionBuilders,
   knownKinds,
-  valueDefinitions,
   type AbortSite,
 } from "./dynamic-value-chains.js";
 import {
@@ -291,6 +290,7 @@ import {
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
 import { containsDynamic, inCarrierForm, inCarrierTypes, mentionsDynamicDialect } from "./dynamic-carrier-types.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -529,7 +529,7 @@ export function legalizeDynamicValues(
 ): IrFunction {
   if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
-  const definitions = valueDefinitions(fn);
+  const definitions = definitionsOf(fn);
   const admitted = admittedKinds(program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const uses = valueUses(fn, definitions, program, boxedNumber);
@@ -816,7 +816,7 @@ export function refuseUnadmittedThrows(fn: IrFunction): void {
       });
   if (throws.length === 0) return;
   const types = irValueTypes(fn);
-  const definitions = valueDefinitions(fn);
+  const definitions = definitionsOf(fn);
   for (const value of throws)
     if (carrierKindOf(value, types, definitions) === undefined)
       gap(`throw of a value outside the dynamic carrier's kinds (${unadmittedValue(value, types, definitions)})`);

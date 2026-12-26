@@ -10,13 +10,12 @@
  * `a[i * n + k]`, the same in all four, is read once. `loop-dependence.ts` proves that the iterations are independent.
  */
 import type { SlotFacts } from "../analysis/affine-index.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 import { type JammableNest, jammableNest } from "../analysis/loop-dependence.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
 import {
   asValueId,
   flatMapArray,
-  mapArray,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
@@ -26,6 +25,7 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { renameDirectOperands } from "./inline-small.js";
+import { mapBodies } from "./rewriting.js";
 
 const COPIES = 4;
 const I32: IrType = { kind: "val", val: { kind: "i32" } };
@@ -43,10 +43,7 @@ export function unrollAndJam(fn: IrFunction): IrFunction {
       const nest = instr.kind === "for.loop" ? jammableNest(instr, COPIES, facts) : undefined;
       return nest ? [jam(instr as IrInstrForLoop, nest, slots, fresh), instr] : mapNestedBuffers(instr, rewrite);
     });
-  const blocks = mapArray(fn.blocks, (block) => {
-    const instrs = rewrite(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
-  });
+  const blocks = mapBodies(fn, rewrite);
   return blocks === fn.blocks ? fn : { ...fn, valueCount, slots, blocks };
 }
 

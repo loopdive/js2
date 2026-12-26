@@ -19,7 +19,7 @@ import {
 import type { FunctionUses } from "./function-uses.js";
 import { hidesSlotUses } from "./slot-ssa.js";
 import { decidedComparisons } from "./slot-tests.js";
-import type { IrDefinitions } from "./value-ranges.js";
+import type { IrDefinitions } from "./value-definitions.js";
 
 const isConversion = (def: IrInstr | undefined): def is IrInstrUnary =>
   def?.kind === "unary" && def.op === "i32.trunc_sat_f64_s";

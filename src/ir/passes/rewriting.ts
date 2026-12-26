@@ -16,9 +16,16 @@ export function rewriteBuffer(buffer: readonly IrInstr[], rewrite: RewriteInstr)
   return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
 }
 
-/** The blocks of a function rewritten; the same ones where every instruction stays. */
-export const rewriteBlocks = ({ blocks }: IrFunction, rewrite: RewriteInstr): readonly IrBlock[] =>
+/** The blocks of a function with the instructions that `map` makes of each one's; the same ones where all stay. */
+export const mapBodies = (
+  { blocks }: IrFunction,
+  map: (buffer: readonly IrInstr[]) => readonly IrInstr[],
+): readonly IrBlock[] =>
   mapArray(blocks, (block) => {
-    const instrs = rewriteBuffer(block.instrs, rewrite);
+    const instrs = map(block.instrs);
     return instrs === block.instrs ? block : { ...block, instrs };
   });
+
+/** The blocks of a function rewritten; the same ones where every instruction stays. */
+export const rewriteBlocks = (fn: IrFunction, rewrite: RewriteInstr): readonly IrBlock[] =>
+  mapBodies(fn, (buffer) => rewriteBuffer(buffer, rewrite));

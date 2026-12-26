@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { assertPreparedIrAsyncRuntimeCurrent } from "../runtime/async-attachment.js";
-import { forEachInstrDeep, forEachNestedBuffer, type IrInstr } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrInstr } from "../core/nodes.js";
 import { IR_ASYNC_CLOCK_SNAPSHOT_FN } from "../core/async-callables.js";
 import { nativeAsyncCallablePolicyMismatch, nativeAsyncProviderMismatch } from "../runtime/native-async-callables.js";
 import { preparedIrDraftAbiLookup } from "./draft-abi-lookup.js";
@@ -10,6 +10,7 @@ import { prepareWholeProgramRuntimeManifest } from "./runtime-manifest.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import { type PreparedIrProgram, type PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 /** The shared IR owns meaning; provider and runtime attachments belong only to projections. */
 export function assertPreparedIrSemanticRuntimeSeparation(program: Pick<PreparedIrProgram, "ir">): void {
@@ -19,20 +20,14 @@ export function assertPreparedIrSemanticRuntimeSeparation(program: Pick<Prepared
         "invalid-prepared-data",
         `semantic body ${fn.unitId} contains a runtime attachment`,
       );
-    for (const buffer of [
-      ...fn.blocks.map((block) => block.instrs),
-      ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-    ]) {
-      for (const root of buffer)
-        forEachInstrDeep(root, (instruction) => {
-          if (instruction.kind === "intrinsic" && instruction.provider !== undefined) {
-            throw new PreparedIrProgramInvariantError(
-              "invalid-prepared-data",
-              `semantic body ${fn.unitId} contains a physical intrinsic provider`,
-            );
-          }
-        });
-    }
+    forEachBodyInstruction(fn, (instruction) => {
+      if (instruction.kind === "intrinsic" && instruction.provider !== undefined) {
+        throw new PreparedIrProgramInvariantError(
+          "invalid-prepared-data",
+          `semantic body ${fn.unitId} contains a physical intrinsic provider`,
+        );
+      }
+    });
   }
 }
 

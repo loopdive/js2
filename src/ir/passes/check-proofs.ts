@@ -18,11 +18,10 @@ import {
   type IrInstrVecGet,
   type IrInstrVecSet,
   type IrValueId,
-  mapArray,
-  mapNestedBuffers,
 } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
 import { NewValues } from "./new-values.js";
+import { rewriteBlocks } from "./rewriting.js";
 
 const NOTHING = { result: null, resultType: null } as const;
 
@@ -44,18 +43,14 @@ class ProofChecks {
   }
 
   apply(): IrFunction {
-    const blocks = mapArray(this.fn.blocks, (block) => ({ ...block, instrs: this.rewrite(block.instrs) }));
+    const blocks = rewriteBlocks(this.fn, this.rewrite);
     return { ...this.fn, blocks, valueCount: this.added.valueCount };
   }
 
-  private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    for (const instr of buffer) {
-      if (skipsIndexTest(instr)) this.checkIndex(instr, out);
-      out.push(mapNestedBuffers(instr, this.rewrite));
-      if (instr.result !== null && instr.kind !== "const") this.checkRange(instr, instr.result, out);
-    }
-    return out;
+  private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
+    if (skipsIndexTest(instr)) this.checkIndex(instr, out);
+    out.push(instr);
+    if (instr.result !== null && instr.kind !== "const") this.checkRange(instr, instr.result, out);
   };
 
   /** The index names an element, and was an integer before it became an i32. */

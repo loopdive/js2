@@ -9,8 +9,6 @@ import { useCountsOf } from "../analysis/function-uses.js";
 import {
   asLabelId,
   asValueId,
-  mapArray,
-  mapNestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
@@ -22,6 +20,7 @@ import {
 } from "../core/nodes.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { irVal } from "../core/types.js";
+import { rewriteBlocks } from "./rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
 
@@ -69,21 +68,13 @@ class OperandBranches {
   }
 
   apply(): IrFunction {
-    const blocks = mapArray(this.fn.blocks, (block) => {
-      const instrs = this.rewrite(block.instrs);
-      return instrs === block.instrs ? block : { ...block, instrs };
-    });
+    const blocks = rewriteBlocks(this.fn, this.rewrite);
     return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.valueCount };
   }
 
-  private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    for (const each of buffer) {
-      const instr = mapNestedBuffers(each, this.rewrite);
-      if (instr.kind === "if.stmt") this.branch(instr, out);
-      else out.push(instr.kind === "while.loop" || instr.kind === "for.loop" ? this.withTestInBody(instr) : instr);
-    }
-    return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
+  private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
+    if (instr.kind === "if.stmt") this.branch(instr, out);
+    else out.push(instr.kind === "while.loop" || instr.kind === "for.loop" ? this.withTestInBody(instr) : instr);
   };
 
   /** The condition of a loop becomes tests in front of its body that leave the loop. */
