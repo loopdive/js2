@@ -4,6 +4,7 @@
  * compiler asked TypeScript's inference before (`checker/flow-checker.ts`).
  */
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { isNumber, isPrimitive, type Known, type Type } from "../analysis/object-flow/known.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
@@ -25,15 +26,27 @@ const NOTHING_FOUND: FoundTypes = {
 
 export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
   if (!flow) return NOTHING_FOUND;
-  const startsWithValue = (declaration: ts.Declaration | undefined): boolean =>
-    declaration !== undefined &&
-    ts.isVariableDeclaration(declaration) &&
-    declaration.initializer !== undefined &&
-    !flow.expression(declaration.initializer).types.has("undefined");
-  const mayTurnOutUndefined = (node: ts.Expression): boolean =>
-    ts.isElementAccessExpression(node) || (ts.isIdentifier(node) && startsWithValue(flow.declarationOf(node)));
+  const known = new Map<ts.Declaration, boolean>();
+  /** Whether the variable starts with a value, or with one read under a key that may be missing. */
+  const startsWithValue = (declaration: ts.Declaration | undefined): boolean => {
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+    const answer = known.get(declaration);
+    if (answer !== undefined) return answer;
+    // A variable that starts with itself starts as undefined.
+    known.set(declaration, false);
+    const starts = isValueOrMissing(declaration.initializer);
+    known.set(declaration, starts);
+    return starts;
+  };
+  /** Whether each undefined that the expression gives was read under a key: who uses the value asks for that itself. */
+  const isValueOrMissing = (expression: ts.Expression): boolean => {
+    const node = skipOuterExpressions(expression);
+    if (ts.isElementAccessExpression(node) || !flow.expression(node).types.has("undefined")) return true;
+    if (ts.isConditionalExpression(node)) return isValueOrMissing(node.whenTrue) && isValueOrMissing(node.whenFalse);
+    return ts.isIdentifier(node) && startsWithValue(flow.declarationOf(node));
+  };
   return {
-    ofValue: (node) => oneType(flow.expression(node), mayTurnOutUndefined(node)),
+    ofValue: (node) => oneType(flow.expression(node), isValueOrMissing(node)),
     ofDeclaration: (declaration) => oneType(flow.declared(declaration), startsWithValue(declaration)),
     ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), false) : undefined),
   };

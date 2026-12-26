@@ -37,3 +37,12 @@ export const expectedNumber = (source: string): number =>
 export type NumberProgram = readonly [module: string, body: string];
 export const numberProgramSource = ([module, body]: NumberProgram): string =>
   `let started = 0;\n${module}\nstarted++;\nfunction body() { ${body} }\nexport function run() { return +body(); }`;
+
+/** `body` ends with `out`, a list of what it saw. The program answers a hash of its text. */
+export const seen = (module: string, body: string): NumberProgram => [
+  module,
+  `const out = []; ${body}
+   const text = out.join(); let hash = text.length;
+   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+   return hash;`,
+];

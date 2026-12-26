@@ -2,6 +2,7 @@
 //
 // (#8944) Which objects can be turned into text or a number: only those run a `toString` or `valueOf` that no call in
 // the file spells.
+import { asOfArray } from "./engine-properties.js";
 import { join, type Known, NONE, objectsOf } from "./known.js";
 import { type AbstractObject, type Arguments, argumentsFrom, Cell, type Key } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -17,6 +18,9 @@ export const NUMBERS: ReadonlySet<Key> = new Set(["length", "lastIndex"]);
 const KEEPS =
   /^Function\.prototype\.(apply|bind|call)$|^Array\.(isArray|of)$|^Array\.prototype\.(at|concat|every|fill|filter|find|findIndex|forEach|includes|indexOf|lastIndexOf|map|pop|push|reduce|reduceRight|reverse|shift|slice|some|splice|unshift)$|^(Weak)?(Map|Set)(\.prototype\.(add|delete|get|has|set|forEach))?$|^Promise$|^Object\.is$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$|^Boolean$/;
 
+/** (#9765) These store what they get in a typed array, which converts it. */
+const CONVERTS = /^%TypedArray%\.(of|prototype\.fill)$/;
+
 /** The position of the first argument that is an index, for those of them that take one. */
 const FIRST_INDEX: Readonly<Record<string, number>> = {
   at: 0,
@@ -31,8 +35,9 @@ const FIRST_INDEX: Readonly<Record<string, number>> = {
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
-  if (!KEEPS.test(path)) return join(self, argumentsFrom(args, 0));
-  const [, method] = /^Array\.prototype\.(.*)$/.exec(path) ?? [];
+  const like = asOfArray(path);
+  if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
+  const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
   if (!method) return NONE;
   // The length of an object that is only like an array can be anything.
   const likeArray = { types: new Set(objectsOf(self).filter(({ isIterable }) => !isIterable)) };

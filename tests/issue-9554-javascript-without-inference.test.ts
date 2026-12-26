@@ -12,6 +12,7 @@ import {
   expectedNumber,
   type NumberProgram,
   numberProgramSource,
+  seen,
 } from "./helpers/number-programs.js";
 
 vi.mock("../src/checker/program-type-checker.js", async (original) => {
@@ -46,15 +47,6 @@ function withoutInference(checker: ts.TypeChecker): ts.TypeChecker {
     getReturnTypeOfSignature: refusing(checker.getReturnTypeOfSignature, (signature) => signature.declaration),
   };
 }
-
-/** `body` ends with `out`, a list of what it saw. The program answers a hash of its text. */
-const seen = (module: string, body: string): NumberProgram => [
-  module,
-  `const out = []; ${body}
-   const text = out.join(); let hash = text.length;
-   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-   return hash;`,
-];
 
 const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
   "numbers through calls": [`function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }`, `return fib(15);`],
