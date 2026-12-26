@@ -69,6 +69,10 @@ export class BumpAllocator {
   release(from: readonly Instr[]): Instr[] {
     return [...from, i32(0), this.top, ...from, op("i32.sub"), op("memory.fill"), ...from, this.#setTop];
   }
+  /** `[] -> []`: the same where there are any, followed by `more`. */
+  releaseAny(from: Instr, more: readonly Instr[] = []): Instr[] {
+    return [this.top, from, op("i32.ne"), when([...this.release([from]), ...more])];
+  }
 }
 
 /** `[] -> [bytes]`: the free bytes, not the end address, are compared: at 4 GiB the end address would wrap to zero. */

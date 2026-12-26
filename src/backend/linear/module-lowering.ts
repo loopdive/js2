@@ -9,7 +9,7 @@ import type { FuncTypeDef, WasmExport, WasmFunction } from "../../wasm/model/mod
 import { constant } from "../../wasm/model/constants.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
+import { someInstruction } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { WithBodies } from "../../wasm/physical/neutral-program.js";
 import { isScalar } from "../../wasm/physical/numeric-signatures.js";
@@ -68,12 +68,9 @@ export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr
 
 function usesObjects({ types, functions, globals }: PhysicalModuleStorage<NeutralInstr>): boolean {
   if (indexPhysicalTypes(types).entries.some(({ definition }) => definition.kind !== "func")) return true;
-  let found = false;
-  for (const code of [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)])
-    walkInstructionDag(code, (instr) => {
-      found ||= isObjectOperation(instr) || instr.op === "function.call";
-    });
-  return found;
+  return [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)].some((code) =>
+    someInstruction(code, (instr) => isObjectOperation(instr) || instr.op === "function.call"),
+  );
 }
 
 /**
@@ -138,7 +135,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
     const calls = new CallGraph(program);
     const keeps = nested || keepsObjects(program, this.types, calls);
-    this.allocating = new AllocatingCode(program, this.types);
+    this.allocating = new AllocatingCode(program, this.types, calls, { nested });
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
       this,
@@ -166,6 +163,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
         locals: fn.locals,
         body: fn.body,
         exported: exported.has(index),
+        givesBack: this.allocating.givesBack(index, fn.body),
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });

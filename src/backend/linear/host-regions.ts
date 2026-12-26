@@ -110,7 +110,7 @@ export class HostRegions {
       ...[start, when(this.#allocator.release([start])), ...this.#regions.forget(), ...this.#collect()],
       ...[top, setStart],
       ...this.#forward(callee),
-      ...[top, start, op("i32.ne"), when(this.#allocator.release([start]))],
+      ...this.#allocator.releaseAny(start),
       ...[i32(0), setStart],
     ]);
   }

@@ -119,6 +119,11 @@ export class Heap {
     });
   }
 
+  /** The `code` of a function, and nothing it allocates is in use behind it. It gets the local `start` for that. */
+  givingBackAll(code: Instr, start: number): Instr[] {
+    const { top } = this.#allocator;
+    return [top, set(start), code, ...this.#allocator.releaseAny(get(start), this.#free.clear())];
+  }
   /** `[] -> []`: the record in the local `address`, or none where that is 0, is no longer in use. */
   giveBack(type: number, address: number): Instr[] {
     const free = this.#free.of(type);

@@ -78,6 +78,15 @@ export function walkInstructionDag<I extends AnyInstr>(
   walkInstructionArrays(instrs, visitor, visitedArrays);
 }
 
+/** Whether `test` holds for an instruction of the graph. */
+export function someInstruction<I extends AnyInstr>(instrs: readonly I[], test: (instr: I) => boolean): boolean {
+  let found = false;
+  walkInstructionDag(instrs, (instr) => {
+    found ||= test(instr);
+  });
+  return found;
+}
+
 /**
  * Invoke `fn` on every nested instruction array (body, then, else, catches, catchAll)
  * found on a single instruction. Does NOT recurse -- the caller is responsible for

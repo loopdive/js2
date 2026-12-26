@@ -4,8 +4,8 @@ title: "Linear memory: free what the passes of a long loop no longer keep"
 status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
-completed: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: m
 complexity: M
@@ -62,7 +62,7 @@ change; no write of a reference costs more than before.
 | Server module after `wasm-opt -O3` | 165,871 bytes | 167,478 bytes |
 | Acorn's module after `wasm-opt -O3` | 1,840,484 bytes | 1,870,325 bytes |
 
-This costs programs that need no collector something, which #9441 did not:
+This cost programs that need no collector something, which #9441 did not (no longer, see the last section):
 
 - Of the 781 programs of `prepared-proving-programs.json` 97 grow: 49 with a loop that handles references by 1.2 to 2.2 KB,
   44 by about 220 bytes and 4 by less than 200. The sum goes from 4,618,074 to 4,693,826 bytes (not optimized). A version
@@ -116,3 +116,35 @@ and for one shape of the variables that move.
 - The parity script (782 the same, 23 refused, 0 different), Acorn's corpus (23 of 23) and the tests of #8381, #8513, #8531,
   #9024, #9181, #9183, #9205, #9352, #9441, #9469, #9543 and this issue pass. With a collector that runs all the time, what
   fails checks waiting times, limits or run time, as before. Sizes and times above are from before this merge.
+
+## Only where a loop needs it (2026-12-26)
+
+Measured on the 781 programs of `prepared-proving-programs.json`: 65 of the 67 loops of a program that got a region and with
+it this collector allocate in one place only, the buffer that `__decimal_from_span` needs to read a number from a text. That
+buffer is dead when the function returns.
+
+- `allocating-code.ts` finds the functions from which nothing can stay: neither they nor what they call put a reference
+  anywhere but into a new object, they return none, and no exception and no tail call passes their end. Such a function
+  gives its memory back itself. For its callers it does not allocate, so their loops need neither region nor collector.
+- `live-variables.ts` leaves out variables that a loop does not assign. They refer to what is older than the loop, so its
+  regions need not look at them and the collector need not move them.
+
+Against #9441, both with the same tests (x64 cloud box):
+
+| | #9441 | before | now |
+|---|---:|---:|---:|
+| The 781 programs together, not optimized | 4,307,321 bytes | 4,382,448 | 4,285,136 |
+| Programs that got larger by a kilobyte or more | | 48 | 1, whose loop may build a text |
+| Acorn's module, not optimized | 2,207,758 bytes | | 2,207,549 |
+| the same after `wasm-opt -O3` | 1,803,785 bytes | | 1,804,417 |
+| Acorn parses itself, Node 25.9, median of five processes | 27.7 to 28.1 ms | | 27.5 to 27.7 ms |
+
+- 591 programs grow by 4 to 39 bytes: the code that gives the buffer back, or one variable more in a function that is never
+  called. In a few more a collector remains in unoptimized code that nothing calls; `wasm-opt -O3` removes it.
+- Six loops that calculate with values of unknown type, optimized, Node 25.9: five within 2 % of #9441 in both directions, one 5 %
+  slower. Their code for a pass is the same; what a loop does rarely lies elsewhere. A branch hint and other forms of that
+  code moved the 5 % to another loop and were removed.
+- `tests/issue-9466-memory-of-a-function.test.ts`: ten ways a function can end, on both backends. Broken on purpose in four
+  ways (writes, results, exceptions or tail calls ignored) a test fails each time.
+- The tests listed above, the parity script (782 the same, 23 refused, 0 different; also with a collector that runs all the time)
+  and Acorn's corpus (23 of 23) pass.

@@ -59,6 +59,8 @@ export interface NeutralBody {
   readonly body: readonly NeutralInstr[];
   /** A host can call it. */
   readonly exported: boolean;
+  /** (#9466) It gives back what it allocates. */
+  readonly givesBack: boolean;
 }
 
 interface Label {
@@ -120,14 +122,17 @@ class FunctionLowering implements FunctionLocals {
     this.#temporaries.push({ type, local });
     return local;
   }
+  /** A return leads behind the function's code, where something is given back. */
+  get #hasEnd(): boolean {
+    return this.#fn.givesBack || this.#temporaries.length > 0;
+  }
   /** Every way out that is no exception and no tail call leads behind the block. */
   #givingBack(body: Instr[]): Instr[] {
     const { heap } = this.#module;
     const typeIdx = this.#module.signature({ kind: "func", params: [], results: this.#fn.signature.results });
-    return [
-      { op: "block", blockType: { kind: "type", typeIdx }, body },
-      ...this.#temporaries.flatMap(({ type, local }) => heap.giveBack(type, local)),
-    ];
+    const block: Instr = { op: "block", blockType: { kind: "type", typeIdx }, body };
+    if (this.#fn.givesBack) return heap.givingBackAll(block, this.fresh("i32"));
+    return [block, ...this.#temporaries.flatMap(({ type, local }) => heap.giveBack(type, local))];
   }
 
   lower(): { locals: ValType[]; body: Instr[] } {
@@ -135,7 +140,7 @@ class FunctionLowering implements FunctionLocals {
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const code = this.#sequence(this.#fn.body, signature.results);
-    const body = this.#temporaries.length > 0 ? this.#givingBack(code) : code;
+    const body = this.#hasEnd ? this.#givingBack(code) : code;
     // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
     const nulls =
       types.encoding.nil === 0n
@@ -461,7 +466,7 @@ class FunctionLowering implements FunctionLocals {
       case "return":
         this.#popAll(stack, this.#fn.signature.results);
         stack.emit(this.#leave(this.#labels.length));
-        if (this.#temporaries.length === 0) break;
+        if (!this.#hasEnd) break;
         stack.emit([{ op: "br", depth: this.#labels.length - 1 }]);
         return false;
       case "return_call": {
