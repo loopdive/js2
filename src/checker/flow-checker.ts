@@ -48,10 +48,11 @@ export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findT
       ? ofExpression(declaration.initializer)
       : any;
   };
-  const resultOf = (fn: ts.SignatureDeclaration): ts.Type =>
-    fn.type
-      ? checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!)
-      : typed(inFile(fn).ofResult(fn));
+  const resultOf = (fn: ts.SignatureDeclaration): ts.Type => {
+    if (fn.type) return checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!);
+    const type = inFile(fn).ofResult(fn);
+    return type === "undefined" ? checker.getVoidType() : typed(type); // (#9788) An export without a result is a function.
+  };
   /** The function that `call` calls by its name, also an imported one. */
   const calleeOf = (call: ts.Expression | ts.CallLikeExpression): ts.Declaration | undefined => {
     if (!ts.isCallExpression(call)) return undefined;

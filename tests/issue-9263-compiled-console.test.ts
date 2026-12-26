@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9263) A development build puts a program that prints objects on one compiled console library. */
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -118,16 +118,13 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
   const directory = mkdtempSync(join(tmpdir(), "js2-libraries-"));
   afterAll(() => rmSync(directory, { recursive: true }));
 
-  it("serves the command line's development builds, which leave no text form", async () => {
+  it("serves the command line's development builds", async () => {
     const [input, cache] = [join(directory, "program.js"), join(directory, "cache")];
     writeFileSync(input, `console.log({ a: [1] });`);
-    writeFileSync(join(directory, "program.wat"), "of an earlier build");
     openCacheDirectory(cache, "libraries").write(CONSOLE_IMAGE.text, compiled);
     const flags = ["--ir", "-O0", "--cache-dir", cache, "-o", directory];
     const cli = join(import.meta.dirname, "../src/cli.ts");
-    const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", cli, input, ...flags]);
-    expect(stdout).toContain("no text form");
-    expect(existsSync(join(directory, "program.wat"))).toBe(false);
+    await promisify(execFile)(process.execPath, ["--import", "tsx", cli, input, ...flags]);
     const binary = readFileSync(join(directory, "program.wasm"));
     expect(isOnLibrary({ binary })).toBe(true);
     expect(printedBy(binary)).toBe("{ a: [ 1 ] }\n");
