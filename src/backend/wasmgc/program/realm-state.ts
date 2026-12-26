@@ -4,7 +4,7 @@ import { BUILTIN_REALM_INITIALIZED as ready } from "../../../runtime/wasmgc/valu
 import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { closedScalarInterface } from "./closed-projection.js";
-import { rewriteChildren, walkInstructionDag, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { replaceChildren, walkInstructionDag, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -500,7 +500,9 @@ export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
             }
           }
         }
-        const mapped = rewriteChildren(op, (child) => scan(child, fact));
+        // A shared block gets one version for each way into it, by what is known there. Kept as the block itself, a
+        // version without changes would look shared again to the passes behind this one.
+        const mapped = replaceChildren(op, (child) => scan(child, fact));
         if (emit) out.push(mapped);
       }
       return out;

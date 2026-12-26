@@ -11,7 +11,7 @@ import type {
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import { methodCandidates } from "../../../shared/contracts/method-candidates.js";
 import { freeName } from "./function-names.js";
 import { predicateFlow } from "./predicate-flow.js";
@@ -394,7 +394,7 @@ export function guardSourceEntries<
   for (const [i, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
     const source = flow && sig?.kind === "func" ? flow(fn, sig.params.length) : fn;
-    functions[i] = { ...source, body: rewrite(source.body) };
+    functions[i] = withBody(source, rewrite(source.body));
   }
   const names = new Set(functions.map((fn) => fn.name));
   const sources = new Map([...plans].map(([i]) => [i, functions[i]!]));
