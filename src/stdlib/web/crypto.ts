@@ -3,24 +3,17 @@
  * The global `crypto` (Web Cryptography API): (#9387) random values and UUIDs of the host's secure generator, and
  * (#9351) `crypto.subtle` for digests and HMAC, where another algorithm is an error that names it.
  */
-import { DIGESTS, type Digest, equalBytes, hmac } from "./digests.js";
+import type { MakeHasher } from "../cryptography/block-hasher.js";
+import { equalBytes } from "../cryptography/equal-bytes.js";
+import { hashOf, Hmac } from "../cryptography/hmac.js";
+import { fillRandomly } from "../cryptography/random.js";
+import { sha1 } from "../cryptography/sha1.js";
+import { sha256 } from "../cryptography/sha256.js";
 import { DOMException } from "./dom-exception.js";
 import { argumentCount, bytesOf, defineClass, defineGlobal, isObject, OWN } from "./values.js";
 
 /** The most bytes that one call of `getRandomValues` fills. */
 const RANDOM_BYTES = 65536;
-
-/** `RANDOM_CALL` of `shared/contracts/host-random.ts`: 32 random bits. */
-function __js2b_random_bits(): number {
-  return 0;
-}
-
-/** The bits, or an error where no host answers any: anything else would turn into guessable bytes. */
-function randomBits(): number {
-  const bits = __js2b_random_bits();
-  if (Number.isInteger(bits) && bits >= 0 && bits < 2 ** 32) return bits;
-  throw new Error("The host has no secure random numbers");
-}
 
 /** The name of a typed array's class, whatever the program made of its prototype; undefined for any other value. */
 const kindOf = Object.getOwnPropertyDescriptor(
@@ -39,6 +32,16 @@ const nameOf = (algorithm: Algorithm): string => `${isObject(algorithm) ? algori
 
 const notSupported = (name: string): DOMException =>
   new DOMException(`Unrecognized algorithm name: js2 has no ${name}`, "NotSupportedError");
+
+interface Digest {
+  readonly name: string;
+  readonly make: MakeHasher;
+}
+
+const DIGESTS: readonly Digest[] = [
+  { name: "SHA-1", make: sha1 },
+  { name: "SHA-256", make: sha256 },
+];
 
 function digestOf(algorithm: Algorithm): Digest {
   const wanted = nameOf(algorithm);
@@ -96,7 +99,9 @@ class CryptoKey {
   static mac(key: CryptoKey, usage: string, data: unknown): Uint8Array<ArrayBuffer> {
     if (!key.#usages.includes(usage))
       throw new DOMException(`Unable to use this key to ${usage}`, "InvalidAccessError");
-    return hmac(key.#digest, key.#secret, dataOf(data));
+    const code = Hmac.of(key.#digest.make, key.#secret);
+    code.update(dataOf(data));
+    return code.finish();
   }
 
   static secretOf(key: CryptoKey): Uint8Array<ArrayBuffer> {
@@ -115,7 +120,7 @@ class SubtleCrypto {
   }
 
   async digest(algorithm: Algorithm, data: unknown): Promise<ArrayBuffer> {
-    return digestOf(algorithm).hash(dataOf(data)).buffer;
+    return hashOf(digestOf(algorithm).make, dataOf(data)).buffer;
   }
 
   async importKey(
@@ -168,11 +173,7 @@ class Crypto {
 
   /** Private, so that a call without its `Crypto` is a TypeError. */
   #fill(bytes: Uint8Array): void {
-    let bits = 0;
-    for (let index = 0; index < bytes.length; index++) {
-      bits = index % 4 === 0 ? randomBits() : bits >>> 8;
-      bytes[index] = bits;
-    }
+    fillRandomly(bytes);
   }
 
   getRandomValues<View extends ArrayBufferView>(array: View): View {

@@ -4,15 +4,7 @@
 const { library } = requireBuiltin;
 const { LENIENT, ParseFailure } = library.internalBinding("http/grammar");
 const { MessageParser } = library.internalBinding("http/messages");
-const METHODS =
-  "DELETE GET HEAD POST PUT CONNECT OPTIONS TRACE COPY LOCK MKCOL MOVE PROPFIND PROPPATCH SEARCH UNLOCK BIND REBIND " +
-  "UNBIND ACL REPORT MKACTIVITY CHECKOUT MERGE M-SEARCH NOTIFY SUBSCRIBE UNSUBSCRIBE PATCH PURGE MKCALENDAR LINK UNLINK " +
-  "SOURCE";
-const RTSP_METHODS =
-  "PRI DESCRIBE ANNOUNCE SETUP PLAY PAUSE TEARDOWN GET_PARAMETER SET_PARAMETER REDIRECT RECORD FLUSH QUERY";
-const methods = [...METHODS.split(" "), "QUERY"];
-/** By the number that the parser gives a method. */
-const allMethods = [...METHODS.split(" "), ...RTSP_METHODS.split(" ")];
+const { allMethods, methods } = library.internalBinding("http/methods");
 const [REQUEST, RESPONSE] = [1, 2];
 const [ON_BEGIN, ON_HEADERS, ON_HEADERS_COMPLETE, ON_BODY, ON_COMPLETE, ON_EXECUTE, ON_TIMEOUT] = [0, 1, 2, 3, 4, 5, 6];
 /** Node gives a program so many headers at a time, less one. */
@@ -67,6 +59,7 @@ class HTTPParser {
 
   #sink() {
     return {
+      join: (parts) => requireBuiltin("buffer").Buffer.concat(parts),
       onMessageBegin: () => {
         this.#headers = [];
         this.#url = "";

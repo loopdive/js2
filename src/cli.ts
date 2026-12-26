@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { openFunctionStore } from "./cli-function-store.js";
@@ -146,8 +146,10 @@ Options:
                     with --no-optimize.
   --no-performance-report
                     Leave out the performance report and its file.
-  --wat             Emit only WAT (no binary)
-  --no-wat          Skip WAT output
+  --emit-wat        Also write <name>.wat, the module as text. Off by default,
+                    because the text of a large program costs time and memory.
+  --wat             Print the text and write no files
+  --no-wat          Undo an earlier --emit-wat
   --no-dts          Skip .d.ts output
   --wit             Generate WIT interface file for Component Model
   --wit-package <p> Package name for --wit output (ns:name[@version]).
@@ -195,8 +197,8 @@ Options:
                     The exception is --ir with -O0: a program that prints
                     objects and needs no clock, timer or WASI is linked to
                     the compiled console library that ships with js2. The
-                    build takes about half the time, the file has about
-                    2 MB and there is no .wat.
+                    build takes about half the time and the file has about
+                    2 MB. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -233,7 +235,7 @@ Options:
 
 Output files:
   <name>.wasm       WebAssembly binary
-  <name>.wat        WebAssembly text format
+  <name>.wat        WebAssembly text format, with --emit-wat
   <name>.d.ts       TypeScript declarations
   <name>.imports.js createImports() / instantiateBytes() / wrapInstance()
                     helper — carries the export metadata wrapExports needs, so
@@ -246,7 +248,7 @@ Output files:
 let inputPath: string | undefined;
 let outDir: string | undefined;
 const emitWasm = true;
-let emitWat = true;
+let emitWat = false;
 let emitDts = true;
 let emitPerformanceReport = true;
 let cpuProfile: string | undefined;
@@ -345,8 +347,8 @@ for (let i = 0; i < args.length; i++) {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
     watOnly = true;
-  } else if (arg === "--no-wat") {
-    emitWat = false;
+  } else if (arg === "--emit-wat" || arg === "--no-wat") {
+    emitWat = arg === "--emit-wat";
   } else if (arg === "--no-dts") {
     emitDts = false;
   } else if (arg === "--wit") {
@@ -542,7 +544,9 @@ if (allocator !== undefined && target !== "linear" && !native) {
 }
 
 if (native) {
-  const other = args.find((arg) => /^--(target|standalone|no-ir|wat|wit|link|host-bridge|package-linking)\b/.test(arg));
+  const other = args.find((arg) =>
+    /^--(target|standalone|no-ir|wat|emit-wat|wit|link|host-bridge|package-linking)\b/.test(arg),
+  );
   if (other || explainMode !== undefined) {
     console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
     process.exit(1);
@@ -594,6 +598,7 @@ if (irOnly && ir === false) {
 
 const compileOptions = {
   regExpLink,
+  emitWat: emitWat || watOnly,
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
@@ -630,7 +635,7 @@ const compileOptions = {
 if (ir && packageCacheDir) {
   useFunctionStore(openFunctionStore(packageCacheDir));
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
-  if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
+  if (optimize === false && target !== "linear" && !compileOptions.emitWat && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
     useLibraryStore(openLibraryStore(packageCacheDir));
   }
@@ -648,6 +653,12 @@ const result =
   packageLinking !== undefined || entryHasRelativeImports(source)
     ? await compileProject(absInput, compileOptions)
     : await compile(source, compileOptions);
+
+/** Waits until a pipe has taken the whole text: `process.exit` drops the rest. A reader such as `head` may close it early. */
+async function print(text: string): Promise<void> {
+  process.stdout.on("error", () => process.exit(0));
+  await new Promise<void>((done) => process.stdout.write(text, () => done()));
+}
 
 const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const severity = e.severity === "warning" ? "warning" : "error";
@@ -750,7 +761,7 @@ if (explainMode !== undefined) {
     console.error(`${absInput}: error: compiler did not produce an explanation record`);
     process.exit(1);
   }
-  process.stdout.write(
+  await print(
     explainMode === "json"
       ? `${JSON.stringify({ ...result.explanation, performance }, null, 2)}\n`
       : formatCompileExplanation(result.explanation) + (performance ? `\n${formatPerformanceReport(performance)}` : ""),
@@ -767,7 +778,7 @@ if (missingNode.length > 0) {
 }
 
 if (watOnly) {
-  process.stdout.write(result.wat);
+  await print(result.wat);
   process.exit(0);
 }
 
@@ -801,15 +812,10 @@ if (emitWasm) {
   emittedWasmPath = wasmPath;
 }
 
-if (emitWat) {
+if (result.wat) {
   const watPath = resolve(dir, `${name}.wat`);
-  if (result.wat) {
-    writeFileSync(watPath, result.wat);
-    console.log(`${watPath}  (${result.wat.length} chars)`);
-  } else {
-    rmSync(watPath, { force: true }); // An earlier build's would not be this module's.
-    console.log(`${watPath}  not written: a module on a compiled library has no text form`);
-  }
+  writeFileSync(watPath, result.wat);
+  console.log(`${watPath}  (${result.wat.length} chars)`);
 }
 
 if (emitDts) {
