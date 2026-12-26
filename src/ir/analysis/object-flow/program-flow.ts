@@ -285,10 +285,14 @@ export class ProgramFlow implements Machine {
     const sent = { listed: delegate ? [delegate.sent] : [] };
     const { audit, outside } = this;
     const values = [openPart(value)];
+    const changed = open("iteration that the file changes", at);
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
-      if (type === "string") values.push(STRING);
-      else if (typeof type === "string")
+      if (type === "string") {
+        values.push(STRING);
+        if (objectsOf(this.builtIns.prototype("String")).some((each) => this.#isIteratedAnew(each)))
+          values.push(changed);
+      } else if (typeof type === "string")
         values.push(isPrimitive(type) ? NONE : open("element of an object that the file does not create", at));
       else {
         const iterable = only(type);
@@ -296,7 +300,7 @@ export class ProgramFlow implements Machine {
         const method = this.read(iterable, SYMBOL, at);
         const known = objectsOf(method);
         const isOwn = ownObjects(method).length > 0;
-        if (this.#isIteratedAnew(type)) values.push(open("iteration that the file changes", at));
+        if (this.#isIteratedAnew(type)) values.push(changed);
         if (type.isIterable && !isOwn && !delegate) continue;
         // Next to the method that iterates a built-in, the open part stands for other symbols.
         const isBuiltIn = known.length > 0 && !isOwn;

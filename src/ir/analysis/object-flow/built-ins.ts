@@ -91,6 +91,9 @@ const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
 export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
 export const isGlobalObject = ({ origin }: AbstractObject): boolean => origin.at === GLOBAL_OBJECT;
+/** (#9700) Whether a store into the value can store in a global name. */
+export const mayBeGlobalObject = (value: Known): boolean =>
+  ((value.open?.from ?? 0) & (From.global | From.code)) !== 0 || objectsOf(value).some(isGlobalObject);
 
 /** What the iterator of a generator function has besides that of an array. */
 interface Generator {
@@ -138,7 +141,7 @@ export class BuiltIns {
   globalObject(at: ts.Node): Known {
     const object = only(this.#object(GLOBAL_OBJECT));
     // Without an audit, others may have changed what it holds.
-    return this.machine.audit ? object : join(open("the global object", at), object);
+    return this.machine.audit ? object : join(open("the global object", at, From.reached | From.global), object);
   }
 
   readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
@@ -361,10 +364,10 @@ export class BuiltIns {
   #called(path: string, call: Call): Known {
     const { self, args, at } = call;
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
-    if (this.machine.audit && RUNS_TEXT.has(path))
-      return this.#givesGlobalObject(call)
-        ? this.function(at, "global", { call: () => this.globalObject(at) })
-        : this.machine.audit.runText(at);
+    if (RUNS_TEXT.has(path)) {
+      if (this.#givesGlobalObject(call)) return this.function(at, "global", { call: () => this.globalObject(at) });
+      if (this.machine.audit) return this.machine.audit.runText(at);
+    }
     const { global } = CALLED_AS_NEW.exec(path)?.groups ?? {};
     if (global === "Array") {
       // A single number is the length.

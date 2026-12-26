@@ -35,6 +35,7 @@ import {
 } from "./objects.js";
 import { isIndexName } from "./slot-names.js";
 import { AFTER_THE_FILE } from "./clock.js";
+import { mayBeGlobalObject } from "./built-ins.js";
 import { CONVERSIONS } from "./conversions.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { handedTo, reachable, sharedPart } from "./provenance.js";
@@ -74,6 +75,7 @@ export class Outside {
   readonly #shared = new Map<Key, Cell>();
   /** (#9067) What the file gave to code outside it, which can come back from there. */
   readonly #given: Cell;
+  readonly #globalWrites = new Set<Key>();
   #isCalled = false;
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
@@ -138,12 +140,24 @@ export class Outside {
   /** The objects that a store into one of the values can change. */
   changed(values: Known, key?: Key): AbstractObject[] {
     this.flow.audit?.change(values, key, this.flow.at);
+    if (key !== undefined && mayBeGlobalObject(values)) this.#writeGlobal(key);
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
   }
 
   /** Whether the file stores something under `key` in an object that it does not know, which can be any that others have. */
   mayHaveStored(key: string): boolean {
     return this.#anyHandedOut.offers(key);
+  }
+
+  #writeGlobal(name: Key): void {
+    if (this.#globalWrites.has(name)) return;
+    this.#globalWrites.add(name);
+    this.flow.growth.count++;
+  }
+
+  /** The file stores in the global name: under it, or as a property of the global object. */
+  isGlobalWritten(name: string): boolean {
+    return this.#globalWrites.has(name) || this.#globalWrites.has(ANY);
   }
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
