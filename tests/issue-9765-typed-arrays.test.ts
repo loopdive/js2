@@ -4,7 +4,13 @@
 // same programs with a run of each.
 import { describe, expect, it } from "vitest";
 import { loopOf, type ProgramWithFunctions } from "./helpers/integer-programs.js";
-import { buildNumberProgram, expectedNumber, numberProgramSource, seen } from "./helpers/number-programs.js";
+import {
+  buildNumberProgram,
+  expectedNumber,
+  type NumberProgram,
+  numberProgramSource,
+  seen,
+} from "./helpers/number-programs.js";
 import { programsIn } from "./helpers/type-view-programs.js";
 
 /** Those where a conversion runs code, a class extends a typed array, or an element goes missing during a call. */
@@ -49,4 +55,29 @@ describe("#9765: the code of loops over typed arrays", () => {
       expect(loopOf(body, functions)).not.toMatch(/f64|externref/);
     },
   );
+});
+
+/** Each pair of names takes its values from the pair before. */
+const STEPS = Array.from(
+  { length: 40 },
+  (_, i) =>
+    `const low${i + 1} = low${i} < high${i} ? low${i} : high${i}, high${i + 1} = low${i} < high${i} ? high${i} : low${i};`,
+);
+
+describe("#9765: names that start with the values of other names", () => {
+  it.each(
+    Object.entries({
+      "and those with theirs": [
+        'var Module = typeof Module !== "undefined" ? Module : {}; var one = other, other = one;',
+        "return (typeof Module === 'object' ? 1 : 0) + (one === undefined ? 2 : 0);",
+      ],
+      "through forty steps": [
+        "const pair = new Int32Array([5, 3]);",
+        `const low0 = pair[0], high0 = pair[1]; ${STEPS.join(" ")} return low40 * 10 + high40;`,
+      ],
+    } satisfies Record<string, NumberProgram>),
+  )("%s", async (_name, program) => {
+    const source = numberProgramSource(program);
+    expect((await buildNumberProgram(source, "wasmgc")).value).toBe(expectedNumber(source));
+  });
 });

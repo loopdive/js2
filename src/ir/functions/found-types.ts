@@ -26,22 +26,27 @@ const NOTHING_FOUND: FoundTypes = {
 
 export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
   if (!flow) return NOTHING_FOUND;
-  /** Whether an undefined that the expression gives can only be an element that is missing. */
+  const known = new Map<ts.Declaration, boolean>();
+  /** Whether the variable starts with a value, or with one read under a key that may be missing. */
+  const startsWithValue = (declaration: ts.Declaration | undefined): boolean => {
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+    const answer = known.get(declaration);
+    if (answer !== undefined) return answer;
+    // A variable that starts with itself starts as undefined.
+    known.set(declaration, false);
+    const starts = isValueOrMissing(declaration.initializer);
+    known.set(declaration, starts);
+    return starts;
+  };
+  /** Whether each undefined that the expression gives was read under a key: who uses the value asks for that itself. */
   const isValueOrMissing = (expression: ts.Expression): boolean => {
     const node = skipOuterExpressions(expression);
     if (ts.isElementAccessExpression(node) || !flow.expression(node).types.has("undefined")) return true;
     if (ts.isConditionalExpression(node)) return isValueOrMissing(node.whenTrue) && isValueOrMissing(node.whenFalse);
     return ts.isIdentifier(node) && startsWithValue(flow.declarationOf(node));
   };
-  const startsWithValue = (declaration: ts.Declaration | undefined): boolean =>
-    declaration !== undefined &&
-    ts.isVariableDeclaration(declaration) &&
-    declaration.initializer !== undefined &&
-    isValueOrMissing(declaration.initializer);
-  const mayTurnOutUndefined = (node: ts.Expression): boolean =>
-    ts.isElementAccessExpression(node) || (ts.isIdentifier(node) && startsWithValue(flow.declarationOf(node)));
   return {
-    ofValue: (node) => oneType(flow.expression(node), mayTurnOutUndefined(node)),
+    ofValue: (node) => oneType(flow.expression(node), isValueOrMissing(node)),
     ofDeclaration: (declaration) => oneType(flow.declared(declaration), startsWithValue(declaration)),
     ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), false) : undefined),
   };

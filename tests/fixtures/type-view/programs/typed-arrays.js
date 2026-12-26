@@ -48,7 +48,7 @@ const out = [halves[0], kept.length, kept[0], other[0], odd.with(0, 1.5)[0], odd
 const buffer = new ArrayBuffer(8, { maxByteLength: 16 }), bytes = new Uint8Array(buffer), out = [];
 bytes.fill(5); bytes.forEach((v, i) => { if (i === 1) buffer.resize(2); out.push(v, typeof v); });
 out.push(bytes.length, bytes[5], buffer.byteLength); buffer.resize(12); out.push(bytes.length, bytes[1], bytes[5], bytes.reduce((a, b) => a + b));
-//// typed-shrinks-in-a-sort
+//// typed-shrinks-in-a-map
 const buffer = new ArrayBuffer(8, { maxByteLength: 16 }), bytes = new Uint8Array(buffer), out = [];
 bytes[0] = 9; const kinds = bytes.map((v, i) => { if (i === 0) buffer.resize(1); out.push(typeof v); return v; });
 out.push(kinds.length, bytes.length, bytes.find((v) => v === undefined), bytes.indexOf(undefined));
@@ -117,3 +117,67 @@ const once = [[[1]], "s"].flat(),
 const heir = Object.create([6]),
   joined = [].concat(heir, own, [[7]]);
 const out = [once[0][0], once[1], kept[0][0], all[0], all[1], mapped[0][0], typeof joined[0], joined[1], joined[2][0]];
+//// typed-from-getters
+let seen = 1;
+const late = {
+  get length() {
+    seen = 0.5;
+    return 1;
+  },
+  get 0() {
+    seen = "s";
+    return {
+      valueOf() {
+        seen = [seen, typeof seen];
+        return 7;
+      },
+    };
+  },
+};
+const before = seen,
+  bytes = new Uint8Array(late),
+  after = seen.length;
+const buffer = new ArrayBuffer(2, {
+  get maxByteLength() {
+    seen = true;
+    return 4;
+  },
+});
+const out = [before, bytes[0], after, seen, buffer.maxByteLength, Int8Array.from(late).length, seen.length];
+//// typed-replaced-constructors
+class Odd extends Int32Array {}
+Odd.prototype.constructor = Float64Array;
+const own = new Int32Array(2),
+  named = new Int32Array(1),
+  heir = new Odd(1);
+own.constructor = Float32Array;
+named.constructor = globalThis["Float" + "64Array"];
+Object.defineProperty(Int16Array, Symbol.species, { value: Float64Array });
+const half = () => 0.5;
+const out = [own.map(half)[0], named.map(half)[0], heir.map(half)[0], new Int16Array(1).map(half)[0]];
+//// typed-borrowed
+class Tagged extends ArrayBuffer {}
+const cut = new Tagged(8).slice(0, 4),
+  shared = Object.getPrototypeOf(Int8Array.prototype);
+const back = shared.toReversed.call(JSON.parse("[1]").map(() => new Int8Array([1, 2]))[0]);
+const out = [ArrayBuffer.prototype.transfer.call(cut).byteLength, back[0], shared.with.call(back, 0, 9)[0]];
+//// arrays-not-spreadable
+const list = [1, 2];
+list[Symbol.isConcatSpreadable] = false;
+const like = { length: 1, 0: "x", [Symbol.isConcatSpreadable]: true };
+const joined = [].concat(list, like),
+  flat = [[1, [2]], [3]],
+  all = flat.flat(Infinity),
+  once = flat.flat(1),
+  twice = flat.flat(2);
+const out = [joined.length, typeof joined[0], joined[1], all.length, all[1], once[0], once[1][0], twice[1]];
+//// typed-replaced-iterator
+Int8Array.prototype[Symbol.iterator] = function* () {
+  yield "a";
+};
+const words = new Int8Array([1]);
+let word = 0;
+for (const each of words) word = each;
+const [first] = words;
+const out = [word, first, words[0], new Uint8Array([2])[0]];
+delete Int8Array.prototype[Symbol.iterator];

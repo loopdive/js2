@@ -12,7 +12,6 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "String.prototype": "charCodeAt indexOf lastIndexOf localeCompare",
       "Date.prototype":
         "getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds setTime valueOf",
-      "%TypedArray%.prototype": "indexOf lastIndexOf",
       "DataView.prototype": "getFloat16 getFloat32 getFloat64 getUint32",
       Date: "now parse UTC",
       Math: "abs acos acosh asin asinh atan atan2 atanh cbrt ceil cos cosh exp expm1 floor fround hypot log log10 log1p log2 max min pow random round sign sin sinh sqrt tan tanh trunc",
@@ -26,7 +25,6 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
     STRING,
     {
       "Array.prototype": "join toLocaleString",
-      "%TypedArray%.prototype": "join toLocaleString",
       "Function.prototype": "toString",
       "Object.prototype": "toString",
       "Error.prototype": "toString",
@@ -47,7 +45,6 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
     BOOLEAN,
     {
       "Array.prototype": "includes",
-      "%TypedArray%.prototype": "includes",
       Array: "isArray",
       ArrayBuffer: "isView",
       "Map.prototype": "delete has",

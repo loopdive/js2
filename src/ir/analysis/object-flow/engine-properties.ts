@@ -187,6 +187,9 @@ export function engineProperty(path: string, name: string): string | undefined {
 export const engineProperties = (path: string): string[] =>
   [...propertiesOf(path).keys()].filter((name) => name !== "__proto__" && !name.startsWith("@"));
 
+/** (#9765) The path of the function of arrays that has the name of one of typed arrays; any other path as it is. */
+export const asOfArray = (path: string): string => path.replace(/^%TypedArray%/, "Array");
+
 export const isEngineFunction = (path: string): boolean =>
   path === "Function.prototype" || !(path === "" || path.endsWith(".prototype") || NAMESPACES.has(path));
 

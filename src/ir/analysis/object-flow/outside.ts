@@ -34,7 +34,6 @@ import {
   type Key,
   SYMBOL,
 } from "./objects.js";
-import { isBuffer } from "./built-ins/buffers-and-views.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
 import { Fact } from "./facts.js";
@@ -212,8 +211,7 @@ export class Outside {
       this.#give(object, this.#handedOut, () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);
-        // Code that gets a buffer, or a view on one, can shorten it.
-        if (object.converts(INDEX) || isBuffer(object)) this.flow.builtIns.missing.add(UNDEFINED);
+        this.flow.builtIns.handedOut(object);
       });
       this.#handedOut.get(object)!.add(self);
     }
