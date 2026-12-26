@@ -32,15 +32,12 @@ function hasMethod(holder: Holder, member: string): boolean {
 export const takesValue = (holder: Holder, member: string): boolean =>
   STORES.has(tagOf(holder)) || (member in holder && !hasMethod(holder, member));
 
-const ERRORS = new Set(["Error", "DOMException"]);
-const BYTES = new Set(["ArrayBuffer", "Uint8Array"]);
+/** Copy the bytes before the page can change them. A transferred buffer throws here. */
+export function bytesOf(value: Holder, tag = tagOf(value)): { b: ArrayBuffer | Uint8Array } | null {
+  if (tag !== "ArrayBuffer" && tag !== "Uint8Array") return null;
+  const bytes = value as ArrayBuffer | Uint8Array;
+  // An overridden slice can distinguish no arguments from an explicit zero.
+  return { b: ArrayBuffer.isView(bytes) ? bytes.slice() : bytes.slice(0) };
+}
 
-export const isError = (value: Holder): boolean => ERRORS.has(tagOf(value));
-
-export const isBytes = (value: Holder): value is ArrayBuffer | Uint8Array => BYTES.has(tagOf(value));
-
-/** The bytes as they are now. Throws where the page gave them away, as a transfer to a worker does. */
-export const copyOfBytes = (bytes: ArrayBuffer | Uint8Array): ArrayBuffer | Uint8Array =>
-  ArrayBuffer.isView(bytes) ? bytes.slice() : bytes.slice(0);
-
-export const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));
+export const isPageList = (tag: string): boolean => LISTS.has(tag);
