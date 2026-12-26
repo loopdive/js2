@@ -88,8 +88,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
-  // (#9074) The elements of a dense array, null for any other value, its length, -1 for any other, and the Number at a
-  // place of such elements, NaN where there is none.
+  // (#9074, #9680) The elements of a dense or typed array, null for any other value; its length, -1 for any other; and
+  // the Number at a place of such elements, NaN where there is none.
   "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
   "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
   "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),

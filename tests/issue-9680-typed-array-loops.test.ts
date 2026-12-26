@@ -46,11 +46,14 @@ delete Uint8Array.prototype.length; Object.defineProperty(Object.getPrototypeOf(
 describe("#9680 loops on the elements of typed arrays", () => {
   it.each(ROWS)("%s", (_, source) => agreesOnEveryTypedArray(source), SLOW);
 
-  it(
-    "read the element without a test of the array",
-    async () => {
+  it.each([
+    ["with dense arrays", "[1]"],
+    ["without", "3"],
+  ])(
+    "read the element without a test of the array, in a program %s",
+    async (_, other) => {
       const source = `var out = ""; function sum(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s; }
-out += sum(new Uint8Array(3)); out += sum([1]); out += sum("ab");`;
+out += sum(new Uint8Array(3)); out += sum(${other}); out += sum("ab");`;
       const { wat, errors } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(errors.filter((error) => error.severity !== "warning")).toEqual([]);
       const read = watCallTargets(wat!, watFunctionVersions(wat!, "sum")).find((name) => name.includes("dense-number"));

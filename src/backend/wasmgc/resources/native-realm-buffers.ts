@@ -99,13 +99,13 @@ import {
   type TypedArrayLengthOperands,
 } from "../../../runtime/wasmgc/values/typed-array-length-read.js";
 import {
+  buildHeldElementDefinition,
   buildTypedArrayBufferDefinition,
   buildTypedArrayByteOffsetDefinition,
   buildTypedArrayCountDefinition,
   buildTypedArrayCreateDefinition,
   buildTypedArrayElementDefinition,
   buildTypedArrayGetDefinition,
-  buildHeldElementDefinition,
   buildReadNumberContract,
   buildTypedArrayReadNumberDefinition,
   buildTypedArrayWriteNumberDefinition,

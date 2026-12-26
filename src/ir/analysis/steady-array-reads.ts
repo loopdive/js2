@@ -4,8 +4,9 @@
  *
  *     for (let i = 0; i < a.length; i++) s += a[i] * b[i];
  *
- * As long as nothing in the loop writes to an object or calls code that might, a dense array stays the same dense array, so one
- * test in front of the loop decides about all its reads. And the loop may be left and begun again at any point: no one
+ * As long as nothing in the loop writes to an object or calls code that might, a dense array stays the same dense array,
+ * and a typed array keeps its buffer, its window and its length (#9680). So one test in front of the loop decides about
+ * all its reads. And the loop may be left and begun again at any point: no one
  * has seen what it did.
  */
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";

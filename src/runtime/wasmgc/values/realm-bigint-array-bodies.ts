@@ -20,7 +20,13 @@ import {
   type CarrierOperands,
   type Definition,
 } from "./realm-buffer-bodies.js";
-import { elementStart, holdsBigInts, isValidIndex, type RealmTypedArrayOperands } from "./realm-typed-array-bodies.js";
+import {
+  elementStart,
+  holdsBigInts,
+  isValidIndex,
+  placeOf,
+  type RealmTypedArrayOperands,
+} from "./realm-typed-array-bodies.js";
 
 export interface RealmBigIntArrayOperands extends RealmTypedArrayOperands {
   readonly bigints: BigIntCarrierTypes;
@@ -64,7 +70,7 @@ function atBigIntElement(
       ...isValidIndex(d, [get(view)], index),
       { op: "i32.eqz" },
       ifEmpty([...invalid, { op: "return" }]),
-      ...elementStart(d, [get(view)], [get(index), { op: "i32.trunc_sat_f64_s" }], i32(BIGINT_ELEMENT_SIZE)),
+      ...elementStart(d, [get(view)], placeOf(index), i32(BIGINT_ELEMENT_SIZE)),
       set(start),
       ...then,
       { op: "return" },

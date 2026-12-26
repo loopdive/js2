@@ -12,7 +12,9 @@ import {
   buildDenseElements,
   buildDenseLength,
   buildDenseNumber,
-  type TypedArrayReads,
+  type LoopArrays,
+} from "../../../runtime/wasmgc/values/loop-element-bodies.js";
+import {
   buildFieldRead,
   buildFieldTailRead,
   buildPop,
@@ -59,8 +61,8 @@ import {
   rowsWithoutAttributes,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
-import type { NativeRealmBuffers } from "./native-realm-buffers.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import type { NativeRealmBuffers } from "./native-realm-buffers.js";
 import type { NativeValueReservations } from "./native-values.js";
 import {
   denseArrayOperations,
@@ -359,36 +361,25 @@ export function nativeRealmOwnKeyListDefinition(
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
 
-/** What an operation answers where it does not apply, and the type of its answers. */
-interface ArrayMiss {
-  readonly type: ValType;
-  readonly miss: NeutralInstr;
-}
-const NULL_MISS: ArrayMiss = { type: EXTERNREF, miss: { op: "value.null" } };
-const missed = ({ miss }: ArrayMiss): SourceObjectDefinition => ({ locals: [], body: [miss] });
-
-const typedArrayReads = (buffers: NativeRealmBuffers | undefined): TypedArrayReads | undefined =>
-  buffers?.typedArrays && {
-    length: buffers.contracts["js.object.typed-array-read-length"]!.handle,
-    element: buffers.typedArrays.heldElement.handle,
-  };
+const MISSED: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
 
 /** An operation on a dense array, as a row or a helper: a program without arrays has none that it applies to. */
 const arrayOperation = (
   params: readonly ValType[],
-  build: (
-    dense: NativeDenseArrays,
-    operands: () => BuiltinFunctionPrototypeOperands,
-    values: NativeValueReservations,
-    typed: TypedArrayReads | undefined,
-  ) => SourceObjectDefinition,
-  miss = NULL_MISS,
+  build: (dense: NativeDenseArrays, operands: () => BuiltinFunctionPrototypeOperands) => SourceObjectDefinition,
 ): NativeSourceObjectOperation => ({
-  signature: { params, results: [miss.type] },
-  body: ({ kernel, arrays, values, buffers }, tx) =>
-    arrays
-      ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values, typedArrayReads(buffers))
-      : missed(miss),
+  signature: { params, results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) =>
+    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel)) : MISSED,
+});
+
+/** (#9680) The arrays that a loop on elements may meet in this program. */
+const loopArrays = (arrays: NativeRealmArrays | undefined, buffers: NativeRealmBuffers | undefined): LoopArrays => ({
+  dense: arrays?.dense.types,
+  typed: buffers?.typedArrays && {
+    length: buffers.contracts["js.object.typed-array-read-length"]!.handle,
+    element: buffers.typedArrays.heldElement.handle,
+  },
 });
 const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
@@ -410,22 +401,19 @@ export const ARRAY_ACCESS_ROWS: Record<
   ),
   "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
   "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
-  "js.object.dense-elements": arrayOperation([EXTERNREF], ({ types }, _operands, _values, typed) =>
-    buildDenseElements(types, typed),
-  ),
-  "js.object.dense-length": arrayOperation(
-    [EXTERNREF],
-    ({ types }, _operands, _values, typed) => buildDenseLength(types, typed),
-    {
-      type: I32,
-      miss: { op: "i32.const", value: -1 },
-    },
-  ),
-  "js.object.dense-number": arrayOperation(
-    [EXTERNREF, I32],
-    ({ types }, _operands, values, typed) => buildDenseNumber(types, values.types.boxedNumber.typeIndex, typed),
-    { type: F64, miss: { op: "f64.const", value: Number.NaN } },
-  ),
+  "js.object.dense-elements": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ arrays, buffers }) => buildDenseElements(loopArrays(arrays, buffers)),
+  },
+  "js.object.dense-length": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ arrays, buffers }) => buildDenseLength(loopArrays(arrays, buffers)),
+  },
+  "js.object.dense-number": {
+    signature: { params: [EXTERNREF, I32], results: [F64] },
+    body: ({ arrays, buffers, values }) =>
+      buildDenseNumber(loopArrays(arrays, buffers), values.types.boxedNumber.typeIndex),
+  },
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),
@@ -435,7 +423,7 @@ export const ARRAY_ACCESS_ROWS: Record<
     body: ({ kernel, arrays }, tx, _records, [fieldRead]) =>
       arrays && fieldRead !== undefined
         ? buildBackwardArrayScan(nativeBuiltinFunctionOperands(tx, kernel), arrays.dense.types, fieldRead)
-        : missed(NULL_MISS),
+        : MISSED,
   },
   "js.object.try-scope-scan-guard": {
     signature: { params: scopeScanGuardParameters<ValType>(EXTERNREF, I32), results: [I32] },

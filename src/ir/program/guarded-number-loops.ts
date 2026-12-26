@@ -11,7 +11,7 @@
  * (#9074) A loop that only reads takes the elements of its arrays as Numbers too. It has one more copy in front, which
  * is left at the first element that is none, and the loop begins again as if that copy had never run:
  *
- *     if (a is dense) { copy, with `a[i]` as f64; done = 1 }  if (!done) { the variables as they were; the loop }
+ *     if (a is dense or typed) { copy, with `a[i]` as f64; done = 1 }  if (!done) { the variables as they were; the loop }
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import {
@@ -157,7 +157,7 @@ class LoopCopies {
     const done = this.newSlot("loop#done", { kind: "i32" });
     const [no, yes, isDone] = [this.fresh(), this.fresh(), this.fresh()];
     const tests = new NumberLoopTests(this, plan);
-    const held = new Map([...arrays.sources].map(([array, source]) => [array, tests.dense(source)]));
+    const held = new Map([...arrays.sources].map(([array, source]) => [array, tests.array(source)]));
     const all = tests.all();
     const attempt = new NumberCopy(this, plan, held).leavable([i32Const(1, yes), writeSlot(done, yes)]);
     const { saves, restores } = this.savedSlots(plan);
@@ -239,8 +239,8 @@ class NumberLoopTests extends EntryTests {
     }
   }
 
-  /** Tests that `source` is a dense array. */
-  dense(source: SteadySource): HeldArray {
+  /** Tests that `source` is an array whose elements a loop can hold: a dense one or a typed one. */
+  array(source: SteadySource): HeldArray {
     const [value, length, none] = [typeof source === "number" ? source : this.fresh(), this.fresh(), this.fresh()];
     if (typeof source !== "number") this.instrs.push({ ...source, result: value });
     this.instrs.push(realmCall("js.object.dense-length", [value], length), i32Const(0, none));
@@ -256,7 +256,7 @@ class NumberLoopTests extends EntryTests {
   }
 }
 
-/** An array of a loop that was found dense in front of it, and its i32 length. */
+/** An array of a loop that passed the test in front of it, and its i32 length. */
 interface HeldArray {
   readonly value: IrValueId;
   readonly length: IrValueId;

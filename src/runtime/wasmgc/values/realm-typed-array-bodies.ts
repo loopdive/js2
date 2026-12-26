@@ -264,8 +264,8 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
  */
 export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] =>
   isValidPlace(d, view, placeOf(index));
-/** The i32 of the f64 `index`. */
-const placeOf = (index: number): NeutralInstr[] => [get(index), { op: "i32.trunc_sat_f64_s" }];
+/** The i32 of the f64 in the local `index`. */
+export const placeOf = (index: number): NeutralInstr[] => [get(index), { op: "i32.trunc_sat_f64_s" }];
 /** {@link isValidIndex} of the i32 that `place` pushes. */
 const isValidPlace = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
   ...viewOutOfBounds(d, view),
@@ -392,8 +392,7 @@ const unlessNumbersAt = (
     ...isBranded(d, typedArray, REALM_BRAND.typedArray),
     { op: "i32.eqz" },
     leave,
-    get(index),
-    { op: "i32.trunc_sat_f64_s" },
+    ...placeOf(index),
     { op: "f64.convert_i32_s" },
     get(index),
     { op: "f64.ne" },

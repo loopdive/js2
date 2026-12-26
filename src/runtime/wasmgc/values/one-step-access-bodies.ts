@@ -4,8 +4,8 @@
  * of a dense array without a hole there (`dense-array-bodies.ts`). Each answers null where it does not apply, before it
  * has changed anything, and the caller goes the ordinary way. `index-operation-bodies.ts` reads an element at an index.
  */
-import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
-import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
@@ -16,11 +16,10 @@ import {
   denseLocals,
   dropLastElement,
   LARGEST_DENSE_LENGTH,
-  nullable,
   requireDense,
   writeDenseLength,
 } from "./dense-array-bodies.js";
-import { f64Const, i32Const, ifEmpty, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
+import { i32Const, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 
@@ -31,10 +30,12 @@ export type ObjectOperands = Pick<
 >;
 
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
-export const orNull = (body: NeutralInstr[]): NeutralInstr[] => [
+/** What `body` leaves on the stack, or `otherwise` where it branches out. */
+export const orElse = (body: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
   { op: "block", blockType: { kind: "empty" }, body: [...body, { op: "return" }] },
-  { op: "value.null" },
+  ...otherwise,
 ];
+export const orNull = (body: NeutralInstr[]): NeutralInstr[] => orElse(body, [{ op: "value.null" }]);
 
 /** The value of the own data property `key` of the unmarked ordinary object in parameter 0, into the anyref `value`. */
 export const ownFieldLocals = (d: ObjectOperands): LocalDef[] => [
@@ -207,98 +208,5 @@ export function buildPush(d: DenseArrayOperations): Definition {
       { op: "integer.box" },
       { op: "value.from_object" },
     ]),
-  };
-}
-
-/**
- * (#9680) What reads the typed arrays that a loop on the elements of an array takes too, where the program holds any:
- * the length of a value that may be one, else NaN, and the Number at an index of one, NaN where it has none.
- */
-export interface TypedArrayReads {
-  readonly length: FuncHandle;
-  readonly element: FuncHandle;
-}
-
-/** (#9074) `(value) -> elements`: the sequence of a dense array, (#9680) a typed array itself. */
-export function buildDenseElements(d: DenseArrayTypes, typed?: TypedArrayReads): Definition {
-  const { at, locals } = denseLocals(d, 1);
-  const dense: NeutralInstr[] = [...requireDense(d, receiver, at), get(at.elements), { op: "value.from_object" }];
-  return {
-    locals,
-    body: [
-      { op: "block", blockType: { kind: "empty" }, body: [...dense, { op: "return" }] },
-      typed ? get(0) : { op: "value.null" },
-    ],
-  };
-}
-
-/** (#9074) `(value) -> length: i32`: the length of a dense array or (#9680) a typed array, -1 for anything else. */
-export function buildDenseLength(d: DenseArrayTypes, typed?: TypedArrayReads): Definition {
-  const { at, locals } = denseLocals(d, 1);
-  const length = 1 + locals.length;
-  const body: NeutralInstr[] = [...requireDense(d, receiver, at), get(at.array), ...denseLength(d), { op: "return" }];
-  const dense: NeutralInstr = { op: "block", blockType: { kind: "empty" }, body };
-  if (!typed) return { locals, body: [dense, i32Const(-1)] };
-  return {
-    locals: [...locals, { name: "length", type: { kind: "f64" } }],
-    body: [
-      dense,
-      get(0),
-      { op: "call", funcIdx: typed.length },
-      tee(length),
-      { op: "i32.trunc_sat_f64_s" },
-      i32Const(-1),
-      get(length),
-      get(length),
-      { op: "f64.eq" },
-      { op: "select" },
-    ],
-  };
-}
-
-/**
- * (#9074) `(elements, index: i32) -> f64`: the Number at an index of the sequence of {@link buildDenseElements}, NaN for
- * everything else, a hole and an index past the end among them.
- */
-export function buildDenseNumber(
-  d: DenseArrayTypes,
-  boxedNumberTypeIdx: TypeHandle,
-  typed?: TypedArrayReads,
-): Definition {
-  const [elements, element] = [2, 3];
-  const held = (type: TypeHandle, number: NeutralInstr[]): NeutralInstr[] => [
-    get(element),
-    { op: "object.is", type },
-    ifEmpty([get(element), { op: "object.as", type }, ...number, { op: "return" }]),
-  ];
-  const dense: NeutralInstr[] = [
-    get(1),
-    ...receiver,
-    { op: "object.as", type: d.elementsTypeIdx },
-    tee(elements),
-    { op: "sequence.length" },
-    { op: "i32.lt_u" },
-    ifEmpty([
-      get(elements),
-      get(1),
-      { op: "sequence.get", type: d.elementsTypeIdx },
-      { op: "value.to_object" },
-      set(element),
-      ...held(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
-      ...held(boxedNumberTypeIdx, [{ op: "record.get", type: boxedNumberTypeIdx, field: 0 }]),
-    ]),
-    f64Const(Number.NaN),
-  ];
-  const either = (then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
-    ...receiver,
-    { op: "object.is", type: d.elementsTypeIdx },
-    { op: "if", blockType: { kind: "val", type: { kind: "f64" } }, then, else: otherwise },
-  ];
-  return {
-    locals: [
-      { name: "elements", type: nullable(d.elementsTypeIdx) },
-      { name: "element", type: { kind: "anyref" } },
-    ],
-    body: typed ? either(dense, [get(0), get(1), { op: "call", funcIdx: typed.element }]) : dense,
   };
 }
