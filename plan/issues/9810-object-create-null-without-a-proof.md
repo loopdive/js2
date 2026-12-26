@@ -21,8 +21,9 @@ related: [3518, 8372, 8463, 9554, 9801]
 
 `prepare-object-create.ts` (#3518) asks TypeScript in every program what `Object` and its `create` are declared as. Where
 it can prove that nothing changes them, a call `Object.create(null)` gets a lowering of its own. Since then the realm's
-calls handle this call for any program, and #9554 took the proof's answer away from JavaScript files: there the type of
-`Object` no longer comes from TypeScript, so the proof always fails.
+calls handle this call for any program. In a compile the proof never succeeds any more: a review ran it through every
+public entry point, for JavaScript and TypeScript files, and it did not answer once. In JavaScript files the type of
+`Object` no longer comes from TypeScript (#9554).
 
 Bringing the proof back for JavaScript files shows that its lowering is also incomplete: `typeof` of the object is refused,
 as the result has the type of a foreign value instead of the dynamic one. With the right type, it emits the same bytes as
@@ -41,4 +42,7 @@ the call without the proof.
 
 ## Result
 
-Measured on 2026-12-26 against main 1b66e99256: all 805 proving programs, 529 of them JavaScript, keep their bytes.
+Measured on 2026-12-26 against main 1b66e99256: 53 programs with the call (dictionaries with and without types, classes,
+generators, several modules, a replaced or shadowed `Object`), on both backends, 232 compiles: the same bytes and answers. A
+loop of 300,000 dictionaries takes the same time (17 ms on WasmGC, 20 ms on linear memory). All 805 proving programs, none
+of which has the call, keep their bytes.

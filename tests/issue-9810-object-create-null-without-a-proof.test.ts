@@ -6,6 +6,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/core/nodes.js";
 import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
+import { laneOptions } from "./helpers/backend-parity.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { sourceInput, sourcePacket } from "./helpers/typed-program-fixtures.js";
 
@@ -32,6 +34,23 @@ describe("agrees with Node", () => {
     (_name, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut),
     60_000,
   );
+});
+
+it.each(["wasmgc", "linear"] as const)("another module's own `Object`, in TypeScript on %s", async (backend) => {
+  const files = {
+    "own.ts":
+      "const Object = { create(x: any): number { return 7; } }; export const own = (): number => Object.create(null);",
+    "main.ts": `import { own } from "./own.js";
+      export function run(): number { const o: any = Object.create(null); o.a = 1; return o.a + own(); }`,
+  };
+  const { binary, errors } = await compileMulti(files, "main.ts", {
+    ...laneOptions(backend),
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+  });
+  expect(errors).toEqual([]);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+  (exports.__module_init as (() => void) | undefined)?.();
+  expect((exports.run as () => number)()).toBe(8);
 });
 
 function calls(functions: readonly IrFunction[]): string[] {
