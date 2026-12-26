@@ -37,6 +37,37 @@ dump artifacts into `node_modules`.
 js2wasm src/main.ts -o dist/
 ```
 
+### `--regexp-link separate` and `--regexp-link static`
+
+```sh
+js2wasm example.ts --ir --target standalone --regexp-link separate -o dist
+```
+
+On standalone WasmGC and Linear Memory, the compiler turns eligible RegExp
+literals into Wasm functions. A program with no RegExp, or only direct matchers
+with no need for a safety search, produces just `example.wasm` as executable code.
+With `separate`, the runtime pattern compiler, interpreter and linear safety search
+go into `example.regexp.wasm` only when needed. Ship the pair from the same build.
+Its types, memory and function table are specific to the program. Editing the
+source can change whether a companion is necessary. Use a clean output directory.
+
+```js
+import { instantiateFromUrl } from "./dist/example.imports.js";
+
+const regExpModule = await (await fetch("./dist/example.regexp.wasm")).arrayBuffer();
+const { instance } = await instantiateFromUrl("./dist/example.wasm", {}, { regExpModule });
+```
+
+The example above is for a build that emitted a companion. Omit the fetch and
+the third argument for single-file builds. With the compiler API, pass
+`regExpLink: "separate"` to `compile` and give the result to
+`instantiateLinkedProject(result)`. It installs the optional module before startup.
+Matching runs entirely in Wasm.
+
+The default `static` keeps a single deployable binary. Use it with hosts that
+start a Wasm file directly. Separate linking requires an import-free standalone
+IR program and introduces some additional code for linking.
+
 ### `--wat`
 
 Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /
