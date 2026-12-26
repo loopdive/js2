@@ -8077,14 +8077,6 @@
       "note": "Pure virtual-first String definition lookup and compatible no-op bodies."
     },
     {
-      "path": "src/frontend/builtins/prepare-object-create.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Source-owned AST/checker preparation; isolate checker/library identity dependencies before certifying the complete frontend boundary."
-    },
-    {
       "path": "src/runtime/contracts/realm-unlisted-members.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -8656,6 +8648,14 @@
       "destination": "frontend-ts",
       "owner": "9173",
       "nextBoundary": "Object-flow proof of which function literals a call reaches (#9173); moves under frontend/ts."
+    },
+    {
+      "path": "src/ir/functions/tail-call-cycles.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9799",
+      "nextBoundary": "Which proven results strict tail calls leave dynamic (#9799); moves under frontend/ts with proven-types.ts."
     },
     {
       "path": "src/ir/functions/proven-types.ts",
