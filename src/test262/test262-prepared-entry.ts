@@ -27,6 +27,8 @@ import {
   type ProjectModuleResolutions,
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
+import { makesRealms } from "../ir/realm/realm-entry.js";
+import { withEveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/deferred-modules.js";
 import { withDeferredModules } from "./deferred-modules.js";
 import { parseSloppyScript } from "../frontend/eval/script.js";
@@ -732,7 +734,7 @@ function withRealmTexts(files: Record<string, string>, entryFile: string): Recor
 /** `present`'s compile of one written graph, with the scripts of its dynamic code and the realm libraries it demands. */
 function presentWithTexts(
   request: PresentRequest,
-  { files: analyzedFiles, ast: analyzedAst }: Graph,
+  { files: analyzedFiles, ast: analyzedAst, writtenOver }: Graph,
   analyze: (graph: Record<string, string>) => MultiTypedAST,
   joins: (libraries: readonly SourceSupply[]) => void,
 ): CompileResult {
@@ -780,17 +782,25 @@ function presentWithTexts(
   };
   // The libraries are JavaScript.
   const dynamicCode = parsedDynamicCode(codeTexts);
-  const supplies = options.allowJs ? suppliesOf(options, analyzedAst, dynamicCode.map(({ code }) => code)) : [];
+  const makesOthers = makesRealms([analyzedAst.entryFile]);
+  const codes = dynamicCode.map(({ code }) => code);
+  const supplies = options.allowJs ? suppliesOf(options, analyzedAst, codes, makesOthers) : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
   // source library joins a program on a compiled one, (#9338) which then needs that one's text.
   const beside = demanded.compiled ? demanded.asSources : demanded.sources;
   if (!options.allowJs || !beside) return compileWith(demanded);
+  const joined = makesOthers ? withLibraryInScript(analyzedFiles, entryKey, beside) : undefined;
+  if (joined) {
+    const { files, named } = joined;
+    const next = { ...request, options: { ...options, realmLibraries: [...(options.realmLibraries ?? []), named] } };
+    return presentWithTexts(next, { files, ast: analyze(files), writtenOver }, analyze, joins);
+  }
   // (#9482) On an image that holds `sources`, or with their texts where there is none or the program does not fit on it.
   const compileWithSources = (sources: readonly SourceSupply[], meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     try {
       // What did not fit once does not fit with one library more.
-      const compiled = misfit ? undefined : imageOf(options.libraryImages ?? [], sources, analyzedAst, scriptGoal);
+      const compiled = misfit || makesOthers ? undefined : imageOf(options.libraryImages ?? [], sources, analyzedAst, scriptGoal);
       const onImage = compiled && compileWith({ sources: [], compiled });
       if (onImage?.success) return onImage;
       if (onImage) misfit = imageMisfit(entryFile, onImage.errors[0]?.message);
@@ -824,18 +834,36 @@ const imageMisfit = (file: string, reason = "unknown"): CompileError => ({
 });
 
 /**
+ * (#9753) `files` whose Script holds the library of `sources` that every realm has, and that library without code, whose
+ * names the program still has. None without one, or where the Script cannot hold it.
+ */
+function withLibraryInScript(files: Record<string, string>, entryKey: string, sources: readonly SourceSupply[]) {
+  const supply = sources.find(({ inEveryRealm }) => inEveryRealm !== undefined);
+  if (!supply) return undefined;
+  const { library, inEveryRealm } = supply;
+  const script = withEveryRealmLibrary(entryKey, files[entryKey]!, { name: library.name, ...inEveryRealm!() });
+  const named: SourceSupply = { library, kind: "source", text: "export {};\n" };
+  return script === undefined ? undefined : { files: { ...files, [entryKey]: script }, named };
+}
+
+/**
  * The libraries that the program of `ast` may name. (#9390) One that the caller brings takes the place of the compiler's
- * own with the same globals, (#9594) also for a program that names only a member of that one.
+ * own with the same globals, (#9594) also for a program that names only a member of that one. (#9753) A program that
+ * `makesOthers`, more realms, has the compiler's own instead of a compiled one, whose realm has no copies.
  */
 function suppliesOf(
-  { realmLibraries: given = [] }: Test262CompileOptions,
+  { realmLibraries = [] }: Test262CompileOptions,
   ast: MultiTypedAST,
   dynamicCode: readonly ts.SourceFile[],
+  makesOthers: boolean,
 ): readonly RealmLibrarySupply[] {
   const intl = intlLibrary(ast, dynamicCode);
   const own = [...GLOBAL_LIBRARIES, intl];
   const hasGlobalOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
     one.library.globals.some((name) => library.globals.includes(name));
+  const given = realmLibraries.filter(
+    (supply) => !makesOthers || supply.kind === "source" || !own.some((one) => hasGlobalOf(one, supply)),
+  );
   const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => hasGlobalOf(one, supply));
   const brought = given.map((supply) => {
     const members = own.filter((one) => hasGlobalOf(one, supply)).flatMap(({ library }) => library.members);
