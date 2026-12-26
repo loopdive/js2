@@ -15,6 +15,8 @@ for (const strict of [false, true]) {
     ["boolean", "let x = false; let y = (x = true); if (!y) return 0; return x ? 1 : 0;", 1],
     ["signed promoted result", "let x = 0; return (x = (-1 | 0)) + x;", -2],
     ["unsigned result", "let x = 0; return (x = (4294967295 >>> 0)) + x;", 8589934590],
+    ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', 1],
+    ["any", "let x: any = 0; return (x = 7) + 1;", 8],
     ["loop assignment result", "let sum = 0; for (let i = 0; i < 3;) sum = sum + (i = i + 1); return sum;", 6],
     ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', 1],
     ["any", "let x: any = 0; return (x = 7) + 1;", 8],

@@ -207,7 +207,6 @@ import {
   type SealedBody,
   type SealedSignature,
 } from "./classes/sealed-calls.js";
-import type { SealedSites } from "./classes/sealed-instances.js";
 import { bindParameter, declareEmptyLocal, declareSealedLocal, typed } from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
 import {
@@ -1328,6 +1327,7 @@ export function lowerFunctionAstToIr(
     if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
     else lowerStatementList(stmts, cx);
   }
+  // (#9150) A class has bodies apart too: its own unit serves the function object.
   liftBodiesApart(fn, cx, options);
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
@@ -3284,10 +3284,7 @@ function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerC
 
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
 function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, cx: LowerCtx): void {
-  if (isPatternDeclaration(d)) {
-    lowerDeclarationPattern(d, isConst, cx);
-    return;
-  }
+  if (isPatternDeclaration(d)) return void lowerDeclarationPattern(d, isConst, cx);
   if (!ts.isIdentifier(d.name)) {
     demoteToLegacy(
       "body-shape-rejected",
@@ -3301,6 +3298,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     const resource = lowerDynamicStoreOperand(d.initializer!, cx);
     disposal.resourceScopeOf(list, cx).add(list, resource);
     if (initializeEntryLexical(d, () => resource, cx)) return;
+    const home = cx.moduleBindings?.get(name);
+    if (home) return void storeModuleBinding(name, home, resource, cx);
     refuseRedeclaration(d, name, cx);
     return void bindLocalName(d, name, resource, true, cx);
   }
@@ -4166,11 +4165,15 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       case "top-level-function":
         return functionObjects.lowerTopLevelFunctionValue(read.plan, functionObjectLoweringHost(cx));
       case "module-binding": {
-        const constant = cx.resolver?.sealedSites?.constantOf(expr);
-        return constant === undefined
-          ? (lowerPassedBuffer(expr, numberBufferHost(cx)) ??
-              lowerResolvedModuleBindingRead(expr.text, read.binding, cx))
-          : cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+        const sites = cx.resolver?.sealedSites;
+        const constant = sites?.constantOf(expr);
+        if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+        const buffer = lowerPassedBuffer(expr, numberBufferHost(cx));
+        if (buffer !== undefined) return buffer;
+        const binding = sites?.isInitialized(expr)
+          ? { ...read.binding, omitTdzReadCheck: true as const }
+          : read.binding;
+        return lowerResolvedModuleBindingRead(expr.text, binding, cx);
       }
       case "realm-intrinsic":
         return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);
@@ -6506,6 +6509,9 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // The ordinary pipeline leaves optional calls to legacy.
   if (expr.questionDotToken)
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
+  const known = cx.resolver?.knownCallSignature?.(expr);
+  if (known)
+    return lowerClosureCall(lowerExpr(expr.expression, cx, irDynamic()), known, expr.arguments, cx, statementPosition);
   const globalEval = exactGlobalEvalStatement(expr);
   if (globalEval && cx.resolver?.globalEvalTarget)
     return lowerCertifiedGlobalEval(expr, globalEval, statementPosition, cx, (source) =>
@@ -6704,18 +6710,9 @@ function lowerDirectCall(
       argVal = cx.builder.emitCallablePack(argVal, expected.signature);
       argType = cx.builder.typeOf(argVal);
     }
-    if (expected.kind === "dynamic") {
-      argVal = functionObjects.concreteIntoDynamic(argVal, argExpr, functionObjectLoweringHost(cx));
-      argType = cx.builder.typeOf(argVal);
-    }
-    // A dynamic value flowing into a proven numeric local ABI observes the
-    // ordinary JavaScript ToNumber boundary. This keeps generic parser loops
-    // dynamic at their public edge while allowing numeric helpers to retain
-    // their grounded f64 signature.
-    if (argType.kind === "dynamic" && asVal(expected)?.kind === "f64")
-      argVal = numberRepresentation(cx, argVal, cx.builder);
+    argVal = argumentInCarrier(argVal, argExpr, expected, cx);
     // (#9065) Only a parameter proven to hold a string takes such an argument (`refuseImplicitDynamicFlows`).
-    else if (expected.kind === "string") argVal = asNativeString(argVal, cx);
+    if (expected.kind === "string") argVal = asNativeString(argVal, cx);
     argType = cx.builder.typeOf(argVal);
     const exactNativeStringBoundary =
       fnctorBoundary !== undefined &&
@@ -6783,6 +6780,15 @@ function isUnshadowedGlobalExpression(expr: ts.Expression, name: string, cx: Low
   return !cx.scope.has(name) && cx.resolver?.resolveModuleBinding?.(candidate) === undefined;
 }
 
+/** The argument `value` of a dynamic parameter boxed, and as a number for one proven to hold numbers. */
+function argumentInCarrier(value: IrValueId, argument: ts.Expression, expected: IrType, cx: LowerCtx): IrValueId {
+  if (expected.kind === "dynamic")
+    return functionObjects.concreteIntoDynamic(value, argument, functionObjectLoweringHost(cx));
+  if (cx.builder.typeOf(value).kind === "dynamic" && asVal(expected)?.kind === "f64")
+    return numberRepresentation(cx, value, cx.builder);
+  return value;
+}
+
 function lowerClosureCall(
   callee: IrValueId,
   signature: IrClosureSignature,
@@ -6815,9 +6821,7 @@ function lowerClosureCall(
       (argument === undefined || isUnshadowedGlobalExpression(argument, "undefined", cx))
         ? emitExpressionDefaultMissingF64(expected, cx)
         : lowerExpr(argument!, cx, expected);
-    // (#7354 Fa) A parameter of a function value's all-dynamic signature boxes its argument as a direct call's does.
-    if (expected.kind === "dynamic")
-      argVal = functionObjects.concreteIntoDynamic(argVal, argument!, functionObjectLoweringHost(cx));
+    if (argument) argVal = argumentInCarrier(argVal, argument, expected, cx);
     if (!irTypeAssignable(cx.builder.typeOf(argVal), expected)) {
       demoteToLegacy(
         "call-resolution-unsupported",
@@ -6827,7 +6831,12 @@ function lowerClosureCall(
     args.push(argVal);
   }
   if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
-  return cx.builder.emitClosureCall(callee, args, signature.returnType);
+  // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
+  return cx.builder.emitClosureCall(
+    functionObjects.knownCallee(callee, signature, cx.builder),
+    args,
+    signature.returnType,
+  );
 }
 
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {
@@ -7756,6 +7765,8 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
  */
 function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
   if (lowerPreparedOptionalChain(expr, cx) !== undefined) return;
+  // (#9173) No dispatcher knows the functions that such a call reaches.
+  if (cx.resolver?.knownCallSignature?.(expr)) return void lowerCall(expr, cx, /* statementPosition */ true);
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
@@ -14996,7 +15007,7 @@ function lowerClosureExpressionWithSignature(
   cx.lifted.push(lifted);
   recordSourceMapDerived(cx, liftedIdentity, expr);
   liftBodiesApart(expr, cx, exact);
-  const entry = sealed ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, exact) : liftedTarget;
+  const entry = sealed ? liftSealedEntry(liftedTarget, expr, signature, sealed.signature, cx, exact) : liftedTarget;
 
   const closure = cx.builder.emitClosureNew(entry, signature, captureFieldTypes, captureArgs, {
     ...(functionObjects.onPreparedDynamicLane(cx.resolver) && {
@@ -15261,21 +15272,27 @@ function addSealedBody(
 /** (#9045) The code of the function object: the dynamic contract of `signature`, in front of the body. */
 function liftSealedEntry(
   body: IrFuncRef,
+  fn: ts.Node,
   signature: IrClosureSignature,
   sealed: SealedSignature,
   cx: LowerCtx,
   { ambientThisStrict = false }: ExactClosureLoweringOptions = {},
 ): IrFuncRef {
   const parameters = signature.params.map((type, index) => [`__argument_${index}`, type] as const);
+  // (#9173) A closure whose every call is known can give a number as it is.
+  const result = signature.returnType ?? irDynamic();
   return liftFunction(
     cx,
     `${body.name}__entry`,
     parameters,
-    [irDynamic()],
-    (builder, args) => [
-      callFromEntry(builder, body, sealed, args, () => builder.emitDynCurrentThis(ambientThisStrict)),
-    ],
+    [result],
+    (builder, args) => {
+      const value = callFromEntry(builder, body, sealed, args, () => builder.emitDynCurrentThis(ambientThisStrict));
+      return [unboxed(builder, value, result)];
+    },
     signature,
+    [],
+    cx.resolver?.isOnlyCalledDirectly?.(fn),
   );
 }
 
@@ -15366,6 +15383,7 @@ function liftClosureBody(
     signature,
     captureFieldTypes: [...captureFieldTypes],
     ...fixedClosureParameters(expr, signature),
+    ...(cx.resolver?.isOnlyCalledDirectly?.(expr) ? { isOnlyCalledDirectly: true } : {}),
     ...(hostOneShot ? { hostOneShot: true } : {}),
     ...(domCallbackAuthority ? { domCallbackAuthority } : {}),
   };

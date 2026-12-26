@@ -37,14 +37,16 @@ export function effectiveIrReturnTypeNode(fn: ts.SignatureDeclaration): ts.TypeN
 /**
  * (#7354 W2) What types a declaration on the native dynamic lane: its syntactic annotation only. A JSDoc tag is a
  * comment (JavaScript callers may pass anything), so it types no parameter, result or binding there. The parameter
- * and result contracts, provenance and the implicit-flow rule all read it. (#9091) The typed array proven for one tells
- * the checker what it holds, not how: that takes a proof of its uses (`dynamic/source-number-buffers.ts`).
+ * and result contracts, provenance and the implicit-flow rule all read it. (#9091, #9302) The array proven for one
+ * tells the checker what it holds, not how: that takes a proof of its uses (`dynamic/source-number-buffers.ts`,
+ * `dynamic/source-number-vectors.ts`).
  */
 export function syntacticAnnotation(
   declaration: ts.ParameterDeclaration | ts.VariableDeclaration | ts.SignatureDeclaration,
 ): ts.TypeNode | undefined {
   const { type } = declaration;
-  return type && ts.isTypeReferenceNode(type) && isProvenAnnotation(type) ? undefined : type;
+  const isArray = type && (ts.isTypeReferenceNode(type) || ts.isArrayTypeNode(type));
+  return isArray && isProvenAnnotation(type) ? undefined : type;
 }
 
 /** Whether no parameter and no result of `fn` has a syntactic annotation: a local function is then a dynamic value. */
