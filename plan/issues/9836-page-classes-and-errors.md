@@ -58,9 +58,10 @@ one module; the check whether a prototype was changed, which each read paid for,
 
 ## Result
 
-Measured on 2026-12-26 in a container with four cores: 16 of the 20 pass (`node --import tsx
-tests/dogfood/react-jest-suite.mjs --package=react-dom`). Two of them only needed the time that their file asks for
-(`jest.setTimeout(30000)`); the setup gave every test on a page five seconds, and now gives 30.
+Measured on 2026-12-26 in a container with four cores: 2,861 of 2,865 tests of react-dom pass, 2,845 before (`node
+--import tsx tests/dogfood/react-jest-suite.mjs --package=react-dom`). Two of the 16 new ones only needed time: the setup
+gave every test on a page five seconds, and their file asks for 30 (`jest.setTimeout(30000)`). The longest took 27.5
+here. The setup now gives 120, because a test that runs out of time fails the ones after it too.
 
 What still fails: two compare a stack of components, which React builds from the call frames of `error.stack`, and js2
 has none; one is `delete KeyboardEvent.prototype.charCode`, one runs `Function(text)` (see Limits).

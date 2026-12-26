@@ -32,8 +32,11 @@ const MAX_ROUNDS = 10_000;
 const PAGE_TURNS = 5;
 /** How long, in real time, one may take where the program has nothing else to do: signatures are made on other threads. */
 const PAGE_LIMIT_MS = 1_000;
-/** How long a test on a document may take, whose timers and frames come at their real time. React allows some 30 s. */
-const DOCUMENT_LIMIT_MS = 30_000;
+/**
+ * How long a test on a document may take, whose timers and frames come at their real time. One that stops too early
+ * fails the tests after it as well, so this only ends what hangs: React's longest test takes some 30 seconds.
+ */
+const DOCUMENT_LIMIT_MS = 120_000;
 
 export class UpstreamEmbedder {
   /** The import kinds this embedder answers, as `module.name:kind`. */
