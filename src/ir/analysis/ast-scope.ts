@@ -111,13 +111,17 @@ export function collectFunctionOwnLocals(
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
   for (const p of decl.parameters ?? []) addBindingNames(p.name, out);
-  // Body var/function/class decls. Concise arrow bodies are expressions — no decls.
-  const body = (decl as { body?: ts.Node | undefined }).body;
-  if (body && ts.isBlock(body)) {
-    for (const stmt of body.statements) {
-      collectVarAndTopLevelDecls(stmt, out, /*atTopLevel=*/ true, stopsAt);
-    }
-  }
+  collectBodyLocals(funcLike, out, stopsAt);
+}
+
+/** The `var`, function and class declarations of its body alone. A concise arrow body is an expression: it has none. */
+export function collectBodyLocals(
+  { body }: VarScope,
+  out: Set<string>,
+  stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
+): void {
+  if (body && ts.isBlock(body))
+    for (const statement of body.statements) collectVarAndTopLevelDecls(statement, out, true, stopsAt);
 }
 
 // (#2103) Back the shared binding-info oracle with the own-locals collector

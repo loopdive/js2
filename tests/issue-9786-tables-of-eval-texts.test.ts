@@ -103,6 +103,19 @@ describe("#9786 evals and Function in texts", () => {
   });
 });
 
+describe("#9786 a `Function` that is another one", () => {
+  agree({
+    "of a `with`": `
+      function t(c){ with({Function: String}){ return eval(c); } } print(t("Function('010')"));`,
+    "of an object of a `with`": `
+      function t(c, o){ with(o){ return eval(c); } } print(t("Function('010')", {Function: String}));`,
+    "of another text": `
+      function u(){ eval("var Function = String"); return eval("Function('010')"); } print(u());`,
+    "of a text of a parameter": `
+      function u(s, c){ eval(s); return eval(c); } print(u("var Function = String", "Function('010')"));`,
+  });
+});
+
 describe("#9786 functions in blocks of texts", () => {
   agree({
     "`delete` of its variable, and of the function itself": `

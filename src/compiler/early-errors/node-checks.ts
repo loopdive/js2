@@ -973,14 +973,11 @@ on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
 // ── 'let' as binding name in lexical declarations ──────────────
 // ES spec: It is a SyntaxError if BoundNames of LetOrConst contains "let".
 on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
-  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "let") {
-    const declList = node.parent;
-    if (ts.isVariableDeclarationList(declList)) {
-      if (!isVarDeclarationList(declList)) {
-        ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
-      }
-    }
-  }
+  if (!ts.isVariableDeclaration(node) || !ts.isVariableDeclarationList(node.parent)) return;
+  if (isVarDeclarationList(node.parent)) return;
+  const names = new Set<string>();
+  collectBindingNames(node.name, names);
+  if (names.has("let")) ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
 });
 
 // ── for loop head lexical var conflict ─────────────────────────

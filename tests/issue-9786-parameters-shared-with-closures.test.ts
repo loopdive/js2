@@ -111,6 +111,40 @@ describe("#9786 a variable of the body named as a parameter", () => {
   });
 });
 
+describe("#9786 a variable of an eval named as a parameter", () => {
+  agree({
+    "with a value": `
+      function f(a, g = () => a){ eval("var a = 'z'"); return g() + a; } print(f("1"));`,
+    "without one": `
+      function f(a, g = () => a){ eval("var a"); a = "z"; return g() + a; } print(f("1"));`,
+    "of a loop": `
+      function f(a, g = () => a){ eval("for (var a of ['z']);"); return g() + a; } print(f("1"));`,
+    "a function": `
+      function f(a, g = () => a){ eval("function a() {}"); return typeof g() + typeof a; } print(f("1"));`,
+    "`arguments`": `
+      function f(g = () => arguments.length){ eval("var arguments = 9"); return g() + "," + arguments; } print(f());`,
+    "a function `arguments`": `
+      function f(g = () => arguments){ eval("{ function arguments() {} }"); return typeof g() + typeof arguments; } print(f());`,
+    "beside a default": `
+      function f(a, b = 1){ eval("var a"); return a; } print(f("1"));`,
+    "after a read": `
+      function f(a, b = 1){ var r = a; eval("var a = 2"); return r + "," + a; } print(f("1"));`,
+    "before and after a read of the text": `
+      function f(a, b = 1){ a = 5; eval("print(a); var a;print(a);"); return a; } print(f("1"));`,
+    "beside a `var` of the body": `
+      function f(a, b = 1){ var a; eval("var a"); return a; } print(f("1"));`,
+    "two texts deep": `
+      function f(a, b = 1){ eval("eval('var a = 3')"); return a + b; } print(f("1"));`,
+    "in a class": `
+      class C { m(a, b = 1) { eval("var a = 4"); return a; } } try { print(new C().m("1")); } catch (e) { print(e.name); }`,
+    "of a text of a parameter": `
+      function f(s, a = 1){ eval(s); return a; } print(f("var a = 3"));
+      print(f(""));`,
+    "a store alone": `
+      function f(a, b = 1){ eval("a = 4"); return a + "," + arguments[0]; } print(f("1"));`,
+  });
+});
+
 describe("#9786 `arguments` that an arrow function shares", () => {
   agree({
     "stored over": `

@@ -1,16 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The literal evals of an eval text written into it, where they declare nothing: a direct one needs only the scopes
- * around its call, which an arrow function there has, and one by a name that holds `eval` the global scope alone.
+ * around its call, which an arrow function there has, and one by a name that holds `eval` the global scope alone. The
+ * calls of `Function` in a text are here too, as the bodies of their functions hold evals again.
  */
-import { placeTextAt } from "../../shared/eval-text-callers.js";
+import { callerOfText, placeTextAt } from "../../shared/eval-text-callers.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
-import { isStoredInto } from "../../shared/binding-writes.js";
-import { anyNode, isPropertyKeyName } from "../../shared/identifier-positions.js";
-import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import { applyEdits, ownTextMark, textMark, type TextEdit } from "../../shared/written-over-source.js";
+import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
 import { placesInFunction, withGivenNames } from "./eval-name-places.js";
@@ -31,6 +30,7 @@ import {
 import { mayHaveOctalLiteral, respelledOctal } from "./octal-literals.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
 import { givenToCaller, type OptionalVars } from "./optional-vars.js";
+import { codeMayRebind } from "./run-texts.js";
 import { parsedText } from "./templates-of-run.js";
 import { hasOtherMeaningInCaller, holdsDirectEval } from "./text-at-call.js";
 
@@ -167,7 +167,8 @@ function writtenFunction(call: ts.CallExpression, rewrite: EvalRewrite): string 
   const { expression: callee, questionDotToken } = call;
   if (!ts.isIdentifier(callee) || callee.text !== "Function" || questionDotToken) return undefined;
   const texts = constantTexts(call.arguments);
-  if (!texts || [rewrite.file, call.getSourceFile()].some((file) => mayRebind(file, "Function"))) return undefined;
+  if (!texts || runsInWith(call)) return undefined;
+  if ([rewrite.file, call.getSourceFile()].some((file) => codeMayRebind(file, "Function"))) return undefined;
   if (rewrite.facts.isOnlyScript && rejectsFunctionTexts(texts, "function", rewrite.facts.isValidScript))
     return thrownSyntaxError(rewrite);
   const declaration = texts.some(mayHaveOctalLiteral) ? functionLeavingItsScope(texts) : undefined;
@@ -175,11 +176,8 @@ function writtenFunction(call: ts.CallExpression, rewrite: EvalRewrite): string 
   return written && callOfFunction(written);
 }
 
-/** Whether code of `file` may declare another `name` or store into the global one. */
-const mayRebind = (file: ts.SourceFile, name: string): boolean =>
-  isStoredInto(file, name) ||
-  sourceWritesMemberNamed(file, name) ||
-  anyNode(file, (node) => ts.isIdentifier(node) && node.text === name && isBindingName(node));
-
-const isBindingName = (node: ts.Identifier): boolean =>
-  (node.parent as Partial<ts.NamedDeclaration>).name === node && !isPropertyKeyName(node);
+/** Whether an object of a `with` may hold a name at `call`, or at a direct eval around its text. */
+function runsInWith(call: ts.CallExpression): boolean {
+  const caller = callerOfText(call.getSourceFile());
+  return isInWithBody(call, true) || (caller !== undefined && runsInWith(caller));
+}

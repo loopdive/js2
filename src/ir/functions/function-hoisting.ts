@@ -27,6 +27,7 @@ import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/des
 import {
   argumentsUsePlan,
   collectPatternBindingNames,
+  collectReferencedIdentifiers,
   mappedArgumentNames,
   rebindsStableArguments,
 } from "../analysis/ast-scope.js";
@@ -48,7 +49,6 @@ import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { isFunctionScopeBoundary, parametersOf, type VarScope } from "../../shared/var-scopes.js";
-import { collectReferencedIdentifiers } from "../analysis/ast-scope.js";
 
 /**
  * The binding in `scope` that a `var` declarator or a leaf of its pattern writes where it stands: its function's var ({@link bodyVarBinding}), or
@@ -165,7 +165,7 @@ export function namedInListClosures(parameters: readonly ts.ParameterDeclaration
 /**
  * Parameter bindings and admitted function declarations established at the body's entry. The `var`s that stand `apart`
  * from the parameter of their name start with its value (§10.2.11 step 28): the others can share its binding, as no
- * code sees the two.
+ * code sees the two. The `var` of an eval is not one of the body's (`bindsInListAlone`).
  */
 export function functionEntry(
   body: ts.Block,

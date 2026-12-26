@@ -115,7 +115,8 @@ export function entryArgumentsObject(
     irDynamic(),
   )!;
   if (!rebindsStableArguments(owner)) scope.set("arguments", { kind: "local", value, type: irDynamic() });
-  else if (argumentsUsePlan(owner).inArrow) scope.set("arguments", dynamicCell(value, owner.body!, builder));
+  else if (argumentsUsePlan(owner).inArrow)
+    scope.set("arguments", { ...dynamicCell(value, builder), bodyVar: owner.body });
   else {
     const binding = declareDynamicSlot("arguments", owner.body, cx);
     builder.emitSlotWrite(binding.slotIndex, value);

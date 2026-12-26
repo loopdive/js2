@@ -65,11 +65,14 @@ function directDefaults(parameters: Parameters): ReadonlyMap<ts.Node, string> {
 export interface TdzReads {
   /** The parameter each direct default names. */
   readonly defaults: ReadonlyMap<ts.Node, string>;
-  /** (#9742) The parameters that live in a cell from the list's start on, which each read of them checks. */
+  /**
+   * (#9742) The parameters that live in a cell from the list's start on, which each use of them checks: a use may come
+   * before the binding, or (#9786) a function in the list shares one that code writes.
+   */
   readonly checked: ReadonlySet<ts.ParameterDeclaration>;
 }
 
-/** The TDZ reads of an all-dynamic entry; undefined where one has no lowering. Nothing writes a `checked` parameter. */
+/** The TDZ reads of an all-dynamic entry; undefined where one has no lowering. */
 function dynamicTdzReads(parameters: readonly ts.ParameterDeclaration[], body: ts.Node): TdzReads | undefined {
   const defaults = directDefaults(parameters);
   const inClosures = namedInListClosures(parameters);
@@ -116,8 +119,8 @@ export function entryBinding(
 }
 
 /**
- * (#8490) A write in the parameter list to a parameter without storage of its own: one a closure shares, whose cell the
- * body's entry makes, has none while the list is bound.
+ * (#8490) A write in the parameter list to a parameter without storage of its own: one of a pattern that a closure of the
+ * body shares, whose cell the body's entry makes, has none while the list is bound.
  */
 export function refuseParameterListWrite(target: ts.Identifier, funcName: string): void {
   if (ts.findAncestor(target, (node) => (ts.isBlock(node) ? "quit" : ts.isParameter(node))))
@@ -145,8 +148,7 @@ export function entryBindingRefusal(
   body: ts.Block,
 ): string | undefined {
   if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
-  if (!dynamicTdzReads(parameters, body)) return "a parameter that reads a binding in its TDZ";
-  return undefined;
+  return dynamicTdzReads(parameters, body) ? undefined : "a parameter that reads a binding in its TDZ";
 }
 
 /**

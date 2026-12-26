@@ -12,7 +12,7 @@ import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { collidesWithCallerLexical } from "./caller-lexical-collision.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
 import { givenToCaller, type OptionalVar, type OptionalVars } from "./optional-vars.js";
-import { callerScope } from "./text-at-call.js";
+import { bindsInListAlone, callerScope } from "./text-at-call.js";
 import { type EvalTextSite, evalTextSite, literalEvalSite } from "./literal-eval-site.js";
 import {
   codeMayName,
@@ -99,6 +99,7 @@ export function placeNames(
     // The text's own binding, a property of the global object apart, is none that `delete` can remove.
     const isDeleted = deletesName(script.sourceFile, name);
     if (!isSeen && !isHidden && !runsAgain && !isDeleted) return "text";
+    if (opensVarScope(owner) && bindsInListAlone(owner, name)) return undefined;
     // The `var` of an earlier eval is one that `delete` removes.
     if (isDeleted && !isGlobal && freshBefore.has(name)) return undefined;
     if (isCallers) return "caller";
@@ -384,6 +385,7 @@ function callerDeclares(owner: ts.Node, call: ts.CallExpression, name: string): 
   if (!ts.isSourceFile(owner)) {
     let child: ts.Node = call;
     while (child.parent !== owner) child = child.parent;
+    if (opensVarScope(owner) && owner.body === child && bindsInListAlone(owner, name)) return false;
     const ownArguments =
       name === "arguments" && opensVarScope(owner) && !ts.isArrowFunction(owner) && owner.body === child;
     return (
