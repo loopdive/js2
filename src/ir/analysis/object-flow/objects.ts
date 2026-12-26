@@ -580,6 +580,18 @@ export class AbstractObject {
       : undefined;
   }
 
+  /** The names of all its own properties but symbols, where the file spells them. The language gives some objects more. */
+  spelledNames(): ReadonlySet<string> | undefined {
+    const [names, accessors] = [this.names(), this.accessorNames()];
+    if (!names || accessors.has("")) return undefined;
+    return new Set([...names, ...accessors].filter((name) => name !== SYMBOL));
+  }
+
+  /** The same; undefined where the language gives it some that `for … in` leaves out. */
+  ownNames(): ReadonlySet<string> | undefined {
+    return this.shape.inherent || this.isBuiltIn || this.isIterable ? undefined : this.spelledNames();
+  }
+
   #held(key: Key): readonly Cell[] {
     if (typeof key !== "string")
       return this.#properties.names().flatMap((name) => (spells(key, name) ? [this.#properties.get(name)!] : []));

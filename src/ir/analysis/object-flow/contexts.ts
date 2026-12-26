@@ -10,18 +10,41 @@ import { Fact, type Growth } from "./facts.js";
 import type { FunctionNode } from "./source-index.js";
 import { runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
-/** One call, and what the code inside the function means in it. */
-export interface Context {
-  readonly fn: FunctionNode;
-  /** The one that the function was made in. */
+/** Code that is walked apart from its other runs, and what it means in this one. */
+interface Run {
+  /** The one that the code around was walked in. */
   readonly outer?: Context;
   readonly copies: Map<object, object>;
+}
+
+/** One call. */
+export interface CallContext extends Run {
+  readonly fn: FunctionNode;
   readonly call: Call;
   /** The statement at the top of the file that makes the call. */
   readonly statement?: ts.Node;
   /** Which of the statement's calls it is, in the order in which they run. */
   readonly turn: Turn;
 }
+
+/**
+ * (#9878) One turn of a loop over names that the file spells, as in `for (const name in all)`, which is how bundlers give
+ * a module its exports: `define(target, name, { get: all[name] })` pairs each name with its own function.
+ */
+export interface TurnContext extends Run {
+  /** The body of the loop. */
+  readonly fn: ts.Statement;
+  readonly loop: ts.ForInOrOfStatement;
+  readonly variable: ts.Symbol;
+  readonly key: string;
+  /** The code around walks it. */
+  readonly statement?: undefined;
+}
+
+export type Context = CallContext | TurnContext;
+
+const isTurn = (context: Context): context is TurnContext => "loop" in context;
+const isCall = (context: Context): context is CallContext => !isTurn(context);
 
 /** A call, or a `new` that makes a prototype. */
 type Call = ts.CallExpression | ts.NewExpression;
@@ -30,6 +53,7 @@ export class Contexts {
   #current?: Context;
   readonly #ofFunction = new Map<ts.Node, Context[]>();
   readonly #known: Fact;
+  #hasTurns = false;
 
   constructor(growth: Growth) {
     this.#known = new Fact(growth);
@@ -57,6 +81,15 @@ export class Contexts {
     return copyIn(this.at(node), item);
   }
 
+  /** `item` and its copies in this turn of a loop and in what is around it: what one turn does, the code around does. */
+  copies<T extends object>(item: T, node: ts.Node): ReadonlySet<object> {
+    const context = this.at(node);
+    const around = outward(context);
+    const isWhole = around.findIndex((each) => !isTurn(each));
+    const runs = isWhole < 0 ? around : around.slice(0, isWhole + 1);
+    return new Set([item, ...runs.map((each) => copyIn(each, item))]);
+  }
+
   /** The same for what runs `fn`, as its parameters and its result. */
   run(fn: ts.Node): object {
     return copyIn(this.#current?.fn === fn ? this.#current : this.at(fn), fn);
@@ -64,11 +97,11 @@ export class Contexts {
 
   /** The context for a call of `fn` that `at` makes, where it gets one of its own. */
   ofCall(fn: FunctionNode, at: ts.Node, outer?: Context): Context | undefined {
-    const isCall = api.isCallExpression(at) || api.isNewExpression(at);
-    if (suspends(fn) || !isCall || !runsOnce(at) || isInside(fn, at)) return undefined;
+    const isOfCall = api.isCallExpression(at) || api.isNewExpression(at);
+    if (suspends(fn) || !isOfCall || !runsOnce(at) || isInside(fn, at)) return undefined;
     if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, []);
     const contexts = this.#ofFunction.get(fn)!;
-    const known = contexts.find((context) => context.call === at && context.outer === outer);
+    const known = contexts.find((context) => !isTurn(context) && context.call === at && context.outer === outer);
     if (known) return known;
     const statement = statementAtTop(at);
     const context = { fn, outer, copies: new Map(), call: at, statement, turn: turnOf(at, statement ?? at) };
@@ -77,34 +110,63 @@ export class Contexts {
     return context;
   }
 
+  /** The context for the turn of `loop` in which `variable` is `key`. */
+  ofTurn(loop: ts.ForInOrOfStatement, variable: ts.Symbol, key: string): TurnContext {
+    const { statement: fn } = loop;
+    const outer = this.at(loop);
+    if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, []);
+    const contexts = this.#ofFunction.get(fn)!;
+    const known = contexts.find((context) => isTurn(context) && context.key === key && context.outer === outer);
+    if (known) return known as TurnContext;
+    const context = { fn, outer, copies: new Map(), loop, variable, key };
+    this.#hasTurns = true;
+    contexts.push(context);
+    this.#known.changed();
+    return context;
+  }
+
+  /** The name that `variable` is in the turn that is walked. */
+  keyOf(variable: ts.Symbol): string | undefined {
+    return outward(this.#current)
+      .filter(isTurn)
+      .find((turn) => turn.variable === variable)?.key;
+  }
+
   /** The contexts of the calls that `statement`, at the top of the file, makes itself. */
-  startedBy(statement: ts.Node): Context[] {
+  startedBy(statement: ts.Node): CallContext[] {
     this.#known.read();
-    return [...this.#ofFunction.values()].flat().filter((context) => context.statement === statement);
+    const contexts = [...this.#ofFunction.values()].flat();
+    return contexts.filter(isCall).filter((context) => context.statement === statement);
   }
 
   /**
    * Whether what `node` creates here is one object: it stands in no loop, and in no function that can run again.
    * `isRunOnce` tells whether the call of a context runs its function once.
    */
-  isOnlyOne(node: ts.Node, isRunOnce: (context: Context) => boolean): boolean {
+  isOnlyOne(node: ts.Node, isRunOnce: (context: CallContext) => boolean): boolean {
     const context = this.at(node);
     for (let at = node.parent; at; at = at.parent) {
-      if (at === context?.fn)
+      if (context && at === context.fn) {
+        // Each name has one turn.
+        if (isTurn(context)) return this.within(context.outer, () => this.isOnlyOne(context.loop, isRunOnce));
         return isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, isRunOnce));
+      }
       if (api.isIterationStatement(at, false) || runsApart(at)) return false;
     }
     return true;
   }
 
-  /** What `get` gives for `node` in each context it can run in: within one that has it, only there. */
+  /** What `get` gives for `node` in each context it can run in: within one that has it, only there and in its turns. */
   each<T>(node: ts.Node, get: () => T): T[] {
-    if (this.at(node) || (this.#current && this.#current.fn === node)) return [get()];
+    const here = this.at(node) ?? (this.#current?.fn === node ? this.#current : undefined);
+    if (here && !this.#hasTurns) return [get()];
     this.#known.read();
-    const contexts: (Context | undefined)[] = [undefined];
+    const contexts: Context[] = [];
     if (this.#ofFunction.size > 0)
       for (let outer = node; outer; outer = outer.parent) contexts.push(...(this.#ofFunction.get(outer) ?? []));
-    return contexts.map((context) => this.within(context, get));
+    if (!here) return [undefined, ...contexts].map((context) => this.within(context, get));
+    const turns = contexts.filter((context) => isTurn(context) && outward(context.outer).includes(here));
+    return [get(), ...turns.map((turn) => this.within(turn, get))];
   }
 }
 
