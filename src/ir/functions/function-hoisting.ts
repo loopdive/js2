@@ -27,6 +27,7 @@ import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/des
 import {
   argumentsUsePlan,
   collectPatternBindingNames,
+  collectReferencedIdentifiers,
   mappedArgumentNames,
   rebindsStableArguments,
 } from "../analysis/ast-scope.js";
@@ -48,7 +49,7 @@ import { isRepeatedVarBinding } from "./function-local-var.js";
 import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
-import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
+import { isFunctionScopeBoundary, parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
 /**
  * The binding in `scope` that a `var` declarator or a leaf of its pattern writes where it stands: its function's var ({@link bodyVarBinding}), or
@@ -129,9 +130,8 @@ export function writesExistingBinding(
 }
 
 /**
- * Whether the `var` has the name of a formal, whose binding it shares. (#9838) After a list with expressions §10.2.11
- * gives it a binding of its own, which starts with the formal's value: only a closure of the list can tell, and one that
- * captures a written formal is refused.
+ * Whether the `var` has the name of a formal, whose binding it shares (§10.2.11); a var that stands apart from it
+ * (`functionEntry`) has a binding of the body's own.
  */
 function sharesParameter(d: ts.VariableDeclaration | BindingLeaf): d is typeof d & { readonly name: ts.Identifier } {
   const { name } = d;
@@ -152,7 +152,22 @@ export function parameterNames(formals: readonly { readonly name: ts.BindingName
   return new Set(formals.flatMap((formal) => [...collectPatternBindingNames(formal.name)]));
 }
 
-/** Parameter bindings and admitted function declarations established at the body's entry. */
+/** What functions in the parameter list name. */
+export function namedInListClosures(parameters: readonly ts.ParameterDeclaration[]): ReadonlySet<string> {
+  const named = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (isFunctionScopeBoundary(node)) collectReferencedIdentifiers(node, named);
+    else ts.forEachChild(node, collect);
+  };
+  parameters.forEach(collect);
+  return named;
+}
+
+/**
+ * Parameter bindings and admitted function declarations established at the body's entry. The `var`s that stand `apart`
+ * from the parameter of their name start with its value (§10.2.11 step 28): the others can share its binding, as no
+ * code sees the two. The `var` of an eval is not one of the body's (`bindsInListAlone`).
+ */
 export function functionEntry(
   body: ts.Block,
   resolver: (Pick<IrFromAstResolver, "dynamicClosureSignature"> & InPlaceResolver) | undefined,
@@ -168,7 +183,11 @@ export function functionEntry(
   // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
   for (const name of parameters) names.delete(name);
   for (const declaration of declarations) names.set(declaration.name!.text, "cell");
-  return { declarations, parameters, names };
+  const { vars } = bodyBindings(body, checker);
+  const inClosures = namedInListClosures(formals);
+  const entryNames = rebindsStableArguments(body.parent) ? [...parameters, "arguments"] : [...parameters];
+  const apart = entryNames.filter((name) => inClosures.has(name) && vars.has(name) && !names.has(name));
+  return { declarations, parameters, names, apart };
 }
 
 /** Statements whose bindings and values have already been established at entry. */
@@ -194,6 +213,8 @@ export function alreadyHoistedStatements(
 
 interface BodyBindings {
   readonly hoisted: ReadonlySet<string>;
+  /** Every name a `var` of the body declares. */
+  readonly vars: ReadonlySet<string>;
   /** Where functions inside the body name something, by that name. */
   readonly namedInFunction: ReadonlyMap<string, readonly ts.Identifier[]>;
   /**
@@ -232,6 +253,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const readByFunction = new Set<ts.Symbol>();
   const namedInFunction = new Map<string, ts.Identifier[]>();
   const hoisted = new Set<string>();
+  const vars = new Set<string>();
   const exits = new Map<ts.Block, ts.Statement | undefined>();
   const add = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
     const list = map.get(key);
@@ -248,6 +270,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
       if (inFunction && !isOwnName(node)) add(namedInFunction, node.text, node);
     }
     for (const name of bodyVarNames(node, body)) {
+      vars.add(name.text);
       // A suffix initializer never runs, but FunctionDeclarationInstantiation still creates its binding.
       const block = node.parent.parent.parent;
       if (ts.isBlock(block)) {
@@ -276,7 +299,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
       hoisted.add(symbol.name);
   }
   const entryBound = new Set(rebindsStableArguments(body.parent) ? ["arguments"] : []);
-  const bindings = { hoisted, namedInFunction, entryBound };
+  const bindings = { hoisted, vars, namedInFunction, entryBound };
   analysed.set(body, bindings);
   return bindings;
 }

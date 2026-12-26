@@ -39,6 +39,8 @@ const PATTERN_VARS: Programs = {
     "function f(x, y = 2) { var { x, y = 5 } = { x: y + 1 }; return [x, y]; } var out = String(f(1));",
   "one that a closure shares":
     "function f(x) { const g = () => x; var [x] = [x + 1]; return [g(), x]; } var out = String(f(3));",
+  "one that a method of the list shares":
+    "function f(x, o = { g() { return x; } }) { var [x] = [9]; return [x, o.g()]; } var out = String(f(1));",
   "in the head of a loop": 'function f(x) { for (var [x] of [["a"], ["b"]]); return x; } var out = f(5);',
 };
 
@@ -70,10 +72,10 @@ const ARGUMENTS: Programs = {
     "function f() { const i = arguments[Symbol.iterator](); i.next(); return i.next().value; } var out = f(1, 'b');",
 };
 
-/** The closure of the list keeps the parameter's binding, and the `var` writes the body's: two for one name. */
+/** The closure of the list keeps the parameter's binding, and the `var` writes the body's: two for one name. A function that
+ * takes its parameters as numbers, as it is called here, has no lowering for that. */
 const SEPARATE: Programs = {
   "a closure": "function f(x, g = () => x) { var x = 9; return [x, g()]; } var out = String(f(1));",
-  "a method": "function f(x, o = { g() { return x; } }) { var [x] = [9]; return [x, o.g()]; } var out = String(f(1));",
   "a field of a class":
     "function f(x, C = class { v = x; }) { var x = 9; return [x, new C().v]; } var out = String(f(1));",
   "an `eval`": 'function f(x, g = eval("() => x")) { var x = 9; return [x, g()]; } var out = String(f(1));',

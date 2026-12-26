@@ -50,8 +50,9 @@ function h() { var [a, b] = arguments; arguments[0] = 5; return a + b; }    // n
 | A parameter such a leaf writes is no proven number, as one an assignment pattern writes | `onlyStores` in `number-parameters.ts` |
 | A program that iterates and has an arguments object holds the arrays' methods | `source-plain-objects.ts` |
 
-- A `var` that writes a name which a closure of the list reads stays refused: it needs a second cell. The rule for that
-  is there already, for every written parameter that a closure of the list captures.
+- A `var` that writes a name which a closure of the list reads needs a binding of its own. #9786 brought that to main for
+  functions that take dynamic values, together with the first two rows of the table. A function that takes its
+  parameters as numbers still refuses it.
 
 ### Acceptance criteria
 
@@ -62,12 +63,12 @@ function h() { var [a, b] = arguments; arguments[0] = 5; return a + b; }    // n
 
 ## Result
 
-- `tests/issue-9838-parameter-names-in-the-body.test.ts`: 64 tests on both backends pass. Of its 28 programs that run,
-  27 fail on main.
+- `tests/issue-9838-parameter-names-in-the-body.test.ts`: 64 tests on both backends pass. Of its 29 programs that run,
+  27 failed on main `1085356046`. #9786 has repaired 18 of them since, and 9 still fail on main `611d14cef1`.
 - 200 random programs of four functions each, with every kind of list, `var`s, patterns, loops, closures and functions of
   the parameters' names: 172 give what Node gives, 28 are refused (almost all for a read before the parameter is bound),
   none is wrong.
-- The 805 programs of `scripts/prepared-byte-identity.mts` have the same bytes as on main `1085356046`.
+- The 805 programs of `scripts/prepared-byte-identity.mts` have the same bytes as on main `611d14cef1`.
 - 7926, 7928, 7961, 8151, 8269, 8490, 8952 and 9742 pass. 7961 had a test for a refusal that is gone.
 - What it costs: a program without an array, which iterates something and passes `arguments` on, holds the arrays'
   methods now: 73,989 bytes instead of 70,595 in the reviewer's example.
