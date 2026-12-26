@@ -1,10 +1,11 @@
 ---
 id: 4021
 title: "annexB eval-code: `assert is not defined` inside eval'd code — 120 tests, harness bindings not visible to the eval scope"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-01
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -100,3 +101,7 @@ cheap to test and worth doing first, because it would make this a general
 - [ ] Whichever hypothesis holds is recorded here; if it is (2), file the
       general eval-scoping defect as its own issue.
 - [ ] Net official pass count does not regress.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, 5 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25; covered by `test262/test/annexB/language/eval-code/direct/func-block-decl-eval-func-skip-early-err-block.js`.

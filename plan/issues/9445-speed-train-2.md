@@ -106,3 +106,4 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
   helpers as the records of more than 999 fields, and a region forgets its weak caches before its free records.
 - **#9478, #9414 and #9476**: `keyPathReaches` of #9478 is in `unmodelled-keys.ts` now. #9414 and #9469 both added the role `cache`; it is
   one role with both rules. #9414 knew arrays only: of a record it empties the references and leaves the numbers.
+- **#9504 with #9424**: Python modules are read after `ses` is provided, and both rules for the types of a JavaScript form apply.

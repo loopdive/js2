@@ -1,7 +1,8 @@
 ---
 id: 6974
 title: "standalone: fnctor registries are keyed by identifier text, so `new K` where `var K = <other fnctor>` runs an unrelated same-named `function K` from another IIFE (Octane box2d `SetV` on undefined)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/senior-dev
 sprint: current
 created: 2026-10-11
@@ -182,3 +183,7 @@ directly; the other 412 go through aliases.
   box2d-shaped `inherit` repros. With it box2d gets further and fails in `b2Island.Solve` at
   `e.m_force.x` (`Cannot access property on null or undefined`, driver line 620:218:
   `m_force`, set by `b2Body`'s static initializer, reads back undefined). Not investigated.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-13. The open points above are unchanged.

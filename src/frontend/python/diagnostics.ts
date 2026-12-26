@@ -9,7 +9,7 @@ export interface PythonPosition {
 /** A program that is no Python, or that uses what this frontend does not compile. It never compiles to something else. */
 export class PythonCompileError extends Error {
   constructor(
-    detail: string,
+    readonly detail: string,
     readonly position: PythonPosition,
   ) {
     super(`line ${position.line}, column ${position.column}: ${detail}`);

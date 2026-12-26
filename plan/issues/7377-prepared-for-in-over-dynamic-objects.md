@@ -1,10 +1,10 @@
 ---
 id: 7377
 title: "#7354 O5: for-in over dynamic objects on the Prepared path, module-level heads included"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-19
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -357,3 +357,7 @@ each live key through the existing identifier write path. A terminal `for-in`
 uses ordinary statement lowering followed by the implicit function return.
 The local head checks live with the existing loop lowering in `from-ast.ts`
 because they use its private scope bindings and write targets.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-30. The open points above are unchanged.

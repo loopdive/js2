@@ -1,10 +1,11 @@
 ---
 id: 7116
 title: "Function-object element store `F[\"k\"] = fn` reads back wrong through `F.k` (standalone, all-legacy)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-22
-updated: 2026-10-22
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -40,3 +41,7 @@ value.
 - Element and named stores and reads of the same key on a function object
   share one property, including computed string keys equal to an identifier.
 - A test in `tests/` compares results with node.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7116.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

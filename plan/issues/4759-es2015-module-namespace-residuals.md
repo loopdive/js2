@@ -1,9 +1,9 @@
 ---
 id: 4759
 title: "ES2015 module namespace Test262 residuals"
-status: in-progress
+status: ready
 created: 2026-08-26
-updated: 2026-09-20
+updated: 2026-12-25
 priority: critical
 horizon: m
 feasibility: medium
@@ -363,3 +363,7 @@ Verdict code is deliberately left unchanged because it is unnecessary for this
 execution/assembly route; if implementation requires a verdict-policy change,
 the repository's oracle-version requirements apply. Any resulting row changes
 remain ordinary compiler-output deltas to measure against the same oracle.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

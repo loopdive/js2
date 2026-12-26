@@ -25,6 +25,7 @@ import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
+import { isPythonFile, withPythonModules } from "../compiler/python-modules.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
@@ -89,6 +90,10 @@ function checkerErrors(
       code: diagnostic.code,
     }));
 }
+
+/** Whether the checker found `error` in the JavaScript form of a TypeScript source, whose own types it has judged. */
+const judgesLostTypes = ({ code, file }: CompileError): boolean =>
+  typeof code === "number" && file !== undefined && isTypeScriptName(file);
 
 /** Whether the program is one text of the user's own: a graph of files, or a file of a project, can be a package's. */
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
@@ -221,11 +226,11 @@ interface DefinedProgram {
   locate<Row extends Place>(row: Row): Row;
 }
 
-/** The program with the values of `define` in its sources. */
+/** The program with the values of `define` in its scripts. */
 function definedProgram(files: IrPathProgram["files"], define: CompileOptions["define"]): DefinedProgram {
   const defined = Object.entries(files).map(([name, original]): [string, EditedText] => [
     name,
-    define ? defineText(original, define) : { text: original },
+    define && !isPythonFile(name) ? defineText(original, define) : { text: original },
   ]);
   const placed = new Map(defined.map(([name, { locate }]) => [withoutRoot(name), { name, locate }]));
   return {
@@ -279,10 +284,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
   ];
   if (refused.length > 0) return failResult(refused);
+  const python = await withPythonModules({ ...provided, files });
+  if (python.failures.length > 0)
+    return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
   // A command's own `process` and `fs` stand on WASI, where Node's stand on what only Node has.
   const isProvided = (specifier: string) => isCommand && systemModule(specifier) !== undefined;
-  const program = await withNodeModules({ ...provided, files }, { isProvided });
+  const program = await withNodeModules(python.program, { isProvided });
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -332,6 +340,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...forwardedOptions(options),
         ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
+        joinSources: python.joinSources,
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
@@ -360,7 +369,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       })),
       ...libraryWarnings.map(undefine),
       // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
-      ...result.errors.filter(({ code }) => !result.success || code === undefined).map(locate),
+      ...result.errors
+        .filter(({ code }) => !result.success || code === undefined)
+        .map(locate)
+        .filter((row) => !judgesLostTypes(row)),
       ...unsupportedWarnings(result, program.entry),
       ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),
     ],

@@ -1,0 +1,23 @@
+{
+  "document": { "name": "string", "text": "string" },
+  "classified": { "name": "string", "text": "string", "kind": "string" },
+  "invoice": {
+    "name": "string",
+    "sender": "string",
+    "number": "string",
+    "date": "string",
+    "total": "number",
+    "iban": "string",
+    "ibans": "number"
+  },
+  "checked": {
+    "sender": "string",
+    "number": "string",
+    "date": "string",
+    "total": "number",
+    "iban": "string",
+    "status": "string",
+    "problems": "object"
+  },
+  "filed": { "status": "string", "target": "string" }
+}

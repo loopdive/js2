@@ -1,10 +1,11 @@
 ---
 id: 7066
 title: "ir: a `string`-declared result built from a mixed `+` (`'v' + (n > 0 ? 'p' : 0)`) fails to compile on EVERY lane when the function has no caller in the module — IR-first skips the legacy body, then the `+` operand proof demotes at build, leaving an `unpatched-slot` error (#7001 repro 2)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-18
-updated: 2026-11-05
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -742,3 +743,7 @@ Their generated values are inherited, not edited by this repair; the two not
 covered by the existing formatter ignores already pass normal Prettier checks.
 The final merge commit hooks, nonforce publication, current CI and protected
 floor checks remain pending. No November1 census/performance gain is remeasured.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `8a2cc0e07c` (2026-11-01).

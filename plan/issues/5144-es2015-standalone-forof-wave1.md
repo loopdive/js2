@@ -1,10 +1,11 @@
 ---
 id: 5144
 title: "ES2015 standalone: forof conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -407,3 +408,7 @@ not globally suppress TS1005 or rewrite arbitrary `in` expressions. Require
 Node-verified valid array/object/parenthesized/nested-default controls and
 invalid for-in/malformed-head controls before matched authoritative testing.
 No production patch or project-compiler run has been made by this audit.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `13af8c35cc` (2026-08-28); 7 of the 7 test262 files it names pass in the standalone baseline of 2026-12-25.

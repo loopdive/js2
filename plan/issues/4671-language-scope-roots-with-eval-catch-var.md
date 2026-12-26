@@ -1,10 +1,11 @@
 ---
 id: 4671
 title: "ES5 standalone: the language/ bucket's four scope roots — `with`-statement scope (4 rows), direct-eval scope interaction (6), catch-binding leak (3), `var` hoisting (2, two distinct mechanisms)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-24
-updated: 2026-08-24
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -83,3 +84,7 @@ decisions below.
   `wasm_sha` byte identity for the modules the diff cannot reach.
 - Movement reported separately from flips.
 - Anything declined is declined with a measurement.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4671.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).
