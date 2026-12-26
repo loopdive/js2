@@ -8,7 +8,6 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
-import type { SharedNames } from "../objects/shared-names.js";
 import { isInstanceViewed } from "../core/frame-forms.js";
 import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
@@ -455,6 +454,12 @@ export const iteratesByProtocol = (
   objects.iteratorKey === true ||
   objects.realmFamilies.has("typedArray") ||
   holdsIteratorFamily(objects.realmFamilies);
+
+/** The names whose accesses share functions: of a member read, and of a method that is called. */
+export interface SharedNames {
+  readonly reads: ReadonlySet<string>;
+  readonly methods: ReadonlySet<string>;
+}
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {

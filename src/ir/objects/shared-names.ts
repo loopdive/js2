@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9600) The property names whose accesses share functions (`program/dynamic-shared-named-access.ts`). */
 import { ts } from "../../ts-api.js";
+import type { SharedNames } from "../program/dynamic-value-kinds.js";
 
 /**
  * The accesses by one name from which on a program shares its reads. A call of the shared function costs a hot loop some
@@ -14,12 +15,6 @@ const REPEATED = 2;
 
 /** The methods that only look one entry up, so a call beside it shows in a hot loop: they share as reads do. */
 const ENTRY_METHODS: ReadonlySet<string> = new Set(["add", "at", "delete", "has", "hasOwnProperty", "set"]);
-
-/** The names whose accesses share functions: of a member read, and of a method that is called. */
-export interface SharedNames {
-  readonly reads: ReadonlySet<string>;
-  readonly methods: ReadonlySet<string>;
-}
 
 /** The names that enough member accesses and method calls of the program spell. */
 export function sharedNamesOf(sourceFiles: readonly ts.SourceFile[]): SharedNames {

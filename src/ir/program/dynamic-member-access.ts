@@ -11,7 +11,6 @@
  * and a write calls a setter on it, or fails (§10.1.9.2 step 2.b). A
  * String object's index keys are virtual: the realm's own-property lookup answers them (#7350 B3c).
  */
-import type { SharedNames } from "../objects/shared-names.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -47,6 +46,7 @@ import {
   propertyKeyKinds,
   type CarrierKind,
   type ProgramObjects,
+  type SharedNames,
 } from "./dynamic-value-kinds.js";
 import {
   symbolDescriptiveString,
