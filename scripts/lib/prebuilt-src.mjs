@@ -123,10 +123,8 @@ export function prebuiltSrc(root) {
       if (!importer || !id.startsWith(".") || importer.startsWith(src)) return null;
       // Some files in tests/ import "./src/x.js"; vite falls back to the project root for them.
       for (const base of [dirname(importer), root]) {
-        const name = relative(src, resolve(base, id))
-          .split(sep)
-          .join("/")
-          .replace(/(\.[jt]s)?$/, ".ts");
+        const written = relative(src, resolve(base, id)).split(sep).join("/");
+        const name = prebuilt.has(written) ? written : written.replace(/(\.[jt]s)?$/, ".ts");
         if (prebuilt.has(name)) return join(root, OUT_DIR, name.replace(/\.ts$/, ".js"));
       }
       return null;

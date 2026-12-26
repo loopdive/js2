@@ -81,11 +81,17 @@ describe("#9863 js2's own copy of TypeScript's parser", () => {
 
   it("leaves the package to the type checker's module", () => {
     // The old compiler (src/codegen, #8896) still imports it and goes as a whole.
-    const users = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })
+    const sources = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })
       .filter((name) => name.endsWith(".ts") && !name.endsWith(".d.ts") && !name.startsWith("codegen/"))
-      .filter((name) =>
-        /^(?:import (?!type)|export |\}).*from "typescript";/m.test(readFileSync(join(root, "src", name), "utf8")),
-      );
-    expect(users.sort()).toEqual(["frontend/typescript-names.ts", "type-checker.ts"]);
+      .map((name) => ({ name, text: readFileSync(join(root, "src", name), "utf8") }));
+    const those = (pattern: RegExp) => sources.filter(({ text }) => pattern.test(text)).map(({ name }) => name);
+    expect(those(/^(?:import (?!type )|export |\}).*from "typescript";/m).sort()).toEqual([
+      "frontend/typescript-names.ts",
+      "type-checker.ts",
+    ]);
+    // `ts` has these of the package, for test files alone.
+    const ofPackage =
+      /^(?!\s*(?:\/\/|\*)).*\bts\.(?:create(?:CompilerHost|Program)|getPreEmitDiagnostics|transpile(?:Module)?)\(/m;
+    expect(those(ofPackage)).toEqual([]);
   });
 });

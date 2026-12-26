@@ -36,12 +36,13 @@ needs syntax: 102 calls of `createSourceFile`, and predicates, enums and the nod
   values that the copy has, so the type check finds a use of anything else.
 - `ts` of `src/ts-api.ts` is that copy. The shape of the tree does not change, so nothing else in `src/` does.
 - What still needs the package (checker, module resolution, project files, emitter) is in one module, `src/type-checker.ts`.
-  js2's hosts give the checker the trees of the copy, so there is one tree per file.
+  js2's hosts give the checker the trees of the copy, so the compiler and the checker look at the same tree. The language
+  service is the exception: it parses with the package, and the compiler then uses those trees.
 - The package is pinned to the version of the copy: both must number kinds and flags alike.
 - Clean-up on the way: the options of a project on disk leave `src/checker/index.ts` for `src/checker/project-options.ts`.
 
-Acceptance: same trees, same bytes, no slower compile, no package import outside `src/type-checker.ts` but for the old
-compiler's files, which #8896 removes.
+Acceptance: same trees, same bytes, no slower compile. Outside `src/type-checker.ts` only the old compiler's files, which
+#8896 removes, and `src/frontend/typescript-names.ts`, for test files, import the package.
 
 ## Results (2026-12-26, on 271d1918a)
 
@@ -53,6 +54,12 @@ compiler's files, which #8896 removes.
 | 290 programs (playground, benchmarks, every 307th file of test262), before and after | same bytes, same errors |
 | Time to compile them, both runs side by side | 589 s, before 614 s |
 | 78 test files that use the checker themselves | 40 of 1,805 tests fail, the same 40 fail without the change |
+| 70 more (language service, eval, bundles, Python) | 69 of 889 tests fail, the same 69 fail without the change |
+
+Tests: `tests/issue-9863-own-parser.test.ts` compares the copy with the package and guards who imports the package.
+
+The JSR package grows by about 0.43 MB (the copy, minified on its own) and is 24,234,180 bytes. Its limit of 18,874,368 was
+already passed before (22,187,652 on main 8337bc25); #8896 brings it down.
 
 A start of js2 takes 24 ms longer for now, because every compile still loads the package, too. That ends when the checker is no
 longer needed for a program.

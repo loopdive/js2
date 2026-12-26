@@ -6,20 +6,18 @@
 import typescript from "typescript";
 import { ts } from "./frontend/typescript.js";
 
-export {
-  createDocumentRegistry,
-  createLanguageService,
-  createProgram,
-  findConfigFile,
-  parseJsonConfigFileContent,
-  readConfigFile,
-  resolveModuleName,
-  ScriptSnapshot,
-  sys,
-  transform,
-  transpileModule,
-  visitEachChild,
-} from "typescript";
+export const createDocumentRegistry = typescript.createDocumentRegistry;
+export const createLanguageService = typescript.createLanguageService;
+export const createProgram = typescript.createProgram;
+export const findConfigFile = typescript.findConfigFile;
+export const parseJsonConfigFileContent = typescript.parseJsonConfigFileContent;
+export const readConfigFile = typescript.readConfigFile;
+export const resolveModuleName = typescript.resolveModuleName;
+export const ScriptSnapshot = typescript.ScriptSnapshot;
+export const sys = typescript.sys;
+export const transform = typescript.transform;
+export const transpileModule = typescript.transpileModule;
+export const visitEachChild = typescript.visitEachChild;
 
 /** One entry of a source map's `mappings`; `decodeMappings` is not part of TypeScript's declared API. */
 export interface Mapping {
