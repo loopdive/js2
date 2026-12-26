@@ -44,8 +44,13 @@ export function makeProvenArray(
     if (array.form === "growing") return make(contents, noOthers);
     return builder.emitBox(held(contents, { kind: "class", shape }), irDynamic());
   }
-  const [argument] = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
-  if (!argument) return make([], noOthers);
+  const args = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
+  if (args.length !== 1)
+    return make(
+      args.map((element) => into(source.lower(element))),
+      noOthers,
+    );
+  const [argument] = args;
   const length = source.lower(argument);
   const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true));
   const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));

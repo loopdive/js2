@@ -220,10 +220,12 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
     // An instance that stands for undefined is of the storage's own class, so that no test takes it for another.
     if (known.storage.absent !== "both") return builder.emitFrameHeld(known.content, storage.type);
   }
-  const reference = () => builder.emitFrameHeld(value, storage.type);
+  // (#9674) It can be a number in code that never gets here, whose stores the facts leave out. The cast traps there.
+  const dynamic = boxed(builder, value);
+  const reference = () => builder.emitFrameHeld(dynamic, storage.type);
   if (absent !== "undefined" && absent !== "both") return reference();
   return builder.emitIfElseValue(
-    builder.emitTagTest(value, JS_TAG_IDS.Undefined),
+    builder.emitTagTest(dynamic, JS_TAG_IDS.Undefined),
     () => emptyContent(builder, storage),
     reference,
     storage.type,

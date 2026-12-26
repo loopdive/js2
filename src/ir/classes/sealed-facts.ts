@@ -8,7 +8,7 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
+import { isNullish, type Known, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-uses.js";
 import { type ArrayKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
@@ -19,7 +19,7 @@ import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
 import { hasDirectText, type SealedAddend } from "./sealed-addends.js";
-import { codeOf, type SealedCallable, sealedCallables } from "./sealed-callables.js";
+import { codeOf, isNothing, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
@@ -105,6 +105,7 @@ export interface SealedFacts extends SealedView {
 }
 
 const MOST_GENERAL = 4;
+const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
 
 /** `hasGlobals`: whether names of functions that run once can get globals (`names-of-one-run.ts`). */
 export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
@@ -224,6 +225,14 @@ export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
 
   const instanceTestAt = sealedInstanceTests(known, constructors);
 
+  /** (#9674) Whether no call gives the parameter a value. The stores alone do not say then what it starts with. */
+  const isNeverGiven = (local: ts.VariableDeclaration | ts.ParameterDeclaration): boolean => {
+    if (!api.isParameter(local)) return false;
+    const { parent: fn } = local;
+    const index = fn.parameters.indexOf(local);
+    const given = (): Known => (functions.isReached(fn) ? functions.activation(fn).parameters[index]! : only());
+    return contexts.each(fn, given).every(isNothing);
+  };
   const viewIn = (
     context: Context | undefined,
     { accesses, constructions, literals, calls, addends, instanceTests }: Places,
@@ -250,7 +259,7 @@ export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
         calls: found(calls, here(arrayCallAt)),
       },
       typeOf,
-      typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
+      typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
     };

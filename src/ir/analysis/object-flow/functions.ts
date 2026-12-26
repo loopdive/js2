@@ -28,7 +28,7 @@ import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell
 import type { ProgramFlow } from "./program-flow.js";
 import type { Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
-import { isStoredAsPrototype } from "./start-up.js";
+import { isStoredAsPrototype, usesThis } from "./start-up.js";
 
 /** What reaches one function, over all its calls. */
 export interface Activation {
@@ -191,7 +191,7 @@ export class Functions {
     const object: AbstractObject = this.flow.objectAt(fn, "function", {
       ...this.#functionShape,
       prototype: this.flow.builtIns.prototype(kind),
-      code: isConstructor ? { call, construct: call, create, start } : { call },
+      code: isConstructor ? { call, construct: call, create, start, ignoresThis: !usesThis(fn) } : { call },
     });
     if (isConstructor) this.#givePrototype(fn, object);
     if (fn.asteriskToken)

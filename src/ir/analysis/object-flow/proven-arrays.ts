@@ -41,7 +41,8 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     if (!api.isNewExpression(node) && !api.isCallExpression(node)) return false;
     // One argument is the length, or the element undefined; several are the elements.
     const args = node.arguments ?? [];
-    return args.length <= 1 && args.every(isLength) && onlyBuiltIn(known.expression(node.expression)) === "Array";
+    const isTaken = args.length > 1 ? !args.some(api.isSpreadElement) : args.every(isLength);
+    return isTaken && onlyBuiltIn(known.expression(node.expression)) === "Array";
   };
   function isLength(argument: ts.Expression): boolean {
     const { types, open } = known.expression(argument);

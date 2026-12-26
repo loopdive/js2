@@ -57,6 +57,16 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   return join(likeArray, indexes);
 }
 
+/** (#9674) What the built-in function at `path` can read or write the properties of, whose accessors run then. */
+export function accessedBy(path: string, self: Known, args: Arguments): Known {
+  if (path === "Function.prototype.call") return NONE;
+  // It reads the list; the function and its `this` stay as they are.
+  if (path === "Function.prototype.apply") return argumentsFrom(args, 1);
+  // It reads the descriptor, and replaces a property of the object without reading or writing it.
+  if (DEFINES.test(path)) return argumentsFrom(args, 2);
+  return path === "Array.prototype.push" ? self : join(self, argumentsFrom(args, 0));
+}
+
 /** The conversions of ordinary objects and functions, which take nothing out of them. */
 const PLAIN = new Set(["Object.prototype.toString", "Object.prototype.valueOf", "Function.prototype.toString"]);
 

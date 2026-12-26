@@ -47,7 +47,7 @@ import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { STRINGS } from "./built-ins/strings.js";
-import { convertedBy, DEFINES } from "./conversions.js";
+import { accessedBy, convertedBy, DEFINES } from "./conversions.js";
 import { engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import type { Machine } from "./machine.js";
 
@@ -338,7 +338,7 @@ export class BuiltIns {
       const given = objectsOf(argument(args, 0)).filter(({ name }) => name === "RegExp");
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
-    this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
+    this.machine.outside.touch(accessedBy(path, self, args));
     this.#convert(path, self, args, at);
     if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
     // The callbacks of a promise run later.

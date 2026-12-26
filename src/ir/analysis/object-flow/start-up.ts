@@ -34,9 +34,18 @@ export function bodyRunBy(statement: ts.Node): ts.Block | undefined {
 
 /** Whether the function uses its `arguments`, whose `callee` it is, so that any code can call it with them. */
 export const usesArguments = (fn: ts.FunctionExpression): boolean =>
-  [...fn.parameters, fn.body].some((part) => nodesOf(part, isArguments, hasOwnArguments).length > 0);
+  names(fn, (node) => api.isIdentifier(node) && node.text === "arguments");
 
-const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.text === "arguments";
+export const usesThis = (fn: ts.FunctionExpression | ts.FunctionDeclaration): boolean =>
+  names(fn, (node) => node.kind === api.SyntaxKind.ThisKeyword);
+
+/** Whether the function, and no other in it, has such a node. */
+const names = (
+  { parameters, body }: ts.FunctionExpression | ts.FunctionDeclaration,
+  isName: (node: ts.Node) => boolean,
+): boolean =>
+  [...parameters, ...(body ? [body] : [])].some((part) => nodesOf(part, isName, hasOwnArguments).length > 0);
+
 const hasOwnArguments = (node: ts.Node): boolean => api.isFunctionLike(node) && !api.isArrowFunction(node);
 
 const inOrder = new WeakMap<ts.Block, boolean>();

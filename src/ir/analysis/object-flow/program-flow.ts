@@ -338,7 +338,9 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }): Known => {
       if (!code?.construct) return NONE;
       const made = code.create ? only(code.create(at)) : NONE;
-      return join(made, objectPart(code.construct(made, args, at)));
+      const result = code.construct(made, args, at);
+      const isReplaced = code.ignoresThis && !result.open && ![...result.types].some(isPrimitive);
+      return join(isReplaced ? NONE : made, objectPart(result));
     });
     if (isElsewhere(callee)) {
       const made = open("object that a function outside the file makes", at);

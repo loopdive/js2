@@ -97,6 +97,8 @@ export interface Code {
   create?(at: ts.Node): AbstractObject;
   /** What runs on that object. */
   readonly start?: Start;
+  /** (#9674) It does not name that object, which nothing gets where the code always returns another one. */
+  readonly ignoresThis?: boolean;
   /** A class: a call without `new` throws. */
   readonly isClass?: boolean;
 }
