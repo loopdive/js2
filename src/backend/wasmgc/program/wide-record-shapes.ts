@@ -23,7 +23,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { LEVELS } from "./record-shadowing.js";
-import { childShape, hashKeys, hashOf, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { childShape, FIXED, hashKeys, hashOf, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 /** What {@link wideSlot} answers for a key the shape does not have, and where only a comparison of texts can tell. */
 export const ABSENT = -1;
@@ -41,12 +41,21 @@ const isNull = { op: "object.is_null" } as const;
 const same = { op: "object.same" } as const;
 const and = { op: "i32.and" } as const;
 const brIf = (depth: number) => ({ op: "br_if", depth }) as const;
+const brOut = (depth: number) => ({ op: "br", depth }) as const;
 const shapeField = (d: WideLayout, shape: number, field: keyof typeof SHAPE): NeutralInstr[] => [
   get(shape),
   recordGet(d.shape, SHAPE[field]),
 ];
 
-/** The globals of the shapes: how many may still be made, the roots, and the last answers of {@link wideRoot}. */
+/** The fixed keys, whose literals are in these globals, by their slots. */
+export const fixedKeysGlobal = (d: WideLayout, keys: readonly number[]): GlobalDef<NeutralInstr> => ({
+  name: "wideFixedKeys",
+  type: nullableRef(d.values),
+  mutable: false,
+  init: [...keys.map((key) => globalGet(key)), { op: "sequence.new_fixed", type: d.values, length: keys.length }],
+});
+
+/** The globals of the shapes: how many may still be made, the roots, the last answers of {@link wideRoot}, the fixed keys. */
 export function installShapeGlobals(d: WideLayout, globals: GlobalDef<NeutralInstr>[]) {
   const add = (name: string, type: ValType, init: NeutralInstr): number =>
     globals.push({ name, type, mutable: true, init: [init] }) - 1;
@@ -56,6 +65,7 @@ export function installShapeGlobals(d: WideLayout, globals: GlobalDef<NeutralIns
     roots: add("wideRoots", shape, objectNull(d.shape)),
     lastRoot: add("lastWideRoot", shape, objectNull(d.shape)),
     lastRootless: add("lastRootlessPrototype", nullableRef(d.object), objectNull(d.object)),
+    fixedKeys: globals.push(fixedKeysGlobal(d, [])) - 1,
   };
 }
 type ShapeGlobals = ReturnType<typeof installShapeGlobals>;
@@ -118,7 +128,7 @@ export function wideSlot(d: WideLayout, typeIdx: number, table: number): WasmFun
         ...shapeField(d, at.found, "key"),
         get(key),
         same,
-        ifEmpty<NeutralInstr>([...shapeField(d, at.found, "count"), n(1), { op: "i32.sub" }, ret]),
+        ifEmpty<NeutralInstr>([...shapeField(d, at.found, "slot"), ret]),
         ...shapeField(d, at.found, "key"),
         hashOf(d),
         get(hash),
@@ -137,7 +147,16 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
     child: { name: "child", type: nullableRef(d.shape) },
     keys: { name: "keys", type: nullableRef(d.keys) },
     count: i32Local("count"),
+    slot: i32Local("slot"),
   });
+  /** The slot of a fixed key is its position among them. Any other key gets the next one behind them. */
+  const chooseSlot: NeutralInstr[] = whileLoopInstrs<NeutralInstr>([
+    ...[get(at.slot), globalGet(globals.fixedKeys), { op: "sequence.length" } as const, { op: "i32.ge_u" } as const],
+    ifEmpty<NeutralInstr>([...shapeField(d, 0, "rows"), n(FIXED), { op: "i32.add" }, set(at.slot), brOut(2)]),
+    ...[globalGet(globals.fixedKeys), get(at.slot), { op: "sequence.get", type: d.values } as const, get(1), same],
+    brIf(1),
+    ...increment(at.slot),
+  ]);
   const remember = (field: "last" | "first"): NeutralInstr[] => [
     get(0),
     get(at.child),
@@ -178,7 +197,8 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
       n(1),
       { op: "i32.sub" },
       globalSet(globals.left),
-      ...childShape(d, 0, 1, at.keys),
+      ...chooseSlot,
+      ...childShape(d, 0, 1, at.slot, at.keys),
       set(at.child),
       ...remember("first"),
       ...remember("last"),

@@ -14,10 +14,19 @@ import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { type Block, distinctTypes, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
+import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { fillRecords } from "./wide-record-runs.js";
 import { placedRead, wideKeyReader } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
-import { allocateWideRecord, wideAppend, wideMaterializer, type WideLayout, wideTypes } from "./wide-record-layout.js";
+import {
+  allocateWideRecord,
+  wideAppend,
+  type WideLayout,
+  wideLoad,
+  wideMaterializer,
+  wideStore,
+  wideTypes,
+} from "./wide-record-layout.js";
 import { usePlaces } from "./wide-record-places.js";
 import { installShapeGlobals, wideAppends, wideRoot, wideSlot, wideStep, wideTable } from "./wide-record-shapes.js";
 
@@ -83,6 +92,9 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     fill: first + 6,
     shapeField: object.fields.length,
     valuesField: object.fields.length + 1,
+    fixedField: object.fields.length + 2,
+    load: mod.functions.length,
+    store: mod.functions.length + 1,
   };
   const types = [...mod.types, ...wideTypes(d, object)];
   if (!distinctTypes(types, [d.shape, d.record, d.object, d.propMap, d.propEntry, d.hashedString])) return old;
@@ -97,6 +109,8 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const [shape, record, key] = [nullableRef(d.shape), nullableRef(d.record), nullableRef(d.hashedString)];
   const owner = nullableRef(d.object);
   const shapeGlobals = installShapeGlobals(d, globals);
+  add((type) => wideLoad(d, type), [record, i32], any);
+  add((type) => wideStore(d, type), [record, i32, any]);
   const expand = add((type) => wideMaterializer(d, type), [record], nullableRef(d.propMap));
   const table = add((type) => wideTable(d, type), [shape], nullableRef(d.shapes));
   const absent = add((type) => absentOnParents(d, type, undefined), [owner, key, i32], i32);
@@ -154,12 +168,16 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   return {
     module: { ...mod, types, functions, globals },
     fast: guarded,
-    placeKeys: (complete) =>
-      fillRecords(usePlaces(complete, d, placed), d, {
+    placeKeys: (complete) => {
+      const { module, places } = usePlaces(complete, d, placed);
+      const fixed = chooseFixedKeys(module, places, shapeGlobals.fixedKeys);
+      const filled = fillRecords(module, d, fixed, {
         write,
         initializers: new Set(slots.initializers),
         isOrdinary: source.construction?.isOrdinary,
         undefinedGlobal: source.undefinedGlobal,
-      }),
+      });
+      return useFixedFields(filled, d, placed, places, fixed, shapeGlobals.fixedKeys);
+    },
   };
 }

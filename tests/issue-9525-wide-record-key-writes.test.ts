@@ -92,7 +92,7 @@ describe("#9525 assignments of literal keys by shape", () => {
         const calls = [...watFunction(result.wat!, "AB").matchAll(/call (\d+)/g)].map(
           ([, index]) => functions[+index!],
         );
-        return calls.filter((name) => name === "__write_wide_key" || name?.endsWith("js.object.set"));
+        return calls.filter((name) => name?.startsWith("__write_") || name?.endsWith("js.object.set"));
       };
       expect(await writesOf(PROGRAM)).toEqual(["__write_wide_key", "__write_wide_key"]);
       expect(await writesOf(PROGRAM.replace(names, ""))).not.toContain("__write_wide_key");

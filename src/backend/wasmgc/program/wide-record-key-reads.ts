@@ -7,7 +7,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardLiveRecord } from "./record-table-reads.js";
 import { sameLocal } from "./operand-start.js";
 import { block, hashedKey, readBody } from "./wide-record-access.js";
-import { loadWideValue, type WideLayout } from "./wide-record-layout.js";
+import { loadRow, type WideLayout } from "./wide-record-layout.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
 
 /** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
@@ -38,7 +38,7 @@ export function wideKeyReader(
     locals,
     body: body(
       [
-        ...trySlots([...loadWideValue(d, at.owner, at.slot), { op: "return" }]),
+        ...trySlots([...loadRow(d, at.owner, at.slot), { op: "return" }]),
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),
@@ -52,6 +52,7 @@ export function wideKeyReader(
 }
 
 export const placedRead = ({ kind, index }: GeneralRead, withPlace: number): PlacedAccess => ({
+  kind: "read",
   index,
   withPlace,
   keyOf(ops, i) {

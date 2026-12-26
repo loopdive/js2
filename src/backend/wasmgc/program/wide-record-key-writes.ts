@@ -13,7 +13,7 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardExtensible, guardLiveRecord } from "./record-table-reads.js";
 import { block, hashedKey, type WideCalls, writeBody } from "./wide-record-access.js";
-import { PLACE, SHAPE, storeWideValue, type WideLayout } from "./wide-record-layout.js";
+import { PLACE, SHAPE, storeRow, type WideLayout } from "./wide-record-layout.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
 import { provenAbsent } from "./wide-record-shapes.js";
 
@@ -64,7 +64,7 @@ export function wideKeyWriter(
       [
         appendBy([get(at.shape), recordGet(d.shape, SHAPE.last)], []),
         appendBy([get(KEY_PLACE), recordGet(d.place, PLACE.next)], [...next("parent"), get(at.shape), ...unlessSame]),
-        ...trySlots([...storeWideValue(d, at.owner, at.slot, VALUE), ...done]),
+        ...trySlots([...storeRow(d, at.owner, at.slot, VALUE), ...done]),
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),
@@ -87,6 +87,7 @@ export function wideKeyWriter(
 }
 
 export const placedWrite = ({ index }: GeneralAccess, withPlace: number): PlacedAccess => ({
+  kind: "write",
   index,
   withPlace,
   keyOf: (ops, i, setKey) => setKey(ops, i),

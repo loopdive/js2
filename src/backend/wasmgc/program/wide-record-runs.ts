@@ -181,10 +181,11 @@ function findRun(body: Ops, reader: () => RunReader): Run | undefined {
   return;
 }
 
-/** Tries the first run of every function as one step. */
+/** Tries the first run of every function as one step. `fixed` has the slots of the fixed keys. */
 export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: WideLayout,
+  fixed: ReadonlyMap<number, number>,
   calls: AssignmentCalls,
 ): M {
   if (calls.isOrdinary === undefined) return mod;
@@ -195,14 +196,20 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const isPure = (op: NeutralInstr | undefined) => PURE.has(op?.op) || isUndefined(op);
   const reader = () => new RunReader(targetOf, isKey, isPure, calls);
   const found = mod.functions.map(({ body }) => findRun(body, reader));
-  const widths = [...new Set(found.flatMap((run) => (run ? [run.keys.length] : [])))].sort((a, b) => a - b);
-  if (!widths.length) return mod;
+  /** The fillers by the slots that they fill. */
+  const fillers = new Map<string, { readonly slots: readonly (number | undefined)[]; readonly index: number }>();
+  const slotsOf = (run: Run) => run.keys.map((key) => fixed.get(key));
+  for (const run of found) {
+    const slots = run && slotsOf(run);
+    if (slots && !fillers.has(slots.join())) fillers.set(slots.join(), { slots, index: fillers.size });
+  }
+  if (!fillers.size) return mod;
 
   const firstType = indexPhysicalTypes(mod.types).entries.length;
   const firstFunction = mod.functions.length;
-  const learner = widths.length;
+  const learner = fillers.size;
   const helpers = [
-    ...widths.map((width, i) => wideFiller(d, firstType + i, width)),
+    ...[...fillers.values()].map(({ slots, index }) => wideFiller(d, firstType + index, slots)),
     wideFillLearner(d, firstType + learner),
   ];
   const call = (helper: number): NeutralInstr => ({ op: "call", funcIdx: firstFunction + helper });
@@ -213,7 +220,7 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     const { start, end, receiver, keys, values, definitions } = run;
     const fill = globalGet(globals.push(fillGlobal(d, keys)) - 1);
     const attempt: NeutralInstr[] = [
-      ...[get(receiver), ...values.flat(), fill, call(widths.indexOf(keys.length))],
+      ...[get(receiver), ...values.flat(), fill, call(fillers.get(slotsOf(run).join())!.index)],
       {
         op: "if",
         blockType: { kind: "empty" },
@@ -225,7 +232,7 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   });
   return {
     ...mod,
-    types: [...mod.types, ...widths.map((width) => fillerType(d, width)), learnerType(d)],
+    types: [...mod.types, ...[...fillers.values()].map(({ slots }) => fillerType(d, slots.length)), learnerType(d)],
     globals,
     functions: [...functions, ...helpers],
   };

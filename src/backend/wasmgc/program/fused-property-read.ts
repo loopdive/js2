@@ -354,7 +354,7 @@ export function fusePropertyReads<
   const paired = result.specializeWrites ? result.specializeWrites(bound) : bound;
   const fieldReaders: { predicate?: number; value?: number } = {};
   const fields =
-    receivers && layout?.fieldTest
+    receivers && layout?.fieldTest && !recorded.placeKeys
       ? fuseFieldTests(
           paired,
           layout,

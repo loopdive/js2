@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9496, #9525) The slots of a literal key in wide records. Every key remembers the two slots it was found in last, and a
+// (#9496, #9525) The slots of a literal key in wide records, where it has no field of its own. Every key remembers the two slots it was found in last, and a
 // shape knows the key of each slot, so one comparison replaces the search by hash. Objects of different constructors
 // share the answer where they hold the key in the same slot.
 import {
   globalGet,
   i32Const as n,
+  ifEmpty,
   localGet as get,
   localSet as set,
   localSlotTable,
@@ -27,7 +28,7 @@ import { projectionRewriter } from "./closed-projection.js";
 import { type SetSites, setKeys } from "./operand-start.js";
 import { literalKeyOperands } from "./receiver-helper-sites.js";
 import { accessLocals, block } from "./wide-record-access.js";
-import { PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { FIXED, PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 const miss = { op: "br_if", depth: 0 } as const;
 const eqz = { op: "i32.eqz" } as const;
@@ -90,12 +91,11 @@ export function placeAccess(d: WideLayout, place: number) {
       tryPlace(PLACE.before, hit),
     ],
     remember: [
-      get(place),
-      ...slotIn(PLACE.last),
-      recordSet(d.place, PLACE.before),
-      get(place),
-      get(at.slot),
-      recordSet(d.place, PLACE.last),
+      ...[get(at.slot), n(FIXED), { op: "i32.ge_u" } as const],
+      ifEmpty<NeutralInstr>([
+        ...[get(place), ...slotIn(PLACE.last), recordSet(d.place, PLACE.before)],
+        ...[get(place), get(at.slot), recordSet(d.place, PLACE.last)],
+      ]),
     ] satisfies NeutralInstr[],
   };
 }
@@ -110,16 +110,18 @@ export interface GeneralAccess {
 export interface PlacedAccess {
   readonly index: number;
   readonly withPlace: number;
+  /** What the access gives. */
+  readonly kind: "read" | "write";
   /** The key of the call at `i`, if its other operands are those that `withPlace` stands for. */
   keyOf(ops: readonly NeutralInstr[], i: number, sites: SetSites): NeutralInstr | undefined;
 }
 
-/** Every access of a literal key asks the slots of its last accesses first. */
+/** Every access of a literal key asks the slots of its last accesses first. `places` has the global of each key's place. */
 export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: WideLayout,
   accesses: readonly PlacedAccess[],
-): M {
+): { readonly module: M; readonly places: ReadonlyMap<number, number> } {
   const isCall = directCallMatcher(mod);
   const setSites = setKeys(mod);
   const globals = [...mod.globals];
@@ -127,7 +129,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   const placeOf = (key: number): number => {
     const known = places.get(key);
     if (known !== undefined) return known;
-    const init: NeutralInstr[] = [n(0), n(0), objectNull(d.shape), { op: "record.new", type: d.place }];
+    const init: NeutralInstr[] = [n(FIXED), n(FIXED), objectNull(d.shape), { op: "record.new", type: d.place }];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;
     places.set(key, place);
     return place;
@@ -154,5 +156,5 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
     });
     return { ...fn, body: rewrite(fn.body) };
   });
-  return { ...mod, globals, functions };
+  return { module: { ...mod, globals, functions }, places };
 }
