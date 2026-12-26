@@ -53,11 +53,14 @@ function readText(filePath: string): string | undefined {
   }
 }
 
+const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
+  new Set(source.statements.flatMap((statement) => importSpecifier(statement) ?? []));
+
 interface LoadedFile extends LoadedModule {
   /** The `require` an ES module creates. */
   readonly createdRequire: CreatedRequire | undefined;
-  /** Whether imports of an ES module stand for `require` calls, which resolve without the `import` condition. */
-  readonly importsStandForRequires: boolean;
+  /** What an ES module requires, for which it has imports that resolve as a `require` does. */
+  readonly requires: ReadonlySet<string>;
   readonly loads: { target: string; leading: boolean }[];
   isTimeless: boolean;
   /** Specifier to module, as `projectResolutions` holds it. */
@@ -174,14 +177,14 @@ class CjsLoaderGraph {
     return file;
   }
 
-  private linkImports(filePath: string, { source, imports, loads, importsStandForRequires }: LoadedFile): void {
-    const edge = importsStandForRequires ? undefined : "esm-import";
-    for (const statement of source.statements) {
-      const specifier = importSpecifier(statement);
-      const target = specifier === undefined ? null : this.resolver.resolve(specifier, filePath, edge);
+  private linkImports(filePath: string, { source, imports, loads, requires }: LoadedFile): void {
+    for (const specifier of importedSpecifiers(source)) {
+      const target = requires.has(specifier)
+        ? this.resolver.resolveRequireInModule(specifier, filePath)
+        : this.resolver.resolve(specifier, filePath, "esm-import");
       const module = target === null ? undefined : this.importTarget(target);
       if (module === undefined) continue;
-      imports.set(specifier!, module);
+      imports.set(specifier, module);
       if (this.visited.has(target!)) loads.push({ target: target!, leading: true });
     }
   }
@@ -237,12 +240,14 @@ class CjsLoaderGraph {
     const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
     const text = isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text);
-    const importsStandForRequires = text !== source.text;
+    const written = text === source.text ? source : parseModule(filePath, text);
+    const requires = importedSpecifiers(written);
+    for (const specifier of importedSpecifiers(source)) requires.delete(specifier);
     return {
-      source: importsStandForRequires ? parseModule(filePath, text) : source,
+      source: written,
       isCommonJs,
       createdRequire,
-      importsStandForRequires,
+      requires,
       loads: [],
       isTimeless: false,
       imports: new Map(),

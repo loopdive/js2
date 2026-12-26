@@ -96,6 +96,7 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 
 /** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
 function nodeImports(name: string, { files, resolutions }: ProgramFiles, isCommand: boolean): NodeImport[] {
+  if (name.endsWith(".json")) return [];
   const answered = (specifier: string): boolean =>
     resolutions
       ? specifier in (resolutions[name] ?? {})

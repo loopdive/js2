@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "../shared/contracts/host-time.js";
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
@@ -7,13 +8,14 @@ import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
 
-/** The imports that one name says everything about: the clocks, the timer and the page. */
+/** The imports that one name says everything about: the clocks, the timer, the page and the random bits. */
 const HOST_SERVICES: ReadonlyMap<string, ImportIntent> = new Map([
   ["Date_new", { type: "date_new" }],
   ["__date_now", { type: "date_now" }],
   [EMBEDDER_MONOTONIC_CLOCK.name, { type: "monotonic_now" }],
   [EMBEDDER_WAKE.name, { type: "wake_after" }],
   [EMBEDDER_PAGE.name, { type: "page_exchange" }],
+  [EMBEDDER_RANDOM.name, { type: "random_bits" }],
 ]);
 
 function classifyImport(name: string, mod: WasmModule): ImportIntent {
@@ -49,7 +51,7 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   if (name === "number_toPrecision") return { type: "builtin", name };
   if (name === "number_toExponential") return { type: "builtin", name };
 
-  // Date, clock, timers and the page
+  // Date and the services of the host
   const service = HOST_SERVICES.get(name);
   if (service) return service;
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };

@@ -29,7 +29,7 @@ const ret = { op: "return" } as const;
 const isNull = { op: "object.is_null" } as const;
 const same = { op: "object.same" } as const;
 const call = (funcIdx: number) => ({ op: "call", funcIdx }) as const;
-const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+export const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
 
 /** The functions of the shapes that an access calls. */
 export interface WideCalls {
@@ -46,7 +46,7 @@ export interface WideCalls {
 export type WideAccess =
   | { readonly kind: "get"; readonly get: number; readonly receiver: number }
   | { readonly kind: "probe" }
-  | { readonly kind: "set"; readonly set: number }
+  | { readonly kind: "set"; readonly set: number; readonly receiver: number }
   | { readonly kind: "define" };
 
 /** The parameters of every operation start with the object and the key. The value and the last operand follow. */
@@ -105,7 +105,12 @@ export function readBody(
 }
 
 /** Goes on where an assignment of a key the record lacks makes an own property. Else the prototype's Set decides. */
-function guardAppend(d: WideLayout, at: Locals, calls: WideCalls, inherited: number): NeutralInstr[] {
+function guardAppend(
+  d: WideLayout,
+  at: Locals,
+  calls: WideCalls,
+  { set: inherited, receiver }: Extract<WideAccess, { kind: "set" }>,
+): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
   return [
     get(at.owner),
@@ -115,16 +120,28 @@ function guardAppend(d: WideLayout, at: Locals, calls: WideCalls, inherited: num
     call(calls.appends),
     ifEmpty<NeutralInstr>(
       [],
-      [...proto, isNull, { op: "br_if", depth: 1 }, ...proto, get(KEY), get(VALUE), get(LAST), call(inherited), ret],
+      [
+        ...proto,
+        isNull,
+        { op: "br_if", depth: 1 },
+        ...proto,
+        get(KEY),
+        get(VALUE),
+        get(receiver),
+        call(inherited),
+        ret,
+      ],
     ),
   ];
 }
 
-function writeBody(
+/** `found` runs before the value of an own key is written, `appended` before the record gets the key. */
+export function writeBody(
   d: WideLayout,
   at: Locals,
   calls: WideCalls,
   access: Extract<WideAccess, { kind: "set" | "define" }>,
+  { found, appended }: Record<"found" | "appended", readonly NeutralInstr[]> = { found: [], appended: [] },
 ): NeutralInstr[] {
   const answer = access.kind === "set" ? [n(1)] : [];
   // The last shape that followed this one is the likely one. Its key proves that the record lacks it.
@@ -137,7 +154,7 @@ function writeBody(
       [],
       [get(at.next), recordGet(d.shape, SHAPE.key), get(at.key), same, { op: "br_if", depth: 1 }],
     ),
-    ...findSlot(d, at, calls, [...storeWideValue(d, at.owner, at.slot, VALUE), ...answer], 1),
+    ...findSlot(d, at, calls, [...found, ...storeWideValue(d, at.owner, at.slot, VALUE), ...answer], 1),
     ...shapeOf(d, at.owner),
     get(at.key),
     call(calls.step),
@@ -147,7 +164,8 @@ function writeBody(
   ]);
   return [
     findNext,
-    ...(access.kind === "set" ? guardAppend(d, at, calls, access.set) : []),
+    ...(access.kind === "set" ? guardAppend(d, at, calls, access) : []),
+    ...appended,
     get(at.owner),
     get(at.next),
     get(VALUE),
