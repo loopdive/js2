@@ -198,8 +198,6 @@ const TS_LIB_NAMES = new Set([
  */
 const DOM_LIB_NAME = "lib.d.ts";
 const DOM_FREE_LIB_NAME = "lib.no-dom.d.ts";
-/** What the second has beside ECMAScript (`node-library.ts`). */
-const NODE_PART_NAME = "lib.node-part.d.ts";
 const HOSTLESS_LIB_NAME = "lib.no-host.d.ts";
 
 /** The `console` of a standalone realm (`native-realm-catalog.ts`). */
@@ -230,14 +228,12 @@ function getLibSource(name: string): string | undefined {
     const parts = ES_BASE_LIB_NAMES.map((n) => getLibSource(n) ?? "");
     // DOM (decorators loaded via /// <reference> in lib.es5.d.ts).
     if (name === DOM_LIB_NAME) parts.push(getLibSource("lib.dom.d.ts") ?? "");
-    if (name === DOM_FREE_LIB_NAME) parts.push(getLibSource(NODE_PART_NAME) ?? "");
+    if (name === DOM_FREE_LIB_NAME) parts.push(nodePartOf(getLibSource("lib.dom.d.ts") ?? ""));
     if (name === HOSTLESS_LIB_NAME) parts.push(REALM_CONSOLE_DTS);
     const content = parts.join("\n");
     LIB_FILES[name] = content;
     return content;
   }
-
-  if (name === NODE_PART_NAME) return (LIB_FILES[name] = nodePartOf(getLibSource("lib.dom.d.ts") ?? ""));
 
   // Any lib.*.d.ts file — read from typescript package
   if (name.startsWith("lib.") && name.endsWith(".d.ts")) {
@@ -253,17 +249,10 @@ function getLibSource(name: string): string | undefined {
 }
 
 /** (#9168, #9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
-export const isDomDeclaration = (declaration: ts.Node): boolean => isAtEndOf(DOM_LIB_NAME, "lib.dom.d.ts", declaration);
-
-/** (#9832) The same for the part that a program for Node has instead. */
-export const isNodeDeclaration = (declaration: ts.Node): boolean =>
-  isAtEndOf(DOM_FREE_LIB_NAME, NODE_PART_NAME, declaration);
-
-function isAtEndOf(library: string, part: string, declaration: ts.Node): boolean {
+export function isDomDeclaration(declaration: ts.Node): boolean {
   const { fileName, text } = declaration.getSourceFile();
-  return (
-    fileName.replace(/^.*\//, "") === library && declaration.pos >= text.length - (getLibSource(part) ?? "").length
-  );
+  const dom = getLibSource("lib.dom.d.ts") ?? "";
+  return fileName.replace(/^.*\//, "") === DOM_LIB_NAME && declaration.pos >= text.length - dom.length;
 }
 
 /** Check if a file name is a known lib file */

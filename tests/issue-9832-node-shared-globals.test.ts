@@ -33,24 +33,32 @@ describe("#9832 the globals of a program made for Node", () => {
     expect(await runOnIrPath(source, NODE)).toEqual({ printed: "1 own undefined undefined\n", errors: [] });
   });
 
-  it("are named by an error where js2 lacks them", { timeout: 120_000 }, async () => {
-    vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
-    for (const [source, name] of [
-      ["new WebSocket('ws://a.b');", "WebSocket"],
-      ["fetch('http://a.b');", "fetch"],
-      ["window.stop();", "window"],
-    ]) {
-      const { success, errors } = await compile(source!, NODE);
-      expect(success).toBe(false);
-      expect(errors.map(({ message }) => message).join()).toContain(`'${name}'`);
-    }
-  });
+  it(
+    "compile where js2 lacks them, with a hint, also in a function that nothing calls",
+    { timeout: 120_000 },
+    async () => {
+      vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
+      for (const [source, name] of [
+        ["export function get(url: string) { return fetch(url); }", "fetch"],
+        ["const has = typeof fetch === 'function'; export const get = () => (has ? fetch('x') : null);", "fetch"],
+        ["export function open(url: string) { return new WebSocket(url); }", "WebSocket"],
+      ]) {
+        const { success, errors } = await compile(source!, NODE);
+        expect(success, source).toBe(true);
+        expect(errors.map(({ message }) => message).join()).toContain(`'${name}'`);
+      }
+    },
+  );
 });
 
 it("#9832 takes the types that the globals name, and none that only a page has", () => {
   const library = createRequire(import.meta.url).resolve("typescript/lib/lib.dom.d.ts");
   const part = nodePartOf(readFileSync(library, "utf8"));
-  const declares = (name: string) => new RegExp(`^(?:interface|type|declare var) ${name}\\b`, "m").test(part);
-  for (const name of ["URL", "Console", "RequestInit", "BodyInit"]) expect(declares(name), name).toBe(true);
-  for (const name of ["Window", "Document", "Node", "HTMLElement", "name"]) expect(declares(name), name).toBe(false);
+  const declares = (name: string) =>
+    new RegExp(`^(?:interface|type|declare var|declare function) ${name}\\b`, "m").test(part);
+  for (const name of ["URL", "Console", "RequestInit", "BodyInit", "Performance"])
+    expect(declares(name), name).toBe(true);
+  for (const name of ["Window", "Document", "Node", "HTMLElement", "name", "fetch"])
+    expect(declares(name), name).toBe(false);
+  expect(part).not.toContain("declare var WebSocket");
 });

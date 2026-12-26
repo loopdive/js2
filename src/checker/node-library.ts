@@ -2,29 +2,56 @@
 /** (#9832) The part of the web's type library that is true in Node too. */
 import { ts } from "../ts-api.js";
 
-/** The globals of a web page that Node 24 has as well. */
+/** The globals of a web page that Node 24 has as well, and js2 for it. */
 const NODE_GLOBALS: ReadonlySet<string> = new Set([
   "AbortController",
   "AbortSignal",
   "Blob",
-  "BroadcastChannel",
-  "ByteLengthQueuingStrategy",
-  "CompressionStream",
-  "CountQueuingStrategy",
   "Crypto",
   "CryptoKey",
   "CustomEvent",
   "DOMException",
-  "DecompressionStream",
   "Event",
   "EventTarget",
   "File",
   "FormData",
   "Headers",
+  "ReadableStream",
+  "ReadableStreamDefaultController",
+  "ReadableStreamDefaultReader",
+  "Request",
+  "Response",
+  "SubtleCrypto",
+  "TextDecoder",
+  "TextEncoder",
+  "URL",
+  "URLSearchParams",
+  "atob",
+  "btoa",
+  "clearInterval",
+  "clearTimeout",
+  "console",
+  "crypto",
+  "performance",
+  "queueMicrotask",
+  "setInterval",
+  "setTimeout",
+  "structuredClone",
+]);
+
+/**
+ * Those of Node that js2 lacks and other declarations name: only their types, so that a program which reads one as a value
+ * still gets the checker's hint.
+ */
+const TYPES_ONLY: ReadonlySet<string> = new Set([
+  "BroadcastChannel",
+  "ByteLengthQueuingStrategy",
+  "CompressionStream",
+  "CountQueuingStrategy",
+  "DecompressionStream",
   "MessageChannel",
   "MessageEvent",
   "MessagePort",
-  "Navigator",
   "Performance",
   "PerformanceEntry",
   "PerformanceMark",
@@ -33,40 +60,16 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
   "PerformanceObserverEntryList",
   "PerformanceResourceTiming",
   "ReadableByteStreamController",
-  "ReadableStream",
   "ReadableStreamBYOBReader",
   "ReadableStreamBYOBRequest",
-  "ReadableStreamDefaultController",
-  "ReadableStreamDefaultReader",
-  "Request",
-  "Response",
-  "SubtleCrypto",
-  "TextDecoder",
   "TextDecoderStream",
-  "TextEncoder",
   "TextEncoderStream",
   "TransformStream",
   "TransformStreamDefaultController",
-  "URL",
-  "URLSearchParams",
-  "WebAssembly",
   "WebSocket",
   "WritableStream",
   "WritableStreamDefaultController",
   "WritableStreamDefaultWriter",
-  "atob",
-  "btoa",
-  "clearInterval",
-  "clearTimeout",
-  "console",
-  "crypto",
-  "fetch",
-  "navigator",
-  "performance",
-  "queueMicrotask",
-  "setInterval",
-  "setTimeout",
-  "structuredClone",
 ]);
 
 const isType = (statement: ts.Statement): boolean =>
@@ -80,7 +83,7 @@ function namesOf(statement: ts.Statement): string[] {
 }
 
 /**
- * Of `domLibrary`, the text of `lib.dom.d.ts`: the declarations of {@link NODE_GLOBALS} and the types they name. A type
+ * Of `domLibrary`, the text of `lib.dom.d.ts`: the declarations of {@link NODE_GLOBALS}, {@link TYPES_ONLY} and the types they name. A type
  * with a value that only a page has (`Window`, `Node`) stays out, so that a program can declare its own.
  */
 export function nodePartOf(domLibrary: string): string {
@@ -91,9 +94,10 @@ export function nodePartOf(domLibrary: string): string {
   const taken = new Set<ts.Statement>();
   const take = (name: string): void => {
     const declarations = byName.get(name) ?? [];
-    if (!NODE_GLOBALS.has(name) && !declarations.every(isType)) return;
+    const isValue = NODE_GLOBALS.has(name);
+    if (!isValue && !TYPES_ONLY.has(name) && !declarations.every(isType)) return;
     for (const declaration of declarations) {
-      if (taken.has(declaration)) continue;
+      if (taken.has(declaration) || (!isValue && !isType(declaration))) continue;
       taken.add(declaration);
       takeNamed(declaration);
     }
@@ -103,7 +107,7 @@ export function nodePartOf(domLibrary: string): string {
     if (ts.isExpressionWithTypeArguments(node) && ts.isIdentifier(node.expression)) take(node.expression.text);
     ts.forEachChild(node, takeNamed);
   };
-  NODE_GLOBALS.forEach(take);
+  for (const name of [...NODE_GLOBALS, ...TYPES_ONLY]) take(name);
   return statements
     .filter((statement) => taken.has(statement))
     .map(({ pos, end }) => domLibrary.slice(pos, end))
