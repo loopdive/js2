@@ -23,6 +23,8 @@ import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from
 
 /** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
 export const CALL_REGION = 4;
+/** The bytes of a region's block. */
+export const REGION_SIZE = 12;
 
 export class StaticImage {
   readonly #types: DeclaredTypes;
