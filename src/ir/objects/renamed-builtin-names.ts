@@ -4,8 +4,9 @@
  * Node and Deno copies `Object.freeze` to `primordials.ObjectFreeze` in a loop over `Reflect.ownKeys(Object)`: a use
  * of the copy spells the name behind a prefix. (#8976) Node's `makeSafe` calls what a descriptor holds. (#9344) dayjs
  * joins `"set" + "Month"`. A method this misses (`primordials[k]`) gives no wrong answer: the realm's built-in caller
- * aborts by name on a built-in the program does not hold.
+ * aborts by name on a built-in the program does not hold. (#9730) A method has a second name (`trimLeft`).
  */
+import { METHOD_ALIASES } from "../../shared/contracts/realm-method.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
@@ -66,10 +67,13 @@ function startsJoinedText(node: ts.StringLiteralLike | ts.TemplateLiteralLikeNod
   return ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.PlusToken;
 }
 
+const SECOND_NAMES = Object.values(METHOD_ALIASES).flatMap(Object.entries<string>);
+
 /**
  * (#9344) The methods whose names `sourceFiles` join from a first and a last text: `date["set" + utc + unit]`
  * with a `"Month"` somewhere reaches `setMonth` and `setUTCMonth`. A name joined otherwise aborts by name, like any
- * the program does not hold.
+ * the program does not hold. (#9730) And those whose second name they spell as a text (`"a"["trimLeft"]`): the
+ * prototype's property of that name is the method itself.
  */
 function joinedBuiltinNames(sourceFiles: readonly ts.SourceFile[]): readonly string[] {
   const joined = new Set<string>();
@@ -83,6 +87,7 @@ function joinedBuiltinNames(sourceFiles: readonly ts.SourceFile[]): readonly str
   };
   sourceFiles.forEach(visit);
   return [...VALUE_BUILTIN_NAMES].filter((name) => {
+    if (SECOND_NAMES.some(([alias, target]) => target === name && texts.has(alias))) return true;
     const words = name.split(WORD_START);
     const first = words.findIndex((_, last) => joined.has(words.slice(0, last + 1).join("")));
     return first >= 0 && words.some((_, start) => start > first && texts.has(words.slice(start).join("")));
@@ -126,8 +131,9 @@ function usesUnspelledMethods(sourceFiles: readonly ts.SourceFile[]): boolean {
 }
 
 /**
- * The names of the methods a program may read as values with no text that spells them: one it joins, and, where it
- * lists the own keys of an object, one it may have copied under a name of its own or reach through a descriptor.
+ * The names of the methods a program may read as values with no text that spells them: one it joins or has under a
+ * second name, and, where it lists the own keys of an object, one it may have copied under a name of its own or reach
+ * through a descriptor.
  */
 export function unspelledBuiltinNames(
   sourceFiles: readonly ts.SourceFile[],

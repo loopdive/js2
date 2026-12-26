@@ -44,7 +44,7 @@ import {
   NUMBER_STRING_FUNCTION_NAMES,
   URI_FUNCTION_NAMES,
 } from "../../shared/contracts/realm-string-functions.js";
-import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
+import { METHOD_ALIASES, type RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS, REVOKER_ID } from "../../shared/contracts/proxy.js";
 import {
   SPECIES_CONSTRUCTORS,
@@ -1165,11 +1165,10 @@ const STRING_ITERATOR = callable(
   false,
   "native",
 );
-/** (#7350 B3b-0) Annex B.2.2.15-16: `trimLeft` / `trimRight` are `trimStart` / `trimEnd` themselves. */
-const STRING_TRIM_ALIASES: readonly (readonly [name: string, target: string])[] = [
-  ["trimLeft", "trimStart"],
-  ["trimRight", "trimEnd"],
-];
+const aliasProperties = (name: string): NativeRealmProperty[] =>
+  Object.entries(METHOD_ALIASES[name] ?? {}).map(([alias, method]) =>
+    legacyProperty(reference(alias, realmMethodId(`${name}.prototype`, method))),
+  );
 const WRAPPER_REQUIRES: Readonly<Record<NativeWrapperConstructor, readonly string[]>> = {
   String: ["ToString", "SymbolDescriptiveString", "StringCreate", "GetPrototypeFromConstructor"],
   Number: ["ToNumeric", "OrdinaryCreateFromConstructor"],
@@ -1220,9 +1219,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
       reference("constructor", id),
       ...methodProperties(`${name}.prototype`, methods),
       ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
-      ...(name === "String" ? STRING_TRIM_ALIASES : []).map(([alias, target]) =>
-        legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
-      ),
+      ...aliasProperties(name),
     ]),
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
@@ -1361,7 +1358,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     reference("constructor", DATE_ID),
     ...methodProperties("Date.prototype", [...time, ...other]),
     ...methodProperties("Date.prototype", legacy).map(legacyProperty),
-    legacyProperty(reference("toGMTString", realmMethodId("Date.prototype", "toUTCString"))),
+    ...aliasProperties("Date"),
   ]);
   const keys = prototype.properties.map(({ key }) => key.value);
   return [
