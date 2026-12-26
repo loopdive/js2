@@ -69,7 +69,7 @@ export function optimizePreparedIrProgramIr(
   const nativeBoolean = input.policy.booleanBoundary?.box === "native";
   // A number stored into a field of a record that is gone needs no box.
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
-    const scalar = scalarizeRecords(fn, expanded?.callbacks);
+    const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const { optimizes, groupsIterations, recursionLevels, guessesParameters } = buildLimits(controls.prefer);

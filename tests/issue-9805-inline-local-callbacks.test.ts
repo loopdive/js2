@@ -82,7 +82,7 @@ describe("#9805 local callback copies", () => {
     const copies = localCallbacks(functions, registry);
     for (const fn of copies.functions) {
       expect(verifyAllocProvenance(fn, registry)).toEqual([]);
-      const clean = deadCode(scalarizeRecords(fn, copies.callbacks), registry);
+      const clean = deadCode(scalarizeRecords(fn, true, copies.callbacks), registry);
       expect(verifyIrFunction(clean)).toEqual([]);
       expect(verifyAllocProvenance(clean, registry)).toEqual([]);
       if (fn.unitId === outer.unitId) expect(clean.blocks[0]!.instrs).toEqual([]);

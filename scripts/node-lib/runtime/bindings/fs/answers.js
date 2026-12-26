@@ -2,6 +2,7 @@
 "use strict";
 /** How `fs.js` and `fs_dir.js` give an operation on `files.js` its outcome (`FSReqBase` in `src/node_file.cc`). */
 const files = requireBuiltin.library.internalBinding("fs/files");
+const nodes = requireBuiltin.library.internalBinding("fs/nodes");
 const { UV_DIRENT_FILE, UV_DIRENT_DIR, UV_DIRENT_LINK, UV_DIRENT_SOCKET } =
   requireBuiltin.library.internalBinding("constants").fs;
 
@@ -26,8 +27,8 @@ function answer(args, syscall, paths, work) {
   try {
     value = work();
   } catch (reason) {
-    if (!(reason instanceof files.Refusal)) throw reason;
-    error = systemError(reason.code, syscall, ...paths.map(files.textOf));
+    if (!(reason instanceof nodes.Refusal)) throw reason;
+    error = systemError(reason.code, syscall, ...paths.map(nodes.textOf));
   }
   const request = args.find(isRequest);
   if (request === undefined) {
@@ -48,12 +49,12 @@ function encoded(text, encoding) {
 }
 
 const DIRENT_TYPES = new Map([
-  [files.directoryTypes.S_IFDIR, UV_DIRENT_DIR],
-  [files.directoryTypes.S_IFLNK, UV_DIRENT_LINK],
-  [files.directoryTypes.S_IFSOCK, UV_DIRENT_SOCKET],
+  [nodes.directoryTypes.S_IFDIR, UV_DIRENT_DIR],
+  [nodes.directoryTypes.S_IFLNK, UV_DIRENT_LINK],
+  [nodes.directoryTypes.S_IFSOCK, UV_DIRENT_SOCKET],
 ]);
 /** The names and the types of what is in the directory `path`. */
 const listDirectory = (path) =>
-  [...files.entriesOf(path)].map(([name, node]) => [name, DIRENT_TYPES.get(files.typeOf(node)) ?? UV_DIRENT_FILE]);
+  [...files.entriesOf(path)].map(([name, node]) => [name, DIRENT_TYPES.get(nodes.typeOf(node)) ?? UV_DIRENT_FILE]);
 
 module.exports = { FSReqCallback, kUsePromises, systemError, answer, encoded, listDirectory };

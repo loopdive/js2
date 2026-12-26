@@ -3,6 +3,7 @@
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import {
   HOST_CALL_PARAMETERS,
+  hostParameterType,
   systemContract,
   type SharedMemoryCopy,
   type SystemContract,
@@ -23,14 +24,14 @@ import { NANOSECONDS } from "./host-time.js";
 export const WASI = "wasi_snapshot_preview1";
 
 /** The calls that a reader of the output sees the effect of, or that may wait for one: the text so far goes first. */
-const AFTER_OUTPUT: ReadonlySet<SystemHostCall> = new Set(["fd_read", "fd_write", "poll_oneoff"]);
+const AFTER_OUTPUT: ReadonlySet<SystemHostCall> = new Set(["fd_pwrite", "fd_read", "fd_write", "poll_oneoff"]);
 
 export const SYSTEM_HOST_CALLS = Object.keys(HOST_CALL_PARAMETERS) as SystemHostCall[];
 
 /** The calls as the module imports them. */
 export const SYSTEM_SIGNATURES = Object.fromEntries(
   SYSTEM_HOST_CALLS.map((name) => {
-    const params = HOST_CALL_PARAMETERS[name].map((kind): ValType => ({ kind }));
+    const params = HOST_CALL_PARAMETERS[name].map((parameter): ValType => ({ kind: hostParameterType(parameter) }));
     return [name, { params, results: [{ kind: "i32" }] }];
   }),
 ) as Readonly<Record<SystemHostCall, { readonly params: ValType[]; readonly results: ValType[] }>>;
@@ -155,10 +156,11 @@ export function systemBodies(
 ): ReadonlyMap<SystemContract, Instr[]> {
   const asked = (name: SystemHostCall): Instr[] => [
     ...(AFTER_OUTPUT.has(name) ? flushed : []),
-    ...HOST_CALL_PARAMETERS[name].flatMap((type, index): Instr[] => [
-      localGet(index),
-      { op: `${type}.trunc_sat_f64_s` },
-    ]),
+    ...HOST_CALL_PARAMETERS[name].flatMap((parameter, index): Instr[] =>
+      parameter === "i64 at"
+        ? [localGet(index), { op: "i32.trunc_sat_f64_s" }, { op: "i64.load", align: 0, offset: 0 }]
+        : [localGet(index), { op: `${parameter}.trunc_sat_f64_s` }],
+    ),
     { op: "call", funcIdx: call(name) },
     { op: "f64.convert_i32_u" },
     ...(passBy && name === "poll_oneoff" ? timePassed(passBy) : []),

@@ -93,7 +93,7 @@ function bytesOf(input: ArrayBuffer | ArrayBufferView): Uint8Array {
   throw new TypeError('The "input" argument must be an instance of ArrayBuffer or ArrayBufferView.');
 }
 
-globalThis.TextDecoder = class TextDecoder {
+class TextDecoder {
   readonly encoding: string;
   readonly fatal: boolean;
   readonly ignoreBOM: boolean;
@@ -119,4 +119,6 @@ globalThis.TextDecoder = class TextDecoder {
     if (!goesOn) this.#isAtStart = true;
     return text;
   }
-} as never;
+}
+// As in Node, a loop over the global object does not see it.
+Object.defineProperty(globalThis, "TextDecoder", { value: TextDecoder, writable: true, configurable: true });

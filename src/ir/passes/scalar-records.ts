@@ -40,6 +40,7 @@ class FunctionFacts {
   readonly definitionOf = new Map<IrValueId, IrInstr>();
   readonly usersOf = new Map<IrValueId, IrInstr[]>();
   readonly leaving = new Set<IrValueId>();
+  visits = 0;
   readonly creations: IrInstr[] = [];
   /** Where an instruction stands: its buffer, and its number in program order. */
   readonly placeOf = new Map<IrInstr, { readonly buffer: readonly IrInstr[]; readonly order: number }>();
@@ -56,7 +57,7 @@ class FunctionFacts {
 
   private read(buffer: readonly IrInstr[]): void {
     for (const instr of buffer) {
-      this.placeOf.set(instr, { buffer, order: this.placeOf.size });
+      this.placeOf.set(instr, { buffer, order: this.visits++ });
       if (instr.result !== null) this.definitionOf.set(instr.result, instr);
       if (
         (instr.kind === "closure.new" && instr.alloc !== undefined && this.callbacks?.has(instr.alloc)) ||
@@ -250,12 +251,39 @@ function applyRewrite(fn: IrFunction, rewrite: RecordRewrite): IrFunction {
   };
 }
 
-export function scalarizeRecords(fn: IrFunction, callbacks?: ReadonlySet<AllocSiteId>): IrFunction {
+/**
+ * A returned or passed literal still needs an object. Leave all its computations
+ * in order and put the allocation with the definitions, where the table planner
+ * can see them. A plain own definition on an unobserved, extensible literal
+ * cannot call a setter. Nothing can see a partially built object on a throw.
+ */
+function delayLiteral(creation: IrInstr, literal: RecordLiteral, facts: FunctionFacts, rewrite: RecordRewrite): void {
+  const definitions = [...literal.definitions.keys()];
+  const last = definitions.at(-1);
+  if (!last || definitions.some((d) => d.kind !== "call" || d.result !== null || d.args[0] !== creation.result)) return;
+  const end = facts.placeOf.get(last)!.order;
+  if (end === facts.placeOf.get(creation)!.order + definitions.length) return;
+  // Even an alias before the last definition would lose dominance. Include
+  // uses in nested arms, not just instructions in the literal's buffer.
+  for (const use of facts.usersOf.get(creation.result!) ?? []) {
+    if (!literal.definitions.has(use) && facts.placeOf.get(use)!.order < end) return;
+  }
+  rewrite.replacement.set(creation, []);
+  for (const definition of definitions) rewrite.replacement.set(definition, []);
+  rewrite.replacement.set(last, [creation, ...definitions]);
+}
+
+export function scalarizeRecords(
+  fn: IrFunction,
+  groupDefinitions = false,
+  callbacks?: ReadonlySet<AllocSiteId>,
+): IrFunction {
   if (suspendsFunction(fn)) return fn;
   // A literal in a field of another one is free of it once the outer one is gone.
   for (let current = fn; ; ) {
     const facts = new FunctionFacts(current, callbacks);
     const rewrite = new RecordRewrite(current.slots ?? []);
+    const pending: [IrInstr, RecordLiteral][] = [];
     for (const creation of facts.creations) {
       if (creation.kind === "closure.new") {
         discardInitialization(creation, facts, rewrite);
@@ -264,8 +292,18 @@ export function scalarizeRecords(fn: IrFunction, callbacks?: ReadonlySet<AllocSi
       const literal = readLiteral(creation, facts);
       const uses = replaceableUses(literal, facts);
       if (uses) rewrite.replace(literal, uses);
+      else if (groupDefinitions && literal.definitions.size) pending.push([creation, literal]);
     }
-    if (rewrite.replacement.size === 0) return current;
+    if (rewrite.replacement.size === 0) {
+      // A shared instruction has no unique position. In nested buffers an
+      // early break or a caught throw could skip the new allocation site.
+      if (!pending.length || facts.visits !== facts.placeOf.size) return current;
+      const roots = new Set(current.blocks.map((block) => block.instrs));
+      for (const [creation, literal] of pending) {
+        if (roots.has(facts.placeOf.get(creation)!.buffer)) delayLiteral(creation, literal, facts, rewrite);
+      }
+      return rewrite.replacement.size ? applyRewrite(current, rewrite) : current;
+    }
     current = applyRewrite(current, rewrite);
   }
 }

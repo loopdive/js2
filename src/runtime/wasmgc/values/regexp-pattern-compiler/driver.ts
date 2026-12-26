@@ -109,11 +109,11 @@ export interface RegExpPatternCompilerDriverOperands {
 }
 
 /** Hand every helper the driver calls to `E.define`, in the order both linking modules register them. */
-export function defineRegExpPatternCompilerHelpers(E: RxEnv, checkedBounds = false): void {
+export function defineRegExpPatternCompilerHelpers(E: RxEnv, prepared = false): void {
   defineCoreHelpers(E);
   defineParser(E);
-  defineUnicodeProperties(E, checkedBounds);
-  defineEmitter(E);
+  defineUnicodeProperties(E, prepared);
+  defineEmitter(E, prepared);
   defineCaseImages(E);
 }
 
