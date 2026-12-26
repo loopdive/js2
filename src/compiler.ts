@@ -849,15 +849,15 @@ function buildCodegenOptions(
   },
 ): CodegenOptions {
   rejectRemovedOptions(options);
+  if (options.hideTime && !options.hostServices)
+    throw new Error("Compile option hideTime needs the IR path: leave out ir: false.");
   const targetProfile = resolveCompileTargetProfile(options);
-  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
+  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone")
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
-  }
   if (options.standaloneGlobalThisImport !== undefined) {
     const { owns, get } = options.standaloneGlobalThisImport;
-    if ((owns !== undefined || get !== undefined) && (!owns || !get)) {
+    if ((owns !== undefined || get !== undefined) && (!owns || !get))
       throw new Error("standaloneGlobalThisImport.owns and get must be provided together and non-empty.");
-    }
     if (targetProfile.target !== "standalone") {
       throw new Error('Compile option standaloneGlobalThisImport requires target: "standalone".');
     }
