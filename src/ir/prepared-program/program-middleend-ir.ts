@@ -96,7 +96,10 @@ export function optimizePreparedIrProgramIr(
       allocations,
       controls,
     );
-  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), allocations, hygiene);
+  const exported = new Set<string>(
+    (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
+  );
+  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, allocations, hygiene);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
@@ -145,7 +148,7 @@ export function optimizePreparedIrProgramIr(
     : tagged.functions;
   const reentryOf = reentryIn(planned);
   const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
-  const foldedRanges = new ProgramRanges(folded);
+  const foldedRanges = new ProgramRanges(folded, exported);
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;
   const divided = (fn: IrFunction): IrFunction => {
@@ -154,7 +157,7 @@ export function optimizePreparedIrProgramIr(
     return next === fn ? fn : hygiene(next);
   };
   const functions = checked ? folded : mapArray(folded, divided);
-  const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions);
+  const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions, exported);
   const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
   const numbered = checked ? checkProofs : narrowIntegers;
   const optimized = numbered(functions, ranges).map((fn) => {

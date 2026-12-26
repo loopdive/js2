@@ -242,7 +242,7 @@ export class AbstractObject {
     this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
   }
 
-  /** The property is there from the start, so a read does not give undefined. */
+  /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
   always(name: string): void {
     if (this.#always.has(name)) return;
     this.#always.add(name);
@@ -349,12 +349,14 @@ export class AbstractObject {
     this.#state.read();
     // What only later statements store is not there yet, also where the constructor seems never to come to its end.
     const isStarted = this.#start === "all" ? this.#properties.current(name, false).length > 0 : this.#start?.has(name);
+    const isDefined = this.#always.has(name);
     if (
-      !(this.#always.has(name) || isStarted || this.#isSettled(name)) ||
+      !(isDefined || isStarted || this.#isSettled(name)) ||
       this.isRemoved(name) ||
       this.#anyHandedOut?.isRemoved(name)
     )
       return false;
+    if (isDefined) return true;
     // A store runs an inherited accessor instead of creating the property.
     return ![...this.chain()].some((above) => above !== this && above.isFixed(name));
   }
@@ -435,6 +437,22 @@ export class AbstractObject {
     this.#anyHandedOut?.chain(found);
     for (const prototype of objectsOf(this.prototypes)) prototype.chain(found);
     return found;
+  }
+
+  /** The getter that is all the object ever has under `name`. */
+  onlyGetter(name: string): AbstractObject | undefined {
+    const { get, set } = this.#accessors;
+    const { types, open } = join(...this.#found(get, name));
+    const [getter, ...others] = types;
+    const stored = join(this.#properties.get(name) ?? NONE, this.#others);
+    const isStored = stored.types.size > 0 || stored.open !== undefined;
+    const isAlone = !open && others.length === 0 && this.#found(set, name).length === 0 && !isStored;
+    return isAlone && typeof getter === "object" ? getter : undefined;
+  }
+
+  /** The names it has accessors under, with "" for one that the file does not spell. */
+  accessorNames(): ReadonlySet<string> {
+    return new Set([...this.#accessors.get.keys(), ...this.#accessors.set.keys()]);
   }
 
   accessors(accessor: Accessor): Known {

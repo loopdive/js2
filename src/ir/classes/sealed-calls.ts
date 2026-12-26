@@ -6,6 +6,7 @@
  * with the dynamic contract of every other one, which takes the values out of their dynamic form and calls the body.
  */
 import type { ts } from "../../ts-api.js";
+import { ts as api } from "../../ts-api.js";
 import type { IrFunctionIdentity } from "../../shared/contracts/ir-identity.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../builder.js";
@@ -56,7 +57,7 @@ export interface SealedBody {
 
 export type SealedBodies = ReadonlyMap<SealedCallable, SealedBody>;
 
-/** The body of each function that a direct call or `new` of the program runs. */
+/** The body of each function that a direct call, `new` or the read of a getter of the program runs. */
 export function sealedBodies(
   facts: SealedFacts,
   { storageOf }: SealedShapes,
@@ -68,7 +69,9 @@ export function sealedBodies(
     return storage.kind === "dynamic" ? DYNAMIC : storage;
   };
   // §15.10: strict code gives up its frame for a call it returns. A result that changed its form would need the frame.
-  const kept = new Set([...facts.bodies.keys()].filter(({ fn }) => hasTailCall(fn, isStrict(fn))));
+  const kept = new Set(
+    [...facts.bodies.keys()].filter(({ fn }) => !api.isClassLike(fn) && hasTailCall(fn, isStrict(fn))),
+  );
   for (const { calls } of new Set([facts, ...facts.bodies.values()]))
     for (const [call, { targets }] of calls)
       if (isReturnedCall(call) && isStrictAround(call, isStrict))
@@ -170,7 +173,11 @@ export function sealedCallLowering(
     };
     const self = selfOf(known.self);
     const given = known.args === "own" ? own!.parameters : known.args.map(source.value);
-    const run = ({ callable }: SealedTarget): IrValueId => runBody(builder, bodies.get(callable)!, self, given);
+    const run = ({ callable }: SealedTarget): IrValueId => {
+      const result = runBody(builder, bodies.get(callable)!, self, given);
+      if (known.after) runBody(builder, bodies.get(known.after)!, self, []);
+      return result;
+    };
     const [first, ...others] = known.targets;
     if (others.length === 0 && !known.mayLackMethod) return run(first!);
     const result = commonStorage(known.targets.map(({ callable }) => bodies.get(callable)!.signature.result));
