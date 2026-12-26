@@ -31,7 +31,7 @@ import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/
 import { withDeferredModules } from "./deferred-modules.js";
 import { parseSloppyScript } from "../frontend/eval/script.js";
 import { withRealmCode } from "../ir/realm/realm-code-text.js";
-import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import { elideDeadCode } from "./prepared-dead-bindings.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withInlinedEvals } from "./prepared-inlined-evals.js";
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
@@ -72,7 +72,7 @@ import {
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
 
-type DeadBindingElision = typeof elideDeadBindings;
+type DeadCodeElision = typeof elideDeadCode;
 type Pipeline = typeof runPreparedIrPipelinePresentation;
 type UnlowerableBodies = "abort" | "refuse" | "throw";
 
@@ -610,7 +610,7 @@ function present(
   entryFile: string,
   options: Test262CompileOptions,
   singleSource = false,
-  elide: DeadBindingElision = elideDeadBindings,
+  elide: DeadCodeElision = elideDeadCode,
   unlowerableBodies: UnlowerableBodies = options.unsupportedCode ?? "abort",
   pipeline: Pipeline = runPreparedIrPipelinePresentation,
   located?: LocatePlace,
@@ -1073,7 +1073,7 @@ function presentAnalyzed(
 export async function compile(
   source: string,
   options?: Test262CompileOptions,
-  elide: DeadBindingElision = elideDeadBindings,
+  elide: DeadCodeElision = elideDeadCode,
   unlowerableBodies?: UnlowerableBodies,
   pipeline: Pipeline = runPreparedIrPipelinePresentation,
 ): Promise<CompileResult> {
