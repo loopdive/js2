@@ -16,7 +16,7 @@ import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { type Block, distinctTypes, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
 import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
-import { fillRecords } from "./wide-record-runs.js";
+import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
 import { placedRead, wideKeyReader } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
 import {
@@ -172,15 +172,15 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     module: { ...mod, types, functions, globals },
     fast: guarded,
     placeKeys: (complete) => {
-      const { module, places } = usePlaces(complete, d, placed);
-      const fixed = chooseFixedKeys(module, places, shapeGlobals.fixedKeys);
-      const filled = fillRecords(module, d, fixed, {
+      const { module, keys } = usePlaces(complete, d, placed);
+      const runs = assignmentRuns(module, d, {
         write,
         initializers: new Set(slots.initializers),
         isOrdinary: source.construction?.isOrdinary,
         undefinedGlobal: source.undefinedGlobal,
       });
-      return useFixedFields(filled, d, placed, places, fixed, shapeGlobals.fixedKeys);
+      const fixed = chooseFixedKeys(keys, new Set(runs.flatMap((run) => run?.keys ?? [])), shapeGlobals.fixedKeys);
+      return useFixedFields(fillRecords(module, d, runs, fixed), d, placed, keys, fixed, shapeGlobals.fixedKeys);
     },
   };
 }

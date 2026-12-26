@@ -119,19 +119,26 @@ export interface PlacedAccess {
   takes(name: string | undefined): boolean;
 }
 
-/** Every access of a literal key asks the slots of its last accesses first. `places` has the global of each key's place. */
+/** The global of a key's place, and how many accesses the program has. */
+export interface PlacedKey {
+  readonly place: number;
+  read: number;
+  write: number;
+}
+
+/** Every access of a literal key asks the slots of its last accesses first. `keys` has the literals by their globals. */
 export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: WideLayout,
   accesses: readonly PlacedAccess[],
-): { readonly module: M; readonly places: ReadonlyMap<number, number> } {
+): { readonly module: M; readonly keys: ReadonlyMap<number, PlacedKey> } {
   const isCall = directCallMatcher(mod);
   const setSites = setKeys(mod);
   const literalKeys = literalKeyOperands(mod, d.hashedString);
   const globals = [...mod.globals];
-  const places = new Map<number, number>();
-  const placeOf = (key: number): number => {
-    const known = places.get(key);
+  const keys = new Map<number, PlacedKey>();
+  const placeOf = (key: number): PlacedKey => {
+    const known = keys.get(key);
     if (known !== undefined) return known;
     const init: NeutralInstr[] = [
       n(FIXED),
@@ -141,8 +148,9 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       { op: "record.new", type: d.place },
     ];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;
-    places.set(key, place);
-    return place;
+    const placed = { place, read: 0, write: 0 };
+    keys.set(key, placed);
+    return placed;
   };
   const own = new Set(accesses.flatMap(({ index, withPlace }) => [index, withPlace]));
   const functions = mod.functions.map((fn, index) => {
@@ -153,18 +161,16 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       for (const [i, op] of ops.entries()) {
         const access = accesses.find((candidate) => isCall(op, candidate.index));
         const key = access && literalKey(access.keyOf(ops, i, setSites));
-        if (access && key !== undefined && access.takes(literalName(mod.globals[key], d)) && !forcesMiss())
-          out.splice(
-            -1,
-            1,
-            globalGet(placeOf(key)),
-            atPosition<NeutralInstr>({ op: "call", funcIdx: access.withPlace }, op[SOURCE_POS]),
-          );
-        else out.push(rewriteChildren(op, child));
+        if (access && key !== undefined && access.takes(literalName(mod.globals[key], d)) && !forcesMiss()) {
+          const placed = placeOf(key);
+          placed[access.kind]++;
+          const call = atPosition<NeutralInstr>({ op: "call", funcIdx: access.withPlace }, op[SOURCE_POS]);
+          out.splice(-1, 1, globalGet(placed.place), call);
+        } else out.push(rewriteChildren(op, child));
       }
       return out;
     });
     return { ...fn, body: rewrite(fn.body) };
   });
-  return { module: { ...mod, globals, functions }, places };
+  return { module: { ...mod, globals, functions }, keys };
 }

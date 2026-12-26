@@ -53,7 +53,7 @@ export interface WideLayout extends NativeReceiverSlots {
 }
 
 /** How many keys have a field of their own. Their slots are the first ones, and the array has the values of the others. */
-export const FIXED = 12;
+export const FIXED = 18;
 
 /** The two slots where the key was found last, and the shape that an object got with the key last. */
 export const PLACE = { last: 0, before: 1, next: 2, array: 3 } as const;

@@ -94,8 +94,10 @@ describe("#9525 assignments of literal keys by shape", () => {
         );
         return calls.filter((name) => name?.startsWith("__write_") || name?.endsWith("js.object.set"));
       };
-      expect(await writesOf(PROGRAM)).toEqual(["__write_wide_key", "__write_wide_key"]);
-      expect(await writesOf(PROGRAM.replace(names, ""))).not.toContain("__write_wide_key");
+      // The keys that a program names most have a field of their own (#9685), whose writer goes on in `__write_wide_key`.
+      const writer = expect.stringMatching(/^__write_(wide_key|fixed_field_\d+)$/);
+      expect(await writesOf(PROGRAM)).toEqual([writer, writer]);
+      expect(await writesOf(PROGRAM.replace(names, ""))).not.toContainEqual(writer);
     },
     SLOW,
   );

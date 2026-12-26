@@ -12,7 +12,7 @@ import {
   objectIs,
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -20,7 +20,7 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { block } from "./wide-record-access.js";
 import { FIXED, setFixed, type WideLayout } from "./wide-record-layout.js";
-import type { PlacedAccess } from "./wide-record-places.js";
+import type { PlacedAccess, PlacedKey } from "./wide-record-places.js";
 import { fixedKeysGlobal } from "./wide-record-shapes.js";
 
 const [OBJECT, VALUE] = [0, 2];
@@ -61,20 +61,21 @@ function fixedAccess(
   };
 }
 
-/** The slots of the keys with the most accesses. Their literals must come before the global that lists them. */
+/**
+ * The slots of the fixed keys: those that a constructor assigns and then the other ones that the program writes, each with
+ * the most accesses first. Their literals must come before the global that lists them.
+ */
 export function chooseFixedKeys(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  places: ReadonlyMap<number, number>,
+  keys: ReadonlyMap<number, PlacedKey>,
+  constructed: ReadonlySet<number>,
   list: number,
 ): ReadonlyMap<number, number> {
-  const counts = new Map<number, number>();
-  for (const { body } of mod.functions)
-    walkInstructionDag(body, (op) => {
-      if (op.op === "global.get") counts.set(op.index, (counts.get(op.index) ?? 0) + 1);
-    });
-  const byAccesses = [...places]
-    .filter(([key]) => key < list)
-    .sort(([, a], [, b]) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
+  const byAccesses = [...keys]
+    .filter(([key, { write }]) => key < list && write)
+    .sort(
+      ([a, one], [b, other]) =>
+        +constructed.has(b) - +constructed.has(a) || other.read + other.write - (one.read + one.write),
+    );
   return new Map(byAccesses.slice(0, FIXED).map(([key], slot) => [key, slot]));
 }
 
@@ -83,12 +84,12 @@ export function useFixedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: WideLayout,
   accesses: readonly PlacedAccess[],
-  places: ReadonlyMap<number, number>,
+  keys: ReadonlyMap<number, PlacedKey>,
   fixed: ReadonlyMap<number, number>,
   list: number,
 ): M {
   const isCall = directCallMatcher(mod);
-  const slots = new Map([...fixed].map(([key, slot]) => [places.get(key)!, slot]));
+  const slots = new Map([...fixed].map(([key, slot]) => [keys.get(key)!.place, slot]));
   const added: WasmFunction<NeutralInstr>[] = [];
   const known = new Map<string, number>();
   const accessOf = (access: PlacedAccess, slot: number): number => {

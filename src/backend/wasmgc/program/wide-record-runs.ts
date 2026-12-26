@@ -30,7 +30,7 @@ export interface AssignmentCalls {
   readonly undefinedGlobal: number;
 }
 
-interface Run {
+export interface Run {
   readonly start: number;
   readonly end: number;
   readonly receiver: number;
@@ -181,25 +181,33 @@ function findRun(body: Ops, reader: () => RunReader): Run | undefined {
   return;
 }
 
-/** Tries the first run of every function as one step. `fixed` has the slots of the fixed keys. */
-export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+/** The run of each function that has one. */
+export function assignmentRuns(
+  mod: PhysicalModuleStorage<NeutralInstr>,
   d: WideLayout,
-  fixed: ReadonlyMap<number, number>,
   calls: AssignmentCalls,
-): M {
-  if (calls.isOrdinary === undefined) return mod;
+): readonly (Run | undefined)[] {
+  if (calls.isOrdinary === undefined) return [];
   const targetOf = (op: NeutralInstr | undefined) =>
     op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
   const isKey = (global: number) => literalPropertyKey(mod.globals[global], d.hashedString);
   const isUndefined = predicateUndefinedSource(mod, calls.undefinedGlobal);
   const isPure = (op: NeutralInstr | undefined) => PURE.has(op?.op) || isUndefined(op);
   const reader = () => new RunReader(targetOf, isKey, isPure, calls);
-  const found = mod.functions.map(({ body }) => findRun(body, reader));
+  return mod.functions.map(({ body }) => findRun(body, reader));
+}
+
+/** Tries the run of every function as one step. `fixed` has the slots of the fixed keys. */
+export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: M,
+  d: WideLayout,
+  runs: readonly (Run | undefined)[],
+  fixed: ReadonlyMap<number, number>,
+): M {
   /** The fillers by the slots that they fill. */
   const fillers = new Map<string, { readonly slots: readonly (number | undefined)[]; readonly index: number }>();
   const slotsOf = (run: Run) => run.keys.map((key) => fixed.get(key));
-  for (const run of found) {
+  for (const run of runs) {
     const slots = run && slotsOf(run);
     if (slots && !fillers.has(slots.join())) fillers.set(slots.join(), { slots, index: fillers.size });
   }
@@ -215,7 +223,7 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const call = (helper: number): NeutralInstr => ({ op: "call", funcIdx: firstFunction + helper });
   const globals = [...mod.globals];
   const functions = mod.functions.map((fn, index): WasmFunction<NeutralInstr> => {
-    const run = found[index];
+    const run = runs[index];
     if (!run) return fn;
     const { start, end, receiver, keys, values, definitions } = run;
     const fill = globalGet(globals.push(fillGlobal(d, keys)) - 1);
