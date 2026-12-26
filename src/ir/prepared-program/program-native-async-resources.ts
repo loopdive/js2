@@ -7,6 +7,10 @@ import { preparedIrCallableSignature } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "../program-runtime-abi.js";
 import { preparedIrDataMismatch } from "../program/data.js";
 import {
+  indexNativeStringValueOwners,
+  occurrenceAt,
+  occurrenceRows,
+  borrowsSameObjects,
   collectNativeStringValueDemands,
   type NativeStringValueDemands,
 } from "../program/native-string-value-demands.js";
@@ -149,7 +153,8 @@ function delayCombinatorValueTypes(
   demands: NativeStringValueDemands,
   buffer: NativeStringValueDemands["buffers"][number],
 ): ReadonlyMap<IrValueId, IrType> {
-  const owner = demands.owners.find((row) => row.unitId === buffer.ownerUnitId);
+  const index = indexNativeStringValueOwners(demands);
+  const owner = index.owners.get(buffer.ownerUnitId);
   if (!owner) delayCombinatorInvalid("missing call owner");
   const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
   const types = new Map<IrValueId, IrType>();
@@ -165,10 +170,9 @@ function delayCombinatorValueTypes(
       if (block.blockArgTypes[index]) note(id, block.blockArgTypes[index]!);
     }),
   );
-  for (const occurrence of demands.occurrences) {
-    const coordinate = demands.buffers[occurrence.bufferIndex]!;
-    if (coordinate.ownerUnitId !== buffer.ownerUnitId || coordinate.view !== buffer.view) continue;
-    const instruction = occurrence.instruction;
+  for (const occurrence of index.occurrences.get(owner.unitId)!) {
+    const { bufferIndex, instruction } = occurrenceAt(demands, occurrence)!;
+    if (demands.buffers[bufferIndex]!.view !== buffer.view) continue;
     if (instruction.result !== null && instruction.resultType) note(instruction.result, instruction.resultType);
   }
   return types;
@@ -186,17 +190,8 @@ export function planPreparedNativeDelayCombinatorResources(
   if (options.target !== "standalone") delayCombinatorInvalid("resources require the standalone target");
   const demands = collectNativeStringValueDemands(program, projection);
   const uses: NativeDelayCombinatorRequirements["uses"][number][] = [];
-  for (const [index, occurrence] of demands.occurrences.entries()) {
-    if (!Object.hasOwn(demands.occurrences, index)) delayCombinatorInvalid("missing occurrence coordinate");
-    const buffer = demands.buffers[occurrence.bufferIndex];
-    if (
-      !buffer ||
-      !Object.hasOwn(demands.buffers, occurrence.bufferIndex) ||
-      !Object.hasOwn(buffer.instructions, occurrence.instructionIndex) ||
-      buffer.instructions[occurrence.instructionIndex] !== occurrence.instruction
-    )
-      delayCombinatorInvalid("detached call coordinate");
-    const call = occurrence.instruction;
+  for (const { occurrence, bufferIndex, instruction: call } of occurrenceRows(demands)) {
+    const buffer = demands.buffers[bufferIndex]!;
     if (call.kind !== "call") continue;
     const declaration = irNativeAsyncCallableDeclaration(call.target);
     if (declaration?.feature !== "async.native.delay" && declaration?.feature !== "async.native.all") continue;
@@ -252,9 +247,7 @@ export function planPreparedNativeDelayCombinatorResources(
       },
       "noncanonical required callable ABI plan",
     );
-    uses.push(
-      Object.freeze({ occurrence: index, kind: declaration.feature === "async.native.delay" ? "delay" : "all" }),
-    );
+    uses.push(Object.freeze({ occurrence, kind: declaration.feature === "async.native.delay" ? "delay" : "all" }));
   }
   if (!uses.length) return undefined;
   const delay = uses.some((row) => row.kind === "delay");
@@ -307,34 +300,8 @@ function assertPreparedNativeDelayCombinatorReservationInput(
   );
   if (!current) delayCombinatorInvalid("no selected delay/combinator calls");
   delayCombinatorSame(requirements, current, "changed or incomplete source requirements");
-  const demands = requirements.demands,
-    fresh = current.demands;
-  if (
-    demands.program !== program ||
-    demands.projection !== projection ||
-    demands.allocations !== fresh.allocations ||
-    fresh.owners.some(
-      (row, i) =>
-        row.programFunction !== demands.owners[i]?.programFunction ||
-        row.projectedFunction !== demands.owners[i]?.projectedFunction,
-    ) ||
-    fresh.buffers.some((row, i) => row.instructions !== demands.buffers[i]?.instructions) ||
-    fresh.occurrences.some((row, i) => row.instruction !== demands.occurrences[i]?.instruction)
-  )
+  if (!borrowsSameObjects(current.demands, requirements.demands))
     delayCombinatorInvalid("detached borrowed source census");
-  fresh.literals.forEach((row, index) => {
-    const prior = demands.literals[index];
-    if (row.kind !== "string.const" || prior?.kind !== "string.const") return;
-    const actual = row.allocation,
-      previous = prior.allocation;
-    if (
-      (actual.metadataRow.present &&
-        (!previous.metadataRow.present || actual.metadataRow.value !== previous.metadataRow.value)) ||
-      (actual.encoding.present &&
-        (!previous.encoding.present || !Object.is(actual.encoding.value, previous.encoding.value)))
-    )
-      delayCombinatorInvalid("detached allocation metadata");
-  });
   const vectors = dependencies.vectors.layouts.filter((row) => row.element === "externref");
   if (vectors.length !== 1) delayCombinatorInvalid("missing unique shared externref vector");
   const plan = declareNativeDelayCombinatorResources(requirements, {

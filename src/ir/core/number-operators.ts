@@ -1,19 +1,30 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * What the operators of `binary` and `unary` take, what they answer, and which of the experimental backends have them:
- * one row each (#9373). An operator without a row is a compile error.
+ * one row each (#9373), those of `machine-operators.ts` in rows made from there. An operator without a row is a compile
+ * error.
  */
+import {
+  MACHINE_BINARY,
+  MACHINE_UNARY,
+  type MachineBinop,
+  type MachineOperator,
+  type MachineUnop,
+  type NumberKind,
+} from "./machine-operators.js";
 import type { IrBinop, IrUnop } from "./nodes.js";
 
-type Scalar = "i32" | "i64" | "f64";
 type ExperimentalBackend = "bytecode" | "porffor";
 export type WordOperation = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" | "i32.shr_s" | "i32.shr_u";
 
+/** A number, or as many of them as a vector holds. */
+type OperandKind = NumberKind | "v128";
+
 interface NumberOperator {
   /** The Wasm type of every operand; absent if the operator takes more than one. */
-  readonly operand?: Scalar;
+  readonly operand?: OperandKind;
   /** The Wasm type of the result; absent if the instruction chooses between two. */
-  readonly result?: Scalar;
+  readonly result?: OperandKind;
   /** The i32 operation that a JS bitwise operator does between ToInt32 of its operands. */
   readonly word?: WordOperation;
   /** WasmGC and linear memory have every operator. */
@@ -25,8 +36,8 @@ const PORFFOR = ["porffor"] as const;
 const NEITHER = [] as const;
 
 const operator = (
-  operand: Scalar | undefined,
-  result: Scalar,
+  operand: OperandKind | undefined,
+  result: OperandKind,
   experimental: readonly ExperimentalBackend[],
 ): NumberOperator => ({ operand, result, experimental });
 
@@ -40,13 +51,20 @@ const f64InBoth = operator("f64", "f64", BOTH);
 const f64Comparison = operator("f64", "i32", BOTH);
 const i32InBoth = operator("i32", "i32", BOTH);
 const i32InPorffor = operator("i32", "i32", PORFFOR);
-const i32Division = operator("i32", "i32", NEITHER);
-const i64Arithmetic = operator("i64", "i64", NEITHER);
 const i64Comparison = operator("i64", "i32", NEITHER);
 const referenceTest = operator(undefined, "i32", NEITHER);
 const f64InPorffor = operator("f64", "f64", PORFFOR);
+const lanes = operator("v128", "v128", NEITHER);
+
+const machineOperators = Object.fromEntries(
+  Object.entries<MachineOperator>({ ...MACHINE_BINARY, ...MACHINE_UNARY }).map(([op, { operands, result }]) => [
+    op,
+    operator(operands, result, NEITHER),
+  ]),
+) as Record<MachineBinop | MachineUnop, NumberOperator>;
 
 export const NUMBER_OPERATORS: Readonly<Record<IrBinop | IrUnop, NumberOperator>> = {
+  ...machineOperators,
   "f64.add": f64InBoth,
   "f64.sub": f64InBoth,
   "f64.mul": f64InBoth,
@@ -74,19 +92,11 @@ export const NUMBER_OPERATORS: Readonly<Record<IrBinop | IrUnop, NumberOperator>
   "i32.add": i32InPorffor,
   "i32.sub": i32InPorffor,
   "i32.mul": i32InPorffor,
-  "i32.div_s": i32Division,
-  "i32.rem_s": i32Division,
+  "i32.div_s": operator("i32", "i32", NEITHER),
 
-  "i64.add": i64Arithmetic,
-  "i64.sub": i64Arithmetic,
-  "i64.mul": i64Arithmetic,
+  "i64.add": operator("i64", "i64", NEITHER),
   "i64.rem_s": operator("i64", "i64", PORFFOR),
   "i64.eq": i64Comparison,
-  "i64.ne": i64Comparison,
-  "i64.lt_s": i64Comparison,
-  "i64.le_s": i64Comparison,
-  "i64.gt_s": i64Comparison,
-  "i64.ge_s": i64Comparison,
   "i64.lt_u": i64Comparison,
 
   "js.bitand": wordOperator("i32.and"),
@@ -112,6 +122,11 @@ export const NUMBER_OPERATORS: Readonly<Record<IrBinop | IrUnop, NumberOperator>
   "i32.wrap_i64": operator("i64", "i32", NEITHER),
   "i64.extend_i32_s": operator("i32", "i64", NEITHER),
   "i64.extend_i32_u": operator("i32", "i64", NEITHER),
+  "f64x2.add": lanes,
+  "f64x2.sub": lanes,
+  "f64x2.mul": lanes,
+  "f64x2.div": lanes,
+  "f64x2.splat": operator("f64", "v128", NEITHER),
   // Any reference, which is no number type.
   "ref.is_null": referenceTest,
   "ref.eq": referenceTest,

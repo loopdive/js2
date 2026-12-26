@@ -1,9 +1,10 @@
 ---
 id: 8323
 title: "Prepared IR path: Date.prototype[@@toPrimitive], so a Date converts in a program that names Symbol"
-status: ready
+status: done
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-25
+completed: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -13,7 +14,7 @@ area: ir
 language_feature: date
 goal: ir-full-coverage
 sprint: Backlog
-related: [8297, 7934]
+related: [8297, 7934, 8589, 8903]
 ---
 
 # #8323 — Date.prototype[@@toPrimitive] on the Prepared path
@@ -35,9 +36,25 @@ numeric order, while the spec's Date.prototype[@@toPrimitive] would answer the d
 
 ## Implementation Plan
 
-To be written before code, with a yield measured on current main: model Date.prototype[@@toPrimitive] (§21.4.4.45) as
-a realm method in the Date family (`dynamic-date.ts`, beside `dateMethodAnswer`) that runs OrdinaryToPrimitive with
-`string` for the hints `string` and `default`, `number` for `number`, and a TypeError for any other hint; register it
-where Symbol.prototype[@@toPrimitive] is (#7934), so `exoticToPrimitive` finds it, and drop the brand test in
-`ordinary-to-primitive.ts` if the method subsumes it. Code-quality criterion: one Date conversion path, no second hint
-table.
+Measured 2026-12-25 on main 552b9ba5a, standalone: in a program that only holds `Symbol("s")`, `date - 34`, `+date`,
+`date < date`, `date + 1` and `==` all end at the trap. #8903 gives the realm `Date.prototype[@@toPrimitive]` where the
+source spells `Symbol.toPrimitive`. What is left are the programs that hold Symbols and do not spell it.
+
+- The realm holds such a value where the source reads its key (`ProgramObjects.symbolKeys`). A `with` statement already
+  counts as a read of @@unscopables, because the language reads it there. Likewise the conversion of an object reads
+  @@toPrimitive: `programObjects` adds it where the realm holds `Symbol` and Dates.
+- The Date hint of the ordinary conversion is left out exactly where that lookup runs, no longer where the source reads the
+  key: `Symbol` may be a binding of the program's own (#8880), and then no lookup runs.
+- Nothing else changes: the method, its rung and its row are #8903's.
+
+Tried and dropped: leaving the lookup out where the program can define no method under the key. No survey of the source
+finds every way to the symbol (`Symbol.valueOf().toPrimitive`), and the program then prints a wrong answer.
+
+Acceptance criteria
+
+- Such programs print what Node prints, also for an heir of Date.prototype and for a method defined under the key.
+- Quality: no second Date conversion and no second survey.
+
+## Result
+
+`tests/issue-8323-date-beside-symbol.test.ts`, 15 programs with Node's results.

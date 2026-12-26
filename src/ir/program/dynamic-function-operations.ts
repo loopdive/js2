@@ -17,6 +17,7 @@ import {
   IR_CLOSURE_PUBLISH_CONSTRUCT,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
+import { defaultPrototype } from "./default-prototype-family.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -34,12 +35,13 @@ import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuild
 import {
   IS_OBJECT,
   article,
+  crossesRealms,
   isOrdinaryObject,
   readsSymbolKey,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { HAS_INSTANCE_ID, isCatalogConstructor } from "./builtin-prototype-keys.js";
+import { HAS_INSTANCE_ID, OBJECT_PROTOTYPE_ID, isCatalogConstructor } from "./builtin-prototype-keys.js";
 import {
   bindsFunctions,
   boundFunctionTest,
@@ -288,15 +290,18 @@ export function ordinaryConstruct(
   return (r) => {
     const object = b.fresh();
     return [
-      ...ordinaryCreate(b, instr, readPrototype)(object),
+      ...ordinaryCreate(b, instr, readPrototype, newTarget === callee ? undefined : newTarget)(object),
       ...constructOn(b, instr, callee, object, invoke, newTarget)(r),
     ];
   };
 }
 
-/** A new object whose [[Prototype]] is the value `readPrototype` answers, or the realm's default for a primitive. */
+/**
+ * A new object whose [[Prototype]] is the value `readPrototype` answers, or the realm's default for a primitive:
+ * (#8781) that of the realm of `foreign`, a newTarget which need not be the running one's.
+ */
 export const ordinaryCreate =
-  (b: Builders, instr: IrInstr, readPrototype: (result: IrValueId) => IrInstr[]): Arm =>
+  (b: Builders, instr: IrInstr, readPrototype: (result: IrValueId) => IrInstr[], foreign?: IrValueId): Arm =>
   (object) => {
     const prototype = b.fresh();
     const linked: Arm = (s) => {
@@ -307,6 +312,14 @@ export const ordinaryCreate =
       linksByProxy(kind, b.proxies)
         ? linked(s)
         : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
+    const whereDefault: Arm = (s) => {
+      if (foreign === undefined || !crossesRealms(b.program)) return [realmCall("js.object.create-default", [], s)];
+      const byDefault = b.fresh();
+      return [
+        defaultPrototype(instr, OBJECT_PROTOTYPE_ID, foreign, byDefault),
+        realmCall("js.object.create-with-prototype", [byDefault], s),
+      ];
+    };
     // A primitive prototype always allocates with the realm default. Split
     // once, then retain the per-kind object decisions and proxy refusal.
     const other: Arm = (r) =>
@@ -314,7 +327,7 @@ export const ordinaryCreate =
         instr,
         prototype,
         (kind) => !IS_OBJECT[kind],
-        (s) => [realmCall("js.object.create-default", [], s)],
+        whereDefault,
         (objects) => (s) => b.answeringProxies.kindChain(instr, prototype, s, link, objects, CARRIER),
         r,
         CARRIER,

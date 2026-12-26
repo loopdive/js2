@@ -1,14 +1,15 @@
 ---
 id: 3455
 title: "CI publish: auto-publish the GitHub release on tag push (was stuck draft)"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-19
-updated: 2026-07-19
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
-task_type: bug
+task_type: ci
 area: ci, release
 goal: release-pipeline
 related: [3453, 3454]
@@ -48,3 +49,7 @@ Part of the 2026-07-19 release-pipeline hardening batch alongside [[3453]]
 (Node bump) and [[3454]] (jsr lockstep). Set to `done` when PR #3386 merges;
 the second acceptance box is confirmed on the next real release. Filed per
 "file issues for ad-hoc tasks".
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the `publish-github-release` job is in `.github/workflows/publish-npm.yml` and undrafts the release.

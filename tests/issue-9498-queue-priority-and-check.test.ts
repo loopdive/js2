@@ -1,4 +1,4 @@
-// #9498 — the label `priority` keeps PRs that change the same files out of the merge queue, and the label `queue-check`
+// #9498 — the label `priority` keeps PRs that conflict with it out of the merge queue, and the label `queue-check`
 // runs the queue's own checks on a PR before it is queued.
 
 import { readFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import { CHECKS, report, start } from "../scripts/queue-check.mjs";
 const pr = (number: number, ...labels: string[]) => ({
   number,
   headRefName: `branch-${number}`,
+  headRefOid: `head-${number}`,
   labels: labels.map((name) => ({ name })),
 });
 
@@ -19,16 +20,32 @@ describe("#9498 the label priority", () => {
     3: ["src/c.ts"],
     4: ["plan/issues/1.md"],
   };
-  const gateOf = (prs: ReturnType<typeof pr>[], asked: number[] = []) =>
-    priorityGate(prs, (number: number) => {
-      asked.push(number);
-      return files[number]!;
+  const gateOf = (
+    prs: ReturnType<typeof pr>[],
+    asked: number[] = [],
+    conflicts = (_one: string, _other: string) => true,
+  ) =>
+    priorityGate(prs, {
+      pathsOf(number: number) {
+        asked.push(number);
+        return files[number]!;
+      },
+      conflicts,
     });
 
   it("holds back only the PRs that change the same files", () => {
     const prs = [pr(1, "priority"), pr(2), pr(3), pr(4)];
     const gate = gateOf(prs);
-    expect(prs.map(gate)).toEqual([null, "waits-for-priority:#1 (1 shared files, such as src/b.ts)", null, null]);
+    expect(prs.map(gate)).toEqual([null, "waits-for-priority:#1 (they conflict; shared: src/b.ts)", null, null]);
+  });
+
+  it("lets a PR pass that shares a file but does not conflict (#9579)", () => {
+    const prs = [pr(1, "priority"), pr(3, "priority"), pr(2)];
+    const pairs: string[] = [];
+    const clean = (one: string, other: string) => pairs.push(`${one} ${other}`) < 0;
+    expect(gateOf(prs, [], clean)(pr(2))).toBeNull();
+    expect(pairs).toEqual(["head-2 head-1", "head-2 head-3"]);
+    expect(gateOf(prs, [], (_one, other) => other === "head-3")(pr(2))).toMatch(/^waits-for-priority:#3 /);
   });
 
   it("counts a labelled PR on hold, and lets labelled PRs pass each other", () => {
@@ -37,21 +54,23 @@ describe("#9498 the label priority", () => {
     expect(prs.map(gateOf(prs))).toEqual([null, null]);
   });
 
-  it("reads no file list when no PR has the label, and each labelled PR's list once", () => {
+  it("reads no file list when no PR has the label, and only the needed ones otherwise", () => {
     const asked: number[] = [];
     expect(gateOf([pr(2), pr(3)], asked)(pr(2))).toBeNull();
     expect(asked).toEqual([]);
     const gate = gateOf([pr(1, "priority"), pr(2), pr(3)], asked);
     gate(pr(2));
     gate(pr(3));
-    expect(asked).toEqual([1, 2, 3]);
+    expect(new Set(asked)).toEqual(new Set([1, 2, 3]));
   });
 
-  it("makes a PR wait when the files cannot be read", () => {
-    const gate = priorityGate([pr(1, "priority"), pr(2)], () => {
+  it("makes a PR wait when the files or the merge cannot be read", () => {
+    const fails = () => {
       throw new Error("HTTP 502\nmore");
-    });
-    expect(gate(pr(2))).toBe("priority-files-unreadable: HTTP 502");
+    };
+    const prs = [pr(1, "priority"), pr(2)];
+    expect(priorityGate(prs, { pathsOf: fails, conflicts: fails })(pr(2))).toBe("priority-unreadable: HTTP 502");
+    expect(gateOf(prs, [], fails)(pr(2))).toBe("priority-unreadable: HTTP 502");
   });
 
   it("puts labelled PRs first and keeps the order otherwise", () => {

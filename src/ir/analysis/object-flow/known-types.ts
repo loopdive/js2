@@ -38,6 +38,8 @@ export interface Assumptions {
   readonly isScript?: boolean;
   readonly modules?: ProgramModules;
   readonly audit?: Audit;
+  /** How many calls the analysis follows before it gives up. */
+  readonly mostCalls?: number;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
@@ -69,6 +71,7 @@ export function knownTypesWhile(
     isScript = !api.isExternalModule(source),
     modules = onlyModule(source),
     audit,
+    mostCalls = Number.POSITIVE_INFINITY,
   }: Assumptions = {},
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, audit !== undefined);
@@ -90,27 +93,30 @@ export function knownTypesWhile(
     audit,
   );
   const { flow, names } = evaluation;
+  flow.callsLeft = mostCalls;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
-  /** Whether the rounds went on to the end. */
-  const settle = (hasRunFromOutside: boolean): boolean => {
-    for (let before = -1; before !== flow.growth.count; ) {
+  let hasRunFromOutside = false;
+  /** Whether the rounds went on until one added nothing. All walk all code for an audit, else the first where `isFull`. */
+  const settle = (isFull: boolean): boolean => {
+    for (let before = -1, isFirst = true; before !== flow.growth.count; isFirst = false) {
       before = flow.growth.count;
       flow.growth.round++;
       if (audit) flow.outside.gatherShared();
-      evaluation.round(functions);
-      if (!isUseful(flow, hasRunFromOutside)) return false;
+      evaluation.round(functions, audit !== undefined || (isFull && isFirst));
+      if (flow.callsLeft <= 0 || !isUseful(flow, hasRunFromOutside)) return false;
     }
     return true;
   };
   // What is handed out here is called by others once the file has run, or by code that can run at any time.
   const since = index.isDynamic ? BEFORE_THE_FILE : AFTER_THE_FILE;
-  for (let before = -1; before !== flow.growth.count; ) {
-    if (!settle(before >= 0)) return undefined;
-    before = flow.growth.count;
+  /** Whether that added nothing. */
+  const runFromOutside = (): boolean => {
+    const before = flow.growth.count;
     flow.growth.round++;
     flow.outside.callFromOutside();
-    if (before !== flow.growth.count) continue;
+    hasRunFromOutside = true;
+    if (before !== flow.growth.count) return false;
     for (const fn of functions) {
       const isCalled = isLibrary && flow.contexts.each(fn, () => flow.functions.isReached(fn)).some(Boolean);
       const objects = only(...flow.contexts.each(fn, () => flow.madeAt(fn, "function")).filter((made) => !!made));
@@ -120,6 +126,16 @@ export function knownTypesWhile(
         else if (isLibrary && !isCalled) flow.outside.handOut(objects);
       });
     }
+    return before === flow.growth.count;
+  };
+  // The last round walks all code and adds nothing, so that no result depends on what each part of it seemed to read.
+  for (let isFull = false; ; ) {
+    const before = flow.growth.count;
+    if (!settle(isFull)) return undefined;
+    if (isFull && before === flow.growth.count) break;
+    isFull = runFromOutside();
+    if (flow.callsLeft <= 0) return undefined;
+    if (isFull && audit) break;
   }
   return {
     flow,

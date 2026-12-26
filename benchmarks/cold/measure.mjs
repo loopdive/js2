@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { programScript } from "./script.mjs";
+import { pageModule, programScript } from "./script.mjs";
 
 const run = promisify(execFile);
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -17,8 +17,8 @@ export const COLD_ROUNDS = 9;
 
 /**
  * @typedef {{ kind: "wasm" | "js", file: string }} ColdLane one build of the program, on disk
- * @typedef {{ entry: string, args?: number[], input?: string }} ColdCall the first call; `input` names a text file
- *   that the program gets before it (`loadRuntimeInput`)
+ * @typedef {{ entry: string, args?: number[], input?: string, page?: string }} ColdCall the first call; `input` names
+ *   a text file that the program gets before it (`loadRuntimeInput`), `page` a module like `benchmarks/page.ts`
  */
 
 function median(values) {
@@ -33,12 +33,12 @@ function median(values) {
  * @param {ColdCall} call
  * @returns {Promise<number[]>}
  */
-export async function measureColdFiles(lanes, { entry, args = [], input }, rounds = COLD_ROUNDS) {
+export async function measureColdFiles(lanes, { entry, args = [], input, page }, rounds = COLD_ROUNDS) {
   const samples = lanes.map(() => []);
   let expected;
   for (let round = 0; round < rounds; round++) {
     for (const [index, lane] of lanes.entries()) {
-      const job = JSON.stringify({ ...lane, entry, args, input });
+      const job = JSON.stringify({ ...lane, entry, args, input, page });
       const { stdout } = await run(process.execPath, [CHILD, job], { timeout: TIMEOUT_MS });
       const { us, result } = JSON.parse(stdout.trim().split("\n").at(-1));
       expected ??= result;
@@ -53,10 +53,10 @@ export async function measureColdFiles(lanes, { entry, args = [], input }, round
  * Cold times of a program as JavaScript and as each of `binaries`.
  * @param {Parameters<typeof programScript>[0]} program the source graph the compiler got
  * @param {Uint8Array[]} binaries
- * @param {{ entry: string, args?: number[], input?: string }} call `input` is the text itself here
+ * @param {{ entry: string, args?: number[], input?: string, usesPage?: boolean }} call `input` is the text itself here
  * @returns {Promise<{ jsUs: number, wasmUs: number[] }>}
  */
-export async function measureCold(program, binaries, { input, ...call }, rounds) {
+export async function measureCold(program, binaries, { input, usesPage, ...call }, rounds) {
   mkdirSync(join(ROOT, ".tmp"), { recursive: true });
   const dir = mkdtempSync(join(ROOT, ".tmp", "cold-"));
   const store = (name, content) => {
@@ -69,7 +69,8 @@ export async function measureCold(program, binaries, { input, ...call }, rounds)
       ...binaries.map((binary, index) => ({ kind: "wasm", file: store(`program-${index}.wasm`, binary) })),
     ];
     const inputFile = input && store("input.txt", input);
-    const [jsUs, ...wasmUs] = await measureColdFiles(lanes, { ...call, input: inputFile }, rounds);
+    const page = usesPage && store("page.mjs", await pageModule());
+    const [jsUs, ...wasmUs] = await measureColdFiles(lanes, { ...call, input: inputFile, page }, rounds);
     return { jsUs, wasmUs };
   } finally {
     rmSync(dir, { recursive: true, force: true });

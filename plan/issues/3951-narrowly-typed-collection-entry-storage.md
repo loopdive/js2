@@ -1,10 +1,10 @@
 ---
 id: 3951
 title: "perf: numeric Map/Set keys all hashed to bucket 0 (O(n) lookups) — fixed; entry-storage boxing remains"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-07-31
-updated: 2026-07-31
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -231,3 +231,7 @@ per DISTINCT key (inherent to a hash map), not per operation.
 - #3899 — boolean interning; one narrow case of the same widening crossing.
 - #2622 — native builtin-collection subclass; shares the `$Map` type decision.
 - #2620 — where this gap was first written down (architectural note).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-01. The open points above are unchanged.

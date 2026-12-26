@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { functionContents } from "../analysis/function-contents.js";
 import { assertPreparedIrAsyncRuntimeCurrent } from "../runtime/async-attachment.js";
-import { forEachInstrDeep, forEachNestedBuffer, type IrInstr } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrInstr } from "../core/nodes.js";
 import { IR_ASYNC_CLOCK_SNAPSHOT_FN } from "../core/async-callables.js";
 import { nativeAsyncCallablePolicyMismatch, nativeAsyncProviderMismatch } from "../runtime/native-async-callables.js";
 import { preparedIrDraftAbiLookup } from "./draft-abi-lookup.js";
@@ -19,20 +20,15 @@ export function assertPreparedIrSemanticRuntimeSeparation(program: Pick<Prepared
         "invalid-prepared-data",
         `semantic body ${fn.unitId} contains a runtime attachment`,
       );
-    for (const buffer of [
-      ...fn.blocks.map((block) => block.instrs),
-      ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-    ]) {
-      for (const root of buffer)
-        forEachInstrDeep(root, (instruction) => {
-          if (instruction.kind === "intrinsic" && instruction.provider !== undefined) {
-            throw new PreparedIrProgramInvariantError(
-              "invalid-prepared-data",
-              `semantic body ${fn.unitId} contains a physical intrinsic provider`,
-            );
-          }
-        });
-    }
+    if (
+      functionContents(fn)
+        .ofKind("intrinsic")
+        .some(({ provider }) => provider !== undefined)
+    )
+      throw new PreparedIrProgramInvariantError(
+        "invalid-prepared-data",
+        `semantic body ${fn.unitId} contains a physical intrinsic provider`,
+      );
   }
 }
 

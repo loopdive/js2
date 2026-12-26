@@ -1,10 +1,11 @@
 ---
 id: 7421
 title: "`g?.test(s)` / `g?.exec(s)` answer false when `g` is still typed `RegExp | undefined` at the call"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -48,3 +49,7 @@ correctly.
 - The native arms judge the receiver's non-nullable type through one shared rule (`optionalChainReceiverType` exists
   for exactly this), not one ad-hoc strip per arm.
 - No test262 byte change outside RegExp optional calls.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7421.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

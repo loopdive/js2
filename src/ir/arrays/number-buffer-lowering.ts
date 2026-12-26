@@ -58,6 +58,14 @@ export interface NumberBufferLoweringHost extends NumberMemoryHost {
 const F64 = irVal({ kind: "f64" });
 const BOOL = irBool();
 
+/** (#9472) The value of the buffer that the program passes on by its `name`. */
+export function lowerPassedBuffer(name: ts.Identifier, host: NumberBufferLoweringHost): IrValueId | undefined {
+  const buffer = host.resolver?.numberVectors?.buffers.passedBuffer(name);
+  if (!buffer) return undefined;
+  host.checkInitialized(name);
+  return host.builder.emitBufferValue(buffer);
+}
+
 /** An element or the `length`; `undefined` for another array. */
 export function lowerNumberBufferRead(
   access: ts.ElementAccessExpression | ts.PropertyAccessExpression,

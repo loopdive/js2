@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clocks, the page, the copies of
- * strings, and (#9257) when to enter it again. A program that asks for one imports it; any other program stays closed.
+ * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clocks, the page, random
+ * bits, the copies of strings, and (#9257) when to enter it again. A program that asks for one imports it; any other
+ * program stays closed.
  */
 import {
   AGENT_NOW,
@@ -12,6 +13,7 @@ import {
   EMBEDDER_MONOTONIC_CLOCK,
   EMBEDDER_WAKE,
 } from "../../../shared/contracts/host-time.js";
+import { EMBEDDER_RANDOM, HOST_RANDOM } from "../../../shared/contracts/host-random.js";
 import { RUN_JOBS, VALUE_BRIDGE_PREFIX } from "../../../shared/contracts/value-bridge-abi.js";
 import { EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
 import {
@@ -30,11 +32,13 @@ import {
   START_UP,
   contractPosition,
   defineFunction,
+  ensureGlobal,
   type HostFunction,
   importHostFunctions,
   openModule,
   replaceBody,
 } from "../host-functions.js";
+import { StillTime } from "../still-time.js";
 
 type Provenance = { readonly capabilityId: string; readonly providerId: string };
 type Module = PhysicalModuleStorage & { platformCapabilityImportProvenance?: Map<Import, Provenance> };
@@ -66,18 +70,10 @@ const MONOTONIC_CLOCK: Host = {
   provenance: EMBEDDER_MONOTONIC_CLOCK,
 };
 const PAGE: Host = { ...EMBEDDER_PAGE, params: [F64], results: [F64], provenance: EMBEDDER_PAGE };
+const RANDOM: Host = { ...EMBEDDER_RANDOM, params: [], results: [F64], provenance: EMBEDDER_RANDOM };
 const WAKE: Host = { ...EMBEDDER_WAKE, params: [F64], results: [], provenance: EMBEDDER_WAKE };
 
 const bodyOnly = (...body: Instr[]) => ({ locals: [], body });
-
-/** The mutable global `name`, added for the first service that asks, and exported if the embedder needs it. */
-function ensureGlobal({ globals, exports }: Module, name: string, type: ValType, init: Instr, isExported = false) {
-  const known = globals.findIndex((global) => global.name === name);
-  if (known >= 0) return known;
-  const index = globals.push({ name, type, mutable: true, init: [init] }) - 1;
-  if (isExported) exports.push({ name, desc: { kind: "global", index } });
-  return index;
-}
 
 /** Through this global a string goes to and from JavaScript. */
 const mailboxOf = (module: Module): number =>
@@ -93,7 +89,8 @@ const agentTime = (now: number, module: Module): Instr[] => [
   { op: "f64.sub" },
 ];
 
-const SERVICES: readonly Service[] = [
+/** The answers of a clock that runs. */
+const RUNNING_TIME: readonly Service[] = [
   // A time value is a whole number, whatever the embedder answers.
   {
     contract: CLOCK_NOW,
@@ -149,10 +146,33 @@ const SERVICES: readonly Service[] = [
     // The start of the instance asks.
     whileCompiling: [localGet(0)],
   },
+];
+
+/** (#9503) The time that stands still while the program runs, of the clock that a function reads. */
+const stillTime = (now: number, module: Module) => new StillTime(module, [{ op: "call", funcIdx: now }]);
+
+/** The answers of that. */
+const STILL_TIME: readonly Service[] = [
+  { contract: CLOCK_NOW, hosts: () => [CLOCK], code: ([now], module) => stillTime(now!, module).clockNow() },
+  { contract: AGENT_NOW, hosts: () => [CLOCK], code: ([now], module) => stillTime(now!, module).agentNow() },
+  { contract: AGENT_WAIT, hosts: () => [CLOCK], code: ([now], module) => stillTime(now!, module).skip() },
+  {
+    contract: AGENT_REST,
+    hosts: () => [CLOCK, WAKE],
+    code: ([now, wake], module) => stillTime(now!, module).waitAtHost({ op: "call", funcIdx: wake! }),
+  },
+];
+
+const OTHER_SERVICES: readonly Service[] = [
   {
     contract: PAGE_EXCHANGE,
     hosts: () => [PAGE],
     code: ([exchange]) => bodyOnly(localGet(0), { op: "call", funcIdx: exchange! }),
+  },
+  {
+    contract: HOST_RANDOM,
+    hosts: () => [RANDOM],
+    code: ([random]) => bodyOnly({ op: "call", funcIdx: random! }),
   },
   {
     contract: FILL_UNITS,
@@ -201,8 +221,9 @@ function paramsOf({ functions, types }: Module, at: number): readonly ValType[] 
 }
 
 /** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
-export function withHostServices<M extends Module>(program: M): M {
-  const asked = SERVICES.flatMap((service) => {
+export function withHostServices<M extends Module>(program: M, hidesTime: boolean): M {
+  const services = [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...OTHER_SERVICES];
+  const asked = services.flatMap((service) => {
     const at = askedPosition(program, service.contract);
     return at === undefined ? [] : [{ ...service, at, hosts: service.hosts(paramsOf(program, at)) }];
   });
@@ -220,12 +241,21 @@ export function withHostServices<M extends Module>(program: M): M {
     const indices = own.map((host) => hosts.indexOf(host));
     replaceBody(module, at, code(indices, module));
   }
-  if (hosts.includes(MONOTONIC_CLOCK)) startClock(module, hosts.indexOf(MONOTONIC_CLOCK));
+  if (hidesTime && hosts.includes(CLOCK)) {
+    const time = stillTime(hosts.indexOf(CLOCK), module);
+    startBehind(module, time.begin());
+    time.connectExports();
+  } else if (hosts.includes(MONOTONIC_CLOCK)) {
+    startBehind(module, [
+      { op: "call", funcIdx: hosts.indexOf(MONOTONIC_CLOCK) },
+      { op: "global.set", index: originOf(module) },
+    ]);
+  }
   return module;
 }
 
 /** The module's start reads the clock first. The host hears last of the timers that a start in the compiler left. */
-function startClock(module: Module, now: number): void {
+function startBehind(module: Module, readClock: Instr[]): void {
   const [start, defersStart, runJobs] = [
     module.startFuncIdx,
     module.exports.some(({ name }) => name === START_UP),
@@ -236,19 +266,14 @@ function startClock(module: Module, now: number): void {
     module,
     "__start_clock",
     { params: [], results: [] },
-    bodyOnly(
-      { op: "call", funcIdx: now },
-      { op: "global.set", index: originOf(module) },
-      ...call(start),
-      ...(defersStart ? [] : call(runJobs)),
-    ),
+    bodyOnly(...readClock, ...call(start), ...(defersStart ? [] : call(runJobs))),
   );
 }
 
 /** `program` that traps where it asks its embedder: what depends on the answer cannot run while compiling. */
 export function trappingOnServices<M extends PhysicalModuleStorage>(program: M): M {
   const module = { ...program, functions: [...program.functions] };
-  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of SERVICES)
+  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of [...RUNNING_TIME, ...OTHER_SERVICES])
     replaceBody(module, contractPosition(program, contract), bodyOnly(...whileCompiling));
   return module;
 }

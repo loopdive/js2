@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { moduleHelperOf } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
+import { defaultPrototypeOfHelper } from "./default-prototype-family.js";
+import { defaultPrototypeFunction } from "./dynamic-default-prototype.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { throughProxies } from "./proxy-target-checks.js";
@@ -91,6 +93,7 @@ import {
 } from "./dynamic-member-access.js";
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
+import { atPlaceOf } from "./expansion-places.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
@@ -139,8 +142,9 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
+import { exchangeAsyncContext } from "./dynamic-async-context.js";
 import { trackRejections } from "./dynamic-host-callbacks.js";
-import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -391,6 +395,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [ASYNC_CONTEXT_ENTRY, exchangeAsyncContext],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
   [REALM_RESUME_HELPER, resumeAgent],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
@@ -535,7 +540,7 @@ export function legalizeDynamicValues(
   const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = uses;
   const typeofs = typeofComparisons(fn, useCounts);
   const forwarded = forwardedArguments(fn, program, definitions, useCounts);
-  const kinds = knownKinds(fn, types, definitions, admitted, typeofs.comparisons);
+  const kinds = knownKinds(fn, types, definitions, program, typeofs.comparisons);
   const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
   const errors = holdsFamily(program, "error");
@@ -633,10 +638,11 @@ export function legalizeDynamicValues(
       case "string.eq": {
         const comparison = typeofs.comparisons.get(instr.result!);
         if (comparison === undefined) return [instr];
-        const held = kinds.kindsOf(comparison.operand);
-        const tested = KINDS_OF_TYPEOF.get(comparison.literal) ?? [];
-        const possible = held.filter((kind) => tested.includes(kind));
-        if (!held.includes("proxy") && (possible.length === 0 || possible.length === held.length))
+        // (#9635) `typeof` of a proxy asks what the proxy stands for, which can be of every other admitted kind.
+        const operandKinds = kinds.kindsOf(comparison.operand);
+        const held = operandKinds.includes("proxy") ? admitted.filter((kind) => kind !== "proxy") : operandKinds;
+        const possible = held.filter((kind) => KINDS_OF_TYPEOF.get(comparison.literal)?.includes(kind));
+        if (possible.length === 0 || possible.length === held.length)
           return [
             {
               kind: "const",
@@ -648,9 +654,7 @@ export function legalizeDynamicValues(
         const checked = throughProxies(objectStatics, instr, comparison.operand);
         return [
           ...checked.instrs,
-          ...withSense(fresh, instr, comparison.negate, (result) =>
-            anyKind(instr, held.includes("proxy") ? tested : possible, checked.base, result),
-          ),
+          ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, possible, checked.base, result)),
         ];
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
@@ -724,6 +728,8 @@ export function legalizeDynamicValues(
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
+        const defaultOf = symbol === undefined ? undefined : defaultPrototypeOfHelper(symbol);
+        if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);
         // (#8894) Its function is made of the program's sources, not written here (`dynamic-import-helper.ts`).
         if (symbol !== undefined && moduleHelperOf(symbol)) return [instr];
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
@@ -784,7 +790,7 @@ export function legalizeDynamicValues(
     strings.expand,
   );
   const lower = (instr: IrInstr): IrInstr[] =>
-    [...numbers.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
+    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>

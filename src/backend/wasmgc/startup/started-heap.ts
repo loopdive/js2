@@ -6,7 +6,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { LiveCode } from "../../../wasm/physical/started-module.js";
-import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
+import { readsThrownValue } from "../../../shared/contracts/thrown-value-abi.js";
 import type { StateReader } from "./object-readers.js";
 import { nullOf, type ObjectTypes, slotAt } from "./object-types.js";
 
@@ -34,8 +34,6 @@ export interface StartedHeap {
   readonly functions: readonly WasmFunction[];
 }
 
-const readsThrown = (name: string): boolean => Object.values<string>(THROWN_VALUE_EXPORTS).includes(name);
-
 /** Nothing when a slot holds what no code can make, or when there are more than `room` values. */
 export function readStartedHeap(
   reader: StateReader,
@@ -46,7 +44,7 @@ export function readStartedHeap(
   const globals = new Map<number, StartedValue>();
   const unread: number[] = [];
   const code = new LiveCode(module, (index) => unread.push(index));
-  let exports = module.exports.filter(({ name }) => !readsThrown(name));
+  let exports = module.exports.filter(({ name }) => !readsThrownValue(name));
   const publish = (added: typeof exports): void => {
     for (const { desc } of added) {
       if (desc.kind === "func") code.reach(desc.index);
@@ -93,8 +91,8 @@ export function readStartedHeap(
     const values: StartedValue[] = [];
     for (let position = 0; position < length; position++) {
       const slot = slotAt(definition, position);
-      const isForgotten = definition.isCache && nullOf(slot.type) !== undefined;
-      const value = read(slot.type, isForgotten ? null : reader.slot(type, object, position));
+      const isEmptied = definition.isCache && nullOf(slot.type);
+      const value = read(slot.type, isEmptied ? null : reader.slot(type, object, position));
       if (value === undefined) return false;
       values.push(value);
     }
@@ -110,7 +108,7 @@ export function readStartedHeap(
     } else if (objects.length < found.length) {
       if (!readObject(found[objects.length]!)) return undefined;
     } else if (code.throws && exports.length < module.exports.length) {
-      publish(module.exports.filter(({ name }) => readsThrown(name)));
+      publish(module.exports.filter(({ name }) => readsThrownValue(name)));
       exports = module.exports;
     } else return { exports, globals, objects, functions: code.withoutOthers() };
   }

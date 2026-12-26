@@ -1,10 +1,11 @@
 ---
 id: 7528
 title: "Native core: `new Error(msg, { cause: obj }).cause === obj` is false"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -40,3 +41,7 @@ install `cause`, or installs a copy instead of the value. It is probably the sam
 - The 5381 CONTROL "Error cause" case passes with #7527's harness patch.
 - `tests/issue-5159-error-options-cause.test.ts`'s cause cases pass, unless that file fails for a separate reason,
   which is then named here.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7528.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

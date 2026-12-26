@@ -51,6 +51,8 @@ import {
   mapArray,
   mapNestedBuffers,
 } from "../nodes.js";
+import { MACHINE_BINARY, MACHINE_UNARY, type MachineBinop, type MachineUnop } from "../core/machine-operators.js";
+import { foldMachineBinary, foldMachineUnary } from "./fold-machine-operators.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { isBranch } from "../core/node-questions.js";
@@ -79,7 +81,8 @@ export function constantFold(
   const record = (instr: IrInstr): void => {
     if (instr.result === null || constDefs.has(instr.result) || stringDefs.has(instr.result)) return;
     if (instr.kind === "const") constDefs.set(instr.result, instr.value);
-    else if (instr.kind === "string.const") stringDefs.set(instr.result, instr);
+    // The text of a message is not the function's own, see `functionStage`.
+    else if (instr.kind === "string.const" && !instr.message) stringDefs.set(instr.result, instr);
     else return;
     recorded.push(instr.result);
   };
@@ -265,7 +268,7 @@ function truthOf(condition: IrConst | undefined): boolean | undefined {
 
 type BinaryFolder = (l: IrConst, r: IrConst, resultType: IrType | null) => IrConst | null;
 
-const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
+const BINARY_FOLD_TABLE: Readonly<Record<Exclude<IrBinop, MachineBinop>, BinaryFolder>> = {
   // f64 arithmetic — IEEE-754 semantics match JS number math, so plain
   // JS operators give the right result including NaN / Infinity cases.
   "f64.add": (l, r) => f64Arith(l, r, (a, b) => a + b),
@@ -290,24 +293,16 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   "i32.and": (l, r) => i32Bool(l, r, (a, b) => a !== 0 && b !== 0),
   "i32.or": (l, r) => i32Bool(l, r, (a, b) => a !== 0 || b !== 0),
   "i64.eq": (l, r) => i64Cmp(l, r, (a, b) => a === b),
-  "i64.ne": (l, r) => i64Cmp(l, r, (a, b) => a !== b),
-  "i64.lt_s": (l, r) => i64Cmp(l, r, (a, b) => a < b),
-  "i64.le_s": (l, r) => i64Cmp(l, r, (a, b) => a <= b),
-  "i64.gt_s": (l, r) => i64Cmp(l, r, (a, b) => a > b),
-  "i64.ge_s": (l, r) => i64Cmp(l, r, (a, b) => a >= b),
   "i64.lt_u": (l, r) => i64Cmp(l, r, (a, b) => BigInt.asUintN(64, a) < BigInt.asUintN(64, b)),
   "i64.add": (l, r) => i64Arith(l, r, (a, b) => a + b),
-  "i64.sub": (l, r) => i64Arith(l, r, (a, b) => a - b),
-  "i64.mul": (l, r) => i64Arith(l, r, (a, b) => a * b),
   // (#3758) native i32 arithmetic — only ever emitted (see `ir/from-ast.ts`'s
   // `emitI32PureArithmetic`) for operands already proven int32-range under a
   // guard that keeps the true result f64-exact, so folding via plain JS
   // arithmetic + `| 0` wrap is exact here (see `i32Arith`'s doc comment).
   "i32.add": (l, r) => i32Arith(l, r, (a, b) => a + b),
   "i32.sub": (l, r) => i32Arith(l, r, (a, b) => a - b),
-  "i32.mul": (l, r) => i32Arith(l, r, (a, b) => a * b),
+  "i32.mul": (l, r) => i32Arith(l, r, Math.imul),
   "i32.div_s": (l, r) => ((toI32(r) ?? 0) >= 1 ? i32Arith(l, r, (a, b) => a / b) : null),
-  "i32.rem_s": (l, r) => ((toI32(r) ?? 0) >= 1 ? i32Arith(l, r, (a, b) => a % b) : null),
   "i64.rem_s": (l, r) => {
     if (l.kind !== "i64" || r.kind !== "i64" || r.value === 0n) return null;
     if (l.value === -(1n << 63n) && r.value === -1n) return null;
@@ -341,10 +336,16 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   "js.shr_u": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >>> b),
   // References are never constants.
   "ref.eq": () => null,
+  // (#8495) No constant is a pair of numbers.
+  "f64x2.add": () => null,
+  "f64x2.sub": () => null,
+  "f64x2.mul": () => null,
+  "f64x2.div": () => null,
 };
 
 function foldBinary(op: IrBinop, l: IrConst, r: IrConst, resultType: IrType | null): IrConst | null {
-  return BINARY_FOLD_TABLE[op](l, r, resultType);
+  if (Object.hasOwn(MACHINE_BINARY, op)) return foldMachineBinary(op as MachineBinop, l, r);
+  return BINARY_FOLD_TABLE[op as Exclude<IrBinop, MachineBinop>](l, r, resultType);
 }
 
 function foldUnary(op: IrUnop, rand: IrConst): IrConst | null {
@@ -384,7 +385,7 @@ function foldUnary(op: IrUnop, rand: IrConst): IrConst | null {
     case "ref.is_null":
       return null;
     default:
-      return null;
+      return Object.hasOwn(MACHINE_UNARY, op) ? foldMachineUnary(op as MachineUnop, rand) : null;
   }
 }
 
