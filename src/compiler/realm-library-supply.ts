@@ -9,6 +9,7 @@ import { ts } from "../ts-api.js";
 import {
   type GlobalObjectUse,
   holdsGlobalObjectIn,
+  namesGlobal,
   namesLibrary,
   type RealmLibrary,
 } from "../ir/realm-library/demand.js";
@@ -52,13 +53,9 @@ export const librarySupply = (
   name: string,
   text: string,
   globals: readonly string[],
-  {
-    members = [],
-    isLarge,
-    ...more
-  }: Partial<Pick<RealmLibrary, "members" | "isLarge">> & Pick<SourceSupply, "uses" | "inner"> = {},
+  { members = [], holder, isLarge, ...more }: Partial<RealmLibrary> & Pick<SourceSupply, "uses" | "inner"> = {},
 ): SourceSupply => ({
-  library: { name, globals, members, ...(isLarge && { isLarge }) },
+  library: { name, globals, members, holder, isLarge },
   kind: "source",
   text: `${text}export {};\n`,
   ...more,
@@ -105,10 +102,10 @@ export function demandedLibraries(
   dynamicCode: readonly ParsedDynamicCode[],
 ): DemandedLibraries {
   const codes = dynamicCode.map(({ code }) => code);
-  const files = [
-    ...sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName)),
-    ...codes,
-  ];
+  const ownFiles = sourceFiles.filter(
+    ({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName),
+  );
+  const files = [...ownFiles, ...codes];
   let isHeld: boolean | undefined;
   const globalObject: GlobalObjectUse = {
     absent: absentGlobals([...sourceFiles, ...codes]),
@@ -118,10 +115,13 @@ export function demandedLibraries(
   const nodesGlobalObject: GlobalObjectUse = { ...globalObject, isHeld: () => false };
   const named = supplies.filter(({ library }) => {
     const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
-    return sourceFiles.some((source) => {
-      const use = isNodeLibraryFile(source.fileName) ? nodesGlobalObject : globalObject;
-      return namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, use);
-    });
+    return (
+      sourceFiles.some((source) => {
+        const use = isNodeLibraryFile(source.fileName) ? nodesGlobalObject : globalObject;
+        return namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, use);
+      }) &&
+      (library.holder === undefined || namesGlobal(checker, ownFiles, texts, library.holder))
+    );
   });
   const used = new Set<RealmLibrarySupply>(
     named.flatMap<RealmLibrarySupply>((supply) => (supply.kind === "source" ? withUses(supply) : [supply])),
@@ -195,13 +195,23 @@ const MISSING_GLOBALS: readonly number[] = [2304, 2584, 2503];
 /** "Property 'x' does not exist on type", and with a suggestion. */
 const MISSING_MEMBERS: readonly number[] = [2339, 2551];
 
+/** The name that `diagnostic` misses, where its code is one of `codes`. */
+const missedName = (codes: readonly number[], { code, file, start = 0, length = 0 }: ts.Diagnostic) =>
+  codes.includes(code) ? file?.text.slice(start, start + length) : undefined;
+
 /** (#9157) Whether `diagnostic` misses what a library of the program defines: its types do not tell. */
-export const missesLibraryName = (
-  supplies: readonly RealmLibrarySupply[],
-  { code, file, start = 0, length = 0 }: ts.Diagnostic,
-): boolean => {
-  const kind = MISSING_GLOBALS.includes(code) ? "globals" : MISSING_MEMBERS.includes(code) ? "members" : undefined;
-  if (file === undefined || kind === undefined) return false;
-  const name = file.text.slice(start, start + length);
-  return supplies.some(({ library }) => library[kind].includes(name));
+export function missesLibraryName(supplies: readonly RealmLibrarySupply[], diagnostic: ts.Diagnostic): boolean {
+  const global = missedName(MISSING_GLOBALS, diagnostic);
+  const member = missedName(MISSING_MEMBERS, diagnostic);
+  const isOf = (holder = ""): boolean => diagnostic.file!.text.slice(0, diagnostic.start).endsWith(`${holder}.`);
+  return supplies.some(
+    ({ library: { globals, members, holder } }) =>
+      (global !== undefined && globals.includes(global)) ||
+      (member !== undefined && members.includes(member) && isOf(holder)),
+  );
+}
+
+export const missesCompiledGlobal = ({ globals = [] }: CompiledLibrary, diagnostic: ts.Diagnostic): boolean => {
+  const name = missedName(MISSING_GLOBALS, diagnostic);
+  return name !== undefined && globals.includes(name);
 };

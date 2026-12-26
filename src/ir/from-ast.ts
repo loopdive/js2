@@ -199,11 +199,14 @@ import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
 import { liftFunction } from "./functions/lifted-helper-function.js";
 import type { SealedFunction } from "./classes/sealed-callables.js";
+import { storeFields } from "./classes/sealed-instances.js";
+import type { SealedBodyApart } from "./classes/sealed-program.js";
 import {
   callFromEntry,
   enterSealedBody,
   inputsOf,
   resultTypesOf,
+  runBody,
   type SealedBody,
   type SealedSignature,
 } from "./classes/sealed-calls.js";
@@ -362,7 +365,7 @@ import {
   usesCarrierMethodCall,
   keyMayRunCode,
   memberReference,
-  storesPlainField,
+  storeMember,
   writeMember,
   type DynamicMember,
 } from "./dynamic/dynamic-member-keys.js";
@@ -4293,7 +4296,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   // receiver calls the resolver's delete helper (`lowerDynamicDelete`). Any
   // other form demotes.
   if (ts.isDeleteExpression(expr)) {
-    const deleted = lowerDelete(expr, {
+    return lowerDelete(expr, {
       builder: cx.builder,
       resolver: cx.resolver,
       funcName: cx.funcName,
@@ -4302,10 +4305,9 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       lowerIndexedArgument: (operand) => lowerIndexedArgument(operand, cx, "delete"),
       lowerKey: (operand) => lowerCarrierOperand(operand, "delete", cx),
       boxReceiver: (value, source) => boxedOperand(value, source, cx),
+      lowerChainDelete: (chain, symbol) => lowerPreparedOptionalChain(chain, cx, symbol),
       classifyIdentifier: (name) => classifyIdentifierRead(name, cx),
     });
-    if (deleted !== null) return deleted;
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
   if (ts.isYieldExpression(expr)) return lowerYield(expr, cx);
   // Prepared consumers apply their own conversions to the JS value of void.
@@ -5002,19 +5004,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
   const ordinary = lowerPreparedOrdinaryPropertyRead(expr, cx);
   if (ordinary !== null) return ordinary;
-  // #3000 — private-field read (`this.#x`). A PrivateIdentifier is not an
-  // Identifier, so the pre-#3000 guard rejected it. Private names lower to the
-  // SAME mangled struct-slot key the legacy path registers
-  // (`resolveClassMemberName`: `#x` → `__priv_x`), so the class shape / fieldIdx
-  // resolve the identical slot. Only class receivers carry private slots; on any
-  // other receiver kind the mangled name won't be found and the function
-  // demotes to legacy cleanly.
-  if (!ts.isIdentifier(expr.name) && !ts.isPrivateIdentifier(expr.name)) {
-    demoteToLegacy(
-      "property-access-unsupported",
-      `ir/from-ast: computed property access not in slice 2 (${cx.funcName})`,
-    );
-  }
+  // #3000 — a private field (`this.#x`) has the mangled struct-slot key that the legacy path registers
+  // (`resolveClassMemberName`: `#x` → `__priv_x`); on a receiver that is no class the function demotes to legacy.
   const staticField = staticPrivateFieldStorage(expr, cx);
   if (staticField) return cx.builder.emitGlobalGet(staticField.globalRef, staticField.type);
   const propName = irPrivateFieldName(expr.name);
@@ -5531,10 +5522,11 @@ function dynamicMember(
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
   const dynamic = (recvType.kind === "dynamic" || isBoxedReceiver(recvType, cx)) && cx.functionCodeStrict !== undefined;
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
-  if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
+  const sealed = cx.resolver?.sealedSites?.member(lhs);
+  const isKey = sealed || name === undefined || ts.isIdentifier(name);
+  if (!isKey || !(dynamic || (moduleVec && name !== undefined))) return undefined;
   const target = moduleVec ? boxVecToDynamic(recv, cx) : memberCarrier(recv, lhs.expression, cx);
   const sloppy = moduleVec || !cx.functionCodeStrict;
-  const sealed = cx.resolver?.sealedSites?.member(lhs);
   if (ts.isPropertyAccessExpression(lhs)) {
     const key = cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String));
     return { target, key, sloppy, sealed };
@@ -5761,8 +5753,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
     const key = sealed ? lowerSiteKey(arg, cx) : elementKey(arg, cx);
     const result = lowerExpr(rhs, cx, irDynamic());
     const member: DynamicMember = { target: carrier, key, sloppy: cx.functionCodeStrict === false, sealed };
-    const isPlain = storesPlainField(member, cx.builder.typeOf(result));
-    writeMember(cx.builder, member, isPlain ? result : boxDynamicStoreOperand(result, rhs, cx));
+    storeMember(cx.builder, member, result, () => boxDynamicStoreOperand(result, rhs, cx));
     return result;
   }
   const recvVal = asVal(recvType);
@@ -9019,11 +9010,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
   const member = ts.isPropertyAccessExpression(lhs) ? dynamicMember(lhs, recv, cx) : undefined;
   if (member) {
     const result = lowerExpr(expr.right, cx, irDynamic());
-    writeMember(
-      cx.builder,
-      member,
-      storesPlainField(member, cx.builder.typeOf(result)) ? result : boxDynamicStoreOperand(result, expr.right, cx),
-    );
+    storeMember(cx.builder, member, result, () => boxDynamicStoreOperand(result, expr.right, cx));
     return result;
   }
 
@@ -14177,7 +14164,7 @@ function lowerSkippableBody(cx: LowerCtx, lower: (branch: LowerCtx) => void): Ir
 }
 
 /** (#8587) An optional chain on the Prepared lane, the call of a parenthesized one, or `undefined` for any other expression. */
-function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx, deletes?: string): IrValueId | undefined {
   if (!isChainExpression(expr) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return undefined;
   const host = (branch: LowerCtx): OptionalChainHost => ({
     ...functionObjectLoweringHost(branch),
@@ -14185,7 +14172,7 @@ function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueI
     lowerSkippableBody: (lower) => lowerSkippableBody(branch, (inner) => lower(host(inner))),
     superReference: (callee) => superReference(callee, boundReferenceHost(branch)),
   });
-  return lowerOptionalChain(expr, host(cx));
+  return lowerOptionalChain(expr, host(cx), deletes);
 }
 
 /**
@@ -15183,6 +15170,7 @@ function liftSealedBody(
   signature: SealedSignature,
   cx: LowerCtx,
   { functionCodeStrict }: ExactClosureLoweringOptions = {},
+  { before, fields = [] }: Partial<Pick<SealedBodyApart, "before" | "fields">> = {},
 ): IrFunction {
   const { unitId, name } = liftedIdentity;
   const builder = new IrFunctionBuilder(
@@ -15203,6 +15191,7 @@ function liftSealedBody(
   const bindInputs = (): void => {
     const { self, parameters } = enterSealedBody(builder, signature, inputs);
     if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic() });
+    if (before) runBody(builder, before, self, parameters);
     fn.parameters.forEach((parameter, index) => {
       const { text } = parameter.name as ts.Identifier;
       const content = typed(signature.parameters[index]!);
@@ -15219,7 +15208,7 @@ function liftSealedBody(
   builder.openBlock();
   if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", fn, bindInputs);
   else bindInputs();
-  lowerStatementList(fn.body.statements, {
+  const inner: LowerCtx = {
     ...liftedBodyContext(cx, fn),
     ...sourceScope,
     builder,
@@ -15228,7 +15217,11 @@ function liftSealedBody(
     returnType: irDynamic(),
     functionCodeStrict,
     mutatedLets,
-  });
+  };
+  const lower = (initializer: ts.Expression) => lowerExpr(initializer, inner, irDynamic());
+  const box = (value: IrValueId, initializer: ts.Expression) => boxDynamicStoreOperand(value, initializer, inner);
+  storeFields(builder, fields, cx.resolver!.sealedSites!, () => requireThisValue(inner), { lower, box });
+  lowerStatementList(fn.body.statements, inner);
   return builder.finish();
 }
 
@@ -15241,30 +15234,36 @@ function lowerSealedDeclaration(
   options: ExactClosureLoweringOptions,
 ): void {
   const { builder, returnType } = cx;
-  addSealedBody(identity as IrLiftedFunctionArtifactIdentity, fn, signature, cx, options);
+  addSealedBody({ identity: identity as IrLiftedFunctionArtifactIdentity, signature }, fn, cx, options);
   const readThis = (): IrValueId => builder.emitDynCurrentThis(options.ambientThisStrict === true);
   const value = callFromEntry(builder, irUnitFuncRef(identity), signature, args, readThis);
   builder.terminate({ kind: "return", values: returnType ? [unboxed(builder, value, returnType)] : [] });
 }
 
-/** (#9117) The bodies of `fn` that only direct calls run. */
-function liftBodiesApart(fn: ts.Node, cx: LowerCtx, exact?: ExactClosureLoweringOptions): void {
-  for (const { identity, signature, sites } of cx.resolver?.sealedBodiesOf?.(fn)?.apart ?? []) {
-    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
-    addSealedBody(identity, fn as SealedFunction, signature, inner, exact);
+/** (#9117) The bodies that only direct calls run: those of `fn` or, (#9530) in the unit of a class's fields, theirs. */
+function liftBodiesApart(
+  fn: ts.Node,
+  cx: LowerCtx,
+  exact?: ExactClosureLoweringOptions & Pick<AstToIrOptions, "classInitializer">,
+): void {
+  const initializer = exact?.classInitializer;
+  if (initializer?.placement === "static") return;
+  for (const body of cx.resolver?.sealedBodiesOf?.(initializer?.node ?? fn)?.apart ?? []) {
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites } };
+    addSealedBody(body, fn as SealedFunction, inner, exact);
   }
 }
 
 /** Lifts a body whose unit is derived from that of `fn`. */
 function addSealedBody(
-  identity: IrLiftedFunctionArtifactIdentity,
+  body: Pick<SealedBodyApart, "identity" | "signature"> & Partial<SealedBodyApart>,
   fn: SealedFunction,
-  signature: SealedSignature,
   cx: LowerCtx,
   exact?: ExactClosureLoweringOptions,
 ): void {
+  const { identity, signature } = body;
   recordLiftedUnitProvenance(identity, cx);
-  cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn, signature, cx, exact)));
+  cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn, signature, cx, exact, body)));
   recordSourceMapDerived(cx, identity, fn);
 }
 

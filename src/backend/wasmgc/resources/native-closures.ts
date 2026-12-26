@@ -79,7 +79,20 @@ export const CLOSURE_ROOT_KEY = "closure-root";
 export function declareNativeClosureResources(
   requirements: NativeClosureDeclarationRequirements,
 ): NativeClosureDeclarationPlan {
-  return walkClosureDeclarations(requirements).plan;
+  const walk = walkClosureDeclarations(requirements);
+  issuedWalks.set(walk.plan, walk);
+  return walk.plan;
+}
+type ClosureDeclarationWalk = ReturnType<typeof walkClosureDeclarations>;
+/** The walk of each plan issued here. The plan is frozen, so it stays what its requirements declare. */
+const issuedWalks = new WeakMap<NativeClosureDeclarationPlan, ClosureDeclarationWalk>();
+/** The walk over the requirements of `plan`, which has to be the plan they declare. */
+function canonicalWalk(plan: NativeClosureDeclarationPlan): ClosureDeclarationWalk {
+  const issued = issuedWalks.get(plan);
+  if (issued) return issued;
+  const canonical = walkClosureDeclarations(plan.requirements);
+  same(plan, canonical.plan, "substituted closure declaration plan");
+  return canonical;
 }
 function walkClosureDeclarations(requirements: NativeClosureDeclarationRequirements) {
   const stepEnds: number[] = [];
@@ -237,10 +250,9 @@ export function nativeClosureReservationStepEnd(
   plan: NativeClosureDeclarationPlan,
   endRequestExclusive: number,
 ): number {
-  const canonical = walkClosureDeclarations(plan.requirements);
-  same(plan, canonical.plan, "substituted closure declaration plan");
+  const { stepEnds } = canonicalWalk(plan);
   validateCut(plan, endRequestExclusive);
-  return canonical.stepEnds[endRequestExclusive - 1]!;
+  return stepEnds[endRequestExclusive - 1]!;
 }
 
 export function instantiateNativeClosureRequirements(
@@ -248,7 +260,7 @@ export function instantiateNativeClosureRequirements(
   plan: NativeClosureDeclarationPlan,
   types: NativeDeclaredTypeTokens,
 ): NativeClosureRequirements {
-  same(plan, declareNativeClosureResources(plan.requirements), "substituted closure declaration plan");
+  canonicalWalk(plan);
   if (types.size !== plan.requirements.referenceTypeKeys.length) fail("extra declaration prerequisite");
   const referenceTypes = plan.requirements.referenceTypeKeys.map((key) => {
     const token = types.get(key);
@@ -503,8 +515,8 @@ export function reserveNativeClosureResourcesPrefix(
   endRequestExclusive: number,
 ): NativeClosureReservations {
   validateRequests(tx, requirements);
-  const canonical = walkClosureDeclarations(symbolicRequirements(requirements));
-  same(canonical.plan, expectedPlan, "substituted closure declaration plan");
+  same(expectedPlan.requirements, symbolicRequirements(requirements), "substituted closure declaration plan");
+  const canonical = canonicalWalk(expectedPlan);
   validateCut(expectedPlan, endRequestExclusive);
   const owner: ClosureOwner = {
     tx,
@@ -537,7 +549,7 @@ function advanceClosureOwner(owner: ClosureOwner, end: number): NativeClosureRes
     }
     if (!pack) fail("closure request cursor did not advance");
     owners.set(pack, owner);
-    owner.evidence = prefixEvidence(pack);
+    if (preparedValidationEnabled()) owner.evidence = prefixEvidence(pack);
     return pack;
   } catch (error) {
     owner.failed = true;

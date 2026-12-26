@@ -98,15 +98,35 @@ export function linkedModule(name) {
     .replace(/^export /gm, "");
 }
 
+/** How often each name stands in `node`. */
+function countNames(node, counts = new Map()) {
+  if (ts.isIdentifier(node)) counts.set(node.text, (counts.get(node.text) ?? 0) + 1);
+  ts.forEachChild(node, (child) => void countNames(child, counts));
+  return counts;
+}
+
+/**
+ * (#9482) `text` without the functions that nothing in it names, such as a shared one that only another library uses. The
+ * types proven for a library are those of the code that can run, so a function that never does may not fit them.
+ */
+export function withoutUnusedFunctions(text) {
+  const { statements } = ts.createSourceFile("library.js", text, ts.ScriptTarget.ESNext);
+  const counts = new Map();
+  for (const statement of statements) countNames(statement, counts);
+  const used = statements.filter((each) => !ts.isFunctionDeclaration(each) || counts.get(each.name.text) > 1);
+  if (used.length === statements.length) return text;
+  return withoutUnusedFunctions(used.map((each) => text.slice(each.pos, each.end)).join(""));
+}
+
+const linkedLibrary = (modules) => withoutUnusedFunctions(modules.map(linkedModule).join(""));
+
 /** The module that makes the binding `Temporal` a global. */
 const GLOBAL = "temporal/global";
 
 /** The library, which declares the binding `Temporal`. */
 export function linkedTemporalLibrary() {
-  return TEMPORAL_MODULES.filter((name) => name !== GLOBAL)
-    .map(linkedModule)
-    .join("");
+  return linkedLibrary(TEMPORAL_MODULES.filter((name) => name !== GLOBAL));
 }
 
 /** The library as a program takes it: a script that defines the global `Temporal`. */
-export const temporalGlobalLibrary = () => TEMPORAL_MODULES.map(linkedModule).join("");
+export const temporalGlobalLibrary = () => linkedLibrary(TEMPORAL_MODULES);
