@@ -3,7 +3,11 @@ import * as path from "path";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
 import { rewriteCjsRequire } from "./cjs-rewrite.js";
-import { foldStandaloneProcessEnv, foldStandaloneProcessEnvBranches } from "./cjs-standalone-env-fold.js";
+import {
+  foldStandaloneProcessEnv,
+  foldStandaloneProcessEnvBranches,
+  type OtherNames,
+} from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
 import { BrowserFiles, type BrowserManifest } from "./resolve/browser-files.js";
@@ -71,7 +75,7 @@ export class ModuleResolver {
    */
   readonly foldSource: (source: string, filePath: string) => string;
   /** Every `process.env` read folded, for the graph that links `require` calls itself (`cjs-loader-graph.ts`). */
-  readonly foldEnvironment: (source: string) => string;
+  readonly foldEnvironment: (source: string, others: OtherNames) => string;
   /**
    * (#6855) Resolve a bare specifier on an ESM `import` edge through the
    * package's `exports` map, as Node's ESM loader does. Standalone only: the
@@ -100,7 +104,7 @@ export class ModuleResolver {
     const isForPage = options?.platform === "web";
     this.conditions = isForPage ? PAGE_CONDITIONS : NODE_CONDITIONS;
     this.browserFiles = isForPage ? new BrowserFiles((filePath) => this.packageScope(filePath)) : undefined;
-    this.foldEnvironment = (source) => foldStandaloneProcessEnv(source, define);
+    this.foldEnvironment = (source, others) => foldStandaloneProcessEnv(source, define, others);
     this.foldSource =
       target === "standalone"
         ? (source, filePath) =>

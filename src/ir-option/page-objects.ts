@@ -90,7 +90,7 @@ const isKept = (target, key) =>
   typeof key === "symbol" ||
   (key in target && ((key !== "toString" && !written.has(key)) || isAdded(target, key)));
 
-const askAbout = (operation, target, key) => ask(operation, target.${B}id, key, []);
+const askAbout = (operation, target, key) => askEmpty(operation, target.${B}id, key);
 
 /** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
 const stores = [];
@@ -105,14 +105,14 @@ ${found}    if (isKept(target, key)) return Reflect.get(target, key, receiver);
   set(target, key, value, receiver) {
 ${set}    const isOfPage = !isKept(target, key) && ((written.get(key) === false && !isOwn(value)) || askAbout(${operation("takes")}, target, key));
     if (!isOfPage) return Reflect.set(target, key, value, receiver);
-    ask(${operation("set")}, target.${B}id, key, [toPage(value)]);
+    askOne(${operation("set")}, target.${B}id, key, toPage(value));
     return true;
   },
   has: (target, key) => (isKept(target, key) ? key in target : askAbout(${operation("has")}, target, key)),
   deleteProperty(target, key) {
     const isCovered = isKept(target, key);
     const isDeleted = Reflect.deleteProperty(target, key);
-    return typeof key === "symbol" ? isDeleted : isDeleted && ask(${operation("delete")}, target.${B}id, key, [isCovered]);
+    return typeof key === "symbol" ? isDeleted : isDeleted && askOne(${operation("delete")}, target.${B}id, key, isCovered);
   },
   ownKeys: (target) => [...new Set([...askAbout(${operation("keys")}, target, ""), ...Reflect.ownKeys(target)])],
   getOwnPropertyDescriptor(target, key) {
