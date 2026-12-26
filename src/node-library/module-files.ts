@@ -25,10 +25,10 @@ import {
 import { PROCESS } from "./module-names.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
-import { type ProvidedModule, suffices } from "./provided-modules.js";
+import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
 import { LIBRARY_FILE, moduleFile } from "../shared/contracts/node-library-files.js";
-import { shippedModule } from "./shipped-modules.js";
+import { hasNodeGlobals, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
 
 /** What a file takes of a module. */
 interface Taking {
@@ -49,7 +49,7 @@ interface NodeImport extends Taking {
   readonly id: string;
 }
 
-/** The globals of a command that Node's modules are, or have as a `member`, each with the import that says the same. */
+/** The globals of Node that its modules are, or have as a `member`, each with the import that says the same. */
 const GLOBALS: readonly { name: string; id: string; member?: string; statement: string }[] = [
   { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
   { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
@@ -70,14 +70,6 @@ export interface ProgramFiles {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-export interface NodeImportOptions {
-  /**
-   * For a WASI command: what its environment has of the module by itself, or undefined for a module it has not. Node's own
-   * module stands where the program takes more.
-   */
-  readonly provided?: (specifier: string) => ProvidedModule | undefined;
-}
-
 /** The members that `statement` takes by name; a namespace takes those that are read of it. */
 function takenNames(statement: ModuleStatement, members: NodeImport["members"]): readonly string[] {
   if (takesNamespace(statement)) return members === "all" ? [] : [...members];
@@ -95,7 +87,7 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 }
 
 /** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
-function nodeImports(name: string, { files, resolutions }: ProgramFiles, isCommand: boolean): NodeImport[] {
+function nodeImports(name: string, { files, resolutions }: ProgramFiles, options: NodeImportOptions): NodeImport[] {
   if (name.endsWith(".json")) return [];
   const answered = (specifier: string): boolean =>
     resolutions
@@ -107,7 +99,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, isComma
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = shippedModule(specifier.text, isCommand);
+    const id = shippedModule(specifier.text, options.provided !== undefined);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
@@ -123,7 +115,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, isComma
       },
     ];
   });
-  if (!isCommand) return imports;
+  if (!hasNodeGlobals(options)) return imports;
   const globals = GLOBALS.flatMap(({ id, name: global, member, statement }): NodeImport[] => {
     if (!files[name]!.includes(global) || !readsGlobal(source, global)) return [];
     const members = member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
@@ -178,7 +170,7 @@ function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string
 const withoutScheme = (specifier: string): string => specifier.replace(/^node:/, "node|");
 
 /** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
-export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptions): ProgramFiles {
+export function joinNodeModules(program: ProgramFiles, options: NodeImportOptions = {}): ProgramFiles {
   const taken = new Map<string, TakenModule>();
   const uses: ModuleUses = new Map();
   const files = { ...program.files };
@@ -188,9 +180,9 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
     files[file] += `\n${statement} ${JSON.stringify(target)};\n`;
     resolutions[file] = { ...resolutions[file], [target]: target };
   };
-  const isCommand = options?.provided !== undefined;
+  const isCommand = options.provided !== undefined;
   const imports = Object.keys(program.files).flatMap((file) =>
-    nodeImports(file, program, isCommand).map((taking) => ({ file, ...taking })),
+    nodeImports(file, program, options).map((taking) => ({ file, ...taking })),
   );
   const take = (id: string, { members, names, whole, typeOnly }: Taking): void => {
     if (!typeOnly) addUse(uses, id, members);
@@ -201,7 +193,7 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
       typeOnly: typeOnly && known?.typeOnly !== false,
     });
   };
-  for (const { file, place, id, ...taking } of notProvided(imports, options?.provided)) {
+  for (const { file, place, id, ...taking } of notProvided(imports, options.provided)) {
     take(id, taking);
     if (typeof place === "string") {
       append(file, place, moduleFile(id));
