@@ -1737,7 +1737,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     );
   for (const [name, storage] of names) {
     if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
-    if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
+    const home = cx.resolver?.oneRunHome?.(name, body);
+    if (home) cx.builder.emitGlobalSet(home.globalRef, cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
+    else if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindHoistedSlot(name, body, cx);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
@@ -1823,8 +1825,11 @@ function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], c
       declaration.name!,
       functionObjectLoweringHost(cx),
     );
-    const binding = cx.scope.get(declaration.name!.text);
-    if (binding?.kind === "mappedParameter") argumentObject.writeParameter(binding.cell, value, cx.builder);
+    const { text } = declaration.name!;
+    const home = cx.resolver?.oneRunHome?.(text, declaration.parent);
+    const binding = cx.scope.get(text);
+    if (home) cx.builder.emitGlobalSet(home.globalRef, value);
+    else if (binding?.kind === "mappedParameter") argumentObject.writeParameter(binding.cell, value, cx.builder);
     else cx.builder.emitRefCellSet((binding as { readonly value: IrValueId }).value, value);
   }
 }

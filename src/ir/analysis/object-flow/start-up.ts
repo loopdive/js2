@@ -1,8 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9083) The shape of start-up code: the statements that run one after the other, and what they do for certain.
+//
+// (#9658) They are those at the top of a file, and those in the body of `(function () { … })();` among them.
 import type ts from "typescript";
+import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
+import { nodesOf } from "../../../shared/syntax-nodes.js";
 import type { FunctionNode } from "./source-index.js";
 
 /** Code that runs at another time than what is around it: a function, or the fields and static blocks of a class. */
@@ -20,11 +24,42 @@ export function codeAround(node: ts.Node): ts.Node | undefined {
   return undefined;
 }
 
-/** The statement at the top of the file that `node` runs with, unless a function or a class runs it. */
+/** The body of the function that `statement` only calls, where nothing else can call it, and it runs to its end. */
+export function bodyRunBy(statement: ts.Node): ts.Block | undefined {
+  const call = api.isExpressionStatement(statement) && skipOuterExpressions(statement.expression);
+  const fn = call && api.isCallExpression(call) ? skipOuterExpressions(call.expression) : undefined;
+  if (!fn || !api.isFunctionExpression(fn) || fn.name || fn.asteriskToken || fn.modifiers?.length) return undefined;
+  return canReturn(fn.body) || usesArguments(fn) ? undefined : fn.body;
+}
+
+/** Whether the function uses its `arguments`, whose `callee` it is, so that any code can call it with them. */
+export const usesArguments = (fn: ts.FunctionExpression): boolean =>
+  [...fn.parameters, fn.body].some((part) => nodesOf(part, isArguments, hasOwnArguments).length > 0);
+
+const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.text === "arguments";
+const hasOwnArguments = (node: ts.Node): boolean => api.isFunctionLike(node) && !api.isArrowFunction(node);
+
+const inOrder = new WeakMap<ts.Block, boolean>();
+
+/** Whether the statements of `node` are start-up code, which runs once and in their order. */
+export function runsInOrder(node: ts.Node): node is ts.SourceFile | ts.Block {
+  if (!api.isBlock(node) || !api.isFunctionExpression(node.parent)) return api.isSourceFile(node);
+  if (!inOrder.has(node)) {
+    const statement = api.findAncestor(node.parent, api.isStatement)!;
+    inOrder.set(node, runsInOrder(statement.parent) && bodyRunBy(statement) === node);
+  }
+  return inOrder.get(node)!;
+}
+
+/** All start-up statements among `statements`, in their order. */
+export const startUpStatements = (statements: readonly ts.Statement[]): readonly ts.Statement[] =>
+  statements.flatMap((statement) => [statement, ...startUpStatements(bodyRunBy(statement)?.statements ?? [])]);
+
+/** The start-up statement that `node` runs with, unless a function or a class runs it. */
 export function statementAtTop(node: ts.Node): ts.Node | undefined {
   for (let at = node; ; at = at.parent) {
     if (runsApart(at)) return undefined;
-    if (api.isSourceFile(at.parent)) return at;
+    if (runsInOrder(at.parent)) return at;
   }
 }
 

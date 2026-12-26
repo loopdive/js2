@@ -7,7 +7,7 @@ import { ts as api } from "../../../ts-api.js";
 import { suspends } from "../loop-counter.js";
 import { isInside } from "../loop-shape.js";
 import type { FunctionNode } from "./source-index.js";
-import { runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
+import { runsApart, runsInOrder, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
 /** One call, and what the code inside the function means in it. */
 export interface Context {
@@ -84,7 +84,8 @@ export class Contexts {
     for (let at = node.parent; at; at = at.parent) {
       if (at === context?.fn)
         return isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, isRunOnce));
-      if (api.isIterationStatement(at, false) || runsApart(at)) return false;
+      const isStartUp = api.isFunctionExpression(at) && runsInOrder(at.body);
+      if (api.isIterationStatement(at, false) || (runsApart(at) && !isStartUp)) return false;
     }
     return true;
   }

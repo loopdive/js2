@@ -7,7 +7,9 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
+import { HELD_OBJECT_STATICS } from "../../../runtime/contracts/native-realm-catalog.js";
 import { isNullish, isPrimitive, type Known, NONE, type Type } from "./known.js";
+import type { AbstractObject } from "./objects.js";
 
 const { SyntaxKind } = api;
 
@@ -172,4 +174,30 @@ export function decided(condition: ts.Expression, valueAt: ValueAt): boolean | u
   }
   const answers = questionsOf(node).map((question) => common(question, valueAt));
   return answers.find((answer) => answer !== undefined);
+}
+
+/**
+ * (#9658) `!(Object.defineProperty instanceof Function) && …`, as a file asks that brings its own for an engine without
+ * it. Where the name still holds the function of the runtime, that is false.
+ */
+export function asksForHeldFunction(condition: ts.Expression, valueAt: ValueAt): boolean {
+  const node = skipOuterExpressions(condition);
+  if (api.isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken)
+    return asksForHeldFunction(node.left, valueAt);
+  if (!api.isPrefixUnaryExpression(node) || node.operator !== SyntaxKind.ExclamationToken) return false;
+  const test = skipOuterExpressions(node.operand);
+  if (!api.isBinaryExpression(test) || test.operatorToken.kind !== SyntaxKind.InstanceOfKeyword) return false;
+  const held = builtInOf(valueAt(test.left));
+  const isPlain = held !== undefined && pathOf(builtInOf(held.prototypes)) === "Function.prototype";
+  return isPlain && HELD.has(pathOf(held)!) && pathOf(builtInOf(valueAt(test.right))) === "Function";
+}
+
+const HELD: ReadonlySet<string> = new Set(HELD_OBJECT_STATICS.map((name) => `Object.${name}`));
+
+const pathOf = (builtIn: AbstractObject | undefined): string | undefined => builtIn?.origin.at as string | undefined;
+
+/** The built-in object that is the only value. */
+function builtInOf({ types, open }: Known): AbstractObject | undefined {
+  const [only, ...others] = types;
+  return !open && others.length === 0 && typeof only === "object" && only.isBuiltIn ? only : undefined;
 }

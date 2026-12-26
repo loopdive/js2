@@ -17,6 +17,7 @@ import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
+import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
 import { hasDirectText, type SealedAddend } from "./sealed-addends.js";
 import { codeOf, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
@@ -89,6 +90,8 @@ export interface SealedFacts extends SealedView {
   readonly constructors: readonly SealedConstructor[];
   /** The functions that a direct call or `new` runs, each with what holds in its body. */
   readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
+  /** (#9658) The names that need a global, because those functions close over them. */
+  readonly oneRun: readonly NameOfOneRun[];
   /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
   holdsScalar(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
@@ -103,11 +106,16 @@ export interface SealedFacts extends SealedView {
 
 const MOST_GENERAL = 4;
 
-export function sealedFacts(known: KnownTypes): SealedFacts {
-  const { flow } = known;
+/** `hasGlobals`: whether names of functions that run once can get globals (`names-of-one-run.ts`). */
+export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
+  const { flow } = types;
   const { contexts, functions } = flow;
-  const arrays = provenArrays(known);
-  const layouts = sealedLayouts(known, arrays);
+  const arrays = provenArrays(types);
+  const layouts = sealedLayouts(types, arrays);
+  const oneRun = hasGlobals ? namesOfOneRun(types, layouts) : [];
+  const inGlobals = new Set<ts.Declaration>(oneRun.flatMap(({ declarations }) => declarations));
+  const isAtTop = (declaration: ts.Declaration): boolean => inGlobals.has(declaration) || types.isAtTop(declaration);
+  const known: KnownTypes = { ...types, isAtTop };
   const places = placesIn(...known.sources);
 
   /** Whether the callee is one known function, never undefined or null, and no argument is spread. */
@@ -269,6 +277,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
     ...all,
     constructors: constructors.all,
     bodies,
+    oneRun,
     holdsScalar(local) {
       const { kind, nullable } = all.typeOfLocal(local);
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");

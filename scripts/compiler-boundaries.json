@@ -9851,6 +9851,14 @@
       "nextBoundary": "The typed bodies and entries of sealed programs (#9045); moves with sealed-instances.ts."
     },
     {
+      "path": "src/ir/classes/names-of-one-run.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9658",
+      "nextBoundary": "The names of functions that run once (#9658); moves with sealed-program.ts."
+    },
+    {
       "path": "src/ir/classes/sealed-addends.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

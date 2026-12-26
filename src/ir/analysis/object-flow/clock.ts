@@ -8,7 +8,7 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
-import type { Turn } from "./start-up.js";
+import { runsInOrder, startUpStatements, type Turn } from "./start-up.js";
 
 export const BEFORE_THE_FILE = -1;
 export const AFTER_THE_FILE = Number.POSITIVE_INFINITY;
@@ -28,7 +28,8 @@ export class Clock {
     let start = 0;
     for (const source of sources) {
       this.#starts.set(source, start);
-      for (const statement of source.statements) this.#storing.set(start + statement.pos + LAST, statement);
+      for (const statement of startUpStatements(source.statements))
+        this.#storing.set(start + statement.pos + LAST, statement);
       start += source.end + 1;
     }
   }
@@ -91,6 +92,5 @@ export class Clock {
   }
 }
 
-/** The statement at the top of the file that `node` is part of. */
-export const topStatementOf = (node: ts.Node): ts.Node =>
-  api.findAncestor(node, ({ parent }) => api.isSourceFile(parent))!;
+/** The start-up statement that `node` is part of. */
+export const topStatementOf = (node: ts.Node): ts.Node => api.findAncestor(node, ({ parent }) => runsInOrder(parent))!;

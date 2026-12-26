@@ -17,6 +17,7 @@ import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
+import { isScopeOfOneRun } from "./names-of-one-run.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
 /** (#9150) A constructor or method of a class too: `codeOf` a class is its constructor. */
@@ -173,7 +174,7 @@ function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
 
 /** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
 const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
-  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
+  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && isScopeOfOneRun(fn.parent);
 
 const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
   (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) &&

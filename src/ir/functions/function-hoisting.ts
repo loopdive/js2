@@ -77,6 +77,15 @@ export function bodyVarBinding(
     : undefined;
 }
 
+type HomeResolver = Pick<IrFromAstResolver, "createsFunctionObjects" | "oneRunHome">;
+
+/** (#9658) Whether the `var` is one of a function that runs once, whose entry has set the global that holds it. */
+function livesInGlobal({ name, parent }: ts.VariableDeclaration, resolver: HomeResolver | undefined): boolean {
+  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent)) return false;
+  const body = enclosingFunctionBody(parent);
+  return body !== undefined && resolver?.oneRunHome?.(name.text, body) !== undefined;
+}
+
 /**
  * Prepared lists may stop at a throw as well as a return. A with record hides its consulted names
  * from the local scope, but a var still belongs to the enclosing function, even on an untaken path.
@@ -87,7 +96,7 @@ export function executableStatements(
   statements: readonly ts.Statement[],
   cx: {
     readonly scope: ReadonlyMap<string, ScopeBinding>;
-    readonly resolver?: LaneResolver;
+    readonly resolver?: HomeResolver;
     readonly objectEnvironment?: ObjectEnvironment<ReadonlyMap<string, ScopeBinding>>;
   },
   nested: boolean,
@@ -97,7 +106,7 @@ export function executableStatements(
   return statementsThroughReturn(
     statements,
     (d) => {
-      if (matchingVarBinding(d, cx.scope)?.bodyVar !== undefined) return true;
+      if (matchingVarBinding(d, cx.scope)?.bodyVar !== undefined || livesInGlobal(d, cx.resolver)) return true;
       if (!prepared) return false;
       if (sharesSimpleParameter(d)) return true;
       for (let env = cx.objectEnvironment; env; env = env.outer)
@@ -115,9 +124,9 @@ export function executableStatements(
  */
 export function writesExistingBinding(
   d: ts.VariableDeclaration,
-  { scope, resolver }: { readonly scope: ReadonlyMap<string, ScopeBinding>; readonly resolver?: LaneResolver },
+  { scope, resolver }: { readonly scope: ReadonlyMap<string, ScopeBinding>; readonly resolver?: HomeResolver },
 ): boolean {
-  if (matchingVarBinding(d, scope)) return true;
+  if (matchingVarBinding(d, scope) || livesInGlobal(d, resolver)) return true;
   return (
     onPreparedDynamicLane(resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d) || sharesSimpleParameter(d))
   );

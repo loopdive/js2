@@ -1390,7 +1390,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input, moduleExports) : undefined;
+    const sealedFacts = sealedProgramFacts(own, input, moduleExports, !sourceMapRequest);
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
@@ -1512,7 +1512,7 @@ function prepareInitializedSources(
     );
     const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
     addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...templates.values()]);
-    const storage = { startup, globalById, sourceMapRequest };
+    const storage = { startup, globalById, globalByDeclaration, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);

@@ -35,7 +35,7 @@ import {
   UNDEFINED,
 } from "./known.js";
 import { type AbstractObject, ANY, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
-import { constantText, decided } from "./conditions.js";
+import { asksForHeldFunction, constantText, decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
@@ -282,7 +282,8 @@ export class Evaluation {
 
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return this.flow.audit && decided(condition, this.valueOf);
+    if (this.flow.audit) return decided(condition, this.valueOf);
+    return asksForHeldFunction(condition, this.valueOf) ? false : undefined;
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {

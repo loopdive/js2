@@ -15,11 +15,12 @@ import {
 } from "../../../shared/binding-writes.js";
 import { sourceRunsDynamicCode } from "../../../shared/intrinsic-prototype-writes.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
-import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
-import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { isStoredBeforeRead } from "./first-store.js";
 import type { ProgramModules } from "./program-modules.js";
+import { runsInOrder, statementAtTop } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
@@ -144,11 +145,12 @@ function mayWriteArguments(node: ts.Identifier): boolean {
   return !(callee && api.isPropertyAccessExpression(callee) && /^(call|apply)$/.test(callee.name.text));
 }
 
-/** A statement at the top of the file declares the `var`, which holds its value or an earlier one after that. */
+/** A start-up statement declares the `var`, which holds its value or an earlier one after that. */
 export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolean {
-  return (
-    isTopLevelStatementDeclaration(variable) || storeWhereMissing(topStatementOf(variable))?.target === variable.name
-  );
+  const statement = variable.parent.parent;
+  if (api.isVariableStatement(statement) && runsInOrder(statement.parent)) return true;
+  const at = statementAtTop(variable);
+  return at !== undefined && storeWhereMissing(at)?.target === variable.name;
 }
 
 function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean, isAudit = false) {
@@ -177,10 +179,10 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
     if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
     if (!declaration.initializer)
       return !isStoredBeforeRead(declaration, index.mentions.get(declaration.name.getText()) ?? [], checker);
-    if (!isVarDeclarationList(list)) return false;
+    if (!isVarDeclarationList(list) || isStoredByTopStatement(declaration)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
-      : !isStoredByTopStatement(declaration);
+      : true;
   };
 
   const isAtTop = (declaration: ts.Declaration): boolean =>

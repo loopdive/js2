@@ -153,7 +153,7 @@ const CHANGES: Record<string, [setup: string, direct: readonly string[], after?:
   ],
   "a function that is called where it stands": [
     `(function (c) { c.prototype = Object.create(A.prototype); })(B);`,
-    ["a.get", "a.name"],
+    ALL,
   ],
   "a deleted method": [
     `${INHERIT} inherit(B, A); B.prototype.get = function () { return "own"; }; delete B.prototype.get;`,

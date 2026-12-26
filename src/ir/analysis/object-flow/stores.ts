@@ -9,7 +9,7 @@ import type { Evaluation } from "./evaluation.js";
 import { isNullish, join, keep, type Known, objectsOf, only, UNDEFINED } from "./known.js";
 import { Cell } from "./objects.js";
 import type { Certainty } from "./property-values.js";
-import { isAlwaysRunBy, statementOf } from "./start-up.js";
+import { isAlwaysRunBy, runsInOrder, statementOf } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export class Stores {
@@ -54,7 +54,7 @@ export class Stores {
     if (storeWhereMissing(topStatementOf(target))?.target === target) return "present";
     const { contexts, functions } = this.evaluation.flow;
     const statement = statementOf(target);
-    if (!statement || api.isSourceFile(statement.parent)) return statement && "stored";
+    if (!statement || runsInOrder(statement.parent)) return statement && "stored";
     const context = contexts.at(target);
     if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return undefined;
     const isRun = statementOf(context.call)?.parent === context.statement.parent && functions.isRunOnce(context);
