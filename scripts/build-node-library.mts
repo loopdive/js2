@@ -14,8 +14,10 @@ import { fileURLToPath } from "node:url";
 import { format, resolveConfig } from "prettier";
 
 import { PROCESS_MODULES } from "../src/node-library/command-process.ts";
+import { LEAN_PARTS } from "../src/node-library/lean-http.ts";
 import { shippedFiles, wholeModules } from "../src/node-library/library-text.ts";
 import { SHIPPED_MODULES } from "../src/node-library/shipped-modules.ts";
+import { WASI_PARTS } from "../src/node-library/wasi-library.ts";
 import { NodeLibrary, standInsHash } from "./node-lib/lib-source.mts";
 import { checkMembers, moduleMembers, provides } from "./node-lib/program.mts";
 import { withoutComments } from "./node-lib/without-comments.mts";
@@ -43,7 +45,8 @@ function generated(): string {
     "loader",
     "process",
     ...[...asked].sort().map((name) => `bindings/${name}`),
-    ...library.wasiParts(),
+    ...library.partsIn(LEAN_PARTS),
+    ...library.partsIn(WASI_PARTS),
   ];
   const constant = (name: string, entries: readonly (readonly [string, string])[]): string =>
     `export const ${name}: Readonly<Record<string, string>> = {\n${entries

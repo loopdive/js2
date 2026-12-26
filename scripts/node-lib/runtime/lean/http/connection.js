@@ -3,6 +3,7 @@
 // One connection of a client: reads its requests one after the other and collects what goes back. To the program it is
 // the `socket` of a request. What comes and goes are byte texts (`bytes.js`).
 const { Emitter, emitError } = requireBuiltin("lean/http/events");
+const { changed } = requireBuiltin("lean/http/host");
 const { readHead } = requireBuiltin("lean/http/head");
 const { later } = requireBuiltin("lean/http/jobs");
 const { IncomingMessage, abort, addToBody, completeBody, dump } = requireBuiltin("lean/http/request");
@@ -82,10 +83,12 @@ Connection.prototype.take = function () {
 
 Connection.prototype.send = function (bytes) {
   if (this.destroyed) return;
+  if (this.output === "") changed(this);
   this.output = this.output === "" ? bytes : this.output + bytes;
 };
-Connection.prototype.hasRoom = function () {
-  return this.isHostReady && this.output.length < ROOM;
+/** `more`: how much is about to come besides. */
+Connection.prototype.hasRoom = function (more) {
+  return this.isHostReady && this.output.length + more < ROOM;
 };
 Connection.prototype.keepAliveLines = function () {
   return this.server.keepAliveLines();
@@ -103,6 +106,7 @@ Connection.prototype.endAnswer = function () {
 Connection.prototype.destroy = function (error) {
   if (this.destroyed) return this;
   this.destroyed = true;
+  changed(this);
   if (this.request !== undefined && !this.request.complete) abort(this.request);
   if (this.response !== undefined) abandon(this.response);
   this.server.remove(this);

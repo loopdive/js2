@@ -25,6 +25,7 @@ import {
   openModule,
   position,
   replaceBody,
+  signatureAt,
 } from "../host-functions.js";
 import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
@@ -110,7 +111,7 @@ class CommandModule {
     this.#prints = this.#exported(PREPARE) !== undefined;
     if (module.tags.length > 1) throw new Error("wasi command: the program must throw all its values with one tag");
     const [tag] = module.tags;
-    this.#thrown = tag && (module.types[tag.typeIdx] as FuncTypeDef).params;
+    this.#thrown = tag && signatureAt(module, tag.typeIdx).params;
   }
 
   build(): void {
@@ -324,9 +325,9 @@ class CommandModule {
     { before = [], onThrow }: { before?: Instr[]; onThrow?: Instr[] },
   ): WasmExport {
     if (flushed.length === 0 && before.length === 0 && onThrow === undefined) return { name, desc };
-    const { types, functions, imports } = this.#module;
+    const { functions, imports } = this.#module;
     const callee = functions[physicalFunctionIndex(this.#module, desc.index) - imports.length]!;
-    const { params, results } = types[callee.typeIdx] as FuncTypeDef;
+    const { params, results } = signatureAt(this.#module, callee.typeIdx);
     const body: Instr[] = [
       ...before,
       ...params.map((_, index): Instr => ({ op: "local.get", index })),

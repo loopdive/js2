@@ -7349,6 +7349,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/node-library/lean-http.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9648",
+      "nextBoundary": "Which node:http a WASI command gets, and the files of the lean one (#9648); program text, moves with module-files.ts."
+    },
+    {
       "path": "src/node-library/library-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

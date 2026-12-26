@@ -57,8 +57,9 @@ export const isNodeLibraryFile = (name: string): boolean => /^<node-(library|mod
 
 const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
 
-export const mayReadProcess = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => /\bprocess\b/.test(text));
+/** Whether a text of `files` may read a global that only Node has. */
+export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
+  Object.values(files).some((text) => /\b(Buffer|process)\b/.test(text));
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>

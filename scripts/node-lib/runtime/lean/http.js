@@ -5,15 +5,16 @@
 const { coded } = requireBuiltin("lean/http/errors");
 const { Connection, checkTime } = requireBuiltin("lean/http/connection");
 const { ServerEmitter } = requireBuiltin("lean/http/events");
+const { begin, end } = requireBuiltin("lean/http/host");
 const { later } = requireBuiltin("lean/http/jobs");
 const { IncomingMessage } = requireBuiltin("lean/http/request");
 const { ServerResponse } = requireBuiltin("lean/http/response");
+const { methods } = internalBinding("http/methods");
 const { STATUS_CODES } = requireBuiltin("lean/http/status-codes");
 
 const TIME_BETWEEN_CHECKS = 1000;
-
-/** The servers that listen, for the host. */
-const listening = [];
+const METHODS = methods.toSorted();
+const maxHeaderSize = 16384;
 
 function Server(options) {
   ServerEmitter.call(this);
@@ -43,7 +44,7 @@ Server.prototype.listen = function (port, ...rest) {
   const callback = rest.find((value) => typeof value === "function") ?? port;
   if (typeof callback === "function") this.once("listening", callback);
   this.listening = true;
-  listening.push(this);
+  begin(this);
   later(() => this.emit("listening"));
   return this;
 };
@@ -58,8 +59,7 @@ Server.prototype.close = function (callback) {
       callback(wasListening ? undefined : coded(Error, "ERR_SERVER_NOT_RUNNING", "Server is not running.")),
     );
   this.listening = false;
-  const index = listening.indexOf(this);
-  if (index >= 0) listening.splice(index, 1);
+  if (wasListening) end(this);
   this.closeIdleConnections();
   if (this.connections.length === 0) later(() => this.emit("close"));
   return this;
@@ -117,11 +117,10 @@ function createServer(options, listener) {
 
 module.exports = {
   IncomingMessage,
-  METHODS: internalBinding("http_parser").methods.toSorted(),
+  METHODS,
   STATUS_CODES,
   Server,
   ServerResponse,
   createServer,
-  listening,
-  maxHeaderSize: 16384,
+  maxHeaderSize,
 };

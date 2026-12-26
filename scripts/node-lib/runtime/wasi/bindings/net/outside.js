@@ -8,7 +8,7 @@ const { library } = requireBuiltin;
 const { watch } = library.internalBinding("net/readiness");
 const { calls, ERROR, WORDS, BYTES, BYTES_SIZE, load, loadBytes, loadWord, storeBytes, storeNumber } =
   library.internalBinding("wasi");
-const uv = library.internalBinding("uv");
+const { UV_ECONNRESET, UV_EOF, UV_EPIPE } = library.internalBinding("uv");
 const { setTimeout } = library.internalBinding("timers");
 
 const FIRST_DESCRIPTOR = 3;
@@ -69,7 +69,7 @@ class HostSocket {
       const length = Math.min(bytes.length - taken, BYTES_SIZE);
       storeBytes(BYTES, bytes, taken, length);
       const size = move("fd_write", this.#descriptor, length);
-      if (size === FAILED) return uv.UV_EPIPE;
+      if (size === FAILED) return UV_EPIPE;
       if (size === NOT_READY) this.#isFull = true;
       else taken += size;
     }
@@ -95,7 +95,7 @@ class HostSocket {
     if (size > 0) this.#end.receive(loadBytes(BYTES, size));
     else if (size !== NOT_READY) {
       this.#hasReadAll = true;
-      this.#end.finish(size === 0 ? uv.UV_EOF : uv.UV_ECONNRESET);
+      this.#end.finish(size === 0 ? UV_EOF : UV_ECONNRESET);
     }
     this.flush();
   }
@@ -137,7 +137,9 @@ class GivenSocket {
 }
 
 let sockets;
-module.exports.listenOutside = (server, makeSocket) => {
+function listenOutside(server, makeSocket) {
   sockets ??= [...givenSockets()].map((descriptor) => new GivenSocket(descriptor));
   sockets.find(({ isFree }) => isFree)?.serve(server, makeSocket);
-};
+}
+
+module.exports = { listenOutside };

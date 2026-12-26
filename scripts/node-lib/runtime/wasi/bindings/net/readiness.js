@@ -97,9 +97,11 @@ class Watch {
   }
 }
 
-module.exports.watch = (descriptor, onRead, onWrite) => {
-  const watch = new Watch(descriptor, onRead, onWrite);
-  watched.add(watch);
+function watch(descriptor, onRead, onWrite) {
+  const added = new Watch(descriptor, onRead, onWrite);
+  watched.add(added);
   if (keeper === undefined) watchHandles(keep);
-  return watch;
-};
+  return added;
+}
+
+module.exports = { watch };

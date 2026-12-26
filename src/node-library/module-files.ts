@@ -13,6 +13,7 @@ import { ts } from "../ts-api.js";
 import { commandProcess, usesProcess } from "./command-process.js";
 import { readsGlobal } from "./global-reads.js";
 import { MEMBERS } from "./generated/node-files.js";
+import { HTTP, isLeanEnough, leanHttpFiles, leanHttpModule, namesBuffer } from "./lean-http.js";
 import { libraryText } from "./library-text.js";
 import {
   elementMember,
@@ -26,13 +27,10 @@ import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { type ProvidedModule, suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
-import { LIBRARY_FILE, mayReadProcess, moduleFile, shippedModule } from "./shipped-modules.js";
+import { LIBRARY_FILE, moduleFile, shippedModule } from "./shipped-modules.js";
 
-interface NodeImport {
-  readonly source: ts.SourceFile;
-  /** Absent for a file that reads the global `process`. */
-  readonly specifier?: ts.StringLiteral;
-  readonly id: string;
+/** What a file takes of a module. */
+interface Taking {
   /** What the file takes of the module, by all its imports of that name. */
   readonly members: ReadonlySet<string> | "all";
   /** The members it exports to the file by name. */
@@ -42,6 +40,19 @@ interface NodeImport {
   /** Whether it is erased, as `import type` is, so that nothing of the module runs for it. */
   readonly typeOnly: boolean;
 }
+
+interface NodeImport extends Taking {
+  readonly source: ts.SourceFile;
+  /** Absent for a file that reads the module, or a member of it, as a global. */
+  readonly specifier?: ts.StringLiteral;
+  readonly id: string;
+}
+
+/** The globals of a command that Node's modules are, or have as a `member`, each with the import that says the same. */
+const GLOBALS: readonly { name: string; id: string; member?: string; statement: string }[] = [
+  { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
+  { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
+];
 
 /** What a program takes of one module. */
 interface TakenModule {
@@ -110,10 +121,13 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, isComma
       },
     ];
   });
-  if (!isCommand || !mayReadProcess({ [name]: files[name]! }) || !readsGlobal(source, PROCESS)) return imports;
-  const members = (uses ?? moduleUsesOf(name, files[name]!)).get(PROCESS);
-  if (members === undefined) return imports;
-  return [...imports, { source, id: PROCESS, members, names: [], whole: false, typeOnly: false }];
+  if (!isCommand) return imports;
+  const globals = GLOBALS.flatMap(({ id, name: global, member }): NodeImport[] => {
+    if (!files[name]!.includes(global) || !readsGlobal(source, global)) return [];
+    const members = member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
+    return members ? [{ source, id, members, names: member ? [member] : [], whole: false, typeOnly: false }] : [];
+  });
+  return [...imports, ...globals];
 }
 
 /** `imports` without those of a module that the environment has with all that they take of it. */
@@ -174,7 +188,7 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
   const imports = Object.keys(program.files).flatMap((file) =>
     nodeImports(file, program, isCommand).map((taking) => ({ file, ...taking })),
   );
-  for (const { file, specifier, id, members, names, whole, typeOnly } of notProvided(imports, options?.provided)) {
+  const take = (id: string, { members, names, whole, typeOnly }: Taking): void => {
     if (!typeOnly) addUse(uses, id, members);
     const known = taken.get(id);
     taken.set(id, {
@@ -182,8 +196,11 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
       whole: whole || known?.whole === true,
       typeOnly: typeOnly && known?.typeOnly !== false,
     });
+  };
+  for (const { file, specifier, id, ...taking } of notProvided(imports, options?.provided)) {
+    take(id, taking);
     if (specifier === undefined) {
-      append(file, `import ${id} from`, moduleFile(id));
+      append(file, GLOBALS.find((global) => global.id === id)!.statement, moduleFile(id));
       continue;
     }
     const start = specifier.end - specifier.text.length - 1;
@@ -192,10 +209,20 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
     resolutions[file] = { ...resolutions[file], [withoutScheme(specifier.text)]: moduleFile(id) };
   }
   if (taken.size === 0) return program;
+  const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
+  const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
+  const http = uses.get(HTTP);
+  if (http && isLeanEnough(http, uses.keys(), program.files)) {
+    uses.delete(HTTP);
+    const hasNodesBuffer = namesBuffer(words);
+    if (hasNodesBuffer)
+      take("buffer", { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });
+    Object.assign(files, leanHttpFiles(library, hasNodesBuffer));
+    files[moduleFile(HTTP)] = leanHttpModule(new Set([...http, ...taken.get(HTTP)!.names]));
+    taken.delete(HTTP);
+  }
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   if (uses.size > 0) {
-    const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
-    const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
     const ownProcess = isCommand ? commandProcess(uses) : undefined;
     const taking = new Map([...(ownProcess?.modules ?? []), ...uses]);
     const text = libraryText(library, taking, (name) => words.has(name), ownProcess?.parts);

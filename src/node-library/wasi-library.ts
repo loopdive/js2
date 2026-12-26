@@ -22,7 +22,7 @@ calls: {
 ${CALLS.join("")}},
 load: (address) => ${VALUE_BRIDGE_PREFIX}load(address),
 WORDS, BYTES, BYTES_SIZE, loadWord, loadBytes, storeNumber, storeBytes,
-ERROR, check, locate, storePath, readBytes, writeBytes, decode, encode,
+ERROR, check, locate, storePath, readBytes, writeBytes, decode, encode, Buffer,
 programArguments, programEnvironment, exitCommand: exit,
 CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE, APPEND, MAY_READ, MAY_WRITE, MAY_ASK,
 };

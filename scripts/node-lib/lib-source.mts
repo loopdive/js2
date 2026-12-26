@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LibraryFiles } from "../../src/node-library/library-file.ts";
-import { WASI_PARTS } from "../../src/node-library/wasi-library.ts";
 
 export { COMPUTED_SPECIFIER, type LibraryFile, libraryFacts } from "../../src/node-library/library-file.ts";
 
@@ -45,9 +44,9 @@ export class NodeLibrary extends LibraryFiles {
     return scripts(join(RUNTIME, "bindings"));
   }
 
-  /** The parts that a WASI command has in place of others. */
-  wasiParts(): string[] {
-    return scripts(join(RUNTIME, WASI_PARTS)).map((name) => WASI_PARTS + name);
+  /** The parts of js2 in the directory `path`. */
+  partsIn(path: string): string[] {
+    return scripts(join(RUNTIME, path)).map((name) => path + name);
   }
 
   ids(): string[] {
