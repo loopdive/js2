@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7354 O1 — `Object.defineProperties`, `Object.create`, keys, positions, OrdinarySet over defined attributes, and
-// what stays refused or aborts, through the strict Prepared entry with the test262 runner's options. Accepted programs
-// run twice against node (its answer returns, a wrong one throws); aborts and refusals are asserted exactly.
+// what stays refused, through the strict Prepared entry with the test262 runner's options. Accepted programs run twice
+// against node (its answer returns, a wrong one throws); refusals are asserted exactly.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { CATCHES, FIELDS } from "./helpers/object-static-probes.js";
@@ -27,7 +27,6 @@ describe("#7354 O1 — Object.defineProperties and Object.create", () => {
         " out = out + (Object.defineProperties(p, 5) === p ? 'y' : 'n');",
     ],
     [
-      // (`Object.create(null)` as a program's only use of `Object` is the bounded #3518 plan's, prepare-object-create.ts.)
       "(13) a program whose only objects come from the native statics",
       // (#7350 review RV-PR7549) `n` holds an `Object.create(…)` result, a fresh object while `create` folds, so the
       // held map defines nothing on a realm object.
@@ -92,21 +91,27 @@ describe("#7354 O1 — Object.defineProperties and Object.create", () => {
 
 describe("#7354 O1 — what stays a refusal or the run-time abort", () => {
   it(
-    "(18) a spread argument and a computed static refuse by name",
+    "(18) a spread argument refuses by name",
     async () => {
       expect(await refusal("var o = {}; var a = ['p', {}]; Object.defineProperty(o, ...a);", runnerOptions())).toMatch(
-        /spread|array/,
-      );
-      expect(await refusal("var o = {}; Object['defineProperty'](o, 'p', {value: 1});", runnerOptions())).toMatch(
-        /Object/,
+        /Object\.defineProperty is not an admitted/,
       );
     },
     SLOW,
   );
-  // (#7354 O2) A getter read, a setter call and a descriptor field read through a getter run now
-  // (issue-7354-o2-accessors).
+  it(
+    "a computed static aborts at run time",
+    async () => abortsAtRunTime("var o = {}; Object['defineProperty'](o, 'p', {value: 1});", runnerOptions()),
+    SLOW,
+  );
   it.each([
-    ["a prototype that is a function", "function F(){} Object.create(F);"],
-    ["a string's own properties", "Object.getOwnPropertyDescriptor('ab', 'length');"],
-  ])("%s", async (_name, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
+    [
+      "a prototype that is a function",
+      "function F(){} var o = Object.create(F); var out = typeof o + (Object.getPrototypeOf(o) === F);",
+    ],
+    [
+      "a string's own properties",
+      "var d = Object.getOwnPropertyDescriptor('ab', 'length'); var out = [d.value, d.writable, d.enumerable].join();",
+    ],
+  ])("%s agrees with Node by now", async (_name, body) => agrees(body), SLOW);
 });
