@@ -79,12 +79,14 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
 }
 
 /**
- * The checker's errors in the sources `judged` names, as the legacy compiler grades them. A name that only the checker
- * misses is none: `setImmediate` is Node's, but here, and the `libraries` of a command bring `process` and WebGPU.
+ * TypeScript's errors in the sources `judged` names, those of types only with `checkTypes` (#9870), as the legacy
+ * compiler grades them. A name that only the checker misses is none: `setImmediate` is Node's, but here, and the
+ * `libraries` of a command bring `process` and WebGPU.
  */
 function checkerErrors(
-  { diagnostics, checker }: MultiTypedAST,
+  { diagnostics, syntacticDiagnostics, checker }: MultiTypedAST,
   judged: (source: ts.SourceFile) => boolean,
+  { checkTypes }: CompileOptions,
   libraries: CommandLibraries,
 ): CompileError[] {
   const { system, webgpu } = libraries;
@@ -92,7 +94,7 @@ function checkerErrors(
     missesLibraryName(GLOBAL_LIBRARIES, diagnostic) ||
     (system !== undefined && missesSystem(diagnostic)) ||
     (webgpu !== undefined && missesWebgpu(diagnostic));
-  return diagnostics
+  return (checkTypes ? diagnostics : syntacticDiagnostics)
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && judged(file))
     .filter((diagnostic) => !isServed(diagnostic))
     .map((diagnostic) => ({
@@ -111,9 +113,9 @@ const judgesLostTypes = ({ code, file }: CompileError): boolean =>
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
 
 /**
- * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: syntax and
- * types of each TypeScript source, syntax alone of a lone JavaScript text. JavaScript in a graph of files is tolerated:
- * a CommonJS file there may return at its top level.
+ * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: the syntax
+ * of each TypeScript source and of a lone JavaScript text, and with `checkTypes` (#9870) TypeScript's types. JavaScript
+ * in a graph of files is tolerated: a CommonJS file there may return at its top level.
  */
 function sourceErrors(
   ast: MultiTypedAST,
@@ -124,7 +126,7 @@ function sourceErrors(
   const judged = (source: ts.SourceFile): boolean =>
     isTypeScriptSource(source) || (isLoneText(program) && source === ast.entryFile);
   const fails = (source: ts.SourceFile): boolean =>
-    isTypeScriptSource(source)
+    options.checkTypes && isTypeScriptSource(source)
       ? sourceFailsCompileGates(source, ast, options)
       : sourceFailsToParse(source, ast, options);
   const sources = ast.sourceFiles.filter(judged);
@@ -132,20 +134,35 @@ function sourceErrors(
   const early = sources.flatMap((source) =>
     sourceEarlyErrors(source, options).map((error) => ({ ...error, file: source.fileName })),
   );
-  return [...checkerErrors(ast, judged, libraries), ...early];
+  return [...checkerErrors(ast, judged, options, libraries), ...early];
 }
 
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
+/** "Cannot find name", "… module" and a type nobody wrote: these make a value `any`, not of a wrong type. */
+const isUnknownType = ({ code }: ts.Diagnostic): boolean =>
+  code === 2304 || code === 2307 || code === 2580 || (code >= 7000 && code < 8000);
+
+/** (#9870) Whether TypeScript finds a value of another type than a source declares: then a declared result is a guess. */
+const wrongTypes = ({ diagnostics }: MultiTypedAST): boolean =>
+  diagnostics.some(
+    (found) =>
+      found.category === ts.DiagnosticCategory.Error &&
+      found.file !== undefined &&
+      isTypeScriptSource(found.file) &&
+      !isUnknownType(found),
+  );
+
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+  const { entryFile, checker, sourceFiles } = ast;
   const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
     ...target,
     localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
   }));
   if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
-  const mayAnswerOther = otherResults(checker, sourceFiles);
+  const mayAnswerOther = wrongTypes(ast) ? () => true : otherResults(checker, sourceFiles);
   return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
 
@@ -414,7 +431,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
-      ...checkerErrors(ast, isTypeScriptSource, libraries).map(undefine),
+      ...checkerErrors(ast, isTypeScriptSource, options, libraries).map(undefine),
       ...lost.map((symbol) => ({
         ...entryRow(
           program.entry,

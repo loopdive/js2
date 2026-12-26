@@ -190,7 +190,7 @@ describe("#9177 the IR path is the default", () => {
   it("names a file on disk by its full path, for a type error too", async () => {
     const at = "/work/main.ts";
     for (const source of ["export const f = (): unknown => Buffer;", "export const f = (): number => 'x';"])
-      expect((await compile(source, { fileName: at })).errors).toMatchObject([{ file: at, line: 1 }]);
+      expect((await compile(source, { fileName: at, checkTypes: true })).errors).toMatchObject([{ file: at, line: 1 }]);
   });
 
   it("compiles the rest of such a program for who names the path", async () => {
@@ -246,7 +246,8 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it("reports an error in the program as one", async () => {
-    const result = await compile(`export function f(): number { const a: number = "x"; return a; }`);
+    const source = `export function f(): number { const a: number = "x"; return a; }`;
+    const result = await compile(source, { checkTypes: true });
     expect(result.success).toBe(false);
     expect(result.errors[0]!.message).toContain("not assignable");
   });

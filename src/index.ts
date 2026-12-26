@@ -941,6 +941,11 @@ export interface CompileOptions extends PreparedProfileOptions {
   abi?: "default" | "c";
   /** Enable hardened mode: reject eval, Function constructor, with, __proto__ at compile time */
   hardened?: boolean;
+  /**
+   * (#9870) Report the type errors of TypeScript files, as `tsc` does; one that the compiler grades as an error stops the
+   * compile. Without it a type is a hint, and a wrong one behaves as in JavaScript. The legacy compiler always checks.
+   */
+  checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
   /**
