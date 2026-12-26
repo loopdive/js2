@@ -56,16 +56,18 @@
 
 import {
   collectUses,
-  forEachInstrDeep,
   type IrBlock,
   type IrFuncRef,
   type IrFunction,
   type IrInstr,
+  type IrInstrCall,
   type IrModule,
   type IrParam,
   type IrType,
   type IrValueId,
 } from "../nodes.js";
+import { directCallGraph } from "../analysis/known-callers.js";
+import { irValueTypes } from "../analysis/value-types.js";
 import type { ValType } from "../types.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
@@ -103,98 +105,67 @@ export interface MonomorphizeResult {
   readonly cloneUnitProvenance: ReadonlyMap<IrUnitId, IrDerivedUnitProvenance>;
 }
 
+interface CallSite {
+  readonly callerUnitId: IrUnitId;
+  readonly blockIdx: number;
+  readonly instrIdx: number;
+}
+
+interface TupleGroup {
+  readonly argTypes: readonly IrType[];
+  readonly calls: CallSite[];
+}
+
+// Steps 1 and 2. A nested call can close a cycle, but only roots can be
+// rewritten. Look up argument types only for callees that could be cloned.
+function groupCalls(functions: readonly IrFunction[]) {
+  const sites = new Map<IrFunction, (CallSite & { call: IrInstrCall })[]>();
+  const { byUnitId, recursiveSet } = directCallGraph(
+    functions,
+    (id) => `ir/monomorphize: duplicate function unitId ${id}`,
+    (caller, call, callee, { blockIdx, instrIdx }) => {
+      if (blockIdx === undefined || instrIdx === undefined) return;
+      const calls = sites.get(callee) ?? [];
+      calls.push({ callerUnitId: caller.unitId, blockIdx, instrIdx, call });
+      sites.set(callee, calls);
+    },
+  );
+  const types = new Map<IrUnitId, ReturnType<typeof irValueTypes>>();
+  const grouped = new Map<IrUnitId, Map<string, TupleGroup>>();
+  for (const [callee, calls] of sites) {
+    if (calls.length < 2 || recursiveSet.has(callee.unitId) || !isMonomorphizable(callee)) continue;
+    const groups = new Map<string, TupleGroup>();
+    for (const site of calls) {
+      const id = site.callerUnitId;
+      let values = types.get(id);
+      if (!values) {
+        values = irValueTypes(byUnitId.get(id)!);
+        types.set(id, values);
+      }
+      const argTypes: IrType[] = [];
+      for (const arg of site.call.args) {
+        const type = values.get(arg);
+        if (!type) break;
+        argTypes.push(type);
+      }
+      if (argTypes.length !== site.call.args.length) continue;
+      const key = tupleKey(argTypes);
+      const group = groups.get(key) ?? { argTypes, calls: [] };
+      group.calls.push(site);
+      groups.set(key, group);
+    }
+    grouped.set(callee.unitId, groups);
+  }
+  return { byUnitId, grouped };
+}
+
 /**
  * Monomorphize polymorphic callees across an IR module. Returns the input
  * module unchanged (and an empty signature map) when no profitable clones
  * exist or the growth budget would be exceeded.
  */
 export function monomorphize(mod: IrModule, registry?: AllocSiteRegistry): MonomorphizeResult {
-  const byUnitId = new Map<IrUnitId, IrFunction>();
-  for (const fn of mod.functions) {
-    if (byUnitId.has(fn.unitId)) {
-      throw new Error(`ir/monomorphize: duplicate function unitId ${fn.unitId}`);
-    }
-    byUnitId.set(fn.unitId, fn);
-  }
-
-  const recursiveSet = computeRecursiveSet(mod, byUnitId);
-
-  // -------------------------------------------------------------------------
-  // Step 1 — collect every direct IR-local call site's (callee, argTypes).
-  // -------------------------------------------------------------------------
-  interface CallSite {
-    /** Structural identity of the function containing the call. */
-    readonly callerUnitId: IrUnitId;
-    /** Zero-based block index inside the caller. */
-    readonly blockIdx: number;
-    /** Zero-based instruction index inside the block. */
-    readonly instrIdx: number;
-    /** Structural identity of the callee (resolved from IrFuncRef). */
-    readonly calleeUnitId: IrUnitId;
-    /** Tuple of argument types at this call site (in call-arg order). */
-    readonly argTypes: readonly IrType[];
-  }
-  const callSites: CallSite[] = [];
-  for (const fn of mod.functions) {
-    const typeOf = buildLocalTypeOf(fn);
-    fn.blocks.forEach((block, blockIdx) => {
-      block.instrs.forEach((instr, instrIdx) => {
-        if (instr.kind !== "call") return;
-        if (instr.target.binding.kind !== "unit") return;
-        if (!byUnitId.has(instr.target.binding.unitId)) return;
-        const argTypes: IrType[] = [];
-        for (const a of instr.args) {
-          const t = typeOf(a);
-          if (!t) return; // operand missing a resolvable type — skip the whole site
-          argTypes.push(t);
-        }
-        if (argTypes.length !== instr.args.length) return;
-        callSites.push({
-          callerUnitId: fn.unitId,
-          blockIdx,
-          instrIdx,
-          calleeUnitId: instr.target.binding.unitId,
-          argTypes,
-        });
-      });
-    });
-  }
-
-  if (callSites.length === 0) {
-    return {
-      module: mod,
-      cloneSignatures: new Map(),
-      cloneOrigins: new Map(),
-      cloneUnitProvenance: new Map(),
-    };
-  }
-
-  // -------------------------------------------------------------------------
-  // Step 2 — group call sites per callee by arg-type tuple.
-  // -------------------------------------------------------------------------
-  interface TupleGroup {
-    readonly argTypes: readonly IrType[];
-    readonly calls: CallSite[];
-  }
-  const grouped = new Map<IrUnitId, Map<string, TupleGroup>>();
-  for (const site of callSites) {
-    if (recursiveSet.has(site.calleeUnitId)) continue;
-    const callee = byUnitId.get(site.calleeUnitId);
-    if (!callee) continue;
-    if (!isMonomorphizable(callee)) continue;
-    let byKey = grouped.get(site.calleeUnitId);
-    if (!byKey) {
-      byKey = new Map();
-      grouped.set(site.calleeUnitId, byKey);
-    }
-    const key = tupleKey(site.argTypes);
-    let group = byKey.get(key);
-    if (!group) {
-      group = { argTypes: site.argTypes, calls: [] };
-      byKey.set(key, group);
-    }
-    (group.calls as CallSite[]).push(site);
-  }
+  const { byUnitId, grouped } = groupCalls(mod.functions);
 
   // -------------------------------------------------------------------------
   // Step 3 — plan clones.
@@ -365,79 +336,6 @@ export function monomorphize(mod: IrModule, registry?: AllocSiteRegistry): Monom
     cloneOrigins,
     cloneUnitProvenance,
   };
-}
-
-// ---------------------------------------------------------------------------
-// Helpers — call graph and recursion detection
-// ---------------------------------------------------------------------------
-
-/** Set of function identities that participate in any call cycle (self-loops included). */
-function computeRecursiveSet(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, IrFunction>): Set<IrUnitId> {
-  const edges = new Map<IrUnitId, Set<IrUnitId>>();
-  for (const fn of mod.functions) {
-    const set = new Set<IrUnitId>();
-    for (const block of fn.blocks) {
-      for (const instr of block.instrs) {
-        if (
-          instr.kind === "call" &&
-          instr.target.binding.kind === "unit" &&
-          byUnitId.has(instr.target.binding.unitId)
-        ) {
-          set.add(instr.target.binding.unitId);
-        }
-      }
-    }
-    edges.set(fn.unitId, set);
-  }
-  const recursive = new Set<IrUnitId>();
-  for (const fn of mod.functions) {
-    if (reachesSelf(fn.unitId, edges)) recursive.add(fn.unitId);
-  }
-  return recursive;
-}
-
-function reachesSelf(start: IrUnitId, edges: ReadonlyMap<IrUnitId, ReadonlySet<IrUnitId>>): boolean {
-  const visited = new Set<IrUnitId>();
-  const stack: IrUnitId[] = [];
-  const seed = edges.get(start);
-  if (seed) for (const n of seed) stack.push(n);
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    if (cur === start) return true;
-    if (visited.has(cur)) continue;
-    visited.add(cur);
-    const next = edges.get(cur);
-    if (next) for (const n of next) stack.push(n);
-  }
-  return false;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers — local type resolution
-// ---------------------------------------------------------------------------
-
-/**
- * Build a function `(valueId) → IrType | null` for a single IrFunction. Looks
- * up params first, then any instruction's `resultType`. Returns null for
- * values we can't resolve locally (shouldn't happen in verified IR; we treat
- * defensively).
- */
-function buildLocalTypeOf(fn: IrFunction): (v: IrValueId) => IrType | null {
-  const map = new Map<IrValueId, IrType>();
-  for (const p of fn.params) map.set(p.value, p.type);
-  for (const block of fn.blocks) {
-    for (const instr of block.instrs) {
-      if (instr.result !== null && instr.resultType) {
-        map.set(instr.result, instr.resultType);
-      }
-    }
-    for (let i = 0; i < block.blockArgs.length; i++) {
-      const id = block.blockArgs[i]!;
-      const ty = block.blockArgTypes[i];
-      if (ty) map.set(id, ty);
-    }
-  }
-  return (v) => map.get(v) ?? null;
 }
 
 // ---------------------------------------------------------------------------
