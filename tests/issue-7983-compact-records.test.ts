@@ -822,6 +822,7 @@ it("reuses a two-parent absence proof and retires it before inherited mutations"
 
 it("constructs an initialized record on a cached parent hit and runs the live suffix once", async () => {
   const subject = `
+    ${ORDINARY_INSTANCES}
     var Reader = function Reader(options) { this.options = options; };
     var Record = function Record(reader, pos, note) {
       this.label = "entry"; this.start = pos; this.end = 0;
@@ -1049,6 +1050,7 @@ it("uses the selected constructor's empty-layout ordinals for guarded receiver a
 
 it("directly allocates shared field values in a nested no-argument construction", async () => {
   const subject = `
+    ${ORDINARY_INSTANCES}
     var Reader = function Reader() {};
     var Record = function Record() { this.a = this.b = this.c = this.d = this.e = -1; };
     var Distinct = function Distinct(value) { this.label = "entry"; this.start = value; this.end = 0; };

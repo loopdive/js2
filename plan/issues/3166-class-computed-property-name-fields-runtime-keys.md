@@ -1,10 +1,11 @@
 ---
 id: 3166
 title: "Class fields/accessors with RUNTIME computed property names are silently dropped ([f()] = 1 → read returns 0) — ~150 cpn tests"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-12
-updated: 2026-07-12
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -223,3 +224,7 @@ reads.
 `tests/issue-3166.test.ts` — 6 standalone cases (numeric/string computed-key
 invocation, arg passing, named-field no-regression, value-field read control,
 full instance-assert shape). All green.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3166.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `28348a8bec` (2026-07-12).

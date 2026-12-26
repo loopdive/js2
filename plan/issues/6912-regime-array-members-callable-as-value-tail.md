@@ -1,10 +1,11 @@
 ---
 id: 6912
 title: "S3-m: the twelve Array.prototype members still refused as callable VALUES on the native regime and standalone (70 rows, 46 of them host passes)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/opus-6912
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -219,3 +220,6 @@ these bodies:
 **Not done.** `check:edition-ratchet --compare` was not run: it needs a full
 run, and these were scoped runs only.
 
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `d7fe136782` (2026-10-10).

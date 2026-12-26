@@ -73,6 +73,14 @@ export function generalUses(known: KnownTypes): GeneralUses {
 const canBeSealed = (object: AbstractObject, flow: KnownTypes["flow"]): boolean =>
   ["instance", "literal"].some((role) => flow.madeWith(object, role) === object);
 
+/** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
+export function comparesPrototypes({ types, open }: Known, { flow }: KnownTypes): boolean {
+  const isPlain = (object: AbstractObject): boolean =>
+    (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
+    [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+  return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
+}
+
 class Uses {
   readonly found = new Set<AbstractObject>();
   /** Something is used so whose value the analysis does not give at a place of its own. */
@@ -133,17 +141,8 @@ class Uses {
       this.#addAt(right);
       this.areAll ||= hasInnerPattern(left);
     }
-    if (kind === api.SyntaxKind.InstanceOfKeyword && !this.#comparesPrototypes(this.known.expression(right)))
+    if (kind === api.SyntaxKind.InstanceOfKeyword && !comparesPrototypes(this.known.expression(right), this.known))
       this.#addAt(left);
-  }
-
-  /** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
-  #comparesPrototypes({ types, open }: Known): boolean {
-    const { flow } = this.known;
-    const isPlain = (object: AbstractObject): boolean =>
-      (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
-      [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
-    return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
   }
 
   #pattern(node: ts.BindingPattern): void {

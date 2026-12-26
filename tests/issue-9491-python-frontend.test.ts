@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9491) Python programs on the shared IR. The expected texts are CPython 3.13's: `python3 <name>.py > <name>.txt` in
+ * (#9491, #9497) Python programs on the shared IR. The expected texts are CPython 3.13's: `python3 <name>.py > <name>.txt` in
  * `tests/fixtures/python/`.
  */
 import { readFileSync } from "node:fs";
@@ -12,7 +12,14 @@ import { pythonProgram } from "../src/frontend/python/program.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
-const FIXTURES = ["algorithms", "numbers"];
+const FIXTURES = ["algorithms", "classes", "numbers"];
+const NODE = `class Node:
+    def __init__(self, value: int, next: "Node | None" = None) -> None:
+        self.value = value
+        self.next = next
+    def plus(self, n: int) -> int:
+        return self.value + n
+`;
 
 describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
   const run = (source: string) => runPython(compilePython(source, { backend }));
@@ -47,6 +54,12 @@ describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
       "def text(n: int) -> str:\n    return 'a\\0b' if n else ''\nraise ValueError(text(1))": "ValueError: a\0b",
       "def text(n: int) -> str:\n    return 'a\\0b' if n else ''\nraise ValueError(text(0))": "ValueError",
       "raise RuntimeError": "RuntimeError",
+      [`${NODE}print(Node(1).next.value)`]: "AttributeError: 'NoneType' object has no attribute 'value'",
+      [`${NODE}Node(1).next.value += 1 // 0`]: "AttributeError: 'NoneType' object has no attribute 'value'",
+      [`${NODE}print(Node(1).next.plus(1 // 0))`]: "AttributeError: 'NoneType' object has no attribute 'plus'",
+      [`${NODE}Node(1).next.value = 1`]:
+        "AttributeError: 'NoneType' object has no attribute 'value' and no __dict__ for setting new attributes",
+      [`${NODE}Node(1).next.value = 1 // 0`]: "ZeroDivisionError: integer division or modulo by zero",
     };
     for (const [source, expected] of Object.entries(failures)) {
       const { output, error } = await run(`print("before")\n${source}\nprint("behind")`);
@@ -90,7 +103,9 @@ it("refuses what it would not run as Python does", () => {
     "x: float = 1": /has to be of type float, not int/,
     "def f(x) -> int:\n    return x": /the parameter 'x' needs a type/,
     "x = []": /an empty list needs a type/,
-    "x = [[1]]": /a list of list\[int\] is not supported/,
+    "x = [True]": /a list of bool is not supported/,
+    "print(['a'])": /the text of a str with its quotes/,
+    "x = None": /None is only supported where an instance/,
     "x = [1]\nx *= 2": /'\*=' on a list/,
     "import math\ndef math() -> int:\n    return 1\nprint(math.sqrt(4.0))": /'math'/,
     [`x = [${"1, ".repeat(10_001)}]`]: /more than 10000 elements/,
@@ -98,7 +113,29 @@ it("refuses what it would not run as Python does", () => {
     "x = 9007199254740992": /beyond 2\*\*53 - 1/,
     "print('a' < 'b')": /'<' between str and str is not supported/,
     "print('😀')": /characters beyond U\+FFFF/,
-    "class A:\n    pass": /'class' is not supported/,
+    "class A(B):\n    pass": /extends another one is not supported/,
+    "class A:\n    count = 0": /a value of the class itself is not supported/,
+    "class A:\n    def __eq__(self, other: 'A') -> bool:\n        return True": /'__eq__' is not supported/,
+    "class A:\n    def __init__(self, n: int):\n        if n:\n            self.x = n":
+      /'self.x' may have no value here/,
+    "class A:\n    def __init__(self):\n        self.show()\n        self.x = 1\n    def show(self):\n        print(self.x)":
+      /line 3, column 9: 'self.x' may have no value here/,
+    "class A:\n    x: int\nA()": /has fields but no __init__/,
+    "class A:\n    def same(self, other: A) -> bool:\n        return self is other": /'A' may have no value here/,
+    "class A:\n    pass\nprint(A())": /A has no __repr__/,
+    "class A:\n    def __repr__(self) -> str:\n        return name\nprint([A()])\nname = 'n'":
+      /line 4, column 1: A.__repr__\(\) may run before 'name' has a value/,
+    "class A:\n    def __init__(self):\n        self.x = 1\ndef __init__(a: A) -> None:\n    a.y = 3":
+      /A has no field 'y'/,
+    "class A:\n    def f(self) -> int:\n        return __g()": /names with two underscores in front/,
+    "print(len('a'))\nlen = 5": /'len' is a variable, no function/,
+    "class A:\n    def list(self) -> int:\n        return 1\n    def all(self) -> list[int]:\n        return [1]":
+      /'list' can be the method of the class here/,
+    "list = 3\nx: list[int] = [1]": /the program gives 'list' another meaning/,
+    "class A:\n    'a' if print('hi') else 'b'": /code in a class is not supported/,
+    [`${NODE}Node(1).__init__(2)`]: /a direct call of __init__ is not supported/,
+    [`${NODE}Node(1).z = 1`]: /Node has no field 'z'/,
+    [`x = Node(1)\n${NODE}`]: /Node\(\) may run before 'Node' has a value/,
     "try:\n    pass\nexcept:\n    pass": /'try' is not supported/,
     "x = 2 ** x": /'x' is not defined/,
     "print(_number_text(1.0))": /the function '_number_text' is not defined/,

@@ -57,6 +57,13 @@ const STARTS_AS_NUMBER = /^[-0-9IN]/;
 /** The name of a property that a number spells. */
 export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name) && String(Number(name)) === name;
 
+/** The object that the value always is, where the analysis stands for no other one by it. */
+export function oneObject({ types, open }: Known): AbstractObject | undefined {
+  const [object, ...others] = types;
+  const isOne = !open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
+  return isOne ? object : undefined;
+}
+
 /** Whether a struct can keep a property of that name in a slot. */
 export const canNameSlot = (name: string): boolean => name !== "__proto__" && !isIndexName(name);
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
@@ -298,8 +305,18 @@ export class AbstractObject {
 
   /** The one moment at which this object gets a value for `name`, as a plain property and from the file's own code. */
   onlyStore(name: string): number | undefined {
+    return this.#isOnlyFromStores(name) ? this.#properties.onlyStore(name) : undefined;
+  }
+
+  /** (#9454) The one object that every store under `name` gives. */
+  onlyStoredObject(name: string): AbstractObject | undefined {
+    return this.#isOnlyFromStores(name) ? oneObject(this.#properties.get(name) ?? NONE) : undefined;
+  }
+
+  /** Whether this is one object, and a read of `name` finds what the file's own code has stored in it or nothing. */
+  #isOnlyFromStores(name: string): boolean {
     const isPlain = !this.isHandedOut && !this.isFixed(name) && this.names() !== undefined;
-    return isPlain && this.origin.isOnlyOne() && !this.#isGiven(name) ? this.#properties.onlyStore(name) : undefined;
+    return isPlain && this.origin.isOnlyOne() && !this.#isGiven(name);
   }
 
   /** Whether a read can find `name` without a store in this object: a store then fails where that is read-only. */
@@ -326,16 +343,14 @@ export class AbstractObject {
   }
 
   isAlways(name: string): boolean {
+    if (this.isRemoved(name) || this.#anyHandedOut?.isRemoved(name)) return false;
+    if (this.#always.has(name)) return true;
     // What only later statements store is not there yet, also where the constructor seems never to come to its end.
     const isStarted = this.#start === "all" ? this.#properties.current(name, false).length > 0 : this.#start?.has(name);
-    if (
-      !(this.#always.has(name) || isStarted || this.#isSettled(name)) ||
-      this.isRemoved(name) ||
-      this.#anyHandedOut?.isRemoved(name)
-    )
-      return false;
     // A store runs an inherited accessor instead of creating the property.
-    return ![...this.chain()].some((above) => above !== this && above.isFixed(name));
+    return (
+      (isStarted || this.#isSettled(name)) && ![...this.chain()].some((above) => above !== this && above.isFixed(name))
+    );
   }
 
   /** A statement has seen to it that the object itself has the property, which nothing can have kept from doing so. */
@@ -403,6 +418,11 @@ export class AbstractObject {
     return found;
   }
 
+  /** Whether each object of the chain has one known prototype for good, or none. */
+  get hasOneChain(): boolean {
+    return [...this.chain()].every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
+  }
+
   accessors(accessor: Accessor): Known {
     return join(...this.#accessors[accessor].values());
   }
@@ -412,12 +432,17 @@ export class AbstractObject {
     return join(...this.#properties.all(), ...this.#accessors.get.values(), this.#others, this.elements);
   }
 
+  /** What is stored under keys that are not spelled. */
+  get storedAnywhere(): Known {
+    return this.#others;
+  }
+
   /** What the object itself can hold under some index. */
   indexed(): Known {
     return join(...this.#held(INDEX), this.elements, this.#others, this.iterated);
   }
 
-  /** The same with the key that each is stored under. */
+  /** All that is stored, with the key of each. */
   *entries(): Iterable<[Key, Known]> {
     for (const name of this.#properties.names()) yield [name, this.#properties.get(name)!];
     yield [ANY, join(this.#others, ...this.#accessors.get.values())];

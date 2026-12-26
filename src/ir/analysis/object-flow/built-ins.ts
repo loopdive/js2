@@ -67,6 +67,9 @@ const PARENTS: Readonly<Record<string, string>> = {
   "AsyncGeneratorFunction.prototype.prototype": "AsyncIterator",
 };
 
+/** These constructors and their prototypes inherit from those of `Error`. */
+const ERROR_OF_A_KIND = /^(?:Aggregate|Eval|Range|Reference|Syntax|Type|URI)Error(?<suffix>(?:\.prototype)?)$/;
+
 /** Constructors that a call without `new` runs too, or runs alike. */
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
@@ -230,8 +233,13 @@ export class BuiltIns {
   #object(path: string): AbstractObject {
     const isFunction = isEngineFunction(path);
     const inheritsCall = path !== "Function.prototype" && (isFunction || path.endsWith("Function.prototype"));
+    const { suffix } = ERROR_OF_A_KIND.exec(path)?.groups ?? {};
     const above =
-      path === "Object.prototype" ? NONE : this.prototype(PARENTS[path] ?? (inheritsCall ? "Function" : "Object"));
+      suffix !== undefined
+        ? only(this.#object(`Error${suffix}`))
+        : path === "Object.prototype"
+          ? NONE
+          : this.prototype(PARENTS[path] ?? (inheritsCall ? "Function" : "Object"));
     return this.machine.objectAt(path, "built-in", {
       name: isFunction ? "Function" : path === "Array.prototype" ? ARRAY : OBJECT,
       prototype: above,
