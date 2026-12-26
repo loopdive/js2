@@ -892,6 +892,8 @@ if (toProvide.length > 0) {
   console.log(
     `Pass the bytes of ${name}.regexp.wasm as options.regExpModule to instantiateBytes in ${name}.imports.js.`,
   );
+} else if (!quiet && threads) {
+  console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
 } else if (!quiet && emittedWasmPath) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }

@@ -40,9 +40,9 @@ host has to allow. Without the option the output stays byte for byte what it was
 
 | Step | Where | Reuses |
 |---|---|---|
-| Which passes are independent | `src/ir/analysis/divisible-loop.ts`, over polynomials (`integer-polynomial.ts`), ranges (`loop-range.ts`), slots (`loop-slots.ts`) and what stays the same (`loop-constants.ts`) | `counted-loop.ts` now stands on `loop-range.ts`; `loop-dependence.ts` shares `loop-slots.ts` |
+| Which passes are independent | `src/ir/analysis/divisible-loop.ts`, over indexes as sums of products (`loop-forms.ts`, `integer-polynomial.ts`), ranges (`loop-range.ts`), slots (`loop-slots.ts`) and what stays the same (`loop-constants.ts`) | `counted-loop.ts` now stands on `loop-range.ts`; `loop-dependence.ts` shares `loop-slots.ts` |
 | Which functions a pass may call | `src/ir/analysis/number-functions.ts` | `effects.ts`, `reentry.ts` |
-| The question to the running program, the call beside the old loop | `src/ir/passes/divide-loops.ts` | `RenamedCopy` of `iteration-groups.ts` |
+| The question to the running program, the call beside the old loop | `src/ir/passes/divide-loops.ts` | `RenamedCopy`, now in `renamed-copy.ts` beside `iteration-groups.ts` |
 | A function that runs some passes | `src/ir/passes/loop-passes-function.ts` | the derived units of monomorphization (`derived-units.ts`) |
 | What is known in that function: its passes are independent, its arrays are different ones. So it gets the same vector code and unrolling as the old loop | `src/ir/analysis/loop-passes.ts`, asked by `counted-loop.ts` and `element-dependence.ts` | the passes of #8394 and #8495 |
 | Who runs which passes | `src/backend/linear/shared-job.ts` | |
@@ -105,6 +105,10 @@ Checked:
   wrong proof planted, 24 of 280 answers are wrong.
 - 90 more with 1,080 functions whose loops use module arrays both by their name and as what a function gets (#9472). That
   case had given a wrong answer until the loop asked whether the two are the same array.
+- 80 more with 960 functions of whole numbers, whose loops contain quotients and remainders behind a test of the divisor.
+  With the mistake that the second review found, answers are wrong.
+- In a page of Chromium that is isolated from other origins: a loop of 14.1 ms takes 3.8 ms with 3 helpers. In one that is
+  not, no helper starts and the loop takes 14 ms.
 - With the option off, the 805 programs of `scripts/prepared-byte-identity.mts` have the bytes of main on WasmGC, every
   third of them on linear memory too, and so have 50 other programs on both.
 
@@ -118,7 +122,25 @@ A fresh reader found two hangs, one crash of the compiler and the reason for the
 - No test noticed when helpers ran nothing. One runs the module of a helper on the test's own thread now.
 - A host that cannot start a thread left the others waiting for work.
 
+A second fresh reader compared about 7,600 other loops with Node, 8,000 times with real helpers, and found:
+
+- A quotient of whole numbers was computed in front of the loop, where `if (size > 0) n = (w / size) | 0` had not asked
+  yet: "divide by zero". Only what cannot fail is computed there now (`speculation.ts`).
+- With steps above 100,000,000, the size of a share did not fit into 32 bits, and the loop never ended. Loops whose
+  counter takes steps above 65,536 stay on one thread.
+- The proof took 2.2 s for a loop with 256 stores, because it worked out each index again for each pair of accesses. It
+  takes 0.2 s now.
+- Structure: the analysis was one class with three concerns, and `loop-forms.ts` is one of them now; three collectors of
+  the instructions of a loop are one; the cost of an instruction is asked in one place; no two functions `divideLoops`.
+- The part for web pages had no test. It has one now, with a `Worker` of a page on a thread of Node.
+
+One finding is not followed. `divisible-loop.ts` and `number-functions.ts` both walk through nested code and add up what it
+costs. The first one answers a sum of products, from the bounds of the loops it is in, and notes the accesses on the way;
+the second one answers a number, for a function without its surroundings. What an instruction costs is shared (`costOf`).
+
 ### Not covered
+
+- Telephones: a shared memory has to name its greatest size, here 4 GB, and some may refuse that. Not measured.
 
 - Module variables that hold very long arrays (4,000,000 numbers; 524,288 are divided): they are no number buffers, so
   their length is not known where the loop is, and the stores are not proven to lie inside.
