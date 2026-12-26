@@ -2,7 +2,7 @@
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import { ConsoleAborts, consoleLibrary, holdsNodeLibrary } from "../compiler/console-library.js";
 import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
-import { intlLibrary } from "../compiler/intl-library.js";
+import { INTL_LIBRARY, intlLibrary } from "../compiler/intl-library.js";
 import { joinWebLibrary } from "../compiler/web-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
@@ -76,6 +76,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly projectResolutions?: ProjectModuleResolutions;
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
   readonly realmLibraries?: readonly RealmLibrarySupply[];
+  /** (#9640) The name of the realm library that the source is. */
+  readonly libraryName?: string;
   /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
@@ -729,9 +731,7 @@ function presentWithTexts(
   };
   // The libraries are JavaScript.
   const dynamicCode = parsedDynamicCode(codeTexts);
-  const supplies = options.allowJs
-    ? [...GLOBAL_LIBRARIES, ...(options.realmLibraries ?? []), intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code))]
-    : [];
+  const supplies = options.allowJs ? suppliesOf(options, analyzedAst, dynamicCode.map(({ code }) => code)) : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
   // source library joins a program on a compiled one, (#9338) which then needs that one's text.
@@ -748,6 +748,18 @@ function presentWithTexts(
   }
   const inspecting = compileWith({ sources: [...beside, inspection] });
   return inspecting.success ? inspecting : compileWith(demanded);
+}
+/** The libraries that the program of `ast` may name; the one that the source itself is does not join it. */
+function suppliesOf(
+  { realmLibraries = [], libraryName }: Test262CompileOptions,
+  ast: MultiTypedAST,
+  dynamicCode: readonly ts.SourceFile[],
+): readonly RealmLibrarySupply[] {
+  const isIntl = ({ library }: RealmLibrarySupply): boolean => library.name === INTL_LIBRARY;
+  const intl = intlLibrary(ast, dynamicCode, realmLibraries.find(isIntl));
+  return [...GLOBAL_LIBRARIES, ...realmLibraries.filter((supply) => !isIntl(supply)), intl].filter(
+    ({ library }) => library.name !== libraryName,
+  );
 }
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
@@ -833,7 +845,7 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
-  const { realmLibraries: _supplied, joinSources, ...own } = options;
+  const { realmLibraries: _supplied, libraryName: _self, joinSources, ...own } = options;
   const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
   const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));

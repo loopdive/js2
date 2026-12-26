@@ -5,8 +5,8 @@
  * checkout's compiler bundle and undamaged. Exit code 1 if not: such a run would fail every file that needs one.
  */
 
-import { decodeLibrary } from "./compiler-bundle.mjs";
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
+import * as compiler from "./compiler-bundle.mjs";
+import { compiledTest262Libraries } from "./test262-realm-libraries.mjs";
 import { compiledSupplies } from "./test262-realm-library.mjs";
 
-for (const supply of compiledSupplies(TEST262_REALM_LIBRARIES, decodeLibrary)) supply.load();
+for (const supply of compiledSupplies(compiledTest262Libraries(compiler), compiler.decodeLibrary)) supply.load();

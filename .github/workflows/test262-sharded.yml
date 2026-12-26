@@ -1483,7 +1483,7 @@ jobs:
   # standalone run has such files, and nothing it waits for is asked in `if:`, so the merge queue skips this at once.
   # Soft in every part: without `built`, or without a library that fits, a shard compiles the text as before.
   compile-realm-library:
-    name: compile the Temporal library once
+    name: compile the Temporal and Intl libraries once
     if: |
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.measurement_target != 'linear' && !inputs.queue_check &&
@@ -1516,9 +1516,9 @@ jobs:
         uses: ./.github/actions/test262-runner-setup
         with:
           providers: "false"
-      - name: Compile the library
+      - name: Compile the libraries
         run: node --max-old-space-size=6144 --stack-size=4000 scripts/prewarm-test262-realm-library.mjs
-      - name: Upload the library
+      - name: Upload the libraries
         id: upload
         uses: actions/upload-artifact@v6
         with:
@@ -1614,7 +1614,7 @@ jobs:
             --test262 test262 --out "$RUNNER_TEMP/edition-paths.txt"
           echo "TEST262_PATH_FILTER_FILE=$RUNNER_TEMP/edition-paths.txt" >> "$GITHUB_ENV"
 
-      - name: Fetch the Temporal library (#9413)
+      - name: Fetch the compiled libraries (#9413)
         if: needs.compile-realm-library.outputs.built == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v7
@@ -1622,13 +1622,13 @@ jobs:
           name: test262-realm-library-${{ github.run_id }}
           path: .test262-cache/realm-library
 
-      - name: Take the Temporal library if it is this compiler's (#9413)
+      - name: Take the libraries if they are this compiler's (#9413)
         if: needs.compile-realm-library.result != 'skipped'
         run: |
           if node scripts/check-test262-realm-library.mjs; then
             echo "TEST262_REALM_LIBRARY=compiled" >> "$GITHUB_ENV"
           else
-            echo "::warning::No compiled Temporal library here: this shard compiles its text, which is slower."
+            echo "::warning::No compiled libraries here: this shard compiles their text, which is slower."
           fi
 
       - name: Run shard

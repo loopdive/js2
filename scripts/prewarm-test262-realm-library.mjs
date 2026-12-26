@@ -8,13 +8,18 @@
  * Usage: node --max-old-space-size=6144 --stack-size=4000 scripts/prewarm-test262-realm-library.mjs
  */
 
-import { compileRealmLibrary, decodeLibrary, setPreparedValidation } from "./compiler-bundle.mjs";
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
+import * as compiler from "./compiler-bundle.mjs";
+import { compiledTest262Libraries } from "./test262-realm-libraries.mjs";
 import { buildRealmLibraryOnce, realmLibraryPath } from "./test262-realm-library.mjs";
 
+const { compileRealmLibrary, decodeLibrary, setPreparedValidation } = compiler;
 setPreparedValidation(false);
-for (const { library, text } of TEST262_REALM_LIBRARIES) {
+for (const { library, text } of compiledTest262Libraries(compiler)) {
   const path = realmLibraryPath(library.name, text);
-  const built = await buildRealmLibraryOnce(path, () => compileRealmLibrary(text), decodeLibrary);
+  const built = await buildRealmLibraryOnce(
+    path,
+    () => compileRealmLibrary(text, { libraryName: library.name }),
+    decodeLibrary,
+  );
   console.log(`realm library ${library.name}: ${built ? "built" : "found"}, ${path}`);
 }

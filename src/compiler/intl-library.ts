@@ -10,6 +10,8 @@ import { ts } from "../ts-api.js";
 import type { RealmLibrarySupply } from "./realm-library-supply.js";
 
 const INTL = "Intl";
+/** The name of the library, and of the supply that brings it compiled. */
+export const INTL_LIBRARY = "intl";
 /** The members of Intl that not every program with the library gets. */
 export const INTL_MEMBERS: readonly string[] = [
   ...new Set(INTL_PARTS.flatMap(({ members }) => members.split(" "))),
@@ -159,17 +161,36 @@ function reached(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): In
   return { members, locales };
 }
 
-/** The library for the program of `ast` and the texts of code that it runs. */
+const moduleText = (needs: IntlNeeds): string => `${intlLibraryText(needs)}export {};\n`;
+
+/**
+ * The library with every language and all parts but Temporal's, for a run that compiles it once: a program with
+ * Temporal needs both libraries, and one compiled library cannot join another. Its types are not checked, as those of
+ * a library that joins a program.
+ */
+export const completeIntlLibrary = (): string =>
+  `// @ts-nocheck\n${moduleText({
+    members: new Set(
+      [...INTL_MEMBERS, ...INTL_LOCALE_METHOD_PARTS, INTL_CALENDARS_PART].filter((part) => part !== TEMPORAL_PART),
+    ),
+    locales: new Set(INTL_OTHER_LOCALES),
+  })}`;
+
+/**
+ * The library for the program of `ast` and the texts of code that it runs. (#9640) `complete` is the one of
+ * {@link completeIntlLibrary}, compiled: a program that needs no other library is put on it.
+ */
 export function intlLibrary(
   { checker, sourceFiles }: MultiTypedAST,
   dynamicCode: readonly ts.SourceFile[],
+  complete?: RealmLibrarySupply,
 ): RealmLibrarySupply {
   const sources = [...sourceFiles.filter((source) => !source.isDeclarationFile), ...dynamicCode];
   return {
-    library: { name: "intl", globals: [INTL], members: methodsWithLocale(sources) },
-    kind: "source",
+    ...(complete?.kind === "compiled" ? { kind: "compiled", load: complete.load } : { kind: "source" }),
+    library: { name: INTL_LIBRARY, globals: [INTL], members: methodsWithLocale(sources) },
     get text() {
-      return `${intlLibraryText(reached(checker, sources))}export {};\n`;
+      return moduleText(reached(checker, sources));
     },
   };
 }
