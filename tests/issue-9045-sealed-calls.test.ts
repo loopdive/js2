@@ -202,7 +202,7 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
       `function I() {} I.prototype.run = function () { return 1; }; function J() {} if (this.none) J.prototype.run = I;
       function test() { var s = "", all = [new I(), new J()];
         for (var i = 0; i < 2; i++) try { s += all[i].run(); } catch (e) { s += e instanceof TypeError; } return s; }`,
-      [],
+      ["all[i].run"],
     );
   });
 

@@ -5213,6 +5213,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
 function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerObjectLiteral(expr, cx, hint));
+  const sealed = cx.resolver?.sealedSites?.literal(expr, cx.builder, (value) => lowerDynamicStoreOperand(value, cx));
+  if (sealed !== undefined) return sealed;
   // A referenced empty literal can have an open carrier home. An inert empty literal that no
   // specialized lowering owns falls through to the zero-field struct below.
   const openCarrierHome = admittedOpenCarrierHome(expr);
@@ -6782,7 +6784,9 @@ function lowerClosureCall(
     }
     args.push(argVal);
   }
-  if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
+  // (#9173) No callee of a known call, whose value is dynamic here, reads its count.
+  if (cx.builder.typeOf(callee).kind !== "dynamic" && cx.resolver?.closuresReadArgumentsEntry?.())
+    cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
   return cx.builder.emitClosureCall(
     functionObjects.knownCallee(callee, signature, cx.builder),
@@ -12260,7 +12264,7 @@ function lowerCompoundAssignment(
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
   const lhs = read();
-  const rhsValue = lowerExpr(rhs, cx, logicalType);
+  const rhsValue = lowerForToNumber(rhs, logicalType, cx);
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
@@ -13008,12 +13012,7 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
     `prefix operator '${ts.tokenToString(expr.operator) ?? expr.operator}'`,
     cx,
   );
-  // (#7332) `null` has no f64 value, but `-`, `+` and `~` read ToNumber(null), +0, and `!` reads a
-  // falsy value either way.
-  const rand =
-    skipOuterExpressions(expr.operand).kind === ts.SyntaxKind.NullKeyword
-      ? cx.builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }))
-      : lowerExpr(expr.operand, cx, irVal({ kind: "f64" }));
+  const rand = lowerForToNumber(expr.operand, IR_F64, cx);
   const carried = lowerBigIntCarryingPrefix(cx, expr, rand, functionObjectLoweringHost(cx));
   if (carried !== null) return carried;
   switch (expr.operator) {
@@ -13859,6 +13858,12 @@ function isNumericObjectOperand(source: ts.Expression, cx: LowerCtx): boolean {
   );
 }
 
+/** (#7332) An operand that ToNumber, or in `!` ToBoolean, reads: `null`, which has no f64 value, is +0. */
+const lowerForToNumber = (operand: ts.Expression, hint: IrType, cx: LowerCtx): IrValueId =>
+  skipOuterExpressions(operand).kind === ts.SyntaxKind.NullKeyword
+    ? cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64)
+    : lowerExpr(operand, cx, hint);
+
 /**
  * Lower an eager operator's operands, left then right. A `null` operand of a
  * numeric reader is ToNumber(null) = +0, and a boolean beside a number its
@@ -13881,9 +13886,6 @@ function lowerBinaryOperands(
   const lower = (operand: ts.Expression, otherProof: AdditiveProof | undefined): IrValueId => {
     if (operand === declinedNullCompare?.operand) return declinedNullCompare.lowered;
     if (i32Pure) return emitI32PureExpr(operand, cx);
-    if (isNumericReaderOperator(op) && peelParensExpr(operand).kind === ts.SyntaxKind.NullKeyword) {
-      return cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64);
-    }
     const source = skipOuterExpressions(operand);
     // Keep the object on the carrier until both operands have been evaluated. ToNumber can call user code.
     if (isToNumericOperator(op) && isNumericObjectOperand(source, cx)) {
@@ -13896,7 +13898,7 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
-    const value = lowerExpr(operand, cx, irVal({ kind: "f64" }));
+    const value = isNumericReaderOperator(op) ? lowerForToNumber(operand, IR_F64, cx) : lowerExpr(operand, cx, IR_F64);
     // (#9115) Beside a string, and in an equality, undefined is no number.
     const isRead = isNumericReaderOperator(op) || cx.resolver?.sealedSites?.numericOf(operand) === "number";
     return isRead ? provenNumber(operand, value, cx) : value;
@@ -15184,7 +15186,7 @@ function liftSealedBody(
   return builder.finish();
 }
 
-/** (#9410) The unit of a declaration that direct calls reach is an entry too: its body, a function of its own, runs. */
+/** (#9410) The unit of a declaration or a class member that direct calls reach is an entry too: its own body runs. */
 function lowerSealedDeclaration(
   fn: SealedFunction,
   { identity, signature }: SealedBody,

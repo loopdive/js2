@@ -135,7 +135,7 @@ put(name1(p)); put(big(p)); put(log); put(self(p) === p);`;
     async () => {
       const many = Array.from(
         { length: 6 },
-        (_, i) => `function M${i}() {} M${i}.prototype.many = function () { return ${i}; };`,
+        (_, i) => `function M${i}() {} M${i}.prototype.many = function () { return this.x + ${i}; };`,
       );
       const source = `${CLASSES}${many.join("\n")}
 function first(o) { return o.self(); }
