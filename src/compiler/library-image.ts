@@ -11,6 +11,8 @@ import { DATE_SLOTS } from "../runtime/platform/embedder/host-services.js";
 import type { CompiledLibrary } from "./program-library.js";
 import type { SourceSupply } from "./realm-library-supply.js";
 import { namesBuiltinsAtRunTime, obtainableGlobals } from "./run-time-names.js";
+import { PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
+import { CRYPTO_LIBRARY, joinWebLibrary, WEB_LIBRARY_PARTS } from "./web-library.js";
 
 /** What an image is compiled from. */
 export interface LibraryImageSource {
@@ -28,23 +30,31 @@ export interface LibraryImage {
 }
 
 /** The text of a Module in a scope of its own: two libraries may share functions, and each has them. */
-const inBlock = ({ text }: SourceSupply): string => `{\n${text.replace("export {};\n", "")}}\n`;
+const inBlock = ({ text }: SourceSupply): string => `{\n${text.replaceAll("export {};\n", "")}}\n`;
 
 /** How a program prints objects. */
 export const CONSOLE_IMAGE: LibraryImageSource = { text: WHOLE_CONSOLE, holds: [CONSOLE_LIBRARY.name], globals: [] };
 
-/** The same, and what every host has beyond the language. Its clock and timers cannot ask the host for the time. */
-export const HOST_IMAGE: LibraryImageSource = {
-  text: [WHOLE_CONSOLE, ...HOST_LIBRARIES.map(inBlock)].join(""),
-  holds: [CONSOLE_LIBRARY, ...HOST_LIBRARIES.map(({ library }) => library)].map(({ name }) => name),
-  globals: HOST_LIBRARIES.flatMap(({ library }) => library.globals),
-};
+/** The console library and `libraries`. */
+const imageWith = (libraries: readonly SourceSupply[]): LibraryImageSource => ({
+  text: [WHOLE_CONSOLE, ...joinWebLibrary(libraries).map(inBlock)].join(""),
+  holds: [CONSOLE_LIBRARY, ...libraries.map(({ library }) => library)].map(({ name }) => name),
+  globals: libraries.flatMap(({ library }) => library.globals),
+});
+
+/** What every host has beyond the language. */
+export const HOST_IMAGE = imageWith(HOST_LIBRARIES);
+
+/** (#9828) The same, and the classes of the web platform but `crypto`: an image cannot ask the host for random bits. */
+export const WEB_IMAGE = imageWith([...HOST_LIBRARIES, ...WEB_LIBRARY_PARTS.filter((part) => part !== CRYPTO_LIBRARY)]);
 
 /**
- * (#9595) How many slots of its library a program can ask, and undefined where that may be all. Its text tells: the realm
- * brings a clock with things that never read it, such as every `constructor`.
+ * (#9595) How many slots of its library a program that needs `sources` can ask, and undefined where that may be all: also
+ * a wait and the monotonic clock. Its text tells: the realm brings a clock with things that never read it, such as every
+ * `constructor`.
  */
-function neededSlots({ sourceFiles, checker }: MultiTypedAST): number | undefined {
+function neededSlots(sources: readonly SourceSupply[], { sourceFiles, checker }: MultiTypedAST): number | undefined {
+  if (sources.includes(TIMER_LIBRARY) || sources.includes(PERFORMANCE_LIBRARY)) return undefined;
   const mayObtain = obtainableGlobals(sourceFiles, checker);
   if (mayObtain("Atomics")) return undefined;
   return mayObtain("Date") ? DATE_SLOTS : 0;
@@ -65,7 +75,7 @@ export function imageOf(
   const conflict = image && globalConflict(ast.entryFile, image.source.globals, scriptGoal);
   if (conflict) throw new Error(conflict);
   if (!image) return undefined;
-  // The libraries themselves pick no built-in by a value and read no time unasked, so only the program's text counts.
+  // The libraries themselves pick no built-in by a value and read no time unasked, so only the program counts.
   const onlyReached = !namesBuiltinsAtRunTime(ast.sourceFiles, ast.checker);
-  return { ...image.load(), globals: image.source.globals, onlyReached, neededSlots: neededSlots(ast) };
+  return { ...image.load(), globals: image.source.globals, onlyReached, neededSlots: neededSlots(sources, ast) };
 }

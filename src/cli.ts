@@ -194,11 +194,12 @@ Options:
                     With --ir it also keeps the optimized functions of this
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
-                    The exception is --ir with -O0: a program that prints
-                    objects and needs no clock, timer or WASI is linked to
-                    the compiled console library that ships with js2. The
-                    build takes about half the time and the file has about
-                    2 MB. Not with --emit-wat.
+                    The exception is --ir with -O0 or --prefer quick-build:
+                    a program that prints objects or uses timers or web
+                    classes such as URL and Response, and needs no WASI, is
+                    linked to a compiled library that ships with js2. The
+                    build takes less than half the time and the file has 2 to
+                    5 MB. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -635,7 +636,8 @@ const compileOptions = {
 if (ir && packageCacheDir) {
   useFunctionStore(openFunctionStore(packageCacheDir));
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
-  if (optimize === false && target !== "linear" && !compileOptions.emitWat && !explainMode) {
+  const isDevelopmentBuild = optimize === false || prefer === "quick-build";
+  if (isDevelopmentBuild && target !== "linear" && !compileOptions.emitWat && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
     useLibraryStore(openLibraryStore(packageCacheDir));
   }
