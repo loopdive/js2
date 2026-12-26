@@ -89,6 +89,7 @@ import {
   dynamicMemberDelete,
   dynamicMemberRead,
   dynamicMemberWrite,
+  namedAccessFunction,
   MEMBER_ACCESS_ALGORITHMS,
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
@@ -175,7 +176,8 @@ import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-h
 import { carrierKindFlow } from "./carrier-kind-flow.js";
 import { directStringCalls } from "./direct-string-calls.js";
 import { numberSlots } from "./number-slots.js";
-import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
+import { dynamicPrototypeMethodCall, sharedMethodCall } from "./dynamic-prototype-methods.js";
+import { namedAccessOfHelper } from "./dynamic-shared-named-access.js";
 import { forwardedArguments } from "./forwarded-arguments.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
@@ -547,6 +549,7 @@ export function legalizeDynamicValues(
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
     sharesComputedAccess: sharesConverting(program),
+    sharedNames: program.sharedNames,
     guardsKeys: program.guardsKeys === true,
     freezesBuiltIns: program.freezesBuiltIns === true,
     sharedPropertyErrors: program.sharedToPrimitive === true,
@@ -697,6 +700,9 @@ export function legalizeDynamicValues(
         const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
+        const named = symbol === undefined ? undefined : namedAccessOfHelper(symbol);
+        if (named?.access === "call") return sharedMethodCall(objectStatics, instr, definitions, named.name);
+        if (named !== undefined) return namedAccessFunction(memberAccess, instr, named);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
         const defaultOf = symbol === undefined ? undefined : defaultPrototypeOfHelper(symbol);
         if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);
@@ -721,9 +727,13 @@ export function legalizeDynamicValues(
         );
         if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
-        // (G1) a built-in's run-time abort.
+        // (G1) a built-in's run-time abort. (#9577) Only where it runs: `typeof x === "number" ? x : x.cents()`.
         if (dispatched && !program.objects.functions)
-          return gap(`${instr.target.name} in a program that creates no function value`);
+          return builders.abort(
+            instr,
+            `${instr.target.name} in a program that creates no function value`,
+            instr.result!,
+          );
         // (#8720) A spread's list asks the realm's caller for each element. An abort, for a gap in a class member refuses
         // the program.
         if (instr.target.name === IR_CLOSURE_ARGUMENT_LIST && !program.sharedBuiltinCaller)

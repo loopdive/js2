@@ -17,7 +17,13 @@ import { literalPrototype } from "../objects/literal-descriptors.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
-import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
+import {
+  passedStorage,
+  runBody,
+  type SealedBodies,
+  type SealedCallLowering,
+  sealedCallLowering,
+} from "./sealed-calls.js";
 import type { SealedView } from "./sealed-facts.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
@@ -170,6 +176,8 @@ export interface SealedSites {
   changesType(local: ts.VariableDeclaration): boolean;
   /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
   localStorage(local: ts.VariableDeclaration | ts.BindingElement): SlotStorage | undefined;
+  /** What a parameter of a body for direct calls holds, once its default is taken. */
+  storageAfterDefault(parameter: ts.ParameterDeclaration): SlotStorage;
   /** (#9115) The same of a parameter, and of a `var` that the entry of the function binds. */
   parameterStorage(parameter: ts.ParameterDeclaration): SlotStorage | undefined;
   hoistedVarStorage(
@@ -251,6 +259,7 @@ export function sealedSites(
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
     localStorage: (local) => localStorage(local, facts, shapes),
+    storageAfterDefault: (parameter) => passedStorage(facts.typeOfLocal(parameter), shapes),
     parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),
     hoistedVarStorage: (name, body, place, checker) =>
       arrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,

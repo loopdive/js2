@@ -48,10 +48,13 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
       ...ofClasses!,
       ...ofFunctions!.map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }] as const),
     ]);
-    // `+` on a struct, `new` of a class and the read of a getter have no other way than their direct calls.
-    const reading = [...real.accesses.values()].flatMap(({ getters }) => [...getters.values()]);
+    // `+` on a struct, `new` of a class and accessors have no other way than their direct calls.
+    const running = [...real.accesses.values()].flatMap(({ getters, setters }) => [
+      ...getters.values(),
+      ...setters.values(),
+    ]);
     const needed = new Set([
-      ...reading,
+      ...running,
       ...[...real.addends.values()].flat().map(({ callable }) => callable),
       ...ofClasses!.map(([, { callable }]) => callable!),
     ]);
