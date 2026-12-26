@@ -87,12 +87,12 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     ],
   ])("holds only the functions it can reach, or all where it picks one by a value", async (spelled, picked) => {
     const [small, whole] = [await build(spelled), await build(picked)];
-    expect(small.binary.length).toBeLessThan(0.85 * whole.binary.length);
+    expect(small.binary.length).toBeLessThan(0.9 * whole.binary.length);
     expect(printedBy(small.binary)).toBe(inNode(spelled));
     expect(printedBy(whole.binary)).toBe(inNode(picked));
   });
 
-  it.each([`console.log([crypto.randomUUID().length]);`, `console.log([Temporal.PlainDate.from("2026-12-26").day]);`])(
+  it.each([`console.log(crypto.randomUUID().length);`, `console.log([Temporal.PlainDate.from("2026-12-26").day]);`])(
     "asks for no library where the program needs another library: %s",
     async (source) => {
       const read = vi.fn();

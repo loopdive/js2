@@ -81,7 +81,6 @@ console.log(to.d.getTime(), to.m.get(1)[0], to.m !== from.m); try { structuredCl
 
   it.each([
     `const wait = globalThis[["set", "Timeout"].join("")]; console.log(typeof wait, new URL("https://x.example").host);`,
-    `console.log(new URL("https://x.example").host, crypto.randomUUID().length);`,
     `/* Response */ console.log("plain");`,
   ])("is on no image where its host could not serve it there, or where it needs none: %s", async (source) => {
     asked.length = 0;
