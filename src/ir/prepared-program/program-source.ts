@@ -32,6 +32,7 @@ import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitIn
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { BuildPreference } from "../../shared/contracts/build-preference.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
+import { declarationListKind } from "../../shared/var-declaration-lists.js";
 import type {
   IrUnitInventory,
   IrPreparedSourceMap,
@@ -282,12 +283,7 @@ function sourceMapStartupOccurrences(
       const statement = declaration.parent.parent;
       if (!ts.isVariableStatement(statement) || !population.has(statement))
         sourceMapCaptureInvalid("startup binding is not an actual module-init population declaration");
-      const kind =
-        (declaration.parent.flags & ts.NodeFlags.Const) !== 0
-          ? "const"
-          : (declaration.parent.flags & ts.NodeFlags.Let) !== 0
-            ? "let"
-            : "var";
+      const kind = declarationListKind(statement.declarationList);
       const identifier = ts.isIdentifier(declaration.name);
       const names = sourceMapCaptureArray(binding.names);
       const expectedNames: string[] = [];

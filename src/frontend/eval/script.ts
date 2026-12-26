@@ -6,7 +6,7 @@
 import { ts } from "../typescript.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isResourceStatement } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import {
@@ -106,9 +106,7 @@ export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boo
  * `eval("return;")` (parse-failure-5.js).
  */
 export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
-  const declaresResource = sourceFile.statements.some(
-    (statement) => ts.isVariableStatement(statement) && isResourceDeclarationList(statement.declarationList),
-  );
+  const declaresResource = sourceFile.statements.some(isResourceStatement);
   return ts.isExternalModule(sourceFile) || declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
 }
 

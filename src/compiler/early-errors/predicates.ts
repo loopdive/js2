@@ -7,7 +7,7 @@
 import { ts, forEachChild } from "../../ts-api.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
-import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 
 /** Text that holds a LineTerminator (§12.3). */
 export const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
@@ -303,10 +303,6 @@ export function hasOptionalChain(node: ts.Expression): boolean {
     return hasOptionalChain(expr.expression);
   }
   return false;
-}
-
-export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableStatement {
-  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
 }
 
 // Each of the three predicates below is a pure function of a node's ancestor

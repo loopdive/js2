@@ -13,6 +13,7 @@ import { ts, forEachChild } from "../../ts-api.js";
 import {
   isAwaitUsingDeclarationList,
   isResourceDeclarationList,
+  isResourceStatement,
   isVarDeclarationList,
 } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
@@ -47,7 +48,6 @@ import {
   isStatementPosition,
   isStrictMode,
   LINE_TERMINATOR,
-  isUsingDeclarationStatement,
   STRICT_RESERVED_WORDS,
 } from "./predicates.js";
 import {
@@ -1970,7 +1970,7 @@ on([ts.SyntaxKind.CallExpression], (ctx, node) => {
 
 // ── 'using' / 'await using' placement restrictions ───────────────
 on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
-  if (isUsingDeclarationStatement(node)) {
+  if (isResourceStatement(node)) {
     const parent = node.parent;
     if (parent && (ts.isCaseClause(parent) || ts.isDefaultClause(parent))) {
       ctx.addError(node, "Using declarations cannot appear directly in switch case/default statement lists");
