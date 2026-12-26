@@ -189,8 +189,8 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
       `class A { n = () => 2; constructor(v) { this.v = v; } get2() { return this.v + this.n(); } }`,
     ],
     [
-      "a setter",
-      `class A { constructor(v) { this.v = v; } set w(v) { this.v = v; } get2() { this.w = 5; return this.v; } }`,
+      "a setter that makes a function",
+      `class A { constructor(v) { this.v = v; } set w(v) { this.v = (function () { return v; })(); } get2() { this.w = 5; return this.v; } }`,
     ],
     [
       "a test for a private name",

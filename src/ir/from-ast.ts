@@ -13116,14 +13116,14 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
 /**
  * #2781 — per-operand wrapper around {@link classifyPrimitiveProof}. Returns
  * `"no-checker"` when no TS checker is available, so the caller can leave the
- * existing kind-based dispatch unchanged (mirrors #2780's no-checker arm: with
- * no checker there is no specialization whose unsoundness we would be masking).
+ * existing kind-based dispatch unchanged, as in #2780: there is no specialization to be unsound.
  */
 function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof | "no-checker" {
   const checker = cx.checker;
   if (!checker) return "no-checker";
   const byChecker = classifyPrimitiveProof(checker.getTypeAtLocation(node));
-  if (byChecker !== "unprovable") return byChecker;
+  // (#9589) The calls can give a parameter another type than its declaration says.
+  if (byChecker !== "unprovable") return cx.resolver?.sealedSites?.primitiveOf(node) ?? byChecker;
   // (#8941) `(a < b) as any`: the value is the expression's own, and the selector judges it by that.
   const uncast = skipOuterExpressions(node);
   if (uncast !== node) return proveAdditiveOperand(uncast, cx);
