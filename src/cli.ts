@@ -197,11 +197,12 @@ Options:
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
                     The exception is --ir with -O0 or --prefer quick-build:
-                    a program that prints objects or uses timers or web
-                    classes such as URL and Response, but no crypto,
-                    Temporal, Intl or WASI, is linked to a compiled library
-                    that ships with js2. The build takes less than half the
-                    time and the file has 2 to 5 MB. Not with --emit-wat.
+                    a program that prints objects or uses timers, web
+                    classes such as URL and Response or Node's modules, but
+                    no Temporal, Intl or WASI, is linked to a compiled
+                    library that ships with js2. The build takes less than
+                    half the time and the file has 2 to 5 MB, or 17 MB with
+                    Node's modules. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
