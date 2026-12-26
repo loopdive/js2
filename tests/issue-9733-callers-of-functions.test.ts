@@ -76,6 +76,35 @@ it("#9733 a call of `caller` has the function as its receiver", () =>
     ["true,1,true,2", "true", "true"],
   ));
 
+it("#9733 `new` of a member called `caller`, and the order of a call's parts", () =>
+  prints(
+    `
+    function F(v) { this.v = v; }
+    var o = { caller: F, arguments: { G: F } }, log = [];
+    print(new o.caller(3).v + new o.arguments.G(4).v);
+    function f() { return f.caller; }
+    print(f() === null);
+    var p = { get caller() { log.push("get"); return function () { log.push("call"); }; } };
+    p.caller(log.push("argument"));
+    print(log.join());
+    try { new (function () {}).caller(); } catch (e) { print(e instanceof TypeError); }`,
+    ["7", "true", "get,argument,call", "true"],
+  ));
+
+it("#9733 a body of a directive alone, and a class that starts a function", () =>
+  prints(
+    `
+    function s() { "use strict" }
+    s();
+    function empty() { /* nothing */ }
+    empty();
+    function f() { class C { m() { return C; } } var D = C; C = 1; return new D().m() === D && f.caller; }
+    function g() { return f(); }
+    print(g() === g);
+    print(String(s));`,
+    ["true", 'function s() { "use strict" }'],
+  ));
+
 it("#9733 a class's own `arguments` and `Function.prototype`'s", () =>
   prints(
     `

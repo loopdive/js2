@@ -117,6 +117,8 @@ var host = $262.createRealm();
 host.global.eval("var kept = 1; kept");
 host.evalScript("var kept = 1; kept");`,
   "a var of a global object that takes none": `Object.preventExtensions(other); other.eval("var late = 1; late");`,
+  "a function whose name a built-in has": `other.eval("function parseInt() {} 1");`,
+  "a function whose name is read-only": `Object.defineProperty(other, "fixed", { value: 1 }); other.eval("function fixed() {} 1");`,
   "a var whose name the program's prototypes have": `other.Object.prototype.known = 1; other.eval("var known; known");`,
   "a Function text that names a replaced built-in": `other.Map = 7; new other.Function("return Map");`,
   "a second evaluation of a text with a tagged template": `

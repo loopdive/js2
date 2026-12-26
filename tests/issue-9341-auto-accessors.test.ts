@@ -6,12 +6,11 @@ import { expect, it } from "vitest";
 import { autoAccessorEdits } from "../src/ir/classes/auto-accessor-text.js";
 import { applyEdits } from "../src/shared/written-over-source.js";
 import { analyzeSource } from "../src/checker/index.js";
-import { checkerOracleOf } from "../src/checker/oracle.js";
 import { preparedLines } from "./helpers/prepared-print-agreement.js";
 
 const written = (source: string): string => {
   const { sourceFile, checker } = analyzeSource(source, "test.js");
-  return applyEdits(source, autoAccessorEdits(sourceFile, checkerOracleOf(checker)));
+  return applyEdits(source, autoAccessorEdits(sourceFile, checker));
 };
 
 it("#9341 an auto-accessor is a getter and a setter over a private field", async () => {
@@ -48,6 +47,7 @@ it("#9341 leaves the members that it does not serve", () => {
     "override accessor x = 1;",
     "static accessor 'constructor' = 7;",
     "accessor [key()] = 1;",
+    "static { let k = 'a'; k = {}; class D { accessor [k] = 1; } }",
     "accessor x = () => {};",
     "accessor = 1;",
     "accessor() {}",

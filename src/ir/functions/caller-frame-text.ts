@@ -5,8 +5,8 @@
  * stands for its call until it ends, and the reads look for the last call of `f`. Any other script pays nothing, and
  * there a sloppy function's `caller` is `undefined` (#9217).
  *
- * Only a sloppy `function` answers, as §17.1 and the proposal "legacy function reflection" have it: `null` stands for
- * any other caller. The call of a generator, an async or an arrow function and one that a built-in makes stand for
+ * Only a sloppy `function` with a simple parameter list, whose `arguments` has a `callee`, answers; `null` stands for any
+ * other caller, as §17.1 and the proposal "legacy function reflection" have it for strict code. The call of a generator, an async or an arrow function and one that a built-in makes stand for
  * nothing, so the answer is the function around them.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
@@ -24,28 +24,47 @@ const LAST = `${WRITTEN_NAME_PREFIX}last_call`;
 const ENTER = `${WRITTEN_NAME_PREFIX}enter_call`;
 const LEAVE = `${WRITTEN_NAME_PREFIX}leave_call`;
 const CALL_OF = `${WRITTEN_NAME_PREFIX}call_of`;
+const IS_SLOPPY = `${WRITTEN_NAME_PREFIX}is_sloppy`;
 const READERS = { caller: `${WRITTEN_NAME_PREFIX}caller_of`, arguments: `${WRITTEN_NAME_PREFIX}arguments_of` } as const;
-const CALL_CALLER = `${WRITTEN_NAME_PREFIX}call_caller`;
+const CALLER_METHOD = `${WRITTEN_NAME_PREFIX}caller_method_of`;
 
 /**
- * What the script starts with. Each call knows the one it was made in. The own `caller` of a sloppy function is
- * `undefined` (#9217), and a function without one answers for itself, a strict one by a TypeError.
+ * What the script starts with, on one line. Each call knows the one it was made in. A sloppy function is one whose own
+ * `caller` is `undefined` (#9217); any other value answers a read itself, but `Function.prototype`, which the realm takes
+ * for a sloppy function without its `arguments`, since it owns a `caller`.
  */
-const CALLS = [
-  `let ${LAST} = null;`,
-  `function ${ENTER}(callee, list) { return ${LAST} = { outer: ${LAST}, callee, list, [Symbol.dispose]: ${LEAVE} }; }`,
-  `function ${LEAVE}() { ${LAST} = ${LAST}.outer; }`,
-  `function ${CALL_OF}(f) { let call = ${LAST}; while (call !== null && call.callee !== f) call = call.outer; return call; }`,
-  `function ${READERS.caller}(f) { const own = f.caller; if (typeof f !== "function" || own !== undefined) return own;`,
-  `const call = ${CALL_OF}(f); return call === null || call.outer === null ? null : call.outer.callee; }`,
-  `function ${READERS.arguments}(f) { let isSloppy = false;`,
-  `try { isSloppy = typeof f === "function" && f.caller === undefined; }`,
-  // The realm takes any function that owns a `caller` for a sloppy one, whose own `arguments` it has not.
-  `catch (error) { if (f === Function.prototype) throw error; } if (!isSloppy) return f.arguments;`,
-  `const call = ${CALL_OF}(f); return call === null ? null : call.list; }`,
-  `function ${CALL_CALLER}(f, ...list) { return Reflect.apply(${READERS.caller}(f), f, list); }`,
-  "",
-].join(" ");
+const CALLS = `
+  let ${LAST} = null;
+  function ${ENTER}(callee, list) {
+    return ${LAST} = { outer: ${LAST}, callee, list, [Symbol.dispose]: ${LEAVE} };
+  }
+  function ${LEAVE}() { ${LAST} = ${LAST}.outer; }
+  function ${CALL_OF}(f) {
+    let call = ${LAST};
+    while (call !== null && call.callee !== f) call = call.outer;
+    return call;
+  }
+  function ${IS_SLOPPY}(f) {
+    if (typeof f !== "function") return false;
+    const own = Object.getOwnPropertyDescriptor(f, "caller");
+    return own !== undefined && own.get === undefined && own.value === undefined;
+  }
+  function ${READERS.caller}(f) {
+    if (!${IS_SLOPPY}(f)) return f.caller;
+    const call = ${CALL_OF}(f);
+    return call === null || call.outer === null ? null : call.outer.callee;
+  }
+  function ${READERS.arguments}(f) {
+    if (f === Function.prototype) return f.caller;
+    if (!${IS_SLOPPY}(f)) return f.arguments;
+    const call = ${CALL_OF}(f);
+    return call === null ? null : call.list;
+  }
+  function ${CALLER_METHOD}(f) {
+    const caller = ${READERS.caller}(f);
+    return (...list) => Reflect.apply(caller, f, list);
+  }
+`.replace(/\s+/g, " ");
 
 type Member = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
@@ -59,7 +78,7 @@ export function callerFrameEdits(file: ts.SourceFile, oracle: TypeOracle): reado
   };
   if (!reads.some(isFunctionBySight)) return [];
   return [
-    insertion(startOf(file.statements) ?? file.end, CALLS),
+    insertion(startOf(file.statements)!, CALLS),
     ...nodesOf(file, hasCall).flatMap(callEdits),
     ...reads.flatMap(readEdits),
   ];
@@ -87,12 +106,21 @@ const isCallee = (node: Member): node is Member & { readonly parent: ts.CallExpr
   ts.isCallExpression(node.parent) && node.parent.expression === node;
 
 function readEdits(read: Member): readonly TextEdit[] {
-  const [object, start] = [read.expression, read.getStart()];
-  // `f.caller(1)` has `f` as its receiver.
-  if (isCallee(read))
-    return [insertion(start, `${CALL_CALLER}(`), { pos: object.end, end: read.parent.arguments.pos, text: ", " }];
-  const reader = READERS[legacyKeyOf(read) as keyof typeof READERS];
-  return [insertion(start, `${reader}(`), { pos: object.end, end: read.end, text: ")" }];
+  // `f.caller(1)` has `f` as its receiver, and `new f.caller(1)` constructs what the read answers.
+  const reader = isCallee(read) ? CALLER_METHOD : READERS[legacyKeyOf(read) as keyof typeof READERS];
+  const [open, close] = isInConstructor(read) ? ["(", ")"] : ["", ""];
+  return [
+    insertion(read.getStart(), `${open}${reader}(`),
+    { pos: read.expression.end, end: read.end, text: `)${close}` },
+  ];
+}
+
+/** Whether `node` starts what a `new` constructs, whose arguments the next parentheses would be. */
+function isInConstructor(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isNewExpression(parent)) return parent.expression === node;
+  const isObject = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
+  return isObject && parent.expression === node && isInConstructor(parent);
 }
 
 type Called = ts.FunctionLikeDeclaration & { readonly body: ts.Block };
@@ -106,7 +134,10 @@ const hasCall = (node: ts.Node): node is Called =>
 
 function callEdits(fn: Called): readonly TextEdit[] {
   const made = `${ENTER}(${answersAsCaller(fn) ? "arguments.callee, arguments" : "null, null"})`;
-  return [insertion(startOf(fn.body.statements) ?? fn.body.end - 1, `using ${WRITTEN_NAME_PREFIX}call = ${made}; `)];
+  const frame = `using ${WRITTEN_NAME_PREFIX}call = ${made}; `;
+  const start = startOf(fn.body.statements);
+  // The last of the directives may have no semicolon.
+  return [start === undefined ? insertion(fn.body.end - 1, `;${frame}`) : insertion(start, frame)];
 }
 
 /** Whether `fn` is a sloppy `function` whose `arguments` has the function as its `callee`. */

@@ -45,7 +45,7 @@ the chain of both, and `Function.prototype.toString` answers the first source.
   The reads look for the last call of the function. Every other program is unchanged.
 - `src/ir/classes/class-declaration-text.ts` (new): `class C { … }` whose name is written, and read inside, becomes
   `let C = class C { … };`.
-- `auto-accessor-text.ts`: serves a key that is the name of a string, a number or a symbol. It runs once, over the
+- `auto-accessor-text.ts`: serves a key that is the name of a variable whose one value is a string, a number or a symbol. It runs once, over the
   written eval texts, instead of beside them.
 - `nested-eval-texts.ts`: a direct eval in an eval's text takes what it may name from the outer call, unless a function or a
   class of the text stands between.
@@ -66,6 +66,12 @@ eval, class and realm files) has no file that passes on main and fails here. The
 
 - A call by a built-in, and the call of a generator, an async or an arrow function, stand for nothing: the caller is the
   function around them.
+- A function with default, rest or destructured parameters has no `arguments.callee`: it answers `null`, as a caller and
+  for its own `arguments`.
+- In a program that reads `f.caller`, each call holds one more object, so recursion ends sooner (own probe: at a depth
+  between 3000 and 4000, on main above 8000). Any other program is unchanged.
+- `X.arguments` of a class that has a `static caller` too stops the program, as before.
+- Another realm's `eval` of a function whose name is there with other attributes than a plain property's stops.
 - `f[k]` with a computed key keeps `undefined` for `caller` and the run-time abort for `arguments`; so does a program of
   modules or of more than one script.
 - A class that is exported or has a decorator keeps one home for its name.
