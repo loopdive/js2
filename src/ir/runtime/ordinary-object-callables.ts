@@ -608,6 +608,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.has-source-text": declaration("js.object.has-source-text", [EXTERNAL], [BOOLEAN]),
   "js.object.source-text": declaration("js.object.source-text", [EXTERNAL], [EXTERNAL]),
+  "js.object.built-in-name": declaration("js.object.built-in-name", [EXTERNAL], [EXTERNAL]),
   "js.object.init-ascii-method": declaration(
     "js.object.init-ascii-method",
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
@@ -665,6 +666,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8423) The first RegExp takes the second's matcher, with its source and flags: RegExpInitialize of an object that
   // exists. It answers the first.
   "js.object.regexp-adopt-matcher": declaration("js.object.regexp-adopt-matcher", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.regexp-recompiles": declaration("js.object.regexp-recompiles", [EXTERNAL], [BOOLEAN]),
+  "js.object.regexp-disown": declaration("js.object.regexp-disown", [EXTERNAL], [EXTERNAL]),
   "js.object.is-regexp": declaration("js.object.is-regexp", [EXTERNAL], [BOOLEAN]),
   // (#7700) Whether a RegExp is global, from its matcher, or -1 where an own property may shadow its flags.
   "js.object.regexp-global": declaration("js.object.regexp-global", [EXTERNAL], [I32]),

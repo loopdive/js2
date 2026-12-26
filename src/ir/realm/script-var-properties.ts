@@ -41,6 +41,11 @@ import { isRealmCode } from "./realm-code.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
 
+/** Whether nothing binds a name of `symbol`, (#9735) which the checker gives `x` in `x = {}; x.k = 1` too. */
+const isUnboundInSource = (symbol: ts.Symbol | undefined): boolean =>
+  symbol === undefined ||
+  (isExpandoSymbol(symbol) && !symbol.declarations!.some((each) => each.getSourceFile().isDeclarationFile));
+
 export interface ScriptVarPropertyInput {
   readonly checker: ts.TypeChecker;
   /** The Script, or (#9033) the program's modules. */
@@ -183,7 +188,7 @@ export function scriptVarProperties({
           (startup.includes(name.getSourceFile()) || scriptReceiverWrites) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
-          identifierValueSymbol(checker, name) === undefined
+          isUnboundInSource(identifierValueSymbol(checker, name))
         )
           implicit.add(name.text);
       } else if (
@@ -319,7 +324,8 @@ export function scriptVarProperties({
     }
     const expected = withReceiverSymbols.get(node.text);
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;
-    // The global lookup is valid outside object environments, which a function made in a `with` body keeps. Block, catch and function scopes may still shadow the property; require the exact write symbol.
+    // The global lookup is valid outside object environments, which a function made in a `with` body keeps. Block, catch
+    // and function scopes may still shadow the property; require the exact write symbol.
     if (isInWithBody(node, true)) return false;
     return (
       (identifierValueSymbol(checker, node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
