@@ -21,6 +21,10 @@ import { buildRealmLibraryOnce, realmLibraryPath } from "./test262-realm-library
 setPreparedValidation(false);
 for (const { library, text } of await wholeRealmLibraries({ TEMPORAL_LIBRARY, wholeIntlLibraryText })) {
   const path = realmLibraryPath(library.name, text);
-  const built = await buildRealmLibraryOnce(path, () => compileRealmLibrary(text), decodeLibrary);
+  const built = await buildRealmLibraryOnce(
+    path,
+    () => compileRealmLibrary(text, { besideLinear: true }),
+    decodeLibrary,
+  );
   console.log(`realm library ${library.name}: ${built ? "built" : "found"}, ${path}`);
 }
