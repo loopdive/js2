@@ -7,8 +7,7 @@
 import { ts } from "../ts-api.js";
 import type { CompileOptions } from "../index.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
-import { isModuleSourceFile } from "../shared/is-strict-function.js";
-import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
+import { hasUseStrictPrologue, isModuleSourceFile } from "../shared/is-strict-function.js";
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { exportCarrierProjection } from "../ir/dynamic/source-dynamic-contracts.js";
 
@@ -28,14 +27,14 @@ export function preparedCodeStrictness(
       if (ts.isSourceFile(scope))
         return (
           isLibrarySource(scope) ||
-          evalBodyHasUseStrictDirective(scope.statements) ||
+          hasUseStrictPrologue(scope.statements) ||
           ((inferModuleStrictArguments !== false || scope !== entry) && isModuleSourceFile(scope))
         );
       if (
         (ts.isArrowFunction(scope) || isReceiverBindingFunction(scope)) &&
         scope.body &&
         ts.isBlock(scope.body) &&
-        evalBodyHasUseStrictDirective(scope.body.statements)
+        hasUseStrictPrologue(scope.body.statements)
       )
         return true;
     }

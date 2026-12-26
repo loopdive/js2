@@ -5,6 +5,8 @@ JavaScript. Each is compiled to WebAssembly and compared with the same source as
 JavaScript on the same platform. Everything runs locally; no account is needed
 and nothing is deployed.
 
+Try it in a browser: <https://js2.loopdive.com/demos/edge/>
+
 | Program | What it does |
 | --- | --- |
 | `workers/api.js` | JSON API: route, filter, sort, check a posted order |

@@ -144,20 +144,21 @@ const VECTOR_CASES: readonly Case[] = [
 const FULL_LOADS = { i32: "i32.load", i64: "i64.load", f32: "f32.load", f64: "f64.load", v128: "v128.load" } as const;
 const FLOAT_SHAPE = /^(f32x4|f64x2)\.(?!(eq|ne|lt|gt|le|ge)$)/;
 
-/** One bit pattern for everything that is not a number: which one an operation gives is open. */
-function settled({ name, result }: Case, c: string): string {
-  if (result === "f32" || result === "f64")
-    return `(select (${result}.const nan) (local.tee $${result} ${c}) (${result}.ne (local.get $${result}) (local.get $${result})))`;
-  const shape = FLOAT_SHAPE.exec(name)?.[1];
-  if (result !== "v128" || !shape || /splat|replace/.test(name)) return c;
-  const nan = shape === "f32x4" ? "nan nan nan nan" : "nan nan";
-  return `(v128.bitselect (v128.const ${shape} ${nan}) (local.tee $v128 ${c}) (${shape}.ne (local.get $v128) (local.get $v128)))`;
+/** The bytes in hexadecimal, with one pattern for everything that is not a number: which one an operation gives is open. */
+function settled({ name, result }: Case, bytes: Buffer): string {
+  const type = result === "v128" && !/splat|replace/.test(name) ? FLOAT_SHAPE.exec(name)?.[1]!.slice(0, 3) : result;
+  const copy = Buffer.from(bytes);
+  if (type === "f32")
+    for (let at = 0; at < 16; at += 4) if (Number.isNaN(copy.readFloatLE(at))) copy.writeFloatLE(NaN, at);
+  if (type === "f64")
+    for (let at = 0; at < 16; at += 8) if (Number.isNaN(copy.readDoubleLE(at))) copy.writeDoubleLE(NaN, at);
+  return copy.toString("hex");
 }
 
 const OPERANDS = 1024;
 const RESULTS = 65536;
 /** Runs every case with all its operands, which lie in memory so that no compiler knows them, and writes the results. */
-function program(cases: readonly Case[]): { text: string; labels: string[] } {
+function program(cases: readonly Case[]): { text: string; runs: { label: string; entry: Case }[] } {
   const places = new Map<string, number>();
   const stores: string[] = [];
   let free = OPERANDS;
@@ -167,7 +168,7 @@ function program(cases: readonly Case[]): { text: string; labels: string[] } {
       stores.push(`(${type}.store (i32.const ${free}) (${value}))`);
       free += 16;
     }
-  const labels: string[] = [];
+  const runs: { label: string; entry: Case }[] = [];
   const functions: string[] = [];
   for (const entry of cases) {
     const lines: string[] = [];
@@ -180,12 +181,12 @@ function program(cases: readonly Case[]): { text: string; labels: string[] } {
       if (entry.fits && !entry.fits(values)) continue;
       const loads = values.map((value, i) => `(${FULL_LOADS[entry.operands[i]!]} (i32.const ${places.get(value)}))`);
       const c = `(${entry.name} ${entry.immediate ?? ""} ${loads.join(" ")})`;
-      lines.push(`(${entry.result}.store (i32.const ${RESULTS + 16 * labels.length}) ${settled(entry, c)})`);
-      labels.push(`${entry.name} ${entry.immediate ?? ""} (${values.join(") (")})`);
+      lines.push(`(${entry.result}.store (i32.const ${RESULTS + 16 * runs.length}) ${c})`);
+      runs.push({ entry, label: `${entry.name} ${entry.immediate ?? ""} (${values.join(") (")})` });
     }
-    functions.push(`(func (local $f32 f32) (local $f64 f64) (local $v128 v128) ${lines.join("\n")})`);
+    functions.push(`(func ${lines.join("\n")})`);
   }
-  const pages = 2 + Math.ceil((16 * labels.length) / 65536);
+  const pages = 2 + Math.ceil((16 * runs.length) / 65536);
   const text = `(module
     (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
     (memory (export "memory") ${pages})
@@ -193,13 +194,13 @@ function program(cases: readonly Case[]): { text: string; labels: string[] } {
     (func (export "_start")
       ${stores.join("\n")}
       ${functions.map((_, i) => `(call ${i + 1})`).join(" ")}
-      (i32.store (i32.const 0) (i32.const ${RESULTS})) (i32.store (i32.const 4) (i32.const ${16 * labels.length}))
+      (i32.store (i32.const 0) (i32.const ${RESULTS})) (i32.store (i32.const 4) (i32.const ${16 * runs.length}))
       (loop $more
         (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))
         (i32.store (i32.const 0) (i32.add (i32.load (i32.const 0)) (i32.load (i32.const 8))))
         (i32.store (i32.const 4) (i32.sub (i32.load (i32.const 4)) (i32.load (i32.const 8))))
         (br_if $more (i32.load (i32.const 4))))))`;
-  return { text, labels };
+  return { text, runs };
 }
 
 const OLD_PROCESSOR = process.arch === "x64" ? "x86-64-v2" : "generic";
@@ -211,16 +212,16 @@ describe("#9357: native instructions", { timeout: 120_000 }, () => {
     ["numbers on an old processor", NUMBERS, OLD_PROCESSOR],
     ["vectors on an old processor", VECTOR_CASES, OLD_PROCESSOR],
   ])("%s", async (_, cases, cpu) => {
-    const { text, labels } = program(cases);
+    const { text, runs } = program(cases);
     const binary = await assemble(text);
     const native = nativeProgram(binary, { cpu });
     const { stdout, stderr } = native.run();
     native.remove();
     expect(stderr).toBe("");
     const expected = writtenInV8(binary);
-    expect(stdout.length).toBe(16 * labels.length);
-    const wrong = labels.flatMap((label, i) => {
-      const [mine, theirs] = [stdout, expected].map((bytes) => bytes.subarray(16 * i, 16 * i + 16).toString("hex"));
+    expect(stdout.length).toBe(16 * runs.length);
+    const wrong = runs.flatMap(({ label, entry }, i) => {
+      const [mine, theirs] = [stdout, expected].map((bytes) => settled(entry, bytes.subarray(16 * i, 16 * i + 16)));
       return mine === theirs ? [] : [`${label}: ${mine} instead of ${theirs}`];
     });
     expect(wrong).toEqual([]);

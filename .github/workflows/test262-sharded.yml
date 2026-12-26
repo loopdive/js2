@@ -402,9 +402,10 @@ jobs:
       - name: Check compiler boundaries before enqueue
         if: github.event_name == 'pull_request'
         run: node --max-old-space-size=2048 scripts/check-compiler-boundaries.mjs --mode inventory --base HEAD^1 > compiler-boundaries-report.json
-      - name: Check import cycles before enqueue
+      # (#9619) What the queue's lanes ratchets and ir would reject.
+      - name: Check the queue's ratchets before enqueue
         if: github.event_name == 'pull_request'
-        run: pnpm run check:import-cycles
+        run: sh scripts/hooks/quality-ratchets.sh HEAD^1 --all
 
   changes:
     # merge_group has no native `paths:` filter (unlike pull_request/push
