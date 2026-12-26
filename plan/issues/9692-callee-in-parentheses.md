@@ -39,4 +39,5 @@ of its own, `src/checker/parenthesized-callees.ts`.
 
 ## Result
 
-The cases of the test answer as in Node.
+The cases of the test answer as in Node. A file that has no `)` in front of `(`, a comment, `?.` or `<` is
+not walked: the budget of `scripts/check-harness-compile-budget.ts` stays where main has it (266,122 of 266,744).
