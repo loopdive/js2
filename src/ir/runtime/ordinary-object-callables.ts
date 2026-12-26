@@ -235,6 +235,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, FLAGS, FLAGS, FLAGS, FLAGS, I32],
     [I32],
   ),
+  // (#9490) The index of the element that one of `TYPED_ARRAY_SEARCH` finds for a Number from an index on, among as many
+  // elements as the array had, else -1.
+  "js.object.typed-array-search": declaration(
+    "js.object.typed-array-search",
+    [EXTERNAL, FLAGS, FLAGS, FLAGS, I32],
+    [FLAGS],
+  ),
+  // (#9494) The element at an index, copied to every index behind it and below an end.
+  "js.object.typed-array-fill": declaration("js.object.typed-array-fill", [EXTERNAL, FLAGS, FLAGS], []),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
   // The Number element at an index of a value that may be a TypedArray, NaN also where there is none, and whether the
