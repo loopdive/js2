@@ -5,7 +5,8 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { type Known, type Open, WRITTEN_GLOBAL } from "./known.js";
+import { everyReturn } from "../../functions/function-returns.js";
+import { type Known, type Open, Reason } from "./known.js";
 import type { KnownTypes } from "./known-types.js";
 
 export interface UnknownSource extends Open {
@@ -28,11 +29,21 @@ function callOfBuiltIn(name: ts.Node): ts.CallExpression | ts.NewExpression | un
  */
 function openOf(node: ts.Expression, known: KnownTypes): Known["open"] {
   const { open } = known.expression(node);
-  if (open?.reason !== WRITTEN_GLOBAL) return open;
+  if (open?.reason !== Reason.writtenGlobal) return open;
   const call = callOfBuiltIn(open.at);
   const isPartOfCallee = call && node.pos >= call.expression.pos && node.end <= call.expression.end;
   if (!call || isPartOfCallee || known.expression(call).types.size > 0) return undefined;
   return { ...open, at: call };
+}
+
+/** The unknown value that the async function `fn` answers with, where the flow names the function itself. */
+function answerOf(fn: ts.Node, known: KnownTypes): ts.Expression | undefined {
+  if (!api.isFunctionLike(fn) || !("body" in fn) || !fn.body) return undefined;
+  const { body } = fn;
+  const answers: ts.Expression[] = [];
+  if (api.isBlock(body)) everyReturn(body, (value) => value === undefined || answers.push(value) > 0);
+  else answers.push(body);
+  return answers.find((value) => openOf(value, known) !== undefined);
 }
 
 /** The expression that made `node` unknown, if one of those it is made of did. */
@@ -67,7 +78,7 @@ export function unknownSource(expression: ts.Expression, known: KnownTypes): Unk
     if (!open || path.has(met)) break;
     path.add(met);
     source = open;
-    next = cause(met, known) ?? (api.isExpression(open.at) ? open.at : undefined);
+    next = cause(met, known) ?? answerOf(open.at, known) ?? (api.isExpression(open.at) ? open.at : undefined);
   }
   return source && { ...source, path: [...path] };
 }

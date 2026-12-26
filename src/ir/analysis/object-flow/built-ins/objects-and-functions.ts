@@ -15,6 +15,7 @@ import {
   ownObjects,
   present,
   STRING,
+  Reason,
 } from "../known.js";
 import type { Machine } from "../machine.js";
 import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key } from "../objects.js";
@@ -239,7 +240,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       { listed: [STRING], more: machine.outside.anything },
       at,
     );
-    return join(open("what a JSON text holds", at, From.given), revived);
+    return join(open(Reason.json, at, From.given), revived);
   },
   "JSON.stringify": (call) => {
     call.in.readAll(first(call), call.at);

@@ -1156,9 +1156,9 @@ export interface CompileOptions extends PreparedProfileOptions {
    *                       #2698 slice; here `deno` routes through the same
    *                       node-emulation/no-DOM ambient surface as `node`.)
    *
-   * `undefined` (unset) preserves today's behaviour exactly: the DOM ambient
-   * surface is loaded and `emulateNode` is driven solely by its own option /
-   * `node:`-import auto-detection. Type-level only; does not change emitted wasm.
+   * `undefined` (unset): the DOM ambient surface is loaded and `emulateNode` is
+   * driven solely by its own option / `node:`-import auto-detection. Type-level
+   * only, but `"node"` on the IR path brings Node's `Buffer` and `process` (#9816).
    *
    * Precedence vs the backend `target` (e.g. `--target wasi`): the host surface
    * and the backend are independent. When this is unset, a `wasi`/`standalone`

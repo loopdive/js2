@@ -37,17 +37,17 @@ section `unknowns`; other compiles do no extra work.
 
 Reused, not copied: `keptByUnknowns` asks the analysis that removes unused declarations (#9577) twice, once as if the
 unknown places used nothing. `prototypeRoutes` gives the places for which `prototypesArePristine` is false, and the latter
-is now "there are none". `analyzedProgram` is the start of the object flow that `programObjectFacts` had inline.
+is now "there are none". `wholeProgram` and `reportedTypes` share the start of the object flow with the layouts (#9782).
 
 Quality criterion: no second rule for what counts as unknown. Each analysis answers with places, and its old yes or no is
 derived from them.
 
 ## Result
 
-Measured on 2026-12-26 at 611d14cef.
+Measured on 2026-12-26: Acorn at 276125764, the rest at 611d14cef.
 
-- Acorn: 75 % of the estimated cost of its slow places comes from values that code outside the program passes or stores
-  (7405 places), 10 % from functions whose callers are not seen, 0.9 % from 52 places that could change the methods of
+- Acorn: 77 % of the estimated cost of its slow places comes from values that code outside the program passes or stores
+  (7590 places), 8 % from functions whose callers are not seen, 0.9 % from 52 places that could change the methods of
   texts.
 - The advice was run. Best of 20 runs on one machine, once each:
 
@@ -59,9 +59,14 @@ Measured on 2026-12-26 at 611d14cef.
   | one number of the caller, `Number(n)` | 5.3 ms | 5.3 ms |
   | text of the caller, `String(text)` | no difference beyond the spread between runs | |
 
-  So no fix is given for texts.
+  So no fix is given for a parameter whose methods the program calls as those of a text.
 - The modules of the 810 programs of `scripts/prepared-byte-identity.mts` are the same as on main. Acorn compiles in the
   same time (36.0 and 36.2 s in the second of two runs). With `"unknowns"` it takes about 3 s more.
+
+An independent review ran the report on 30 small programs. The answers of the changed analyses were the same as before on
+2500 files. It found nine wrong or missing statements in the report (a `Promise.all` line that changed the program, a
+wait called independent although a local function used the earlier value, arrow functions not counted, compiler-made
+names shown, and others). They are fixed or, for functions that a spelled name of `import()` uses, reworded.
 
 ## Limits
 
@@ -71,5 +76,5 @@ Measured on 2026-12-26 at 611d14cef.
   `const own = String(text)` the result of `own.split(…)` still counts as unknown. Telling the flow that the bridge only
   fills objects of its own takes this away; it changes no module that was tried. A follow-up.
 - Lodash is too large for the flow: the report says that it can not trace the types.
-- Waits: names only. Whether a call relies on what another one did needs the effects of calls.
+- Waits: names only, with those in the functions of the same file that a call may reach. Whether a call relies on what another one did needs the effects of calls.
 - Not asked: functions that stay because a file is a script, waits in loops, what changes the prototype of arrays.

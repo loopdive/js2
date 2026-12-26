@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9864) `js2wasm explain` names the unknowns behind slow code and unused code, and waits that could run together. */
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { independentAwaits } from "../src/compiler/independent-awaits.js";
+import { unknownsOfSources } from "../src/compiler/program-unknowns.js";
 import { compile, compileMulti } from "../src/index.js";
 import { formatUnknowns, type Unknown, type UnknownsReport } from "../src/ir/text/unknowns.js";
 import { ts } from "../src/ts-api.js";
@@ -10,6 +11,8 @@ import { keptByUnknowns } from "../src/unreached-declarations.js";
 // The path of every user, not the one that this repository's tests set (#9177).
 beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
 afterAll(() => void vi.unstubAllEnvs());
+// A compile does not give way to the messages of the test runner.
+afterEach(() => new Promise<void>((done) => void setImmediate(done)));
 
 const parse = (text: string, name = "main.js") => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
 
@@ -53,6 +56,36 @@ describe("#9864 where the unknown types behind slow code come from", () => {
     expect(about(copied, "outside the program")!.effect.share).toBeLessThan(caller.effect.share / 2);
   });
 
+  it("has no such fix for a text, and none for a function that is called", async () => {
+    const { unknowns } = await unknownsOf(
+      `export function shout(text) { let out = ""; for (let i = 0; i < text.length; i++) out += text.charAt(i).toUpperCase(); return out; }`,
+    );
+    expect(unknowns[0]!.what).toContain("outside the program");
+    expect(unknowns[0]!.fix).toBeUndefined();
+  });
+
+  it("goes through an async function to what it answers", async () => {
+    const report = await unknownsOf(
+      `async function f(x) { return x; }\nexport async function run(o) {\n  const r = await f(o);\n  return r.a * r.b;\n}`,
+    );
+    expect(report.unknowns.map(({ what }) => what)).toEqual([expect.stringContaining("outside the program")]);
+  });
+
+  it("shows the line of the author where the compiler rewrote the code", async () => {
+    const { unknowns } = await unknownsOf("export function run(t) {\n  return eval(t).x + 1;\n}");
+    expect(JSON.stringify(unknowns)).not.toContain("__js2");
+    expect(unknowns).toContainEqual(
+      expect.objectContaining({ what: "code that is made of a text can answer anything" }),
+    );
+  });
+
+  it("names every place that could change the methods of texts", async () => {
+    const report = await unknownsOf(
+      `String.foo = function () {};\nexport function run(text) {\n  String.foo();\n  const n = text.trim().length;\n  String.foo();\n  return n;\n}`,
+    );
+    expect(about(report, "methods of texts")!.places.map(({ line }) => line)).toEqual([1, 3, 5]);
+  });
+
   it("names what could change the methods of texts", async () => {
     const lower = (key: string) =>
       unknownsOf(
@@ -83,8 +116,8 @@ describe("#9864 where the unknown types behind slow code come from", () => {
 
 describe("#9864 what keeps unused functions", () => {
   const LIBRARY = "export function used() {} export function other() {} export class Big {}";
-  const kept = (main: string) => {
-    const sources = [parse(LIBRARY, "lib.js"), parse(main)];
+  const kept = (main: string, library = LIBRARY) => {
+    const sources = [parse(library, "lib.js"), parse(main)];
     const { places, functions } = keptByUnknowns(sources, sources[1]!, false);
     return { places: places.map((place) => place.getText()), count: functions.length };
   };
@@ -94,6 +127,21 @@ describe("#9864 what keeps unused functions", () => {
       places: [expect.stringContaining("lib")],
       count: 2,
     }));
+
+  it("counts variables that hold functions", () =>
+    expect(
+      kept(
+        'import * as lib from "./lib.js"; export const go = (n) => lib[n]();',
+        "export const a = () => 1; export const b = function () {}; export const c = 1;",
+      ).count,
+    ).toBe(2));
+
+  it("names a place in a function that is left out itself", () =>
+    expect(
+      kept(
+        'import * as lib from "./lib.js"; function idle(n) { return lib[n](); } export const go = () => lib.used();',
+      ),
+    ).toMatchObject({ places: ["lib"], count: 2 }));
 
   it("names eval", () =>
     expect(kept("function idle() {} export const run = (text) => eval(text);")).toMatchObject({ places: ["eval"] }));
@@ -142,7 +190,32 @@ describe("#9864 waits that could run together", () => {
     ["work between them", "const a = await f(id); log(a); const b = await g(id);"],
     ["waits that are there for what they do", "await f(id); await g(id);"],
     ["a promise that was started before", "const a = await first; const b = await second;"],
+    [
+      "what a function of the file reads",
+      "const a = await f(id); const b = await g(); function g() { return h(); } const h = () => a;",
+    ],
+    [
+      "what a method of the file reads",
+      "const a = await f(id); const b = await o.g(); const o = { g() { return a; } };",
+    ],
+    ["a resource", "await using a = await f(id); const b = await g(id);"],
+    ["an operand that stores", "const a = await f(id); const b = await g((id = 1));"],
   ])("leaves %s", (_, body) => expect(groups(body)).toEqual([]));
+
+  it.each([
+    [
+      "let a = await f(id); const b = await g(`two  spaces`);",
+      "let [a, b] = await Promise.all([f(id), g(`two  spaces`)]);",
+    ],
+    [
+      "const a = await (f(id), g(id)); const b = await g(1);",
+      "const [a, b] = await Promise.all([(f(id), g(id)), g(1)]);",
+    ],
+    ["const a = await f(id // the id\n + 1); const b = await g(1);", undefined],
+  ])("keeps the code of %s", (body, expected) => {
+    const source = parse(`async function load(id) { ${body} }\nexport {};`);
+    expect(unknownsOfSources([source], source, false).awaits.map(({ together }) => together)).toEqual([expected]);
+  });
 
   it("writes the same waits at once", async () => {
     const { awaits } = await unknownsOf(

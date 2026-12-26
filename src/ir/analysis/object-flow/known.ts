@@ -7,8 +7,21 @@ import type { ShortCircuitOperator } from "../../control-flow/logical-select.js"
 import { ts as api } from "../../../ts-api.js";
 import type { AbstractObject } from "./objects.js";
 
-/** The reason for a global name that some code may store in; what it holds is a built-in all the same in honest code. */
-export const WRITTEN_GLOBAL = "global name that the file writes";
+/** (#9864) The reasons of an open value that a report explains to the author of the program. */
+export const Reason = {
+  json: "what a JSON text holds",
+  unseenCaller: "value from outside the file",
+  unspelledKey: "built-in property under a key that is not spelled",
+  codeOfText: "what a text gives as code",
+  awaited: "awaited value",
+  caught: "error from outside the file",
+  caughtProperty: "property of an error that the engine throws",
+  made: "object that a function outside the file makes",
+  name: "global or imported name",
+  answer: "result of a function that the file does not create",
+  /** Some code may store in it; in honest code it holds the built-in all the same. */
+  writtenGlobal: "global name that the file writes",
+} as const;
 
 /** Why nothing is known: the kind of value that is open, and the place it comes from. */
 export interface Open {

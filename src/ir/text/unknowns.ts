@@ -33,8 +33,8 @@ export interface IndependentAwaits {
   readonly place: SourcePlace;
   /** The lines of the waits. */
   readonly lines: readonly number[];
-  /** The same waits at once. */
-  readonly together: string;
+  /** The same waits at once, where that is one line. */
+  readonly together?: string;
 }
 
 export interface UnknownsReport {
@@ -56,7 +56,7 @@ const indent = " ".repeat(10);
 
 function effectLines({ effect }: Unknown): string[] {
   if (effect.kind === "keeps")
-    return [`keeps up to ${plural(effect.count, "unused function or class", "unused functions and classes")}`];
+    return [`keeps up to ${plural(effect.count, "function or class", "functions and classes")} that nothing else uses`];
   const reaches = effect.reaches.length > 0 ? `, through ${effect.reaches.join(", ")}` : "";
   return [`slows ${plural(effect.count, "place")}${reaches}`];
 }
@@ -78,8 +78,8 @@ function unknownLines(unknown: Unknown): string[] {
 }
 
 const awaitLines = ({ place, lines, together }: IndependentAwaits): string[] => [
-  `${indent}${place.file}, lines ${lines.join(", ")}: no wait uses what an earlier one gave`,
-  `${indent}  ${together}`,
+  `${indent}${place.file}, lines ${lines.join(", ")}: no call names what an earlier one gave`,
+  ...(together ? [`${indent}  ${together}`] : []),
 ];
 
 export function formatUnknowns({ unknowns, isUntraced, awaits }: UnknownsReport): string {

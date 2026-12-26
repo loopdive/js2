@@ -8,9 +8,16 @@ import type { EmittedPreparedIrProgram } from "../ir/prepared-program/program.js
 import { type ProvenOperation, provenOperations } from "../ir/text/type-proofs.js";
 import { costOf, performanceReport, type PerformanceReport, type WasmFunction } from "../ir/text/performance-report.js";
 import { type SourceFunction, sourceFunctions } from "../ir/text/slow-spots.js";
+import type { SourcePlace } from "../ir/text/unknowns.js";
 import type { AnnotatedProgram } from "../ir/text/source-units.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
-import { type UnknownsOfSources, type UnknownsOfWork, unknownsOfWork, unknownsReport } from "./program-unknowns.js";
+import {
+  asWritten,
+  type UnknownsOfSources,
+  type UnknownsOfWork,
+  unknownsOfWork,
+  unknownsReport,
+} from "./program-unknowns.js";
 import { operationKeys } from "./typed-operations.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import type { ts } from "../ts-api.js";
@@ -68,6 +75,11 @@ export function programSpeed(
     const { file, line = 1 } = located({ file: row.file, line: row.line, column: row.column });
     return file === undefined ? undefined : { ...row, file, line };
   };
+  const texts = new Map(Object.entries(files).map(([name, text]) => [normalizeMultiFileName(name), text]));
+  const locatedPlace = (place: SourcePlace): SourcePlace | undefined => {
+    const at = written(place);
+    return at && asWritten(at, texts.get(normalizeMultiFileName(at.file)) ?? "");
+  };
   const reported = functions.flatMap((fn) => {
     const at = written(fn);
     // The program's JavaScript form names the function that only `export default` names.
@@ -86,7 +98,7 @@ export function programSpeed(
       ofSources && unknowns
         ? {
             ...report,
-            unknowns: unknownsReport(unknowns, ofSources, written, costOf(reported.flatMap(({ spots }) => spots))),
+            unknowns: unknownsReport(unknowns, ofSources, locatedPlace, costOf(reported.flatMap(({ spots }) => spots))),
           }
         : report,
     typedOperations,

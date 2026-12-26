@@ -2,22 +2,23 @@
 //
 // (#9864) Finds the unknowns of a program (`ir/text/unknowns.ts`) in its sources: the origins of values without a known
 // type, what may change the methods of texts, and what may use any function.
-import { WRITTEN_GLOBAL } from "../ir/analysis/object-flow/known.js";
-import { type KnownTypes, knownTypesInTime } from "../ir/analysis/object-flow/known-types.js";
+import { Reason } from "../ir/analysis/object-flow/known.js";
+import type { KnownTypes } from "../ir/analysis/object-flow/known-types.js";
 import { type UnknownSource, unknownSource } from "../ir/analysis/object-flow/unknown-sources.js";
-import { analyzedProgram } from "../ir/classes/sealed-program.js";
+import { reportedTypes } from "../ir/analysis/object-flow/whole-program.js";
+import { wholeProgram } from "../ir/classes/sealed-program.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
+import { UNKNOWN_REALM_CODE } from "../ir/program/dynamic-realm-code.js";
 import { nativeStringMethod } from "../ir/program/builtin-prototype-keys.js";
 import { operationKey } from "../ir/text/type-proofs.js";
 import type { SlowOperation, SourceFunction } from "../ir/text/slow-spots.js";
 import type { IndependentAwaits, SourcePlace, Unknown, UnknownsReport } from "../ir/text/unknowns.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isValueBridgeFile } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import { keptByUnknowns } from "../unreached-declarations.js";
-import { independentAwaits } from "./independent-awaits.js";
-import { typedOperations } from "./typed-operations.js";
+import { independentAwaits, type Wait } from "./independent-awaits.js";
+import { keyOfOperation, typedOperations } from "./typed-operations.js";
 
 /** What an unknown slows down, by the file of the slow function. */
 type Costs = Map<string, { cost: number; count: number }>;
@@ -43,9 +44,14 @@ export interface UnknownsOfSources {
 const LONGEST_CODE = 60;
 const MOST_REACHED = 3;
 
-function codeOf(node: ts.Node): string {
-  const code = node.getText().replace(/\s+/g, " ");
-  return code.length > LONGEST_CODE ? `${code.slice(0, LONGEST_CODE - 1)}…` : code;
+const onOneLine = (code: string): string => code.replace(/\s+/g, " ").trim();
+const shortened = (code: string): string => (code.length > LONGEST_CODE ? `${code.slice(0, LONGEST_CODE - 1)}…` : code);
+const codeOf = (node: ts.Node): string => shortened(onOneLine(node.getText()));
+
+/** `place`, located in `text`, which the author wrote: with its line there where the compiler has rewritten the code. */
+export function asWritten(place: SourcePlace, text: string): SourcePlace {
+  if (onOneLine(text).includes(place.code.replace(/…$/, ""))) return place;
+  return { ...place, code: shortened(onOneLine(text.split(/\r?\n/)[place.line - 1] ?? "")) };
 }
 
 /** `node` as a reader is shown it: a name with what is done with it, a parameter with its function. */
@@ -71,37 +77,40 @@ const slowOperations = (functions: readonly SourceFunction[]): { file: string; o
 const CALLERS = "code outside the program can pass or store anything here";
 /** Measured (#9864): 3 to 37 times as fast for loops over such numbers. A text gains nothing by `String(…)`. */
 const COPY = "copy the numbers you need of it with Number(…) into variables, an object literal or a new array";
-/** The flow's reason for a parameter of a function that something it does not follow may call. */
-const UNSEEN_CALLS = "value from outside the file";
-const JSON_TEXT = "what a JSON text holds";
 
 interface Words {
   readonly what: string;
   readonly fix?: string;
 }
 
-/** The reasons of the flow (`open(…)` in `object-flow`) in the words of an author. */
+/** The reasons of the flow  in the words of an author. */
 const WORDS: ReadonlyMap<string, Words> = new Map(
   Object.entries({
-    [JSON_TEXT]: {
+    [Reason.json]: {
       what: "a JSON text can hold anything",
       fix: COPY,
     },
-    [UNSEEN_CALLS]: { what: "nothing in the program shows who calls this function, and with what" },
-    "built-in property under a key that is not spelled": {
+    [Reason.unseenCaller]: { what: "nothing in the program shows who calls this function, and with what" },
+    [Reason.unspelledKey]: {
       what: "a key that is made at run time can also name a built-in property",
       fix: "use a Map",
     },
-    "what a text gives as code": { what: "code that is made of a text can answer anything" },
-    [WRITTEN_GLOBAL]: { what: "what this built-in answers can be anything" },
-    "awaited value": { what: "what this waits for can be anything" },
-    "error from outside the file": { what: "a caught error can be any value" },
-    "property of an error that the engine throws": { what: "a caught error can be any value" },
-    "object that a function outside the file makes": { what: "the class of this object is not known" },
-    "global or imported name": { what: "what this name holds is not known" },
-    "result of a function that the file does not create": { what: "what this call answers can be anything" },
+    [Reason.codeOfText]: { what: "code that is made of a text can answer anything" },
+    [Reason.writtenGlobal]: { what: "what this built-in answers can be anything" },
+    [Reason.awaited]: { what: "what this waits for can be anything" },
+    [Reason.caught]: { what: "a caught error can be any value" },
+    [Reason.caughtProperty]: { what: "a caught error can be any value" },
+    [Reason.made]: { what: "the class of this object is not known" },
+    [Reason.name]: { what: "what this name holds is not known" },
+    [Reason.answer]: { what: "what this call answers can be anything" },
   } satisfies Record<string, Words>),
 );
+
+/** Built-ins of which more is known than that they can answer anything. */
+const ANSWERS: ReadonlyMap<string, string> = new Map([
+  ["JSON.parse", Reason.json],
+  [UNKNOWN_REALM_CODE, Reason.codeOfText],
+]);
 
 /** How the unknown value gets into the code of the author: a parameter with its function, or what else has a name. */
 function wayIn(met: ts.Expression, known: KnownTypes): { readonly name: string; readonly at: ts.Node } | undefined {
@@ -129,15 +138,34 @@ function originOf({ at, reason }: UnknownSource, met: ts.Expression): Origin {
     };
   // The flow has no place for what a built-in object holds.
   const place = ts.isSourceFile(at) ? met : at;
-  const isParse = ts.isCallExpression(place) && place.expression.getText() === "JSON.parse";
-  const words = WORDS.get(isParse ? JSON_TEXT : reason) ?? { what: `the value is not known here: ${reason}` };
-  return { key: reason === UNSEEN_CALLS ? reason : place, at: place, ...words };
+  const builtIn = ts.isCallExpression(place) ? ANSWERS.get(place.expression.getText()) : undefined;
+  const words =
+    reason === Reason.awaited && ts.isFunctionLike(place)
+      ? { what: "the answer of this async function is not known" }
+      : (WORDS.get(builtIn ?? reason) ?? { what: "what this holds is not known" });
+  return { key: reason === Reason.unseenCaller ? reason : place, at: place, ...words };
 }
 
-function flowOf(sources: readonly ts.SourceFile[], input: IrWholeProgramPreparationInput): KnownTypes | undefined {
-  const exports = createModuleExports(input.checker, sources, input.inventoryOptions?.resolvedDependencies);
-  const program = analyzedProgram(sources, input, exports);
-  return program && knownTypesInTime(program.entry, input.checker, program.assumptions);
+function flowOf(input: IrWholeProgramPreparationInput): KnownTypes | undefined {
+  const { checker, sourceFiles, inventoryOptions } = input;
+  const program = wholeProgram(sourceFiles, input);
+  const exports = createModuleExports(checker, sourceFiles, inventoryOptions?.resolvedDependencies);
+  return program && reportedTypes(program, checker, exports);
+}
+
+/** An operation that calls the value or a method of it, other than one that lists have: it is no number and no list. */
+function isCallOfValue(node: ts.Node): boolean {
+  const call = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent : node;
+  if (!ts.isCallExpression(call)) return false;
+  const { expression: callee } = call;
+  return !(ts.isPropertyAccessExpression(callee) && callee.name.text in Array.prototype);
+}
+
+/** A way by which the unknown value reaches slow code. */
+interface Way {
+  readonly at: ts.Node;
+  readonly cost: number;
+  readonly isCalled: boolean;
 }
 
 function unknownTypes(
@@ -145,42 +173,47 @@ function unknownTypes(
   input: IrWholeProgramPreparationInput,
   known: KnownTypes,
 ): FoundUnknown[] {
-  const operands = new Map(
+  const operations = new Map(
     input.sourceFiles.flatMap((source) =>
-      typedOperations(source).map(({ node, operands }) => [placeKey(source, node), operands] as const),
+      typedOperations(source).map(
+        (operation) => [`${source.fileName}:${keyOfOperation(source, operation.node)}`, operation] as const,
+      ),
     ),
   );
   interface Row extends Origin {
     readonly costs: Costs;
-    /** The cost by the ways in. */
-    readonly ways: Map<string, { cost: number; at: ts.Node }>;
+    readonly ways: Map<string, Way>;
   }
   const rows = new Map<Origin["key"], Row>();
   for (const { file, operation } of slowOperations(functions)) {
-    const asked = operands.get(`${operation.site.file}:${operationKey(operation.site)}`) ?? [];
-    const source = asked.map((each) => unknownSource(each, known)).find((each) => each !== undefined);
+    const asked = operations.get(`${operation.site.file}:${operationKey(operation.site)}`);
+    const source = asked?.operands.map((each) => unknownSource(each, known)).find((each) => each !== undefined);
     const met = source && [...source.path].reverse().find((each) => !isValueBridgeFile(each.getSourceFile().fileName));
-    if (!source || !met) continue;
+    if (!asked || !source || !met) continue;
     const origin = originOf(source, met);
     const row = rows.get(origin.key) ?? { ...origin, costs: new Map(), ways: new Map() };
     rows.set(origin.key, row);
     addCost(row.costs, file, operation.cost);
     const way = wayIn(met, known);
-    if (way) row.ways.set(way.name, { at: way.at, cost: (row.ways.get(way.name)?.cost ?? 0) + operation.cost });
+    if (!way) continue;
+    const { cost = 0, isCalled = false } = row.ways.get(way.name) ?? {};
+    const isCall = isCalled || isCallOfValue(asked.node);
+    row.ways.set(way.name, { at: way.at, cost: cost + operation.cost, isCalled: isCall });
   }
   return [...rows.values()].map(({ what, fix, costs, ways, at, key }) => {
     const reached = [...ways].sort(([, a], [, b]) => b.cost - a.cost);
-    const place = typeof key === "string" ? (reached[0]?.[1].at ?? at) : at;
+    const main = reached[0]?.[1];
+    const place = typeof key === "string" ? (main?.at ?? at) : at;
+    // A copy helps where the program reads numbers of a parameter.
+    const canCopy = key !== CALLERS || (ts.isParameter(place) && !main?.isCalled);
     const reaches = reached.slice(0, MOST_REACHED).map(([name]) => name);
-    // What callers do to an object of the program has no such remedy.
-    const remedy = key === CALLERS && !ts.isParameter(place) ? undefined : fix;
-    return { what, fix: remedy, places: [placeOf(place)], effect: { kind: "slows", costs, reaches } };
+    return {
+      what,
+      fix: canCopy ? fix : undefined,
+      places: [placeOf(place)],
+      effect: { kind: "slows", costs, reaches },
+    };
   });
-}
-
-function placeKey(source: ts.SourceFile, node: ts.Node): string {
-  const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-  return `${source.fileName}:${operationKey({ line: line + 1, column: character, end: node.end })}`;
 }
 
 /** `routes`: the places that may change the methods of a text (`pristine-prototypes.ts`). */
@@ -205,7 +238,7 @@ export function unknownsOfWork(
   input: IrWholeProgramPreparationInput,
   stringRoutes: readonly ts.Node[],
 ): UnknownsOfWork {
-  const known = flowOf(input.sourceFiles, input);
+  const known = flowOf(input);
   const types = known ? unknownTypes(functions, input, known) : [];
   return { unknowns: [...types, ...unknownStringMethods(functions, stringRoutes)], isUntraced: !known };
 }
@@ -220,7 +253,7 @@ export function unknownsOfSources(
   const lengthOf = (nodes: readonly ts.Node[]): number =>
     nodes.reduce((sum, node) => sum + node.end - node.getStart(), 0);
   const kept: FoundUnknown = {
-    what: "this could use any function by its name, so none can be left out",
+    what: "this can use any function by its name, so none can be left out",
     places: places.map(placeOf),
     effect: { kind: "keeps", share: lengthOf(functions) / lengthOf(sources), count: functions.length },
     fix: "import the functions by their names, and write code that is known in advance as code instead of as a text",
@@ -231,25 +264,30 @@ export function unknownsOfSources(
   };
 }
 
-function awaitsReport(waits: ReturnType<typeof independentAwaits>[number]): IndependentAwaits {
+function awaitsReport(waits: readonly Wait[]): IndependentAwaits {
   const places = waits.map(({ statement }) => placeOf(statement));
-  const names = waits.map(({ name }) => codeOf(name));
-  const operands = waits.map(({ operand }) => codeOf(skipOuterExpressions(operand)));
-  return {
-    place: places[0]!,
-    lines: places.map(({ line }) => line),
-    together: `const [${names.join(", ")}] = await Promise.all([${operands.join(", ")}]);`,
-  };
+  return { place: places[0]!, lines: places.map(({ line }) => line), together: togetherOf(waits) };
+}
+
+/** Undefined where it takes more than a line. */
+function togetherOf(waits: readonly Wait[]): string | undefined {
+  const keyword = waits.every(({ statement }) => statement.declarationList.flags & ts.NodeFlags.Const)
+    ? "const"
+    : "let";
+  const names = waits.map(({ name }) => name.getText()).join(", ");
+  const operands = waits.map(({ operand }) => operand.getText()).join(", ");
+  const code = `${keyword} [${names}] = await Promise.all([${operands}]);`;
+  return code.includes("\n") ? undefined : code;
 }
 
 /** `written` gives a place in what the caller wrote, or undefined; `whole` is the cost of all slow places there. */
 export function unknownsReport(
   work: UnknownsOfWork,
   { unknowns: ofSources, awaits }: UnknownsOfSources,
-  written: <T extends Pick<SourcePlace, "file" | "line" | "column">>(row: T) => T | undefined,
+  written: (place: SourcePlace) => SourcePlace | undefined,
   whole: number,
 ): UnknownsReport {
-  const isWritten = (file: string): boolean => written({ file, line: 1, column: 1 }) !== undefined;
+  const isWritten = (file: string): boolean => written({ file, line: 1, column: 1, code: "" }) !== undefined;
   const effectOf = ({ effect }: FoundUnknown): Unknown["effect"] => {
     if (effect.kind === "keeps") return effect;
     const costs = [...effect.costs].filter(([file]) => isWritten(file)).map(([, each]) => each);

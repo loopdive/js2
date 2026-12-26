@@ -67,7 +67,7 @@ interface PrototypeUse {
   /** (#7580) Intrinsics a use other than an inert one hands on (an alias, an argument, a stored value). */
   readonly escapes: Set<PatchableIntrinsic>;
   /** (#8624) What the source does with an intrinsic besides what runs no code of the program ({@link constructorUse}). */
-  readonly constructorMembers: Map<PatchableIntrinsic, Map<string | undefined, ts.Node>>;
+  readonly constructorMembers: Map<PatchableIntrinsic, Map<string | undefined, ts.Node[]>>;
   /** Names the source stores into, deletes or defines on anything: `x.call = f`, `String = v`. */
   readonly writtenNames: Set<string>;
   readonly writtenMemberNames: Set<string>;
@@ -164,7 +164,7 @@ export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
 }
 
 /**
- * (#8624) The members the source reads off the constructor `intrinsic` by name, with a place, `undefined` among them if a use of it
+ * (#8624) The members the source reads off the constructor `intrinsic` by name, with the places, `undefined` among them if a use of it
  * may hand it to code of the program ({@link constructorUse}). A member the realm does not define is the program's own, or
  * one of `Function.prototype`: called there, or as a getter, it sees the constructor as its `this`
  * (`String.patch = function () { this.prototype.trim = f; }; String.patch()`).
@@ -172,7 +172,7 @@ export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
 export function sourceConstructorMembers(
   sourceFile: ts.SourceFile,
   intrinsic: PatchableIntrinsic,
-): ReadonlyMap<string | undefined, ts.Node> {
+): ReadonlyMap<string | undefined, readonly ts.Node[]> {
   return prototypeUse(sourceFile).constructorMembers.get(intrinsic) ?? new Map();
 }
 
@@ -374,6 +374,12 @@ export function sourceMayReplaceArrayIterator(
   );
 }
 
+function addPlace<Key>(places: Map<Key, ts.Node[]>, key: Key, at: ts.Node): void {
+  const listed = places.get(key);
+  if (listed) listed.push(at);
+  else places.set(key, [at]);
+}
+
 function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
   let use = cache.get(sourceFile);
   if (!use) {
@@ -400,11 +406,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
     const found = use;
     const ownNames = ownLexicalNames(sourceFile);
     const callbacks: { readonly at: ts.Node; readonly intrinsic: PatchableIntrinsic; readonly method: string }[] = [];
-    const mayPatch = (intrinsic: PatchableIntrinsic, at: ts.Node): void => {
-      const places = found.mayPatch.get(intrinsic);
-      if (places) places.push(at);
-      else found.mayPatch.set(intrinsic, [at]);
-    };
+    const mayPatch = (intrinsic: PatchableIntrinsic, at: ts.Node): void => addPlace(found.mayPatch, intrinsic, at);
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node)) {
         const owner = prototypeOwner(node);
@@ -422,9 +424,9 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         }
         if (PATCHABLE.has(name)) {
           const intrinsic = name as PatchableIntrinsic;
-          const members = found.constructorMembers.get(intrinsic) ?? new Map<string | undefined, ts.Node>();
+          const members = found.constructorMembers.get(intrinsic) ?? new Map<string | undefined, ts.Node[]>();
           found.constructorMembers.set(intrinsic, members);
-          constructorUse(reference).forEach((member) => members.set(member, node));
+          constructorUse(reference).forEach((member) => addPlace(members, member, node));
         }
         if (isComputedGlobalRead(reference)) {
           found.computedGlobalReads.push(reference);

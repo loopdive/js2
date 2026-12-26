@@ -51,7 +51,8 @@ export function withoutUnreachedDeclarations(
 /** What a program keeps only because some of its code may use any function by a name that the source does not spell. */
 export interface KeptByUnknowns {
   readonly places: readonly ts.Node[];
-  readonly functions: readonly (ts.FunctionDeclaration | ts.ClassDeclaration)[];
+  /** With the variables that hold functions. */
+  readonly functions: readonly ts.Node[];
 }
 
 /** (#9864) The same question as `withoutUnreachedDeclarations`, asked again as if those places used nothing. */
@@ -63,14 +64,21 @@ export function keptByUnknowns(
   const unknowns = new Unknowns();
   const unreached = unreachedOf(sources, entry, anyExport, unknowns);
   const isReached = (node: ts.Node | undefined): boolean => !node || (!unreached.has(node) && isReached(node.parent));
-  const places = [...unknowns.places].filter(isReached);
-  if (places.length === 0) return { places, functions: [] };
+  if (unknowns.places.size === 0) return { places: [], functions: [] };
   const known = unreachedOf(sources, entry, false, new Unknowns(true));
-  const functions = [...known]
-    .filter((node) => !unreached.has(node))
-    .filter((node) => ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node));
-  return { places, functions };
+  const functions = [...known].filter((node) => !unreached.has(node) && declaresCode(node));
+  // A file reads a namespace object as a whole, so the place can also stand in a function that is left out.
+  const reached = [...unknowns.places].filter(isReached);
+  return { places: reached.length > 0 ? reached : [...unknowns.places], functions };
 }
+
+const declaresCode = (node: ts.Node): boolean =>
+  ts.isFunctionLike(node) ||
+  ts.isClassLike(node) ||
+  (ts.isVariableStatement(node) &&
+    node.declarationList.declarations.some(
+      ({ initializer }) => initializer && (ts.isFunctionLike(initializer) || ts.isClassLike(initializer)),
+    ));
 
 /** The places that may use every export, or everything in their file. */
 class Unknowns {

@@ -32,6 +32,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import {
   AbstractObject,
@@ -336,7 +337,7 @@ export class ProgramFlow implements Machine {
     this.callsLeft -= callee.types.size;
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
-      const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
+      const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
       this.outside.call(self, args);
       this.outside.passTo(callee, join(self, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, self, args, at) : unknown));
@@ -370,7 +371,7 @@ export class ProgramFlow implements Machine {
       return join(made, objectPart(code.construct(made, args, at)));
     });
     if (isElsewhere(callee)) {
-      const made = open("object that a function outside the file makes", at);
+      const made = open(Reason.made, at);
       this.outside.call(NONE, args);
       this.outside.passTo(callee, argumentsFrom(args, 0));
       results.push(this.outside.given(this.audit ? this.audit.reportNew(callee, args, at) : made));
@@ -383,12 +384,12 @@ export class ProgramFlow implements Machine {
     const elements = this.cellAt(at, "settled");
     const listed = this.builtIns.settlers(at, "then", (value) => elements.add(value));
     this.clock.at(this.clock.now, () => this.call(then, self, { listed }, at));
-    return then.open ? join(elements, open("awaited value", at)) : elements;
+    return then.open ? join(elements, open(Reason.awaited, at)) : elements;
   }
 
   settled(value: Known, at: ts.Node): Known {
     const values = [...value.types].map((type): Known => {
-      if (typeof type === "string") return isPrimitive(type) ? only(type) : open("awaited value", at);
+      if (typeof type === "string") return isPrimitive(type) ? only(type) : open(Reason.awaited, at);
       const then = this.read(only(type), "then", at);
       const isOwn = then.open !== undefined || ownObjects(then).length > 0;
       const held = type.name === PROMISE ? type.elements : NONE;

@@ -75,7 +75,7 @@ export function prototypeRoutes(
   const constructorRoutes = (file: ts.SourceFile): ts.Node[] =>
     owners.flatMap((owner) =>
       [...sourceConstructorMembers(file, owner)].flatMap(([member, at]) =>
-        member !== "prototype" && !isRealmStatic(owner, member) ? [at] : [],
+        member !== "prototype" && !isRealmStatic(owner, member) ? at : [],
       ),
     );
   return programFiles.flatMap((file) => {
