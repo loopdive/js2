@@ -22,6 +22,8 @@ export type ResultType = ValueType | "None";
 export const isNumeric = (type: ValueType): boolean => type === "int" || type === "float" || type === "bool";
 export const irTypeOf = (type: ValueType): IrType => (typeof type === "string" ? SCALARS[type] : type.irType);
 
+export const keyOf = (type: ValueType): string => (typeof type === "string" ? type : type.key);
+
 /** What a list or a variable of the module holds: a number, or a reference in the one form for all types. */
 export const sharedStorage = (type: ValueType): IrType => (isNumeric(type) ? irTypeOf(type) : EXTERNREF);
 
@@ -35,6 +37,8 @@ export abstract class ReferenceType {
     return this.listed;
   }
 
+  /** The same for no other type, as its text can be for two classes with one name. */
+  abstract readonly key: string;
   abstract toString(): string;
 }
 
@@ -44,6 +48,10 @@ export class ListType extends ReferenceType {
   constructor(readonly element: ValueType) {
     super();
     this.irType = irVec(sharedStorage(element));
+  }
+
+  override get key(): string {
+    return `list[${keyOf(this.element)}]`;
   }
 
   override toString(): string {

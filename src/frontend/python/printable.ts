@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The characters where Python's `str.isprintable` changes its answer, starting with the space, which is the first that it
- * takes: Unicode 15.1, as in CPython 3.13. The units of characters beyond U+FFFF count as printable.
+ * takes: Unicode 15.1, as in CPython 3.13.
  */
 export const PRINTABLE_BORDERS =
   "\u0020\u007f\u00a1\u00ad\u00ae\u0378\u037a\u0380\u0384\u038b\u038c\u038d\u038e\u03a2\u03a3\u0530\u0531\u0557" +

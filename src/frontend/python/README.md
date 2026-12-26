@@ -30,10 +30,10 @@ A program does what CPython 3.13 does, or the compiler refuses it with the
 line and the reason. Known differences:
 
 - An `int` is exact up to ±(2^53 − 1). Beyond that it raises `OverflowError`,
-  where Python goes on with a longer integer. No `except` takes this one, since
-  the program would do something else than in Python; `finally` still runs.
+  where Python goes on with a longer integer. This one ends the program at once: neither `except`
+  nor `finally` sees it, since the program would do something else than in Python.
 - Recursion that is too deep is a host error, not `RecursionError`.
-- A list literal has at most 10,000 elements. A chain of many hundred `elif`
+- A list or tuple literal has at most 10,000 elements. A chain of many hundred `elif`
   can end the compiler with a stack overflow.
 - The host has to start the module before it calls a function. A function it
   calls reads a module variable that was never assigned as zero or a trap, not
@@ -45,8 +45,6 @@ line and the reason. Known differences:
 - An `AttributeError` comes without Python's hint "Did you mean".
 - On linear memory nothing is freed yet, so a program that makes instances
   without end runs out of memory.
-- `<` between texts compares UTF-16 units. A text from TypeScript with characters
-  beyond U+FFFF can come out before one with characters above U+E000.
 - Two tuples or lists with the same `nan` object are equal in Python, which looks at the object first. Here a `nan` equals
   nothing, also in a tuple.
 - `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
@@ -87,7 +85,7 @@ text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, an
 `except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
 
 A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple stays in
-Python there: it is no export.
+Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## Importing a Python file into TypeScript
 
@@ -189,10 +187,11 @@ refusal inside of a function stands at the call. These names win over a file of 
 ## Modules
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
-`lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`,
-`containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
-`builtins.ts`, `runtime-calls.ts`; state: `body.ts`, `initialization.ts`,
-`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`,
+`lower-statement.ts`, `lower-expression.ts` (with `arguments.ts`, `constants.ts`, `numbers.ts`,
+`containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
+`annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
+`exceptions.ts`; state: `body.ts`, `initialization.ts`, `names.ts`,
+`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).

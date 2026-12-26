@@ -49,3 +49,7 @@ tuples compile to the same bytes.
 
 - Empty tuples, `tuple[int, ...]`, an index that is no constant, slices, `+` and `*`, `is`.
 - Tuples in the exports of a file that TypeScript imports.
+
+## Review
+
+Part of the review of [#9621](9621-python-library-from-its-source.md), whose findings are fixed.

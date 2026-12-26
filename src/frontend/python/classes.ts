@@ -107,6 +107,10 @@ export class InstanceType extends ReferenceType {
     return this.method(`${kind} ${field}`);
   }
 
+  override get key(): string {
+    return `${this.module.name}.${this}`;
+  }
+
   override toString(): string {
     return this.definition.name;
   }

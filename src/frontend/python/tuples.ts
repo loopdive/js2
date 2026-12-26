@@ -2,8 +2,8 @@
 /** Tuples: structs that never change, one type for each list of element types. */
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { type StructTypes, structTypes } from "./structs.js";
-import { ownStorage, ReferenceType, type ValueType } from "./types.js";
+import { structOf, type StructTypes, structTypes } from "./structs.js";
+import { keyOf, ownStorage, ReferenceType, type ValueType } from "./types.js";
 
 export class TupleType extends ReferenceType {
   readonly irType: StructTypes["irType"];
@@ -23,6 +23,10 @@ export class TupleType extends ReferenceType {
     );
     this.irType = irType;
     this.present = present;
+  }
+
+  override get key(): string {
+    return `tuple[${this.elements.map(keyOf).join()}]`;
   }
 
   override toString(): string {
@@ -62,7 +66,7 @@ export const isTupleValue = (value: PythonValue): value is TupleValue => isTuple
 /** The reader of the elements of `tuple`. */
 export function elementsOf(body: PythonBody, { type, id }: TupleValue): (index: number) => PythonValue {
   const { builder } = body;
-  const struct = builder.typeOf(id).kind === "class" ? id : builder.emitFrameHeld(id, type.present);
+  const struct = structOf(builder, id, type);
   return (index) => {
     const element = type.elements[index]!;
     return body.fromStorage(element, builder.emitClassGet(struct, `${index}`, ownStorage(element)));

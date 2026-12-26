@@ -3,6 +3,7 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
+import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isSame, nameOf, ordered, orderOf, raiseNoOrder } from "./instances.js";
 import { compared, textsOrdered } from "./numbers.js";
@@ -84,7 +85,7 @@ function inOrder(
 
 function equalTuples(body: PythonBody, left: TupleValue, right: TupleValue, at: Expression): IrValueId {
   const { length } = left.type.elements;
-  if (length !== right.type.elements.length) return truthValue(body, false);
+  if (length !== right.type.elements.length) return truthConstant(body, false).id;
   const [ofLeft, ofRight] = [elementsOf(body, left), elementsOf(body, right)];
   const from = (index: number): IrValueId => {
     const same = equalElements(body, ofLeft(index), ofRight(index), at);
@@ -112,7 +113,7 @@ function orderedTuples(
   const [ofLeft, ofRight] = [elementsOf(body, left), elementsOf(body, right)];
   const from = (index: number): IrValueId => {
     if (index === left.type.elements.length || index === right.type.elements.length)
-      return truthValue(body, longer ? longer < 0 === (operator[0] === "<") : operator.length === 2);
+      return truthConstant(body, longer ? longer < 0 === (operator[0] === "<") : operator.length === 2).id;
     const [one, other] = [ofLeft(index), ofRight(index)];
     const next = (): IrValueId => from(index + 1);
     const decide = (): IrValueId => orderedElements(body, operator, one, other, at);
@@ -123,7 +124,7 @@ function orderedTuples(
 
 /** Values of two kinds are never equal. */
 function equalElements(body: PythonBody, left: PythonValue, right: PythonValue, at: Expression): IrValueId {
-  return areUnlike(left.type, right.type) ? truthValue(body, false) : equal(body, "==", left, right, at);
+  return areUnlike(left.type, right.type) ? truthConstant(body, false).id : equal(body, "==", left, right, at);
 }
 
 /** Only the run knows whether the program gets to elements that have no order. */
@@ -137,7 +138,7 @@ function orderedElements(
   const hasNoOrder = isInstanceValue(left) && left.type === right.type && !orderOf(left.type, operator);
   if (!hasNoOrder && !areUnlike(left.type, right.type)) return inOrder(body, operator, left, right, at);
   raiseNoOrder(body, operator, left, right);
-  return truthValue(body, false);
+  return truthConstant(body, false).id;
 }
 
 /** Whether the values are surely of two kinds. Instances of two classes can both be None. */
@@ -150,6 +151,3 @@ function kindOf(type: ValueType): string {
   if (isNumeric(type)) return "number";
   return isInstance(type) ? "instance" : nameOf(type);
 }
-
-const truthValue = ({ builder }: PythonBody, value: boolean): IrValueId =>
-  builder.emitConst({ kind: "bool", value }, irTypeOf("bool"));

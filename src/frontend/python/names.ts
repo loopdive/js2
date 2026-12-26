@@ -35,6 +35,15 @@ function eachStatement(statements: readonly Statement[], visit: (statement: Stat
   }
 }
 
+/** The names that code loses: Python deletes what stands behind `as` at the end of the handler. */
+export function deletedNames(statements: readonly Statement[]): ReadonlySet<string> {
+  const names: string[] = [];
+  eachStatement(statements, (statement) => {
+    if (statement.kind === "try") names.push(...handledNames(statement));
+  });
+  return new Set(names);
+}
+
 /** The names behind `as` of a `try`. */
 const handledNames = ({ handlers }: StatementOf<"try">): readonly string[] =>
   handlers.flatMap(({ name }) => name ?? []);

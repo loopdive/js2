@@ -4,9 +4,11 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
+import { textConstant, truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { PythonFunction } from "./module.js";
 import type { Node, OrderComparison } from "./syntax.js";
+import { isStruct, structOf } from "./structs.js";
 import { isTuple } from "./tuples.js";
 import { isList, ownStorage, type ValueType } from "./types.js";
 
@@ -19,12 +21,13 @@ export const none = ({ builder }: PythonBody, type: InstanceType): InstanceValue
 });
 
 /** Whether `value` is surely no None, by the type of what carries it. */
-export const isPresent = ({ builder }: PythonBody, { id }: InstanceValue): boolean =>
-  builder.typeOf(id).kind === "class";
+export const isPresent = ({ builder }: PythonBody, { id }: InstanceValue): boolean => isStruct(builder, id);
 
 /** `value`, which is no None. */
-export const present = (body: PythonBody, value: InstanceValue): InstanceValue =>
-  isPresent(body, value) ? value : { ...value, id: body.builder.emitFrameHeld(value.id, value.type.present) };
+export const present = (body: PythonBody, value: InstanceValue): InstanceValue => ({
+  ...value,
+  id: structOf(body.builder, value.id, value.type),
+});
 
 /** `value` after a check; `failure` raises what Python says about the attribute `name` of None. */
 function checked(body: PythonBody, value: InstanceValue, failure: string, name: string): InstanceValue {
@@ -123,17 +126,23 @@ export function ordered(
 
 /** Raise what Python raises for `left operator right` between values without an order. */
 export function raiseNoOrder(body: PythonBody, operator: string, left: PythonValue, right: PythonValue): void {
-  const { builder } = body;
-  const textOf = (text: string): PythonValue => ({ type: "str", id: builder.emitStringConst(text) });
   const typeOf = (value: PythonValue): PythonValue => {
-    const name = (): IrValueId => textOf(nameOf(value.type)).id;
-    if (!isInstanceValue(value) || isPresent(body, value)) return textOf(nameOf(value.type));
-    return body.choose("str", isNotNone(body, value), name, () => textOf("NoneType").id);
+    if (!isInstanceValue(value) || isPresent(body, value)) return nameOfType(body, value);
+    const name = (): IrValueId => nameOfType(body, { ...value, ...present(body, value) }).id;
+    return body.choose("str", isNotNone(body, value), name, () => textConstant(body, "NoneType").id);
   };
-  body.runPrelude("_no_order", textOf(operator), typeOf(left), typeOf(right));
+  body.runPrelude("_no_order", textConstant(body, operator), typeOf(left), typeOf(right));
 }
 
-/** What `type(value).__name__` is for a value that is not None. */
+/** `type(value).__name__` for a value that is not None. */
+function nameOfType(body: PythonBody, value: PythonValue): PythonValue {
+  const { type } = value;
+  // All exceptions are of one class here.
+  if (isInstance(type) && type.module.isPrelude) return body.call(type.method("_get_name")!, [value], type.definition)!;
+  return textConstant(body, nameOf(type));
+}
+
+/** The name of `type` without those of its elements. */
 export const nameOf = (type: ValueType): string => (isTuple(type) ? "tuple" : isList(type) ? "list" : `${type}`);
 
 /** Whether two values of one class are the same instance, or both None. */
@@ -152,5 +161,5 @@ const takesNumbers = (given: ValueType, wanted: ValueType): boolean =>
 
 export const isNotNone = (body: PythonBody, value: InstanceValue): IrValueId =>
   isPresent(body, value)
-    ? body.builder.emitConst({ kind: "bool", value: true }, irBool())
+    ? truthConstant(body, true).id
     : body.builder.emitUnary("i32.eqz", body.builder.emitRefIsNull(value.id), irBool());

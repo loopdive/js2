@@ -45,14 +45,18 @@ export async function runPython(module: Uint8Array): Promise<PythonRun> {
   return { exports, ...outcomeOf(exports, () => exports.__module_init!()) };
 }
 
+/** The end of the text that an exception leaves behind. */
+const REPORT_END = new RegExp(`${RAISED_MARK}\\d+$`);
+
 export function outcomeOf(exports: PythonRun["exports"], call: () => unknown): PythonOutcome {
   const before = printedText(exports).length;
   const printed = (): string => printedText(exports).slice(before);
   try {
     call();
   } catch (thrown) {
-    if (!(thrown instanceof WebAssembly.Exception)) throw thrown;
     const text = printed();
+    // A limit of the frontend ends the program with a trap behind its report.
+    if (!(thrown instanceof WebAssembly.Exception) && !REPORT_END.test(text)) throw thrown;
     const end = text.lastIndexOf(RAISED_MARK);
     const start = end - Number(text.slice(end + RAISED_MARK.length));
     return { output: text.slice(0, start), error: text.slice(start, end) };

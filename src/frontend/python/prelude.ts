@@ -17,12 +17,13 @@ class Exception:
         return self._name
 
     def _report(self) -> str:
-        if self._name == "":
-            return self._message
         return self._name + ": " + self._message if self._message else self._name
 
 def _overflow() -> None:
     raise _IntLimit("an int beyond 2**53 - 1 is not supported")
+
+def _no_exception() -> None:
+    raise TypeError("exceptions must derive from BaseException")
 
 def _no_order(operator: str, left: str, right: str) -> None:
     raise TypeError(f"'{operator}' not supported between instances of '{left}' and '{right}'")

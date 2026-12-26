@@ -37,20 +37,29 @@ class Track:
         self.count += 1
     def end(self) -> tuple[float, float]:
         return self.last
+class Pair:
+    def __init__(self, both: tuple[int, int]) -> None:
+        self.first = both[0]
+def pair(n: int) -> Pair:
+    return Pair((n, n))
 def split(value: float) -> tuple[int, float]:
     return int(value), value - int(value)
 def whole(value: float) -> int:
     first, _ = split(value)
     return first
 `;
-  const main = `import { Track, whole } from "./m.py";
+  const main = `import { Pair, pair, Track, whole } from "./m.py";
 const track = new Track();
 track.add(1, 2);
-console.log(track.count, whole(3.5), Object.getOwnPropertyNames(Track.prototype).sort().join());`;
+console.log(track.count, whole(3.5), Object.getOwnPropertyNames(Track.prototype).sort().join());
+console.log(pair(4).first);
+try { new Pair(); } catch (error) { console.log(String(error)); }`;
   const { errors, binary } = await compileMulti({ "main.ts": main, "m.py": python }, "main.ts", { target, ir: true });
   expect(errors).toEqual([]);
   const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
-  expect(printedText(instance.exports)).toBe("1 3 add,constructor,count\n");
+  expect(printedText(instance.exports)).toBe(
+    "1 3 add,constructor,count\n4\nTypeError: only Python can make a Pair, which takes a tuple\n",
+  );
   const other = { "main.ts": 'import { split } from "./m.py";\nconsole.log(split(1));', "m.py": python };
   expect((await compileMulti(other, "main.ts", { target, ir: true })).errors.length).toBeGreaterThan(0);
 });

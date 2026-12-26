@@ -160,16 +160,23 @@ export class PythonCode implements ModuleStorage {
     const isProgram = module.origin === "program";
     const display = isProgram ? name : `${module.name}.${name}${element ? `[${element}]` : ""}`;
     const isPublic = isProgram && name === definition.name && !name.startsWith("_");
-    const exported =
+    const isExported =
       this.home.exportsFunctions &&
       isPublic &&
       [...parameters, returns].every((type) => type === "None" || isNumeric(type));
-    const body = (id: UnitName): IrFunction => this.lowerFunction(owner, id, exported);
-    if (!exported || !this.canHandle)
-      return this.place(display, definition, { exported, needsLayout: false }, body).ref;
-    const traits = { exported: false, needsLayout: false };
-    const { ref } = this.place(`python.${name}`, definition, traits, (id) => this.lowerFunction(owner, id, false));
-    this.place(name, definition, { ...traits, exported }, (id) => this.lowerExport(owner, ref, id));
+    return isExported && this.canHandle ? this.reportingRef(owner) : this.placeFunction(display, owner, isExported);
+  }
+
+  private placeFunction(display: string, owner: BodyOwner, exported: boolean): IrFuncRef {
+    const traits = { exported, needsLayout: false };
+    return this.place(display, owner.definition, traits, (id) => this.lowerFunction(owner, id, exported)).ref;
+  }
+
+  /** The function `owner` for Python, beside the one that the host calls and that reports what leaves it. */
+  private reportingRef(owner: BodyOwner): IrFuncRef {
+    const { name, definition } = owner;
+    const ref = this.placeFunction(`python.${name}`, owner, false);
+    this.place(name, definition, { exported: true, needsLayout: false }, (id) => this.lowerExport(owner, ref, id));
     return ref;
   }
 

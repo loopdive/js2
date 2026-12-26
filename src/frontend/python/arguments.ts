@@ -3,6 +3,11 @@
 import { refuse } from "./diagnostics.js";
 import type { Expression, ExpressionOf, Parameter } from "./syntax.js";
 
+export function refuseKeywords({ keywords: [keyword] }: ExpressionOf<"call">): void {
+  if (keyword)
+    refuse("arguments by name are only supported for print and for functions with their own code", keyword.value);
+}
+
 /**
  * What `lower` makes of the value of each parameter, in the order of the parameters. As in Python, the values of the call
  * come first, in the order of its text.

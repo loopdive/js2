@@ -2,10 +2,12 @@
 /** `try` with `except`, `else` and `finally`. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { type Bound, meet, type PythonBody } from "./body.js";
+import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { asked, caught } from "./exception-values.js";
 import { handledBy } from "./exceptions.js";
 import { isOwnName } from "./lower-expression.js";
+import { deletedNames } from "./names.js";
 import { throwAgain } from "./raising.js";
 import type { ExceptionHandler, Statement, StatementOf } from "./syntax.js";
 import { I32, irTypeOf } from "./types.js";
@@ -14,15 +16,25 @@ import { I32, irTypeOf } from "./types.js";
 type LowerNested = (statements: readonly Statement[]) => void;
 
 export function guarded(body: PythonBody, statement: StatementOf<"try">, lower: LowerNested): void {
-  if (!body.module.canHandle) refuse("'try' in a file that TypeScript imports is not supported", statement);
+  if (!body.module.canHandle)
+    refuse(
+      `'try' in a ${body.module.raise ? "file that TypeScript imports" : "module of the library"} is not supported`,
+      statement,
+    );
   const { cleanup } = statement;
   if (!cleanup) {
     handled(body, statement, lower);
     return;
   }
   const { builder, bound: before } = body;
-  const code = builder.collectBodyInstrs(() => handled(body, statement, lower));
-  const after = body.bound;
+  const deleted = deletedNames(cleanup);
+  let after: Bound;
+  const code = builder.collectBodyInstrs(() =>
+    losing(body, deleted, () => {
+      handled(body, statement, lower);
+      after = without(body.bound, deleted);
+    }),
+  );
   // It also runs after an exception from any place of the code.
   body.bound = before;
   body.handled.push(undefined);
@@ -89,11 +101,9 @@ function takes(body: PythonBody, handler: ExceptionHandler, slot: number): IrVal
   const { type } = handler;
   const { builder } = body;
   const taken = handledBy(type, (name) => isOwnName(body, name));
+  const isNamed = (other: string): IrValueId => builder.emitStringEq(name, builder.emitStringConst(other), false);
+  if (!taken?.length) return truthConstant(body, !taken).id;
   const name = asked(body, caught(body, slot), "_get_name", handler).id;
-  const isNamed = (other: string, negate = false): IrValueId =>
-    builder.emitStringEq(name, builder.emitStringConst(other), negate);
-  if (!taken) return isNamed("", true);
-  if (!taken.length) return builder.emitConst({ kind: "bool", value: false }, irTypeOf("bool"));
   return taken
     .map((each) => isNamed(each))
     .reduce((left, right) => builder.emitBinary("i32.or", left, right, irTypeOf("bool")));
@@ -101,8 +111,6 @@ function takes(body: PythonBody, handler: ExceptionHandler, slot: number): IrVal
 
 function handle(body: PythonBody, handler: ExceptionHandler, slot: number, lower: LowerNested): void {
   const { name, body: statements } = handler;
-  const breaks = body.loops.at(-1)?.breaks ?? [];
-  const known = breaks.length;
   if (name !== undefined) {
     if (body.bound!.has(name) || body.isGlobal(name))
       refuse(
@@ -111,12 +119,22 @@ function handle(body: PythonBody, handler: ExceptionHandler, slot: number, lower
       );
     body.assign(name, caught(body, slot), handler, false);
   }
-  body.handled.push(slot);
-  lower(statements);
-  body.handled.pop();
-  if (name === undefined) return;
-  // Python deletes the variable, however control leaves the handler.
-  const without = (bound: Bound): Bound => bound && new Set([...bound].filter((each) => each !== name));
-  body.bound = without(body.bound);
-  breaks.splice(known, breaks.length, ...breaks.slice(known).map(without));
+  const deleted = new Set(name === undefined ? [] : [name]);
+  losing(body, deleted, () => {
+    body.handled.push(slot);
+    lower(statements);
+    body.handled.pop();
+  });
+  body.bound = without(body.bound, deleted);
+}
+
+const without = (bound: Bound, names: ReadonlySet<string>): Bound =>
+  bound && new Set([...bound].filter((each) => !names.has(each)));
+
+/** Run `lower` for code that loses `names` on every way out, also at a `break`. */
+function losing(body: PythonBody, names: ReadonlySet<string>, lower: () => void): void {
+  const breaks = body.loops.at(-1)?.breaks ?? [];
+  const known = breaks.length;
+  lower();
+  breaks.splice(known, breaks.length, ...breaks.slice(known).map((bound) => without(bound, names)));
 }

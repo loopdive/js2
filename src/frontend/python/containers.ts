@@ -6,6 +6,7 @@ import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { floatConstant, intConstant, rangeOf } from "./numbers.js";
@@ -173,7 +174,7 @@ export function callListMethod(
 export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonValue {
   const { builder } = body;
   const [first, ...rest] = texts;
-  if (first === undefined) return { type: "str", id: builder.emitStringConst("") };
+  if (first === undefined) return textConstant(body, "");
   return {
     type: "str",
     id: rest.reduce((text, next) => builder.emitStringConcat(text, next), first),

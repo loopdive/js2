@@ -282,7 +282,12 @@ function forRange(
   let step = args[2] ?? intConstant(body, 1);
   if (isReversed) {
     if (args[2]) refuse("reversed() of a range with a step is not supported", call);
-    const before = (value: PythonValue): PythonValue => operated(body, "-", value, step, call);
+    // Without a check: one beyond the exact integers is still an exact number, and the loop does not give it.
+    const before = (value: PythonValue): PythonValue => {
+      const { min, max } = rangeOf(value);
+      const id = builder.emitBinary("f64.sub", value.id, floatConstant(body, 1), F64);
+      return { type: "int", id, range: { min: min - 1, max: max - 1 } };
+    };
     [start, stop, step] = [before(stop), before(start), intConstant(body, -1)];
   }
   const [first, last, by] = [rangeOf(start), rangeOf(stop), rangeOf(step)];

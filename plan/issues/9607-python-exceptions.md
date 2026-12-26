@@ -53,3 +53,7 @@ without it compile to the same bytes; no file grows beyond its concern.
   handled too.
 - Exceptions of the program's own: they need inheritance.
 - `args`, `repr` and the traceback.
+
+## Review
+
+Part of the review of [#9621](9621-python-library-from-its-source.md), whose findings are fixed.

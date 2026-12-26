@@ -3,6 +3,8 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import type { InstanceType } from "./classes.js";
+import { refuseKeywords } from "./arguments.js";
+import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { EXCEPTIONS, LIMITS } from "./exceptions.js";
@@ -28,44 +30,47 @@ export interface NewException {
   readonly isLimit: boolean;
 }
 
-/** `name(…)` with the values `args`, the first of which is that of `given`; undefined if `name` is no exception. */
+/**
+ * The exception that `at` makes, a call of `name` or, where it is raised, the name alone (`isWhole`: Python itself names it).
+ * Undefined if `name` is no exception.
+ */
 export function newException(
   body: PythonBody,
   name: string,
-  args: readonly PythonValue[],
-  given: Expression | undefined,
-  at: Node,
+  at: Expression,
+  lower: (expression: Expression) => PythonValue,
   isWhole = false,
 ): NewException | undefined {
   const limited = body.module.isPrelude ? LIMITS.get(name) : undefined;
   if (!limited && !isWhole && !EXCEPTIONS.has(name)) return undefined;
-  const [message = { type: "str", id: body.builder.emitStringConst("") }] = args;
-  if (args.length > 1) refuse("an exception takes one text", at);
-  if (message.type !== "str")
-    refuse(`the text of an exception has to be of type str, not ${message.type}`, given ?? at);
+  const isCall = at.kind === "call";
+  if (isCall) refuseKeywords(at);
+  const [given, more] = isCall ? at.args : [];
+  if (more) refuse("an exception takes one text", at);
+  const message = given ? lower(given) : textConstant(body, "");
+  if (message.type !== "str") refuse(`the text of an exception has to be of type str, not ${message.type}`, given!);
   const constant = given ? (given.kind === "str" ? given.value : undefined) : "";
   return { name: limited ?? name, message, constant, isLimit: limited !== undefined };
 }
 
 export const exceptionType = ({ prelude }: PythonBody): InstanceType => prelude.class("Exception")!;
 
-export function objectOf(
-  body: PythonBody,
-  { name, message, constant, isLimit }: NewException,
-  at: Node,
-): InstanceValue {
-  const text = (value: string): PythonValue => ({ type: "str", id: body.builder.emitStringConst(value) });
-  // No handler takes an exception without a name.
-  const args = isLimit ? [text(""), text(`${name}: ${constant}`)] : [text(name), message];
-  return construct(body, exceptionType(body), args, at);
-}
+export const objectOf = (body: PythonBody, { name, message }: NewException, at: Node): InstanceValue =>
+  construct(body, exceptionType(body), [textConstant(body, name), message], at);
 
 /** Leave the code here with `error`, in the way that the program throws. */
 export function throwNew(body: PythonBody, error: NewException | InstanceValue, at: Node): void {
   const { builder, module } = body;
+  body.bound = undefined;
   let thrown: PythonValue;
-  if (module.canHandle) thrown = "id" in error ? error : objectOf(body, error, at);
-  else if (module.raise) {
+  if (module.canHandle) {
+    if ("isLimit" in error && error.isLimit) {
+      // The function ends here with a trap, which no `try` and no `finally` takes.
+      reportedNew(body, error, at);
+      return;
+    }
+    thrown = "id" in error ? error : objectOf(body, error, at);
+  } else if (module.raise) {
     const [name, message] =
       "id" in error
         ? ["_get_name", "__str__"].map((method) => asked(body, error, method, at).id)
@@ -74,7 +79,6 @@ export function throwNew(body: PythonBody, error: NewException | InstanceValue, 
     thrown = { type: "str", id: message! };
   } else thrown = "id" in error ? reportedObject(body, error, at) : reportedNew(body, error, at);
   builder.emitThrow(builder.emitCoerceToExternref(thrown.id));
-  body.bound = undefined;
 }
 
 /** Run the code that `lower` emits, and report an exception that leaves it: the host has called it. */
@@ -107,7 +111,7 @@ function reportedNew(body: PythonBody, { name, message, constant }: NewException
   const { builder } = body;
   if (constant !== undefined) {
     const known = constant ? `${name}: ${constant}` : name;
-    return reported(body, { type: "str", id: builder.emitStringConst(known) }, intConstant(body, known.length), at);
+    return reported(body, textConstant(body, known), intConstant(body, known.length), at);
   }
   const alone = (): IrValueId => builder.emitStringConst(name);
   const full = (): IrValueId => joined(body, [builder.emitStringConst(`${name}: `), message.id]).id;

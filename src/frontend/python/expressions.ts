@@ -143,7 +143,9 @@ export class ExpressionParser {
     let isKeywordOnly = false;
     return this.listUntil(close, () => {
       if (this.at("*") && this.follows(",")) {
-        this.take();
+        const star = this.take();
+        const isLast = [close, "*", "**"].some((text) => this.follows(text));
+        if (isKeywordOnly || isLast) refuse("a name has to follow the one '*' of the parameters", star);
         isKeywordOnly = true;
         return [];
       }

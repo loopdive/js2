@@ -34,7 +34,8 @@ smallest modules that show the way.
 - **Seams:** `PythonModule` knows where its code is from (program, prelude, library). `arguments.ts` is the one place
   that gives values to parameters; own functions, methods and classes use it too and so take arguments by name.
   `callNamed` in `lower-expression.ts` is the one place that decides what a called name means, for a name in the text
-  and for a function that is an argument.
+  and for a function that is an argument; `newException` in `exception-values.ts` makes built-in exceptions for it and
+  for `raise`.
 - **Language:** a bare `*` in parameters, `>>` and `<<` by a constant, `a, b = x, y`, `reversed(range(…))`,
   `list.insert`, the order of texts, `__lt__`, conditions with parts of different types. The parser also reads `&`,
   `^`, `|`, `yield` and `import *`, which are refused where they would matter.
@@ -50,6 +51,16 @@ library compile to the same bytes; a refusal inside of the library names the cal
 - The fixtures `algorithms`, `classes` and `numbers` compile to the same bytes on both backends.
 - One million `heappush` and `heappop` and 20,000 `insort` (2026-12-26, in a container, one run each): 0.65 s on linear memory, 0.88 s with
   WasmGC, 0.73 s in CPython with its versions in C, 2.75 s in CPython with the same Python code.
+
+## Review
+
+An independent review (2026-12-26, fresh context, about 860 programs and 25 imports from TypeScript, also for
+[#9607](9607-python-exceptions.md) and [#9629](9629-python-tuples.md)) found 25 points: five wrong results, three
+crashes, and the rest messages, duplicates and text. All are fixed; each wrong result and crash has a test. The largest:
+
+- A limit of the frontend, such as the size of an `int`, could be lost in a `return` inside of `finally`. It is a trap now.
+- Names without a value behind a call from the library into a class of the program were not seen.
+- Two types with one name shared a function of the library. Types have a key now that is not their text.
 
 ## Not in this issue
 

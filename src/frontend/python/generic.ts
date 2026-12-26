@@ -9,7 +9,7 @@ import { builtin } from "./builtins.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import type { PythonModule } from "./module.js";
 import type { Expression, ExpressionOf, FunctionDefinition } from "./syntax.js";
-import type { ValueType } from "./types.js";
+import { keyOf, type ValueType } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
 export type Constant =
@@ -27,9 +27,11 @@ export type ArgumentType = ValueType | Constant;
 
 export const isConstant = (type: ArgumentType): type is Constant => typeof type === "object" && "kind" in type;
 
+const nameOf = (constant: Constant): string =>
+  constant.kind === "none" ? "None" : `${constant.module.name}.${constant.name}`;
+
 /** The same text for the same function. */
-export const keyOf = (type: ArgumentType): string =>
-  !isConstant(type) ? `${type}` : type.kind === "none" ? "None" : `${type.module.name}.${type.name}`;
+export const argumentKey = (type: ArgumentType): string => (isConstant(type) ? nameOf(type) : keyOf(type));
 
 /** Undefined: the call returns None. */
 export function callGeneric(
@@ -39,7 +41,9 @@ export function callGeneric(
   lower: (expression: Expression) => PythonValue,
 ): PythonValue | undefined {
   const { name, parameters } = definition;
-  if (parameters.some(({ rest }) => rest)) refuse(`${module.name}.${name}() is not supported`, at);
+  // A default that is a name would be looked up in the program.
+  if (parameters.some(({ rest, standard }) => rest || standard?.kind === "name"))
+    refuse(`${module.name}.${name}() is not supported`, at);
   const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower));
   const types = args.map((arg) => ("id" in arg ? arg.type : arg));
   const values = args.filter((arg) => "id" in arg);
@@ -47,7 +51,10 @@ export function callGeneric(
     return body.call(module.instance(definition, types), values, at);
   } catch (error) {
     if (!(error instanceof PythonCompileError)) throw error;
-    return refuse(`${name}(${types.map(keyOf).join(", ")}) of the module ${module.name}: ${error.detail}`, at);
+    return refuse(
+      `${name}(${types.map((type) => (isConstant(type) ? nameOf(type) : `${type}`)).join(", ")}) of the module ${module.name}: ${error.detail}`,
+      at,
+    );
   }
 }
 

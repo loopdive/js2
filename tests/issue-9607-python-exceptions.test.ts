@@ -30,11 +30,24 @@ describe.each(["wasmgc", "linear"] as const)("Python's exceptions on %s", (backe
   });
 
   it("does not let a program handle a limit that Python does not have", async () => {
-    const source = "x = 9007199254740991\ntry:\n    x += 1\nexcept:\n    print('no')\nfinally:\n    print('f')";
-    expect(await run(source)).toMatchObject({
-      output: "f\n",
-      error: "OverflowError: an int beyond 2**53 - 1 is not supported",
+    const start = "x = 9007199254740991\nprint(1)\n";
+    for (const source of [
+      `${start}try:\n    x += 1\nexcept:\n    print('no')\nfinally:\n    print('no')`,
+      `${start}def f(x: int) -> int:\n    try:\n        x += 1\n    finally:\n        return 5\nprint(f(x))`,
+    ])
+      expect(await run(source)).toMatchObject({
+        output: "1\n",
+        error: "OverflowError: an int beyond 2**53 - 1 is not supported",
+      });
+  });
+
+  it("raises a TypeError for an exception that is None, not for such a cause", async () => {
+    const source = "def f(n: int) -> None:\n    e = ValueError('a') if n else None\n    raise";
+    expect(await run(`${source} e\nf(0)`)).toMatchObject({
+      error: "TypeError: exceptions must derive from BaseException",
     });
+    expect(await run(`${source} e\nf(1)`)).toMatchObject({ error: "ValueError: a" });
+    expect(await run(`${source} RuntimeError('k') from e\nf(0)`)).toMatchObject({ error: "RuntimeError: k" });
   });
 
   it("reports an exception to the host that calls a function", async () => {
@@ -66,6 +79,9 @@ it("refuses what it would not run as Python does", () => {
     [`e = 1\n${raised}pass`]: /'e' has a value before this 'except'/,
     "for i in range(2):\n    try:\n        raise ValueError\n    except ValueError as e:\n        break\nprint(e)":
       /line 6, .*'e' may have no value here/,
+    "try:\n    e = ValueError('x')\nfinally:\n    try:\n        raise TypeError('y')\n    except TypeError as e:\n        pass\nprint(e)":
+      /line 8, .*'e' may have no value here/,
+    "raise ValueError(x=1)": /arguments by name are only supported/,
     "def f() -> None:\n    raise\nf()": /'raise' without an exception/,
     "try:\n    pass\nfinally:\n    raise": /'raise' without an exception/,
     "ValueError = 1\ntry:\n    pass\nexcept ValueError:\n    pass": /only a built-in exception can be handled/,

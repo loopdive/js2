@@ -7,7 +7,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import { assignedNames } from "./names.js";
-import { type ArgumentType, type Constant, type GenericFunction, isConstant, keyOf } from "./generic.js";
+import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
 import type {
   Annotation,
   ClassDefinition,
@@ -20,7 +20,7 @@ import type {
 } from "./syntax.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
-import { isScalar, listOf, type ResultType, type ValueType } from "./types.js";
+import { isScalar, keyOf, listOf, type ResultType, type ValueType } from "./types.js";
 
 /** What a function is before it has a place in the program. */
 export interface FunctionSignature {
@@ -36,6 +36,8 @@ export interface FunctionSignature {
   readonly element: ValueType | undefined;
   /** The parameters of a function without types that are always the same for it, and stand in no other list. */
   readonly constants?: ReadonlyMap<string, Constant>;
+  /** What a function without types calls in other modules, by name: it can get there through its arguments. */
+  readonly callbacks?: Map<string, PythonModule>;
 }
 
 /** The function that a body belongs to. */
@@ -112,6 +114,9 @@ export class PythonModule {
       for (const statement of statements)
         if (statement.kind === "function" || statement.kind === "class") this.define(statement);
         else if (statement.kind === "from") this.importNames(statement);
+    for (const statement of statements)
+      if (origin === "program" && statement.kind === "import" && this.isOwnFunction(statement.module))
+        refuse(`'${statement.module}' is defined twice`, statement);
   }
 
   get isPrelude(): boolean {
@@ -156,7 +161,7 @@ export class PythonModule {
 
   /** The function for a call of `definition`, one of its functions without types, with arguments of these types. */
   instance(definition: FunctionDefinition, args: readonly ArgumentType[]): PythonFunction {
-    const name = `${definition.name}(${args.map(keyOf).join()})`;
+    const name = `${definition.name}(${args.map(argumentKey).join()})`;
     const found = this.functions.get(name);
     if (found) return found;
     if (this.unfinished.has(name)) refuse("a function that calls itself needs types", definition);
@@ -180,6 +185,7 @@ export class PythonModule {
       receiver: undefined,
       element: undefined,
       constants,
+      callbacks: new Map<string, PythonModule>(),
     };
     this.unfinished.add(name);
     const returns = this.storage.resultOf({ ...signature, returns: "None", needs: new Set() });
@@ -219,7 +225,7 @@ export class PythonModule {
   function(name: string, element?: ValueType): PythonFunction | undefined {
     const definition = this.definitions.get(name);
     if (definition?.kind !== "function") return undefined;
-    const key = element ? `${name}[${element}]` : name;
+    const key = element ? `${name}[${keyOf(element)}]` : name;
     let found = this.functions.get(key);
     if (!found) {
       const parameters = definition.parameters.map((each) => this.typeOf(typeOfParameter(each), element));

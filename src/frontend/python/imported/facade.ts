@@ -155,13 +155,16 @@ class FacadeText {
   private classText(name: string, type: InstanceType): void {
     const { entries } = this;
     const initializer = type.method("__init__");
-    if (initializer && !canCross(initializer))
-      refuse(`TypeScript cannot make a ${name}, which takes a tuple`, initializer.definition);
-    const { parameters, args } = initializer ? this.parametersOf(initializer, name, 1) : { parameters: "", args: [] };
+    const isMade = !initializer || canCross(initializer);
+    const { parameters, args } =
+      initializer && isMade ? this.parametersOf(initializer, name, 1) : { parameters: "", args: [] };
+    const made = isMade
+      ? `${entries.construct(type)}(${args.join(", ")})`
+      : `$fail("only Python can make a ${name}, which takes a tuple")`;
     const members = [
       `#self: any;`,
       `constructor(${parameters}) {
-    if ($adopted === null) this.#self = ${entries.construct(type)}(${args.join(", ")});
+    if ($adopted === null) this.#self = ${made};
     else {
       this.#self = $adopted;
       $adopted = null;

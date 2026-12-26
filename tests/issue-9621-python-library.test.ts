@@ -35,6 +35,31 @@ it.each(["wasmgc", "linear"] as const)("raises what the Python code raises on %s
   });
 });
 
+/** A class whose code needs `LIMIT`, behind `first`. */
+const late = (first: string, init: string, less: string): string => `${first}
+class K:
+    def __init__(self, v: int) -> None:
+        ${init}
+    def __lt__(self, o: "K") -> bool:
+        return ${less}
+`;
+
+it("makes a function for each type, not for each name of a type", async () => {
+  const source = `from bisect import bisect
+class int:
+    def __init__(self, v: float) -> None:
+        self.v = v
+    def __lt__(self, o: "int") -> bool:
+        return self.v < o.v
+print(bisect([1, 2, 3], 2), bisect([int(1.5)], int(2.0)))
+for i in reversed(range(0, -9007199254740991)):
+    print(i)`;
+  expect(await runPython(compilePython(source, { backend: "wasmgc" }))).toMatchObject({
+    output: "2 1\n",
+    error: undefined,
+  });
+});
+
 it("refuses a call at its own place", () => {
   const list = "import bisect\nimport heapq\nh: list[int] = []\n";
   const refused: Record<string, RegExp> = {
@@ -51,6 +76,13 @@ it("refuses a call at its own place", () => {
     "from heapq import *": /'import \*' is not supported/,
     "def f() -> None:\n    heappop([1])\nf()\nfrom heapq import heappop": /f\(\) may run before 'heappop' has a value/,
     "from heapq import heappop\ndef heappop(x: int) -> None:\n    pass": /'heappop' is defined twice/,
+    "from bisect import bisect\nimport bisect": /line 2, .*'bisect' is defined twice/,
+    [`${late("from bisect import insort", "self.v = v * LIMIT", "self.v < o.v")}a = [1]\ninsort(a, 2, key=K)\nLIMIT = 3`]:
+      /K\.__init__\(\) may run before 'LIMIT' has a value/,
+    [`${late("from heapq import heappush", "self.v = v", "self.v + LIMIT < o.v")}h = [K(1)]\nheappush(h, K(0))\nLIMIT = 3`]:
+      /K\.__lt__\(\) may run before 'LIMIT' has a value/,
+    "def f(a: int, *, *, b: int) -> int:\n    return a": /a name has to follow the one '\*'/,
+    "def f(a: int, *,) -> int:\n    return a": /a name has to follow the one '\*'/,
     "def g() -> int:\n    yield 1": /'yield' is not supported/,
     "print(3 & 1)": /'&' of numbers is not supported/,
     "n = 2\nprint(1 << n)": /has to be a constant from 0 to 64/,

@@ -56,6 +56,8 @@ describe("evaluated Python", () => {
   // Each stops with an exception, at compile time or in the program that remains.
   it.each([
     ["def f(a): return a\nf()", "TypeError: f() missing 1 required positional argument: 'a'"],
+    ["def f(*, a, b): return a\nf()", "TypeError: f() missing 2 required keyword-only arguments: 'a' and 'b'"],
+    ["def f(a, *, b=1): return a\nf(1, 2)", "TypeError: f() takes 1 positional argument but 2 were given"],
     ["a, b = [1]", "ValueError: not enough values to unpack (expected 2, got 1)"],
     [
       "class A: pass\nclass B(A): pass\nclass C(A, B): pass",

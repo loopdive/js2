@@ -4,6 +4,7 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
+import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
 import { Initialization } from "./initialization.js";
@@ -199,10 +200,12 @@ export class PythonBody {
   }
 
   /** Note that the code here runs a function or makes an instance of a class. */
-  useOfCallee({ module, name }: Pick<PythonFunction, "module" | "name">, at: Node): void {
-    if (module !== this.module) return;
-    if (this.owner) this.useOfModule(name, at);
+  useOfCallee({ module, name, callbacks }: Pick<PythonFunction, "module" | "name" | "callbacks">, at: Node): void {
+    if (module !== this.module) this.owner?.callbacks?.set(name, module);
+    else if (this.owner) this.useOfModule(name, at);
     else if (this.bound) this.moduleCalls.push({ name, bound: this.bound, position: at.position });
+    for (const [name, module] of callbacks ?? [])
+      if (module.origin === "program") this.useOfCallee({ module, name }, at);
   }
 
   /** Call the function `name` of the prelude, which returns a value. */
@@ -223,7 +226,7 @@ export class PythonBody {
   /** Raise what the prelude's function `failure` raises for the texts `about` if `condition` holds. */
   failIf(condition: IrValueId, failure: string, ...about: string[]): void {
     this.rarely(condition, () => {
-      const texts = about.map((text) => ({ type: "str", id: this.builder.emitStringConst(text) }) as const);
+      const texts = about.map((text) => textConstant(this, text));
       this.runPrelude(failure, ...texts);
     });
   }

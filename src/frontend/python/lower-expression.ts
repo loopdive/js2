@@ -2,12 +2,13 @@
 /** Python's expressions as IR. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
-import { boundArguments } from "./arguments.js";
+import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { comparison } from "./comparisons.js";
 import { callListMethod, indexed, joined, newList, truth } from "./containers.js";
+import { textConstant, truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, decided } from "./generic.js";
@@ -37,6 +38,7 @@ const unsupported =
 const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   tuple: (body, { elements, ...at }, expected) => {
     if (!elements.length) refuse("an empty tuple is not supported", at);
+    if (elements.length > MAX_ELEMENTS) refuse(`a tuple of more than ${MAX_ELEMENTS} elements is not supported`, at);
     const types = expected && isTuple(expected) ? expected.elements : [];
     return newTuple(
       body,
@@ -58,10 +60,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     type: "float",
     id: floatConstant(body, value),
   }),
-  bool: (body, { value }) => ({
-    type: "bool",
-    id: body.builder.emitConst({ kind: "bool", value }, irBool()),
-  }),
+  bool: (body, { value }) => truthConstant(body, value),
   none: (body, at, expected) =>
     expected && isInstance(expected)
       ? none(body, expected)
@@ -69,12 +68,10 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   str: (body, at) => {
     // The runtime's strings are UTF-16: only without surrogates does one element stand for one character.
     if (/[\ud800-\udfff]/.test(at.value)) refuse("characters beyond U+FFFF are not supported", at);
-    return { type: "str", id: body.builder.emitStringConst(at.value) };
+    return textConstant(body, at.value);
   },
   name: (body, at) =>
-    at.name === "__name__" && !body.isVariable(at.name)
-      ? { type: "str", id: body.builder.emitStringConst("__main__") }
-      : body.read(at.name, at),
+    at.name === "__name__" && !body.isVariable(at.name) ? textConstant(body, "__main__") : body.read(at.name, at),
   list: (body, at, expected) => {
     if (at.elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
     let element = expected && isList(expected) ? expected.element : undefined;
@@ -268,6 +265,8 @@ function callNamed(
       refuse(`${name}() takes no arguments`, at);
     return construct(body, type, initializer ? argumentsOf(body, at, name, initializer, 1) : [], at);
   }
+  const exception = newException(body, name, at, (arg) => lowerExpression(body, arg));
+  if (exception) return objectOf(body, exception, at);
   if (name !== "print") refuseKeywords(at);
   const args = at.args.map((arg) => lowerExpression(body, arg));
   if (name === "print") {
@@ -280,14 +279,7 @@ function callNamed(
   }
   const call = builtin(name);
   if (call) return call(body, args, at);
-  const exception = newException(body, name, args, at.args[0], at);
-  if (exception) return objectOf(body, exception, at);
   return runtimeCall(body, name, args) ?? refuse(`the function '${name}' is not defined or not supported`, at);
-}
-
-function refuseKeywords({ keywords: [keyword] }: ExpressionOf<"call">): void {
-  if (keyword)
-    refuse("keyword arguments are only supported for print and for functions with their own code", keyword.value);
 }
 
 /** The arguments of the call `at` of `callee`, whose first `given` parameters get their values elsewhere. */

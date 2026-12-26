@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9612) Write `src/stdlib/generated/python-library.ts`: the files of CPython's library in `third_party/cpython/Lib/`,
+ * (#9621) Write `src/stdlib/generated/python-library.ts`: the files of CPython's library in `third_party/cpython/Lib/`,
  * unchanged, as texts by the names of their modules. `--check` only tells whether it is up to date.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";

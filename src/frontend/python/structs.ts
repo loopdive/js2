@@ -2,6 +2,8 @@
 /** The structs that carry instances and tuples. */
 import { irClassTypeRef } from "../../ir/abi-bindings.js";
 import { IR_CLASS_SHAPE_CELL, type IrClassFieldDescriptor, type IrType } from "../../ir/core/types.js";
+import type { IrFunctionBuilder } from "../../ir/builder.js";
+import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 
 export interface StructTypes {
@@ -24,3 +26,10 @@ export function structTypes(
     present: { kind: "class", shape },
   };
 }
+
+/** Whether `id` is surely a struct and not null, by the type of what carries it. */
+export const isStruct = (builder: IrFunctionBuilder, id: IrValueId): boolean => builder.typeOf(id).kind === "class";
+
+/** The struct `id`, which is not null. */
+export const structOf = (builder: IrFunctionBuilder, id: IrValueId, { present }: StructTypes): IrValueId =>
+  isStruct(builder, id) ? id : builder.emitFrameHeld(id, present);
