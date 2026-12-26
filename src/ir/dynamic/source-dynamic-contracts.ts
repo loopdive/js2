@@ -1000,7 +1000,7 @@ export function programDynamicContracts(
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,
-    templateSites: functionObjects ? templateSites(ownStartup, identity.moduleInitUnitIdBySourceFile) : [],
+    templateSites: functionObjects ? templateSites(own, identity.moduleInitUnitIdBySourceFile) : [],
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
     parameter: (declaration, place) => memoryType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
@@ -1274,6 +1274,8 @@ function landsInCarrier(
     // (#8329) A member closure is no unit `landingReturns` could name: its contract's result is the carrier.
     return owner !== undefined && (landsReturn(owner) || isMemberClosure(owner));
   }
+  // (#9670) A generator hands each value on in the carrier. The checker types the place from where the generator goes.
+  if (ts.isYieldExpression(parent)) return true;
   // An arrow's concise body is its returned value.
   if (ts.isArrowFunction(parent)) return landsReturn(parent);
   if (carrierArgument(value, checker, carries)) return true;
