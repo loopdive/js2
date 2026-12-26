@@ -31,6 +31,7 @@ import {
   RE_FLAG_U,
   RE_FLAG_V,
   RE_MAX_REPEAT,
+  RE_UNREACHED_REPEAT,
 } from "../runtime/contracts/regexp-bytecode.js";
 import type { CompiledRegex } from "./bytecode.js";
 import { parsePattern, type ParsedRegex, type ReNode } from "./parse.js";
@@ -42,6 +43,9 @@ import { dotCpRanges } from "./unicode.js";
  * 7,654,321 bytes, and the one that builds the program spends up to 13 on an instruction.
  */
 const MAX_PROGRAM_LENGTH = 1 << 19;
+
+/** No string matches it. */
+const NOTHING: ReNode = { kind: "class", ranges: [], negated: false };
 
 /** A lookaround body queued for sub-program emission after the main MATCH.
  *  Snapshot the modifier state (#1911) — the body compiles LATER but must see
@@ -486,7 +490,13 @@ class Emitter {
 
   /** Expand `{min,max}` into mandatory copies + optional/star tail. */
   private compileRepeat(node: ReNode & { kind: "repeat" }): void {
-    const { min, max, greedy } = node;
+    const { min, greedy } = node;
+    const unreached = (count: number) => count >= RE_UNREACHED_REPEAT && !canMatchEmpty(node.node);
+    if (unreached(min)) {
+      this.compileNode(NOTHING);
+      return;
+    }
+    const max = unreached(node.max) ? -1 : node.max;
     // (#7409) `min` mandatory copies are expanded for `{min,}` too, so the cap reads `min` whatever `max` is.
     if (min > RE_MAX_REPEAT || max > RE_MAX_REPEAT) {
       throw new RepeatTooLargeError(`{${min},${max === -1 ? "" : max}} exceeds expansion cap`);

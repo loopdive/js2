@@ -720,7 +720,7 @@ const ROWS = {
   "js.object.regexp-exec": regexpVmRow("exec", ["index", "input", "groups"]),
   "js.object.regexp-split": regexpVmRow("split"),
   "js.object.regexp-global": regexpVmRow("global"),
-  "js.object.regexp-replace": regexpVmRow("replace"),
+  "js.object.regexp-replace": regexpVmRow("replace", ["Invalid string length"]),
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },

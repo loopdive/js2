@@ -9518,6 +9518,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/proxy-regexp-flags.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/prototype-chain-links.ts",
       "state": "clean",
       "layer": "ir-program"

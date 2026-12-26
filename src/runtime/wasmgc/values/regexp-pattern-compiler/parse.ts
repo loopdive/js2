@@ -80,7 +80,14 @@ import {
   type X,
 } from "./dsl.js";
 import { isAsciiLetter, isDigit, kindOf, peek, peekAt, syntax, unsupported } from "./core.js";
-import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_V, RE_MAX_REPEAT } from "../../../contracts/regexp-bytecode.js";
+import {
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+  RE_FLAG_V,
+  RE_MAX_REPEAT,
+  RE_UNREACHED_REPEAT,
+} from "../../../contracts/regexp-bytecode.js";
 import { defineClassSets } from "./class-sets.js";
 import { defineNames, separate } from "./names.js";
 
@@ -152,7 +159,12 @@ function defineStructure(E: RxEnv): void {
       ...set(target, c(0)),
       ...set(N, c(0)),
       ...whileLoop(`d${target}`, isDigit(tee_(CH, peek(E))), [
-        ...if_(lt(get(target), c(100000)), set(target, add(mul(get(target), c(10)), sub(get(CH), c(0x30))))),
+        // A longer number is any count that no match reaches.
+        ...if_(
+          lt(get(target), c(Math.floor(RE_UNREACHED_REPEAT / 10))),
+          set(target, add(mul(get(target), c(10)), sub(get(CH), c(0x30)))),
+          set(target, c(RE_UNREACHED_REPEAT)),
+        ),
         ...inc(N),
         ...advance(E),
       ]),
@@ -221,6 +233,10 @@ function defineStructure(E: RxEnv): void {
       ...if_(eq(get(Q), c(1)), wrap(K_STAR)),
       ...if_(eq(get(Q), c(2)), wrap(K_PLUS)),
       ...if_(eq(get(Q), c(3)), wrap(K_OPT)),
+      ...if_(eqz(call(fn.canEmpty, ST, get(ATOM))), [
+        ...if_(ge(sg(E, F_T0), c(RE_UNREACHED_REPEAT)), ret(call(fn.classNode, ST, c(K_CLASS), sg(E, F_RLEN), c(0)))),
+        ...if_(ge(sg(E, F_T1), c(RE_UNREACHED_REPEAT)), ss(E, F_T1, c(-1))),
+      ]),
       ...if_(or(gt(sg(E, F_T0), c(RE_MAX_REPEAT)), gt(sg(E, F_T1), c(RE_MAX_REPEAT))), unsupported(E)),
       ...set(P, call(fn.node, ST, c(K_REP), sg(E, F_T0), sg(E, F_T1), get(GREEDY))),
       ...nset(E, get(P), N_CHILD, get(ATOM)),

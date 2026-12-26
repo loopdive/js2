@@ -130,6 +130,7 @@ import {
   REGEXP_EXEC_METHOD,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { builtinMethodName } from "../../runtime/contracts/method-aliases.js";
 import { ITERATING_COMBINATORS, KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { makesRealms } from "../realm/realm-entry.js";
@@ -267,7 +268,8 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
     crossRealm,
     note(node: ts.Identifier | ts.StringLiteralLike) {
       if (spellsErrorFunction(node) || spellsProtoAccessor(node)) reads.add(node.text);
-      const { text, parent } = node;
+      const { parent } = node;
+      const text = builtinMethodName(node.text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
       if (!named || (!crossRealm && isCalledOrDefinedMember(node))) return;
@@ -308,7 +310,15 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
 function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "site" | undefined {
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
+  if (member === "prototype" && mayReadConstructor(access)) return "value";
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
+}
+
+/** (#9738) Whether `constructor`, by its name or a computed key, may be read off the prototype `object`: the constructor itself. */
+function mayReadConstructor(object: ts.Node): boolean {
+  const access = object.parent;
+  if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return false;
+  return access.expression === object && (memberKeyOf(access)?.text ?? "constructor") === "constructor";
 }
 
 /** (#8812) Whether `node` is the object of a member written or deleted there (`Object.extend = f`, `(Math).pow = f`). */
