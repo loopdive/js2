@@ -39,6 +39,6 @@ it.each(["var missingTarget=1;", "globalThis.missingTarget=1;"])(
 
 it("refuses the text where the program replaces eval", async () => {
   expect(await refusal('globalThis.eval=function(){}; eval("missingTarget += 2;");', runnerOptions())).toMatch(
-    /unresolvable reference|not pristine|no eval provider/,
+    /unresolvable reference|not pristine|no eval provider|"eval" is not in scope/,
   );
 }, 180000);

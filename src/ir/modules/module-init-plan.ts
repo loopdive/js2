@@ -41,7 +41,6 @@ import type {
   IrModuleInitEvaluationKind,
   IrModuleInitEvaluationEntry,
   IrModuleInitExportIntent,
-  IrModuleInitPlanGapCode,
   IrModuleInitPlanGap,
   IrModuleInitPlan,
 } from "../program/startup.js";

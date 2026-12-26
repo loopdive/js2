@@ -33,7 +33,7 @@ import {
 } from "./native-getter-invocation-requirements.js";
 import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../runtime/contracts/program-accessors.js";
-import { REGEXP_LEGACY_ACCESSORS } from "../../runtime/contracts/realm-regexp-legacy.js";
+import { REGEXP_LEGACY_SETTABLE } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { definesAccessors } from "../runtime/ordinary-object-callables.js";
 import {
   BUILTIN_CALLER_CALLABLES,
@@ -155,7 +155,8 @@ function packedAllocation(
 
 /**
  * (#7354 F2, O2) The source closures the dispatcher can call, and a gap for each one it cannot, in one pass. A dynamic
- * callee may be any source closure, so each one must be dispatchable: the fixed-parameter contract the dispatcher
+ * callee may be any source closure but one whose calls are all known (#9173), so each of them must be dispatchable: the
+ * fixed-parameter contract the dispatcher
  * reads its arity from, and carrier (externref) parameters and result. The realm's accessor calls take the
  * dispatchable ones.
  */
@@ -165,9 +166,12 @@ function dispatchPartition(source: NativeSourceClosureRequirements): {
 } {
   const result = { dispatchable: [] as IrUnitId[], gaps: [] as NativeInvocationRequirements["gaps"][number][] };
   const index = indexNativeStringValueOwners(source.demands);
-  for (const { unitId } of source.units)
-    if (dispatchable(index.owners.get(unitId))) result.dispatchable.push(unitId);
+  for (const { unitId } of source.units) {
+    const owner = index.owners.get(unitId);
+    if (owner?.projectedFunction.closureSubtype?.isOnlyCalledDirectly) continue;
+    if (dispatchable(owner)) result.dispatchable.push(unitId);
     else result.gaps.push({ unitId, detail: `callable ${unitId} is not dispatchable through a dynamic value` });
+  }
   return result;
 }
 function dispatchable(owner: NativeStringValueOwner | undefined): boolean {
@@ -417,9 +421,10 @@ function calculate(
       ...uses.flatMap((use) => (use.kind === kind ? [use.arity!] : [])),
     ]);
   const builtinCaller = has("install-builtin-caller");
-  // (#9215) The realm's caller answers a legacy static of RegExp, whose accessor a [[Get]] or [[Set]] of the realm calls.
+  // (#9215) The realm's caller answers the setters of `RegExp.input`, which a [[Set]] of the realm calls.
   realmAccessors ||=
-    builtinCaller && accesses?.some((use) => use.constantKey && REGEXP_LEGACY_ACCESSORS.has(use.constantKey)) === true;
+    builtinCaller &&
+    accesses?.some((use) => use.constantKey && REGEXP_LEGACY_SETTABLE.includes(use.constantKey)) === true;
   // (#8737) A list's loop asks the realm's caller for each element, which only module-init installs.
   const listUse = builtinCaller ? undefined : uses.find((use) => use.kind === "argument-list");
   if (listUse) gaps.push({ unitId: listUse.ownerUnitId, detail: "an argument list needs the realm's built-in caller" });

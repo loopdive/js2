@@ -13,7 +13,7 @@ import {
 } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
-import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
+import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import type { AllocatingCode } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when } from "./emit.js";
@@ -90,6 +90,10 @@ class FunctionLowering implements FunctionLocals {
   /** The variables with the fields that the loops around keep. */
   readonly #kept = new Map<string, number>();
   #live: ReturnType<typeof liveAtLoops> | undefined;
+  /** How many loops are around the code. */
+  #loops = 0;
+  /** (#9205) The records to give back, each in a local that is 0 until it is made. */
+  readonly #temporaries: { readonly type: number; readonly local: number }[] = [];
 
   constructor(module: FunctionModule, fn: NeutralBody) {
     this.#module = module;
@@ -109,11 +113,29 @@ class FunctionLowering implements FunctionLocals {
     return this.#locals.push({ kind }) - 1;
   }
 
+  /** Code in a loop can make several, and one local holds only the last. */
+  temporary(type: number): number | undefined {
+    if (this.#loops > 0) return undefined;
+    const local = this.fresh("i32");
+    this.#temporaries.push({ type, local });
+    return local;
+  }
+  /** Every way out that is no exception and no tail call leads behind the block. */
+  #givingBack(body: Instr[]): Instr[] {
+    const { heap } = this.#module;
+    const typeIdx = this.#module.signature({ kind: "func", params: [], results: this.#fn.signature.results });
+    return [
+      { op: "block", blockType: { kind: "type", typeIdx }, body },
+      ...this.#temporaries.flatMap(({ type, local }) => heap.giveBack(type, local)),
+    ];
+  }
+
   lower(): { locals: ValType[]; body: Instr[] } {
     const { types } = this.#module;
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
-    const body = this.#sequence(this.#fn.body, signature.results);
+    const code = this.#sequence(this.#fn.body, signature.results);
+    const body = this.#temporaries.length > 0 ? this.#givingBack(code) : code;
     // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
     const nulls =
       types.encoding.nil === 0n
@@ -164,11 +186,13 @@ class FunctionLowering implements FunctionLocals {
     const states: State[] = [];
     if (instr.op === "loop") {
       this.facts.forgetAssigned(instr.body);
+      this.#loops++;
       const allocates = instr.ofProgram && this.#module.allocating.has(instr.body);
       const fields = this.#fieldsToKeep(instr);
       stack.emit(this.#keep(fields));
       stack.emit(allocates ? this.#region(instr, blockType, results) : [this.#loop(instr, blockType, results)]);
       for (const field of fields) this.#kept.delete(keyOfField(field));
+      this.#loops--;
     } else if (instr.op === "if") {
       const { whenTrue, whenFalse } = this.#objects.popAs(stack, I32).outcome;
       const before = this.facts.snapshot();
@@ -292,6 +316,13 @@ class FunctionLowering implements FunctionLocals {
       const outcomes = [...numeric.params].reverse().map((type) => this.#objects.popAs(stack, type).outcome);
       stack.emit(this.#numeric(instr));
       stack.push(numeric.result, { outcome: outcomeOf(instr.op, outcomes) });
+      return true;
+    }
+    const memory = memorySignature(instr.op);
+    if (memory) {
+      this.#popAll(stack, memory.params);
+      stack.emit([instr]);
+      if (memory.result) stack.push(memory.result);
       return true;
     }
     switch (instr.op) {
@@ -426,7 +457,9 @@ class FunctionLowering implements FunctionLocals {
       case "return":
         this.#popAll(stack, this.#fn.signature.results);
         stack.emit(this.#leave(this.#labels.length));
-        break;
+        if (this.#temporaries.length === 0) break;
+        stack.emit([{ op: "br", depth: this.#labels.length - 1 }]);
+        return false;
       case "return_call": {
         const { index, signature } = this.#module.callee(instr.funcIdx);
         this.#popAll(stack, signature.params);
