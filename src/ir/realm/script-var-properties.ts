@@ -15,10 +15,10 @@ import {
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import {
+  isInWithBody,
   isModuleInitVarList,
   isTopLevelStatementDeclaration,
   type RepeatedGlobals,
-  isInWithBody,
 } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
@@ -324,8 +324,8 @@ export function scriptVarProperties({
     }
     const expected = withReceiverSymbols.get(node.text);
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;
-    // The global lookup is valid outside object environments (#8135: a function or class in a `with` body would
-    // capture one). Block, catch and function scopes may still shadow the property; require the exact write symbol.
+    // The global lookup is valid outside object environments, which a function made in a `with` body keeps. Block, catch
+    // and function scopes may still shadow the property; require the exact write symbol.
     if (isInWithBody(node, true)) return false;
     return (
       (identifierValueSymbol(checker, node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
