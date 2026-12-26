@@ -117,6 +117,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     // Pure: constants, arithmetic, allocation of fresh objects, immutable
     // string content ops. Re-ordering these is unobservable.
     case "const":
+    case "buffer.value":
     case "string.const":
     case "binary":
     case "unary":
