@@ -4,7 +4,7 @@ import { isNumberReader } from "../analysis/tested-numbers.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import { type IrFunction, type IrInstr, type IrInstrIf, type IrSlotDef, type IrValueId } from "../core/nodes.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 /**
  * V8 compiles a function with thousands of locals and branches in time and memory that grow with their product. A

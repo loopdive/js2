@@ -31,7 +31,7 @@ import type {
 } from "../core/nodes.js";
 import { INTEGER_BIAS } from "../../shared/contracts/integer-bias.js";
 import { I64, NewValues } from "./new-values.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 /** Less than any integer that steps from an int32 come to. */
 const NO_INDEX = -(1n << 62n);

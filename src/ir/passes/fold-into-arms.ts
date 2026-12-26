@@ -23,7 +23,7 @@ import {
 } from "../core/nodes.js";
 import { foldOperator } from "./constant-fold.js";
 import { renameDirectOperands } from "./inline-small.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 type Operator = IrInstrBinary | IrInstrUnary;
 

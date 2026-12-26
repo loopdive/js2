@@ -29,7 +29,7 @@ On the branch of issue 9583 the same three things are written again and again un
 
 - `src/ir/analysis/value-definitions.ts` owns `definitionsIn` (any buffers) and `definitionsOf` (the blocks of a function).
 - `irValueTypes` stays where it is and answers in block order, as the copy in `async-linear-prepare.ts` did.
-- `src/ir/passes/rewriting.ts` gets `mapBodies` for passes that decide before they go into an instruction; those that decide after it use
+- `src/ir/passes/rewriting.ts` moves to `src/ir/core/`, because `src/ir/program/` uses it too, and gets `mapBodies` for passes that decide before they go into an instruction; those that decide after it use
   `rewriteBlocks`.
 - `buffersOf` in `src/ir/core/node-questions.ts` answers the blocks and the async states.
 - A copy that also checks (`nativeAsyncCallableValueTypes`) or collects more in the same walk stays.

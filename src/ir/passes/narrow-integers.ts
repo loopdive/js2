@@ -21,7 +21,7 @@ import {
 } from "../core/nodes.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { type Computation, F64, I32, NewValues } from "./new-values.js";
-import { rewriteBuffer } from "./rewriting.js";
+import { rewriteBuffer } from "../core/rewriting.js";
 
 /** `functions` are all of a program: what its globals can hold follows from what they write. */
 export function narrowIntegers(functions: readonly IrFunction[]): readonly IrFunction[] {

@@ -25,7 +25,7 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { renameDirectOperands } from "./inline-small.js";
-import { mapBodies } from "./rewriting.js";
+import { mapBodies } from "../core/rewriting.js";
 
 const COPIES = 4;
 const I32: IrType = { kind: "val", val: { kind: "i32" } };

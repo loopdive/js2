@@ -21,7 +21,7 @@ import {
 } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
 import { NewValues } from "./new-values.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 const NOTHING = { result: null, resultType: null } as const;
 
