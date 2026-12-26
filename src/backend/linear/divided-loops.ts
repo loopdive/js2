@@ -10,21 +10,16 @@ import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { FuncTypeDef, MemoryDef, WasmFunction } from "../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { rewriteBodies } from "../../wasm/physical/started-module.js";
-import { call, I32 } from "./emit.js";
+import { call, I32, i32 } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
-import {
-  HELPER_LOCALS,
-  helpOnce,
-  type PassesFunction,
-  runWithHelpers,
-  RUNNER_LOCALS,
-  takePasses,
-} from "./shared-job.js";
+import { helpOnce, JOB_LOCALS, type PassesFunction, runWithHelpers, takePasses } from "./shared-job.js";
 
 type Program = Pick<PhysicalModuleStorage, "types" | "functions">;
 
 /** What only the program's own thread may do, because other threads have globals of their own. */
 const OWN_THREAD = /^global\.|^memory\.grow$|_indirect$|^throw/;
+
+const NAMED_LOCALS = JOB_LOCALS.map((type, local) => ({ name: `l${local}`, type }));
 
 /** The functions `start` and what they call, or nothing if a helper cannot run all that. */
 function selfContained(functions: readonly WasmFunction[], start: readonly number[]): readonly number[] | undefined {
@@ -39,8 +34,8 @@ function selfContained(functions: readonly WasmFunction[], start: readonly numbe
 }
 
 /**
- * Has helpers run passes of the loops that `functions` marks, and answers the ones that `sink` got for it. `program` lists
- * the functions as they are at any time.
+ * Has helpers run passes of the loops that `functions` marks, and answers the ones that `sink` got for it. Where they
+ * cannot, the function answers 0, and the old loop runs. `program` lists the functions as they are at any time.
  */
 export function divideLoops(
   functions: WasmFunction[],
@@ -50,13 +45,17 @@ export function divideLoops(
   const shares: PassesFunction[] = [];
   functions.forEach((fn, index) => {
     const { types, functions: all } = program();
-    if (!fn.runsLoopPasses || !selfContained(all, [index])) return;
+    if (!fn.runsLoopPasses) return;
+    if (!selfContained(all, [index])) {
+      functions[index] = { ...fn, locals: [], body: [i32(0)] };
+      return;
+    }
     const { params } = types[fn.typeIdx] as FuncTypeDef;
     const locals = fn.locals.map(({ type }) => type);
-    const share = { index: sink.helper(`__passes_${index}`, params, [], locals, () => fn.body), params };
+    const share = { index: sink.helper(`__passes_${index}`, params, [I32], locals, () => fn.body), params };
     functions[index] = {
       ...fn,
-      locals: RUNNER_LOCALS.map((type, local) => ({ name: `l${local}`, type })),
+      locals: NAMED_LOCALS,
       body: runWithHelpers(sink, share, shares.length, params.length),
     };
     shares.push(share);
@@ -83,7 +82,7 @@ export function helperModule(
   const help: WasmFunction = {
     name: HELP,
     typeIdx: types.length,
-    locals: HELPER_LOCALS.map((type, local) => ({ name: `l${local}`, type })),
+    locals: NAMED_LOCALS,
     body: helpOnce(take, shares),
     exported: true,
   };

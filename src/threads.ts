@@ -28,7 +28,7 @@ export interface ThreadedProgram {
 }
 
 export interface LoopHelpers {
-  /** How many threads help: none if the program has no loop for them or the host shares no memory. */
+  /** How many threads help: none if the program has no loop for them, or the host shares no memory or starts none. */
   readonly count: number;
   /** Lets them go. The program goes on without them. Call it from the thread that runs the program. */
   stop(): void;
@@ -65,12 +65,13 @@ export async function startHelpers({ module, instance }: ThreadedProgram, most?:
   const host = load ? nodeHost(load) : webHost();
   const memory = instance.exports[HELPERS_MEMORY] as WebAssembly.Memory;
   const loan: Loan = { module: await WebAssembly.compile(helping), memory };
-  const count = most ?? host.processors - 1;
   const add = (address: number, number: number): void => {
     Atomics.add(new Int32Array(memory.buffer, address, 1), 0, number);
   };
+  const starts = await Promise.allSettled(Array.from({ length: most ?? host.processors - 1 }, () => host.start(loan)));
+  const count = starts.filter(({ status }) => status === "fulfilled").length;
+  // In this order: a helper that finds more present than wanted leaves.
   add(HELPERS_WANTED, count);
-  await Promise.all(Array.from({ length: count }, () => host.start(loan)));
   add(HELPERS_PRESENT, count);
   let wanted = count;
   const stop = (): void => {
@@ -94,6 +95,7 @@ function nodeHost(load: (name: string) => unknown): Host {
       new Promise((resolve, reject) => {
         const worker = new Worker(script, { eval: true, workerData });
         worker.once("error", reject);
+        worker.once("exit", reject);
         worker.once("message", () => {
           worker.unref();
           resolve();

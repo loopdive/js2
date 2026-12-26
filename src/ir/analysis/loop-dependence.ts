@@ -12,10 +12,10 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { addScaled, type SlotFacts } from "./affine-index.js";
-import { type CountedLoop, countedLoopOf, hasFullGroup, slotsWrittenIn, usesTest } from "./counted-loop.js";
+import { type CountedLoop, countedLoopOf, hasFullGroup, usesTest } from "./counted-loop.js";
 import { accessesOf, elementsAreApart, type LoopScope, partsOf, type VecAccess } from "./element-dependence.js";
 import { COUNTING, onlyCounts } from "./loop-range.js";
-import { isWrittenFirst } from "./loop-slots.js";
+import { isWrittenFirst, slotsWrittenIn } from "./loop-slots.js";
 import type { SlotDef } from "./slot-ssa.js";
 
 export interface JammableNest {

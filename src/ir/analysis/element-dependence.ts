@@ -36,7 +36,7 @@ export interface VecAccess {
   /** The instruction of the outer body, or of the inner loop, that is or contains the access. */
   readonly part: IrInstr;
   readonly inInner: boolean;
-  /** The instruction that allocates the array; `undefined` when it may be any array. */
+  /** What allocates the array, or is known to be an array of its own; `undefined` when it may be any array. */
   readonly array: IrValueId | undefined;
   /** Its terms are the two counters and what stays the same as long as the outer loop runs. */
   readonly index: Affine | undefined;
@@ -58,7 +58,7 @@ export function accessesOf({ outer, inner, counter, innerCounter, written, facts
   };
   const allocationOf = (vec: IrValueId): IrValueId | undefined => {
     const def = defs.get(vec);
-    if (def && allocatesArray(def)) return vec;
+    if ((def && allocatesArray(def)) || facts.passes?.arrays.has(vec)) return vec;
     const seen = ssa.reaching.get(vec);
     return seen?.kind === "write" ? allocationOf(seen.write.value) : undefined;
   };
@@ -91,6 +91,7 @@ export function elementsAreApart(
   copies: number,
   { counter, innerCounter }: LoopScope,
 ): boolean {
+  if (counter.isDivided) return true;
   const mayMeet = (store: VecAccess, other: VecAccess): boolean => {
     if (store.array !== undefined && other.array !== undefined && store.array !== other.array) return false;
     // The copies of one part outside of the inner loop run one after the other.

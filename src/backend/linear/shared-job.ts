@@ -116,16 +116,16 @@ const runTaken = (taken: number, run: (passes: readonly Instr[]) => Instr[]): In
 };
 
 /**
- * A function that runs some passes of a loop: from its first parameter to its second. Its third is the step of the loop's
- * counter, and the fourth the work of the whole loop.
+ * A function that runs some passes of a loop, from its first parameter to its second, and answers 1. Its third is the step
+ * of the loop's counter, and the fourth the work of the whole loop.
  */
 export interface PassesFunction {
   readonly index: number;
   readonly params: readonly ValType[];
 }
 
-/** What `runWithHelpers` needs beside its parameters. */
-export const RUNNER_LOCALS: readonly ValType[] = [I64, I32, I32, I32];
+/** What `runWithHelpers` needs beside its parameters, and `helpOnce`. */
+export const JOB_LOCALS: readonly ValType[] = [I64, I32, I32, I32];
 
 /** `[] -> []`: sets `wakes` to whether the sleeping helpers are to be woken for a loop with `work`. */
 function decideToWake(asleep: number, work: number, wakes: number): Instr[] {
@@ -146,8 +146,8 @@ function decideToWake(asleep: number, work: number, wakes: number): Instr[] {
 }
 
 /**
- * `[] -> []`, in a function with the parameters of `share`: runs all passes, with the helpers if that pays. `first` is the
- * first of its `RUNNER_LOCALS`.
+ * `[] -> [i32]`, in a function with the parameters of `share`: runs all passes together with the helpers and answers 1, or
+ * none and answers 0 when no helper is awake and waking them does not pay. `first` is the first of its `JOB_LOCALS`.
  */
 export function runWithHelpers(sink: ModuleSink, share: PassesFunction, id: number, first: number): Instr[] {
   const [from, to, step, work] = [0, 1, 2, 3];
@@ -168,7 +168,10 @@ export function runWithHelpers(sink: ModuleSink, share: PassesFunction, id: numb
     set(asleep),
     ...decideToWake(asleep, work, wakes),
     ...[get(helpers), get(asleep), op("i32.gt_s"), get(wakes), op("i32.or"), op("i32.eqz")],
-    when([get(from), get(to), ...others, call(share.index), op("return")]),
+    when([i32(0), op("return")]),
+
+    // No passes, but the stack for them: if it runs out, that happens before other threads work on the loop.
+    ...[get(from), get(from), ...others, call(share.index), op("drop")],
 
     // Nobody can take a pass while the description changes.
     ...setTurn([i64((1n << 32n) | CLOSED), op("i64.add")]),
@@ -189,14 +192,12 @@ export function runWithHelpers(sink: ModuleSink, share: PassesFunction, id: numb
       tee(taken),
       op("i64.eqz"),
       { op: "br_if", depth: 1 },
-      ...runTaken(taken, (some) => [...some, ...others, call(share.index)]),
+      ...runTaken(taken, (some) => [...some, ...others, call(share.index), op("drop")]),
     ]),
     loop([...atomic("i32.atomic.load", DONE), ...growth, op("i32.eq"), { op: "br_if", depth: 1 }]),
+    i32(1),
   ];
 }
-
-/** What `helpOnce` needs. */
-export const HELPER_LOCALS: readonly ValType[] = [I64, I32, I32, I32];
 
 /**
  * `[] -> [i32]`: waits for passes that nobody has taken and runs them, or sleeps until there may be some. Answers 0 when
@@ -209,7 +210,10 @@ export function helpOnce(take: number, passes: readonly PassesFunction[]): Instr
       (otherwise, { index, params }, id) => [
         ...[i32(0), ...load(FUNCTION_FIELD), i32(id), op("i32.eq")],
         when(
-          [...some, ...params.slice(2).flatMap((type, at) => [i32(0), ...load(argument(type, at))]), call(index)],
+          [
+            ...[...some, ...params.slice(2).flatMap((type, at) => [i32(0), ...load(argument(type, at))])],
+            ...[call(index), op("drop")],
+          ],
           otherwise,
         ),
       ],

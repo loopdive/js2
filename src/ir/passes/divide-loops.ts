@@ -3,16 +3,18 @@
  * (#9566) Offers the passes of a long loop to several threads, where they are independent:
  *
  *     const work = h * w * 40;
- *     if (work >= 40000 && isWhole(w) && …) draw$passes0(0, h, 1, work, out, w);   // the backend divides `0 … h`
- *     else for (let y = 0; y < h; y++) …                                          // the old loop
+ *     const isDone = work >= 40000 && isWhole(w) && … && draw$passes0(0, h, 1, work, out, w);  // the backend divides 0 … h
+ *     if (!isDone) for (let y = 0; y < h; y++) …                                               // the old loop
  *
- *     function draw$passes0(from, to, step, work, out, w) { for (let y = from; y < to; y++) … }
+ *     function draw$passes0(from, to, step, work, out, w) { for (let y = from; y < to; y++) … return true; }
  *
- * `divisible-loop.ts` proves that the passes are independent, or says what has to hold for it.
+ * `divisible-loop.ts` proves that the passes are independent, or says what has to hold for it. Without helpers the old loop
+ * runs, which has all that the passes behind this one know of the function around it.
  */
 import type { SlotFacts } from "../analysis/affine-index.js";
-import { type DivisibleLoop, divisibleLoop, LEAST_WORK, type LoopConstant } from "../analysis/divisible-loop.js";
+import { type DivisibleLoop, divisibleLoop, LEAST_WORK } from "../analysis/divisible-loop.js";
 import { atomsOf, type Polynomial } from "../analysis/integer-polynomial.js";
+import type { LoopConstant } from "../analysis/loop-constants.js";
 import { type NumberFunctions, numberFunctionsOf } from "../analysis/number-functions.js";
 import { type IrLoop, isIrLoop, slotSsaOf } from "../analysis/slot-ssa.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
@@ -67,7 +69,7 @@ function divided(
     flatMapArray(buffer, (instr) => {
       const found = isIrLoop(instr) && divisibleLoop(instr, facts, types, costOfCall);
       if (!found) return mapNestedBuffers(instr, rewrite);
-      const passes = loopPassesFunction(fn, instr, found.range, types, added.length);
+      const passes = loopPassesFunction(fn, instr, found.range, facts, types, added.length);
       added.push(passes);
       return new LoopFront(instr, values).offer(found, passes);
     });
@@ -101,26 +103,42 @@ class LoopFront {
     const work = this.#sum(found.work, numbers, out);
     const least = this.#values.constantNumber(LEAST_WORK, loop, out);
     const isLong = this.#values.word({ kind: "binary", op: "f64.ge", lhs: work, rhs: least }, loop, out);
-    const then: IrInstr[] = [];
-    const thenValue = this.#allHold(found, numbers, then);
-    const no: IrInstr[] = [];
-    const elseValue = this.#values.constantWord(0, loop, no);
-    const cond = this.#values.word({ kind: "if", cond: isLong, then, thenValue, else: no, elseValue }, loop, out);
-
-    const call: IrInstr[] = [];
-    const wordOf = (sum: Polynomial): IrValueId =>
-      this.#values.word({ kind: "unary", op: "i32.trunc_sat_f64_s", rand: this.#sum(sum, numbers, call) }, loop, call);
-    const args = [
-      wordOf(found.first),
-      wordOf(found.end),
-      this.#values.constantWord(found.range.step, loop, call),
-      work,
-      ...passes.captures.map((constant) => this.#valueOf(constant, call)),
-    ];
-    const nothing = { result: null, resultType: null, site: loop.site } as const;
-    call.push({ kind: "call", target: irUnitFuncRef(passes.fn), args, ...nothing });
-    out.push({ kind: "if.stmt", cond, then: call, else: [loop], ...nothing });
+    const areIndependent = this.#and(isLong, (then) => this.#allHold(found, numbers, then), out);
+    const isDone = this.#and(areIndependent, (then) => this.#call(found, passes, numbers, work, then), out);
+    const cond = this.#values.word({ kind: "unary", op: "i32.eqz", rand: isDone }, loop, out);
+    out.push({ kind: "if.stmt", cond, then: [loop], else: [], result: null, resultType: null, site: loop.site });
     return out;
+  }
+
+  /** `cond && next()` */
+  #and(cond: IrValueId, next: (then: IrInstr[]) => IrValueId, out: IrInstr[]): IrValueId {
+    const then: IrInstr[] = [];
+    const thenValue = next(then);
+    const no: IrInstr[] = [];
+    const elseValue = this.#values.constantWord(0, this.#loop, no);
+    return this.#values.word({ kind: "if", cond, then, thenValue, else: no, elseValue }, this.#loop, out);
+  }
+
+  /** Whether the function has run the passes. */
+  #call(
+    { first, end, range }: DivisibleLoop,
+    { fn, captures }: LoopPasses,
+    numbers: ReadonlyMap<number, IrValueId>,
+    work: IrValueId,
+    out: IrInstr[],
+  ): IrValueId {
+    const wordOf = (sum: Polynomial): IrValueId => {
+      const rand = this.#sum(sum, numbers, out);
+      return this.#values.word({ kind: "unary", op: "i32.trunc_sat_f64_s", rand }, this.#loop, out);
+    };
+    const args = [
+      wordOf(first),
+      wordOf(end),
+      this.#values.constantWord(range.step, this.#loop, out),
+      work,
+      ...captures.map((constant) => this.#valueOf(constant, out)),
+    ];
+    return this.#values.word({ kind: "call", target: irUnitFuncRef(fn), args }, this.#loop, out);
   }
 
   /** Whether the numbers are whole and not negative, the sums greater than zero, and the arrays different ones. */

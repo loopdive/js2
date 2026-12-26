@@ -21,9 +21,10 @@ import {
 } from "../core/nodes.js";
 import { irTypeEquals } from "../core/types.js";
 import type { SlotFacts } from "./affine-index.js";
-import { type CountedLoop, countedLoopOf, hasFullGroup, slotsWrittenIn, usesTest } from "./counted-loop.js";
+import { type CountedLoop, countedLoopOf, hasFullGroup, usesTest } from "./counted-loop.js";
 import { accessesOf, elementsAreApart, type LoopScope } from "./element-dependence.js";
 import { onlyCounts } from "./loop-range.js";
+import { slotsWrittenIn } from "./loop-slots.js";
 
 /** What a machine computes side by side. */
 export interface Lanes {

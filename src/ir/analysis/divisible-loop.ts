@@ -34,19 +34,11 @@ import {
   type Polynomial,
   substitute,
 } from "./integer-polynomial.js";
+import { instructionsOf, keyOf, type LoopConstant, LoopConstants } from "./loop-constants.js";
+import { isWrittenFirst, seesLoop, slotsWrittenIn } from "./loop-slots.js";
 import { calledBy, costOf, type NumberFunctions, onlyComputes, UNKNOWN_PASSES } from "./number-functions.js";
 import { type LoopRange, loopRangeOf, onlyCounts, REPEATABLE } from "./loop-range.js";
-import { isWrittenFirst, seesLoop } from "./loop-slots.js";
 import { type IrLoop, isIrLoop, type SlotDef, unguarded } from "./slot-ssa.js";
-
-/**
- * What stays the same as long as the loop runs: what a slot holds in front of it, or a value. One that is computed in the
- * loop is computed from such values alone, by instructions that may as well run in front of it.
- */
-export type LoopConstant = { readonly type: IrType } & (
-  | { readonly value: IrValueId; readonly slot?: never }
-  | { readonly value?: never; readonly slot: number }
-);
 
 export interface DivisibleLoop {
   readonly range: LoopRange;
@@ -63,6 +55,13 @@ export interface DivisibleLoop {
   readonly work: Polynomial;
 }
 
+type Access = IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet;
+
+const isLoad = (instr: IrInstr): instr is IrInstrVecGet | IrInstrBufferGet =>
+  instr.kind === "vec.get" || instr.kind === "buffer.get";
+const isStore = (instr: IrInstr): instr is IrInstrVecSet | IrInstrBufferSet =>
+  instr.kind === "vec.set" || instr.kind === "buffer.set";
+
 const I32 = irVal({ kind: "i32" });
 
 /** Less work than this never pays, however many threads wait for it. */
@@ -71,13 +70,8 @@ export const LEAST_WORK = 40_000;
 /** An index has a handful. `p = p * (a + b)` over and over would double them with every step. */
 const MOST_PRODUCTS = 32;
 
-/** Greater numbers could wrap around as an `i32`. */
-const LIMIT = 2 ** 31;
-
-type Access = IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet;
-
-const isElementAccess = (instr: IrInstr): instr is Access =>
-  instr.kind === "vec.get" || instr.kind === "vec.set" || instr.kind === "buffer.get" || instr.kind === "buffer.set";
+/** Greater numbers could wrap around as an `i32`, also when a few passes run at once and the counter stands behind the end. */
+const LIMIT = 2 ** 31 - 2 ** 16;
 
 /** `loop`, when its passes are independent. */
 export function divisibleLoop(
@@ -92,10 +86,14 @@ export function divisibleLoop(
   return new Division(loop, range, facts, types, costOfCall).answer();
 }
 
-/** The passes compute, store elements and stay in the loop. */
+/**
+ * The passes compute, store elements and stay in the loop. One that stores none has no use, and a function with such a
+ * loop would count as one that only computes: a pass of another divided loop could call it, and open a loop in a loop.
+ */
 function onlyStoresElements(loop: IrLoop, costOfCall: NumberFunctions): boolean {
   const labels = new Set<IrLabelId | undefined>();
   let allowed = true;
+  let stores = false;
   forEachInstrDeep(loop, (instr) => {
     if (instr === loop) return;
     if (isIrLoop(instr)) labels.add(instr.loopLabel);
@@ -105,24 +103,22 @@ function onlyStoresElements(loop: IrLoop, costOfCall: NumberFunctions): boolean 
     const callee = calledBy(instr);
     if (instr.kind === "br.label")
       allowed &&= labels.has(instr.label) || (instr.label === loop.loopLabel && instr.mode === "continue");
-    else if (instr.kind === "vec.set") allowed &&= instr.inBounds === true;
-    else if (callee !== undefined) allowed &&= costOfCall(callee) !== undefined;
+    else if (isStore(instr)) {
+      stores = true;
+      allowed &&= instr.kind === "buffer.set" || instr.inBounds === true;
+    } else if (callee !== undefined) allowed &&= costOfCall(callee) !== undefined;
     else allowed &&= MORE.has(instr.kind) || onlyComputes(instr);
   });
-  return allowed;
+  return allowed && stores;
 }
 
-/** What a pass may do beside computing. A global stays what it is: nothing here writes one. */
-const MORE: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>(["buffer.get", "buffer.set", "global.get"]);
+/** What a pass may read beside what `onlyComputes` allows. A global stays what it is: nothing here writes one. */
+const MORE: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>(["buffer.get", "global.get"]);
 
 /** Every slot is written before it is read in each pass, and none is read behind the loop. */
 function passesStartAfresh(loop: IrLoop, { slot }: LoopRange, { defs, ssa }: SlotFacts): boolean {
-  const inside = new Set<IrInstr>();
-  const written = new Set<number>();
-  forEachInstrDeep(loop, (instr) => {
-    inside.add(instr);
-    if (instr.kind === "slot.write") written.add(instr.slotIndex);
-  });
+  const inside = instructionsOf(loop);
+  const written = slotsWrittenIn(loop);
   for (const [value, def] of ssa.reaching) {
     const read = defs.get(value);
     if (read?.kind !== "slot.read" || !written.has(read.slotIndex)) continue;
@@ -185,10 +181,7 @@ function partsOf(index: Polynomial, growth: number): IndexParts | undefined {
 
 const isSameArray = (left: LoopConstant | string, right: LoopConstant | string): boolean =>
   typeof left === "string" || typeof right === "string" ? left === right : keyOf(left) === keyOf(right);
-
 const isAllocated = (def: IrInstr | undefined): boolean => def !== undefined && allocatesArray(def);
-
-const keyOf = ({ value, slot }: LoopConstant): string => (value === undefined ? `slot ${slot}` : `value ${value}`);
 
 const constantForm = (number: number): Form => ({
   value: constantPolynomial(number),
@@ -224,16 +217,12 @@ class Division {
   readonly #facts: SlotFacts;
   readonly #types: ReadonlyMap<IrValueId, IrType>;
   readonly #costOfCall: NumberFunctions;
-  /** The loop's own instructions. */
-  readonly #inside = new Set<IrInstr>();
-  readonly #written = new Set<number>();
+  readonly #constants: LoopConstants;
   #atoms = 0;
   readonly #numbers = new Map<string, LoopConstant & { readonly atom: number }>();
   /** By how much a counter grows, by its atom, in terms of what surrounds the loop. A loop inside has a greater atom. */
   readonly #growths = new Map<number, Extremes>();
   readonly #forms = new Map<IrValueId, Form>();
-  readonly #stays = new Map<IrValueId, boolean>();
-  readonly #reads = new Map<string, LoopConstant>();
   readonly #accesses: ElementAccess[] = [];
   readonly #positive = new Map<string, Polynomial>();
   readonly #distinct = new Map<string, readonly [LoopConstant, LoopConstant]>();
@@ -251,10 +240,7 @@ class Division {
     this.#facts = facts;
     this.#types = types;
     this.#costOfCall = costOfCall;
-    forEachInstrDeep(loop, (instr) => {
-      this.#inside.add(instr);
-      if (instr.kind === "slot.write") this.#written.add(instr.slotIndex);
-    });
+    this.#constants = new LoopConstants(loop, facts, types);
   }
 
   answer(): DivisibleLoop | undefined {
@@ -265,6 +251,8 @@ class Division {
     const pass = this.#visit(this.#loop.body, new Map([[header, outer.counter]]));
     this.#keepApart(outer.growth);
     this.#mustBePositive(addPolynomials(outer.first, constantPolynomial(1)));
+    // Without passes, those of the loops inside could be fewer than none too, and their product a large number.
+    this.#mustBePositive(addPolynomials(outer.end, outer.first, -1));
     const work = this.#extreme(multiplyPolynomials(outer.passes, pass), "greatest");
     if (this.#mayMeet || (constantOf(work) ?? LEAST_WORK) < LEAST_WORK) return undefined;
     return {
@@ -304,7 +292,7 @@ class Division {
       cost = addPolynomials(cost, more);
     };
     for (const instr of buffer) {
-      if (isElementAccess(instr)) this.#note(instr, counters);
+      if (isLoad(instr) || isStore(instr)) this.#note(instr, counters);
       if (instr.kind === "call") this.#noteCall(instr);
       if (isIrLoop(instr)) add(this.#visitLoop(instr, counters));
       else forEachNestedBuffer(instr, (nested) => add(this.#visit(nested, counters)));
@@ -327,8 +315,8 @@ class Division {
 
   #note(access: Access, counters: Counters): void {
     this.#accesses.push({
-      isStore: access.kind === "vec.set" || access.kind === "buffer.set",
-      array: access.kind === "vec.get" || access.kind === "vec.set" ? this.#constantOf(access.vec) : access.buffer.id,
+      isStore: isStore(access),
+      array: "vec" in access ? this.#constants.of(access.vec) : access.buffer.id,
       index: this.#formOf(access.index, counters),
     });
   }
@@ -337,7 +325,7 @@ class Division {
   #noteCall({ args }: IrInstrCall): void {
     for (const arg of args)
       if (this.#types.get(arg)!.kind === "vec")
-        this.#accesses.push({ isStore: false, array: this.#constantOf(arg), index: undefined });
+        this.#accesses.push({ isStore: false, array: this.#constants.of(arg), index: undefined });
   }
 
   /** Finds out what has to hold so that no pass reads or stores an element that another one stores. */
@@ -423,7 +411,7 @@ class Division {
       const number = def.value.value;
       return Number.isInteger(number) ? constantForm(number) : undefined;
     }
-    if (def && this.#inside.has(def)) {
+    if (def && this.#constants.inside.has(def)) {
       if (def.kind === "slot.read") {
         const place = { slot: def.slotIndex, type: this.#types.get(value)! };
         return this.#formOfSlot(this.#facts.ssa.reaching.get(value)!, place, counters);
@@ -431,7 +419,7 @@ class Division {
       const parts = this.#formOfOperation(def, counters);
       if (parts) return parts;
     }
-    const constant = this.#constantOf(value);
+    const constant = this.#constants.of(value);
     return constant && this.#atomOf(constant);
   }
 
@@ -450,10 +438,10 @@ class Division {
     if (counter) return counter;
     if (seen.kind === "write") {
       const { write } = seen;
-      if (this.#inside.has(write) || this.#facts.defs.get(write.value)?.kind === "const")
+      if (this.#constants.inside.has(write) || this.#facts.defs.get(write.value)?.kind === "const")
         return this.#formOf(write.value, counters);
     }
-    return this.#written.has(place.slot) ? undefined : this.#atomOf(place);
+    return this.#constants.written.has(place.slot) ? undefined : this.#atomOf(place);
   }
 
   #atomOf(constant: LoopConstant): Form {
@@ -461,41 +449,5 @@ class Division {
     if (!this.#numbers.has(key)) this.#numbers.set(key, { ...constant, atom: this.#atoms++ });
     const { atom } = this.#numbers.get(key)!;
     return { value: atomPolynomial(atom), size: atomPolynomial(atom) };
-  }
-
-  /** What `value` is in all passes, if it is the same in them. */
-  #constantOf(value: IrValueId): LoopConstant | undefined {
-    const def = this.#facts.defs.get(value);
-    const type = this.#types.get(value)!;
-    if (def?.kind !== "slot.read" || !this.#inside.has(def))
-      return this.#staysTheSame(value) ? this.#firstLike({ value, type }, def) : undefined;
-    if (!this.#written.has(def.slotIndex)) return { slot: def.slotIndex, type };
-    const seen = unguarded(this.#facts.ssa.reaching.get(value)!);
-    return seen.kind === "write" ? this.#constantOf(seen.write.value) : undefined;
-  }
-
-  /** What `constant` is in all passes was read before, if it is a global or the length of an array. */
-  #firstLike(constant: LoopConstant, def: IrInstr | undefined): LoopConstant {
-    let read: string | undefined;
-    if (def?.kind === "global.get") read = def.target.binding.bindingId;
-    if (def?.kind === "vec.len") read = `length of ${keyOf(this.#constantOf(def.vec)!)}`;
-    if (read === undefined || !this.#inside.has(def!)) return constant;
-    const first = this.#reads.get(read) ?? constant;
-    this.#reads.set(read, first);
-    return first;
-  }
-
-  #staysTheSame(value: IrValueId): boolean {
-    const def = this.#facts.defs.get(value);
-    if (!def || !this.#inside.has(def)) return true;
-    let stays = this.#stays.get(value);
-    if (stays === undefined) {
-      stays =
-        def.kind === "slot.read"
-          ? !this.#written.has(def.slotIndex)
-          : REPEATABLE.has(def.kind) && collectUses(def).every((operand) => this.#staysTheSame(operand));
-      this.#stays.set(value, stays);
-    }
-    return stays;
   }
 }

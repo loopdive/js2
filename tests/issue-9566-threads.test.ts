@@ -3,12 +3,17 @@
  * #9566: the passes of a long loop run on several threads when none of them sees what another one stores. Each program
  * runs against the same source in the JS engine.
  */
+import * as os from "node:os";
+import type { WorkerOptions } from "node:worker_threads";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { compile, type CompileOptions } from "../src/index.js";
 import {
+  HELP,
+  HELPERS_IMPORT,
   HELPERS_MEMORY,
   HELPERS_PRESENT,
   HELPERS_SECTION,
+  HELPERS_WANTED,
   LOOP_NUMBER,
 } from "../src/shared/contracts/loop-helpers-abi.js";
 import { startHelpers, type ThreadedProgram } from "../src/threads.js";
@@ -45,9 +50,10 @@ const COMMON = `
   function steps(v, most) { let n = 0; while (n < most && v < 1000) { v = v * v + 0.5; n++; if (v === 7) return -1; } return n; }
   function best(a, from) { let at = from; for (let i = from + 1; i < from + 9; i++) if (a[i] > a[at]) at = i; return at; }
   function deep(n) { let s = n; for (let i = 0; i < n; i++) s += deep(i) * 0.5; return s; }
+  function idle(n) { let t = 0; for (let i = 0; i < n; i++) { t = i * 3; if (t > 100) t = t - 7; } return n * 2; }
   let count = 0;
   function counted(v) { for (let i = 0; i < 3; i++) if (v > i) count++; return count; }
-  const sizes = new Float64Array([W, H, 149.5, -3, NaN, 0, 10]);`;
+  const sizes = new Float64Array([W, H, 149.5, -3, NaN, 0, 10, 1000]);`;
 
 const TWO = "const a = filled(new Float64Array(N), 7), b = filled(new Float64Array(N), 13);";
 const over = (loop: string): string => `${TWO} ${loop} return hash(a) + hash(b);`;
@@ -90,6 +96,9 @@ const DIVIDED: Record<string, string> = {
   "a call that reads another array": over("for (let i = 0; i < N; i++) a[i] = best(b, i & 31);"),
   "a remainder": over("for (let i = 0; i < N; i++) a[i] = (b[i] * 7.5 + i) % 13;"),
   "a counter that skips some": over("for (let i = 0; i < N; i += 3) { a[i] = b[i] + 1; a[i + 1] = i; }"),
+  "a loop inside that depends on the element before": over(
+    "for (let y = 0; y < H; y++) for (let x = 1; x < W; x++) a[y * W + x] = a[y * W + x - 1] + b[y * W + x];",
+  ),
   "blocks of rows": over(
     "for (let z = 0; z < H; z += 8) for (let y = z; y < z + 8; y++) for (let x = 0; x < W; x++) a[y * W + x] = b[x] * y;",
   ),
@@ -126,6 +135,10 @@ const UNDIVIDED: Record<string, string> = {
   "no number": `${TWO} rows(a, b, sizes[4], sizes[1]); rows(a, b, sizes[1], sizes[4]); return hash(a);`,
   "few passes": `${TWO} rows(a, b, sizes[6], sizes[6]); return hash(a);`,
   "no passes": `${TWO} rows(a, b, sizes[0], sizes[5]); return hash(a);`,
+  "no passes, and none in the loop inside": `${TWO} for (let y = sizes[7] | 0; y < sizes[1]; y++) for (let x = sizes[7] | 0; x < sizes[0]; x++) a[y * W + x] = x; return hash(a);`,
+  "a call of a function with a long loop that has no use": over(
+    "for (let i = 0; i < N; i++) a[i] = idle(sizes[7] + i);",
+  ),
   "too little work":
     "const a = filled(new Float64Array(60), 3); for (let i = 0; i < 60; i++) a[i] *= 2; return hash(a);",
 };
@@ -195,6 +208,91 @@ describe("#9566 the option `threads`", () => {
     for (let round = 0; round < 50; round++) expect(draw(program)).toBe(DRAWN);
     expect(shared(program)(LOOP_NUMBER).get()).toBeGreaterThan(0);
     helpers.stop();
+  });
+
+  it("divides a loop of a function that calls itself", async () => {
+    const program = await programOf(`
+      const a = new Float64Array(30000);
+      function halves(from, to) {
+        if (to - from < 2) return 0;
+        for (let i = 0; i < 30000; i++) a[i] = i * 2 + from;
+        const middle = (from + to) >> 1;
+        halves(from, middle);
+        halves(middle, to);
+        return a[3];
+      }
+      export function draw() { return halves(0, 4) + a[29999]; }`);
+    shared(program)(HELPERS_PRESENT).set(1);
+    expect(draw(program)).toBe(6 + 2 + 59998 + 2);
+    expect(shared(program)(LOOP_NUMBER).get()).toBeGreaterThanOrEqual(3);
+  });
+
+  it("runs in a helper what the program runs", async () => {
+    const program = await programOf(`
+      const from = new Float64Array(200), image = new Float64Array(40000);
+      let shade = 1;
+      export function draw() {
+        shade++;
+        for (let y = 0; y < 200; y++) for (let x = 0; x < 200; x++) image[y * 200 + x] = (from[x] - y) * 0.5 + shade;
+        return sum();
+      }
+      export function sum() { let all = 0; for (let i = 0; i < 40000; i++) all = (all * 3 + image[i]) % 10007; return all; }
+      export function clear() { image.fill(0); }`);
+    const { draw, sum, clear } = program.instance.exports as Runs;
+    const memory = program.instance.exports[HELPERS_MEMORY] as WebAssembly.Memory;
+    const helper = await WebAssembly.instantiate(helpersOf(program)!, { [HELPERS_IMPORT]: { memory } });
+    const help = helper.instance.exports[HELP] as () => number;
+    const at = shared(program);
+    at(HELPERS_PRESENT).set(1);
+    at(HELPERS_WANTED).set(1);
+    const expected = draw!();
+    expect(at(LOOP_NUMBER).get()).toBe(1);
+    at(HELPERS_PRESENT).set(0); // Otherwise the program divides the loop that clears the array, too.
+    clear!();
+    expect(sum!()).not.toBe(expected);
+    // The loop is still described. Its first pass is again the first one that nobody has taken.
+    const taken = at(LOOP_NUMBER - 4);
+    let shares = 0;
+    for (taken.set(0); taken.get() < 200; shares++) expect(help()).toBe(1);
+    expect(shares).toBeGreaterThan(1);
+    expect(sum!()).toBe(expected);
+  });
+
+  it("keeps the vector code of a loop, in each of its copies", async () => {
+    const source = `
+      export function draw() {
+        const a = new Float64Array(40000), b = new Float64Array(40000);
+        for (let i = 0; i < 40000; i++) a[i] = b[i] * 2.5 + 1;
+        return a[7];
+      }`;
+    const [threaded, plain] = await Promise.all(
+      [true, false].map(async (threads) => {
+        const { wat } = await compiled(source, { ...THREADS, threads, emitWat: true });
+        return wat.match(/f64x2\.mul/g)?.length;
+      }),
+    );
+    expect([plain, threaded]).toEqual([1, 2]);
+  });
+
+  it("goes on with the threads that the host does start", async () => {
+    const program = await programOf(IMAGE);
+    const threads = process.getBuiltinModule("node:worker_threads");
+    let started = 0;
+    class Worker extends threads.Worker {
+      constructor(script: string, options: WorkerOptions) {
+        super(started++ === 1 ? "throw new Error('no thread')" : script, options);
+      }
+    }
+    const load = vi
+      .spyOn(process, "getBuiltinModule")
+      .mockImplementation(((name: string) => (name === "node:worker_threads" ? { Worker } : os)) as never);
+    const helpers = await startHelpers(program, 3);
+    load.mockRestore();
+    const at = shared(program);
+    expect([started, helpers.count, at(HELPERS_PRESENT).get()]).toEqual([3, 2, 2]);
+    for (let round = 0; round < 20; round++) expect(draw(program)).toBe(DRAWN);
+    helpers.stop();
+    await vi.waitFor(() => expect(at(HELPERS_PRESENT).get()).toBe(0));
   });
 
   it("optimizes what the helpers run", async () => {

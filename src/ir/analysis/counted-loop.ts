@@ -10,15 +10,24 @@ export interface CountedLoop {
   /** What a read of the counter sees in the condition, in the body, and after the loop. */
   readonly header: SlotDef;
   readonly step: number;
+  /** (#9566) A loop that starts where its function is told to has the least such number here. */
   readonly first: number;
-  /** The greatest value the condition accepts, when it is a constant; otherwise the bound is a vector's length. */
+  /**
+   * The greatest value the condition accepts, when it is a constant; otherwise the bound is a vector's length, or what
+   * the function is told.
+   */
   readonly last: number | undefined;
+  /** (#9566) No iteration reads or stores an element that another one stores. */
+  readonly isDivided?: true;
 }
 
 export function countedLoopOf(loop: IrInstrForLoop, facts: SlotFacts): CountedLoop | undefined {
   const range = loopRangeOf(loop, facts);
   if (!range) return undefined;
   const { slot, header, step, inclusive } = range;
+  const { from, to } = facts.passes ?? {};
+  if (to !== undefined && range.bound === to && range.first.kind === "write" && range.first.write.value === from)
+    return { slot, header, step, first: 0, last: undefined, isDivided: true };
   const constant = (value: IrValueId): number | undefined => {
     const def = facts.defs.get(value);
     return def?.kind === "const" && def.value.kind === "i32" ? def.value.value : undefined;
@@ -46,12 +55,4 @@ export function hasFullGroup({ first, last, step }: CountedLoop, copies: number)
 export function usesTest({ cond, body }: IrInstrForLoop, varies: (instr: IrInstr) => boolean = () => true): boolean {
   const tested = new Set(cond.filter(varies).map((instr) => instr.result));
   return body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
-}
-
-export function slotsWrittenIn(loop: IrInstrForLoop): ReadonlySet<number> {
-  const written = new Set<number>();
-  forEachInstrDeep(loop, (instr) => {
-    if (instr.kind === "slot.write") written.add(instr.slotIndex);
-  });
-  return written;
 }

@@ -5,6 +5,7 @@
  */
 import type { SlotFacts } from "../analysis/affine-index.js";
 import type { CountedLoop } from "../analysis/counted-loop.js";
+import { loopPassesFactsOf } from "../analysis/loop-passes.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
 import { forEachInstr } from "../analysis/value-types.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
@@ -34,7 +35,7 @@ export function groupIterations(
   });
   const ssa = hasLoop ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
-  const facts: SlotFacts = { defs: definitionsOf(fn), ssa };
+  const facts: SlotFacts = { defs: definitionsOf(fn), ssa, passes: loopPassesFactsOf(fn) };
   let valueCount = fn.valueCount;
   const fresh = (): IrValueId => asValueId(valueCount++);
 

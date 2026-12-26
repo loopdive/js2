@@ -152,7 +152,6 @@ export function optimizePreparedIrProgramIr(
   const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
   const planned =
     standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions;
-  const reentryOf = reentryIn(planned);
   const folded = planned.map((fn) =>
     // The tests of a copy bound its variables too, so it is made before the tested values are split.
     splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
@@ -173,6 +172,7 @@ export function optimizePreparedIrProgramIr(
     controls.threads && backend === "linear" && standalone
       ? divideLoops(numbered, (unit) => derived.add(unit))
       : numbered;
+  const reentryOf = reentryIn(shared);
   const optimized = shared.map((fn) => {
     const leadsBack = reentryOf(fn);
     const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));

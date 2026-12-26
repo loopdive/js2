@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8394, #9566) Which pass of a loop a slot has its value from. */
-import type { IrInstr } from "../core/nodes.js";
+/** (#8394, #9566) The slots that a loop writes, and which pass of it one has its value from. */
+import { forEachInstrDeep, type IrInstr } from "../core/nodes.js";
 import { type IrLoop, type SlotDef, unguarded } from "./slot-ssa.js";
 
 /** Every way to `def` writes the slot in the same pass of `loop`. */
@@ -19,4 +19,12 @@ export function seesLoop(def: SlotDef, loop: IrLoop, inside: ReadonlySet<IrInstr
   if (seen.has(value)) return false;
   seen.add(value);
   return value.loop === loop || value.inputs.some((input) => seesLoop(input, loop, inside, seen));
+}
+
+export function slotsWrittenIn(loop: IrLoop): ReadonlySet<number> {
+  const written = new Set<number>();
+  forEachInstrDeep(loop, (instr) => {
+    if (instr.kind === "slot.write") written.add(instr.slotIndex);
+  });
+  return written;
 }
