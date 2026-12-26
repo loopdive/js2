@@ -5,8 +5,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { asBlockId } from "../src/ir/nodes.js";
 import { createGvnCounters, gvnCore } from "../src/ir/passes/gvn-core.js";
-import { runHygienePassesIr } from "../src/ir/prepared-program/function-passes.js";
 import {
+  cleanedUp,
   duplicateFunction,
   evaluateNumeric,
   identityFunction,
@@ -82,14 +82,14 @@ describe("typed GVN transaction diagnostics", () => {
 
   it("GVN off skips the core and repeated hygiene rounds share exact counters", () => {
     const off = createGvnCounters();
-    expect(evaluateNumeric(runHygienePassesIr(duplicateFunction(), undefined, "off", off))).toBe(10);
+    expect(evaluateNumeric(cleanedUp(duplicateFunction(), "off", off))).toBe(10);
     expect(off).toEqual({ functions: 0, merged: 0, poisoned: 0 });
     const on = createGvnCounters();
-    const optimized = runHygienePassesIr(duplicateFunction(), undefined, "on", on);
+    const optimized = cleanedUp(duplicateFunction(), "on", on);
     expect(evaluateNumeric(optimized)).toBe(10);
+    expect(on).toEqual({ functions: 1, merged: 1, poisoned: 0 });
+    expect(cleanedUp(optimized, "on", on)).toBe(optimized);
     expect(on).toEqual({ functions: 2, merged: 1, poisoned: 0 });
-    expect(runHygienePassesIr(optimized, undefined, "on", on)).toBe(optimized);
-    expect(on).toEqual({ functions: 3, merged: 1, poisoned: 0 });
   });
 
   it.each([false, true])("retains partial counts and the exact escaping sentinel with poison=%s", (poison) => {
@@ -171,11 +171,10 @@ describe("typed GVN transaction diagnostics", () => {
         if (result.url.endsWith('/src/ir/passes/gvn.ts')) throw Error('blocked legacy GVN');
         return result;
       }});
-      const { duplicateFunction } = await import('./tests/helpers/typed-middleend-fixtures.ts');
+      const { cleanedUp, duplicateFunction } = await import('./tests/helpers/typed-middleend-fixtures.ts');
       const { createGvnCounters } = await import('./src/ir/passes/gvn-core.ts');
-      const { runHygienePassesIr } = await import('./src/ir/prepared-program/function-passes.ts');
       const counters = createGvnCounters();
-      runHygienePassesIr(duplicateFunction(), undefined, 'on', counters);
+      cleanedUp(duplicateFunction(), 'on', counters);
       assert.equal(counters.merged, 1);
       assert.equal(process.listenerCount('exit'), before);
       await assert.rejects(import('./src/ir/passes/gvn.ts'), /blocked legacy GVN/);

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
@@ -53,12 +53,12 @@ it("copies a RegExp's slots, not its shadowed source", async () => {
   `);
 }, 600000);
 
-it("aborts by name for a Proxy", async () => {
-  await abortsAtRunTime(
-    `var s = Symbol.match; "abc".includes(new Proxy({ toString: function () { return "b"; } }, {}));`,
-    runnerOptions(),
-    "IsRegExp of a Proxy",
-  );
+it("reads the @@match of a Proxy by its traps", async () => {
+  await agrees(`
+    var log = [], out;
+    var p = new Proxy({}, { get: function (t, k) { log.push(String(k)); return undefined; } });
+    try { "abc".includes(p); } catch (e) { out = e.constructor.name + log.join(); }
+  `);
 }, 600000);
 
 it("keeps the realm's @@match and @@search in a program that calls Symbol and reaches neither", async () => {

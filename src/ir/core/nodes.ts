@@ -2364,10 +2364,9 @@ export function mapTerminatorUses(t: IrTerminator, mapUse: (use: IrValueId) => I
 /**
  * Collect the SSA-value uses of `instr`. Shallow by default (== `directUses`);
  * with `{ deep: true }` it also walks every nested buffer via
- * `forEachNestedBuffer`, surfacing buffer-interior uses too. The deep form is
- * what DCE needs so values referenced only inside a loop/if/for-of/try buffer
- * survive liveness — the exact bug (#1922) the per-kind ad-hoc walkers caused
- * for `while.loop`/`for.loop`.
+ * `forEachNestedBuffer`, surfacing buffer-interior uses too: who asks what an
+ * instruction needs from outside must not miss a value that only a buffer reads
+ * (#1922).
  */
 export function collectUses(instr: IrInstr, opts?: { readonly deep?: boolean }): readonly IrValueId[] {
   if (!opts?.deep) return directUses(instr);
