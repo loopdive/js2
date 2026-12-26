@@ -411,6 +411,246 @@ interface FileRun {
   readonly programs: SharedPrograms | undefined;
 }
 
+interface FixtureGraphRun {
+  readonly source: string;
+  readonly fixtureGraph: ReturnType<typeof resolveFixtureGraph>;
+  readonly target: Lane["target"];
+  readonly goal: { readonly inferModuleStrictArguments: boolean; readonly scriptGoal: boolean };
+  readonly negative: ReturnType<typeof parseMeta>["negative"];
+  readonly isAsync: boolean;
+  /** Writes the row of the test, and throws for every verdict but a pass. */
+  readonly record: (status: string, error: string | undefined, metadata: RecordMetadata) => void;
+}
+
+/** A test with static fixtures, off the IR path: such tests are rare, so they compile and run in this process. */
+async function runFixtureGraphInProcess({
+  source,
+  fixtureGraph,
+  target,
+  goal,
+  negative,
+  isAsync,
+  record,
+}: FixtureGraphRun): Promise<void> {
+  const isRuntimeNegative = negative?.phase === "runtime";
+  const isNegative = negative !== undefined && !isRuntimeNegative;
+  try {
+    if (Object.prototype.hasOwnProperty.call(fixtureGraph.fixtureFiles, fixtureGraph.entryFile)) {
+      throw new Error(`fixture graph collides with entry file: ${fixtureGraph.entryFile}`);
+    }
+    const vfiles: Record<string, string> = {
+      ...fixtureGraph.fixtureFiles,
+      [fixtureGraph.entryFile]: source,
+    };
+    const multiCompile = await getCompileMulti();
+    const result = await multiCompile(vfiles, fixtureGraph.entryFile, {
+      skipSemanticDiagnostics: true,
+      // #6776: this path instantiates and classifies the bytes itself; the library default would turn the negative-test arm's compile failure into an incidental pass (see #2920).
+      validate: false,
+      target: target,
+      ...goal,
+      // (#3049 C1 / #3123 / #2900) The FIXTURE compile defers
+      // top-level init, exactly like the worker's single-file path
+      // and the worker's own fixture-graph branch
+      // (scripts/test262-worker.mjs `...deferOpt`). Without it the
+      // whole harness assembly runs in the wasm `(start)` section,
+      // i.e. BEFORE `setInstance(instance)` wires the
+      // runtime — and own properties on function objects are not
+      // yet readable, so `assert.sameValue(...)` threw
+      // "sameValue is not a function" in 22 module-code tests and
+      // `assert.throws` in one more. Every OTHER test in the corpus
+      // already ran deferred; this branch was the lone exception,
+      // which is why the whole 204-test fixture bucket looked like
+      // a semantics gap. Measured effect: 31 fail→pass, 0
+      // pass→fail, identical compile_error set.
+      // The historical reason for omitting it — compileMulti
+      // emitting a SECOND `__module_init` export (V8 "Duplicate
+      // export name '__module_init'", the #2835/#2839 queue park) —
+      // was fixed by #3505: the progressively accumulated
+      // dependency-order initializers now retain only the FINAL
+      // `__module_init` export, so the graph is fully wired before
+      // that one initializer runs. Re-verified: no duplicate-export
+      // CompileError across all 204 fixture-graph tests.
+      deferTopLevelInit: true,
+      // (#2932) Without allowJs, TypeScript excludes the `.js`
+      // _FIXTURE root files from the program entirely — their
+      // top-level declarations are never codegen'd and every
+      // import of them resolves to null. Harness-scoped by
+      // decision (lead, 2026-07-02); NOT a compiler default.
+      // NEGATIVE (parse/early/resolution) tests are excluded:
+      // they assert compile-time FAILURE, and allowJs suppresses
+      // the syntax/type-error bail in compileMultiSource — with it
+      // the invalid module "compiles", its raw top-level asserts
+      // execute at instantiation, and the test records fail
+      // (import-attribute-key-string-* flipped pass→fail this way).
+      allowJs: !isNegative,
+      // (#7453) The runtime-negative verdict reads a thrown payload's kind through `__exn_render_kind`.
+      exceptionKindExport: true,
+    });
+    const compileRecordMetadata = metadataFromImports(result.imports, false);
+    const reachedRecordMetadata = metadataFromImports(result.imports, true);
+    if (!result.success || result.binary.length === 0) {
+      if (isNegative) {
+        const errors = result.errors.filter((error: any) => error.severity === "error");
+        const detail = errors.map((error: any) => error.message).join("; ");
+        const codes = errors.map((error: any) => error.code).filter(Boolean);
+        if (negativeCompileErrorMatches(negative!.type, codes, detail)) {
+          record("pass", undefined, compileRecordMetadata);
+        } else {
+          record(
+            "compile_error",
+            `expected ${negative!.type} but compiler rejected for an unrelated reason: ${detail || "unknown"}`,
+            compileRecordMetadata,
+          );
+        }
+      } else {
+        const errMsg = result.errors.map((e: any) => `L${e.line}:${e.column} ${e.message}`).join("; ");
+        record("compile_error", errMsg, compileRecordMetadata);
+      }
+      return;
+    }
+    // Execute the compiled binary in-process (fixture tests are rare,
+    // in-process execution is acceptable for 172 tests).
+    const hostImportError = standaloneHostImportError(target, compileRecordMetadata.imports);
+    if (hostImportError) {
+      record("compile_error", hostImportError, compileRecordMetadata);
+      return;
+    }
+    const buildImports = await getBuildImports();
+    let reachedFixtureTest = false;
+    let fixtureInstance: WebAssembly.Instance | undefined;
+    const originalHarnessNoThrow = Symbol("originalHarnessNoThrow");
+    try {
+      const fixtureOutput: string[] = [];
+      const appendFixtureOutput = (line: string): void => {
+        Reflect.defineProperty(fixtureOutput, fixtureOutput.length, {
+          value: line,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      };
+      const consoleProxy = {
+        log: (...values: unknown[]) => appendFixtureOutput(values.map(String).join(" ")),
+        error: (...values: unknown[]) => appendFixtureOutput(values.map(String).join(" ")),
+        warn: (...values: unknown[]) => appendFixtureOutput(values.map(String).join(" ")),
+      };
+      const importObj = buildImports(result.imports, { console: consoleProxy }, result.stringPool, {
+        globalSandbox: createTestSandbox(consoleProxy as unknown as Console),
+        dynamicCode: TEST262_DYNAMIC_CODE_POLICY,
+      });
+      // (#4162) The fixture-graph lane executes in this process
+      // instead of scripts/test262-worker.mjs. Both go through the
+      // ONE shared instantiate seam, so a fixture that merely
+      // mentions eval/new Function links the same provider tier the
+      // worker would give it — a fresh instance per test, so
+      // interpreter globals never leak between fixtures.
+      const instance = await instantiateTest262Module(result.binary, importObj as any, {
+        target: target,
+        providerLabel: RUNTIME_EVAL_PROVIDER_LABEL,
+      });
+      fixtureInstance = instance;
+      (importObj as any).setInstance?.(instance);
+      // (#3049 C1) Deferred top-level init (host lane): run the
+      // exported __module_init now that setInstance has wired the
+      // runtime. Same try as instantiate + test(), so a top-level
+      // throw keeps its pre-defer classification.
+      const moduleInit = (instance.exports as any).__module_init;
+      if (typeof moduleInit === "function") {
+        moduleInit();
+      }
+      reachedFixtureTest = true;
+
+      // Literal-harness completion is itself the positive verdict;
+      // there is intentionally no synthetic `test` export.
+      if (isNegative) {
+        throw new Error(`expected ${negative!.phase} ${negative!.type} but compilation succeeded`);
+      }
+      if (isRuntimeNegative) throw originalHarnessNoThrow;
+      if (isAsync) {
+        // (#3496, #7532) Multi-module fixture tests execute in this
+        // process instead of the unified worker, with its drive
+        // (scripts/test262-native-drain.mjs): the host-free
+        // compiler writes console output to its native sink, not
+        // `consoleProxy`, so drain the Wasm queue and copy that
+        // sink into the same marker buffer before polling.
+        // (#6685) Feature-detected from the exports, never by target
+        // name — the native regime in a JS environment has the
+        // microtask ring but prints through the console capability.
+        const drainError = drainAndCaptureNativeStdout(
+          instance.exports,
+          linkedPeerExports(target, result, importObj),
+          appendFixtureOutput,
+        );
+        const marker = (prefix: string) => fixtureOutput.find((line) => line.includes(prefix));
+        const deadline = Date.now() + 1_000;
+        while (Date.now() < deadline && !marker("Test262:AsyncTestComplete") && !marker("Test262:AsyncTestFailure")) {
+          await new Promise((resolveTurn) => setTimeout(resolveTurn, 10));
+        }
+        const failure = marker("Test262:AsyncTestFailure");
+        if (failure) throw new Error(failure);
+        if (!marker("Test262:AsyncTestComplete")) {
+          const detail =
+            drainError != null
+              ? `async continuation threw before completion: ${extractWasmExceptionMessage(drainError, instance)}`
+              : "async completion marker not observed";
+          throw new Error(detail);
+        }
+      }
+      record("pass", undefined, reachedRecordMetadata);
+      return;
+    } catch (execErr: any) {
+      // #3407: recordResult() writes the canonical JSONL row and then
+      // throws a ConformanceError sentinel for any non-pass verdict.
+      // The "pass" record above can be reclassified to compile_error
+      // inside recordResult (standalone host-import leak) and throw
+      // that sentinel INTO this catch. Reclassifying it here would
+      // write a SECOND, contradictory row for the same file. Rethrow
+      // the already-recorded verdict before any classification branch;
+      // the outer guard is defense in depth.
+      if (isRecordedVerdictSentinel(execErr)) throw execErr;
+      const execRecordMetadata = metadataFromImports(result.imports, reachedFixtureTest);
+      if (execErr === originalHarnessNoThrow) {
+        record("fail", `expected runtime ${negative!.type} but execution succeeded`, execRecordMetadata);
+      } else if (
+        isRuntimeNegative &&
+        runtimeNegativeThrowAccepted(execErr, readThrownValue(execErr, { instance: fixtureInstance }), {
+          expectedErrorType: negative!.type,
+          prepared: REQUIRED_PREPARED,
+        })
+      ) {
+        // A throw from the start function IS the expected runtime
+        // error for a runtime-negative test.
+        record("pass", undefined, execRecordMetadata);
+      } else if (isNegative) {
+        // (#2920) STRICT compile-SUCCEEDED arm (fixture path). The
+        // compiler emitted no diagnostic, so the expected
+        // parse/early error was NOT detected at compile time. An
+        // incidental Wasm validation / start-function throw is not
+        // spec-conformant detection => fail (was scored `pass`).
+        // Intentional verdict tightening (plan/issues/2920).
+        const { status, error } = negativeCompileSucceededVerdict(negative!.type, negative!.phase);
+        record(status, error, execRecordMetadata);
+      } else {
+        record("fail", String(execErr), execRecordMetadata);
+      }
+    }
+  } catch (e: any) {
+    // #1221/#3407: recordResult() throws a ConformanceError after
+    // writing the JSONL row whenever status !== "pass". If we
+    // catch THAT and call recordResult again, we double-write
+    // the row (e.g. a "fail" row followed by a "compile_error"
+    // row prefixed "[fail] …"). Re-throw so the inner record
+    // is the only JSONL entry, matching the non-FIXTURE path
+    // which has no outer catch. Shared guard with the inner catch
+    // so both catches apply one identical duplicate policy.
+    if (isRecordedVerdictSentinel(e)) throw e;
+    record("compile_error", e.message ?? String(e), {
+      reachedTest: false,
+    });
+  }
+}
+
 /** Compile and run one test for one lane, and record its row. Throws for every verdict but a pass. */
 async function runTest262File({
   test: { category, filePath, relPath },
@@ -588,256 +828,16 @@ async function runTest262File({
       selfModuleImport ||
       fixtureGraph.requiresEntrySelfImportGraph === true)
   ) {
-    // Fixture tests are rare — compile in-process
-    try {
-      if (Object.prototype.hasOwnProperty.call(fixtureGraph.fixtureFiles, fixtureGraph.entryFile)) {
-        throw new Error(`fixture graph collides with entry file: ${fixtureGraph.entryFile}`);
-      }
-      const vfiles: Record<string, string> = {
-        ...fixtureGraph.fixtureFiles,
-        [fixtureGraph.entryFile]: compileSource,
-      };
-      const multiCompile = await getCompileMulti();
-      const result = await multiCompile(vfiles, fixtureGraph.entryFile, {
-        skipSemanticDiagnostics: true,
-        // #6776: this path instantiates and classifies the bytes itself; the library default would turn the negative-test arm's compile failure into an incidental pass (see #2920).
-        validate: false,
-        target: lane.target,
-        inferModuleStrictArguments,
-        scriptGoal,
-        // (#3049 C1 / #3123 / #2900) The FIXTURE compile defers
-        // top-level init, exactly like the worker's single-file path
-        // and the worker's own fixture-graph branch
-        // (scripts/test262-worker.mjs `...deferOpt`). Without it the
-        // whole harness assembly runs in the wasm `(start)` section,
-        // i.e. BEFORE `setInstance(instance)` wires the
-        // runtime — and own properties on function objects are not
-        // yet readable, so `assert.sameValue(...)` threw
-        // "sameValue is not a function" in 22 module-code tests and
-        // `assert.throws` in one more. Every OTHER test in the corpus
-        // already ran deferred; this branch was the lone exception,
-        // which is why the whole 204-test fixture bucket looked like
-        // a semantics gap. Measured effect: 31 fail→pass, 0
-        // pass→fail, identical compile_error set.
-        // The historical reason for omitting it — compileMulti
-        // emitting a SECOND `__module_init` export (V8 "Duplicate
-        // export name '__module_init'", the #2835/#2839 queue park) —
-        // was fixed by #3505: the progressively accumulated
-        // dependency-order initializers now retain only the FINAL
-        // `__module_init` export, so the graph is fully wired before
-        // that one initializer runs. Re-verified: no duplicate-export
-        // CompileError across all 204 fixture-graph tests.
-        deferTopLevelInit: true,
-        // (#2932) Without allowJs, TypeScript excludes the `.js`
-        // _FIXTURE root files from the program entirely — their
-        // top-level declarations are never codegen'd and every
-        // import of them resolves to null. Harness-scoped by
-        // decision (lead, 2026-07-02); NOT a compiler default.
-        // NEGATIVE (parse/early/resolution) tests are excluded:
-        // they assert compile-time FAILURE, and allowJs suppresses
-        // the syntax/type-error bail in compileMultiSource — with it
-        // the invalid module "compiles", its raw top-level asserts
-        // execute at instantiation, and the test records fail
-        // (import-attribute-key-string-* flipped pass→fail this way).
-        allowJs: !isNegative,
-        // (#7453) The runtime-negative verdict reads a thrown payload's kind through `__exn_render_kind`.
-        exceptionKindExport: true,
-      });
-      const compileRecordMetadata = metadataFromImports(result.imports, false);
-      const reachedRecordMetadata = metadataFromImports(result.imports, true);
-      if (!result.success || result.binary.length === 0) {
-        if (isNegative) {
-          const errors = result.errors.filter((error: any) => error.severity === "error");
-          const detail = errors.map((error: any) => error.message).join("; ");
-          const codes = errors.map((error: any) => error.code).filter(Boolean);
-          if (negativeCompileErrorMatches(meta.negative!.type, codes, detail)) {
-            recordResult(relPath, category, "pass", undefined, undefined, scopeInfo, undefined, compileRecordMetadata);
-          } else {
-            recordResult(
-              relPath,
-              category,
-              "compile_error",
-              `expected ${meta.negative!.type} but compiler rejected for an unrelated reason: ${detail || "unknown"}`,
-              undefined,
-              scopeInfo,
-              undefined,
-              compileRecordMetadata,
-            );
-          }
-        } else {
-          const errMsg = result.errors.map((e: any) => `L${e.line}:${e.column} ${e.message}`).join("; ");
-          recordResult(
-            relPath,
-            category,
-            "compile_error",
-            errMsg,
-            undefined,
-            scopeInfo,
-            undefined,
-            compileRecordMetadata,
-          );
-        }
-        return;
-      }
-      // Execute the compiled binary in-process (fixture tests are rare,
-      // in-process execution is acceptable for 172 tests).
-      const hostImportError = standaloneHostImportError(lane.target, compileRecordMetadata.imports);
-      if (hostImportError) {
-        recordResult(
-          relPath,
-          category,
-          "compile_error",
-          hostImportError,
-          undefined,
-          scopeInfo,
-          undefined,
-          compileRecordMetadata,
-        );
-        return;
-      }
-      const buildImports = await getBuildImports();
-      let reachedFixtureTest = false;
-      let fixtureInstance: WebAssembly.Instance | undefined;
-      const originalHarnessNoThrow = Symbol("originalHarnessNoThrow");
-      try {
-        const fixtureOutput: string[] = [];
-        const appendFixtureOutput = (line: string): void => {
-          Reflect.defineProperty(fixtureOutput, fixtureOutput.length, {
-            value: line,
-            writable: true,
-            enumerable: true,
-            configurable: true,
-          });
-        };
-        const consoleProxy = {
-          log: (...values: unknown[]) => appendFixtureOutput(values.map(String).join(" ")),
-          error: (...values: unknown[]) => appendFixtureOutput(values.map(String).join(" ")),
-          warn: (...values: unknown[]) => appendFixtureOutput(values.map(String).join(" ")),
-        };
-        const importObj = buildImports(result.imports, { console: consoleProxy }, result.stringPool, {
-          globalSandbox: createTestSandbox(consoleProxy as unknown as Console),
-          dynamicCode: TEST262_DYNAMIC_CODE_POLICY,
-        });
-        // (#4162) The fixture-graph lane executes in this process
-        // instead of scripts/test262-worker.mjs. Both go through the
-        // ONE shared instantiate seam, so a fixture that merely
-        // mentions eval/new Function links the same provider tier the
-        // worker would give it — a fresh instance per test, so
-        // interpreter globals never leak between fixtures.
-        const instance = await instantiateTest262Module(result.binary, importObj as any, {
-          target: lane.target,
-          providerLabel: RUNTIME_EVAL_PROVIDER_LABEL,
-        });
-        fixtureInstance = instance;
-        (importObj as any).setInstance?.(instance);
-        // (#3049 C1) Deferred top-level init (host lane): run the
-        // exported __module_init now that setInstance has wired the
-        // runtime. Same try as instantiate + test(), so a top-level
-        // throw keeps its pre-defer classification.
-        const moduleInit = (instance.exports as any).__module_init;
-        if (typeof moduleInit === "function") {
-          moduleInit();
-        }
-        reachedFixtureTest = true;
-
-        // Literal-harness completion is itself the positive verdict;
-        // there is intentionally no synthetic `test` export.
-        if (isNegative) {
-          throw new Error(`expected ${meta.negative!.phase} ${meta.negative!.type} but compilation succeeded`);
-        }
-        if (isRuntimeNegative) throw originalHarnessNoThrow;
-        if (harnessAssembly.async) {
-          // (#3496, #7532) Multi-module fixture tests execute in this
-          // process instead of the unified worker, with its drive
-          // (scripts/test262-native-drain.mjs): the host-free
-          // compiler writes console output to its native sink, not
-          // `consoleProxy`, so drain the Wasm queue and copy that
-          // sink into the same marker buffer before polling.
-          // (#6685) Feature-detected from the exports, never by target
-          // name — the native regime in a JS environment has the
-          // microtask ring but prints through the console capability.
-          const drainError = drainAndCaptureNativeStdout(
-            instance.exports,
-            linkedPeerExports(lane.target, result, importObj),
-            appendFixtureOutput,
-          );
-          const marker = (prefix: string) => fixtureOutput.find((line) => line.includes(prefix));
-          const deadline = Date.now() + 1_000;
-          while (Date.now() < deadline && !marker("Test262:AsyncTestComplete") && !marker("Test262:AsyncTestFailure")) {
-            await new Promise((resolveTurn) => setTimeout(resolveTurn, 10));
-          }
-          const failure = marker("Test262:AsyncTestFailure");
-          if (failure) throw new Error(failure);
-          if (!marker("Test262:AsyncTestComplete")) {
-            const detail =
-              drainError != null
-                ? `async continuation threw before completion: ${extractWasmExceptionMessage(drainError, instance)}`
-                : "async completion marker not observed";
-            throw new Error(detail);
-          }
-        }
-        recordResult(relPath, category, "pass", undefined, undefined, scopeInfo, undefined, reachedRecordMetadata);
-        return;
-      } catch (execErr: any) {
-        // #3407: recordResult() writes the canonical JSONL row and then
-        // throws a ConformanceError sentinel for any non-pass verdict.
-        // The "pass" record above can be reclassified to compile_error
-        // inside recordResult (standalone host-import leak) and throw
-        // that sentinel INTO this catch. Reclassifying it here would
-        // write a SECOND, contradictory row for the same file. Rethrow
-        // the already-recorded verdict before any classification branch;
-        // the outer guard is defense in depth.
-        if (isRecordedVerdictSentinel(execErr)) throw execErr;
-        const execRecordMetadata = metadataFromImports(result.imports, reachedFixtureTest);
-        if (execErr === originalHarnessNoThrow) {
-          recordResult(
-            relPath,
-            category,
-            "fail",
-            `expected runtime ${meta.negative!.type} but execution succeeded`,
-            undefined,
-            scopeInfo,
-            undefined,
-            execRecordMetadata,
-          );
-        } else if (
-          isRuntimeNegative &&
-          runtimeNegativeThrowAccepted(execErr, readThrownValue(execErr, { instance: fixtureInstance }), {
-            expectedErrorType: meta.negative!.type,
-            prepared: REQUIRED_PREPARED,
-          })
-        ) {
-          // A throw from the start function IS the expected runtime
-          // error for a runtime-negative test.
-          recordResult(relPath, category, "pass", undefined, undefined, scopeInfo, undefined, execRecordMetadata);
-        } else if (isNegative) {
-          // (#2920) STRICT compile-SUCCEEDED arm (fixture path). The
-          // compiler emitted no diagnostic, so the expected
-          // parse/early error was NOT detected at compile time. An
-          // incidental Wasm validation / start-function throw is not
-          // spec-conformant detection => fail (was scored `pass`).
-          // Intentional verdict tightening (plan/issues/2920).
-          const { status, error } = negativeCompileSucceededVerdict(meta.negative!.type, meta.negative!.phase);
-          recordResult(relPath, category, status, error, undefined, scopeInfo, undefined, execRecordMetadata);
-        } else {
-          recordResult(relPath, category, "fail", String(execErr), undefined, scopeInfo, undefined, execRecordMetadata);
-        }
-      }
-    } catch (e: any) {
-      // #1221/#3407: recordResult() throws a ConformanceError after
-      // writing the JSONL row whenever status !== "pass". If we
-      // catch THAT and call recordResult again, we double-write
-      // the row (e.g. a "fail" row followed by a "compile_error"
-      // row prefixed "[fail] …"). Re-throw so the inner record
-      // is the only JSONL entry, matching the non-FIXTURE path
-      // which has no outer catch. Shared guard with the inner catch
-      // so both catches apply one identical duplicate policy.
-      if (isRecordedVerdictSentinel(e)) throw e;
-      recordResult(relPath, category, "compile_error", e.message ?? String(e), undefined, scopeInfo, undefined, {
-        reachedTest: false,
-      });
-    }
-    return;
+    return runFixtureGraphInProcess({
+      source: compileSource,
+      fixtureGraph,
+      target: lane.target,
+      goal: { inferModuleStrictArguments, scriptGoal },
+      negative: meta.negative,
+      isAsync: harnessAssembly.async,
+      record: (status, error, metadata) =>
+        recordResult(relPath, category, status, error, undefined, scopeInfo, undefined, metadata),
+    });
   }
 
   // ── Normal path: unified compile+execute in fork ────────

@@ -49,8 +49,8 @@ export {
   requiredPreparedFailure,
   requiredPreparedFrontendFailure,
   requiredPreparedAbortBodies,
-  linearResult,
   requiredPreparedAbortSites,
+  linearResult,
 } from "../src/test262/test262-prepared-entry.ts";
 export {
   instantiatePreparedArtifact,

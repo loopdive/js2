@@ -1,5 +1,4 @@
 name: Test262 Sharded
-# The site refresh tells the two IR measurements apart by this title (#9211); empty keeps GitHub's own.
 
 on:
   # (#4153, #7551) test262 does NOT run at PR time: on a `pull_request` the two

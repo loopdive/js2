@@ -89,9 +89,9 @@ export function lowerPreparedProgram(
   relocatableObject: boolean,
   onLibrary: boolean,
 ): LoweredPreparedProgram {
+  if (backend === "linear" && onLibrary) throw new Error("a compiled library is for WasmGC only");
   const emitted = neutralProgram(mod);
-  // The concatenation of a program on a library is the library's, which has it in its backend's form.
-  const program = backend === "linear" && !onLibrary ? withCopyingConcat(emitted) : emitted;
+  const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
   const command = environment === "wasi";
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
     if (backend === "linear")

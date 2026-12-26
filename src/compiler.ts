@@ -1258,6 +1258,7 @@ export function runPreparedIrPipelinePresentation(
     );
   const artifacts = preparedPipelineArtifacts(finalized);
   if (!finalized.success) return { kind: "output-failed", errors: finalized.errors, artifacts };
+  const linear = input.besideLinear && !library ? inLinearMemory(output, form) : undefined;
   return {
     kind: "artifacts",
     program: prepared.program,
@@ -1265,9 +1266,7 @@ export function runPreparedIrPipelinePresentation(
     startup: prepared.startup,
     artifacts,
     linearArtifacts:
-      input.besideLinear && !library
-        ? preparedPipelineArtifacts(finalizePipelineModule(...inLinearMemory(output, form, emitted)))
-        : undefined,
+      linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, undefined, linear.form)),
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }

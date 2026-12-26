@@ -1024,11 +1024,11 @@ process.on("message", async (msg) => {
     if (preparedRequest) {
       for (const capability of [
         "instantiatePreparedArtifact",
+        "linearResult",
         "preparedRuntimeExecutionJobObservation",
         "requiredPreparedEmission",
         "requiredPreparedFrontendFailure",
         "requiredPreparedAbortBodies",
-        "linearResult",
         "requiredPreparedAbortSites",
         "setPreparedValidation",
       ]) {

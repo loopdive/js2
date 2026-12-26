@@ -640,6 +640,8 @@ export class CompilerPool {
       const retries = active.job.workerCrashRetries ?? 0;
       if (retries < MAX_WORKER_CRASH_RETRIES) {
         active.job.workerCrashRetries = retries + 1;
+        // The program for linear memory may be what killed the process: the job behind this one compiles it alone.
+        active.job.msg.besideLinear = undefined;
         this.queue.unshift(active.job);
         console.error(
           `[pool] worker ${reason}; retrying interrupted job on a fresh worker${active.job.label ? ` [${active.job.label}]` : ""}`,

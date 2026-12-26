@@ -46,6 +46,24 @@ describe("#9668 the pool runs the second target behind the first", () => {
     await pool.ready();
     return pool;
   };
+  it("which runs the program that the first one compiled", async () => {
+    pool = new CompilerPool(1, "unified");
+    await pool.ready();
+    const options = {
+      wholeProgram: { kind: "prepared-program-required", version: 1 } as const,
+      originalHarness: true,
+      scriptGoal: true,
+    };
+    for (const [source, status] of [
+      [PROGRAMS["a text that grows"], "pass"],
+      [`throw new TypeError("no");`, "fail"],
+    ] as const) {
+      const { standalone, linear } = pool.runTestBesideLinear(source, options, 60_000);
+      expect(await standalone).toMatchObject({ status });
+      // A second compile would take milliseconds.
+      expect(await linear).toMatchObject({ status, compileMs: expect.closeTo(0, 0) });
+    }
+  }, 120_000);
   /** The fixture tells in `error` what it was asked. */
   const seen = async (result: Promise<{ error?: string }>) => JSON.parse((await result).error!);
 
@@ -63,5 +81,17 @@ describe("#9668 the pool runs the second target behind the first", () => {
     const { standalone, linear } = (await start(2)).runTestBesideLinear("crash", {}, 5_000);
     await expect(standalone).resolves.toMatchObject({ status: "compile_error" });
     expect(await seen(linear)).toMatchObject({ target: "linear" });
+  });
+
+  it("and leaves linear memory out of the first one's retry, which it may have killed", async () => {
+    const { standalone, linear } = (await start(1)).runTestBesideLinear("crash beside", {}, 5_000);
+    expect(await seen(standalone)).toMatchObject({ target: "standalone" });
+    expect(await seen(linear)).toMatchObject({ target: "linear" });
+  });
+
+  it("also behind a job that takes too long", async () => {
+    const { standalone, linear } = (await start(1)).runTestBesideLinear("hang", {}, 1_000);
+    await expect(standalone).resolves.toMatchObject({ status: "compile_timeout" });
+    expect(await seen(linear)).toMatchObject({ target: "linear", call: 1 });
   });
 });

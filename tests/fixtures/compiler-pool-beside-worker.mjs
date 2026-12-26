@@ -3,6 +3,8 @@
 let calls = 0;
 process.on("message", ({ id, source, target, besideLinear, compiledWith }) => {
   if (source === "crash" && target === "standalone") process.exit(86);
+  if (source === "crash beside" && besideLinear) process.exit(86);
+  if (source === "hang" && target === "standalone") return;
   const seen = { pid: process.pid, call: ++calls, target, besideLinear, compiledWith, id };
   process.send({ id, status: "pass", error: JSON.stringify(seen), compileMs: 0, execMs: 0 });
 });

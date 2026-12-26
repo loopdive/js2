@@ -104,12 +104,12 @@ export function preparedPipelineArtifacts(
   };
 }
 
-/** (#9668) The arguments that finalize `emitted` for linear memory, from those that finalized it for WasmGC. */
+/** (#9668) What finalizes a module for linear memory, from what finalized it for WasmGC. */
 export function inLinearMemory<
   Output extends { readonly options: CompileOptions; readonly errors: CompileError[] },
   Form extends { targetProfile: CompileTargetProfile },
->(output: Output, form: Form, emitted: WasmModule): [Output, WasmModule, undefined, Form] {
+>(output: Output, form: Form): { output: Output; form: Form } {
   const options: CompileOptions = { ...output.options, target: "linear" };
   const targetProfile = resolveCompileTargetProfile(options);
-  return [{ ...output, options, errors: [...output.errors] }, emitted, undefined, { ...form, targetProfile }];
+  return { output: { ...output, options, errors: [...output.errors] }, form: { ...form, targetProfile } };
 }
