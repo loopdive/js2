@@ -23,8 +23,13 @@ import {
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
+import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
-import { regExpGlobalBody, regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
+import {
+  regExpGlobalBody,
+  type RegExpReplaceOperands,
+  regExpReplaceResult,
+} from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
 import { newArray } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import { knownDataEntry } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { knownPropertyTable } from "../../../runtime/wasmgc/values/known-property-table.js";
@@ -409,10 +414,12 @@ export function reserveNativeRealmRegExpMatch(
       >;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly NeutralInstr[];
+    /** Read where the realm holds `replace`, whose rows hold its text. */
+    readonly longestString: () => RegExpReplaceOperands["longest"];
     /** (#8847) Whether `exec` builds the match indices. */
     readonly indices: boolean;
   }): void {
-    const { kernel, arrays, stepCapThrow, indices } = dependencies;
+    const { kernel, arrays, stepCapThrow, longestString, indices } = dependencies;
     const indexedWords = regexp.construct !== undefined;
     vm.fill(stepCapThrow, indexedWords, indexed?.handle);
     if (indexed) tx.fillFunction(indexed, buildIndexedBooleanTest(words.typeIndex, layout.nativeStrDataTypeIdx));
@@ -500,6 +507,7 @@ export function reserveNativeRealmRegExpMatch(
               replacement: flat(params.length),
               units: layout.nativeStrDataTypeIdx,
               position: LAST_INDEX_PARAM,
+              longest: longestString(),
             },
             core,
             allocate,
@@ -519,12 +527,7 @@ export function reserveNativeRealmRegExpMatch(
   }
   /** The flat string of the string parameter `index`. */
   function flat(index: number): NeutralInstr[] {
-    return [
-      { op: "local.get", index },
-      { op: "value.to_object" },
-      { op: "object.as", type: layout.anyStrTypeIdx },
-      { op: "call", funcIdx: flatten.flatten.handle },
-    ];
+    return flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle, index);
   }
   /**
    * One realm function of `parameters` parameters: brand cast and flatten, then `tail`, which places the shared
