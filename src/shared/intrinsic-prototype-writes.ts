@@ -110,7 +110,7 @@ const PATCHABLE: ReadonlySet<string> = new Set<PatchableIntrinsic>([
 ]);
 
 /** Names the global object goes by: the standard one and the hosts' (`$262.global` included). */
-const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
+export const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
 
 /** Names that run source text as code. */
 export const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);

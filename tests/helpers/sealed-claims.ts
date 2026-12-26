@@ -69,7 +69,7 @@ const isStoreOnly = (node: ts.Node): boolean =>
 const isChecked = (node: ts.Node): node is ts.FunctionDeclaration | ts.FunctionExpression | ClassCode =>
   (ts.isFunctionDeclaration(node) ||
     ts.isFunctionExpression(node) ||
-    ((ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node)) && ts.isClassLike(node.parent)) ||
+    ((ts.isMethodDeclaration(node) || ts.isAccessor(node)) && ts.isClassLike(node.parent)) ||
     (ts.isConstructorDeclaration(node) && (!isDerivedConstructor(node) || startsWithSuper(node)))) &&
   node.body !== undefined;
 

@@ -162,7 +162,7 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       "[new A(3).two, new B().two, new B().own.a]",
       ["A", "B"],
     ],
-    ["a setter", `class A { constructor(a) { this.a = a; } set two(b) { this.a = b / 2; } }`, "[new A(3).two]", []],
+    ["a setter", `class A { constructor(a) { this.a = a; } set two(b) { this.a = b / 2; } }`, "[new A(3).two]", ["A"]],
   ] as const)("%s", async (_name, code, answer, sealed) => {
     const found = await agrees(
       `function caught(f) { try { return String(f()); } catch (e) { return e instanceof Error ? e.name : "caught " + e; } }
