@@ -6,12 +6,13 @@
 import { isDeleteOperand, isStoreTarget } from "../../shared/binding-writes.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
+import { outermostTransparent } from "../../shared/transparent-expressions.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 import { REALM_CODE_STOP } from "../program/dynamic-realm-code.js";
 import { ts } from "../../ts-api.js";
 import { freeNames, type ScriptNames } from "./realm-script-names.js";
 
-/** A statement that declares plain names, and what it declares. */
+/** The declarations of plain names. */
 type PlainVar = ts.VariableDeclaration & { readonly name: ts.Identifier };
 type PlainFunction = ts.FunctionDeclaration & { readonly name: ts.Identifier };
 
@@ -39,7 +40,7 @@ export function evalCode(
   const free = freeNames(file);
   const own = free.filter((name) => functions.some((made) => made.name.text === name.text && isWithin(name, made)));
   // The function's expression binds its name for good, as its declaration does not.
-  if (own.some((name) => isStoreTarget(name) || bound.stored.has(name.text) || isShared(name.text))) return undefined;
+  if (own.some((name) => isStoreTarget(name) || bound.mayStore(name.text) || isShared(name.text))) return undefined;
   const names = free.filter((name) => !own.includes(name));
   const scope = scopeOf(bound, file, names);
   if (!scope) return undefined;
@@ -129,7 +130,7 @@ function scopeOf(bound: ScriptNames, file: ts.SourceFile, names: readonly ts.Ide
   const reached = names.filter(({ text }) => bound.has(text));
   if (reached.every(isPlainRead)) return { textOf: (node) => withReads(file, node, reached), around: (code) => code };
   // A call by a name of a `with` passes its object as `this`.
-  if (names.some((name) => isCallee(name) || isDeleteOperand(name) || bound.deleted.has(name.text))) return undefined;
+  if (names.some((name) => isCallee(name) || isDeleteOperand(name) || bound.mayDelete(name.text))) return undefined;
   const present = [...new Set(reached.map(({ text }) => `${JSON.stringify(text)} in this`))].join(" && ");
   return {
     textOf: (node) => node.getText(file),
@@ -140,9 +141,14 @@ function scopeOf(bound: ScriptNames, file: ts.SourceFile, names: readonly ts.Ide
 const isWithin = (node: ts.Node, outer: ts.Node): boolean =>
   ts.findAncestor(node, (above) => above === outer) !== undefined;
 
-const isCallee = (name: ts.Identifier): boolean =>
-  (ts.isCallExpression(name.parent) && name.parent.expression === name) ||
-  (ts.isTaggedTemplateExpression(name.parent) && name.parent.tag === name);
+const isCallee = (name: ts.Identifier): boolean => {
+  const callee = outermostTransparent(name);
+  const { parent } = callee;
+  return (
+    (ts.isCallExpression(parent) && parent.expression === callee) ||
+    (ts.isTaggedTemplateExpression(parent) && parent.tag === callee)
+  );
+};
 
 /** Whether another expression can stand for the read `name`: no write, and in no function, whose text would show it. */
 const isPlainRead = (name: ts.Identifier): boolean =>

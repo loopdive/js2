@@ -104,7 +104,11 @@ import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
-import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
+import {
+  isInWithBody,
+  isTopLevelStatementDeclaration,
+  type RepeatedGlobals,
+} from "../../shared/var-declaration-lists.js";
 import {
   isPlainAssignmentTarget,
   skipOuterExpressions,
@@ -114,7 +118,7 @@ import {
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { varOfRealmGlobalRefusal } from "../realm/var-of-realm-global.js";
 import { scriptFunctionProperties } from "../realm/script-function-properties.js";
-import { excludedGlobalKey, scriptVarProperties, isInWithBody } from "../realm/script-var-properties.js";
+import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import {
   libraryFreezesBuiltIns,
   libraryGlobals,
@@ -1108,7 +1112,7 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: forInPlanOf(
       // The checker types no expression inside a with statement.
-      (node) => isInWithBody(node) || mayBePrimitive(checker.getTypeAtLocation(node)),
+      (node) => isInWithBody(node, true) || mayBePrimitive(checker.getTypeAtLocation(node)),
       objects.realmFamilies.has("proxy"),
     ),
   }) satisfies ProgramDynamicContracts["resolver"];

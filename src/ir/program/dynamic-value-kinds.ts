@@ -617,7 +617,10 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * prototype, that makes it a value of the proxy kind, at any time after.
  */
 export const madeObjectKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
-  program.objects.setsPrototypeOf && holdsFamily(program, "proxy") ? ["proxy", "object"] : ["object"];
+  program.objects.setsPrototypeOf ? linkedLiteralKinds(program) : ["object"];
+/** (#9741) Those of an object literal with a prototype, which is made of the proxy kind where that is a function or a proxy. */
+export const linkedLiteralKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
+  holdsFamily(program, "proxy") ? ["proxy", "object"] : ["object"];
 
 /**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in

@@ -61,8 +61,8 @@ import { heldPrototype } from "./dynamic-member-reads.js";
 import { preventExtensionsOrThrow } from "./dynamic-typed-array-resize.js";
 import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
 import {
-  ownKeyList,
   byKernelObject,
+  ownKeyList,
   ownPropertyOfKind,
   unlessStringObject,
   unlessUnheldOwnKey,

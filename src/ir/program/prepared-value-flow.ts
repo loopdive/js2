@@ -16,11 +16,12 @@ import {
 } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
+import { isArrayLiteralCall, isLiteralPrototypeCall } from "./dynamic-realm-calls.js";
 import {
   admittedKinds,
   carrierKindOf,
   KIND_ORDER,
+  linkedLiteralKinds,
   madeObjectKinds,
   typeofCanAnswer,
   type CarrierKind,
@@ -138,6 +139,8 @@ interface FlowBody {
   readonly comparisons?: Comparisons;
   /** What is known of a value made as an ordinary object. */
   readonly madeObject?: Fact;
+  /** And of an object literal with a prototype. */
+  readonly linkedLiteral?: Fact;
   /** Value `v` of the body is the graph node `offset + v`. */
   readonly offset: number;
   /** The node that joins what the body returns. */
@@ -235,7 +238,10 @@ function slotNodes(graph: KindGraph, offset: number, fresh: () => number) {
 }
 
 /** What the definition alone says about a value. */
-function definedFact({ types, definitions, prepared, madeObject }: FlowBody, i: IrInstr): Fact | undefined {
+function definedFact(
+  { types, definitions, prepared, madeObject, linkedLiteral }: FlowBody,
+  i: IrInstr,
+): Fact | undefined {
   if (prepared) return preparedValueFact(i, definitions);
   const projected = functionValueOperand(i);
   const kind =
@@ -248,7 +254,8 @@ function definedFact({ types, definitions, prepared, madeObject }: FlowBody, i: 
           : i.kind === "dyn.undefined"
             ? "undefined"
             : undefined;
-  if (kind === "object") return madeObject;
+  if (kind === "object")
+    return i.kind === "box" && isLiteralPrototypeCall(definitions.get(i.value)) ? linkedLiteral : madeObject;
   if (kind && kind !== "dynamic") return onlyKind[kind];
 }
 
@@ -346,8 +353,8 @@ export function knownKinds(
   comparisons?: Comparisons,
 ): KnownKinds {
   const graph = kindGraph(admittedKinds(program));
-  const madeObject = { kinds: madeObjectKinds(program) };
-  addKindFlow(graph, { fn, types, definitions, comparisons, madeObject, offset: 0 });
+  const [madeObject, linkedLiteral] = [{ kinds: madeObjectKinds(program) }, { kinds: linkedLiteralKinds(program) }];
+  addKindFlow(graph, { fn, types, definitions, comparisons, madeObject, linkedLiteral, offset: 0 });
   return graph.solve()(0);
 }
 

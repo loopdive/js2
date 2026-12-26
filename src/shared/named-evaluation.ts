@@ -171,8 +171,8 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   }
   if (ts.isPropertyAssignment(parent) && parent.initializer === node) {
     // §13.2.5.5: a literal's `__proto__: value` defines no property.
-    const definesNone: boolean = setsLiteralPrototype(parent);
-    return definesNone ? "" : propertyKeyFunctionName(parent.name);
+    const name = propertyKeyFunctionName(parent.name);
+    return setsLiteralPrototype(parent) ? "" : name;
   }
   if (ts.isPropertyDeclaration(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
   if (

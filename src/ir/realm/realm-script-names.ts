@@ -30,42 +30,64 @@ export interface ScriptNames {
   readonly lexical: ReadonlySet<string>;
   /** The members it stores in a prototype. */
   readonly inherited: ReadonlySet<string>;
-  /** The members it stores, deletes or defines in any object. */
-  readonly stored: ReadonlySet<string>;
-  /** Those among them that it deletes. */
-  readonly deleted: ReadonlySet<string>;
+  /** Whether it may store, delete or define the member in some object. */
+  readonly mayStore: (name: string) => boolean;
+  readonly mayDelete: (name: string) => boolean;
 }
 
 export function namesAtItsEnd(script: ts.SourceFile): ScriptNames {
   const { names, exact } = scriptGlobalDeclarations(script);
   const lexical = new Set(scriptGlobalLexicalNames(script).map(({ text }) => text));
-  const { stored, inherited, deleted } = storedMembers(script);
+  const { stored, ...members } = storedMembers(script);
   // The compiler takes a built-in's plain name for the realm's own value, which `other.Map = f` replaces.
   const replaced = [...stored].filter(realmOwnsGlobal);
   const all = new Set([...names, ...lexical, ...replaced, REALM_CODE, "arguments", ...REALM_CODE_PARAMETERS]);
-  return { has: (name) => !exact || all.has(name), lexical, inherited, stored, deleted };
+  return { has: (name) => !exact || all.has(name), lexical, ...members };
 }
 
-/** The literal member names that `script` writes, deletes or defines on any object, and those on a `prototype`. */
+/** The functions that store members by the names of another object, by the key they are given, and that delete one. */
+const COPIES_MEMBERS: ReadonlySet<string> = new Set(["assign", "defineProperties"]);
+const STORES_MEMBER: ReadonlySet<string> = new Set(["defineProperty", "set", "__defineGetter__", "__defineSetter__"]);
+const DELETES_MEMBER = "deleteProperty";
+
+/**
+ * The literal member names that `script` writes, deletes or defines on any object, and those on a `prototype`. A member
+ * that it writes or deletes by another key, or in a `with`, may have any name.
+ */
 function storedMembers(script: ts.SourceFile) {
   const [stored, inherited, deleted] = [new Set<string>(), new Set<string>(), new Set<string>()];
-  const note = (object: ts.Expression, name: string | undefined): void => {
+  let [storesAny, deletesAny] = [false, false];
+  const note = (object: ts.Expression, name: string | undefined, deletes: boolean): void => {
+    storesAny ||= name === undefined;
+    deletesAny ||= deletes && name === undefined;
     if (name === undefined) return;
     stored.add(name);
+    if (deletes) deleted.add(name);
     if (isMember(object) && literalFieldName(object) === "prototype") inherited.add(name);
   };
   const visit = (node: ts.Node): void => {
-    if (isMember(node) && (isStoreTarget(node) || isDeleteOperand(node))) note(node.expression, literalFieldName(node));
-    if (isMember(node) && isDeleteOperand(node)) deleted.add(literalFieldName(node) ?? "");
+    if (isMember(node)) {
+      const deletes = isDeleteOperand(node);
+      if (deletes || isStoreTarget(node)) note(node.expression, literalFieldName(node), deletes);
+    }
+    storesAny ||= ts.isWithStatement(node) || (ts.isIdentifier(node) && COPIES_MEMBERS.has(node.text));
     // `Object.defineProperty(object, "name", …)` and its like in `Reflect`.
     if (ts.isCallExpression(node)) {
       const [object, key] = node.arguments;
-      if (object && key && ts.isStringLiteralLike(key)) note(object, key.text);
+      const callee = isMember(node.expression) ? literalFieldName(node.expression) : undefined;
+      const name = key && ts.isStringLiteralLike(key) ? key.text : undefined;
+      const changes = callee === DELETES_MEMBER || (callee !== undefined && STORES_MEMBER.has(callee));
+      if (object && (name !== undefined || changes)) note(object, name, callee === DELETES_MEMBER);
     }
     ts.forEachChild(node, visit);
   };
   visit(script);
-  return { stored, inherited, deleted };
+  return {
+    inherited,
+    stored,
+    mayStore: (name: string) => storesAny || stored.has(name),
+    mayDelete: (name: string) => deletesAny || deleted.has(name),
+  };
 }
 
 const isMember = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>

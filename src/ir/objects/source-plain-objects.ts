@@ -707,8 +707,10 @@ export function programObjects(
   let setsPrototypeOf = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = readsGlobal("JSON");
-  let [argumentLists, listsOwnKeys] = [readsGlobal("Reflect"), readsGlobal("Reflect")];
-  let [replacesWithFunction, copiesProperties] = [false, false];
+  let argumentLists = readsGlobal("Reflect");
+  let listsOwnKeys = argumentLists;
+  let replacesWithFunction = false;
+  let copiesProperties = false;
   // (#8162, #8582, #8990) A module namespace, the groups of `Object.groupBy` and an `import.meta` have no prototype.
   let rootless = lane.moduleNamespaces === true;
   let readsDescriptors = readsGlobal("Object") || readsGlobal("Reflect");
@@ -905,9 +907,7 @@ export function programObjects(
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
   const symbolMethods = regexpSymbolMethods(sourceFiles, namesSymbol, realmFamilies.has("proxy"));
-  // A literal key calls a String method too (`s["match"](…)`).
-  const readsPatternMethod = [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
-  const mayCallOnString = callsStringMethods || readsPatternMethod || wrappers.has("String");
+  const mayCallOnString = callsStringMethods || callsPatternMethod(memberNames) || wrappers.has("String");
   reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbolMethods);
   // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
   // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
@@ -1272,6 +1272,10 @@ function reserveParsedJson(realmFamilies: Set<RealmFamily>, methodValues: Set<st
   realmFamilies.add("array").add("object");
   methodValues.add("parse");
 }
+
+/** Whether a member of `names` is a String method that takes a pattern, by a literal key too (`s["match"](…)`). */
+const callsPatternMethod = (names: ReadonlySet<string>): boolean =>
+  [...REGEXP_STRING_METHODS].some((name) => names.has(name));
 
 /** Whether one of `names` makes a RegExp of its argument: a String method, not `exec`. */
 const readsRegExpPattern = (names: ReadonlySet<string>): boolean =>

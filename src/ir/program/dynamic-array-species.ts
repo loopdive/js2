@@ -19,6 +19,7 @@ import { BOOLEAN, CARRIER, booleanConst } from "./dynamic-value-types.js";
 
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
 export const ARRAY_ID = "%Array%";
+const STRING_ID = "%String%";
 
 /**
  * §7.2.2 IsArray(`value`) into the Boolean `answer`: the realm's array brand, (#8541) of a proxy its last target's;
@@ -118,6 +119,13 @@ export function arraySpeciesCreate(
       const boxed = b.fresh();
       return [b.intrinsic(instr, "js.number.box", [length], boxed), ...construct(b, instr, species, [boxed])(r)];
     };
+  const byBuiltin = (species: IrValueId): Arm => {
+    // The definition of an element does not see the characters of a String object, which refuse it.
+    const string = () =>
+      identityTest(b, instr, STRING_ID, species, (r) => b.abort(instr, "ArraySpeciesCreate with String", r));
+    const tests = b.program.objects.wrappers.has("String") ? [string] : [];
+    return builtinMethodChain(b, tests, constructedBy(constructShared, species), CARRIER);
+  };
   const bySpeciesConstructor = (species: IrValueId): Arm =>
     unlessBuiltinSpecies(
       b,
@@ -125,7 +133,7 @@ export function arraySpeciesCreate(
       species,
       constructedBy(constructSpecies, species),
       "ArraySpeciesCreate",
-      sharesConverting(b.program) ? constructedBy(constructShared, species) : undefined,
+      sharesConverting(b.program) ? byBuiltin(species) : undefined,
     );
   const fromSpecies = (ctor: IrValueId): Arm => {
     const bySpecies = readProxySpecies(b, instr, ctor, ordinary, (species) =>
