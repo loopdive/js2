@@ -38,9 +38,10 @@ const STRICT = '"use strict";';
 
 /**
  * `text` with those evals written, each a call that asks what `eval` holds where code may replace it, with its calls of
- * `Function` that need another form (`writtenFunction`), and with the literals of sloppy code alone in the spelling that all code has. A function that holds one answers the text it had
- * (`ownTextMark`); one that has no place for it keeps its evals. The one declaration of a text that is a `"function"` gets
- * its mark from the caller, and a `"strict"` text runs in strict code. `caller`: the direct eval of the text.
+ * `Function` that need another form (`writtenFunction`), and with the literals of sloppy code alone in the spelling that
+ * all code has. A function that holds one answers the text it had (`ownTextMark`); one that has no place for it keeps its
+ * evals. The one declaration of a text that is a `"function"` gets its mark from the caller, and a `"strict"` text runs in
+ * strict code. `caller`: the direct eval of the text.
  */
 export function withOwnEvals(
   text: string,
