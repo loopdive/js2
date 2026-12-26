@@ -46,7 +46,8 @@ export function takenApart({ parent }: ts.BindingPattern, known: KnownTypes): Kn
   return value && initializer ? orDefault(value, given) : value;
 }
 
-function passedAs(parameter: ts.ParameterDeclaration, { flow }: KnownTypes): Known {
+/** What the calls give the parameter, before its default is taken. */
+export function passedAs(parameter: ts.ParameterDeclaration, { flow }: KnownTypes): Known {
   const fn = parameter.parent;
   const index = fn.parameters.indexOf(parameter);
   return join(...flow.contexts.each(fn, () => flow.functions.activation(fn).parameters[index]!));

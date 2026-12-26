@@ -259,7 +259,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
         made.set(self, maker);
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
       }
-      const { parameters } = node as CheckedCode;
+      const { parameters = [] } = node as Partial<CheckedCode>; // a class has none
       parameters.forEach(({ name }, at) => checkParts(name, passed[at], viewsAt(node, context)));
       // The body for the context runs for no `new` that makes a prototype.
       for (const callable of new Set([callableAt(node, undefined), callableAt(node, isHeir ? undefined : context)]))

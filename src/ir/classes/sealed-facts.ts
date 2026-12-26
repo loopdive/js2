@@ -345,9 +345,13 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     for (const callable of [...called, ...constructing, ...running]) addBody(callable);
   };
   addBodies(all);
-  const reachesGeneral = ({ expression }: Access): boolean =>
-    objectsOf(known.expression(expression)).some((object) => layouts.ofInstance.has(object));
-  const general = places.accesses.filter((node) => !all.accesses.has(node) && reachesGeneral(node));
+  const receiverAt = (node: Access | ts.BindingElement): Known | undefined => {
+    if (!api.isBindingElement(node)) return known.expression(node.expression);
+    return partKey(node) === undefined ? undefined : takenApart(node.parent, known);
+  };
+  const isGeneral = (node: Access | ts.BindingElement): boolean =>
+    !all.accesses.has(node) && objectsOf(receiverAt(node) ?? only()).some((object) => layouts.ofInstance.has(object));
+  const general = [...places.accesses, ...places.parts].filter(isGeneral);
   return {
     ...all,
     constructors: constructors.all,
