@@ -10,7 +10,7 @@ import {
   whereModuleBinding,
 } from "./module-namespace-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildBuiltinVectorCall,
   type BuiltinCallArguments,
@@ -56,7 +56,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
-    /** The well-known keys proven absent initially. Live descriptors take precedence. */
+    /** The well-known keys that a miss in the storage proves absent: never there, or stored and deleted since. */
     readonly absentSymbolIds: readonly number[];
     readonly hiddenKeys: readonly NeutralInstr[][];
     readonly whole?: true;
@@ -293,16 +293,16 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
         ]);
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
-/**
- * `then` where SameValue holds of the local `subject` and the value `value` pushes. (#7692) With {@link testEachKey},
- * the test of a listed (object, key) pair the proven own misses and the realm's unheld keys share.
- */
-export const ifSameValue = (
-  sameValue: FuncHandle,
-  subject: number,
-  value: readonly NeutralInstr[],
-  then: NeutralInstr[],
-): NeutralInstr[] => [get(subject), ...structuredClone(value), call(sameValue), { op: "if", blockType: empty, then }];
+const COMPARABLE: readonly NeutralInstr[] = [{ op: "value.to_object" }, { op: "object.as", type: COMPARABLE_OBJECT }];
+/** `then` where the local `subject`, an object, is the object that `value` pushes. */
+export const ifSameObject = (subject: number, value: readonly NeutralInstr[], then: NeutralInstr[]): NeutralInstr[] => [
+  get(subject),
+  ...COMPARABLE,
+  ...structuredClone(value),
+  ...COMPARABLE,
+  { op: "object.same" },
+  { op: "if", blockType: empty, then },
+];
 /** `matched` (which takes an i32) after each SameValue of the local `key` and one of `keys`. */
 export const testEachKey = (
   sameValue: FuncHandle,
@@ -338,20 +338,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
             ],
     },
   ]);
-  // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
-  // well-known Symbols may be omitted. A function's storage is complete for every Symbol (`symbolStorageIsComplete`).
-  const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): NeutralInstr[] => {
-    if (!identityOnly || d.boxFamilySymbol === undefined) return [];
-    const keys = properties.flatMap(({ key, configurable }): NeutralInstr[] =>
-      typeof key === "number" && configurable
-        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
-        : [],
-    );
-    return keys.length
-      ? [...isHeldObject([get(0)], [{ op: "global.get", index: global }]), { op: "if", blockType: empty, then: keys }]
-      : [];
-  });
-  const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
+  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
     ...isHeldObject([get(0)], [{ op: "global.get", index: singleton }]),
     {
       op: "if",
@@ -369,7 +356,6 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ],
     },
   ]);
-  const shapeMiss = [...deletedSymbols, ...stringMiss];
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
     {
       op: "block",

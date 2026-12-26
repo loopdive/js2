@@ -64,3 +64,9 @@ export function targetType(body: PythonBody, target: Expression): ValueType | un
   if (target.kind === "index") return isList(object) ? object.element : undefined;
   return isInstance(object) ? object.field(target.name) : undefined;
 }
+
+/** Whether `target` is a field of an object of TypeScript. */
+export function isForeignField(body: PythonBody, target: Expression): boolean {
+  const object = target.kind === "attribute" ? targetType(body, target.object) : undefined;
+  return object !== undefined && isInstance(object) && object.isForeign;
+}

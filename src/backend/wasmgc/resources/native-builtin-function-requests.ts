@@ -110,6 +110,8 @@ export interface NativeBuiltinFunctionRequirements {
    * (`freeze`, `seal`, `isFrozen`, `isSealed`) and (#8005) for Reflect.ownKeys.
    */
   readonly completeOwnKeys?: true;
+  /** (#9218) The program makes further realms, whose functions this realm's lookups can meet. */
+  readonly makesRealms?: true;
   /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
@@ -119,6 +121,10 @@ export interface NativeBuiltinFunctionRequirements {
    * the global object.
    */
   readonly enumeratesGlobalObject?: true;
+  /** (#9190) The program asks which objects the realm made. */
+  readonly brandsBuiltIns?: true;
+  /** (#9262) The program freezes the built-ins when it starts. */
+  readonly freezesBuiltIns?: true;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -212,11 +218,14 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
   const flags = [
+    "makesRealms",
     "completeOwnNames",
     "completeOwnKeys",
     "nonExtensibleObjects",
     "forInKeys",
     "enumeratesGlobalObject",
+    "brandsBuiltIns",
+    "freezesBuiltIns",
   ] as const;
   if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "globalKeys", ...flags].includes(key)))
     fail("unknown requirement field");

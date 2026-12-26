@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { forEachInstrDeep, type IrFunction, type IrValueId, type IrInstr } from "../core/nodes.js";
+import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
+import type { IrFunction } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import {
@@ -14,11 +14,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import { RUNTIME_BACKENDS, type RuntimeFeature, type RuntimeProviderDefinition } from "./contracts/manifest.js";
-import {
-  nativeAsyncCallMismatch,
-  nativeAsyncCallableValueTypes,
-  type IrNativeAsyncCallableDemand,
-} from "./native-async-callables.js";
+import { collectCallableDemands, type IrNativeAsyncCallableDemand } from "./native-async-callables.js";
 
 /** The element carriers the native backend lays a vector out with, in the order a plan names them. */
 export const VECTOR_CALLABLE_ELEMENTS = Object.freeze(["f64", "externref", "i8", "i16", "i32", "f32"] as const);
@@ -178,51 +174,18 @@ export class IrVectorCallableError extends Error {
 /** Same occurrence schema, separate population: never enlarge the six async bindings. */
 export type IrVectorCallableDemand = IrNativeAsyncCallableDemand;
 
-function buffers(fn: IrFunction): readonly { readonly region: string; readonly body: readonly IrInstr[] }[] {
-  return [
-    ...fn.blocks.map((block, index) => ({ region: `block:${index}`, body: block.instrs })),
-    ...(fn.asyncPlan?.states.map((state) => ({ region: `state:${state.id}`, body: state.body })) ?? []),
-  ];
-}
-
 /** Complete owner population, including zero-call owners and every nested/state occurrence. */
 export function collectVectorCallableDemands(functions: readonly IrFunction[]): readonly IrVectorCallableDemand[] {
-  const owners = new Set<IrUnitId>();
-  return Object.freeze(
-    functions.map((fn) => {
-      if (owners.has(fn.unitId)) throw new IrVectorCallableError(fn.unitId, "duplicate vector callable demand owner");
-      owners.add(fn.unitId);
-      const uses: IrVectorCallableDemand["uses"][number][] = [];
-      let types: ReadonlyMap<IrValueId, IrType> | undefined;
-      for (const { region, body } of buffers(fn)) {
-        let ordinal = 0;
-        for (const root of body)
-          forEachInstrDeep(root, (instr) => {
-            const position = ordinal++;
-            const ref =
-              instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
-            if (!ref) return;
-            if (declarationOfSymbol(ref, "runtime"))
-              throw new IrVectorCallableError(fn.unitId, "vector callable requires its exact intrinsic binding");
-            const contract = irVectorCallableDeclaration(ref);
-            if (!contract) return;
-            if (instr.kind !== "call")
-              throw new IrVectorCallableError(fn.unitId, "vector builtin is not a lifted closure body");
-            const mismatch = nativeAsyncCallMismatch(instr, contract, (types ??= nativeAsyncCallableValueTypes(fn)));
-            if (mismatch)
-              throw new IrVectorCallableError(fn.unitId, `${irCallableBindingKey(ref.binding)}: ${mismatch}`);
-            uses.push(
-              Object.freeze({
-                region,
-                ordinal: position,
-                bindingKey: irCallableBindingKey(ref.binding),
-                feature: contract.feature,
-              }),
-            );
-          });
-      }
-      return Object.freeze({ unitId: fn.unitId, uses: Object.freeze(uses) });
-    }),
+  const errorOf = (owner: IrUnitId, detail: string) => new IrVectorCallableError(owner, detail);
+  return collectCallableDemands(
+    functions,
+    "vector",
+    (ref, owner) => {
+      if (declarationOfSymbol(ref, "runtime"))
+        throw errorOf(owner, "vector callable requires its exact intrinsic binding");
+      return irVectorCallableDeclaration(ref);
+    },
+    errorOf,
   );
 }
 

@@ -5,13 +5,8 @@
  * built-in the program cannot call that way ends in an abort with a name (#8501).
  */
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../src/shared/contracts/math-methods.js";
 import {
-  MATH_METHOD_LENGTHS,
-  MATH_METHODS_CALLED_AS_VALUES,
-  NUMERIC_MATH_METHODS,
-} from "../src/shared/contracts/math-methods.js";
-import {
-  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   runnerOptions,
@@ -24,7 +19,6 @@ afterEach(yieldToRpc);
 afterAll(() => vi.restoreAllMocks());
 
 const UNKNOWN_KEY = `var o = { p: 1, q: 2 }, k = function (i) { return ["p", "q"][i]; }; for (var j = 0; j < 2; j++) o[k(j)];\n`;
-const ABORT = "__call_of_a_builtin_this_program_cannot_call_through_a_value";
 
 describe("#8511 a built-in called beside a read with an unknown key", () => {
   it("calls Math.floor in a loop beside the read", () =>
@@ -88,6 +82,6 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
 });
 
 describe("#8501 the dispatcher's arm for a built-in", () => {
-  it("is an abort with a name: a Date method", async () =>
-    expect(await abortsAtRunTime(`var k = function (x) { return x; }; k(new Date(0).toLocaleString());`)).toBe(ABORT));
+  it("calls a Date method", () =>
+    agreesWithNode(`var k = function (x) { return x; }; var out = k(new Date(0).toLocaleString());`));
 });

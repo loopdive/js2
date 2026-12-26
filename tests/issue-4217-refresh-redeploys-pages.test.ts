@@ -53,13 +53,15 @@ describe("#4217 — the site serves the artifact the refresh publishes", () => {
   });
 
   it("a hung deploy ends by itself, so the queued one can start (#9385)", () => {
-    const jobs = deployPages
-      .slice(deployPages.indexOf("\njobs:"))
-      .split(/\n(?= {2}[\w-]+:\n)/)
-      .slice(1);
-    expect(jobs).toHaveLength(2);
-    for (const job of jobs) expect(job).toMatch(/\n {4}timeout-minutes: \d+\n/);
+    expect(deployPages).toMatch(/\n {4}timeout-minutes: \d+\n/);
     expect(workflowStep(deployPages, "Checkout")).toMatch(/\n {8}timeout-minutes: \d+\n/);
+  });
+
+  it("builds and publishes in one job, so it waits for a runner once (#9610)", () => {
+    const jobs = deployPages.slice(deployPages.indexOf("\njobs:")).match(/\n {2}[\w-]+:\n/g);
+    expect(jobs).toEqual(["\n  build:\n"]);
+    expect(deployPages).toContain("uses: actions/deploy-pages@");
+    expect(deployPages).toMatch(/\n {4}environment:\n {6}name: github-pages\n/);
   });
 
   it("does not dispatch deploy-pages from the refresh run itself", () => {

@@ -31,7 +31,7 @@ describe.each(["standalone", "linear"] as const)("playground default example on 
     const { body } = window.document;
     const logs: string[] = [];
     // As Run in the playground, with the clock stopped at one instant.
-    const { exports, flushStdout } = await instantiateStandalone(result, {
+    const { exports } = await instantiateStandalone(result, {
       page: body,
       dateNow: () => Date.parse("2026-12-15T12:00:00Z"),
       onStdout: (line) => logs.push(line),
@@ -71,7 +71,6 @@ describe.each(["standalone", "linear"] as const)("playground default example on 
     expect(total.textContent).toBe(`${price(2026, 11, 10) + price(2026, 11, 11) + price(2026, 11, 12)} €`);
     expect(dayCell(11).style.background).toBe("rgb(51, 51, 51)");
     fire(totalFooter!.children[1]!, "click");
-    flushStdout();
     expect(logs).toEqual(["saved 10-13"]);
 
     fire(footer!.children[0]!, "click");

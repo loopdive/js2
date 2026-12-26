@@ -16,6 +16,11 @@ language_feature: globals
 goal: spec-completeness
 sprint: current
 related: [8045, 8414, 8718, 9011]
+# 2026-12-26: the plan's one new argument (whether the program enumerates the global object) makes the call of
+# globalKeyPlans span five lines instead of four. programDynamicContracts is a flat list of contract fields; splitting
+# it is a change of its own, not this fix's.
+func-budget-allow:
+  - src/ir/dynamic/source-dynamic-contracts.ts::programDynamicContracts
 ---
 
 # #9603 — the enumerable own keys of the global object

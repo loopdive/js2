@@ -6,15 +6,17 @@
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
+import { emitUnsupportedValue } from "../dynamic/unsupported-value.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
+import { UNKNOWN_REALM_CODE } from "../program/dynamic-realm-code.js";
 import { HAS_SLOT_ENTRY, SLOT_ENTRY, slotHelper } from "../program/dynamic-internal-slots.js";
 import { RUN_JOBS_ENTRY } from "../program/dynamic-promise-jobs.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import { lowerCreateRealmCall } from "../realm/realm-entry.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import { ts } from "../../ts-api.js";
 
@@ -41,8 +43,9 @@ const runJobs: Entry = (_expr, builder) => {
 };
 
 /**
- * An entry on its one argument, which answers a value: (#4365) the Test262 host's agents (`dynamic-agent-waiters.ts`) and
- * (#9327) the watcher of rejections (`dynamic-host-callbacks.ts`).
+ * An entry on its one argument, which answers a value: (#4365) the Test262 host's agents (`dynamic-agent-waiters.ts`),
+ * (#9327) the watcher of rejections (`dynamic-host-callbacks.ts`) and (#9540) the async context
+ * (`dynamic-async-context.ts`).
  */
 const hostEntry =
   (name: string): Entry =>
@@ -67,7 +70,10 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [HAS_SLOT_ENTRY, internalSlot(HAS_SLOT_ENTRY)],
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
   [CREATE_REALM_ENTRY, lowerCreateRealmCall],
-  ...[...Object.values(AGENT_ENTRIES), TRACK_REJECTIONS_ENTRY].map((name) => [name, hostEntry(name)] as const),
+  [UNKNOWN_REALM_CODE, (_, builder) => emitUnsupportedValue(builder)],
+  ...[...Object.values(AGENT_ENTRIES), TRACK_REJECTIONS_ENTRY, ASYNC_CONTEXT_ENTRY].map(
+    (name) => [name, hostEntry(name)] as const,
+  ),
 ]);
 
 /**

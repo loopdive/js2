@@ -109,7 +109,7 @@ it("refuses what it would not run as Python does", () => {
     "x = [1]\nx *= 2": /'\*=' on a list/,
     "import math\ndef math() -> int:\n    return 1\nprint(math.sqrt(4.0))": /'math'/,
     [`x = [${"1, ".repeat(10_001)}]`]: /more than 10000 elements/,
-    "x = {1: 2}": /'\{' is not supported here/,
+    "x = {1: 2}": /dictionaries are not supported/,
     "x = 9007199254740992": /beyond 2\*\*53 - 1/,
     "print('a' < 'b')": /'<' between str and str is not supported/,
     "print('😀')": /characters beyond U\+FFFF/,

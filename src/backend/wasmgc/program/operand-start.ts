@@ -2,7 +2,8 @@
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericSignature } from "../../../wasm/physical/numeric-signatures.js";
-import type { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
 type Types = ReturnType<typeof indexPhysicalTypes>["entries"];
@@ -63,4 +64,27 @@ export function operandStart(
     if (missing === 0) return i;
   }
   return undefined;
+}
+
+export const sameLocal = (a: NeutralInstr | undefined, b: NeutralInstr | undefined): boolean =>
+  a?.op === "local.get" && b?.op === "local.get" && a.index === b.index;
+
+/** The key of the assignment at `call` whose receiver is the object itself. */
+export type SetSites = (ops: readonly NeutralInstr[], call: number) => NeutralInstr | undefined;
+
+/** Finds the keys of the calls (object, key, value, receiver) in `mod`. */
+export function setKeys(mod: PhysicalModuleStorage<NeutralInstr>): SetSites {
+  const types = indexPhysicalTypes(mod.types).entries;
+  return (ops, call) => {
+    const receiver = ops[call - 1];
+    if (receiver?.op !== "local.get") return;
+    const value = operandStart(mod, types, ops, call - 1);
+    if (value === undefined || !sameLocal(ops[value - 2], receiver)) return;
+    // The value can give the local another object than the one on the stack.
+    let written = false;
+    walkInstructionDag(ops.slice(value, call - 1), (op) => {
+      written ||= (op.op === "local.set" || op.op === "local.tee") && op.index === receiver.index;
+    });
+    return written ? undefined : ops[value - 1];
+  };
 }
