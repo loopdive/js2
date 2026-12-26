@@ -16,7 +16,11 @@ import {
 } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
-import { NATIVE_STDOUT_APPEND_FEATURE, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
+import {
+  NATIVE_STDOUT_APPEND_FEATURE,
+  STRING_CONCAT_MANY_NATIVE_ARITY,
+  type RuntimeProviderDefinition,
+} from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
 import {
   occurrenceAt,
@@ -224,6 +228,11 @@ function coordinate(demands: NativeStringValueDemands, occurrence: number, view:
     row.instructionIndex,
   ]);
 }
+const ALL_BATCH_ARITIES = Array.from(
+  { length: STRING_CONCAT_MANY_NATIVE_ARITY.max - STRING_CONCAT_MANY_NATIVE_ARITY.min + 1 },
+  (_, index) => STRING_CONCAT_MANY_NATIVE_ARITY.min + index,
+);
+
 function reconcileViews(
   demands: NativeStringValueDemands,
   selections: ReadonlyMap<number, NativeStringOutputUse>,
@@ -295,12 +304,16 @@ function calculate(
     const buffer = occurrenceBuffer(demands, use.occurrence);
     return buffer.view === "projection" && buffer.root.kind !== "async-plan";
   });
-  const batchArities = [...new Set(uses.flatMap((use) => (use.kind === "batched-concat" ? [use.arity] : [])))];
+  // A library cannot know which of them the programs on it use.
+  const isLibrary = demands.program.wholeRuntime === true;
+  const batchArities = isLibrary
+    ? ALL_BATCH_ARITIES
+    : [...new Set(uses.flatMap((use) => (use.kind === "batched-concat" ? [use.arity] : [])))];
   return Object.freeze({
     demands,
     options: Object.freeze({ ...options }),
     uses: Object.freeze(uses),
-    binaryConcat: uses.length > 0,
+    binaryConcat: isLibrary || uses.length > 0,
     batchArities: Object.freeze(batchArities),
     stdout: uses.some((use) => use.kind === "stdout-append"),
   });

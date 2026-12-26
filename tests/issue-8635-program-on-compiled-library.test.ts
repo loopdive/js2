@@ -88,6 +88,11 @@ const CASES: readonly (readonly [string, string])[] = [
   [`/${"abcdefghij".repeat(280)}/.test("${"abcdefghij".repeat(281)}")`, "true"],
   ["typeof L.make(Number, 2) + L.make(RegExp, 'a+').test('aa')", "'objecttrue'"],
   ["[1, 2].map(String).join('-')", "'1-2'"],
+  // (#9724) One helper joins each number of texts from three to eight, and this library joins only two.
+  ...[3, 4, 5, 6, 7, 8].map((count): readonly [string, string] => {
+    const names = [..."abcdefgh"].slice(0, count);
+    return [`((${names}) => ${names.join(" + ")})(${names.map((name) => `"${name}"`)})`, `"${names.join("")}"`];
+  }),
   ["unread + globalThis.unread + typeof unread", "'14number'"],
   // What the library changed of a built-in, by each route that takes the built-in where nothing changes it.
   ["' x '.trim() + 'abc'.charCodeAt(0)", "'trimmedc'"],
