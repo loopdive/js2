@@ -43,5 +43,5 @@ that use NumPy combine masks with `&`, `|` and `~`, and annotate with `np.ndarra
 
 ## Result
 
-Both hold. Not supported, and refused with the line: `yield`, `nonlocal`, `else` behind a loop, `import *`, bit operators
+Both hold (`tests/issue-9550-evaluated-python.test.ts`). Not supported, and refused with the line: `yield`, `nonlocal`, `else` behind a loop, `import *`, bit operators
 on numbers that only the run knows.
