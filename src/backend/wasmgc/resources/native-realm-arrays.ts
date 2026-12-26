@@ -72,9 +72,9 @@ import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-funct
 import {
   buildNumberIndexKeyDefinition,
   buildStringIndexKeyDefinition,
-  SMALL_INDEX_KEY_COUNT,
+  KEPT_INDEX_KEYS,
+  KEPT_INDEX_TEXT_COUNT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
-import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
 
 /**
  * The canonical index-key formatter and its cache of small keys, which array own-key lists and (#7350 B3c) a String
@@ -150,12 +150,12 @@ export function reserveNativeIndexKeys(
   const type = tx.reserveType(key + ":arrays:index-cache-type", {
     kind: "array",
     name: "ArrayIndexKeys",
-    element: { kind: "ref", typeIdx: stringType },
-    mutable: false,
+    element: { kind: "ref_null", typeIdx: stringType },
+    mutable: true,
   });
   const global = tx.reserveGlobal(
     key + ":arrays:index-cache",
-    "__array_index_keys",
+    KEPT_INDEX_KEYS,
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
@@ -231,26 +231,16 @@ export function fillNativeIndexKeys(
   kernel: NativeBuiltinFunctionReservations,
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
-    buildNativeWtf16LiteralInitializer(layout, String(index)),
-  );
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
-    ...keys.flat(),
-    { op: "sequence.new_fixed", type: arrayType, length: keys.length },
+    { op: "i32.const", value: KEPT_INDEX_TEXT_COUNT },
+    { op: "sequence.new_default", type: arrayType },
   ]);
   tx.fillFunction(
     indexKey,
-    buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
-      arrayType,
-      global: tx.physicalIndex(indexCache.global),
-    }),
+    buildStringIndexKeyDefinition(layout, { arrayType, global: tx.physicalIndex(indexCache.global) }),
   );
-  if (numberKey)
-    tx.fillFunction(
-      numberKey,
-      buildNumberIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, indexKey.handle),
-    );
+  if (numberKey) tx.fillFunction(numberKey, buildNumberIndexKeyDefinition(layout, indexKey.handle));
 }
 
 /** The realm's held receivers, the realm root included, each with its row's named abort where the realm has one. */

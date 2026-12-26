@@ -1,15 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { wrapNativeWtf16String } from "./string-literal-bodies.js";
+import type { NativeStringLayout } from "./string-layouts.js";
 import { i32Const as n, ifEmpty, localGet as get, localSet as set, nullableRef } from "./emit-idioms.js";
 
-export const SMALL_INDEX_KEY_COUNT = 16;
 /** How many whole numbers from 0 keep their text once it was asked for: counters and small keys repeat. */
 export const KEPT_INDEX_TEXT_COUNT = 1024;
-/** The global with those texts. */
+/** The globals with those texts: as answers of ToString, and as property keys, which remember their hash. */
 export const KEPT_INDEX_TEXTS = "__index_texts";
+export const KEPT_INDEX_KEYS = "__array_index_keys";
 
-interface IndexKeyCache {
+/** `global` holds an array of nullable texts, which starts out empty. */
+interface IndexTextCache {
   readonly arrayType: TypeHandle;
   readonly global: GlobalHandle;
 }
@@ -38,9 +41,12 @@ const WIDE: DigitArithmetic = {
   repeats: [{ op: "i64.const", value: 0n }, { op: "i64.ne" }],
 };
 
-/** The decimal text of the integer `value` pushes, as a flat string, after the one parameter. */
-function decimalText(flatType: number, dataType: number, integer: DigitArithmetic, value: PlainInstr[]): Definition {
-  if (![flatType, dataType].every((v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff))
+type TextLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
+type KeyLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx" | "hashedStrTypeIdx">;
+
+/** The decimal text of the integer `value` pushes, as length, offset and data, after the one parameter. */
+function decimalText(dataType: number, integer: DigitArithmetic, value: PlainInstr[]): Definition {
+  if (!(Number.isInteger(dataType) && dataType >= 0 && dataType <= 0xffffffff))
     throw Error("String index key: invalid physical types");
   const [REMAINING, DIGITS, CURSOR, DATA] = [1, 2, 3, 4];
   return {
@@ -101,23 +107,67 @@ function decimalText(flatType: number, dataType: number, integer: DigitArithmeti
       get(DIGITS),
       n(0),
       get(DATA),
-      { op: "record.new", type: flatType },
     ],
   };
 }
 const AS_KEY: NeutralInstr = { op: "value.from_object" };
 
+/** The text of an unsigned integer. `wrap` makes a `stringType` of its length, offset and data. */
+function keptText(
+  dataType: number,
+  stringType: number,
+  wrap: readonly NeutralInstr[],
+  texts: IndexTextCache,
+): Definition {
+  const { locals, body } = decimalText(dataType, NARROW, [get(0)]);
+  const text = 1 + locals.length;
+  const entry: NeutralInstr[] = [{ op: "global.get", index: texts.global }, get(0)];
+  const ifKept = (then: NeutralInstr[]): NeutralInstr[] => [
+    get(0),
+    n(KEPT_INDEX_TEXT_COUNT),
+    { op: "i32.lt_u" },
+    ifEmpty(then),
+  ];
+  return {
+    locals: [...locals, { name: "text", type: nullableRef(stringType) }],
+    body: [
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          ...ifKept([
+            ...entry,
+            { op: "sequence.get", type: texts.arrayType },
+            set(text),
+            get(text),
+            { op: "object.is_null" },
+            { op: "i32.eqz" },
+            { op: "br_if", depth: 1 },
+          ]),
+          ...body,
+          ...wrap,
+          set(text),
+          ...ifKept([...entry, get(text), { op: "sequence.set", type: texts.arrayType }]),
+        ],
+      },
+      get(text),
+      { op: "object.non_null" },
+    ],
+  };
+}
+
 /** ToString for unsigned integer property indices. */
-export function buildStringIndexKeyDefinition(flatType: number, dataType: number, cache?: IndexKeyCache): Definition {
-  const { locals, body } = decimalText(flatType, dataType, NARROW, [get(0)]);
-  return { locals, body: [...(cache ? smallIndexKey(cache) : []), ...body, AS_KEY] };
+export function buildStringIndexKeyDefinition(layout: KeyLayout, keys: IndexTextCache): Definition {
+  const { nativeStrTypeIdx, nativeStrDataTypeIdx } = layout;
+  const { locals, body } = keptText(nativeStrDataTypeIdx, nativeStrTypeIdx, wrapNativeWtf16String(layout, 0), keys);
+  return { locals, body: [...body, AS_KEY] };
 }
 
 /**
  * (#8552) ToString of an integral f64 from 0 to 2^53 - 1: below 2^32 `indexKey`'s answer, which also takes -0 to "0".
  */
-export function buildNumberIndexKeyDefinition(flatType: number, dataType: number, indexKey: FuncHandle): Definition {
-  const wide = decimalText(flatType, dataType, WIDE, [get(0), { op: "i64.trunc_sat_f64_s" }]);
+export function buildNumberIndexKeyDefinition(layout: TextLayout, indexKey: FuncHandle): Definition {
+  const wide = decimalText(layout.nativeStrDataTypeIdx, WIDE, [get(0), { op: "i64.trunc_sat_f64_s" }]);
   const narrow = 1 + wide.locals.length;
   return {
     locals: [...wide.locals, { name: "narrow", type: { kind: "i32" } }],
@@ -130,59 +180,14 @@ export function buildNumberIndexKeyDefinition(flatType: number, dataType: number
       { op: "f64.eq" },
       ifEmpty<NeutralInstr>([get(narrow), { op: "call", funcIdx: indexKey }, { op: "return" }]),
       ...wide.body,
+      { op: "record.new", type: layout.nativeStrTypeIdx },
       AS_KEY,
     ],
   };
 }
 
-/** The pool holds primitive String values and cannot change the property's key semantics. */
-function smallIndexKey(cache: IndexKeyCache): NeutralInstr[] {
-  return [
-    get(0),
-    n(SMALL_INDEX_KEY_COUNT),
-    { op: "i32.lt_u" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "global.get", index: cache.global },
-        get(0),
-        { op: "sequence.get", type: cache.arrayType },
-        { op: "value.from_object" },
-        { op: "return" },
-      ],
-    },
-  ];
-}
-
-/** The text of an unsigned integer. `texts` holds nullable flat strings and starts out empty. */
-export function buildIndexTextDefinition(flatType: number, dataType: number, texts: IndexKeyCache): Definition {
-  const { locals, body } = decimalText(flatType, dataType, NARROW, [get(0)]);
-  const text = 1 + locals.length;
-  const entry: NeutralInstr[] = [{ op: "global.get", index: texts.global }, get(0)];
-  const ifKept = (then: NeutralInstr[]): NeutralInstr[] => [
-    get(0),
-    n(KEPT_INDEX_TEXT_COUNT),
-    { op: "i32.lt_u" },
-    ifEmpty(then),
-  ];
-  const answer: NeutralInstr[] = [get(text), { op: "object.non_null" }];
-  return {
-    locals: [...locals, { name: "text", type: nullableRef(flatType) }],
-    body: [
-      ...ifKept([
-        ...entry,
-        { op: "sequence.get", type: texts.arrayType },
-        set(text),
-        get(text),
-        { op: "object.is_null" },
-        { op: "i32.eqz" },
-        ifEmpty<NeutralInstr>([...answer, { op: "return" }]),
-      ]),
-      ...body,
-      set(text),
-      ...ifKept([...entry, get(text), { op: "sequence.set", type: texts.arrayType }]),
-      ...answer,
-    ],
-  };
+/** The text of an unsigned integer. */
+export function buildIndexTextDefinition(layout: TextLayout, texts: IndexTextCache): Definition {
+  const { nativeStrTypeIdx, nativeStrDataTypeIdx } = layout;
+  return keptText(nativeStrDataTypeIdx, nativeStrTypeIdx, [{ op: "record.new", type: nativeStrTypeIdx }], texts);
 }

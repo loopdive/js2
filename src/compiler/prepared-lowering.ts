@@ -4,7 +4,7 @@
 // backend, which decides how objects are stored.
 import type { CompileOptions } from "../index.js";
 import { type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
-import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
+import { KEPT_INDEX_KEYS, KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
@@ -91,7 +91,9 @@ export function lowerPreparedProgram(
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
-    optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
+    optimizes
+      ? lower(shareLocals(start ? [KEPT_INDEX_TEXTS, KEPT_INDEX_KEYS].reduce(withEmptiedArray, passed) : passed), start)
+      : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (onLibrary) return { module: finish(program), started: false };
   // What a caller asked to be told about property reads comes from those passes too.
