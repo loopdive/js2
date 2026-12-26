@@ -67,12 +67,17 @@ conversion they remove.
 | Whole middle end | 3.9 s  | 3.7 s  |
 | Whole build      | 19.8 s | 19.5 s |
 
-- The whole build scatters by 1 to 2 s in both versions, so its difference is not proven by these runs.
+- The whole build scatters by 1 to 2 s in both versions, so its difference is not proven by these runs. Three more
+  processes of each version, taken in turns on a slower machine, gave 20.1 s before and 20.0 s after.
 
 ### Tried and dropped
 
 - One remembered list of the instructions of a function for all passes that walk it: no gain, most functions are walked
   only a few times between two changes.
+
+- Taking over only what a pass on objects changed, instead of reading its answer anew: right in 4,160 readings, but it
+  saved 0.1 s of 0.58 s. Most of the reading is the first one of each instruction, which finds the number of its fixed
+  part.
 
 ### Not covered
 
