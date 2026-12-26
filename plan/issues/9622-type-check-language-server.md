@@ -72,7 +72,7 @@ packages, fetched where they are missing.
   into code that makes a value of it, `declared-uses.ts` an export into calls or into a module. No library of TypeScript
   is needed, and properties that the program never names are left out.
 - `fetched-types.ts` lets npm install `@types` into a cache, without scripts.
-- Acorn 8.16 as a library, expressions unknown: 57 % proven only, 12 % with guesses, 0.7 % with its declarations.
+- Acorn 8.16 as a library, expressions unknown: 60 % proven only, 12 % with guesses, 0.7 % with its declarations.
 - Bug found in #9165: `const same = imported` counted as unknown and hid that `same` is the imported object. A program that
   then converted `same` to a string trapped. Fixed in `evaluation.ts`, with a test.
 
