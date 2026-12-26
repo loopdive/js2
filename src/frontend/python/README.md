@@ -158,6 +158,8 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
+- `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
+  when it runs.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - WasmGC backend only.
 
