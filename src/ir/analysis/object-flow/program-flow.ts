@@ -87,6 +87,8 @@ export class ProgramFlow implements Machine {
   readonly conversions = new Conversions(this);
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
+  /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
+  readonly thenables = new Cell(this.growth);
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -303,11 +305,12 @@ export class ProgramFlow implements Machine {
     return join(...values);
   }
 
-  /** Whether the file changes the method that iterates `iterable`, or the `next` of the iterators of the language. */
+  /** Whether the file changes the method that iterates `iterable`, or the `next` that its iterator inherits. */
   #isIteratedAnew(iterable: AbstractObject): boolean {
     return (
       [...iterable.chain()].some((each) => each.isBuiltIn && each.isChanged(SYMBOL)) ||
-      objectsOf(this.builtIns.prototype("Iterator")).some((each) => each.isChanged("next"))
+      (iterable.isIterable && iterable.inheritsChanged("next")) ||
+      objectsOf(this.builtIns.prototype("%Iterator%")).some((each) => each.isChanged("next"))
     );
   }
 
@@ -372,7 +375,9 @@ export class ProgramFlow implements Machine {
       const then = this.read(only(type), "then", at);
       const isOwn = then.open !== undefined || ownObjects(then).length > 0;
       const held = type.name === PROMISE ? type.elements : NONE;
-      return isOwn ? join(held, this.#settledBy(then, only(type), at)) : held === NONE ? only(type) : held;
+      if (!isOwn) return held === NONE ? only(type) : held;
+      this.thenables.add(only(type));
+      return join(held, this.#settledBy(then, only(type), at));
     });
     return join(openPart(value), ...values);
   }

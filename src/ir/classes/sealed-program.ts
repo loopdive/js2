@@ -4,6 +4,7 @@
  * each source, and a global for what no instance can see change: the `prototype` of a constructor that has the same one
  * in every `new`, and the one function that a method's key always finds. Only the first use looks it up.
  */
+import { buildLimits } from "../../shared/contracts/build-preference.js";
 import type {
   IrBindingId,
   IrFunctionIdentity,
@@ -77,12 +78,23 @@ export interface SealedProgramStorage {
   readonly sourceMapRequest: object | undefined;
 }
 
+/** Whether `source` runs `new` on a constructor that it declares. */
+const makesInstances = (source: ts.SourceFile, checker: ts.TypeChecker): boolean => {
+  const isGlobal = ({ expression: callee }: ts.NewExpression): boolean =>
+    api.isIdentifier(callee) &&
+    !checker.getSymbolAtLocation(callee)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
+  const visit = (node: ts.Node): boolean =>
+    (api.isNewExpression(node) && !isGlobal(node)) || api.forEachChild(node, visit) === true;
+  return visit(source);
+};
+
 /**
  * What is known of the program's sealed constructors, its arrays and the values of its names; undefined where general
  * objects make up too much of the program for structs to pay. `sources` stand in the order in which they run. (#9165)
  * Several are analysed together, where the imports between them say all that each gets of the others. A library and a
  * program on one (#8635) have none: the analysis would take the one for all of the program. Nor has a build that guards
- * keys (#9190): the analysis does not know that such a key misses a built-in.
+ * keys (#9190): the analysis does not know that such a key misses a built-in. A build without optimizers (#9354) spends
+ * the time, about that of checking types, only on a program with constructors of its own.
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
@@ -92,11 +104,16 @@ export function sealedProgramFacts(
     entrySourceGoal,
     libraryRole,
     guardsKeys,
-  }: Pick<IrProgramSourceInput, "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys">,
+    prefer,
+  }: Pick<
+    IrProgramSourceInput,
+    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
+  >,
   exports: ModuleExports,
 ): SealedFacts | undefined {
   const entry = entrySource ?? sources[0];
   if (libraryRole || guardsKeys || !entry) return undefined;
+  if (!buildLimits(prefer).optimizes && !sources.some((source) => makesInstances(source, checker))) return undefined;
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
@@ -129,8 +146,8 @@ export function prepareSealedProgram(
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
-      const { hasOnePrototype, keptKeys } = maker;
-      const keys = [...(hasOnePrototype ? ["prototype"] : []), ...[...keptKeys].map((key) => `prototype.${key}`)];
+      const { hasOnePrototype, kept } = maker;
+      const keys = [...(hasOnePrototype ? ["prototype"] : []), ...[...kept.keys()].map((key) => `prototype.${key}`)];
       homes.set(
         maker,
         new Map(

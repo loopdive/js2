@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
+import type { BuildPreference } from "../../src/shared/contracts/build-preference.js";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { ts } from "../../src/ts-api.js";
@@ -23,6 +24,8 @@ const structs = {
   literals: [] as string[],
   calls: [] as string[],
   makers: [] as string[],
+  /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
+  tests: {} as Record<string, string>,
   hasArrays: false,
 };
 const { sealedFacts } = facts;
@@ -53,8 +56,16 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
     return { ...real, calls: new Map(), constructions, bodies };
   }
-  const calls = [real, ...real.bodies.values()].flatMap((view) => [...view.calls.keys()]);
+  const views = [real, ...real.bodies.values()];
+  const calls = views.flatMap((view) => [...view.calls.keys()]);
   structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
+  const tests = new Map<string, Set<string>>();
+  for (const { instanceTests } of views)
+    for (const [node, { passing, others }] of instanceTests) {
+      const known = [...passing.map(({ layout }) => layout.name).sort(), others].join();
+      tests.set(node.getText(), (tests.get(node.getText()) ?? new Set()).add(known));
+    }
+  structs.tests = Object.fromEntries([...tests].map(([text, known]) => [text, [...known].sort().join(" or ")]));
   structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
   if (structs.claims === "real") return real;
   const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));
@@ -83,6 +94,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.names = [];
   structs.literals = [];
   structs.calls = [];
+  structs.tests = {};
   structs.hasArrays = false;
   const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
@@ -95,16 +107,24 @@ export const compiled = (source: string, claims: Claims, emitWat = false): Promi
 export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>
   (await compiled(source, claims)).binary;
 
-/** The text of the program's function `name`. */
-export async function textOf(source: string, name: string): Promise<string> {
-  const { wat } = await compiled(source, "real", true);
+function functionIn(wat: string, name: string): string {
   const start = wat.indexOf(`(func $${name} `);
   return wat.slice(start, wat.indexOf("\n  (func", start + 1));
 }
 
-/** What the compiled `test()` gives. */
+/** The text of the program's function `name`. */
+export const textOf = async (source: string, name: string): Promise<string> =>
+  functionIn((await compiled(source, "real", true)).wat, name);
+
+/** What the compiled `test()` gives, and the text of the program's function `name`. */
+export async function answerAndTextOf(source: string, name: string): Promise<{ answer: string; text: string }> {
+  const { binary, wat } = await compiled(source, "real", true);
+  return { answer: await answerIn(binary), text: functionIn(wat, name) };
+}
+
 const answerOf = async (source: string, claims: Claims): Promise<string> => answerIn(await binaryOf(source, claims));
 
+/** What the compiled `test()` gives. */
 async function answerIn(binary: Uint8Array): Promise<string> {
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
   const unit = exports.unit as (i: number) => number;
@@ -134,6 +154,12 @@ export async function check(source: string, sealed: readonly string[]): Promise<
 export async function checkLiterals(source: string, literals: readonly string[]): Promise<void> {
   expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));
   expect(structs.literals).toEqual([...literals].sort());
+}
+
+/** (#9611) The literals whose objects are structs in a build with this preference. */
+export async function structLiterals(source: string, prefer?: BuildPreference): Promise<readonly string[]> {
+  await compiledWith("real", () => compile(source + READER, { ...OPTIONS, prefer } as never));
+  return structs.literals;
 }
 
 /**
@@ -170,6 +196,12 @@ export async function checkCalls(source: string, calls: readonly string[]): Prom
   expect(await answerOf(source, "real")).toBe(expected);
   expect(structs.calls).toEqual([...calls].sort());
   expect(await answerOf(source, "no-calls")).toBe(expected);
+}
+
+/** The program answers as in the JS engine, and `tests` is what is known at its `instanceof`s, by their texts. */
+export async function checkInstanceTests(source: string, tests: Readonly<Record<string, string>>): Promise<void> {
+  expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));
+  expect(structs.tests).toEqual(tests);
 }
 
 /** Each `new` of the program that runs its constructor with a direct call. */

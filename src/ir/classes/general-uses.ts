@@ -9,7 +9,7 @@ import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
+import { isPrimitive, join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 
@@ -73,6 +73,14 @@ export function generalUses(known: KnownTypes): GeneralUses {
 const canBeSealed = (object: AbstractObject, flow: KnownTypes["flow"]): boolean =>
   ["instance", "literal"].some((role) => flow.madeWith(object, role) === object);
 
+/** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
+export function comparesPrototypes({ types, open }: Known, { flow }: KnownTypes): boolean {
+  const isPlain = (object: AbstractObject): boolean =>
+    (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
+    [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+  return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
+}
+
 class Uses {
   readonly found = new Set<AbstractObject>();
   /** Something is used so whose value the analysis does not give at a place of its own. */
@@ -95,7 +103,7 @@ class Uses {
       this.#add(object.prototypes);
       if (object.name === PROMISE || object.name === "AsyncGenerator") this.#add(object.held());
     }
-    this.#add(flow.iterators);
+    this.#add(join(flow.iterators, flow.thenables));
     this.#add(only(...flow.conversions.reached((object) => canBeSealed(object, flow))));
   }
 
@@ -133,17 +141,8 @@ class Uses {
       this.#addAt(right);
       this.areAll ||= hasInnerPattern(left);
     }
-    if (kind === api.SyntaxKind.InstanceOfKeyword && !this.#comparesPrototypes(this.known.expression(right)))
+    if (kind === api.SyntaxKind.InstanceOfKeyword && !comparesPrototypes(this.known.expression(right), this.known))
       this.#addAt(left);
-  }
-
-  /** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
-  #comparesPrototypes({ types, open }: Known): boolean {
-    const { flow } = this.known;
-    const isPlain = (object: AbstractObject): boolean =>
-      (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
-      [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
-    return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
   }
 
   #pattern(node: ts.BindingPattern): void {

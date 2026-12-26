@@ -11,7 +11,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-uses.js";
-import { type ElementKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
+import { type ArrayKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
@@ -20,6 +20,7 @@ import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { codeOf, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 
@@ -47,12 +48,11 @@ export interface SealedConstruction {
 }
 
 /** (#9115) What is known of a value that is one of the arrays of `proven-arrays.ts`, or null or undefined. */
-export interface SealedArray {
-  readonly elements: ElementKind;
+export type SealedArray = ArrayKind & {
   /** What a read under any index gives. */
   readonly element: FieldType;
   readonly mayBeNullish: boolean;
-}
+};
 
 export interface SealedArrays {
   /** Whether the program has such arrays. */
@@ -73,6 +73,8 @@ export interface SealedView {
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
   /** The functions that `+` runs to turn an operand into text, where instances reach it. */
   readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
+  /** (#9508) The `instanceof` that the class of a struct answers, or that has one answer. */
+  readonly instanceTests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>;
   readonly arrays: SealedArrays;
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
@@ -169,9 +171,9 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
   };
   const arrayAt = (node: ts.Expression): SealedArray | undefined => {
     const value = known.expression(node);
-    const elements = arrays.kindOf(value);
+    const kind = arrays.kindOf(value);
     const element = (): FieldType => layouts.typeOfValue(arrays.elementOf(value));
-    return elements && { elements, element: element(), mayBeNullish: [...value.types].some(isNullish) };
+    return kind && { ...kind, element: element(), mayBeNullish: [...value.types].some(isNullish) };
   };
   const arrayCallAt = (call: ts.CallExpression) => {
     const method = arrays.methodAt(call);
@@ -212,9 +214,11 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
     return object && constructors.of(object);
   };
 
+  const instanceTestAt = sealedInstanceTests(known, constructors);
+
   const viewIn = (
     context: Context | undefined,
-    { accesses, constructions, literals, calls, addends }: Places,
+    { accesses, constructions, literals, calls, addends, instanceTests }: Places,
   ): SealedView => {
     const here =
       <K, V>(get: (of: K) => V) =>
@@ -227,6 +231,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
       literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
+      instanceTests: found(instanceTests, here(instanceTestAt)),
       arrays: {
         exist: arrays.exist,
         madeAt: here((node) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined)),

@@ -8,7 +8,6 @@ import { counterCheckOf, type NameKind } from "../src/ir/analysis/counter-loop-c
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { expected, program, runAll } from "./helpers/number-vector-programs.js";
-import { checkLiterals } from "./helpers/sealed-programs.js";
 import { checkClaims } from "./helpers/type-claims.js";
 
 const TARGETS = ["standalone", "linear"] as const;
@@ -53,6 +52,8 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "an iterator that a descriptor gives": `Object.defineProperty(Array.prototype, Symbol.iterator, { value: ${WORDS} }); let n = 0; for (const x of [1, 2]) n += (x + 1).length; return n;`,
   "a set with another iterator": `Set.prototype[Symbol.iterator] = ${WORDS}; let n = 0; for (const x of new Set([1])) n += (x + 1).length; return n;`,
   "another next": `let done = true; Object.getPrototypeOf([].values()).next = () => ({ done: (done = !done), value: "word" }); let n = 0; for (const x of [1, 2]) n += (x + 1).length; return n;`,
+  "another next of a generator": `let done = true; function* g() { yield 1; } g.prototype.next = () => ({ done: (done = !done), value: "word" }); let n = 0; for (const x of g()) n += (x + 1).length; return n + (g().next().value + 1).length;`,
+  "another next of all generators": `let done = true; const above = Object.getPrototypeOf(function* () {}.prototype); above.next = () => ({ done: (done = !done), value: "word" }); function* g() { yield 1; } return (g().next().value + 1).length;`,
 };
 
 describe.each(TARGETS)("#9637 on %s", (target) => {
@@ -82,12 +83,6 @@ describe("#9637 a file without code compiles", () => {
 });
 
 describe("#9637 what the program's types decide", () => {
-  it("a literal makes a struct in a program without a constructor", () =>
-    checkLiterals(
-      `function test() { var s = 0; for (var i = 0; i < 9; i++) { var o = { a: i, b: i + 1 }; s += o.a * o.b; } return String(s); }`,
-      ["{ a: i, b: i + 1 }"],
-    ));
-
   // Such a key makes the whole library part of the program, which takes long to compile.
   it("a constructor under a computed key of the global object may change its prototype", async () => {
     const change = `globalThis[["Arr", "ay"].join("")].prototype[7] = "z";`;

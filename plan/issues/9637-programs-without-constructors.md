@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: performance
 area: compiler
 goal: performance
-related: [8369, 8948, 9044, 9115, 9433, 9445, 9500]
+related: [8369, 8948, 9044, 9115, 9433, 9445, 9500, 9611]
 ---
 
 # #9637: known types for programs without constructors
@@ -28,7 +28,9 @@ of a constructor of its own. A program that only makes literals, arrays and clos
 
 Structure: no new module. The gate in `sealed-program.ts` goes, and what it hid is fixed where it belongs.
 
-- `src/ir/classes/sealed-program.ts`: `mayHaveSealed` with its two helpers is removed. `areWorthStructs` alone decides.
+- `src/ir/classes/sealed-program.ts`: `mayHaveSealed` is removed, also in the form of #9611, which added a program's literals
+  beside its constructors. `areWorthStructs` alone decides. Only a build without optimizers (#9354) still looks for a
+  constructor first (`makesInstances`).
 - `src/ir/classes/sealed-shapes.ts`: the ids of the header and of the two array classes belong to the program's first unit,
   because there may be no constructor. A program without any unit gets no structs.
 - `src/ir/classes/proven-array-sites.ts`: `besideVectors` takes the number vectors (#8369) out of the proven arrays (#9115)
@@ -41,7 +43,8 @@ Structure: no new module. The gate in `sealed-program.ts` goes, and what it hid 
   - A key that is not spelled can lead from a built-in to its `constructor` and `prototype` (`Array[k]`, `[][k].prototype`).
     The value carries both, so it does not matter how the program goes on from there.
   - The global object leads to every constructor, by name (`globalThis.Array.prototype`) and under an unknown key.
-  - The file can replace what iterates a built-in, or the `next` of its iterators (`isChanged` in `objects.ts`).
+  - The file can replace what iterates a built-in, or the methods of iterators and generators (`isChanged` and
+    `inheritsChanged` in `objects.ts`).
   - The callback of `find` and its siblings can take away an element that is still to come.
 - `src/ir/control-flow/optional-chain.ts`: the object of a link is converted once, so that the call finds its receiver.
 - Two losses that the wider use uncovers:
@@ -71,6 +74,9 @@ Base is the branch point `ab8791fc41`, x64 cloud box with 4 cores, Node 25.9, 20
   Acorn keeps its bytes on both backends, because general objects make up too much of it.
 - Compile time of seven programs, CPU ms: 162 to 154, 438 to 450, 467 to 453, 302 to 282, 303 to 320, 319
   to 324, 2633 to 2627.
+
+**On top of #9611** (`8b39ee7762`, 2026-12-26): #9611 brings the structs for literals by itself, so that row is its gain as
+well. crypto, richards, deltablue, raytrace and navier-stokes have the same bytes as there; splay is 600 bytes smaller.
 
 ## Not here
 

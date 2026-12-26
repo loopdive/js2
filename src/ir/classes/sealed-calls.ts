@@ -26,6 +26,7 @@ import { chainedResults, commonStorage } from "./sealed-results.js";
 import { DYNAMIC, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import { fromContent, intoContent, isInstance } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { emitNullishTest } from "../control-flow/logical-select.js";
 import { throwIfNullish } from "./present-values.js";
 
 /** The types of a function's own body. */
@@ -146,18 +147,23 @@ export function isOneOf(
   );
 }
 
+/** `methodAt`: the value that a method's access finds on a receiver that is there. */
 export function sealedCallLowering(
   calls: ReadonlyMap<ts.CallExpression, SealedCall>,
   shapes: SealedShapes,
   bodies: SealedBodies,
+  methodAt: (access: Access, builder: IrFunctionBuilder, receiver: IrValueId) => IrValueId,
 ): SealedCallLowering {
   return (call, builder, source) => {
     const known = calls.get(call);
     // Only a body has its inputs at hand, and not the code of the function object, which runs for other calls.
     const own = ownInputs.get(builder);
     if (!known || ((known.args === "own" || known.self === "own") && !own)) return undefined;
-    const { access } = known;
+    const { access, lacksMethod } = known;
     const receiver = access && receiverOf(access, known, builder, source);
+    // The arguments can store the method, which is too late for this call.
+    const isAbsent =
+      lacksMethod === "until stored" ? emitNullishTest(builder, methodAt(access!, builder, receiver!)) : undefined;
     const selfOf = (self: SealedCall["self"]): IrValueId | undefined => {
       if (self === "own") return own!.self;
       return self && self === access?.expression ? receiver : self && source.value(self);
@@ -166,13 +172,14 @@ export function sealedCallLowering(
     const given = known.args === "own" ? own!.parameters : known.args.map(source.value);
     const run = ({ callable }: SealedTarget): IrValueId => runBody(builder, bodies.get(callable)!, self, given);
     const [first, ...others] = known.targets;
-    if (others.length === 0 && !known.mayLackMethod) return run(first!);
+    if (others.length === 0 && lacksMethod === "never") return run(first!);
     const result = commonStorage(known.targets.map(({ callable }) => bodies.get(callable)!.signature.result));
+    const throwAbsent = () => intoContent(builder, source.throwNotCallable(), result);
     const from = (index: number): IrValueId => {
       const target = known.targets[index];
-      if (!target) return intoContent(builder, source.throwNotCallable(), result);
+      if (!target) return throwAbsent();
       const ofTarget = () => intoContent(builder, run(target), result);
-      if (index === others.length && !known.mayLackMethod) return ofTarget();
+      if (index === others.length && lacksMethod !== "on others") return ofTarget();
       return builder.emitIfElseValue(
         isOneOf(builder, receiver!, target.receivers, shapes),
         ofTarget,
@@ -180,7 +187,10 @@ export function sealedCallLowering(
         result.type,
       );
     };
-    return fromContent(builder, from(0), result);
+    const called = isAbsent
+      ? builder.emitIfElseValue(isAbsent, throwAbsent, () => from(0), result.type, "then")
+      : from(0);
+    return fromContent(builder, called, result);
   };
 }
 

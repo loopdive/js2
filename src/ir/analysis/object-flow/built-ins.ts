@@ -65,6 +65,25 @@ const CONSTRUCTORS_BY_NAME = engineProperties("").filter((name) => enginePropert
 
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
+/** The owners of the prototypes that others than those of functions and plain objects inherit from. */
+const PARENTS: Readonly<Record<string, string>> = {
+  "%Iterator%.prototype": "Iterator",
+  "GeneratorFunction.prototype.prototype": "Iterator",
+  "AsyncGeneratorFunction.prototype.prototype": "AsyncIterator",
+};
+/** These constructors and their prototypes inherit from those of `Error`. */
+const ERROR_OF_A_KIND = /^(?:Aggregate|Eval|Range|Reference|Syntax|Type|URI)Error(?<suffix>(?:\.prototype)?)$/;
+
+/** What the built-in object at `path` inherits from; undefined for the end of the chain. */
+function parentOf(path: string): string | undefined {
+  if (path === "Object.prototype") return undefined;
+  const error = ERROR_OF_A_KIND.exec(path);
+  if (error) return `Error${error.groups!.suffix}`;
+  const isFunction = isEngineFunction(path) || path.endsWith("Function.prototype");
+  const owner = PARENTS[path] ?? (isFunction && path !== "Function.prototype" ? "Function" : "Object");
+  return `${owner}.prototype`;
+}
+
 /** Constructors that a call without `new` runs too, or runs alike. */
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
@@ -90,6 +109,8 @@ export class BuiltIns {
   /** Those where one of them called another, or itself. */
   readonly #reentered = new Set<ts.Node>();
   readonly #anyFunctions = new AnyFunctions(this);
+  /** The iterators, with the generator behind each that has one. */
+  readonly #iterators = new Map<AbstractObject, Generator | undefined>();
   readonly #rows = new Map<string, Row>(
     [ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) => Object.entries(table)),
   );
@@ -176,24 +197,49 @@ export class BuiltIns {
     const { machine } = this;
     const iterator = machine.objectAt(at, "iterator", {
       name: generator?.isAsync ? "AsyncGenerator" : generator ? "Generator" : "Iterator<any>",
-      prototype: generator?.prototype ?? this.prototype("Iterator"),
+      prototype: generator?.prototype ?? this.prototype("%Iterator%"),
       isIterable: true,
     });
     iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
+    this.#iterators.set(iterator, generator);
     for (const method of ["next", "return", "throw"]) {
-      const call: Code["call"] = (_, args) => {
-        if (method === "next") generator?.sent.add(argument(args, 0));
-        else if (method === "return") iterator.elements.add(argument(args, 0));
-        else machine.thrown.add(argument(args, 0));
-        const step = only(this.object(at, "step"));
-        machine.store(step, "value", join(iterator.elements, argumentsFrom(args, 0), UNDEFINED));
-        machine.store(step, "done", BOOLEAN);
+      const call: Code["call"] = (self, args) => {
+        const step = this.#step(method, self, args, at);
         return generator?.isAsync ? this.promise(at, step) : step;
       };
       machine.store(only(iterator), method, this.function(at, method, { call }));
+      if (iterator.inheritsChanged(method))
+        machine.store(only(iterator), method, open("method of the iterators that the file changes", at));
       iterator.always(method);
     }
     return only(iterator);
+  }
+
+  /** A method of the iterator made at `at` runs the iterator it is called on, which can be another one. */
+  #step(method: string, self: Known, args: Arguments, at: ts.Node): Known {
+    const { machine } = this;
+    const step = only(this.object(at, "step"));
+    // Any other receiver is looked into, and has no step to give.
+    const others = keep(self, (type) => typeof type === "string" || !this.#iterators.has(type));
+    machine.list(others, "receiver of an iterator's method", at);
+    for (const iterator of objectsOf(self)) {
+      if (!this.#iterators.has(iterator)) continue;
+      if (method === "next") this.#iterators.get(iterator)?.sent.add(argument(args, 0));
+      else if (method === "return") iterator.elements.add(argument(args, 0));
+      machine.store(step, "value", iterator.elements);
+    }
+    if (method === "throw") machine.thrown.add(argument(args, 0));
+    machine.store(
+      step,
+      "value",
+      join(
+        keep(self, () => false),
+        argumentsFrom(args, 0),
+        UNDEFINED,
+      ),
+    );
+    machine.store(step, "done", BOOLEAN);
+    return step;
   }
 
   /** Stores the own properties of `from`, as a spread does. */
@@ -226,11 +272,10 @@ export class BuiltIns {
   /** The built-in object at `path`, such as `Array.prototype`. */
   #object(path: string): AbstractObject {
     const isFunction = isEngineFunction(path);
-    const inheritsCall = path !== "Function.prototype" && (isFunction || path.endsWith("Function.prototype"));
-    const above = path === "Object.prototype" ? NONE : this.prototype(inheritsCall ? "Function" : "Object");
+    const parent = parentOf(path);
     return this.machine.objectAt(path, "built-in", {
       name: isFunction ? "Function" : path === "Array.prototype" ? ARRAY : OBJECT,
-      prototype: above,
+      prototype: parent === undefined ? NONE : only(this.#object(parent)),
       code: isFunction ? this.#code(path) : undefined,
       isBuiltIn: true,
       inherent: (name) => this.#property(path, name),

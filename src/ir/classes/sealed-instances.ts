@@ -12,26 +12,15 @@ import type { IrGlobalRef } from "../core/value-references.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
-import {
-  type ArraySource,
-  lowerArrayCall,
-  makeProvenArray,
-  ProvenArrayMember,
-  besideVectors,
-} from "./proven-array-sites.js";
+import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
+import { besideVectors, lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
 import type { SealedView } from "./sealed-facts.js";
+import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
-import { kept, type MemberSite, namedKey, prototypeSlot, type SealedHomes, SealedMember } from "./sealed-members.js";
-import {
-  BOOLEAN,
-  slotOf,
-  type SealedShape,
-  type SealedShapes,
-  type SealedSlot,
-  type SlotStorage,
-} from "./sealed-shapes.js";
+import { kept, type MemberSite, namedKey, type SealedHomes, SealedMember } from "./sealed-members.js";
+import { slotOf, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
@@ -154,16 +143,7 @@ export interface SealedSites {
   ): SlotStorage | undefined;
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
-  /**
-   * `value instanceof target` in a program with sealed instances. The generic walk knows the prototypes from the first
-   * one on, so an instance's is compared here, after the walk that also refuses a `target` that is no constructor.
-   */
-  isInstanceOf(
-    builder: IrFunctionBuilder,
-    value: IrValueId,
-    target: IrValueId,
-    readPrototype: () => IrValueId,
-  ): IrValueId;
+  readonly instanceTest: SealedInstanceTestLowering;
 }
 
 type Primitive = "number" | "boolean" | "string";
@@ -182,11 +162,14 @@ export function sealedSites(
 ): SealedSites {
   const { accesses, constructions } = facts;
   const arrays = besideVectors(facts.arrays, isVector);
-  const lowerCall = sealedCallLowering(facts.calls, shapes, bodies);
+  const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
+    new SealedMember(accesses.get(access)!, shapes, homes).present().read(builder, receiver),
+  );
   return {
     call: (call, builder, source) =>
       lowerCall(call, builder, source) ?? lowerArrayCall(call, builder, arrays, shapes, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
+    instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
     member(node) {
       const access = accesses.get(node);
       if (access) return new SealedMember(access, shapes, homes);
@@ -244,22 +227,6 @@ export function sealedSites(
         body && ((builder, instance, given) => runBody(builder, body, instance, given));
       const prototypeHome = homes.prototype(maker);
       return { ...shapes.of.get(maker)!, prototypeHome, run, ...rest };
-    },
-    isInstanceOf(builder, value, target, readPrototype) {
-      const { header } = shapes;
-      const generic = (operand: IrValueId) => builder.emitDynInstanceOf(operand, target);
-      const ofInstance = (): IrValueId => {
-        const prototype = prototypeSlot(builder, value, header);
-        const inherits = generic(prototype);
-        return builder.emitIfElseValue(
-          inherits,
-          () => inherits,
-          () => builder.emitDynEq(prototype, readPrototype(), { loose: false, negate: false }),
-          builder.typeOf(inherits),
-        );
-      };
-      const isInstance = builder.emitClassInstanceOf(value, header);
-      return builder.emitIfElseValue(isInstance, ofInstance, () => generic(value), BOOLEAN);
     },
   };
 }
