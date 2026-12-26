@@ -29,16 +29,20 @@ describe("#9576 what a program holds", () => {
 /** Without `http`, whose timers would keep the program going by themselves. */
 const NET = `import { createServer } from "node:net";
 const log = (...parts) => console.log(parts.map(String).join(" "));
-// Goes on only while the server does.
-let ticks = 0;
-const ticking = setInterval(() => { if (++ticks === 3) { clearInterval(ticking); log("ticked"); } }, 20);
+// Goes on only while the server does, which it closes behind the last client.
+let isLast = false;
+const ticking = setInterval(() => {
+  if (!isLast) return;
+  clearInterval(ticking);
+  server.close(() => log("closed"));
+}, 20);
 ticking.unref();
 let count = 0;
 const server = createServer((socket) => {
   const id = ++count;
   socket.on("close", (hadError) => {
     log("close", id, hadError);
-    if (id === 4) server.close(() => log("closed"));
+    if (id === 4) isLast = true;
   });
   socket.once("data", (bytes) => {
     log(id, bytes, socket.localPort > 0);
