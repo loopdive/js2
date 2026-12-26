@@ -28,6 +28,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
+import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
@@ -160,9 +161,11 @@ export function prepareSealedProgram(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-  { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
+  { codeStrictness, resolver }: Pick<ProgramDynamicContracts, "codeStrictness" | "resolver">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
+  const isOperator = (call: ts.CallExpression): boolean =>
+    realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
   /** The unit of the constructor, or the one around the literal. */
   const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
     const unit = isLiteral
@@ -190,7 +193,7 @@ export function prepareSealedProgram(
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
   const shapes = sealedShapes(facts, unitOf);
-  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict);
+  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();

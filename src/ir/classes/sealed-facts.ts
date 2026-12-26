@@ -17,6 +17,7 @@ import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
+import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { codeOf, fieldKey, type SealedCallable, sealedCallables, type SealedFunction } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
@@ -24,6 +25,8 @@ import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 import { PrivateNames } from "./sealed-private-names.js";
+
+export type Running = ReadonlyMap<SealedConstructor, SealedCallable>;
 
 /** A member access that instances of sealed constructors reach. */
 export interface SealedAccess {
@@ -34,7 +37,9 @@ export interface SealedAccess {
   readonly hasOtherReceivers: boolean;
   readonly mayBeNullish: boolean;
   /** (#9512) The getters that the read runs, by the receivers that have one. */
-  readonly getters: ReadonlyMap<SealedConstructor, SealedCallable>;
+  readonly getters: Running;
+  /** The setters that the store runs, by the receivers that have one. */
+  readonly setters: Running;
 }
 
 /** A `new` that makes an instance of a sealed constructor. */
@@ -54,6 +59,8 @@ export interface SealedConstruction {
 export type SealedArray = ArrayKind & {
   /** What a read under any index gives. */
   readonly element: FieldType;
+  /** Every index below it is in the vector at any time. */
+  readonly leastLength: number;
   readonly mayBeNullish: boolean;
 };
 
@@ -92,7 +99,7 @@ export interface SealedView {
 
 export interface SealedFacts extends SealedView {
   readonly constructors: readonly SealedConstructor[];
-  /** The code that a direct call, `new` or the read of a getter runs, each with what holds in its body. */
+  /** The code that a direct call, `new`, the read of a getter or the store of a setter runs, each with what holds in its body. */
   readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
   /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
   holdsScalar(local: ts.VariableDeclaration): boolean;
@@ -113,6 +120,8 @@ export interface SealedFacts extends SealedView {
 }
 
 const MOST_GENERAL = 4;
+
+const NONE_RUNS: Running = new Map();
 
 export function sealedFacts(known: KnownTypes): SealedFacts {
   const arrays = provenArrays(known);
@@ -198,14 +207,18 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     if (instances.length === 0 || key === undefined) return undefined;
     for (const instance of instances) constructors.reach(instance, key);
     const receivers = instances.map((instance) => constructors.of(instance)!);
-    const running = receivers.flatMap((maker) => {
-      const getter = maker.getters.get(key);
-      return getter ? [[maker, callables.of(getter)!] as const] : [];
-    });
+    const running = (accessor: "get" | "set"): Running =>
+      new Map(
+        receivers.flatMap((maker) => {
+          const fn = maker.accessors.get(key)?.[accessor];
+          return fn ? [[maker, callables.of(fn)!]] : [];
+        }),
+      );
     return {
       key,
       receivers,
-      getters: new Map(running),
+      getters: isStoreOnlyTarget(node) ? NONE_RUNS : running("get"),
+      setters: isStoreTarget(node) ? running("set") : NONE_RUNS,
       hasOtherReceivers: open !== undefined || [...types].filter((type) => !isNullish(type)).length > instances.length,
       mayBeNullish: open !== undefined || [...types].some(isNullish),
     };
@@ -216,13 +229,19 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     const { self } = functions.activation(node.parent);
     const receivers = objectsOf(self).flatMap((instance) => constructors.of(instance) ?? []);
     if (key === undefined || receivers.length === 0) return undefined;
-    return { key, receivers, getters: new Map(), hasOtherReceivers: false, mayBeNullish: false };
+    return { key, receivers, getters: NONE_RUNS, setters: NONE_RUNS, hasOtherReceivers: false, mayBeNullish: false };
   };
   const arrayAt = (node: ts.Expression): SealedArray | undefined => {
     const value = known.expression(node);
     const kind = arrays.kindOf(value);
-    const element = (): FieldType => layouts.typeOfValue(arrays.elementOf(value));
-    return kind && { ...kind, element: element(), mayBeNullish: [...value.types].some(isNullish) };
+    return (
+      kind && {
+        ...kind,
+        element: layouts.typeOfValue(arrays.elementOf(value)),
+        leastLength: arrays.leastLength(value),
+        mayBeNullish: [...value.types].some(isNullish),
+      }
+    );
   };
   const arrayCallAt = (call: ts.CallExpression) => {
     const method = arrays.methodAt(call);
@@ -309,8 +328,11 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
-    const reading = [...accesses.values()].flatMap(({ getters }) => [...getters.values()]);
-    for (const callable of [...called, ...constructing, ...reading]) addBody(callable);
+    const running = [...accesses.values()].flatMap(({ getters, setters }) => [
+      ...getters.values(),
+      ...setters.values(),
+    ]);
+    for (const callable of [...called, ...constructing, ...running]) addBody(callable);
   };
   addBodies(all);
   const reachesGeneral = ({ expression }: Access): boolean =>
