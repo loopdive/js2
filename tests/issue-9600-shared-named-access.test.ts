@@ -75,6 +75,18 @@ var child = Object.setPrototypeOf({}, proxy), grandchild = Object.setPrototypeOf
 var out = [read(child), read(grandchild), write(child, 8), read(child), often_foo(child)].join() + log.join();`,
     ],
     [
+      "a read and a write through a proxy that a literal or a class was linked to when it was made",
+      `${PROXY}${often("foo")}
+function read(o) { return o.foo; }
+function write(o, v) { "use strict"; o.foo = v; return o.foo; }
+function F() {}
+F.prototype = proxy;
+class B extends F {}
+var out = [{ __proto__: proxy, a: 1 }, B.prototype, new B(), { foo: 1 }].map(function (o) {
+  return [read(o), write(o, 8), read(o), often_foo(o)].join();
+}).join("|") + log.join();`,
+    ],
+    [
       "a write to a proxy and every other kind of receiver, in sloppy and in strict code",
       `${PROXY}${often("foo")}
 function sloppy(o, v) { o.foo = v; return o.foo; }

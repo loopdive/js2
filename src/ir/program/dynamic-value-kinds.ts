@@ -623,8 +623,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy or (#9722) a
  * function as its prototype, that makes it a value of the proxy kind, at any time after.
  */
-export const madeObjectKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
-  (program.objects.setsPrototypeOf || program.objects.linksFresh) && holdsFamily(program, "proxy")
+export const madeObjectKinds = ({ objects }: Pick<LegalizationProgram, "objects">): readonly CarrierKind[] =>
+  (objects.setsPrototypeOf || objects.linksFresh) && objects.realmFamilies.has("proxy")
     ? ["proxy", "object"]
     : ["object"];
 

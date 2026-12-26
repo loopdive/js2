@@ -1065,7 +1065,7 @@ export function programDynamicContracts(
         globals,
         allocations,
         // The selector's demand is read off the source units' lowering, before a derived helper is legalized
-        // (`legalizeDerived`): only this legalization may call it.
+        // (`legalizeDerived`): only this legalization may call it, or (#9600) a shared named access, which needs it.
         {
           ...legalizationProgram(),
           sharedNames,

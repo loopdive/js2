@@ -10,6 +10,7 @@ import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall, realmConstructorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER } from "./dynamic-value-types.js";
+import { madeObjectKinds } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 
 /** The parameters of each access's functions, before a call's arguments. */
@@ -65,8 +66,9 @@ export const sharesNamed = (b: MemberAccessBuilders, recv: IrValueId, name: stri
 };
 
 /**
- * `ordinary` where the receiver is an ordinary object, else the shared function of `access` on `args`. An object linked
- * to a proxy after it was made is of the proxy kind (#9401) and has the ordinary carrier, so that kind is asked first.
+ * `ordinary` where the receiver is an ordinary object, else the shared function of `access` on `args`. An object made
+ * ordinary and linked to a proxy is of the proxy kind and keeps the ordinary carrier, so that kind is asked first
+ * ({@link madeObjectKinds}).
  */
 export function ordinaryOrShared(
   b: MemberAccessBuilders,
@@ -82,5 +84,5 @@ export function ordinaryOrShared(
     return (r) => [realmCall(`js.object.${test}`, [instr.recv], holds), b.branch(holds, then, otherwise, r, b.carrier)];
   };
   const byCarrier = where("is-ordinary-carrier", ordinary, shared);
-  return (b.objects.setsPrototypeOf ? where("is-proxy", shared, byCarrier) : byCarrier)(result);
+  return (madeObjectKinds(b).includes("proxy") ? where("is-proxy", shared, byCarrier) : byCarrier)(result);
 }

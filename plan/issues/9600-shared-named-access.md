@@ -70,6 +70,6 @@ benchmark; ten other methods are within 11 percent. The speed guard shows no los
 With the limit at one, so that every program shares, the 805 proving programs all compile (one with other bytes) and 319
 test262 files that call such methods give main's verdicts.
 
-A review with fresh context found an abort where a proxy becomes an object's prototype after the object was made: such an
-object has the ordinary carrier. The site now asks for the proxy kind first. Constructors a site knows by name no longer
+A review with fresh context found an abort where an ordinary object has a proxy as its prototype (set later, by a
+literal's `__proto__` or by a class): such an object keeps the ordinary carrier. The site now asks for the proxy kind first. Constructors a site knows by name no longer
 share, because their access is shorter.

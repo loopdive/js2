@@ -454,7 +454,7 @@ export function namedAccessFunction(b: MemberAccessBuilders, instr: Call, { acce
   }
   const strict: MemberSet = { kind: "dyn.member_set", recv, key, value, result: null, resultType: null };
   const write: MemberSet = access === "write_ignore" ? { ...strict, sloppy: true } : strict;
-  return [...spelled, ...namedWrite(b, write, constant), b.intrinsic(instr, "js.value.undefined", [], instr.result!)];
+  return [...spelled, ...namedWrite(b, write, constant, instr.result!)];
 }
 
 /** The read of the constant key `name` off a receiver of one of `receiverKinds`. */
