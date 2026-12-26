@@ -272,14 +272,13 @@ export class ProgramFlow implements Machine {
     const sent = { listed: delegate ? [delegate.sent] : [] };
     const { audit, outside } = this;
     const values = [openPart(value)];
+    const changed = open("iteration that the file changes", at);
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
-    const addOther = (iterable: AbstractObject): void => {
-      if (this.builtIns.iteratesOtherwise(iterable)) values.push(open("iteration that the file replaces", at));
-    };
     for (const type of value.types) {
       if (type === "string") {
         values.push(STRING);
-        addOther(this.builtIns.prototypeOf("String"));
+        if (objectsOf(this.builtIns.prototype("String")).some((each) => this.#isIteratedAnew(each)))
+          values.push(changed);
       } else if (typeof type === "string")
         values.push(isPrimitive(type) ? NONE : open("element of an object that the file does not create", at));
       else {
@@ -288,7 +287,7 @@ export class ProgramFlow implements Machine {
         const method = this.read(iterable, SYMBOL, at);
         const known = objectsOf(method);
         const isOwn = ownObjects(method).length > 0;
-        if (!isOwn && (type.isIterable || known.length > 0)) addOther(type);
+        if (this.#isIteratedAnew(type)) values.push(changed);
         if (type.isIterable && !isOwn && !delegate) continue;
         // Next to the method that iterates a built-in, the open part stands for other symbols.
         const isBuiltIn = known.length > 0 && !isOwn;
@@ -304,6 +303,14 @@ export class ProgramFlow implements Machine {
       }
     }
     return join(...values);
+  }
+
+  /** Whether the file changes the method that iterates `iterable`, or the `next` of the iterators of the language. */
+  #isIteratedAnew(iterable: AbstractObject): boolean {
+    return (
+      [...iterable.chain()].some((each) => each.isBuiltIn && each.isChanged(SYMBOL)) ||
+      objectsOf(this.builtIns.prototype("Iterator")).some((each) => each.isChanged("next"))
+    );
   }
 
   // ── Calls ───────────────────────────────────────────────────────────────────────────────────────────────────────
