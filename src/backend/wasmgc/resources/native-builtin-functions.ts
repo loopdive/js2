@@ -258,6 +258,8 @@ interface Owner {
   readonly globals: readonly GlobalReservation[];
   readonly descriptorInventory: ReturnType<typeof nativeObjectDescriptorReservationInventory>;
   filled: boolean;
+  /** Its operand record, once a body has asked for it: the coordinates it holds are final by then. */
+  operands?: BuiltinFunctionPrototypeOperands;
 }
 const owners = new WeakMap<NativeBuiltinFunctionReservations, Owner>();
 const ext = { kind: "externref" } as const,
@@ -944,7 +946,8 @@ export function nativeBuiltinFunctionOperands(
   tx: PhysicalModuleReservations,
   pack: NativeBuiltinFunctionReservations,
 ): BuiltinFunctionPrototypeOperands {
-  return operands(tx, pack, current(tx, pack));
+  const owner = current(tx, pack);
+  return (owner.operands ??= operands(tx, pack, owner));
 }
 /** The global of the prototype `id`, which a realm that creates objects over it holds. */
 export function heldPrototype(objects: BuiltinFunctionPrototypeOperands["objects"], id: string): number {
@@ -1014,7 +1017,7 @@ export function fillNativeBuiltinFunctionResources(
   const owner = current(tx, pack);
   if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
   completedDependencies(tx, pack, owner);
-  const d = operands(tx, pack, owner),
+  const d = nativeBuiltinFunctionOperands(tx, pack),
     lookup = owner.dependencies.descriptorDependencies.storageDependencies.lookupDependencies;
   tx.fillGlobal(pack.globals.realm, [{ op: "object.null", type: pack.realmType.typeIndex }]);
   tx.fillGlobal(pack.globals.objectPrototype, [{ op: "value.null" }]);

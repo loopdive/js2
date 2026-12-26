@@ -79,6 +79,12 @@ export const TAG = {
 /** Which texts get a number, and how many numbers there are in each direction. */
 export const KEPT_TEXT = { longest: 40, most: 4096 } as const;
 
+/**
+ * (#9441) A module that moves its objects has this global: how many of its calls wait for the page, which may call the
+ * program meanwhile. No variable of a program can have the name.
+ */
+export const CALLS_WAITING = "page:calls-waiting";
+
 /** The capability `page@1` as an embedder provides it. */
 export const EMBEDDER_PAGE = {
   capabilityId: "page",

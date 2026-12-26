@@ -1,13 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9352) Linear memory gives back the values that crossed for a call, and nothing that the program still holds. */
-import { JSDOM } from "jsdom";
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile, type CompileResult } from "../src/index.js";
-import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
-import { TEXT_MEMORY } from "../src/shared/contracts/text-copy-abi.js";
-import { VALUE_BRIDGE_PREFIX } from "../src/shared/contracts/value-bridge-abi.js";
-
-type Api = Record<string, (...args: any[]) => any>;
+import { linearProgramOnPage, type LoadedProgram } from "./helpers/linear-page-program.js";
 
 const PROGRAM = `
 const kept = [];
@@ -47,30 +41,10 @@ export function aroundNumber(n: number): number { return around("n" + n).length;
 `;
 
 describe("#9352 values that crossed on linear memory", () => {
-  let result: CompileResult;
+  let load: () => LoadedProgram;
   beforeAll(async () => {
-    result = await compile(PROGRAM, {
-      fileName: "program.ts",
-      ir: true,
-      target: "linear",
-      skipSemanticDiagnostics: true,
-    });
-    expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+    load = await linearProgramOnPage(PROGRAM);
   }, 60_000);
-
-  function load() {
-    const root = new JSDOM("<main></main>").window.document.querySelector("main")!;
-    const imports = buildCompiledImports(result, {}, { domRoot: root });
-    const module = new WebAssembly.Module(result.binary as BufferSource);
-    const instance = new WebAssembly.Instance(module, imports as unknown as WebAssembly.Imports);
-    imports.setInstance!(instance);
-    const memory = instance.exports[VALUE_BRIDGE_PREFIX + TEXT_MEMORY] as WebAssembly.Memory;
-    return {
-      api: wrapCompiledExports(result, instance) as Api,
-      button: root.querySelector("button")!,
-      bytes: () => memory.buffer.byteLength,
-    };
-  }
 
   const LONG = "0123456789abcdef".repeat(1024);
 
