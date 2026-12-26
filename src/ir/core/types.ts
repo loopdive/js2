@@ -287,6 +287,11 @@ export interface IrClassShape {
    * `super`-free instance methods, never its constructor or accessors.
    */
   readonly rootStructHeritage?: true;
+  /**
+   * (#9480) Present only where an instance is no struct but a fixed number of such elements, which nothing stores to
+   * once `vec.new_fixed` has made it. It has no fields, no parent and no `class.new`; `vec.len` and `vec.get` read it.
+   */
+  readonly elements?: IrType;
 }
 
 export type IrType =

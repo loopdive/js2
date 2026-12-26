@@ -3,7 +3,7 @@
 // #9482 — the Temporal library compiles as a library of its own, the form in which the `js2` executable ships it.
 import { expect, it } from "vitest";
 import { withoutUnusedFunctions } from "../scripts/lib/temporal-library.mjs";
-import { TEST262_REALM_LIBRARIES } from "../scripts/test262-realm-libraries.mjs";
+import { TEMPORAL_LIBRARY } from "../src/compiler/temporal-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
 
 it("leaves out the functions that nothing names, also those only such a function names", () => {
@@ -14,6 +14,5 @@ it("leaves out the functions that nothing names, also those only such a function
 });
 
 it("compiles the library", { timeout: 480_000 }, async () => {
-  const { text } = TEST262_REALM_LIBRARIES.find(({ library }) => library.name === "temporal")!;
-  expect((await storedLibrary(text, "mjs")).length).toBeGreaterThan(0);
+  expect((await storedLibrary(TEMPORAL_LIBRARY.text, "mjs")).length).toBeGreaterThan(0);
 });

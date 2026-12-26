@@ -9,7 +9,7 @@ import { INTL_LOCALES, INTL_PARTS } from "../stdlib/generated/intl-library.js";
 import { ts } from "../ts-api.js";
 import type { RealmLibrarySupply } from "./realm-library-supply.js";
 
-const INTL = "Intl";
+export const INTL = "Intl";
 /** The members of Intl that not every program with the library gets. */
 export const INTL_MEMBERS: readonly string[] = [
   ...new Set(INTL_PARTS.flatMap(({ members }) => members.split(" "))),
@@ -111,6 +111,46 @@ function passesLocale(name: ts.Identifier): boolean {
   const { expression, arguments: values } = parent.parent;
   const passed = name.text === "localeCompare" ? values.slice(1) : values;
   return expression === parent && passed.some((value) => !(ts.isIdentifier(value) && value.text === "undefined"));
+}
+
+/** The argument that names the locales of a call or `new` of a type of Intl, or of a method with a locale. */
+function localeArgument(call: ts.CallExpression | ts.NewExpression): ts.Expression | undefined {
+  const { expression, arguments: values } = call;
+  if (!ts.isPropertyAccessExpression(expression)) return undefined;
+  const { name, expression: object } = expression;
+  const isType = ts.isIdentifier(object) && object.text === INTL && INTL_MEMBERS.includes(name.text);
+  if (!isType && !LOCALE_METHODS.has(name.text)) return undefined;
+  return values?.[name.text === "localeCompare" ? 1 : 0];
+}
+
+/** An argument with locales that Intl may lack the data for: `at` a tag it has none for, or one known only at run time. */
+export interface MissingLanguage {
+  readonly at: ts.Expression;
+  readonly tag?: string;
+}
+
+/**
+ * Where `sources` may ask Intl for a language that they do not get. ECMA-402 gives such a program the default locale
+ * (LookupMatchingLocaleByPrefix), so it runs, in English. Of the places whose tag is known only at run time the first.
+ */
+export function missingLanguages(sources: readonly ts.SourceFile[]): readonly MissingLanguage[] {
+  const found: MissingLanguage[] = [];
+  const judge = (locales: ts.Expression): void => {
+    const tags = ts.isArrayLiteralExpression(locales) ? [...locales.elements] : [locales];
+    const [first] = tags;
+    if (!first || (ts.isIdentifier(first) && first.text === "undefined")) return;
+    // Of several tags the first with data is taken.
+    if (tags.some((tag) => ts.isStringLiteralLike(tag) && localeOfTag(tag.text) !== undefined)) return;
+    if (ts.isStringLiteralLike(first)) found.push({ at: first, tag: first.text });
+    else if (found.every(({ tag }) => tag !== undefined)) found.push({ at: first });
+  };
+  const visit = (node: ts.Node): void => {
+    const locales = ts.isCallExpression(node) || ts.isNewExpression(node) ? localeArgument(node) : undefined;
+    if (locales) judge(locales);
+    ts.forEachChild(node, visit);
+  };
+  sources.forEach(visit);
+  return found;
 }
 
 /** The locale methods that `sources` call with a locale. Such a program gets the library also without naming Intl. */
