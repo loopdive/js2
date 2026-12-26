@@ -170,12 +170,10 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
   for (const row of rows) {
     const cols = ALL_STRATEGIES.map((s) => {
       const r = row.results.get(s);
-      // Four distinct states, and conflating any two of them is a bug that has
+      // Three distinct states, and conflating any two of them is a bug that has
       // already shipped once: "—" not applicable (#3904), "FAILED" ran and broke
-      // (#3904), "⚠" measured but the number is impossible (#3898), "PAUSED"
-      // waits for a capability (#8054).
+      // (#3904), "⚠" measured but the number is impossible (#3898).
       if (!r) return "—"; // deliberately skipped / not applicable
-      if (r.pausedUntil) return `PAUSED (${r.pausedUntil})`;
       if (!isMeasured(r)) return "FAILED";
       return r.implausible ? `⚠ ${fmtMs(r.medianMs)}` : fmtMs(r.medianMs);
     });

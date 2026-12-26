@@ -1,10 +1,11 @@
 ---
 id: 6649
 title: "standalone RegExp capture results: route dynamic string `index` / `input` reads through the existing physical metadata reader"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-20
-updated: 2026-09-20
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -291,3 +292,7 @@ sites, including block, conditional, and captured returns. It must not add an
 identity-map peephole or a checker-only arbitrary widening. This context is
 owned by #6648's residual handoff and is deliberately neither implemented nor
 counted as #6649 acceptance.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6009 (`1ed7978413`, 2026-09-20); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

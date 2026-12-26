@@ -321,7 +321,7 @@ describe("#2949 verifier rules for dynamic", () => {
       2,
     );
     const errors = verifyIrFunction(f);
-    expect(errors.some((e) => /operand is dynamic — requires an explicit unbox/.test(e.message))).toBe(true);
+    expect(errors.some((e) => /operand is dynamic — scalar ops require an explicit unbox/.test(e.message))).toBe(true);
   });
 });
 

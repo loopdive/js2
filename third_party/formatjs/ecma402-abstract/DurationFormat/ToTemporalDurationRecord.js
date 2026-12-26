@@ -1,5 +1,6 @@
 import { arraySome } from "#packages/ecma262-abstract/intrinsics.js";
 import { ToDurationRecord } from "#packages/ecma402-abstract/DurationFormat/ToDurationRecord.js";
+import { parseTemporalDurationString } from "../../../../src/stdlib/temporal/duration-parse.js";
 const fields = [
 	"years",
 	"months",
@@ -17,13 +18,12 @@ const readers = [];
 export function registerTemporalDurationNamespace(namespace) {
 	const constructor = namespace?.Duration;
 	if (!constructor || arraySome(readers, (reader) => reader.constructor === constructor)) return;
-	const from = constructor.from, prototype = constructor.prototype;
-	if (typeof from !== "function" || prototype === null || typeof prototype !== "object" && typeof prototype !== "function") return;
+	const prototype = constructor.prototype;
+	if (prototype === null || typeof prototype !== "object" && typeof prototype !== "function") return;
 	const getters = fields.map((field) => Object.getOwnPropertyDescriptor(prototype, field)?.get);
 	if (arraySome(getters, (getter) => typeof getter !== "function")) return;
 	readers.push({
 		constructor,
-		from,
 		getters
 	});
 }
@@ -31,10 +31,7 @@ const temporal = globalThis.Temporal;
 if (temporal) registerTemporalDurationNamespace(temporal);
 // https://tc39.es/proposal-temporal/#sec-Intl.DurationFormat.prototype.format
 export function ToTemporalDurationRecord(input) {
-	if (typeof input === "string" && readers.length) {
-		const reader = readers[readers.length - 1];
-		input = apply(reader.from, reader.constructor, [input]);
-	}
+	if (typeof input === "string") return ToDurationRecord(parseTemporalDurationString(input));
 	if (input !== null && (typeof input === "object" || typeof input === "function")) {
 		// Temporal comparison §15.10.1 / §15.10.2 step3: brand probes use a private List.
 		// https://tc39.es/proposal-temporal/#sec-Intl.DurationFormat.prototype.format

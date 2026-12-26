@@ -29,12 +29,12 @@ function copyArtifacts() {
 }
 
 describe("npm-compat promotion artifact validation", () => {
-  const timings = (path: string) => path.endsWith("-perf.json");
+  const report = (path: string) => path.endsWith("npm-compat.json");
 
   it("recognizes only a complete generated diff", () => {
     expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS)).toBe(true);
     expect(isNpmCompatPromotionOnly([...NPM_COMPAT_PROMOTION_ARTIFACTS, "src/index.ts"])).toBe(false);
-    for (const missing of NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !timings(path))) {
+    for (const missing of NPM_COMPAT_PROMOTION_ARTIFACTS.filter(report)) {
       expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => path !== missing))).toEqual({
         touchesArtifacts: true,
         complete: false,
@@ -48,9 +48,11 @@ describe("npm-compat promotion artifact validation", () => {
     });
   });
 
-  it("a refresh that timed no package leaves the timings unchanged (#8913)", () => {
-    expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !timings(path)))).toBe(true);
-    expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter(timings)).complete).toBe(false);
+  it("a refresh may change the report alone (#8913, #9739)", () => {
+    expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS.filter(report))).toBe(true);
+    expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !report(path))).complete).toBe(
+      false,
+    );
   });
 
   it("accepts the committed report, mirrors, timings, and provenance", () => {

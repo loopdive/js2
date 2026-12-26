@@ -9,7 +9,7 @@
  * it reaches (`carrier-kind-flow.ts`), and a Boolean that is only tested is the test.
  */
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { nativeStringMethod } from "./builtin-prototype-keys.js";
 import type { CallAnswer } from "./carrier-kind-flow.js";

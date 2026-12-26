@@ -99,6 +99,10 @@ export function identifierValueSymbol(checker: ts.TypeChecker, identifier: ts.Id
     : (checker.getSymbolAtLocation(identifier) ?? withBodyReferenceSymbol(identifier, checker));
 }
 
+/** `symbol`, or the one that it imports. */
+export const importedSymbol = (checker: ts.TypeChecker, symbol: ts.Symbol | undefined): ts.Symbol | undefined =>
+  symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
+
 /** True for a compound assignment operator whose write-back is ToNumeric (`-=`, `**=`, `|=`, …). */
 export function isNumericCompoundAssignment(operator: ts.SyntaxKind): boolean {
   return NUMERIC_COMPOUND_ASSIGNMENTS.has(operator);
@@ -541,10 +545,10 @@ function writeRootOf(node: ts.Expression): ts.Node | undefined {
   }
 }
 
-/** Whether code under `node` stores into an identifier `name`, whichever binding that is. */
-export const isStoredInto = (node: ts.Node, name: string): boolean =>
-  identifierWritesOf(node).some(({ target }) => target.text === name) ||
-  ts.forEachChild(node, (child) => isStoredInto(child, name)) === true;
+/** Whether code under `node` stores into an identifier `name`, whichever binding that is, apart from `declared`. */
+export const isStoredInto = (node: ts.Node, name: string, declared?: ts.Node): boolean =>
+  identifierWritesOf(node).some(({ target }) => target.text === name && target !== declared) ||
+  ts.forEachChild(node, (child) => isStoredInto(child, name, declared)) === true;
 
 /**
  * True when `target` — any expression, a member access included — is stored

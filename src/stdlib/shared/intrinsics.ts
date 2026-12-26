@@ -6,6 +6,7 @@
 const apply = Reflect.apply;
 const dateGetTime = Date.prototype.getTime;
 const rangeErrorClass = RangeError;
+const stringIndexOf = String.prototype.indexOf;
 const stringSlice = String.prototype.slice;
 const typeErrorClass = TypeError;
 const weakMapGet = WeakMap.prototype.get;
@@ -20,6 +21,11 @@ export function call(target: Function, thisValue: unknown, argumentsList: readon
 /** The part of `text` from `start` up to `end`. */
 export function sliceText(text: string, start: number, end: number): string {
   return apply(stringSlice, text, [start, end]);
+}
+
+/** The first position of `part` in `text` from `start` on, or -1. */
+export function positionOf(text: string, part: string, start: number): number {
+  return apply(stringIndexOf, text, [part, start]);
 }
 
 /** The internal slots of one type, by object. */
@@ -59,8 +65,25 @@ export const defineProperty = Object.defineProperty;
 export const bigInt = BigInt;
 export const dateNow = Date.now;
 export const datePrototype: object = Date.prototype;
+export const ITERATOR: typeof Symbol.iterator = Symbol.iterator;
 export const TO_PRIMITIVE: typeof Symbol.toPrimitive = Symbol.toPrimitive;
 export const TO_STRING_TAG: typeof Symbol.toStringTag = Symbol.toStringTag;
+
+/** The attributes of a property that {@link createDataProperty} creates. Without a prototype, so that the program can add none. */
+const property = createObject(null);
+property.writable = property.enumerable = property.configurable = true;
+
+/** CreateDataProperty. */
+export function createDataProperty(target: object, key: PropertyKey, value: unknown): void {
+  property.value = value;
+  defineProperty(target, key, property);
+  property.value = undefined;
+}
+
+/** CreateDataProperty at the end of `list`. An assignment would run a setter of `Array.prototype`. */
+export function append<T>(list: T[], value: T): void {
+  createDataProperty(list, list.length, value);
+}
 
 export function rangeError(message: string): RangeError {
   return new rangeErrorClass(message);

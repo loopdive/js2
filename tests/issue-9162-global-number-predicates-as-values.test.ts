@@ -28,5 +28,11 @@ var out = [isNaN, isFinite].map(function (f) { return [name(f, Symbol()), name(f
       `var fs = [isNaN, Number.isNaN, isFinite, Number.isFinite];
 var out = ["x", NaN, "1", 1].map(function (v) { return fs.map(function (f) { return f(v); }).join(); }).join("|");`,
     ],
+    [
+      "(#9557) a built-in called through a variable, beside a text that names a global function",
+      `var define = Object.defineProperty, names = ["parseInt", "isNaN"], o = {};
+define(o, "a", { get: function () { return names.length; } });
+var out = String(o.a);`,
+    ],
   ])("%s", (_name, body) => agrees(body));
 });

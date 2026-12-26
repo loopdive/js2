@@ -66,7 +66,7 @@ every unproven local on the Prepared path (#8941): only one that later takes a v
 - 805 of 805 programs of `scripts/prepared-byte-identity.mts` have the bytes of the base.
 - The same programs with the inferred types hidden: 776 compile, as many as with them. In 771 of these every function
   runs, in 5 one is replaced by an abort.
-- `tests/issue-9382-own-local-types.test.ts` runs 11 programs on both backends with the types hidden. On the base, 9 of its 33
+- `tests/issue-9382-own-local-types.test.ts` runs 12 programs on both backends with the types hidden. On the base, 9 of its 33
   rows fail.
 - The legacy pipeline (`ir: false`) ends the same way for 537 of those programs, two thirds of them: 534 with the same bytes,
   3 with the same error.
@@ -75,6 +75,8 @@ every unproven local on the Prepared path (#8941): only one that later takes a v
 - A review with fresh context found a defect, fixed here with a test: `let z = true + 5; z = "text"` compiled before, by
   way of the box, and no longer did, nor did `z = a && b` over values without a type. 126 small programs from that review answer as on the base, one that stopped there
   now runs.
+
+- After the merge with #9534 (names in a pattern are locals), such a name asks its stores in the same way.
 
 ## Not done
 

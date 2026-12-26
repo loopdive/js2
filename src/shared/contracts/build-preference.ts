@@ -7,18 +7,26 @@
  */
 export type BuildPreference = "fast" | "compact" | "quick-build";
 
+/**
+ * (#8495) `CompileOptions.laneWidth`: how many bits run side by side in a loop whose iterations are independent. Wasm has
+ * 128. `"open"`: whoever compiles the module further decides, for a processor whose vectors may be wider.
+ */
+export type LaneWidth = 128 | "open";
+
 export interface BuildLimits {
   /** (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. */
   readonly optimizes: boolean;
-  /** Whether a nest of number loops runs four outer iterations at once, beside the loop for the rest. */
-  readonly jamsLoops: boolean;
+  /** Whether a loop over numbers may run several iterations at once, beside the loop for the rest. */
+  readonly groupsIterations: boolean;
   /** How many levels of its calls of itself a small function takes into its own body (#9381). */
   readonly recursionLevels: number;
+  /** Whether a function gets a version for the kinds that its parameters seem to have (#9569). */
+  readonly guessesParameters: boolean;
   /** Whether Binaryen optimizes for size (`-Oz`) whatever the level says. */
   readonly shrinks: boolean;
   /** Instructions of the greatest function without loops or calls that Binaryen copies to every caller. */
   readonly copiedCallee: number;
-  /** Whether a module on linear memory tells the engine which side of a branch is the usual one (#8977). */
+  /** Whether a module tells the engine which side of a branch is the usual one (#8977, #9460). */
   readonly hintsBranches: boolean;
   /** Whether functions that nobody calls make V8 inline as much as it can (#9403). */
   readonly fillsInliningBudget: boolean;
@@ -27,8 +35,9 @@ export interface BuildLimits {
 /** 20 is Binaryen's own default. */
 const BALANCED: BuildLimits = Object.freeze({
   optimizes: true,
-  jamsLoops: true,
+  groupsIterations: true,
   recursionLevels: 3,
+  guessesParameters: true,
   shrinks: false,
   copiedCallee: 20,
   hintsBranches: true,
@@ -39,8 +48,9 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
   fast: Object.freeze({ ...BALANCED, copiedCallee: 50 }),
   compact: Object.freeze({
     ...BALANCED,
-    jamsLoops: false,
+    groupsIterations: false,
     recursionLevels: 0,
+    guessesParameters: false,
     shrinks: true,
     hintsBranches: false,
     fillsInliningBudget: false,

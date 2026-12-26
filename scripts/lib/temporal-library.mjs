@@ -15,6 +15,7 @@ export const SHARED_MODULES = [
   "shared/ascii",
   "shared/get-option",
   "shared/mathematical",
+  "shared/table",
 ];
 
 export const TEMPORAL_MODULES = [
@@ -25,10 +26,23 @@ export const TEMPORAL_MODULES = [
   "temporal/units",
   "temporal/rounding",
   "temporal/iso-format",
+  "temporal/month-code",
   "temporal/options",
   "temporal/time-duration",
   "temporal/time-record",
   "temporal/iso-calendar",
+  "temporal/calendars/calendar-system",
+  "temporal/calendars/eras",
+  "temporal/calendars/solar-calendars",
+  "temporal/calendars/hebrew-calendar",
+  "temporal/calendars/umalqura-table",
+  "temporal/calendars/islamic-calendars",
+  "temporal/calendars/lunisolar-tables",
+  "temporal/calendars/lunisolar-calendars",
+  "temporal/calendars/registry",
+  "temporal/calendars/arithmetic",
+  "temporal/calendars/resolution",
+  "temporal/calendar-getters",
   "temporal/text-cursor",
   "temporal/duration-parse",
   "temporal/duration-record",
@@ -39,6 +53,8 @@ export const TEMPORAL_MODULES = [
   "temporal/iso-parse",
   "temporal/calendar-id",
   "temporal/epoch",
+  "temporal/time-zone-data",
+  "temporal/named-time-zone",
   "temporal/time-zone",
   "temporal/to-temporal-time",
   "temporal/zoned-format",
@@ -80,7 +96,33 @@ export function linkedModule(name) {
     .replace(/^export /gm, "");
 }
 
+/** How often each name stands in `node`. */
+function countNames(node, counts = new Map()) {
+  if (ts.isIdentifier(node)) counts.set(node.text, (counts.get(node.text) ?? 0) + 1);
+  ts.forEachChild(node, (child) => void countNames(child, counts));
+  return counts;
+}
+
+/**
+ * (#9482) `text` without the functions that nothing in it names, such as a shared one that only another library uses. The
+ * types proven for a library are those of the code that can run, so a function that never does may not fit them.
+ */
+export function withoutUnusedFunctions(text) {
+  const { statements } = ts.createSourceFile("library.js", text, ts.ScriptTarget.ESNext);
+  const counts = new Map();
+  for (const statement of statements) countNames(statement, counts);
+  const used = statements.filter((each) => !ts.isFunctionDeclaration(each) || counts.get(each.name.text) > 1);
+  if (used.length === statements.length) return text;
+  return withoutUnusedFunctions(used.map((each) => text.slice(each.pos, each.end)).join(""));
+}
+
 /** The library, which declares the binding `Temporal`. */
 export function linkedTemporalLibrary() {
-  return TEMPORAL_MODULES.map(linkedModule).join("");
+  return withoutUnusedFunctions(TEMPORAL_MODULES.map(linkedModule).join(""));
 }
+
+/** The library as a program takes it: a script that defines the global `Temporal`. */
+export const temporalGlobalLibrary = () => `${linkedTemporalLibrary()}
+const realm = globalThis;
+Object.defineProperty(realm, "Temporal", { value: Temporal, writable: true, enumerable: false, configurable: true });
+`;

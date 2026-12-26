@@ -6,15 +6,25 @@
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
 import { ts } from "../../ts-api.js";
 import { isNumber, isPrimitive, type Known, type Type } from "../analysis/object-flow/known.js";
-import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types.js";
+import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
 import { isDeclaredNumber } from "./number-parameters.js";
 
 /** The flow over a file whose proven parameters are declared. `checker` answers what names mean. */
-export const declaredFlow = (source: ts.SourceFile, checker: ts.TypeChecker, isScript?: boolean): KnownTypes =>
-  knownTypes(source, checker, { proven: annotatedPrimitive, isScript });
+export const declaredFlow = (
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  assumptions: Pick<Assumptions, "isScript" | "guardsKeys">,
+): KnownTypes | undefined => knownTypesInTime(source, checker, { ...assumptions, proven: annotatedPrimitive });
 
-export function foundTypes(flow: KnownTypes): FoundTypes {
+const NOTHING_FOUND: FoundTypes = {
+  ofValue: () => undefined,
+  ofDeclaration: () => undefined,
+  ofResult: () => undefined,
+};
+
+export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
+  if (!flow) return NOTHING_FOUND;
   const startsWithValue = (declaration: ts.Declaration | undefined): boolean =>
     declaration !== undefined &&
     ts.isVariableDeclaration(declaration) &&

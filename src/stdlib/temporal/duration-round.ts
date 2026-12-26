@@ -57,6 +57,7 @@ import {
   addZonedDateTime,
   differenceZonedDateTimeWithRounding,
   differenceZonedDateTimeWithTotal,
+  largestTimeUnit,
 } from "./zoned-arithmetic.js";
 
 function rejectCalendarUnit(unit: TemporalUnit): void {
@@ -168,7 +169,8 @@ export function roundDuration(duration: DurationRecord, roundTo: unknown): Durat
   const { relativeTo, largestUnit, rounding } = getDurationRoundSettings(existingLargestUnit, roundTo);
   if (relativeTo !== undefined) {
     const { date, time } = roundRelativeTo(duration, relativeTo, largestUnit, rounding);
-    return temporalDurationFromInternal(date, time, largestUnit);
+    const isZoned = relativeTo.zoned !== undefined;
+    return temporalDurationFromInternal(date, time, isZoned ? largestTimeUnit(largestUnit) : largestUnit);
   }
   rejectCalendarUnit(existingLargestUnit);
   rejectCalendarUnit(largestUnit);

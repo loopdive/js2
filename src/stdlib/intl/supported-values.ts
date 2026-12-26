@@ -1,9 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — Intl.supportedValuesOf. A value is supported if a constructor of Intl can use it.
-import { rangeError, sliceText } from "../shared/intrinsics.js";
-import { append, positionOf } from "./intrinsics.js";
+import { rangeError } from "../shared/intrinsics.js";
+import { splitList } from "../shared/table.js";
 import { CURRENCIES, TIME_ZONES } from "./supported-lists.js";
+
+/** AvailableCalendars: the ones that src/stdlib/temporal/calendars computes, and iso8601. */
+const CALENDARS =
+  "buddhist,chinese,coptic,dangi,ethioaa,ethiopic,gregory,hebrew,indian,islamic-civil,islamic-tbla,islamic-umalqura,iso8601,japanese,persian,roc";
 
 /** AvailableNumberingSystems: the ones with a digit for a digit (ECMA-402, table 4). */
 const NUMBERING_SYSTEMS =
@@ -15,8 +19,8 @@ const UNITS =
 
 /** The values of `key`, separated by commas. */
 function supportedValues(key: string): string {
-  if (key === "calendar") return "gregory,iso8601";
-  if (key === "collation") return "eor";
+  if (key === "calendar") return CALENDARS;
+  if (key === "collation") return "compat,eor,phonebk,pinyin,searchjl,stroke,trad";
   if (key === "currency") return CURRENCIES;
   if (key === "numberingSystem") return NUMBERING_SYSTEMS;
   if (key === "timeZone") return TIME_ZONES;
@@ -27,14 +31,6 @@ function supportedValues(key: string): string {
 /** A method, because a built-in function is no constructor. */
 export const { supportedValuesOf } = {
   supportedValuesOf(key: unknown): string[] {
-    const text = supportedValues(`${key}`);
-    const values: string[] = [];
-    for (let start = 0; start < text.length; ) {
-      const comma = positionOf(text, ",", start);
-      const end = comma < 0 ? text.length : comma;
-      append(values, sliceText(text, start, end));
-      start = end + 1;
-    }
-    return values;
+    return splitList(supportedValues(`${key}`), ",");
   },
 };

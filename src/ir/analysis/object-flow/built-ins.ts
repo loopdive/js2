@@ -5,6 +5,7 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import {
+  ARRAY,
   From,
   BOOLEAN,
   isNumber,
@@ -33,7 +34,6 @@ import {
   type Code,
   INDEX,
   type Key,
-  type Shape,
   SYMBOL,
 } from "./objects.js";
 import { GLOBAL_OBJECT } from "./audit.js";
@@ -49,6 +49,7 @@ import { Runs } from "./built-ins/runs.js";
 import { STRINGS } from "./built-ins/strings.js";
 import { convertedBy } from "./conversions.js";
 import { engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
+import { Fact } from "./facts.js";
 import type { Machine } from "./machine.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
@@ -56,7 +57,7 @@ const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice)$|^Promise\.(?!prototype\.catch)/;
 
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
-const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
+const NOTHING_OF_ITS_OWN = /^Object\.prototype$/;
 
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
@@ -84,6 +85,7 @@ export class BuiltIns {
   readonly #running: ts.Node[] = [];
   /** Those where one of them called another, or itself. */
   readonly #reentered = new Set<ts.Node>();
+  readonly #isReentered: Fact;
   readonly #anyFunctions = new AnyFunctions(this);
   readonly #rows = new Map<string, Row>(
     [ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) => Object.entries(table)),
@@ -95,6 +97,7 @@ export class BuiltIns {
     readonly keysAt: (at: ts.Node | undefined, index: number, value: Known) => readonly Key[],
   ) {
     this.runs = new Runs(machine);
+    this.#isReentered = new Fact(machine.growth);
     for (const [result, owners] of RESULTS)
       for (const [owner, names] of Object.entries(owners))
         for (const name of names.split(" ")) this.#rows.set(owner ? `${owner}.${name}` : name, result);
@@ -105,8 +108,8 @@ export class BuiltIns {
     if (name === GLOBAL_OBJECT) return this.globalObject(this.source);
     // Not every host has it.
     if (HOST_NAMES.has(name)) return join(this.globalObject(this.source), UNDEFINED);
-    const kind = engineProperty("", name) ?? engineProperty("Object.prototype", name);
-    return kind === undefined ? undefined : this.#value(name, kind);
+    const kind = engineProperty("", name);
+    return kind === undefined ? this.#property("Object.prototype", name) : this.#value(name, kind);
   }
 
   globalObject(at: ts.Node): Known {
@@ -135,7 +138,7 @@ export class BuiltIns {
 
   #arrayAs(role: string, at: ts.Node, elements: readonly Known[]): Known {
     const array = this.machine.objectAt(at, role, {
-      name: "any[]",
+      name: ARRAY,
       prototype: this.prototype("Array"),
       isIterable: true,
     });
@@ -222,7 +225,7 @@ export class BuiltIns {
     const inheritsCall = path !== "Function.prototype" && (isFunction || path.endsWith("Function.prototype"));
     const above = path === "Object.prototype" ? NONE : this.prototype(inheritsCall ? "Function" : "Object");
     return this.machine.objectAt(path, "built-in", {
-      name: isFunction ? "Function" : path === "Array.prototype" ? "any[]" : OBJECT,
+      name: isFunction ? "Function" : path === "Array.prototype" ? ARRAY : OBJECT,
       prototype: above,
       code: isFunction ? this.#code(path) : undefined,
       isBuiltIn: true,
@@ -332,13 +335,15 @@ export class BuiltIns {
     }
     this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
     this.#convert(path, self, args, at);
-    if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
     // The callbacks of a promise run later.
     const { clock } = this.machine;
     return clock.at(
       clock.now,
       () => {
-        if (this.#running.includes(at)) this.#reentered.add(at);
+        if (this.#running.includes(at) && !this.#reentered.has(at)) {
+          this.#reentered.add(at);
+          this.#isReentered.changed();
+        }
         this.#running.push(at);
         const result = this.runs.run(path, call, (each) => this.#result(path, each));
         this.#running.pop();
@@ -359,6 +364,7 @@ export class BuiltIns {
   /** The place calls the function itself, and nothing that calls it with other arguments. */
   isCalledDirectly(path: string, { at }: Call): boolean {
     const callee = (at as Partial<ts.CallExpression>).expression;
+    this.#isReentered.read();
     const { types } = callee ? this.machine.valueAt(callee) : NONE;
     return !this.#reentered.has(at) && types.size > 0 && [...types].every((type) => pathOf(type) === path);
   }
@@ -371,6 +377,7 @@ export class BuiltIns {
   #result(path: string, call: Call): Known {
     const { self, args, at } = call;
     const { machine } = this;
+    if (path.startsWith("RegExp.prototype.")) machine.store(self, "lastIndex", NUMBER);
     const row = this.#rows.get(path);
     const makesAnother = MAKES_ANOTHER.test(path);
     const maker = makesAnother ? this.#maker(path, self, at) : NONE;

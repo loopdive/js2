@@ -1,9 +1,10 @@
 ---
 id: 1350
 title: "spec gap: ArrayBuffer resizable + TypedArray detached-buffer guards (100 + 39 test262 fails) — DUPLICATE of #1645"
-status: blocked
+status: wont-fix
+completed: 2026-12-25
 created: 2026-05-08
-updated: 2026-06-19
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 reasoning_effort: medium
@@ -116,3 +117,7 @@ We've inlined the methods without this guard.
 - `test262/test/built-ins/ArrayBuffer/prototype/resize/length.js`
 - `test262/test/built-ins/ArrayBuffer/transfer/detaches-source-buffer.js`
 - `test262/test/built-ins/TypedArray/prototype/copyWithin/detached-buffer-throws.js`
+
+## Status check 2026-12-25 (#9516)
+
+Declared duplicate of #1645; the work is tracked there.

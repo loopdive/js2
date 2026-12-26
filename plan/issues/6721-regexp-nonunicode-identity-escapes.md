@@ -1,11 +1,12 @@
 ---
 id: 6721
 title: "Annex B RegExp non-Unicode p/P identity escapes"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/codex-regexp-identity-escape
 sprint: current
 created: 2026-09-28
-updated: 2026-09-28
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -281,3 +282,7 @@ implemented and must remain a control.
       dynamic runtime-parser behavior, or unrelated RegExp feature changes.
 - [x] Parent historical issue statuses remain unchanged. Implementation
       evidence is complete; publication and review remain pending.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6224 (`42513771de`, 2026-09-28); the test262 file it names passes in the standalone baseline of 2026-12-25.

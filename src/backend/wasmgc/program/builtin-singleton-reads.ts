@@ -13,11 +13,16 @@ import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { FunctionObjectSlots } from "./pending-function-objects.js";
+import type { LiteralTableSlots } from "./literal-tables.js";
 
 export interface BuiltinSingletonReadSlots {
+  readonly literals?: LiteralTableSlots;
   readonly state: number;
   readonly initialize: number;
   readonly getters: ReadonlyMap<number, number>;
+  /** (#9471) Where the program holds source function objects: what makes them. */
+  readonly functionObjects?: FunctionObjectSlots;
 }
 interface Sites extends BuiltinSingletonReadSlots {
   readonly program: ReadonlySet<number>;

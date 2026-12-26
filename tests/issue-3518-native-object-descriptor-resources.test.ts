@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -45,7 +46,7 @@ describe("genuine ordinary getter C1 census", () => {
     expect(access.getters).toHaveLength(1);
     const getter = access.getters[0]!;
     expect(getter.actualArity).toBe(0);
-    const allocation = access.demands.occurrences[getter.allocationOccurrence]!.instruction;
+    const allocation = occurrenceAt(access.demands, getter.allocationOccurrence)!.instruction;
     expect(allocation.kind).toBe("closure.new");
     if (allocation.kind !== "closure.new") throw Error("missing real getter allocation");
     expect(getter.rawAllocationId).toBe(allocation.alloc);

@@ -4,7 +4,7 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -13,6 +13,7 @@ import { literalPropertyKey } from "./literal-property-key.js";
 
 export type HelperSites = WeakMap<NeutralInstr[], Map<number, { key: number; owner?: number; proven?: boolean }>> & {
   readonly provenKeys: ReadonlyMap<number, number>;
+  readonly hasMethodPair?: boolean;
   readonly storeKey?: (ops: NeutralInstr[], at: number) => number | undefined;
 };
 interface Probe {
@@ -169,6 +170,35 @@ export function literalLocals(fn: WasmFunction<NeutralInstr>) {
   return locals;
 }
 
+/** The global that a key operand of `fn` loads, itself or through a local; see {@link literalLocals}. */
+export function literalOperands(fn: WasmFunction<NeutralInstr>) {
+  let locals: ReturnType<typeof literalLocals> | undefined;
+  return (key: NeutralInstr | undefined): number | undefined =>
+    key?.op === "global.get"
+      ? key.index
+      : key?.op === "local.get"
+        ? (locals ??= literalLocals(fn)).get(key.index)
+        : undefined;
+}
+
+/**
+ * The literal property key that an operand of a function of `mod` loads: {@link literalOperands}, where the function's
+ * writes say all.
+ */
+export function literalKeyOperands(mod: PhysicalModuleStorage<NeutralInstr>, hashedString: number) {
+  const signatures = indexPhysicalTypes(mod.types).entries;
+  return (fn: WasmFunction<NeutralInstr>) => {
+    const { params } = signatures[fn.typeIdx]!.definition as FuncTypeDef;
+    const literalOf = literalOperands(fn);
+    return (key: NeutralInstr | undefined): number | undefined => {
+      // A parameter can hold another key than the function's writes to it say.
+      if (key?.op === "local.get" && key.index < params.length) return;
+      const global = literalOf(key);
+      return global !== undefined && literalPropertyKey(mod.globals[global], hashedString) ? global : undefined;
+    };
+  };
+}
+
 function observeCalls(
   mod: PhysicalModuleStorage<NeutralInstr>,
   fn: WasmFunction<NeutralInstr>,
@@ -283,6 +313,7 @@ export function receiverHelperSites(
     const provenKeys = new Map<number, number>();
     const storeKeys = slots.cursor?.functions.includes(index) ? new Map<number, number>() : undefined;
     const byArray: HelperSites = Object.assign(new WeakMap(), { provenKeys });
+    let inherited = 0;
     for (const { ops, start, parameter, owner } of probes) {
       const key = keys.get(parameter);
       if (key == null) continue;
@@ -292,6 +323,7 @@ export function receiverHelperSites(
         if (indices.has(key) || index === slots.cursor?.wordDispatch) provenKeys.set(parameter, key);
       }
       if (!indices.has(key)) continue;
+      if (owner !== undefined && !uncertain.has(parameter)) inherited++;
       const matches = byArray.get(ops) ?? new Map();
       byArray.set(
         ops,
@@ -304,6 +336,7 @@ export function receiverHelperSites(
       sites.set(index, byArray);
       reserve?.(key, owner !== undefined);
     }
+    if (inherited >= 2) Object.assign(byArray, { hasMethodPair: true });
     if (storeKeys?.size && sites.has(index))
       Object.assign(byArray, { storeKey: cursorStoreKeys(mod.functions[index]!, slots, helper, storeKeys) });
   }

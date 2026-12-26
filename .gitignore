@@ -76,6 +76,7 @@ website/public/benchmarks/results/loadtime/binaryen.js
 output/
 examples/native-messaging/out/
 examples/edge-workloads/out/
+examples/document-pipeline/out/
 examples/http-server/out/
 scripts/compiler-bundle.mjs
 scripts/runtime-bundle.mjs
@@ -171,6 +172,7 @@ tests/fixtures/*.d.ts
 tests/fixtures/*.imports.js
 .claude/nonces/
 *.jsonl
+!scripts/npm-corpus/guard.jsonl
 benchmarks/results/runs/
 benchmarks/wasmtime-cold-host/target/
 .js2wasm-cache/

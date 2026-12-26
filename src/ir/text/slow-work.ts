@@ -34,6 +34,7 @@ const COMPARES: Work = {
   cost: 6,
   causes: [0, 1],
 };
+const SET: Work = { text: "stores a property by name", cost: 6, causes: [0] };
 /** By the name of the called function or intrinsic. A name that ends in `*` stands for all that begin so. */
 const WORK: ReadonlyMap<string, Work> = new Map(
   Object.entries({
@@ -50,7 +51,8 @@ const WORK: ReadonlyMap<string, Work> = new Map(
       causes: [0],
       reads: "element",
     },
-    "js.object.set": { text: "stores a property by name", cost: 6, causes: [0] },
+    "js.object.set": SET,
+    "js.object.set-primitive": SET,
     "js.object.set-index": {
       text: "stores an element of an unknown object",
       cost: 6,
