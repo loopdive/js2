@@ -11,8 +11,8 @@ import { refuse } from "./diagnostics.js";
 import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
-import type { Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
-import { targetOf, targetType } from "./targets.js";
+import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
+import { isForeignField, targetOf, targetType } from "./targets.js";
 import { textOf } from "./texts.js";
 import { F64, I32, isList } from "./types.js";
 
@@ -28,6 +28,8 @@ const EXCEPTIONS: ReadonlySet<string> = new Set(
  */
 export const RAISED_MARK = "\0";
 
+const NESTED_IMPORT = "an import inside of another statement is not supported";
+
 /** `nested`: the statement stands inside another one, and what it assigns may not reach what follows. */
 type Lower<K extends Statement["kind"]> = (body: PythonBody, statement: StatementOf<K>, nested: boolean) => void;
 
@@ -40,11 +42,18 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   class: (body, at, nested) => {
     if (body.owner || nested) refuse("a class inside of another statement is not supported", at);
     requireMembers(body, at);
-    for (const { name } of at.methods) body.bind(methodName(at.name, name));
-    body.bind(at.name);
+    bindClass(body, at);
+  },
+  from: (body, at, nested) => {
+    if (body.owner || nested) refuse(NESTED_IMPORT, at);
+    for (const { local } of at.names) {
+      const definition = body.module.definition(local)!;
+      if (definition.kind === "class") bindClass(body, definition);
+      else body.bind(local);
+    }
   },
   import: (body, at, nested) => {
-    if (body.owner || nested) refuse("an import inside of another statement is not supported", at);
+    if (body.owner || nested) refuse(NESTED_IMPORT, at);
     if (!Object.hasOwn(LIBRARY, at.module)) refuse(`the module '${at.module}' is not supported`, at);
     body.bind(at.module);
   },
@@ -59,7 +68,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   assign: (body, { target, annotation, value }, nested) => {
     const known = annotation ? body.typeNamed(annotation) : targetType(body, target);
-    const lowered = known ? lowerAs(body, value, known, "the value") : lowerExpression(body, value);
+    const lowered = known
+      ? lowerAs(body, value, known, "the value", isForeignField(body, target))
+      : lowerExpression(body, value);
     targetOf(body, target, !nested).write(lowered);
     // In a function Python does not evaluate it.
     if (annotation && !body.owner) requireBound(body, annotation);
@@ -147,6 +158,11 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     body.bound = undefined;
   },
 };
+
+function bindClass(body: PythonBody, { name, methods }: ClassDefinition): void {
+  for (const method of methods) body.bind(methodName(name, method.name));
+  body.bind(name);
+}
 
 /** Translate `statements` up to the first that control does not get to. */
 export function lowerStatements(body: PythonBody, statements: readonly Statement[], nested: boolean): void {

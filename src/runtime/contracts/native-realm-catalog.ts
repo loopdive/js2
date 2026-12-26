@@ -2214,12 +2214,12 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // Appended alike.
   PROTO_GETTER_ID,
   PROTO_SETTER_ID,
+  // (#8781) The prototypes of the native errors.
+  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
   // (#8903) Appended alike.
   DATE_TO_PRIMITIVE_ID,
   // (#9214) Appended alike.
   throwTypeError,
-  // (#8781) Appended alike.
-  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

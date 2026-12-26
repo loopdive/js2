@@ -61,28 +61,37 @@ const PARTIAL_OBJECT_FEATURE = "js.object.own-names";
 /** The realm's entry, whose k-th call answers the k-th copy's global object. */
 const CREATE_REALM = "js.object.create-realm";
 
-/** The `functions` that run in the realm of a parameter, their callee. */
-export const routedFunctions = (
+/** What of a program runs in its callee's realm. */
+interface RoutedCalls {
+  readonly functions: RealmCopySlots["routed"];
+  /** The global that holds the program's caller of built-ins. */
+  readonly installedCaller: GlobalReservation | undefined;
+}
+
+/** The `functions`, in their `slots`, that run in the realm of a parameter, their callee; and the `builtinCaller`. */
+export const routedCalls = (
   functions: readonly Pick<IrFunction, "unitId" | "realmOfParameter">[],
-  handleOf: (unitId: IrUnitId) => FuncHandle,
-): RealmCopySlots["routed"] =>
-  functions.flatMap(({ unitId, realmOfParameter: callee }) =>
-    callee === undefined ? [] : [{ handle: handleOf(unitId), callee }],
-  );
+  slots: ReadonlyMap<IrUnitId, { readonly handle: FuncHandle }>,
+  builtinCaller: { readonly global: GlobalReservation } | undefined,
+): RoutedCalls => ({
+  functions: functions.flatMap(({ unitId, realmOfParameter: callee }) =>
+    callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
+  ),
+  installedCaller: builtinCaller?.global,
+});
 
 /**
  * The slots of a program whose realm serves the entry `js.object.create-realm`, else none: from its realm's
- * reservations, and the count of realms each of the entry's `uses` carries as its selector, one per Script. `routed`
- * are the program's functions that run in their callee's realm. A realm's globals are its kernel's, and (#8781) the
- * key count its arrays' prototypes were last checked at (`dense-array-bodies.ts`), which is of the realm's own
+ * reservations, and the count of realms each of the entry's `uses` carries as its selector, one per Script. The
+ * routed functions are the program's that run in their callee's realm. A realm's globals are its kernel's, and (#8781)
+ * the key count its arrays' prototypes were last checked at (`dense-array-bodies.ts`), which is of the realm's own
  * prototypes.
  */
 export function realmCopySlots(
   tx: PhysicalModuleReservations,
   reservations: RealmReservations,
   uses: readonly { readonly feature: string; readonly selector?: number }[],
-  routed: RealmCopySlots["routed"],
-  installedCaller: GlobalReservation | undefined,
+  { functions: routed, installedCaller }: RoutedCalls,
 ): RealmCopySlots | undefined {
   const { kernel, sourceObjects, arrayCheckedKeys, proxies } = reservations;
   const entry = sourceObjects.find(({ feature }) => feature === CREATE_REALM)?.token;

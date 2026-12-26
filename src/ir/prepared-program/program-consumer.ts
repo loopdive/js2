@@ -139,7 +139,7 @@ import { emissionFailed } from "../program/errors.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
-import { realmCopySlots, routedFunctions } from "../../backend/wasmgc/program/realm-copies.js";
+import { realmCopySlots, routedCalls } from "../../backend/wasmgc/program/realm-copies.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
@@ -1413,10 +1413,9 @@ function materializePhysicalProgram(
   }
 
   // (#8781) The functions that run in their callee's realm, where the program makes realms.
-  const routed = routedFunctions(runtime.prepared.functions, (unitId) => slots.get(unitId)!.handle);
-  const caller = invocationPack?.builtinCaller?.global;
+  const routed = routedCalls(runtime.prepared.functions, slots, invocationPack?.builtinCaller);
   if (realmInventory && record.nativeRealm)
-    module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed, caller);
+    module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures, classes);

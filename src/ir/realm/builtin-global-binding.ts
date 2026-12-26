@@ -28,7 +28,7 @@ import {
   sourceRunsUnseenCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
-import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
+import { GLOBAL_FUNCTION_IDS, GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
@@ -508,7 +508,7 @@ export const rebindsGlobal = (checker: ts.TypeChecker, sourceFiles: readonly ts.
  * (#8754) The catalog id of the built-in `expr` reads off the global object by a literal key (`globalThis.Map`), where
  * no script binds the name in the global scope and (#9345) no source writes the key beside that object. A write no source
  * spells there (`o[k] = v`) cannot change the answer: the object does not store the key, so replacing it aborts.
- * The global object is a Script's top-level `this` (`isScriptThis`) or `globalThis`.
+ * The global object is a Script's top-level `this` (`isScriptThis`) or `globalThis`, (#9575) which it holds itself.
  *
  * (#9419) A table of built-ins (`{ Map: globalThis.Map, … }`, as the test262 runner's `createRealm` returns) would hold
  * each of them with its methods in every program that may never read the table: 400 KB and twice the compile time. There
@@ -528,7 +528,7 @@ export function unchangedGlobalMember(
     if (name === undefined) return undefined;
     const object = skipOuterExpressions(expr.expression);
     if (!isScriptThis(object) && !readsGlobalThisObject(object, isPristineGlobal)) return undefined;
-    const id = (realmConstructorId(name) ?? realmObjectOf(name))?.id;
+    const id = name === "globalThis" ? GLOBAL_OBJECT_ID : (realmConstructorId(name) ?? realmObjectOf(name))?.id;
     if (id === undefined || rebinds(name) || globalNames.live.has(name)) return undefined;
     // (#9218) An object that stores the key, as another realm's may, takes a write that no source spells beside it.
     return (globalNames.stored.has(name) || isTableEntry(expr)) && mayWriteKey(name, closedSites) ? undefined : id;

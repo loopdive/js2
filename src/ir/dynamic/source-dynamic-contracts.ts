@@ -768,22 +768,6 @@ function declarationReceivers(
   };
 }
 
-/** What {@link programDynamicContracts} takes beside the sources: its comment tells each. */
-interface ProgramContractInput {
-  readonly literalCode?: LiteralDynamicCodeSites;
-  readonly imports?: DynamicImports;
-  readonly numberFormatOwner: IrSourceId;
-  readonly sharedFunctionInitializer?: IrUnitId;
-  readonly sharedFunctionFallback?: IrUnitId;
-  readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
-  readonly propertyReadBase?: IrFunctionIdentity;
-  /** (#9218) `LegalizationProgram.realmCode`. */
-  readonly realmCode?: IrFuncRef;
-  readonly moduleExports: ModuleExports;
-  /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
-  readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar">;
-}
-
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -816,7 +800,20 @@ export function programDynamicContracts(
     realmCode,
     moduleExports,
     sealedFacts,
-  }: ProgramContractInput,
+  }: {
+    readonly literalCode?: LiteralDynamicCodeSites;
+    readonly imports?: DynamicImports;
+    readonly numberFormatOwner: IrSourceId;
+    readonly sharedFunctionInitializer?: IrUnitId;
+    readonly sharedFunctionFallback?: IrUnitId;
+    readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
+    readonly propertyReadBase?: IrFunctionIdentity;
+    /** (#9218) `LegalizationProgram.realmCode`. */
+    readonly realmCode?: IrFuncRef;
+    readonly moduleExports: ModuleExports;
+    /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
+    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar">;
+  },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
