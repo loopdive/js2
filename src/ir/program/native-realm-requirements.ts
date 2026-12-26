@@ -767,6 +767,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.set-regexp-input",
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
+      "js.object.regexp-recompiles",
+      "js.object.regexp-disown",
       "js.object.regexp-global",
       "js.object.try-regexp-test",
       "js.object.own-regexp-method",

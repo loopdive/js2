@@ -138,7 +138,8 @@ describe("#7487 — the function site predicate", () => {
   it.each([
     ["a store into a global", 'Function("x = 1")'],
     ["a store into a global after a local `var` (#8141 admits the `var`)", 'Function("var x = 1; y = x")'],
-    ["the name eval", 'Function("return eval")'],
+    // (#9735) A text may return it.
+    ["the name eval, but as the returned value", 'Function("return eval.name")'],
     ["the reserved prefix", 'Function("return __js2wasm_dynamic_function_1")'],
   ])("no source for a body the eval rules refuse: %s", (_label, source) => {
     expect(functionTexts(source)).toEqual([]);

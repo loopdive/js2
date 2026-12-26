@@ -8,7 +8,8 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { isClassValueDeclaration } from "../functions/function-declaration-values.js";
 import { programModuleOf } from "../modules/module-export-resolution.js";
-import { localExportSpecifiers, localExportTargets } from "../modules/module-init-plan.js";
+import { localExportSpecifiers } from "../modules/module-declares.js";
+import { localExportTargets } from "../modules/module-init-plan.js";
 import { nodeLocation } from "../planning-identity.js";
 import { failureAt, locatedFailure, ownerAt } from "../program/owner.js";
 import {

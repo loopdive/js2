@@ -81,6 +81,8 @@ interface Operands {
   readonly callee: IrValueId;
   readonly list: IrValueId;
   readonly prototype: (byDefault: DefaultPrototype) => PrototypeRead;
+  /** Absent for a `super(…)`, whose newTarget is another constructor than the built-in. */
+  readonly newTarget?: IrValueId;
   /** `Object`'s object (§20.1.1.1): `intrinsic`, `Object(value)`'s, only where newTarget is `Object` itself. */
   readonly object: (intrinsic: Arm) => Arm;
 }
@@ -203,7 +205,7 @@ export const constructBuiltin =
       ]);
       return builtinMethodChain(b, [() => identityTest(b, instr, OBJECT.id, newTarget, intrinsic)], plain, CARRIER);
     };
-    const operands: Operands = { instr, callee, list, prototype, object };
+    const operands: Operands = { instr, callee, list, prototype, newTarget, object };
     const mayBeTypedArray =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
     const named = namedConstructors(b)
@@ -312,6 +314,20 @@ const afterAll =
     return [...make(r), ...instrs, ...link(r)];
   };
 
+/** (#9735) `allocate`, whose RegExp cannot be compiled again where newTarget is another than %RegExp%, `id`. */
+const disowning =
+  (b: ObjectStaticBuilders, { instr, newTarget }: Operands, id: string, allocate: Allocation): Allocation =>
+  (make) =>
+  (r) => {
+    const made = b.fresh();
+    const disowned: Arm = (s) => [realmCall("js.object.regexp-disown", [made], s)];
+    const own = () => identityTest(b, instr, id, newTarget!, (s) => [carried(made, s)]);
+    return [
+      ...allocate(make)(made),
+      ...(newTarget === undefined ? disowned : builtinMethodChain(b, [own], disowned, CARRIER))(r),
+    ];
+  };
+
 /** `then` over the first `count` arguments of the vector `list`. A missing one reads as `undefined`. */
 const withArguments =
   (b: ObjectStaticBuilders, list: IrValueId, count: number, then: (args: readonly IrValueId[]) => Arm): Arm =>
@@ -364,12 +380,13 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Concrete
       return first(wherePassed(1, over(1), (r) => argumentArray(b, list, undefined, r)));
     case "error":
       return first(over(3));
-    case "regexp":
     case "buffer":
     case "sharedBuffer":
     case "collection":
     case "promise":
       return over(3, first);
+    case "regexp":
+      return over(3, b.program.objects.recompilesRegExp ? disowning(b, operands, ctor.id, first) : first);
     case "weakHolder":
       return last(over(1));
     // Their `new` throws the TypeError.

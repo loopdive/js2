@@ -54,13 +54,16 @@ function argumentsUnmapped(fn: ts.SignatureDeclaration, strict: boolean): boolea
 export const takesFunctionObject = (fn: ts.Node): boolean =>
   isClassFrameMethod(fn) || (isDynamicFunction(fn) && materializesStableArguments(fn, true));
 
-/** The part of `fn`'s unit contract {@link takesFunctionObject} decides (`IrDirectCallSignature`). */
-export const functionObjectContract = (fn: ts.Node): { readonly leadingFunctionObject?: true } =>
-  takesFunctionObject(fn) ? { leadingFunctionObject: true } : {};
+/** The part of a unit's contract that says whether it `takes` one (`IrDirectCallSignature`). */
+export const functionObjectContract = (takes: boolean): Pick<AstToIrOptions, "leadingFunctionObject"> =>
+  takes ? { leadingFunctionObject: true } : {};
 
-/** The leading parameter of such a unit. */
-export const leadingFunctionObject = (fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined =>
-  takesFunctionObject(fn) ? builder.addParam("__function", irDynamic()) : undefined;
+/** The leading parameter of a unit that `takes` one, by its contract where that is known. */
+export const leadingFunctionObject = (
+  fn: ts.Node,
+  builder: IrFunctionBuilder,
+  takes = takesFunctionObject(fn),
+): IrValueId | undefined => (takes ? builder.addParam("__function", irDynamic()) : undefined);
 
 /** Per-invocation storage for a written index independent of its parameter (unmapped or originally omitted). */
 interface MutablePosition {

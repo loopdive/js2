@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
@@ -101,21 +101,17 @@ it("(#9073) splice of a Proxy, into what a species constructor makes as a Proxy"
   `);
 }, 600_000);
 
-it.each([
-  [
-    "a String",
-    `try { Array.prototype.splice.call("abc", 0, 1); } catch (e) {}`,
-    "Array.prototype.splice on a String: it would write its String object, then fail to set its length",
-  ],
-  [
-    "a String object",
-    `try { Array.prototype.splice.call(new String("abc"), 0, 1); } catch (e) {}`,
-    "Array.prototype.splice on a String: it would write its String object, then fail to set its length",
-  ],
-])(
-  "splice of %s aborts by name",
-  async (_receiver, source, reason) => {
-    await abortsAtRunTime(source, runnerOptions(), reason);
-  },
-  180000,
-);
+it("(#9735) splice, push and unshift of a String or a String object write what they can, then throw", async () => {
+  await agrees(`
+    var lines = [], names = ["splice", "push", "unshift"];
+    names.forEach(function (name) {
+      [[], [1], [1, 1], [3, 0, "x"]].forEach(function (args) {
+        ["", "abc", new String("abc")].forEach(function (receiver) {
+          try { lines.push(Array.prototype[name].apply(receiver, args).length); } catch (e) { lines.push(e.name); }
+          lines.push(Object.getOwnPropertyNames(receiver).join());
+        });
+      });
+    });
+    var out = lines.join("|");
+  `);
+}, 180_000);

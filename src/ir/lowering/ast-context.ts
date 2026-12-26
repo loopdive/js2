@@ -57,6 +57,8 @@ export interface AstToIrOptions extends FunctionValueLoweringPlans, IrGeneratorL
    * hands out and its arguments object's `callee` is.
    */
   readonly ownFunctionObject?: ModuleBindingGlobal;
+  /** (#9735) The unit takes that object as a leading parameter, by its contract (`IrDirectCallSignature`). */
+  readonly leadingFunctionObject?: true;
   /** Authoritative identity for the main artifact and exact feature-plan owner. */
   readonly ownerUnitId: IrUnitId;
   /**

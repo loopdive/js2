@@ -116,11 +116,10 @@ export function exportsAsValue(
   declaration: ts.FunctionDeclaration,
   program: CarrierExportProgram | undefined,
 ): boolean {
-  return (
-    exportsCarriers(declaration, program) &&
-    !(isAsyncFunction(declaration) && syntacticAnnotation(declaration) !== undefined) &&
-    primitiveSignature(checker, declaration) === undefined
-  );
+  if (!exportsCarriers(declaration, program)) return false;
+  // (#9735) No host takes the promise of an async function without a written result.
+  if (isAsyncFunction(declaration)) return syntacticAnnotation(declaration) === undefined;
+  return primitiveSignature(checker, declaration) === undefined;
 }
 
 /**
@@ -237,9 +236,9 @@ export function declarationsReadAsValues(
         // (#8135) Under a `with`, a name is resolved when it runs, and a call gets its callee's value from the
         // Reference: no direct call.
         const withSymbol = withBodyReferenceSymbol(node, checker);
-        let symbol = withSymbol ?? identifierValueSymbol(checker, node);
-        if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-        const value = symbol?.valueDeclaration;
+        const symbol = withSymbol ?? identifierValueSymbol(checker, node);
+        const imported = modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
+        const value = imported ? moduleExports.importedDeclaration(symbol) : symbol?.valueDeclaration;
         const fn = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : undefined;
         const declaration = fn ?? value;
         const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));

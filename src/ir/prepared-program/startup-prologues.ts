@@ -45,7 +45,7 @@ export const sourcesWithoutCode = (
  * freezes the built-ins.
  */
 export function startupPrologues(
-  contracts: Pick<ProgramDynamicContracts, "declarationValues" | "templateSites" | "resolver">,
+  contracts: Pick<ProgramDynamicContracts, "declarationValues" | "homeSites" | "resolver">,
   startupSources: readonly ts.SourceFile[],
   { entrySource, freezesBuiltIns }: { readonly entrySource: ts.SourceFile; readonly freezesBuiltIns?: boolean },
   { evaluatedClass, initializedWithoutCode }: StartupInventoryOptions,
@@ -56,7 +56,7 @@ export function startupPrologues(
   if (contracts.resolver.realmBuiltinCaller?.() === true) sources.add(firstOf(startupSources));
   if (freezesBuiltIns) sources.add(firstOf(ownSources(startupSources)));
   // The homes need an initializer that owns them, and no work of it: that of a source with code has no prologue for them.
-  for (const site of contracts.templateSites)
+  for (const site of contracts.homeSites)
     if (initializedWithoutCode.has(site.getSourceFile())) sources.add(site.getSourceFile());
   return { sources, idle: [...initializedWithoutCode].filter((source) => !sources.has(source)) };
 }

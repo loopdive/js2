@@ -94,8 +94,7 @@ export function arraySplice(b: ObjectStaticBuilders, call: BuiltinCall, result: 
         };
       return [...read.instrs, ...splicing(b, METHOD, call, length, replace, r)];
     };
-  const onString = `Array.prototype.${METHOD} on a String: it would write its String object, then fail to set its length`;
-  return arrayLikeReceiver(b, call, METHOD, (r) => b.abort(instr, onString, r), splice, result);
+  return arrayLikeReceiver(b, call, METHOD, undefined, splice, result);
 }
 
 /**
