@@ -201,9 +201,10 @@ describe("#5353 the parent pre-warms before the fork pool starts", () => {
     // constant, so a future target cannot be admitted by editing this file.
     expect(shared).toContain("TEMPORAL_LANE_ENABLED && test262NeedsTemporalGlobal(relPath, meta.features)");
     expect(shared).toContain("test262TemporalLaneEnabled(TEST262_TARGET)");
-    // Every runTest call site — primary, poison retry, timeout retry — must
-    // carry it, or a retried row is scored against a different realm than the
-    // attempt it replaces.
-    expect(shared.match(/temporal: needsTemporal/g)?.length).toBe(3);
+    // The first attempt and every retry take the same options, or a retried row is
+    // scored against a different realm than the attempt it replaces.
+    expect(shared.match(/temporal: needsTemporal/g)?.length).toBe(1);
+    expect(shared.match(/runWorkerTest\([a-zA-Z]+, workerOptions\(/g)?.length).toBe(2);
+    expect(shared.match(/runWorkerTest\(/g)?.length).toBe(2);
   });
 });

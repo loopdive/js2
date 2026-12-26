@@ -2,7 +2,7 @@
 /** An evaluated Python program with the kernels it calls, as one typed IR program. */
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import { createIrSourceId } from "../../../shared/contracts/identity-values.js";
-import type { DataSegment } from "../../c/static-data.js";
+import type { DataSegment } from "../../addressed-module.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "../../program-input.js";
 import { PythonCode } from "../code.js";
 import { functionOf, MODULE_INIT, startOf } from "../program.js";

@@ -196,6 +196,7 @@ async function main() {
     if (!line.trim()) continue;
     const record = JSON.parse(line);
     compilerPathRows.push({
+      file: record.file,
       compilerPath: record.compilerPath,
       executionCompilerPath: record.executionCompilerPath,
       compilerPathVerified: record.compilerPathVerified,

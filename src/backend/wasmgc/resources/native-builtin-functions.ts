@@ -143,7 +143,12 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
   readonly buffer?: TypeReservation;
   /** (#8902) Where the realm holds the TypedArrays: the answers for their elements (`realm-typed-array-access.ts`). */
-  readonly ownElements?: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
+  readonly ownElements?: {
+    readonly descriptor: FunctionReservation;
+    readonly count: FunctionReservation;
+    /** (#9725) Whether a view is on an immutable buffer, where one can be. */
+    readonly isImmutable?: FunctionReservation;
+  };
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
@@ -253,6 +258,8 @@ interface Owner {
   readonly globals: readonly GlobalReservation[];
   readonly descriptorInventory: ReturnType<typeof nativeObjectDescriptorReservationInventory>;
   filled: boolean;
+  /** Its operand record, once a body has asked for it: the coordinates it holds are final by then. */
+  operands?: BuiltinFunctionPrototypeOperands;
 }
 const owners = new WeakMap<NativeBuiltinFunctionReservations, Owner>();
 const ext = { kind: "externref" } as const,
@@ -939,7 +946,8 @@ export function nativeBuiltinFunctionOperands(
   tx: PhysicalModuleReservations,
   pack: NativeBuiltinFunctionReservations,
 ): BuiltinFunctionPrototypeOperands {
-  return operands(tx, pack, current(tx, pack));
+  const owner = current(tx, pack);
+  return (owner.operands ??= operands(tx, pack, owner));
 }
 /** The global of the prototype `id`, which a realm that creates objects over it holds. */
 export function heldPrototype(objects: BuiltinFunctionPrototypeOperands["objects"], id: string): number {
@@ -1009,7 +1017,7 @@ export function fillNativeBuiltinFunctionResources(
   const owner = current(tx, pack);
   if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
   completedDependencies(tx, pack, owner);
-  const d = operands(tx, pack, owner),
+  const d = nativeBuiltinFunctionOperands(tx, pack),
     lookup = owner.dependencies.descriptorDependencies.storageDependencies.lookupDependencies;
   tx.fillGlobal(pack.globals.realm, [{ op: "object.null", type: pack.realmType.typeIndex }]);
   tx.fillGlobal(pack.globals.objectPrototype, [{ op: "value.null" }]);
@@ -1083,7 +1091,11 @@ export function fillNativeBuiltinFunctionResources(
   fill("getOwn", buildBuiltinFunctionGetOwn(d));
   fill(
     "ownDescriptor",
-    withOwnElement(buildBuiltinFunctionOwnDescriptor(d), ownElements?.descriptor.handle, builtinUndefined(d)),
+    withOwnElement(
+      buildBuiltinFunctionOwnDescriptor(d),
+      ownElements && { answer: ownElements.descriptor.handle, isImmutable: ownElements.isImmutable?.handle },
+      builtinUndefined(d),
+    ),
   );
   fill("defineData", buildBuiltinFunctionDefine(d, "data"));
   fill("defineAccessor", buildBuiltinFunctionDefine(d, "accessor"));

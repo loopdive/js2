@@ -153,7 +153,7 @@ classify_test262_path() {
     tests/test262-runner.ts) echo both ;;
     tests/test262-categories.ts) echo both ;;
     tests/test262-scope-classification.test.ts) echo both ;;
-    tests/test262-shared.ts) echo both ;;
+    tests/test262-shared.ts | tests/test262-recorder.ts) echo both ;;
     # Any FUTURE weight-map variant we have not classified above stays `both`
     # (#1953) rather than silently falling through to "irrelevant".
     tests/test262-slow-tests*.json) echo both ;;

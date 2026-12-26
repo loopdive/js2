@@ -40,6 +40,9 @@ function accessor(name: string, kind: MemberKind): string {
   set ${name}(value) { ask(${operation("set")}, this.${B}id, ${key}, [toPage(value)]); }`;
 }
 
+const accessors = (members: PageNames["members"]): string =>
+  [...members].map(([name, kind]) => accessor(name, kind)).join("\n");
+
 /** What a program uses of its page. */
 export interface PageNames {
   /** The page's globals. */
@@ -52,7 +55,7 @@ export interface PageNames {
 }
 
 /** What only some programs need of the library, because each part brings much of the realm along. */
-export type LibraryPart = "classes" | "promises" | "bytes" | "names";
+export type LibraryPart = "classes" | "prototypes" | "promises" | "bytes" | "names";
 
 /** The page's errors arrive as the program's, but for the class that only the page has. */
 const CLASSES = {
@@ -65,6 +68,10 @@ const CLASSES = {
   error: `  if (dom) Object.defineProperty(error, "${B}dom", { value: true });
 `,
 };
+
+/** All classes of the page share one prototype here, which has the members of them all. */
+const PROTOTYPE = `  member.prototype = PageObject.prototype;
+`;
 
 const PROMISES = `    case ${TAG.promise}:
       return new Promise((...settle) => ask(${operation("settle")}, value.content, "", settle.map(toPage)));
@@ -221,15 +228,15 @@ const OBJECTS = {
   byWrittenName: (members: PageNames["members"]): string => `
 class PageObject {
   constructor(id) { this.${B}id = id; }
-${[...members].map(([name, kind]) => accessor(name, kind)).join("\n")}
+${accessors(members)}
 }
 
 const pageObject = (id) => new PageObject(id);
-const addToWindow = (own) => Object.assign(objectOf(${WINDOW}), own);
 `,
-  byAnyName: (members: PageNames["members"]): string => `
+  byAnyName: (members: PageNames["members"], parts: PageNames["parts"]): string => `
 class PageObject {
   constructor(id) { Object.defineProperty(this, "${B}id", { value: id }); }
+${parts.has("prototypes") ? accessors(members) : ""}
 }
 
 /** The names that are written out, as far as they are known: whether each is a method. */
@@ -248,7 +255,8 @@ function methodNamed(name) {
 }
 
 /** Whether the page has no say about \`key\`: the program added it, it is a symbol, or every object has the same. */
-const isKept = (target, key) => typeof key === "symbol" || (key in target && (key !== "toString" || Object.hasOwn(target, key)));
+const isKept = (target, key) =>
+  typeof key === "symbol" || (key in target && ((key !== "toString" && !written.has(key)) || Object.hasOwn(target, key)));
 
 const askAbout = (operation, target, key) => ask(operation, target.${B}id, key, []);
 
@@ -268,7 +276,7 @@ const traps = {
     ask(${operation("set")}, target.${B}id, key, [toPage(value)]);
     return true;
   },
-  has: (target, key) => key in target || (typeof key !== "symbol" && askAbout(${operation("has")}, target, key)),
+  has: (target, key) => (isKept(target, key) ? key in target : askAbout(${operation("has")}, target, key)),
   deleteProperty: (target, key) =>
     isKept(target, key) ? Reflect.deleteProperty(target, key) : askAbout(${operation("delete")}, target, key),
   ownKeys: (target) => [...new Set([...askAbout(${operation("keys")}, target, ""), ...Reflect.ownKeys(target)])],
@@ -280,14 +288,15 @@ const traps = {
 };
 
 const pageObject = (id) => new Proxy(new PageObject(id), traps);
-const addToWindow = (own) => {
-  objects[${WINDOW}] = new Proxy(Object.assign(new PageObject(${WINDOW}), own), traps);
-};
 `,
 };
 
+/** (#9699) Read when the program asks for it: a program may lack the global that it asks its window for. */
+const windowGlobal = (name: string): string =>
+  `Object.defineProperty(objectOf(${WINDOW}), "${name}", { configurable: true, get: () => ${name} });`;
+
 export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
-${parts.has("names") ? OBJECTS.byAnyName(members) : OBJECTS.byWrittenName(members)}
+${parts.has("names") ? OBJECTS.byAnyName(members, parts) : OBJECTS.byWrittenName(members)}
 
 ${LINE(parts)}
 const objects = [];
@@ -304,7 +313,7 @@ function method(object, name) {
   const member = function (...args) {
     return run(new.target ? ${operation("new")} : ${operation("call")}, object, name, args);
   };
-${parts.has("classes") ? CLASSES.method : ""}  return member;
+${parts.has("classes") ? CLASSES.method : ""}${parts.has("prototypes") ? PROTOTYPE : ""}  return member;
 }
 
 function objectOf(id) {
@@ -385,8 +394,8 @@ function exchange(operation, object, name, values) {
   return value;
 }
 
-${realm.size > 0 ? `addToWindow({ ${[...realm].join(", ")} });` : ""}
 ${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
+${[...realm].map(windowGlobal).join("\n")}
 
 function ${RUN_REALM_JOBS}() {}
 
