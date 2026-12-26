@@ -21,6 +21,8 @@ export interface ProvenArrays {
   kindOf(value: Known): ElementKind | undefined;
   /** What a read under some index can give. */
   elementOf(value: Known): Known;
+  /** The length that each of the arrays has from the start and never falls below. */
+  leastLength(value: Known): number;
   /** What the array holds that `node` makes, where it makes such an array and nothing else. */
   kindMadeAt(node: ts.Expression): ElementKind | undefined;
   methodAt(call: ts.CallExpression): ArrayMethod | undefined;
@@ -78,10 +80,16 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     for (const objects of madeAt.values()) refuseMixed({ types: new Set(objects) });
     for (const receiver of uses.receivers) refuseMixed(receiver);
   }
+  const leastLengthOf = (array: AbstractObject): number => {
+    const { at } = array.origin;
+    const isLiteral = typeof at !== "string" && api.isArrayLiteralExpression(at);
+    return isLiteral && !uses.shortened.has(array) ? at.elements.length : 0;
+  };
   return {
     exist: accepted.size > 0,
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),
+    leastLength: (value) => Math.min(...objectsOf(value).map(leastLengthOf)),
     kindMadeAt: (node) => (madeAt.has(node) ? kindOf(known.expression(node)) : undefined),
     methodAt,
   };

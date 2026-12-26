@@ -37,6 +37,8 @@ export class ArrayUses {
   readonly others = new Set<AbstractObject>();
   /** What the accesses find that such an array answers. */
   readonly receivers: Known[] = [];
+  /** Objects whose `length` some code sets, or that lose their last element. */
+  readonly shortened = new Set<AbstractObject>();
   /** A value is used whose expression the file does not spell. */
   areAll = false;
 
@@ -93,7 +95,7 @@ export class ArrayUses {
     const isReceiver =
       (api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent)) && parent.expression === outer;
     if (isReceiver) {
-      if (this.#isAnswered(parent)) this.receivers.push(value);
+      if (this.#isAnswered(parent)) this.#answered(parent, value);
       else this.#add(value);
     } else if (!this.#isHandedOn(outer, parent)) this.#add(value);
   }
@@ -113,6 +115,20 @@ export class ArrayUses {
     // Nothing is stored under null, so that a read there finds nothing.
     const isKey = isStored ? isNumberOrHole : (type: Type): boolean => isNumber(type) || isNullish(type);
     return !open && [...types].every(isKey) && (types.size === 0 || [...types].some(isNumber));
+  }
+
+  #answered(access: Access, receiver: Known): void {
+    this.receivers.push(receiver);
+    if (this.#mayShorten(access)) for (const object of objectsOf(receiver)) this.shortened.add(object);
+  }
+
+  /** Whether the access, which such an array answers, can leave fewer elements in it. */
+  #mayShorten(access: Access): boolean {
+    if (!api.isPropertyAccessExpression(access)) return false;
+    const { parent } = outermostParenthesized(access);
+    return api.isCallExpression(parent) && parent.expression === access
+      ? methodOf(parent, this.known) !== "push"
+      : isStoreTarget(access);
   }
 
   #storesNumber(store: ts.Node): boolean {

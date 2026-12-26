@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9115) Runs a program and compares its arrays with what `proven-arrays.ts` states: an expression that is said to
-// give such an array gives one, no other expression does, and an array of numbers holds nothing else.
+// give such an array gives one, no other expression does, an array of numbers holds nothing else, and none is shorter
+// than stated.
 import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
@@ -51,11 +52,17 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
   const makers: string[] = [];
   const ofNumbers: string[] = [];
   const accesses: [number, number] = [0, 0];
-  const nodes: { readonly node: ts.Expression; readonly kind: ElementKind | undefined }[] = [];
+  const nodes: {
+    readonly node: ts.Expression;
+    readonly kind: ElementKind | undefined;
+    readonly leastLength: number;
+  }[] = [];
   const marks: Mark[] = [];
   const mark = (node: ts.Expression, method: string): void => {
     marks.push({ from: node.getStart(), to: node.end, open: `__check.${method}(${nodes.length},(`, close: "))" });
-    nodes.push({ node, kind: arrays.kindOf(known.expression(node)) });
+    const value = known.expression(node);
+    const kind = arrays.kindOf(value);
+    nodes.push({ node, kind, leastLength: kind ? arrays.leastLength(value) : 0 });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isElementAccessExpression(node)) {
@@ -84,9 +91,10 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
       return value;
     },
     used(index: number, value: unknown): unknown {
-      const { node, kind } = nodes[index]!;
+      const { node, kind, leastLength } = nodes[index]!;
       if (made.has(value)) met++;
-      if (kind !== made.get(value) && !(value === null || value === undefined)) wrong.add(place(node));
+      if (value === null || value === undefined) return value;
+      if (kind !== made.get(value) || (kind && (value as []).length < leastLength)) wrong.add(place(node));
       return value;
     },
   };

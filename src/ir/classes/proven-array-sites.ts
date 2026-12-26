@@ -14,6 +14,7 @@ import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import { irVecElemSetSymbol, irVecOperationSymbol } from "../core/vector-runtime.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
@@ -140,6 +141,15 @@ class ProvenArray {
         elements.hole,
       );
     return builder.emitIfElseValue(isBelow, () => this.#get(index), other, elements.content, "else");
+  }
+
+  /** The element at `index`, which the vector has at any time. */
+  readPresent(index: number): IrValueId {
+    return this.#get(word(this.builder, index));
+  }
+
+  writePresent(index: number, content: IrValueId): void {
+    this.#set(word(this.builder, index), content);
   }
 
   /** The index that `key` names, and whether the vector has it. */
@@ -271,9 +281,18 @@ const arrayOf = (
   return new ProvenArray(builder, provenInstance(builder, value, shape), arrayElements(builder, array, shapes));
 };
 
+function spelledIndex(access: ts.Node): number | undefined {
+  const key = ts.isElementAccessExpression(access) ? skipOuterExpressions(access.argumentExpression) : undefined;
+  if (!key || !ts.isNumericLiteral(key)) return undefined;
+  const index = Number(key.text);
+  return Number.isInteger(index) ? index : undefined;
+}
+
 /** An access where every value besides null and undefined is such an array: `a[key]`, or `a.length`. */
 export class ProvenArrayMember implements MemberSite {
   readonly #isLength: boolean;
+  /** The index that the access spells, where the array has it at any time. */
+  readonly #presentIndex: number | undefined;
 
   constructor(
     access: ts.Node,
@@ -281,6 +300,8 @@ export class ProvenArrayMember implements MemberSite {
     private readonly shapes: SealedShapes,
   ) {
     this.#isLength = ts.isPropertyAccessExpression(access);
+    const index = spelledIndex(access);
+    this.#presentIndex = index !== undefined && index < array.leastLength ? index : undefined;
   }
 
   /** The array, once `generic`, which throws for null and undefined, has seen those. */
@@ -303,6 +324,7 @@ export class ProvenArrayMember implements MemberSite {
     );
     if (this.#isLength) return array.length();
     const elements = arrayElements(builder, this.array, this.shapes);
+    if (this.#presentIndex !== undefined) return elements.from(array.readPresent(this.#presentIndex));
     const own = () => array.read(elementKey(builder, key!));
     if (isNumberAlone(builder, key!) || builder.numberContent(key!) !== undefined) return elements.from(own());
     // Nothing is stored under null.
@@ -318,8 +340,13 @@ export class ProvenArrayMember implements MemberSite {
     const array = this.#arrayAt(builder, receiver, () =>
       builder.emitDynMemberSet(receiver, this.#genericKey(builder, key), boxed(builder, value), sloppy),
     );
-    if (this.#isLength) array.setLength(numberOf(builder, value, false));
-    else array.write(elementKey(builder, key!), arrayElements(builder, this.array, this.shapes).into(value));
+    if (this.#isLength) {
+      array.setLength(numberOf(builder, value, false));
+      return;
+    }
+    const content = arrayElements(builder, this.array, this.shapes).into(value);
+    if (this.#presentIndex !== undefined) array.writePresent(this.#presentIndex, content);
+    else array.write(elementKey(builder, key!), content);
   }
 }
 

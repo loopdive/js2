@@ -59,6 +59,8 @@ export interface SealedArray {
   readonly elements: ElementKind;
   /** What a read under any index gives. */
   readonly element: FieldType;
+  /** Every index below it is in the vector at any time. */
+  readonly leastLength: number;
   readonly mayBeNullish: boolean;
 }
 
@@ -207,8 +209,14 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   const arrayAt = (node: ts.Expression): SealedArray | undefined => {
     const value = known.expression(node);
     const elements = arrays.kindOf(value);
-    const element = (): FieldType => layouts.typeOfValue(arrays.elementOf(value));
-    return elements && { elements, element: element(), mayBeNullish: [...value.types].some(isNullish) };
+    return (
+      elements && {
+        elements,
+        element: layouts.typeOfValue(arrays.elementOf(value)),
+        leastLength: arrays.leastLength(value),
+        mayBeNullish: [...value.types].some(isNullish),
+      }
+    );
   };
   const arrayCallAt = (call: ts.CallExpression) => {
     const method = arrays.methodAt(call);
