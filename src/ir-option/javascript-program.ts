@@ -7,7 +7,7 @@ import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
-import { typeErasure } from "./typescript-text/erase-types.js";
+import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";
 
 const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
@@ -54,9 +54,9 @@ export function runsAtStart(source: ts.SourceFile): boolean {
 }
 
 /** The source as JavaScript, with a statement for a module that has none; every line that is left stays as it is. */
-function javaScriptText(source: ts.SourceFile, checker: ts.TypeChecker, hasConstEnum: boolean): EditedText {
+function javaScriptText(source: ts.SourceFile, program: TypeErasure): EditedText {
   const isTypeScript = isTypeScriptName(source.fileName);
-  const edits: TextEdit[] = isTypeScript ? [...typeErasure(source, { checker, javaScriptName }, hasConstEnum)] : [];
+  const edits: TextEdit[] = isTypeScript ? [...typeErasure(source, program)] : [];
   const startsNothing =
     !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);
@@ -84,7 +84,12 @@ export function javaScriptProgram(
   resolutions?: ProjectModuleResolutions,
 ): JavaScriptProgram {
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
-  const hasConstEnum = ast.sourceFiles.some(({ text }) => /\bconst\s+enum\b/.test(text));
+  const program: TypeErasure = {
+    checker: ast.checker,
+    javaScriptName,
+    hasEnum: ast.sourceFiles.some(({ text }) => /\benum\b/.test(text)),
+    hasJavaScript: ownSources(ast).some(({ fileName }) => !isTypeScriptName(fileName)),
+  };
   const placed = new Map<string, PlacedSource>();
   const output: Record<string, string> = {};
   const names = new Map(Object.keys(files).map((name) => [normalizeMultiFileName(name), javaScriptName(name)]));
@@ -95,7 +100,7 @@ export function javaScriptProgram(
       continue;
     }
     const outputName = javaScriptName(name);
-    const edited = javaScriptText(source, ast.checker, hasConstEnum);
+    const edited = javaScriptText(source, program);
     output[outputName] = edited.text;
     if (edited.locate) placed.set(normalizeMultiFileName(outputName), { fileName: name, locate: edited.locate });
   }

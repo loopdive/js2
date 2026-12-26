@@ -144,6 +144,52 @@ const PROGRAMS: readonly Program[] = [
      };`,
   ],
   [
+    "lines without semicolons",
+    "1,1,function,2,1,4,3",
+    `const enum K { A = 1 }
+     namespace N { export const same = (x: any): any => x }
+     const four = (): number => 4
+     let one = 1
+     type T = string
+     <any>four()
+     interface I { x: number }
+     (2)
+     import alias = N.same
+     (1)
+     let y: any = 1, f = 0
+     f = y
+     K.A === y
+     class C {
+       a = 1
+       readonly in = 2
+       declare gone: number
+       instanceof: number = 3
+     }
+     const generic = (): any => { return <T>
+       (x: T): T => x }
+     let n = 0
+     do n++
+     while (n < 3)
+     export const run = (): string => {
+       const c: any = new C(); return [one, f, typeof alias, c.in, c.a, generic()(4), n].join();
+     };`,
+  ],
+  [
+    "namespaces and an enum with the name of the namespace around them",
+    "1,1,5,6,7",
+    `namespace Color { export enum Color { Red = 1 } export const x = Color.Red; }
+     namespace A { export const o = 5; export namespace A { export const i = 6;
+       export namespace A { export const all = () => [o, i].join(); } } }
+     namespace B.B.B { export const x = 7; }
+     export const run = (): string => [Color.x, Color.Color.Red, A.A.A.all(), B.B.B.x].join();`,
+  ],
+  [
+    "a store behind a call of the parent in parentheses",
+    "1,2",
+    `class P { q = 1; } class S extends P { constructor(private x: number) { (super()); } }
+     export const run = (): string => { const s: any = new S(2); return [s.q, s.x].join(); };`,
+  ],
+  [
     "words that a type kept apart",
     "number,5,true",
     `const x: unknown = 5;
@@ -160,21 +206,26 @@ const PROGRAMS: readonly Program[] = [
 
 /** Names that only the whole program shows to be types, and a constant of another file. */
 const ACROSS: Files = {
-  "./types.ts": `export interface Shape { n: number } export const enum Size { Small = 1, Big = "big" }
+  "./types.ts": `export interface Shape { n: number } export const /* here too */ enum Shared { A = 7 }
+    export const enum Size { Small = 1, Big = "big" }
     export enum Kind { A = 1, B } export class Both { v = 6; }
     export default interface Only { x: number }`,
   "./again.ts": `export { Shape, Kind, Both as Renamed } from "./types.ts"; export * as all from "./types.js";`,
+  "./barrel.ts": `export * from "./types.ts";`,
+  "./script.js": `import { Shared } from "./types.js"; export const shared = () => Shared.A;`,
   "./across.ts": `import Only, { Shape, Size, Kind } from "./types.ts";
     import { Shape as Second, Renamed, all } from "./again";
+    import * as again from "./barrel.ts"; import { shared } from "./script.js";
     const only: Only = { x: 4 }; const shape: Shape & Second = { n: 3 };
     export { Second };
     export const run = (): string =>
-      [only.x, shape.n, Size.Small, Size.Big, Kind.B, new Renamed().v, all.Kind.A].join();`,
+      [only.x, shape.n, Size.Small, Size.Big, Kind.B, new Renamed().v, all.Kind.A,
+       again.Size.Big, shared()].join();`,
 };
 
 describe("#9854 TypeScript as JavaScript", () => {
   const files: Files = { ...ACROSS };
-  const cases: Program[] = [...PROGRAMS, ["names of other files", "4,3,1,big,2,6,1", ACROSS["./across.ts"]!]];
+  const cases: Program[] = [...PROGRAMS, ["names of other files", "4,3,1,big,2,6,1,big,7", ACROSS["./across.ts"]!]];
   cases.forEach(([, , source], index) => (files[`./p${index}.ts`] = source));
   files["./main.ts"] = cases
     .map((_, index) => `import { run as r${index} } from "./p${index}.ts"; export const p${index} = () => r${index}();`)

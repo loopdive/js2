@@ -18,6 +18,8 @@ const isHolder = (node: ts.Node): node is Holder => ts.isEnumDeclaration(node) |
 export const isExported = (node: ts.Declaration): boolean =>
   (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0;
 
+const isNameOfHolder = (name: ts.Identifier): boolean => isHolder(name.parent) && name.parent.name === name;
+
 const isConstEnum = (node: ts.Node): boolean =>
   ts.isEnumDeclaration(node) && (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Const) !== 0;
 
@@ -63,12 +65,13 @@ export class Holders {
     if (known) return known;
     const name = holder.name.text;
     const declares = (node: ts.Node): boolean =>
-      (ts.isIdentifier(node) && node.text === name && node !== holder.name && isBindingSiteName(node)) ||
+      (ts.isIdentifier(node) && node.text === name && (isBindingSiteName(node) || isNameOfHolder(node))) ||
       forEachChild(node, declares) === true;
+    const isTaken = (parameter: string): boolean =>
+      this.edits.text.includes(parameter) || [...this.parameters.values()].includes(parameter);
     let parameter = name;
     if (ts.isModuleDeclaration(holder) && declares(holder.body!))
-      for (let index = 1; this.edits.text.includes(parameter) || parameter === name; index++)
-        parameter = `${name}_${index}`;
+      for (let index = 1; parameter === name || isTaken(parameter); index++) parameter = `${name}_${index}`;
     this.parameters.set(holder, parameter);
     return parameter;
   }
@@ -129,7 +132,7 @@ export class Holders {
     const owner = holderOf(holder);
     const scope = ts.isSourceFile(holder.parent) ? "var" : "let";
     const declares = isDeclaredBefore(holder)
-      ? ";"
+      ? ""
       : `${ts.isSourceFile(holder.parent) && isExported(holder) ? "export " : ""}${scope} ${name.text}; `;
     const body = ts.isEnumDeclaration(holder) ? holder.members.pos : innerStart(holder.body!);
     edits.replace(start, body, `${declares}(function (${this.parameterOf(holder)}) {`);
@@ -171,14 +174,14 @@ export class Holders {
     const stores = all.filter(({ initializer }) => initializer);
     const [first] = stores;
     if (!first) {
-      edits.removeStart(edits.startOf(statement), statement.end);
+      edits.remove(edits.startOf(statement), statement.end);
       return;
     }
     let from = edits.startOf(statement);
     for (const store of stores) {
       const isPattern = !ts.isIdentifier(store.name);
       const start = edits.startOf(store);
-      edits.replace(from, start, `${store === first ? (isPattern ? ";" : "") : ", "}${isPattern ? "(" : ""}`);
+      edits.replace(from, start, `${store === first ? "" : ", "}${isPattern ? "(" : ""}`);
       this.storeTarget(store.name);
       if (isPattern) edits.insert(store.end, ")");
       from = store.end;
@@ -231,7 +234,7 @@ function isDeclaredBefore(holder: Holder): boolean {
   const { statements = [] } = holder.parent as Partial<ts.BlockLike>;
   for (const statement of statements) {
     if (statement === holder) return false;
-    if (isErased(statement) || isEmptyHolder(statement)) continue;
+    if (isErased(statement) || (ts.isModuleDeclaration(statement) && isEmptyHolder(statement))) continue;
     const isVariable = isHolder(statement) || ts.isClassDeclaration(statement) || ts.isFunctionDeclaration(statement);
     if (isVariable && statement.name?.text === holder.name.text) return true;
   }
@@ -239,7 +242,5 @@ function isDeclaredBefore(holder: Holder): boolean {
 }
 
 /** The source of a constant. */
-function valueText(value: number | string): string {
-  if (typeof value === "string") return JSON.stringify(value);
-  return Object.is(value, -0) ? "-0" : String(value);
-}
+const valueText = (value: number | string): string =>
+  typeof value === "string" ? JSON.stringify(value) : String(value);

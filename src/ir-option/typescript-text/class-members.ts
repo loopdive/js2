@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9854) `constructor(private x: number)`: a field `x` of the class and a store into it. */
+import { isSuperCall } from "../../ir/objects/super-syntax.js";
+import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { ts } from "../../ts-api.js";
 import type { TextEdits } from "./text-edits.js";
 
@@ -32,23 +34,10 @@ function startOfStores({ statements }: ts.Block): number {
 
 function superStatement(statements: readonly ts.Statement[]): ts.Statement | undefined {
   for (const statement of statements) {
-    if (isSuperCall(statement)) return statement;
+    if (ts.isExpressionStatement(statement) && isSuperCall(skipTransparentExpressions(statement.expression)))
+      return statement;
     const tried = ts.isTryStatement(statement) && superStatement(statement.tryBlock.statements);
     if (tried) return tried;
   }
   return undefined;
-}
-
-const isSuperCall = (node: ts.Statement): boolean =>
-  ts.isExpressionStatement(node) &&
-  ts.isCallExpression(node.expression) &&
-  node.expression.expression.kind === ts.SyntaxKind.SuperKeyword;
-
-/** The names after which a class body reads on, so that a field needs its semicolon. */
-const READS_ON: ReadonlySet<string> = new Set(["get", "set", "static", "async", "accessor"]);
-
-/** Ends the field `node`, whose type goes, where its name alone would start another member. */
-export function endField(node: ts.PropertyDeclaration, edits: TextEdits): void {
-  const isBare = !node.initializer && ts.isIdentifier(node.name) && READS_ON.has(node.name.text);
-  if (isBare && node.type && edits.text[node.end - 1] !== ";") edits.insert(node.end, ";");
 }

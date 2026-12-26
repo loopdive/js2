@@ -7,10 +7,16 @@ import { ts } from "../../ts-api.js";
 export type Meaning = (node: ts.Expression) => ts.Symbol | undefined;
 
 export function meanings(checker: ts.TypeChecker): Meaning {
+  /** What a module exports by `export * from`. */
+  const passedOn = (owner: ts.Symbol): readonly ts.Symbol[] =>
+    owner.exports?.has(ts.InternalSymbolName.ExportStar) ? checker.getExportsOfModule(owner) : [];
   const meaningOf: Meaning = (node) => {
     if (ts.isIdentifier(node)) return aliasedSymbolAt(checker, node);
     const key = memberKey(node);
-    const member = key && meaningOf(key.object)?.exports?.get(ts.escapeLeadingUnderscores(key.name));
+    const owner = key && meaningOf(key.object);
+    if (!owner) return undefined;
+    const name = ts.escapeLeadingUnderscores(key.name);
+    const member = owner.exports?.get(name) ?? passedOn(owner).find(({ escapedName }) => escapedName === name);
     return member && aliasedSymbol(checker, member);
   };
   return meaningOf;

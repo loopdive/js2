@@ -60,9 +60,9 @@ export function enumValues(meaningOf: Meaning): EnumValues {
   };
   const named = (node: ts.Expression): EnumValue | undefined => {
     const declaration = meaningOf(node)?.valueDeclaration;
+    if (declaration && ts.isEnumMember(declaration)) return valueOfMember(declaration);
     if (!declaration || declaration.getSourceFile().isDeclarationFile)
       return ts.isIdentifier(node) ? GLOBAL_NUMBERS.get(node.text) : undefined;
-    if (ts.isEnumMember(declaration)) return valueOfMember(declaration);
     const isConstant =
       ts.isVariableDeclaration(declaration) &&
       !declaration.type &&
