@@ -49,6 +49,7 @@ import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
   crossesRealms,
+  linksFunctionsToProxies,
   holdsOtherFunctionPrototypes,
   objectKinds,
   type CarrierKind,
@@ -228,9 +229,10 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
 /**
  * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. A fresh
  * bound function has %Function.prototype%, so only a proxy's, (#8368) another function kind's or (#9189) a changed one
- * needs a link ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, an ordinary object or null. Any
- * other prototype is the run-time abort. (#8781) Where the program makes realms, the fresh one's is the reading realm's,
- * so every bound function is linked ({@link linkPrototype}).
+ * needs a link ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, an ordinary object, null or,
+ * (#9756) where functions may inherit from one, a proxy. Any other prototype is the run-time abort. (#8781) Where the
+ * program makes realms, the fresh one's is the reading realm's, so every bound function is linked
+ * ({@link linkPrototype}).
  */
 function targetPrototype(
   b: ObjectStaticBuilders,
@@ -246,12 +248,12 @@ function targetPrototype(
   const inherits =
     (bound: IrValueId): Arm =>
     (r) => [linkPrototype(bound, prototype), carried(bound, r)];
-  const unsupported: Arm = (r) =>
-    b.abort(instr, "bind of a function whose [[Prototype]] is no function, ordinary object or null", r);
+  const unsupported: Arm = (r) => b.abort(instr, "bind of a function whose [[Prototype]] the realm cannot link", r);
   const byKind =
     (bound: IrValueId) =>
     (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-      if (kind === "function" || kind === "null") return inherits(bound)(r);
+      const links = kind === "function" || kind === "null" || (kind === "proxy" && linksFunctionsToProxies(b.program));
+      if (links) return inherits(bound)(r);
       if (!IS_OBJECT[kind]) return unsupported(r);
       const ordinary = b.fresh();
       return [

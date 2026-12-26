@@ -165,8 +165,8 @@ export const whereBaseConstructs =
 
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
- * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
- * Where one of them is no constructor, `otherwise` answers.
+ * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target, by
+ * `forward`. Where one of them is no constructor, `otherwise` answers.
  */
 export function proxyConstruct(
   b: ObjectStaticBuilders,
@@ -175,6 +175,7 @@ export function proxyConstruct(
   withList: (then: (list: IrValueId) => Arm) => Arm,
   newTarget: IrValueId = proxy,
   otherwise: Arm = notConstructor(b, instr),
+  forward: ListConstruct = constructOverList(b, instr),
 ): Arm {
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
@@ -194,7 +195,7 @@ export function proxyConstruct(
           CARRIER,
         ),
       // (§10.5.13 step 7) new.target is passed on, not reset to the target.
-      forward: (target) => constructOverList(b, instr)(target, vector, newTarget),
+      forward: (target) => forward(target, vector, newTarget),
     });
   };
   const collected = withList(construct);

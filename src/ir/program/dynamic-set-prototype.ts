@@ -7,8 +7,9 @@ import { tagSourceIds } from "./dynamic-object-tag.js";
 import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { whereSourceClosure } from "./dynamic-function-operations.js";
-import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
-import { byLink } from "./prototype-chain-links.js";
+import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { prototypeWalk } from "./prototype-chain.js";
+import { byLink, isProxyItself } from "./prototype-chain-links.js";
 import { withProxies } from "./proxy-dispatch.js";
 
 /** The TypeError of a new prototype that is neither an object nor null. */
@@ -76,6 +77,32 @@ export const FUNCTION_LINK: PrototypeLink = {
   holdsFunction: true,
 };
 
+/** `reached` where the prototypes of `start`, no proxy, come to `target` before a proxy, else `otherwise`. */
+function whereReaches(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  start: IrValueId,
+  target: IrValueId,
+  reached: Arm,
+  otherwise: Arm,
+): Arm {
+  const { instrs, end } = prototypeWalk(b, instr, start, objectKinds(b.admitted), (next) => (r) => {
+    const [same, isProxy] = [b.fresh(), b.fresh()];
+    const stop: Arm = (s) => [booleanConst(false, s)];
+    const unlessProxy: Arm = (s) => [
+      ...isProxyItself(b, next, isProxy),
+      { kind: "unary", op: "i32.eqz", rand: isProxy, result: s, resultType: BOOLEAN },
+    ];
+    return [realmCall("js.object.same-value", [next, target], same), b.branch(same, stop, unlessProxy, r, BOOLEAN)];
+  });
+  const found = b.fresh();
+  return (r) => [
+    ...instrs,
+    realmCall("js.object.same-value", [end, target], found),
+    b.branch(found, reached, otherwise, r, BOOLEAN),
+  ];
+}
+
 /** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object, (#9401) a proxy or null, and
  * (#9020) for a source function a function. The current link wins even on a non-extensible object. Every check precedes
  * the single mutation. */
@@ -120,21 +147,17 @@ export function ordinarySetPrototype(
       );
   const link = ({ inherits, store, holdsFunction }: PrototypeLink): Arm => {
     const write: Arm = (r) => [realmCall(store, [target, proto]), booleanConst(true, r)];
-    const acyclic = guard(
-      "js.object.same-value",
-      [target, proto],
-      denied,
-      guard(inherits, [proto, target], denied, write),
-    );
+    const unlessSelf = (search: Arm): Arm => guard("js.object.same-value", [target, proto], denied, search);
+    const acyclic = unlessSelf(guard(inherits, [proto, target], denied, write));
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
-    if (holdsFunction) return whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object));
-    // (#9401) The search for a cycle ends at a proxy (step 8.c.i), so an object whose prototypes end at one closes none.
-    // A link of `create-linked`, which no ordinary object can hold, may lead back to the target.
+    // (#9401) The search for a cycle ends at a proxy (step 8.c.i). No ordinary object can hold a link of `create-linked`.
+    const unlessCycle = unlessSelf(whereReaches(b, instr, proto, target, denied, write));
     const linkProxy = byLink(
       b,
       proto,
-      () => guard("js.object.is-ordinary-carrier", [proto], write, unsupported),
-      guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
+      () => (holdsFunction ? unlessCycle : guard("js.object.is-ordinary-carrier", [proto], unlessCycle, unsupported)),
+      // (#9756) A function's link holds a proxy as any other object.
+      holdsFunction ? write : guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
       BOOLEAN,
     );
     return withProxies(
@@ -142,7 +165,7 @@ export function ordinarySetPrototype(
       instr,
       proto,
       () => linkProxy,
-      () => whereKind(proto, "null", write, object),
+      () => whereKind(proto, "null", write, holdsFunction ? whereKind(proto, "function", acyclic, object) : object),
       BOOLEAN,
     );
   };

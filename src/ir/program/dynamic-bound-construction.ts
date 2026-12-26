@@ -6,6 +6,7 @@ import { readSlot, writeSlot, VALUE } from "./dynamic-index-loop.js";
 import { argumentOf, closureCall, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import { wrapsFunction } from "./prototype-chain-links.js";
 
 /** Whether the function object `fn` is a bound one. */
 const isBound =
@@ -51,12 +52,12 @@ export function constructorBase(b: FunctionOperationBuilders, instr: IrInstr, fn
   };
   const wraps = [
     readSlot(slot, probe, CARRIER),
-    realmCall("js.object.is-proxy", [probe], isProxy),
+    ...wrapsFunction(b, probe, isProxy),
     b.branch(isProxy, (r) => [booleanConst(true, r)], isBound(b, probe), more, BOOLEAN),
   ];
   const unwrap = [
     readSlot(slot, wrapper, CARRIER),
-    realmCall("js.object.is-proxy", [wrapper], proxied),
+    ...wrapsFunction(b, wrapper, proxied),
     b.branch(proxied, ofProxy, ofBound, next, CARRIER),
     writeSlot(slot, next),
   ];

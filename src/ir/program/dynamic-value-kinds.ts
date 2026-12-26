@@ -581,6 +581,14 @@ export const holdsRealmObject = (program: LegalizationProgram): boolean =>
   REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));
 
 /**
+ * (#9756) Whether a function of the program may inherit from a proxy: a class that extends one, or a changed prototype.
+ * Such a function answers the tests of both kinds, and the proxy's comes first.
+ */
+export const linksFunctionsToProxies = (program: LegalizationProgram): boolean =>
+  holdsFamily(program, "proxy") && (program.objects.setsPrototypeOf || program.objects.derivedClasses === true);
+const PROXY_FIRST: readonly CarrierKind[] = ["proxy", ...KIND_ORDER.filter((kind) => kind !== "proxy")];
+
+/**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
  * an error, (#7561) a wrapper, (#7352) an array, (#7574) the realm's root or (#7709) a realm plain object, which are
  * ordinary objects, (F1) the function kind only where it creates function values or (G1) may hold a built-in one (a
@@ -589,7 +597,7 @@ export const holdsRealmObject = (program: LegalizationProgram): boolean =>
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;
-  return KIND_ORDER.filter(
+  return (linksFunctionsToProxies(program) ? PROXY_FIRST : KIND_ORDER).filter(
     (kind) =>
       (kind !== "object" ||
         program.objects.present ||
@@ -614,11 +622,13 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
 }
 
 /**
- * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy as its
- * prototype, that makes it a value of the proxy kind, at any time after.
+ * The kinds of a value that was made as an ordinary object or (#9756) a function: (#9401) where the program may give it a
+ * proxy as its prototype, that makes it a value of the proxy kind, at any time after.
  */
 export const madeObjectKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
   program.objects.setsPrototypeOf && holdsFamily(program, "proxy") ? ["proxy", "object"] : ["object"];
+export const madeFunctionKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
+  linksFunctionsToProxies(program) ? ["proxy", "function"] : ["function"];
 
 /**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in

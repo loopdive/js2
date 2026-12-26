@@ -920,6 +920,14 @@ function operands(
     ...(owner.dependencies.functionHeirs && { functionHeirs: true as const }),
     ...(owner.dependencies.proxyLink && {
       proxyLink: {
+        proxyTypeIdx: tx.physicalIndex(owner.dependencies.proxies!),
+        ...(owner.dependencies.derivedConstructor && {
+          functions: {
+            rootTypeIdx: owner.dependencies.closures.root.typeIndex,
+            bagTypeIdx: tx.physicalIndex(owner.dependencies.derivedConstructor),
+            slot: firstSlot(lookup.layouts.object),
+          },
+        }),
         objectTypeIdx: lookup.layouts.object.typeIndex,
         linkTypeIdx: tx.physicalIndex(owner.dependencies.proxyLink.type),
         linked: tx.physicalIndex(owner.dependencies.proxyLink.linked),

@@ -5,11 +5,13 @@
  * proxy kind from then on: `is-proxy`, `proxy-target` and `proxy-link` answer it as they do one that `create-linked` made,
  * but that it holds its own properties itself. A realm body that gets one as an ordinary object finds the proxy where it
  * goes on to the prototype (`entryLink`), and aborts there; the stand-in's mark and its unresolved null link keep the
- * quicker walks away.
+ * quicker walks away. (#9756) A function keeps its changed prototype in its bag, which holds a proxy as it is, so it needs
+ * no stand-in.
  */
-import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { BlockType, FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 
@@ -20,8 +22,11 @@ export interface ProxyLinkOperands {
   readonly linkTypeIdx: number;
   /** The field of the stand-in that holds the proxy: the one after an ordinary object's. */
   readonly slot: number;
-  /** The global that is 1 once an object was linked to a proxy: `is-proxy` walks no prototypes before. */
+  /** The global that is 1 once an object or a function was linked to a proxy: `is-proxy` walks no prototypes before. */
   readonly linked: number;
+  readonly proxyTypeIdx: number;
+  /** (#9756) Where functions change their prototype: the closures' root type, and the bag that holds it in `slot`. */
+  readonly functions?: { readonly rootTypeIdx: number; readonly bagTypeIdx: number; readonly slot: number };
 }
 
 const get = (index: number): NeutralInstr => ({ op: "local.get", index });
@@ -56,6 +61,75 @@ export const linkedProxy = (
   },
 ];
 
+type FunctionLinks = NonNullable<ProxyLinkOperands["functions"]>;
+
+/** The bag of the function that `fn` pushes, an anyref. */
+const bagOf = ({ rootTypeIdx }: FunctionLinks, fn: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...fn,
+  { op: "value.to_object" },
+  { op: "object.as", type: rootTypeIdx },
+  { op: "record.get", type: rootTypeIdx, field: CLOSURE_BAG_FIELD_IDX },
+  { op: "value.to_object" },
+];
+
+/** `ofFunction` where `value` pushes a function, else `otherwise`: both leave what `blockType` says. */
+export const byFunctionLink = (
+  { functions }: ProxyLinkOperands,
+  value: readonly NeutralInstr[],
+  ofFunction: (functions: FunctionLinks) => NeutralInstr[],
+  otherwise: NeutralInstr[],
+  blockType: BlockType,
+): NeutralInstr[] =>
+  functions === undefined
+    ? otherwise
+    : [
+        ...value,
+        { op: "value.to_object" },
+        { op: "object.is", type: functions.rootTypeIdx },
+        { op: "if", blockType, then: ofFunction(functions), else: otherwise },
+      ];
+
+/** (#9756) The changed [[Prototype]] of the function that `fn` pushes: an externref. */
+export const functionLink = (functions: FunctionLinks, fn: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...bagOf(functions, fn),
+  { op: "object.as", type: functions.bagTypeIdx },
+  { op: "record.get", type: functions.bagTypeIdx, field: functions.slot },
+];
+
+/**
+ * (#9756) Moves the externref in the local `value` from a function along the functions it inherits from to the first
+ * prototype that is none. Returns 1 where that is a proxy, and 0 where a function still has the prototype it was made with.
+ */
+const skipFunctions = (d: ProxyLinkOperands, value: number): NeutralInstr[] => {
+  const step = (functions: FunctionLinks): NeutralInstr[] => [
+    ...bagOf(functions, [get(value)]),
+    { op: "object.is", type: functions.bagTypeIdx },
+    { op: "i32.eqz" },
+    when(answer(0)),
+    ...functionLink(functions, [get(value)]),
+    { op: "local.tee", index: value },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.proxyTypeIdx },
+    when(answer(1)),
+    { op: "br", depth: 1 },
+  ];
+  const empty = { kind: "empty" } as const;
+  return d.functions === undefined
+    ? []
+    : [{ op: "loop", blockType: empty, body: byFunctionLink(d, [get(value)], step, [], empty) }];
+};
+
+/** (#9756) Has `is-proxy` walk prototypes from now on where the externref in the local `value` is a proxy. */
+export const noteLinkedProxy = (d: ProxyLinkOperands, value: number): NeutralInstr[] => [
+  get(value),
+  { op: "value.to_object" },
+  { op: "object.is", type: d.proxyTypeIdx },
+  when([
+    { op: "i32.const", value: 1 },
+    { op: "global.set", index: d.linked },
+  ]),
+];
+
 /**
  * An i32: whether the ordinary object that `object` pushes has internal slots: a brand but the array's, one of the types
  * `slotted`, or a mark of the realm's own objects. The sites that read a slot take a value of the proxy kind for one
@@ -81,7 +155,7 @@ const hasSlots = (
  * nothing where the object has internal slots.
  */
 export function buildLinkProxyDefinition(
-  d: ProxyLinkOperands & { readonly proxyTypeIdx: number; readonly createNull: FuncHandle },
+  d: ProxyLinkOperands & { readonly createNull: FuncHandle },
   slotted: readonly number[],
 ): Definition {
   const [object, blank] = [2, 3];
@@ -128,8 +202,8 @@ export function buildLinkProxyDefinition(
 }
 
 /**
- * An i32: whether the walk from the externref in the local `value` along ordinary objects meets a proxy. The run-time
- * abort where an object with internal slots does.
+ * An i32: whether the walk from the externref in the local `value` along functions and ordinary objects meets a proxy. The
+ * run-time abort where an object with internal slots does.
  */
 export function inheritsFromProxy(
   d: ProxyLinkOperands,
@@ -142,6 +216,7 @@ export function inheritsFromProxy(
     { op: "global.get", index: d.linked },
     { op: "i32.eqz" },
     when(answer(0)),
+    ...skipFunctions(d, value),
     ...start,
     { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },

@@ -49,7 +49,7 @@ import {
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, linksFunctionsToProxies, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ownKeys } from "./dynamic-proxy-own-keys.js";
 import { byLink } from "./prototype-chain-links.js";
 import { invariant, targetOf } from "./proxy-target-checks.js";
@@ -119,8 +119,9 @@ export interface InternalMethod {
    * (#8596) Where the method looks at the prototype: its steps on an object whose prototype is a proxy or a function
    * (`proxy-realm-bodies.ts`), by the object that holds its own properties and its prototype. (#9401) `own` may be the
    * object itself, so its realm operations must not go on to the prototype. Any other method is `forward` on `own`.
+   * (#9756) `object` is the whole value, for a method whose answer names it.
    */
-  readonly linked?: (own: IrValueId, prototype: IrValueId) => Arm;
+  readonly linked?: (own: IrValueId, prototype: IrValueId, object: IrValueId) => Arm;
 }
 
 /** `held` where `own` itself holds `key`, else `inherited`. */
@@ -284,8 +285,8 @@ export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: I
       (prototype: IrValueId): Arm =>
       (r) => {
         const own = b.fresh();
-        b.kinds.learn(own, ["object"]);
-        return [...targetOf(reached)(own), ...linked(own, prototype)(r)];
+        b.kinds.learn(own, linksFunctionsToProxies(b.program) ? ["function", "object"] : ["object"]);
+        return [...targetOf(reached)(own), ...linked(own, prototype, reached)(r)];
       };
     return byLink(b, reached, onLinked, trapped(reached), resultType);
   };
@@ -945,13 +946,18 @@ const setPrototypeOf: ObjectTrapMethods["setPrototypeOf"] = (b, instr, [proto]) 
       result,
     ),
   forward: (target) => ordinarySetPrototype(b, instr, target, proto),
-  // The realm changes no such link: a change is the abort, also one refused as a cycle.
-  linked: (own, prototype) => (r) => {
-    const same = b.fresh();
+  // The realm changes the link of an object that holds its own properties itself; any other change is the abort, also one
+  // refused as a cycle.
+  linked: (own, prototype, object) => (r) => {
+    const [same, isOwn] = [b.fresh(), b.fresh()];
     const change: Arm = (s) => byExtensibility(b, own, unsupportedChange(b, instr), (t) => [booleanConst(false, t)], s);
-    return [
+    const ofOther: Arm = (s) => [
       realmCall("js.object.same-value", [prototype, proto], same),
-      b.branch(same, (s) => [booleanConst(true, s)], change, r, BOOLEAN),
+      b.branch(same, (t) => [booleanConst(true, t)], change, s, BOOLEAN),
+    ];
+    return [
+      realmCall("js.object.same-value", [own, object], isOwn),
+      b.branch(isOwn, ordinarySetPrototype(b, instr, own, proto), ofOther, r, BOOLEAN),
     ];
   },
 });

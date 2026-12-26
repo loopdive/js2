@@ -24,7 +24,8 @@ import { argumentOf, builtinFunctionHelper } from "./dynamic-realm-calls.js";
 import { proxyCall } from "./dynamic-proxy-invocation.js";
 import { heldStringStaticIds, stringStaticTests } from "./dynamic-string-statics.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
+import { CARRIER } from "./dynamic-value-types.js";
+import { wrapsFunction } from "./prototype-chain-links.js";
 
 /** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, `Atomics.wait`'s and `Reflect.set`'s four. */
 const builtinArguments = (program: LegalizationProgram): number =>
@@ -107,6 +108,6 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
 function proxyTest(b: FunctionMethodBuilders, call: CallerCall): BuiltinMethodTest {
   const { instr, callee, receiver, argumentVector } = call;
   const cond = b.fresh();
-  const instrs = b.kindTest(instr, "proxy", callee, cond, BOOLEAN);
+  const instrs = wrapsFunction(b, callee, cond);
   return { instrs, cond, answer: proxyCall(b, instr, callee, receiver, argumentVector) };
 }
