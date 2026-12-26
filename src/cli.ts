@@ -126,6 +126,8 @@ Options:
                     Utf8String for a cheaper Component Model boundary. Implies
                     nativeStrings on the WasmGC backend. Off by default
                     (byte-identical output when off).
+  --regexp-link <m> standalone IR, static (default) or separate
+                    Emit <name>.regexp.wasm only for runtime RegExp code.
   --host-bridge <m> JS-host inspection/interop export surface (#4035):
                     "auto" (default) publishes it for js-host targets and omits
                     it for standalone/wasi; "always" forces it on (what a JS
@@ -252,6 +254,7 @@ let watOnly = false;
 // "host import not on the dual-mode allowlist" warnings into a one-line summary.
 // --verbose restores the full per-import listing.
 let verbose = false;
+let regExpLink: "static" | "separate" = "static";
 // (#4035) Host-bridge export policy; "auto" resolves per target in codegen.
 let hostBridge: "auto" | "always" | "off" = "auto";
 // #1950 — default-on optimization for the CLI. Binaryen wasm-opt does
@@ -442,6 +445,13 @@ for (let i = 0; i < args.length; i++) {
     strictNoHostImports = true;
   } else if (arg === "--allow-host-imports") {
     strictNoHostImports = false;
+  } else if (arg === "--regexp-link" || arg.startsWith("--regexp-link=")) {
+    const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+    if (value !== "static" && value !== "separate") {
+      console.error("Error: --regexp-link expects static | separate");
+      process.exit(1);
+    }
+    regExpLink = value;
   } else if (arg === "--host-bridge" || arg.startsWith("--host-bridge=")) {
     // (#4035) Refuse an unknown mode loudly: silently falling back to "auto"
     // would let `--host-bridge=none` (a plausible typo for "off") ship the
@@ -582,6 +592,7 @@ if (irOnly && ir === false) {
 }
 
 const compileOptions = {
+  regExpLink,
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
@@ -781,6 +792,11 @@ if (emitWasm) {
   const wasmPath = resolve(dir, `${name}.wasm`);
   writeFileSync(wasmPath, result.binary);
   console.log(`${wasmPath}  (${result.binary.byteLength} bytes)`);
+  if (result.regExpModule) {
+    const enginePath = resolve(dir, `${name}.regexp.wasm`);
+    writeFileSync(enginePath, result.regExpModule);
+    console.log(`${enginePath}  (${result.regExpModule.byteLength} bytes)`);
+  }
   emittedWasmPath = wasmPath;
 }
 
@@ -832,6 +848,10 @@ const toProvide = WebAssembly.Module.imports(new WebAssembly.Module(result.binar
   .map(({ module, name }) => `${module}.${name}`);
 if (toProvide.length > 0) {
   console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);
+} else if (!quiet && result.regExpModule) {
+  console.log(
+    `Pass the bytes of ${name}.regexp.wasm as options.regExpModule to instantiateBytes in ${name}.imports.js.`,
+  );
 } else if (!quiet && emittedWasmPath) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }

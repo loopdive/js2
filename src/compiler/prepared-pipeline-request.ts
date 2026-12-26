@@ -70,6 +70,7 @@ export function preparedPipelineArtifacts(
 ): Extract<PreparedIrPipelinePresentationResult, { kind: "artifacts" }>["artifacts"] {
   return {
     binary: result.binary,
+    ...(result.regExpModule && { regExpModule: result.regExpModule }),
     wat: result.wat,
     dts: result.dts,
     importsHelper: result.importsHelper,

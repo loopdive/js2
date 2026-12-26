@@ -799,6 +799,14 @@ export async function applyOptimize(
     if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
     return result;
   }
+  if (result.regExpModule) {
+    const engine = await optimizeBinaryAsync(result.regExpModule, {
+      ...requested,
+      preserveNames: options.preserveDebugNames,
+    });
+    if (engine.optimized) result.regExpModule = engine.binary;
+    if (engine.warning) warn("RegExp module: " + engine.warning);
+  }
   const optResult = await optimizeBinaryAsync(result.binary, {
     ...requested,
     preserveNames: options.preserveDebugNames,
@@ -1019,6 +1027,7 @@ export type PipelineOutputContext = Pick<
   "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
 > & {
   readonly codegenOptions: Pick<CodegenOptions, "link">;
+  readonly regExpSlots?: readonly number[];
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
 };
 
@@ -1338,29 +1347,23 @@ function finalizePipelineModule(
     return fail(`Binary emit error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
+  let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
   try {
     if (input.preparedStartup)
-      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
-        mod,
-        targetProfile,
-        options,
-        relocatableObject,
-        library !== undefined,
-      ));
+      ({
+        module: encodingModule,
+        started: startedWhileCompiling,
+        regExpModule,
+      } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, !!library, input.regExpSlots));
+    else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
   } catch (e) {
     return emitFailed(e);
   }
 
-  // #4401/#6979 — The native semantic regime is the only ECMAScript
-  // implementation, so no WasmGC profile publishes a module that recovered a
-  // retired host-semantic import (or an unclassified one) after a native
-  // lowering declined. Value adapters, lifecycle hooks, explicit platform
-  // capabilities, selected accelerators and the named #5385 regime gaps remain
-  // valid imports; everything else classifies `unknown` and is rejected here,
-  // before binary/WAT/helper emission, so an unsupported construct is a compile
-  // diagnostic rather than a module that depends on a retired runtime path.
+  // #4401/#6979 Reject unclassified imports before emission so a declined
+  // native lowering cannot bring back a retired host-semantic dependency.
   const imports = buildImportManifest(encodingModule);
   const hostImportInventory = buildHostImportInventory(
     encodingModule,
@@ -1496,20 +1499,17 @@ function finalizePipelineModule(
   // Step 7: Generate the helper from the same frozen adapter plan returned to
   // API callers. The serialized helper therefore cannot silently recover the
   // low-level buildImports compatibility defaults.
-  const importsHelper = generateImportsHelper(adapterManifest);
+  const importsHelper = generateImportsHelper(adapterManifest, !!regExpModule);
 
-  // Step 8 (#4420, #6776): engine validation, ON unless `validate: false`.
-  // Wired HERE, at the one exit every driver funnels through (compileSourceSync
-  // / compileSource / compileMultiSource / compileFilesSource all return
-  // runPipeline's result), so no caller can be validated while another is not.
-  // Runs BEFORE the async wasm-opt pass, which validates its own output
-  // (#1941), so this gate answers for what CODEGEN produced. The binary is
-  // still returned on failure — a caller that just learned its module is
-  // invalid needs the bytes to dump or diff.
-  const emittedBinaryAccepted = gateEmittedModule(binary, options, errors, diagnosticAnchor);
+  // #4420, #6776 Validate every emitted binary before async optimization.
+  // Keep the bytes on failure for diagnostics.
+  const emittedBinaryAccepted =
+    gateEmittedModule(binary, options, errors, diagnosticAnchor) &&
+    (!regExpModule || gateEmittedModule(regExpModule, options, errors, diagnosticAnchor));
 
   return {
     binary,
+    ...(regExpModule && { regExpModule }),
     wat,
     dts,
     importsHelper,

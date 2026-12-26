@@ -37,6 +37,7 @@ import { linkedClosureDispatch } from "./runtime/linked-closure-dispatch.js";
 import { rawExportsStructDecodeError } from "./runtime/raw-exports-struct-authority.js"; // (#6438)
 import { getWasmVecPrototypeMember as vecProtoGet, WASM_VEC_PROTOTYPE_MISS } from "./runtime/wasm-vec-prototype.js";
 export { buildStringConstants, buildStringConstants16 };
+export { linkRegExpModule } from "./runtime/regexp-link.js";
 export { _installIteratorHelperPolyfills, _resetIteratorRuntimeIntrinsicsForRealmIsolation };
 // (#6492 r5 / #5967, #7431) The test262 worker primes the selected Promise
 // installs (keyed statics; Promise.try below Node 23) BEFORE its realm-canary
@@ -4614,9 +4615,7 @@ export function wrapCompiledExports(
   });
 }
 
-/** Instantiate a Wasm module, trying native wasm:js-string builtins first
- *  (Chrome 130+, Firefox 135+), falling back to the JS polyfill.
- *  Uses importedStringConstants to provide string literals as globals. */
+/** Try native wasm:js-string builtins with importedStringConstants first, then the JS polyfill. */
 export async function instantiateWasm(
   binary: ArrayBuffer | ArrayBufferView,
   env: Record<string, Function>,
