@@ -36,8 +36,8 @@ mkdir -p out
 npx js2wasm examples/wasi/hello-fs.ts --target wasi -o out
 ```
 
-This produces `out/hello-fs.wasm` (~4 KB), `out/hello-fs.wat` (text
-format), and a `out/hello-fs.d.ts`.
+This produces `out/hello-fs.wasm` (~4 KB) and `out/hello-fs.d.ts`. Add
+`--emit-wat` for the text format, `out/hello-fs.wat`.
 
 > The `-o` flag is the **output directory**, not a filename. js2wasm uses
 > the input basename for the output (`hello-fs.wasm`).

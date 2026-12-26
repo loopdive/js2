@@ -430,10 +430,6 @@ js2wasm --version</code></pre>
                   <td>The compiled WebAssembly binary</td>
                 </tr>
                 <tr>
-                  <td><code>add.wat</code></td>
-                  <td>The same module as text</td>
-                </tr>
-                <tr>
                   <td><code>add.d.ts</code></td>
                   <td>TypeScript declarations for the module's exports</td>
                 </tr>
@@ -556,6 +552,10 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
                 <tr>
                   <td><code>--wat</code></td>
                   <td>Print the module as text and write no files.</td>
+                </tr>
+                <tr>
+                  <td><code>--emit-wat</code></td>
+                  <td>Also write the module as text, <code>add.wat</code>.</td>
                 </tr>
                 <tr>
                   <td><code>--wit</code></td>

@@ -15,10 +15,10 @@ For a guided walkthrough, see [`docs/getting-started.md`](getting-started.md).
 Every successful compile writes the following into the current working
 directory (or into `--out <dir>`) — not next to the input file:
 
-| File | Default | Disable with |
-|------|---------|--------------|
+| File | Default | Change with |
+|------|---------|-------------|
 | `<name>.wasm` | always | (binary is always emitted unless `--wat` is passed) |
-| `<name>.wat` | yes | `--no-wat` |
+| `<name>.wat` | no | enable with `--emit-wat` |
 | `<name>.d.ts` | yes | `--no-dts` |
 | `<name>.imports.js` | yes | (always emitted) |
 | `<name>.wit` | no | enable with `--wit` |
@@ -77,10 +77,16 @@ Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /
 js2wasm add.ts --wat | less
 ```
 
+### `--emit-wat`
+
+Also write `<name>.wat`, the module as text, beside the other files. Up to
+0.72.0 every build wrote it. It is off now, because the text of a large program
+costs time, memory and disk space.
+
 ### `--no-wat`
 
-Skip the `<name>.wat` output. The binary, `.d.ts`, and imports helper still
-emit.
+The default. It undoes an earlier `--emit-wat` on the same command line, and
+scripts that pass it keep working.
 
 ### `--no-dts`
 
@@ -422,8 +428,8 @@ directories.
   bundler.
 - An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
   `catch` sees. Output that was not written yet is lost.
-- It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--wit`, `--link`, `--host-bridge` or
-  `--package-linking`.
+- It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--emit-wat`, `--wit`, `--link`,
+  `--host-bridge` or `--package-linking`.
 - A program that prints objects has about 1.7 MB and takes about a minute to build.
 
 ### `--native-webgpu <dir>`
@@ -499,7 +505,7 @@ With `--ir -O0`, a build for development, a program that prints objects is
 linked to a console library that is compiled once. The first such build takes
 about a minute longer, and later ones about half the time of a build without
 the cache. The module has about 2 MB, or 3 MB where the program picks
-built-ins by names made at run time (`Math[name]()`), and there is no `.wat`.
+built-ins by names made at run time (`Math[name]()`). `--emit-wat` compiles without the library.
 A program that does not fit on the library is compiled as without the cache,
 and a warning says why.
 

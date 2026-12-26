@@ -49,7 +49,6 @@ directory that you name with `-o`:
 | File | Purpose |
 |------|---------|
 | `add.wasm` | The compiled WebAssembly binary |
-| `add.wat` | The same module as text |
 | `add.d.ts` | TypeScript declarations for the module's exports |
 | `add.imports.js` | A loader that also carries strings, arrays and objects; not needed for numbers |
 
@@ -170,6 +169,7 @@ Install the package in your project for this: `npm install @loopdive/js2`.
 | `-O1` .. `-O4` | Optimizer level. The default is `-O3`. See the note on `binaryen` in step 1. |
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
+| `--emit-wat` | Also write the module as text, `add.wat`. |
 | `--wit` | Also write a WIT interface file for the Component Model. Needs `--no-ir` for now. |
 | `--mode production` | Set `process.env.NODE_ENV` to `"production"` at compile time. |
 | `--define K=V` | Replace an identifier with a literal before compiling. |
