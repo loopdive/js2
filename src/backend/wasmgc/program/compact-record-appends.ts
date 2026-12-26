@@ -15,7 +15,7 @@ import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { DISTINCT_RECORD_INITIALIZER, FRESH_RECORD_VALUES } from "../../../shared/contracts/ordinary-record-layout.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -330,7 +330,7 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<N
       }
       return out;
     };
-    functions[index] = { ...fn, body: rewrite(fn.body) };
+    functions[index] = withBody(fn, rewrite(fn.body));
   }
   if (!helpers.size) return mod;
   return {

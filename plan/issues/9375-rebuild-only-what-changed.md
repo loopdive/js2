@@ -1,7 +1,7 @@
 ---
 id: 9375
 title: "Rebuild only what changed: the same bytes as a fresh build, after an edit"
-status: wont-fix
+status: in-progress
 sprint: current
 created: 2026-12-25
 updated: 2026-12-26
@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: performance
 area: ir
 goal: performance
-related: [9188, 9376, 8538]
+related: [9188, 9376, 8538, 9783]
 assignee: "ttraenkler/claude-incremental-rebuild"
 ---
 
@@ -22,11 +22,27 @@ Request (project lead, 2026-12-25): after an edit, redo the changed functions
 and what depends on them, and nothing else. A rebuild gives the same bytes as a
 fresh build.
 
-**Stopped on 2026-12-26 (project lead): the time goes into making every build
-faster instead (#8538).** Steps 1 and 2 are on main. The next section says why
-the rest is not worth it now.
+**Resumed on 2026-12-26 (project lead): "Do the whole program steps".** The work had stopped that day, because storing
+finished Wasm code saves under 1 s of 33. The next section has the numbers. What costs the time is the whole-program
+steps, and they are what is reworked now.
 
-## Measured: why the work stopped
+## Plan: whole-program steps that redo only what changed
+
+A function that an edit does not reach stays **the same object** through every step. Then an answer about it can be kept
+beside it, together with the facts about others that it was made from, and is taken again when those facts are the same.
+A step whose result is equal to last time gives back last time's object, so the next step sees no change either.
+
+First for a compiler that keeps running between builds; a new process comes later.
+
+1. #9783: the final passes keep the code they do not change.
+2. The final passes reuse their answers for unchanged functions.
+3. The middle end does the same. Kind tests, folding, narrowing and unrolling become one stage.
+4. Source to IR, acceptance and emission do the same.
+
+Estimate, not measured: 10 to 13 s instead of 33 for a rebuild of Acorn after a small edit. An edit that shifts running
+numbers (a new function, type or text) gains less at first. Every step is measured on its own before the next one starts.
+
+## Measured: finished Wasm code is not what costs the time
 
 2026-12-26, main `c1943e2d2`, Acorn in one file, second build in one warm
 process, target `standalone`, no wasm-opt, 4 cores, about 33 s.
@@ -42,8 +58,7 @@ process, target `standalone`, no wasm-opt, 4 cores, about 33 s.
 - `prefer: "quick-build"` takes 19 s.
 
 The estimate of 4 to 6 s below does not hold unless the whole-program analyses
-and the final passes work on saved summaries. That is a rework of most of the
-optimizer.
+and the final passes work on saved summaries. That is the plan above.
 
 ## Measured: how far an edit travels
 
@@ -169,7 +184,7 @@ otherwise a removed call leaves a fact too wide and the bytes differ.
 - Start-up code that runs while compiling runs again when anything it reads
   changed. In a printing program that is the whole program, but it is fast.
 
-## Steps
+## Earlier steps
 
 1. #9376: running numbers and positions leave the stored functions.
 2. #9555: error messages that say their own line are numbered as well.

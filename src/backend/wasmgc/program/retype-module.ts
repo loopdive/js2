@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { ValType } from "../../../wasm/model/instructions.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import type { BlockType, ValType } from "../../../wasm/model/instructions.js";
+import { keptList, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -23,6 +23,14 @@ export function retypeDefinition(type: TypeDef, value: Retype): TypeDef {
   }
 }
 
+type Block = Extract<NeutralInstr, { blockType: BlockType }>;
+
+function retypeBlock(op: Block, value: Retype): Block {
+  if (op.blockType.kind !== "val") return op;
+  const type = value(op.blockType.type);
+  return type === op.blockType.type ? op : { ...op, blockType: { kind: "val", type } };
+}
+
 /**
  * The functions, globals and element segments with every value type mapped by `value`. `emit` sees each instruction
  * after its nested bodies and block type, and writes what replaces it behind `out`, the code before it. Bodies that
@@ -37,21 +45,22 @@ export function retypeCode(
     const out: NeutralInstr[] = [];
     for (const op of ops) {
       const nested = rewriteChildren(op, child);
-      emit(
-        "blockType" in nested && nested.blockType.kind === "val"
-          ? { ...nested, blockType: { kind: "val", type: value(nested.blockType.type) } }
-          : nested,
-        out,
-      );
+      emit("blockType" in nested ? retypeBlock(nested, value) : nested, out);
     }
     return out;
   });
   return {
-    functions: mod.functions.map((fn) => ({
-      ...fn,
-      locals: fn.locals.map((local) => ({ ...local, type: value(local.type) })),
-      body: body(fn.body),
-    })),
+    functions: mod.functions.map((fn) => {
+      const locals = keptList(
+        fn.locals,
+        fn.locals.map((local) => {
+          const type = value(local.type);
+          return type === local.type ? local : { ...local, type };
+        }),
+      );
+      const next = withBody(fn, body(fn.body));
+      return locals === fn.locals ? next : { ...next, locals };
+    }),
     globals: mod.globals.map((global) => ({ ...global, type: value(global.type), init: body(global.init) })),
     elements: mod.elements.map((element) => ({ ...element, offset: body(element.offset) })),
   };

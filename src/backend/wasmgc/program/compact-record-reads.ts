@@ -8,7 +8,7 @@ import {
   FRESH_RECORD_VALUES,
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -262,6 +262,6 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
     }
     return out;
   };
-  const functions = mod.functions.map((fn, i) => (i === fused ? fn : { ...fn, body: rewrite(fn.body) }));
+  const functions = mod.functions.map((fn, i) => (i === fused ? fn : withBody(fn, rewrite(fn.body))));
   return extra.length ? { ...mod, functions: [...functions, ...extra] } : mod;
 }

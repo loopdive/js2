@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { keptList, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { isScalar } from "../../../wasm/physical/numeric-signatures.js";
@@ -58,7 +58,10 @@ export function projectionRewriter(
       }
       rewritten.set(
         current,
-        transform(current, (child) => rewritten.get(child)!),
+        keptList(
+          current,
+          transform(current, (child) => rewritten.get(child)!),
+        ),
       );
     }
     return rewritten.get(root)!;

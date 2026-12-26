@@ -225,8 +225,9 @@ export function forwardAsciiWordProofs(
       (ops, proof) => {
         const block = ops[0];
         if (block?.op !== "block") throw new Error("Missing guarded word bridge");
-        block.body.splice(matched.bridge.call, 1, get(proof), call(entry));
-        return ops;
+        const { call: at } = matched.bridge;
+        const body = [...block.body.slice(0, at), get(proof), call(entry), ...block.body.slice(at + 1)];
+        return [{ ...block, body }, ...ops.slice(1)];
       },
       false,
     );
