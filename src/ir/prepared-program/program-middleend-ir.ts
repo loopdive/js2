@@ -172,7 +172,8 @@ export function optimizePreparedIrProgramIr(
     controls.threads && backend === "linear" && standalone
       ? divideLoops(numbered, (unit) => derived.add(unit))
       : numbered;
-  const reentryOf = reentryIn(shared);
+  // Of a function in both lists the later one counts, so that new functions change no answer about the others.
+  const reentryOf = reentryIn([...shared, ...planned]);
   const optimized = shared.map((fn) => {
     const leadsBack = reentryOf(fn);
     const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
