@@ -7383,6 +7383,14 @@
       "nextBoundary": "The project graph of compileProject (#9350), taken out of src/index.ts; moves with src/resolve.ts."
     },
     {
+      "path": "src/resolve/browser-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with src/resolve/cjs-loader-graph.ts, which asks it."
+    },
+    {
       "path": "src/resolve/cjs-loader-graph.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

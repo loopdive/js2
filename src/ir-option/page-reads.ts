@@ -123,8 +123,10 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
           ? undefined
           : checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
       const isOfPage = global?.declarations?.some(isDomDeclaration) === true;
-      // The program may declare the page's global once more.
-      const isShared = global?.declarations?.every((of) => isDomDeclaration(of) || isAmbient(of)) === true;
+      // The program may declare the page's global once more. In JavaScript the checker takes `document.title = ""` for
+      // a declaration of `document` too.
+      const isShared =
+        global?.declarations?.every((of) => isDomDeclaration(of) || isAmbient(of) || ts.isExpression(of)) === true;
       symbols.set(name, isOfPage && isShared ? global : undefined);
     }
     return symbols.get(name);

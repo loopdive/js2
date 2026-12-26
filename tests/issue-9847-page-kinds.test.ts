@@ -6,6 +6,9 @@ import { describe, expect, it } from "vitest";
 import { build, run } from "./helpers/web-page.js";
 
 const PROGRAM = `
+// The checker takes this for a declaration of \`document\` as well.
+document.title = "start";
+export const title = () => document.title;
 const { toString } = Object.prototype;
 export function kinds() {
   const data = new FormData();
@@ -34,6 +37,7 @@ describe("#9847 what the objects of a page are", () => {
   ])("tells them apart %s", { timeout: 240_000 }, async (_name, source, page) => {
     const { api } = run(await build(source, "standalone", { allowJs: true, fileName: "program.js" }), {}, page);
     expect(api.kinds!()).toBe("FormData,URLSearchParams,HTMLParagraphElement,Document,Window,Array,Date");
+    expect(api.title!()).toBe("start");
     expect(api.tag!()).toBe("FormData");
     expect(api.given!()).toBe("undefined,gone,undefined,[object AbortSignal]");
     if (page) expect(api.named!("remove")).toBe("function");
