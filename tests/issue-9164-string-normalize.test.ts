@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9164) String.prototype.normalize of a value without a type, for texts that the form leaves alone, against Node.
+// (#9164) String.prototype.normalize of a value without a type, for texts that the form leaves alone, against Node
+// (texts it changes: `issue-9723-last-es2015-built-ins.test.ts`).
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
@@ -28,12 +29,4 @@ var out = [name("a", "nfc"), name("a", null), name("a", Symbol()), name(null, "N
   name("\\u00e9", "x"), log].join("|");`,
     ],
   ])("%s", (_name, body) => agrees(body));
-
-  it("stops at a text that the form may change", () =>
-    abortsAtRunTime(
-      `function n(s) { return s.normalize("NFD"); }
-var out = n("\\u00e9");`,
-      runnerOptions(),
-      "normalize of a text the form may change: the realm has no tables",
-    ));
 });

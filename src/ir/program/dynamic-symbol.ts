@@ -111,6 +111,7 @@ const SPELLED_KEY_OWNER_HELD: ReadonlyMap<string, OwnerHeld> = new Map<string, O
   [FUNCTION_PROTOTYPE_ID, (_program, admitted) => admitted.includes("function")],
   ["%Array.prototype%", (program) => holdsFamily(program, "array")],
   ["%Date.prototype%", (program) => holdsFamily(program, "date")],
+  [FAMILY_PRIMITIVES.symbol.prototype, (program) => holdsFamily(program, "symbol")],
   [ITERATOR_PROTOTYPE_ID, holdsIteratorPrototype],
   [ASYNC_ITERATOR_PROTOTYPE_ID, (program) => holdsFamily(program, "asyncGenerator")],
 ]);
@@ -182,9 +183,9 @@ export function wellKnownSymbolOf(
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. (#8119) A default
  * iterator (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever
  * the program reads @@iterator, so no walk for that key finds its owner unanswered; (#8589) Function.prototype's
- * @@hasInstance, Array.prototype's @@unscopables, (#8903) Date.prototype's @@toPrimitive and (#8791) the disposers of
- * %IteratorPrototype% and %AsyncIteratorPrototype% only where the source reads the key (`readsSymbolKey`) and the
- * realm holds their owner (`heldSpelledValues`).
+ * @@hasInstance, Array.prototype's @@unscopables, the @@toPrimitive of (#8903) Date.prototype and (#8994)
+ * Symbol.prototype and (#8791) the disposers of %IteratorPrototype% and %AsyncIteratorPrototype% only where the source
+ * reads the key (`readsSymbolKey`) and the realm holds their owner (`heldSpelledValues`).
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
@@ -199,7 +200,6 @@ export function unheldSymbolKeyOwners(
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
       ? COLLECTION_ITERATOR_KINDS.map((name) => `%${name}.prototype%`)
       : [];
-  const symbol = holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : [];
   const unread = new Map(
     [...heldSpelledValues(program, admitted)].map(([name, values]) => [
       name,
@@ -209,7 +209,6 @@ export function unheldSymbolKeyOwners(
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
     ...unread,
-    ["toPrimitive", [...unread.get("toPrimitive")!, ...symbol]],
   ]);
 }
 

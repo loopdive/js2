@@ -545,7 +545,8 @@
         "src/stdlib/date",
         "src/stdlib/library-function.ts",
         "src/stdlib/number",
-        "src/stdlib/text.ts"
+        "src/stdlib/text.ts",
+        "src/stdlib/unicode"
       ],
       "required": true,
       "entries": [
@@ -597,7 +598,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
-        "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+        "src/runtime/wasmgc/values/string-normalize-body.ts",
         "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-locale-text-body.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
@@ -2427,6 +2428,10 @@
     {
       "from": "src/backend/wasmgc/program/comparable-carriers.ts",
       "to": "src/backend/wasmgc/program/closed-eqref.ts"
+    },
+    {
+      "from": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+      "to": "src/runtime/wasmgc/values/string-normalize-body.ts"
     }
   ],
   "evidence": [
@@ -2710,6 +2715,11 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/unicode",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
       "path": "src/stdlib/date",
@@ -7185,7 +7195,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+      "path": "src/runtime/wasmgc/values/string-normalize-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -9156,6 +9166,11 @@
     },
     {
       "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-unheld-symbol-owners.ts",
       "state": "clean",
       "layer": "ir-program"
     },

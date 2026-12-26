@@ -70,12 +70,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
-import {
-  COMPLETE_ROW_IDS,
-  SYMBOL_TO_PRIMITIVE_ID,
-  UNLISTED_MEMBER_ROWS,
-  unlistedProperties,
-} from "./realm-unlisted-members.js";
+import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "./regexp-symbol-methods.js";
 import {
@@ -711,8 +706,12 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
 /** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
 const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
 export const DATE_TO_PRIMITIVE_ID = "%Date.prototype[@@toPrimitive]%";
-/** (#8903) §21.4.4.45: the owner of an `@@toPrimitive`, with its method. */
-const TO_PRIMITIVE_METHODS: ReadonlyMap<string, string> = new Map([[DATE_PROTOTYPE_ID, DATE_TO_PRIMITIVE_ID]]);
+export const SYMBOL_TO_PRIMITIVE_ID = "%Symbol.prototype[@@toPrimitive]%";
+/** (#8903) §21.4.4.45, (#8994) §20.4.3.5: the owner of an `@@toPrimitive`, with its method. */
+const TO_PRIMITIVE_METHODS: ReadonlyMap<string, string> = new Map([
+  [DATE_PROTOTYPE_ID, DATE_TO_PRIMITIVE_ID],
+  [SYMBOL_PROTOTYPE_ID, SYMBOL_TO_PRIMITIVE_ID],
+]);
 /** (#8791) §27.1.3.15, §27.1.4.2: what a resource that is an iterator is disposed by. */
 export const ITERATOR_DISPOSE_ID = "%IteratorPrototype[@@dispose]%";
 export const ASYNC_ITERATOR_DISPOSE_ID = "%AsyncIteratorPrototype[@@asyncDispose]%";
@@ -2059,7 +2058,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
-    // (#8570) After them, so no earlier row moves.
+    // (#8994, #8570) From here on after them, so no earlier row moves.
+    symbolKeyedRow(SYMBOL_TO_PRIMITIVE_ID, "Symbol.prototype", "toPrimitive", 1, ["ThisSymbolValue"]),
     ...weakHolderRows(),
     ...disposableStackRows("disposableStack"),
     ...BIGINT_ELEMENTS.flatMap(elementArrayRows),

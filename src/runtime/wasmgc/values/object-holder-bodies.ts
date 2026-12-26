@@ -8,7 +8,7 @@ import type { TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
-import { PROXY_FIELD } from "./proxy-realm-bodies.js";
+import { PROXY_FIELD } from "./proxy-link-bodies.js";
 
 export interface ObjectHolderOperands {
   readonly objectTypeIdx: number;
