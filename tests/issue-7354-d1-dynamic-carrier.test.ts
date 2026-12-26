@@ -6,8 +6,6 @@
 // `js.value.*`) and carries the value physically as `externref`. Every other dynamic operation, and every flow of a
 // dynamic value into a typed position without a conversion the source wrote, refuses by name.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { selectNativeDynamicValues } from "../src/backend/wasmgc/resources/native-dynamic-values.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import type { IrFunction, IrInstr, IrInstrIntrinsic } from "../src/ir/core/nodes.js";
@@ -45,10 +43,6 @@ const ID = "function id(v: any): any {\n  return v;\n}\n";
 const main = (body: string) => `${ID}export function main(): number {\n  ${body}\n}\n`;
 
 async function run(source: string): Promise<number> {
-  for (const spy of [vi.spyOn(gc, "generateModule"), vi.spyOn(linear, "generateLinearModule")])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, options("standalone"));
   expect(messages(result)).toEqual([]);
@@ -219,8 +213,6 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
       await run("function f(v: any) { return v; }\nexport function main(): number { return f(1) === 1 ? 1 : 0; }"),
     ).toBe(1);
   });
-
-  it("keeps the dynamic carrier off the gc target", async () => {});
 });
 
 describe("#7354 D1 — the legalization pass", () => {

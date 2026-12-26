@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadOriginalHarnessTests } from "../scripts/test262-fyi-reader.mjs";
-import { hasModuleSyntax, isModuleGoal } from "../scripts/test262-module-goal.mjs";
+import { hasModuleSyntax, isModuleGoal } from "./test262-module-goal.mjs";
 import { compile } from "../src/index.js";
 import { isModuleGoal as runnerModuleGoal, parseMeta } from "./test262-runner.js";
 
@@ -23,10 +23,6 @@ describe("#3489 Test262 module-goal classification", () => {
 
   it("uses the shared classifier in both project callsites", () => {
     expect(runnerModuleGoal).toBe(isModuleGoal);
-
-    const precompiler = readFileSync(join(import.meta.dirname, "..", "scripts", "precompile-tests.ts"), "utf8");
-    expect(precompiler).toContain('import { isModuleGoal } from "./test262-module-goal.mjs";');
-    expect(precompiler).toContain("const inferModuleStrictArguments = isModuleGoal(category, meta, source);");
   });
 
   it("keeps metadata and module-only path categories authoritative", () => {
@@ -97,7 +93,6 @@ describe("#3489 Test262 module-goal classification", () => {
       allowJs: true,
       fileName: record.file,
       skipSemanticDiagnostics: true,
-      inferModuleStrictArguments: true,
     });
 
     // Only the 2026-07 data pin duplicated `isPrimitive` (assert.js +
@@ -123,7 +118,6 @@ describe("#3489 Test262 module-goal classification", () => {
             allowJs: true,
             fileName: record.file,
             skipSemanticDiagnostics: true,
-            inferModuleStrictArguments: isModuleGoal(record.file, record.flags, source),
             ...(target === "standalone" ? { target } : {}),
           });
           const detail = result.errors.map((error) => error.message).join("; ");

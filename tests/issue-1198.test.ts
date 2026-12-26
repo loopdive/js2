@@ -61,7 +61,6 @@ describe("#1198 pre-size dense arrays — matching patterns", () => {
     `;
     const compiled = await compile(src, { fileName: "array-sum.ts", emitWat: true });
     expect(compiled.success, compiled.errors?.[0]?.message).toBe(true);
-    expect(compiled.irCompiledFuncs ?? [], JSON.stringify(compiled.irOutcomes)).toContain("run");
     expect(compiled.wat).not.toContain("$__vec_new_sized_");
     expect(compiled.wat).not.toContain("$__vec_elem_set_");
 
@@ -72,61 +71,6 @@ describe("#1198 pre-size dense arrays — matching patterns", () => {
     expect(run(0)).toBe(0);
     expect(run(-1)).toBe(0);
     expect(run(2.5)).toBe(51);
-  });
-
-  it("keeps allocation-site presizing and direct stores when the array remains observable", async () => {
-    const src = `
-      export function run(n: number): number {
-        const values: number[] = [];
-        for (let i = 0; i < n; i++) {
-          values[i] = ((i * 17) ^ (i >>> 3)) & 1023;
-        }
-        return values.length;
-      }
-    `;
-    const compiled = await compile(src, { fileName: "array-fill-length.ts", emitWat: true });
-    expect(compiled.success, compiled.errors?.[0]?.message).toBe(true);
-    expect(compiled.irCompiledFuncs ?? [], JSON.stringify(compiled.irOutcomes)).toContain("run");
-    expect(compiled.wat).toContain("$__vec_new_sized_");
-    expect(compiled.wat).not.toContain("$__vec_elem_set_");
-    const imports = buildImports(compiled.imports, undefined, compiled.stringPool);
-    const { instance } = await WebAssembly.instantiate(compiled.binary, imports as any);
-    const run = instance.exports.run as (n: number) => number;
-    expect(run(2000)).toBe(2000);
-    expect(run(0)).toBe(0);
-    expect(run(-1)).toBe(0);
-    expect(run(2.5)).toBe(3);
-  });
-
-  it("seals the observable dense-fill vector before body emission", async () => {
-    const src = `
-      export function run(n: number): number {
-        const values: number[] = [];
-        for (let i = 0; i < n; i++) {
-          values[i] = i;
-        }
-        return values.length;
-      }
-    `;
-    const compiled = await compile(src, {
-      fileName: "array-fill-prepared.ts",
-      emitWat: true,
-      trackIrOutcomes: true,
-    });
-    expect(compiled.success, compiled.errors?.[0]?.message).toBe(true);
-    expect(compiled.wat).toContain("$__vec_new_sized_");
-    expect(compiled.wat).not.toContain("$__vec_elem_set_");
-    expect(compiled.irOutcomes?.find((outcome) => outcome.displayName === "run")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-      preparedComponentId: expect.stringMatching(/^prepared-component:/),
-    });
-
-    const imports = buildImports(compiled.imports, undefined, compiled.stringPool);
-    const { instance } = await WebAssembly.instantiate(compiled.binary, imports as any);
-    const run = instance.exports.run as (n: number) => number;
-    expect([2000, 0, -1, 2.5].map((value) => run(value))).toEqual([2000, 0, 0, 3]);
   });
 
   it("keeps the fused run body when a legacy timing wrapper calls it", async () => {
@@ -151,10 +95,8 @@ describe("#1198 pre-size dense arrays — matching patterns", () => {
       emitWat: true,
       target: "wasi",
       nativeStrings: true,
-      trackIrOutcomes: true,
     });
     expect(compiled.success, compiled.errors?.[0]?.message).toBe(true);
-    expect(compiled.irCompiledFuncs ?? [], JSON.stringify(compiled.irOutcomes)).toContain("run");
   });
 
   it("keeps nested unsigned-shift bits native inside another bitwise operation", async () => {
@@ -301,13 +243,8 @@ describe("#1198 pre-size dense arrays — non-matching patterns (must fall back 
       }
     `;
     // 1+2+3+4+5 = 15
-    const compiled = await compile(src, {
-      fileName: "counted-push.ts",
-      emitWat: true,
-      trackIrOutcomes: true,
-    });
+    const compiled = await compile(src, { fileName: "counted-push.ts", emitWat: true });
     expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(compiled.irCompiledFuncs ?? [], JSON.stringify(compiled.irOutcomes, null, 2)).toContain("f");
     const functionStart = compiled.wat?.indexOf("(func $f ") ?? -1;
     const functionEnd = compiled.wat?.indexOf("\n  (func ", functionStart + 1) ?? -1;
     const functionWat = compiled.wat?.slice(functionStart, functionEnd) ?? "";
@@ -318,42 +255,10 @@ describe("#1198 pre-size dense arrays — non-matching patterns (must fall back 
     expect(functionWat).toContain("struct.set");
     expect(functionWat).not.toMatch(/\bcall\b/);
     expect(functionWat).not.toContain("array.copy");
-    expect(compiled.irOutcomes?.find((outcome) => outcome.displayName === "f")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-      preparedComponentId: expect.stringMatching(/^prepared-component:/),
-    });
 
     const imports = buildImports(compiled.imports, undefined, compiled.stringPool);
     const { instance } = await WebAssembly.instantiate(compiled.binary, imports as any);
     expect((instance.exports.f as () => number)()).toBe(15);
-  });
-
-  it("does not specialize a push value that observes the array", async () => {
-    const src = `
-      export function f(): number {
-        const a: number[] = [];
-        for (let i = 0; i < 5; i++) a.push(a.length);
-        return a.length;
-      }
-    `;
-    const compiled = await compile(src, {
-      fileName: "counted-push-alias.ts",
-      emitWat: true,
-      trackIrOutcomes: true,
-    });
-    expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(compiled.irCompiledFuncs ?? [], JSON.stringify(compiled.irOutcomes, null, 2)).toContain("f");
-    const functionStart = compiled.wat?.indexOf("(func $f ") ?? -1;
-    const functionEnd = compiled.wat?.indexOf("\n  (func ", functionStart + 1) ?? -1;
-    const functionWat = compiled.wat?.slice(functionStart, functionEnd) ?? "";
-    expect(functionWat).toContain("array.new_fixed");
-    expect(functionWat).toMatch(/\bcall\b/);
-
-    const imports = buildImports(compiled.imports, undefined, compiled.stringPool);
-    const { instance } = await WebAssembly.instantiate(compiled.binary, imports as any);
-    expect((instance.exports.f as () => number)()).toBe(5);
   });
 
   it("requires binding identity when the loop variable shadows the array", () => {

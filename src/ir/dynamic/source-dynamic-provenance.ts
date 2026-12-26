@@ -368,10 +368,12 @@ function provenanceWith(
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
     if (result !== undefined) return result;
-    // (#8492) An object literal is the dynamic value, and (#9109) `this` is.
+    // (#8492) An object literal is the dynamic value, (#9109) `this` is, and what a coroutine is resumed with.
     if (question === "in-function")
       return (
         ts.isObjectLiteralExpression(node) ||
+        ts.isAwaitExpression(node) ||
+        ts.isYieldExpression(node) ||
         isRealmValue(node) ||
         node.kind === ts.SyntaxKind.ThisKeyword ||
         dispatcherResult(node) ||

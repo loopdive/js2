@@ -12,29 +12,9 @@
  *
  * Appending after the user's text keeps every source position.
  */
-import type { MultiTypedAST } from "./checker/index.js";
-import type { DtsEntrypointSeeds } from "./checker/dts-entrypoint-seeds.js";
-import type { CompileOptions } from "./index.js";
 import { VALUE_BRIDGE_PREFIX as B } from "./shared/contracts/value-bridge-abi.js";
-import { requestedCompileTarget } from "./target-profile.js";
-import type { ts } from "./ts-api.js";
-import {
-  type ParamType,
-  type PreludeTarget,
-  preludeTarget,
-  textHelpers,
-  valueHelpers,
-} from "./value-bridge-helpers.js";
-import { type BridgedExport, bridgedExports, CONVERTED } from "./value-bridge-exports.js";
-
-/** Only a standalone module that JavaScript calls directly gets the bridge. */
-function valueBridgeRequested(options: CompileOptions): boolean {
-  return (
-    requestedCompileTarget(options) === "standalone" &&
-    (options.hostBridge ?? "auto") === "auto" &&
-    options.exportsConsumedByWasm !== true
-  );
-}
+import { type ParamType, type PreludeTarget, valueHelpers } from "./value-bridge-helpers.js";
+import { type BridgedExport, CONVERTED } from "./value-bridge-exports.js";
 
 /** The wrapper's name for an argument; the prefix keeps it from hiding a function of the program. */
 function argument(index: number): string {
@@ -49,53 +29,6 @@ function forward(target: BridgedExport, args: readonly string[]): string {
     calls += `if (${B}argc <= ${count}) return ${target.localName}(${args.slice(0, count).join(", ")}); `;
   }
   return `${calls}return ${target.localName}(${args.join(", ")});`;
-}
-
-/** A user's `throw`, and the built-ins that reject a string, a number or a boolean. */
-const MAY_THROW =
-  /\bthrow\b|\bJSON\.parse\b|\b(?:repeat|toFixed|toPrecision|toExponential|normalize|fromCodePoint)\(|\b(?:RegExp|BigInt|decodeURI|encodeURI)/;
-
-/**
- * When only strings, numbers and booleans cross and nothing throws, typed parameters carry them:
- * a module that exports one string function grows by a few hundred bytes instead of the object runtime.
- */
-function scalarPrelude(targets: readonly BridgedExport[], prelude: PreludeTarget): string {
-  let text = textHelpers(prelude.helper, "string");
-  for (const target of targets) {
-    const { params, result } = target.scalars!;
-    const letters = params.map((param, index) => (index < target.required ? param[0]! : param[0]!.toUpperCase()));
-    const signature: Record<string, ParamType> = { [`${B}argc`]: "number" };
-    params.forEach((param, index) => (signature[argument(index)] = param));
-    const body = forward(
-      target,
-      params.map((_, index) => argument(index)),
-    );
-    text += prelude.helper(`scalar_${letters.join("")}${result[0]}_${target.exportName}`, signature, result, body);
-  }
-  return text;
-}
-
-/**
- * The text to append to the entry file, or `undefined` when every export
- * already works from JavaScript. `sources` decides which built-ins need a
- * reader: a value of a kind no source names cannot come out of the module.
- */
-export function valueBridgePrelude(
-  options: CompileOptions,
-  program: Pick<MultiTypedAST, "entryFile" | "checker" | "sourceFiles"> & { readonly claims?: DtsEntrypointSeeds },
-): string | undefined {
-  if (!valueBridgeRequested(options)) return undefined;
-  const { entryFile: entry, checker, sourceFiles: sources, claims } = program;
-  if (entry.text.includes(B)) return undefined;
-  const js = /\.[cm]?jsx?$/.test(entry.fileName);
-  const targets = bridgedExports(entry, checker, js, claims);
-  if (targets.length === 0) return undefined;
-  const prelude = preludeTarget(js, (pattern) => sources.some((source) => pattern.test(source.text)));
-  const imports = targets.map(({ from, localName }) =>
-    from ? `import { ${from.name} as ${localName} } from ${JSON.stringify(from.specifier)};\n` : "",
-  );
-  const scalar = !prelude.names(MAY_THROW) && targets.every((target) => target.scalars !== undefined);
-  return `\n${imports.join("")}${scalar ? scalarPrelude(targets, prelude) : valuePrelude(targets, prelude)}`;
 }
 
 /** Wrappers that take and return `any`, with the helpers that carry it. */

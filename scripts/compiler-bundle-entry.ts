@@ -2,48 +2,12 @@
 // Used by `build:compiler-bundle` to produce scripts/compiler-bundle.mjs.
 export * from "../src/index.ts";
 export { optimizeBinaryAsync } from "../src/optimize.ts";
-export { moduleExceptionToHost } from "../src/runtime.ts";
 
-// (#5353) The compile-once `Temporal` provider (#4628/#5248). The SHARDED
-// test262 lane (`scripts/test262-worker.mjs`) runs against this bundle with no
-// TypeScript loader, so a `src/` import there is impossible: the only way that
-// lane can link the provider is for the bundle to publish it.
-//
-// The worker namespace-imports the bundle and feature-DETECTS these names, so a
-// bundle built from an older entry (or straight from `src/index.ts`, which some
-// helper scripts still do) degrades to the unlinked lane rather than failing to
-// load.
-export {
-  buildTemporalProvider,
-  compileWithTemporalGlobal,
-  temporalProviderCacheKey,
-  TEMPORAL_PRELUDE_LINES,
-} from "../src/temporal-provider.ts";
-export type { TemporalProvider } from "../src/temporal-provider.ts";
-
-// (#3451 slice 3) The compile-once Test262 HARNESS provider. Same reason as
-// the Temporal exports above: `scripts/test262-worker.mjs` runs against this
-// bundle with no TypeScript loader, so the linked-harness shadow lane can only
-// reach these through the bundle. The worker feature-DETECTS them, so an older
-// bundle degrades to the honest lane rather than failing to load.
-export {
-  buildHarnessProvider,
-  compileHarnessLinkedBody,
-  harnessBindingPrelude,
-  harnessProviderCacheKey,
-  harnessTopLevelNames,
-  referencedHarnessNames,
-  HARNESS_PACKAGE_NAME,
-  HARNESS_STUB_KEY,
-} from "../src/test262-harness-provider.ts";
-export type { HarnessProvider } from "../src/test262-harness-provider.ts";
-
-// Explicit Test262 whole-program requests use the genuine prepared transaction.
-// Omitted requests retain the existing compiler entry behavior.
+// The test262 worker and the benchmark generators name the strict whole-program request, and get the reporters of that
+// same compile. These shadow the package's own `compile` and `compileMulti`.
 export {
   compile,
   compileMulti,
-  createIncrementalCompiler,
   requiredPreparedEmission,
   requiredPreparedFinalArtifactObservation,
   requiredPreparedFailure,

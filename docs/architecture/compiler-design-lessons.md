@@ -1,5 +1,9 @@
 # What we can learn from general compiler design
 
+> **History.** Written while js2 still had its first compiler, which wrote Wasm straight from the syntax tree
+> (`src/codegen/`, `src/codegen-linear/`). That compiler was removed in December 2026 (#8896). For the structure of today
+> see [`codegen-axes.md`](codegen-axes.md).
+
 > A vendor-neutral synthesis of durable patterns from production language
 > runtimes, optimizing-compiler infrastructure, the SSA/IR literature, and
 > ahead-of-time source→bytecode compilers — distilled into recommendations

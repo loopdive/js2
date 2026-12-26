@@ -61,10 +61,6 @@ export function planRegExpLiteral(expr: ts.Expression, lane: RegExpBuildAnswers 
   return realmRegExpLane(lane) ? "ordinary" : "extern";
 }
 
-export function regExpLiteralBuilt(expr: ts.Expression, lane: RegExpBuildAnswers | undefined): boolean {
-  return planRegExpLiteral(expr, lane) !== undefined;
-}
-
 /** Whether `expr` is a literal whose evaluation makes the realm's RegExp object. */
 export const isRealmRegExpLiteral = (expr: ts.Expression, lane: RegExpBuildAnswers | undefined): boolean =>
   ts.isRegularExpressionLiteral(expr) && planRegExpLiteral(expr, lane) === "ordinary";

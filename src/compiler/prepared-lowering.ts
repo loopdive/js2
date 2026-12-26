@@ -14,7 +14,7 @@ import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
-import { bundleArtifactHash } from "../bundle-manifest.js";
+import { artifactHash } from "./artifact-hash.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { emitBinary } from "../emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
@@ -34,7 +34,7 @@ function profiledBodies(profile: ColdRegionProfile, raw: WasmModule): Map<number
   const hashes = new Map<number, string>();
   let index = 0;
   for (const body of names.size ? emittedFunctionBodies(emitBinary(raw)) : []) {
-    if (names.has(raw.functions[index]!.name)) hashes.set(index, bundleArtifactHash(body));
+    if (names.has(raw.functions[index]!.name)) hashes.set(index, artifactHash(body));
     index++;
   }
   return hashes;
@@ -56,13 +56,12 @@ function optimizeProgram(
   program: NeutralProgram,
   backend: CompileTargetProfile["backend"],
   options: PreparedProfileOptions,
-  relocatableObject: boolean,
   finish: (passed: NeutralProgram) => WasmModule,
 ): NeutralProgram {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
     program,
-    request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(finish(baseline))) },
+    request && { request, fingerprint: (baseline) => artifactHash(emitBinary(finish(baseline))) },
     options.experimentalCompactRecordParentCache !== false,
   );
   // A cold arm is named by its place among the emitted `if`s, which only the WasmGC form shares with the program.
@@ -70,7 +69,6 @@ function optimizeProgram(
     passed = outlineColdRegions(passed, coldRegionProfile, profiledBodies(coldRegionProfile, finish(passed)));
   if (
     fieldOrderProfile &&
-    !relocatableObject &&
     !passed.imports.length &&
     request?.mode !== "instrument" &&
     options.truthinessProfiling?.mode !== "map"
@@ -90,7 +88,6 @@ export function lowerPreparedProgram(
   mod: WasmModule,
   { backend, environment }: CompileTargetProfile,
   options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
-  relocatableObject: boolean,
   onLibrary: boolean,
   regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
@@ -99,7 +96,7 @@ export function lowerPreparedProgram(
   const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
   const command = environment === "wasi";
   const separate = options.regExpLink === "separate";
-  if (separate && (command || onLibrary || relocatableObject || !regExpSlots))
+  if (separate && (command || onLibrary || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
@@ -119,7 +116,7 @@ export function lowerPreparedProgram(
   if (onLibrary) return { module: finish(program), started: false };
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
-  const passed = passes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
+  const passed = passes ? optimizeProgram(program, backend, options, finish) : program;
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return { module: toWasiCommand(finish(passed), hidesTime), started: false };

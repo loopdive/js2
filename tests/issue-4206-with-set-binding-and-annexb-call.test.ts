@@ -14,7 +14,6 @@ async function runScript(body: string): Promise<void> {
     allowJs: true,
     fileName: "test.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
     target: "standalone",
     deferTopLevelInit: true,
   });

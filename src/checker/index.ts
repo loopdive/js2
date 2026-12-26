@@ -3,6 +3,7 @@ import { ts } from "../ts-api.js";
 import {
   buildBareSpecifierLookup,
   buildProjectModuleResolutionLookup,
+  importedFileNames,
   multiFileScriptKind,
   normalizeMultiFileName,
   resolveMultiFileModule,
@@ -20,7 +21,6 @@ import { inEvaluationOrder } from "./evaluation-order.js";
 import { type FindTypes, flowChecker } from "./flow-checker.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { withoutTypeHints } from "./type-hints.js";
-import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
 import { separateWrittenDefaultExport } from "./written-default-export.js";
@@ -77,12 +77,6 @@ export function preloadLibFiles(files: Record<string, string>): void {
 
 function getPath() {
   return getDefaultEnvironment().path;
-}
-/** `node:path` for the disk-backed entry points; they cannot run without it (#6782). */
-function requirePath(): typeof import("node:path") {
-  const pathMod = getPath();
-  if (!pathMod) throw new Error("compiling from disk needs a Node `path` module, which this runtime does not provide");
-  return pathMod;
 }
 function dirname(p: string) {
   return getPath()?.dirname(p) ?? "";
@@ -538,26 +532,6 @@ export function defaultLibNameForPlatform(analyzeOptions?: AnalyzeOptions): stri
   if (analyzeOptions?.platform === "none") return HOSTLESS_LIB_NAME;
   return analyzeOptions?.platform === "node" || analyzeOptions?.platform === "deno" ? DOM_FREE_LIB_NAME : DOM_LIB_NAME;
 }
-
-/**
- * ES spec early error diagnostic codes that should NOT be suppressed
- * even when skipSemanticDiagnostics is true. These correspond to
- * SyntaxError/ReferenceError conditions mandated by the spec.
- */
-const ES_EARLY_ERROR_CODES = new Set([
-  1100, // 'this' cannot be used as a parameter
-  1102, // delete of unqualified identifier in strict mode
-  1103, // delete target must be a property reference
-  1210, // Invalid use of 'arguments' in class field initializer
-  1211, // Class declaration without 'default' must have a name
-  1213, // Identifier expected; 'X' is a reserved word in strict mode
-  1214, // Identifier expected
-  1359, // Identifier expected; 'yield' is a reserved keyword
-  1360, // Identifier expected; 'await' is a reserved keyword
-  2300, // Duplicate identifier
-  2480, // 'import()' expression is not callable with this argument
-  18050, // A rest element cannot have an initializer
-]);
 
 // #2603 / #2624: Node API emulation surface, injected when `--emulate node`
 // (or the `node:`-import auto-detect) is on. Served as a synthetic root .d.ts so
@@ -1150,7 +1124,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
 
   return {
     sourceFile: program.getSourceFile(fileName)!,
-    checker: traceTs5Checker(programTypeChecker(program)),
+    checker: programTypeChecker(program),
     program,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
@@ -1212,6 +1186,11 @@ export function analyzeMultiSource(
   const bareSpecifierLookup = buildBareSpecifierLookup(normalizedFiles, specifierMap);
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
+  // Asked only for a file without an import or export.
+  let imported: ReadonlySet<string> | undefined;
+  const isImported = (name: string): boolean =>
+    (imported ??= importedFileNames(normalizedFiles, bareSpecifierLookup, projectResolutionLookup)).has(name);
+
   const jsDocParsingMode = analyzeOptions?.jsDocIsComment ? ts.JSDocParsingMode.ParseNone : undefined;
   const compilerHost: ts.CompilerHost = {
     // createProgram forwards this into the options each source is parsed with.
@@ -1219,8 +1198,11 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        const goal = moduleGoal?.has(name) ? asModule(languageVersion) : languageVersion;
-        return separateWrittenDefaultExport(parseUserSource(name, userContent, goal, true, multiFileScriptKind(name)));
+        const parse = (goal: typeof languageVersion) =>
+          parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
+        const source = parse(moduleGoal?.has(name) ? asModule(languageVersion) : languageVersion);
+        const lacksGoal = !ts.isExternalModule(source) && isImported(name);
+        return separateWrittenDefaultExport(lacksGoal ? parse(asModule(languageVersion)) : source);
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
@@ -1306,7 +1288,7 @@ export function analyzeMultiSource(
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: traceTs5Checker(flowChecker(declared, entrySourceFile, analyzeOptions?.findTypes)),
+    checker: flowChecker(declared, entrySourceFile, analyzeOptions?.findTypes),
     program: declared,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
@@ -1314,187 +1296,4 @@ export function analyzeMultiSource(
   };
 }
 
-/**
- * #4452 — emit-shaping options dropped from a project's `compilerOptions`
- * before they reach `ts.createProgram`. `analyzeFiles` builds a TYPE-ONLY
- * program (`noEmit: true`, `program.emit()` is never called), so every one of
- * these is inert at best; `composite` / `incremental` / `tsBuildInfoFile` are
- * worse than inert because TypeScript raises config-level complaints about
- * them under `noEmit` and can touch the filesystem for a build it will never
- * run. Dropping them keeps a real project's tsconfig usable as-is.
- */
-const EMIT_ONLY_COMPILER_OPTIONS = [
-  "outDir",
-  "outFile",
-  "declaration",
-  "declarationDir",
-  "declarationMap",
-  "emitDeclarationOnly",
-  "sourceMap",
-  "inlineSourceMap",
-  "inlineSources",
-  "composite",
-  "incremental",
-  "tsBuildInfoFile",
-] as const;
-
-/**
- * #4452 — resolve the project `compilerOptions` for `analyzeFiles`.
- *
- * Returns `undefined` when the legacy hardcoded options should be used: the
- * caller passed `tsconfig: false`, there is no filesystem host (browser
- * bundle), or no `tsconfig.json` is reachable from the entry file. An
- * EXPLICIT `tsconfig` path that cannot be read throws instead of falling back
- * — the caller named it, so a typo must not silently degrade to a different
- * option set.
- */
-function resolveProjectCompilerOptions(
-  resolvedEntry: string,
-  tsconfigOption: string | false | undefined,
-): ts.CompilerOptions | undefined {
-  if (tsconfigOption === false) return undefined;
-  const sys = ts.sys;
-  if (!sys) return undefined; // no disk host — legacy options
-  const pathMod = requirePath();
-
-  let configPath: string | undefined;
-  if (typeof tsconfigOption === "string") {
-    configPath = pathMod.resolve(tsconfigOption);
-    if (!sys.fileExists(configPath)) {
-      throw new Error(`tsconfig not found: ${configPath}`);
-    }
-  } else {
-    configPath = ts.findConfigFile(pathMod.dirname(resolvedEntry), (f) => sys.fileExists(f), "tsconfig.json");
-    if (!configPath) return undefined;
-  }
-
-  const read = ts.readConfigFile(configPath, (f) => sys.readFile(f));
-  if (read.error || !read.config) {
-    if (typeof tsconfigOption === "string") {
-      const detail = read.error ? ts.flattenDiagnosticMessageText(read.error.messageText, " ") : "empty config";
-      throw new Error(`tsconfig could not be read: ${configPath} — ${detail}`);
-    }
-    // A broken config found by SEARCH is not the caller's stated intent; fall
-    // back rather than refusing to compile a file that merely lives near it.
-    return undefined;
-  }
-
-  // `parseJsonConfigFileContent` resolves `extends`, path-valued options
-  // (`rootDir`, `paths`, `typeRoots`, …) against the config's directory and
-  // maps the string enums onto their `ts.*Kind` values. We take only
-  // `.options`; the program's roots stay entry-anchored, so `include` /
-  // `exclude` / `files` are deliberately ignored.
-  const parsed = ts.parseJsonConfigFileContent(read.config, sys, pathMod.dirname(configPath), undefined, configPath);
-  const options: ts.CompilerOptions = { ...parsed.options };
-  for (const key of EMIT_ONLY_COMPILER_OPTIONS) delete options[key];
-  return options;
-}
-
-/**
- * Analyze a TypeScript project from an entry file on disk.
- * Uses ts.createProgram with real filesystem access -- TypeScript resolves
- * all imports automatically via its standard module resolution.
- *
- * Returns a MultiTypedAST suitable for generateMultiModule().
- */
-export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions): MultiTypedAST {
-  const pathMod = requirePath();
-  const resolvedEntry = pathMod.resolve(entryPath);
-
-  const entryIsJsx = resolvedEntry.endsWith(".tsx") || resolvedEntry.endsWith(".jsx");
-
-  // #4452 — the BASE options are the project's own, when a `tsconfig.json` is
-  // reachable from the entry. Hardcoding a single option set here made the
-  // compiler disagree with `tsc` about the very sources it was compiling:
-  // `rootDir: dirname(entry)` rejected any cross-directory import
-  // ("File 'x' is not under 'rootDir'"), `Node10` without interop rejected
-  // CJS default imports, and `strict` WITHOUT `noImplicitAny` disabled TS's
-  // evolving-array/object inference — which is what produced the
-  // "not assignable to parameter of type 'never'" /
-  // "Property 'x' does not exist on type '{}'" cluster on code that
-  // type-checks clean under its own tsconfig.
-  const projectOptions = resolveProjectCompilerOptions(resolvedEntry, analyzeOptions?.tsconfig);
-  const baseOptions: ts.CompilerOptions = projectOptions ?? {
-    // ---- legacy defaults: no project config in scope --------------------
-    // Load-bearing for arbitrary input outside a TS project (playground /
-    // dogfood paths compile a lone file that has no tsconfig above it).
-    // Unchanged from the pre-#4452 behavior, deliberately, so that path is
-    // byte-neutral.
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Node10,
-    strict: true,
-    // Lenient on purpose: with no config we do not know the author's intent
-    // and js2wasm's codegen tolerates implicit `any`. When a tsconfig IS in
-    // scope, the project's own strictness governs instead.
-    noImplicitAny: false,
-    rootDir: pathMod.dirname(resolvedEntry),
-  };
-
-  const compilerOptions: ts.CompilerOptions = {
-    ...baseOptions,
-    // ---- pipeline-required overrides, applied over ANY base -------------
-    // Type-only program: js2wasm emits wasm itself and never calls
-    // `program.emit()`, so a project's emit settings must not write anything.
-    noEmit: true,
-    // Enable JSX parsing when the entry file is .tsx/.jsx (#1531) — but only
-    // if the config did not already choose a `jsx` mode, so a project that
-    // selected `preserve`/`react` keeps its choice.
-    ...(entryIsJsx && baseOptions.jsx === undefined ? { jsx: ts.JsxEmit.ReactJSX } : {}),
-  };
-
-  if (analyzeOptions?.allowJs) {
-    // The caller states the graph contains JS; this outranks the config.
-    compilerOptions.allowJs = true;
-    compilerOptions.checkJs = true;
-  }
-
-  const host = ts.createCompilerHost(compilerOptions);
-  if (analyzeOptions?.entrySuffix) {
-    const readFile = host.readFile;
-    host.readFile = (fileName) => {
-      const text = readFile(fileName);
-      return text !== undefined && pathMod.resolve(fileName) === resolvedEntry
-        ? text + analyzeOptions.entrySuffix
-        : text;
-    };
-  }
-  const program = ts.createProgram([resolvedEntry], compilerOptions, host);
-  const checker = traceTs5Checker(programTypeChecker(program));
-
-  const syntacticDiagnostics = program.getSyntacticDiagnostics();
-  const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
-    ? ([] as ts.Diagnostic[])
-    : getUserSemanticDiagnostics(program);
-  // #2815 — drop the benign "Cannot find name 'Deno'" on the natively-lowered
-  // Deno stdio surface (this path injects no ambient `Deno` d.ts, unlike #2684).
-  const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
-
-  const entrySourceFile = program.getSourceFile(resolvedEntry);
-  if (!entrySourceFile) {
-    throw new Error(`Entry file not found: ${resolvedEntry}`);
-  }
-
-  // Collect user source files (skip lib files and node_modules)
-  const userSourceFiles: ts.SourceFile[] = [];
-  for (const sf of program.getSourceFiles()) {
-    if (sf.fileName === resolvedEntry) continue; // entry goes last
-    if (sf.isDeclarationFile) continue;
-    if (sf.fileName.includes("node_modules")) continue;
-    userSourceFiles.push(sf);
-  }
-  // Entry file goes last (dependency order: deps before entry)
-  userSourceFiles.push(entrySourceFile);
-
-  return {
-    sourceFiles: userSourceFiles,
-    entryFile: entrySourceFile,
-    checker,
-    program,
-    diagnostics,
-    syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
-  };
-}
-
-export { IncrementalLanguageService, IncrementalProjectLanguageService } from "./language-service.js";
 export type { ProjectModuleResolutions } from "./multi-file-paths.js";

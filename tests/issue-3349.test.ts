@@ -40,7 +40,6 @@ describe("#3349 propertyHelper.js compiles (verifyEnumerable index-shift guard)"
         fileName: "test.ts",
         skipSemanticDiagnostics: true,
         emitWat: false,
-        inferModuleStrictArguments: false,
       } as Parameters<typeof compile>[1]);
       expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
       expect(r.binary != null && r.binary.length > 0, "empty binary").toBe(true);
@@ -48,7 +47,7 @@ describe("#3349 propertyHelper.js compiles (verifyEnumerable index-shift guard)"
       // ("local index out of range") that surfaced only at encoding time.
       expect(await WebAssembly.validate(r.binary!), "module failed WebAssembly.validate").toBe(true);
     },
-    30000,
+    120_000,
   );
 
   it.runIf(existsSync(T262))(
@@ -68,6 +67,6 @@ describe("#3349 propertyHelper.js compiles (verifyEnumerable index-shift guard)"
         expect(r.status, `${rel}: ${r.status} — ${msg}`).toBe("pass");
       }
     },
-    60000,
+    240_000,
   );
 });

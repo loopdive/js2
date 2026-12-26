@@ -376,7 +376,7 @@ function numberOf(value) {
 
 /** \`value\` as \`write\` takes it. This may run code of the program, such as getters. */
 function toPage(value) {
-  if (typeof value === "bigint") throw new TypeError("The IR path does not hand a BigInt to the page yet");
+  if (typeof value === "bigint") throw new TypeError("js2 does not hand a BigInt to the page yet");
   if (typeof value === "symbol") return null;
   if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(toPage);
@@ -408,7 +408,7 @@ ${when("bytes", BYTES.fromPage)}  switch (value.tag) {
     case ${TAG.error}: return errorOf(value.content);
 ${when("promises", PROMISES)}    case ${TAG.record}: return recordOf(value.content);
   }
-  throw new TypeError("The IR path does not take this value from the page yet");
+  throw new TypeError("js2 does not take this value from the page yet");
 }
 
 /** How many requests of the program are being answered. */

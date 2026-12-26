@@ -134,6 +134,12 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     expect(thrown).toBeUndefined();
   });
 
+  it("draws other random numbers in every run", async () => {
+    const module = await build("console.log(Math.random());", backend, "program.js");
+    const [first, second] = [await run(module), await run(module)];
+    expect(first.bytes.toString()).not.toBe(second.bytes.toString());
+  });
+
   it("waits and reads the time of the host, and hands over the text before it waits", async () => {
     const source = `
       const start = Date.now();

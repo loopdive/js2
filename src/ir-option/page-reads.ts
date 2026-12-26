@@ -5,7 +5,7 @@ import { LIBRARY_GLOBALS, LIBRARY_GLOBALS_BESIDE_PAGE } from "../compiler/global
 import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
 import { isAmbient } from "./javascript-program.js";
-import { isGuarded, valueSymbol } from "./name-reads.js";
+import { isGuarded, isInheritedGlobal, valueSymbol } from "./name-reads.js";
 
 export interface PageWarning {
   readonly at: ts.Node;
@@ -94,7 +94,10 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   const symbolOf = (name: string): ts.Symbol | undefined => {
     if (!symbols.has(name)) {
       const global =
-        GLOBAL_VALUE_NAMES.has(name) || LIBRARY_GLOBALS_BESIDE_PAGE.has(name) || own.has(name)
+        GLOBAL_VALUE_NAMES.has(name) ||
+        LIBRARY_GLOBALS_BESIDE_PAGE.has(name) ||
+        isInheritedGlobal(name) ||
+        own.has(name)
           ? undefined
           : checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
       const isOfPage = global?.declarations?.some(isDomDeclaration) === true;
@@ -168,7 +171,7 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   const ofPage = used.filter(({ name: { text } }) => !globals.has(text) && !assigned.has(text));
   const lost = ofGlobal.direct.filter((name) => !mirrored.has(name.text) && !isAssigned(name.parent as ts.Expression));
   for (const at of [...ofPage.map(({ name }) => name), ...lost])
-    warnings.push({ at, message: `The IR path does not support '${at.text}' yet. Write 'window.${at.text}'.` });
+    warnings.push({ at, message: `js2 does not support '${at.text}' yet. Write 'window.${at.text}'.` });
   const library = declarationOf(anyName)!.getSourceFile();
   return { files: byFile, globals, mirrored, declarationOf, library, warnings };
 }

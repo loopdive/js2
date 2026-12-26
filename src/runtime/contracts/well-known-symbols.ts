@@ -39,14 +39,3 @@ export function wellKnownSymbolName(id: number): WellKnownSymbolName | undefined
     (name) => WELL_KNOWN_SYMBOL_IDS[name] === id,
   );
 }
-
-/**
- * Well-known-symbol id of a `@@` member key, or undefined for an ordinary string member. Both spellings occur:
- * `@@<id>` (the glue CSVs) and `@@<name>` (`resolveComputedKeyExpression`'s, e.g. `@@iterator`).
- */
-export function symbolMemberKeyId(member: string): number | undefined {
-  if (!member.startsWith("@@")) return undefined;
-  const tail = member.slice(2);
-  const id = /^\d+$/.test(tail) ? Number(tail) : wellKnownSymbolId(tail);
-  return id !== undefined && Number.isInteger(id) ? id : undefined;
-}

@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { inlineBoundFieldTests } from "../src/backend/wasmgc/program/literal-field-tests.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { type WasmModule } from "../src/ir/types.js";
 import {
   i32Const as n,
@@ -18,7 +18,6 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
-
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralModule } from "./helpers/neutral-programs.js";

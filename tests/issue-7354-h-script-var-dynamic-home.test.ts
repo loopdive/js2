@@ -6,8 +6,6 @@
 // value read from such a home stays dynamic through what passes it on (a local, a returned value, a call, another
 // var), whatever the checker infers; a typed position it would reach refuses by name.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import type { IrFunction, IrGlobalRef, IrInstr } from "../src/ir/core/nodes.js";
 import { legalizeDynamicGlobals } from "../src/ir/program/dynamic-value-legalization.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
@@ -44,15 +42,6 @@ const messages = (result: { errors: readonly { message: string }[] }) => result.
  * compile, and a read before the initializer is what the dynamic home is for.
  */
 async function run(source: string, fileName = "test.js"): Promise<"returned" | "threw"> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, options(fileName));
   expect(

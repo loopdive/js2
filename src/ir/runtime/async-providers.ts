@@ -27,7 +27,6 @@ import {
   asCallableRuntimeHostCapabilityRecord,
   assertCanonicalRuntimeHostCapabilityRecord,
   assertRuntimeHostCapabilityRecord,
-  resolveRuntimeHostCapabilityRecord,
   RUNTIME_HOST_CAPABILITY_RECORDS,
   type RuntimeHostCapabilityRecord,
 } from "./host-capabilities.js";
@@ -80,26 +79,6 @@ export const ASYNC_HOST_CAPABILITY_RECORDS: readonly AsyncHostAdapter[] = Object
   RUNTIME_HOST_CAPABILITY_RECORDS.filter((entry) => isAsyncHostCapabilityId(entry.capability)).map(asAsyncHostAdapter),
 );
 
-/** Validate one record against the central closed ABI, then narrow it. */
-export function assertAsyncHostCapabilityRecord(value: unknown): asserts value is AsyncHostAdapter {
-  assertRuntimeHostCapabilityRecord(value);
-  asAsyncHostAdapter(value);
-}
-
-/** Authenticate that an attached record is the exact factory-created object. */
-export function assertCanonicalAsyncHostCapabilityRecord(value: unknown): asserts value is AsyncHostAdapter {
-  assertCanonicalRuntimeHostCapabilityRecord(value);
-  asAsyncHostAdapter(value);
-}
-
-/** Resolve one selected async ID from an already validated catalog, fail-closed. */
-export function resolveAsyncHostCapabilityRecord(
-  records: readonly RuntimeHostCapabilityRecord[],
-  capability: AsyncHostCapabilityId,
-): AsyncHostAdapter {
-  return asAsyncHostAdapter(resolveRuntimeHostCapabilityRecord(records, capability));
-}
-
 export function isPreparedAsyncHostCapabilityId(value: string): value is PreparedAsyncHostCapabilityId {
   return isAsyncHostCapabilityId(value) || value === "number.box" || value === "number.unbox";
 }
@@ -123,10 +102,6 @@ export function assertCanonicalPreparedAsyncHostCapabilityRecord(
 /** Mandatory and optional compatibility projections share the same records. */
 export const ASYNC_HOST_ADAPTERS: readonly AsyncHostAdapter[] = Object.freeze(
   ASYNC_HOST_CAPABILITY_RECORDS.filter((record) => record.capability !== "async.value.undefined"),
-);
-
-export const ASYNC_OPTIONAL_HOST_ADAPTERS: readonly AsyncHostAdapter[] = Object.freeze(
-  ASYNC_HOST_CAPABILITY_RECORDS.filter((record) => record.capability === "async.value.undefined"),
 );
 
 function capabilities(...ids: readonly PreparedAsyncHostCapabilityId[]): readonly PreparedAsyncHostCapabilityId[] {

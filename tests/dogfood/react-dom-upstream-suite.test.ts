@@ -1,12 +1,9 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-
-import { compileProject, instantiateLinkedProject } from "../../src/index.ts";
 
 // @ts-expect-error — .mjs dogfood harness has no declaration file
 import {
@@ -266,7 +263,7 @@ describe("react-dom upstream suite", () => {
       wasm: null,
     };
     const valid = (count: number) => ({
-      compile: { success: true, validates: true, durationMs: 2, binaryBytes: 10, linkPlan: { cachedProviders: 4 } },
+      compile: { success: true, validates: true, durationMs: 2, binaryBytes: 10 },
       wasm: { statuses: Array.from({ length: count }, () => true), errors: [] },
     });
     const result = await compileProjectBatchTrees({
@@ -487,7 +484,7 @@ describe("react-dom upstream suite", () => {
     expect(fizz["entry.ts"]).toContain("__REACTDOM_FIZZ__");
   });
 
-  it("models the client implementation as cacheable npm provider packages", () => {
+  it("models the client implementation as npm packages", () => {
     const files = buildProjectFiles({
       reactSource: "exports.createElement = function () {};",
       sharedSource: "exports.flushSync = function (callback) { return callback(); };",
@@ -498,36 +495,6 @@ describe("react-dom upstream suite", () => {
     expect(files["node_modules/react-dom-client/index.ts"]).toContain('from "react-dom-shared"');
     expect(files["node_modules/react-dom-client/package.json"]).toContain('"exports":"./index.ts"');
     expect(Object.keys(files).some((name) => /^react\.ts$|^client\.ts$/.test(name))).toBe(false);
-  });
-
-  it("compiles generated React DOM providers once across test entries", async () => {
-    const root = mkdtempSync(join(tmpdir(), "js2-react-dom-packages-"));
-    const cacheDir = join(root, ".cache");
-    const files = buildProjectFiles({
-      reactSource: "exports.createElement = function () { return 1; };",
-      sharedSource: "exports.flushSync = function (callback) { return callback(); };",
-      clientSource: "exports.createRoot = function () { return 1; };",
-      tests: [],
-    });
-    for (const [relativePath, source] of Object.entries(files)) {
-      const target = join(root, relativePath);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, source);
-    }
-    const options = { allowJs: true, emitWat: false, skipSemanticDiagnostics: true, packageCacheDir: cacheDir };
-    const first = await compileProject(join(root, "entry.ts"), options);
-    expect(first.linkPlan).toMatchObject({ mode: "separate", compiledProviders: 4, cachedProviders: 0 });
-    expect(first.linkedModules?.map((artifact) => artifact.packageName).sort()).toEqual([
-      "react",
-      "react-dom-client",
-      "react-dom-shared",
-      "scheduler",
-    ]);
-    const linked = await instantiateLinkedProject(first);
-    expect(linked.instance.exports.upstreamTestCount?.()).toBe(0);
-
-    const second = await compileProject(join(root, "entry.ts"), options);
-    expect(second.linkPlan).toMatchObject({ mode: "separate", compiledProviders: 0, cachedProviders: 4 });
   });
 
   // The pinned React checkout is a generated, network-backed fixture. Keep the

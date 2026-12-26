@@ -3,7 +3,7 @@
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
-import { collectPatternBindingNames, namesBeforeScript } from "../analysis/ast-scope.js";
+import { collectPatternBindingNames, namesBeforeGlobal } from "../analysis/ast-scope.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
@@ -57,14 +57,18 @@ export function namesLaterParameter(call: ts.Node, text: string): boolean {
     .some(({ name }) => [...collectPatternBindingNames(name)].some((bound) => textMayName(text, bound)));
 }
 
-/** An indirect eval's text reads and binds in the global scope with the global `this`: no binding at the call differs. */
+/**
+ * An indirect eval's text reads and binds in the global scope with the global `this`: no binding at the call differs.
+ * What it declares itself would be the module's in a module.
+ */
 export function bindsTheSameAtCall(
   call: ts.CallExpression,
-  { script }: EvalTextSite,
+  { script, names }: EvalTextSite,
   { fresh, optional }: Pick<EvalRewrite, "fresh" | "optional">,
 ): boolean {
-  if (ts.isExternalModule(call.getSourceFile()) || isInWithBody(call, true)) return false;
-  const between = new Set(namesBeforeScript(call));
+  const inModule = ts.isExternalModule(call.getSourceFile());
+  if (isInWithBody(call, true) || (inModule && names.varNames.size + names.blockFunctionNames.size > 0)) return false;
+  const between = new Set(namesBeforeGlobal(call));
   // A field's initializer runs as a method, whose code may not name `arguments`.
   const inMethod = callerBody(call) || ts.findAncestor(call, ts.isPropertyDeclaration);
   if (inMethod) between.add("arguments");
@@ -73,7 +77,7 @@ export function bindsTheSameAtCall(
   }
   const differs = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && between.has(node.text)) ||
-    (inMethod && node.kind === ts.SyntaxKind.ThisKeyword) ||
+    ((inMethod || inModule) && node.kind === ts.SyntaxKind.ThisKeyword) ||
     ts.forEachChild(node, differs) === true;
   return !differs(script.sourceFile);
 }

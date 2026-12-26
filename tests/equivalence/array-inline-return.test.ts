@@ -84,7 +84,7 @@ describe("array inline methods should not hijack function return", () => {
     await assertEquivalent(
       `export function test(): number {
         let a: number[] = [10, 20, 30];
-        let val: number = a.find((v: number) => v > 15);
+        let val: number = a.find((v: number) => v > 15)!;
         return val;
       }`,
       [{ fn: "test", args: [] }],

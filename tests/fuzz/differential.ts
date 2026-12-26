@@ -16,7 +16,6 @@
  * oracle-agreement per backend ⇒ cross-backend agreement transitively, and the
  * WasmGC lane is the one the generated numeric subset reliably compiles.
  */
-import "../../scripts/lib/direct-path.mjs";
 import { compile } from "../../src/index.js";
 import { buildImports } from "../../src/runtime.js";
 import type { GeneratedProgram } from "./generator.js";
@@ -30,7 +29,6 @@ const ENV_STUB = {
 export type Outcome = "match" | "mismatch" | "compile_error" | "runtime_error" | "oracle_error";
 
 export interface DiffResult {
-  readonly outcome: Outcome;
   readonly oracle?: number;
   readonly wasm?: number;
   readonly error?: string;
@@ -92,19 +90,18 @@ export async function differentialRun(program: GeneratedProgram): Promise<DiffRe
   if (oracle.error || oracle.value === undefined) {
     // The generator is supposed to be UB-free; an oracle error means a
     // generator bug, not a compiler bug. Surface it distinctly.
-    return { outcome: "oracle_error", error: oracle.error };
+    return { error: oracle.error };
   }
   const wasm = await runWasm(program);
   if (wasm.error || wasm.value === undefined) {
     return {
-      outcome: wasm.phase === "compile" ? "compile_error" : "runtime_error",
       oracle: oracle.value,
       error: wasm.error,
     };
   }
   // Integer-exact comparison (the subset guarantees integral results).
   if (Object.is(oracle.value, wasm.value)) {
-    return { outcome: "match", oracle: oracle.value, wasm: wasm.value };
+    return { oracle: oracle.value, wasm: wasm.value };
   }
-  return { outcome: "mismatch", oracle: oracle.value, wasm: wasm.value };
+  return { oracle: oracle.value, wasm: wasm.value };
 }

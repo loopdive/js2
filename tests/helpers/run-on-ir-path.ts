@@ -7,7 +7,6 @@ import { compile } from "../../src/index.js";
 import { buildCompiledImports } from "../../src/runtime.js";
 import { drainAndCaptureNativeStdout } from "../../scripts/test262-native-drain.mjs";
 
-process.env.JS2WASM_DEFAULT_PATH = ""; // Tests name the legacy path there.
 const result = await compile(process.argv[2]!);
 const { success, binary, errors } = result;
 const report = (printed: string) =>
@@ -19,7 +18,7 @@ if (success) {
   // Its timers keep this process going.
   process.once("exit", () => {
     let printed = "";
-    const lost = drainAndCaptureNativeStdout(instance.exports, [], (line: string) => (printed += `${line}\n`));
+    const lost = drainAndCaptureNativeStdout(instance.exports, (line: string) => (printed += `${line}\n`));
     if (lost) printed += String(lost);
     report(printed);
   });

@@ -77,8 +77,9 @@ jobs:
 
       - name: Fetch baseline data from baselines repo
         run: |
-          # Baseline JSONL and summary JSON now live in js2wasm-baselines,
-          # not in LFS on the main repo, to avoid LFS bandwidth exhaustion.
+          # The last results of the removed compiler, both lanes, with their
+          # history (#8896). They no longer change; the current figures are the
+          # IR ones, which a later step takes from the measurements' artifacts.
           # Sparse + blob-filtered clone (#3028): the baselines repo carries a
           # large runs/ tree (~500 MB cap of per-SHA run JSONLs), so a plain
           # --depth=1 clone downloaded every tip blob and took 3-14 MINUTES.

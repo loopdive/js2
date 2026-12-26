@@ -170,7 +170,6 @@ Install the package in your project for this: `npm install @loopdive/js2`.
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
 | `--emit-wat` | Also write the module as text, `add.wat`. |
-| `--wit` | Also write a WIT interface file for the Component Model. Needs `--no-ir` for now. |
 | `--mode production` | Set `process.env.NODE_ENV` to `"production"` at compile time. |
 | `--define K=V` | Replace an identifier with a literal before compiling. |
 

@@ -99,3 +99,6 @@ export function isGuarded(name: ts.Identifier, checker: ts.TypeChecker): boolean
   }
   return false;
 }
+
+/** Whether every global object has `name` from `Object.prototype`, as `toString`, which the DOM's types declare too. */
+export const isInheritedGlobal = (name: string): boolean => name in Object.prototype;

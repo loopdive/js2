@@ -20,22 +20,6 @@ import { isConstantDeclarationList, isVarDeclarationList } from "../../shared/va
 import { collectPatternBindingNames, functionBodyBinds, importedNames } from "../analysis/ast-scope.js";
 import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
 
-/**
- * The first identifier in `root` that writes a `const` binding: any assignment,
- * `++`/`--`, destructuring or loop-head target, nested functions included. The
- * selector refuses such a subject whole (`constBindingWriteRefused`).
- */
-export function firstConstBindingWrite(root: ts.Node): ts.Identifier | undefined {
-  let write: ts.Identifier | undefined;
-  const visit = (node: ts.Node): void => {
-    if (write) return;
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node) && immutableBindingOf(node)) write = node;
-    else forEachChild(node, visit);
-  };
-  visit(root);
-  return write;
-}
-
 /** (#8466) Whether `id` is a write that stores: one to an immutable binding throws, or does nothing. */
 export function storesBinding(id: ts.Identifier): boolean {
   return isLexicalBindingWrite(id) && immutableBindingOf(id) === undefined;

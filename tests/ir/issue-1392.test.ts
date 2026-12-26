@@ -16,18 +16,10 @@
 
 import { irBool } from "../../src/ir/numeric/boolean-brand.js";
 import { describe, expect, it } from "vitest";
-
-import {
-  asBlockId,
-  asValueId,
-  irVal,
-  IrFunctionBuilder,
-  lowerIrFunctionToWasm,
-  verifyIrFunction,
-  type IrFunction,
-  type IrLowerResolver,
-  type IrValueId,
-} from "../../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrValueId } from "../../src/ir/nodes.js";
+import { IrFunctionBuilder } from "../../src/ir/builder.js";
+import { lowerIrFunctionToWasm, type IrLowerResolver } from "../../src/ir/lower.js";
+import { verifyIrFunction } from "../../src/ir/verify.js";
 import { constantFold } from "../../src/ir/passes/constant-fold.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
 

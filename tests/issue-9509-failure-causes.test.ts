@@ -114,18 +114,12 @@ describe("#9509 the map of causes", () => {
     ["intl402/Temporal/b.js", "Intl (ECMA-402)"],
   ]);
 
-  it("ranks the causes of the IR path and leaves none unclassified", () => {
-    const map = buildRootCauseMap(records, { target: "standalone", compilerPath: "ir", fileEditions });
+  it("ranks the causes by count, with their editions", () => {
+    const map = buildRootCauseMap(records, { target: "standalone", fileEditions });
     expect(map.buckets.map(({ count, by_edition }) => [count, by_edition])).toEqual([
       [2, { "Intl (ECMA-402)": 2 }],
       [1, { ES2015: 1 }],
     ]);
-    expect(map.unclassified.count).toBe(0);
     expect(rootCauseLines(map)[1]).toBe("     1  Wrong result in built-ins/Map | ES2015 1 | test/built-ins/Map/a.js");
-  });
-
-  it("keeps the curated buckets for the direct path", () => {
-    const map = buildRootCauseMap(records, { target: "standalone", compilerPath: "legacy", fileEditions });
-    expect(map.buckets.map(({ id }) => id)).toContain("map-set-weak-collections");
   });
 });

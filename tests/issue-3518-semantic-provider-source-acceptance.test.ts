@@ -5,7 +5,6 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import {
   ARM_PATHS,
-  CANONICAL_ROOTS,
   SCHEMA,
   fixtureMatrix,
   evidenceValue,
@@ -16,11 +15,7 @@ import {
   postPassSatisfied,
   resolveRecorderDirectory,
 } from "./helpers/semantic-provider-source-receipts.mjs";
-import {
-  allowedCanonicalPath,
-  requireNonemptyAdmission,
-  validateGuardProbe,
-} from "./helpers/semantic-provider-source-free.mjs";
+import { requireNonemptyAdmission, validateGuardProbe } from "./helpers/semantic-provider-source-free.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const matrix = fixtureMatrix(root);
@@ -716,20 +711,6 @@ describe("new canonical-owner admission is distinct from full preparation closur
     if (change === "foreign-guard") report.probe.terminal.guardSha256 = "b".repeat(64);
     if (change === "valid") expect(validateGuardProbe(report, { root, probe })).toBe(true);
     else expect(() => validateGuardProbe(report, { root, probe })).toThrow();
-  });
-  it("fixes all twelve mandatory roots and rejects mixed/query/foreign roots", () => {
-    expect(CANONICAL_ROOTS).toHaveLength(12);
-    expect(new Set(CANONICAL_ROOTS).size).toBe(12);
-    for (const path of CANONICAL_ROOTS) expect(allowedCanonicalPath(path)).toBe(true);
-    for (const path of [
-      "src/ir/async-plan.ts",
-      "src/ir/prepared-program/program-prepare-ir.ts",
-      "src/checker/index.ts",
-      "src/codegen/index.ts",
-      "src/ir/core/intrinsics.ts?foreign=1",
-      "../foreign/src/ir/core/nodes.ts",
-    ])
-      expect(allowedCanonicalPath(path)).toBe(false);
   });
   it.each([
     {},

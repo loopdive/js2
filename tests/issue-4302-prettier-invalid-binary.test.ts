@@ -1,37 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-import { deduplicateLocals } from "../src/codegen/context/locals.js";
-import type { FunctionContext } from "../src/codegen/context/types.js";
-import type { Instr } from "../src/ir/types.js";
-
-it("remaps a shared instruction fragment only once during local compaction", () => {
-  const shared: Instr = { op: "local.get", index: 3 };
-  const fctx = {
-    params: [],
-    locals: [
-      { name: "__keep", type: { kind: "i32" } },
-      { name: "__dup", type: { kind: "i32" } },
-      { name: "__dup", type: { kind: "i32" } },
-      { name: "payload", type: { kind: "i32" } },
-    ],
-    body: [
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [shared],
-        else: [shared],
-      },
-    ],
-  } as unknown as FunctionContext;
-
-  deduplicateLocals(fctx);
-
-  expect(fctx.locals).toHaveLength(3);
-  expect(shared).toEqual({ op: "local.get", index: 2 });
-});
+import { wrapCompiledExports } from "../src/runtime.js";
 
 it("keeps a contextual tuple return consistent with its concise closure body", async () => {
   const result = await compile(
@@ -51,10 +21,8 @@ it("keeps a contextual tuple return consistent with its concise closure body", a
   );
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  expect(() => (instance.exports.test as () => unknown)()).not.toThrow();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  expect(() => (wrapCompiledExports(result, instance).test as () => unknown)()).not.toThrow();
 });
 
 it("uses nested-function capture types for destructured async-frame spills", async () => {
@@ -137,10 +105,10 @@ it("remaps nested-function captures to the synthetic async resume frame", async 
   `);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  expect(await Promise.resolve((instance.exports.test as () => Promise<number> | number)())).toBe(1);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  expect(await Promise.resolve((wrapCompiledExports(result, instance).test as () => Promise<number> | number)())).toBe(
+    1,
+  );
 });
 
 it("keeps read-only arrow captures on their by-value resume ABI", async () => {
@@ -155,10 +123,10 @@ it("keeps read-only arrow captures on their by-value resume ABI", async () => {
   `);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  expect(await Promise.resolve((instance.exports.test as () => Promise<number> | number)())).toBe(1);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  expect(await Promise.resolve((wrapCompiledExports(result, instance).test as () => Promise<number> | number)())).toBe(
+    1,
+  );
 });
 
 it("keeps nested async-generator captures on their by-value host ABI", async () => {
@@ -177,10 +145,10 @@ it("keeps nested async-generator captures on their by-value host ABI", async () 
   );
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  expect(await Promise.resolve((instance.exports.test as () => Promise<number> | number)())).toBe(3);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  expect(await Promise.resolve((wrapCompiledExports(result, instance).test as () => Promise<number> | number)())).toBe(
+    3,
+  );
 });
 
 it("keeps reused nested function values off assignment-await frames until their memo is spillable", async () => {

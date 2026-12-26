@@ -90,15 +90,6 @@ export function ownThisBinder(
 }
 
 /**
- * Return one `this` node belonging to the scanned lexical function body. The node is used when codegen must
- * materialize a lexical receiver so source-sensitive sloppy-IIFE rules see the original AST position rather than a
- * detached synthetic node.
- */
-export function findOwnThisReference(node: ts.Node): ts.Expression | undefined {
-  return forEachOwnThis(node, (use) => (use.kind === ts.SyntaxKind.ThisKeyword ? use : undefined));
-}
-
-/**
  * #2152 — Check whether a node tree references `this` in its OWN function scope; a direct eval counts, so callable
  * dispatch preserves an explicit receiver (the eval bridge separately performs sloppy null/undefined substitution).
  *

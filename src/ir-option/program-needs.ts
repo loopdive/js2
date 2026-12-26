@@ -13,7 +13,7 @@ import {
 import { ts } from "../ts-api.js";
 import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
 import { isTypeScriptName, ownSources } from "./javascript-program.js";
-import { isGuarded, valueSymbol } from "./name-reads.js";
+import { isGuarded, isInheritedGlobal, valueSymbol } from "./name-reads.js";
 import { isBareProcess, type SystemUse } from "./system-program.js";
 import { isWebgpuName, type WebgpuUse } from "./webgpu-program.js";
 
@@ -59,7 +59,7 @@ const HOST_NAMES = [HOST_ONLY_GLOBAL_NAMES, STANDALONE_ABSENT_GLOBAL_NAMES, RUNT
 
 /** Whether the realm lacks the global `name`, which the page's or Node's has. */
 function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
-  if (LIBRARY_GLOBALS.has(name)) return false;
+  if (LIBRARY_GLOBALS.has(name) || isInheritedGlobal(name)) return false;
   if (HOST_NAMES.some((names) => names.has(name))) return true;
   if (GLOBAL_VALUE_NAMES.has(name)) return false;
   const global = checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);

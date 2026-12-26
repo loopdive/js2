@@ -129,13 +129,6 @@ export function registerReceiverFactory(allocation: NeutralInstr, layout: Factor
 const receiverViewGuards = new WeakMap<NeutralInstr, { receiverType: number; viewType: number; sentinel: number }>();
 const receiverViewGuardLength = 7;
 
-/** Only an authenticated forwarded receiver/view pair supplies this guard. */
-export function receiverViewRealmComparison(receiverType: number, viewType: number, sentinel: number): NeutralInstr {
-  const comparison: NeutralInstr = { op: "object.same" };
-  receiverViewGuards.set(comparison, { receiverType, viewType, sentinel });
-  return comparison;
-}
-
 function readyReceiverViewGuard(
   mod: PhysicalModuleStorage<NeutralInstr>,
   ops: readonly NeutralInstr[],

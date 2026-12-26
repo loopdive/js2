@@ -9,10 +9,7 @@
 // sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
-import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { createPreparedSourceMapProjector } from "../src/ir/prepared-program/program-source.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 import { agreesWithNode, refusal, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
@@ -255,33 +252,6 @@ it(
   async () => expect(await runPrepared("class C { accessor z; static accessor w; }", runnerOptions())).toBe("returned"),
   SLOW,
 );
-
-it("gives a class's field initializers units of their own, which a source map projects", () => {
-  const text = "class C { x = 1; static y = 2; constructor() {} }\nclass D { m() {} }\nnew C();";
-  const { sourceFiles, entrySource, checker } = sourceInput({ "./entry.ts": text });
-  const units = (classValues: boolean) => buildIrUnitInventory(sourceFiles, { entrySource, checker, classValues });
-  const initializerKinds = ["class-instance-initializer", "class-static-initializer"];
-  const inventory = units(true);
-  const made = inventory.terminalUnits.filter((unit) => initializerKinds.includes(unit.kind));
-  expect(made.map((unit) => unit.kind).sort()).toEqual(initializerKinds);
-  expect(units(false).allUnits.some((unit) => initializerKinds.includes(unit.kind))).toBe(false);
-
-  const node = entrySource.statements[0] as ts.ClassDeclaration;
-  const identity = buildIrPlanningIdentityContext(inventory);
-  const initializers = identity.classInitializersByDeclaration.get(node)!;
-  const owner = (member: ts.ClassElement) =>
-    identity.unitByUnitId.get(identity.unitIdByDeclaration.get(member)!)!.terminalOwnerId;
-  expect(node.members.slice(0, 2).map(owner)).toEqual([initializers.instance, initializers.static]);
-
-  const projector = createPreparedSourceMapProjector(sourceFiles, inventory, {
-    kind: "capture-source-map",
-    sources: sourceFiles.map((sourceFile) => ({
-      sourceFile,
-      projection: { originalText: sourceFile.text, analyzedText: sourceFile.text, stages: [] },
-    })),
-  });
-  expect(projector.project((node.members[0] as ts.PropertyDeclaration).initializer!).kind).toBe("source");
-});
 
 it("gives an erased field's initializer a unit in the ordinary pipeline only, which compiles it", async () => {
   const text = 'class C { static declare readonly y = "s"; }\nexport const has = () => ("y" in C ? 1 : 0);';

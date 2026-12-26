@@ -2,11 +2,12 @@
 /** (#8980) The JavaScript form of a TypeScript program, with the way back to the places of its source. */
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
+import type { SourceEdits } from "../checker/source-edits.js";
+import { sourceEditTexts } from "./source-edit-texts.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";
 
 const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
@@ -68,7 +69,9 @@ function typeExportEdits(statement: ts.Statement, checker: ts.TypeChecker): Text
 export function runsAtStart(source: ts.SourceFile): boolean {
   const initializes = (member: ts.ClassElement): boolean =>
     ts.isClassStaticBlockDeclaration(member) ||
-    (ts.isPropertyDeclaration(member) && hasStaticModifier(member) && member.initializer !== undefined);
+    (ts.isPropertyDeclaration(member) &&
+      (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0 &&
+      member.initializer !== undefined);
   return (
     !source.isDeclarationFile &&
     (collectModuleInitPopulation(source).length > 0 ||
@@ -77,16 +80,19 @@ export function runsAtStart(source: ts.SourceFile): boolean {
 }
 
 /** The source with the exports the IR path takes; every line stays where it is. */
-function plainExports(source: ts.SourceFile, checker: ts.TypeChecker): EditedText {
+function plainExports(source: ts.SourceFile, checker: ts.TypeChecker, stores?: SourceEdits): EditedText {
   const edits = source.statements.flatMap((statement) => typeExportEdits(statement, checker));
+  if (stores) edits.push(...sourceEditTexts(source, stores));
+  // The edits of one place keep their order.
+  edits.sort(([left], [right]) => left - right);
   const startsNothing =
     !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);
   return editText(source.text, edits);
 }
 
-function strip(source: ts.SourceFile, checker: ts.TypeChecker): Required<EditedText> {
-  const typed = plainExports(source, checker);
+function strip(source: ts.SourceFile, checker: ts.TypeChecker, stores?: SourceEdits): Required<EditedText> {
+  const typed = plainExports(source, checker, stores);
   const { outputText, sourceMapText } = ts.transpileModule(typed.text, {
     fileName: source.fileName,
     compilerOptions: {
@@ -141,6 +147,8 @@ export function javaScriptProgram(
   files: Readonly<Record<string, string>>,
   entry: string,
   ast: MultiTypedAST,
+  /** (#8930) What the stores into fixed-width number types convert. */
+  stores: ReadonlyMap<ts.SourceFile, SourceEdits>,
   resolutions?: ProjectModuleResolutions,
 ): JavaScriptProgram {
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
@@ -154,7 +162,9 @@ export function javaScriptProgram(
       continue;
     }
     const outputName = javaScriptName(name);
-    const edited = isTypeScriptName(name) ? strip(source, ast.checker) : plainExports(source, ast.checker);
+    const edited = isTypeScriptName(name)
+      ? strip(source, ast.checker, stores.get(source))
+      : plainExports(source, ast.checker);
     output[outputName] = edited.text;
     if (edited.locate) placed.set(normalizeMultiFileName(outputName), { fileName: name, locate: edited.locate });
   }

@@ -17,7 +17,7 @@ export function run(): number {
 
 describe("concat-short", async () => {
   const hostExports = await tryCompileAndRun(concatSource, { fast: false });
-  const gcExports = await tryCompileAndRun(concatSource, { fast: true });
+  const gcExports = await tryCompileAndRun(concatSource);
 
   bench("js", () => {
     let s = "";
@@ -60,7 +60,7 @@ export function run(): number {
 
 describe("string-indexOf", async () => {
   const hostExports = await tryCompileAndRun(indexOfSource, { fast: false });
-  const gcExports = await tryCompileAndRun(indexOfSource, { fast: true });
+  const gcExports = await tryCompileAndRun(indexOfSource);
 
   bench("js", () => {
     let s = "";
@@ -105,7 +105,7 @@ export function run(): number {
 
 describe("substring", async () => {
   const hostExports = await tryCompileAndRun(substringSource, { fast: false });
-  const gcExports = await tryCompileAndRun(substringSource, { fast: true });
+  const gcExports = await tryCompileAndRun(substringSource);
 
   bench("js", () => {
     let s = "";

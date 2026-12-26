@@ -28,19 +28,6 @@ async function instantiate(r: CompileResult): Promise<Record<string, Function>> 
   return instance.exports as Record<string, Function>;
 }
 
-async function compileBoth(src: string, fileName: string): Promise<{ ir: CompileResult; legacy: CompileResult }> {
-  const ir = await compile(src, { fileName, experimentalIR: true });
-  const prev = process.env.JS2WASM_IR_FIRST;
-  process.env.JS2WASM_IR_FIRST = "0";
-  try {
-    const legacy = await compile(src, { fileName, experimentalIR: true });
-    return { ir, legacy };
-  } finally {
-    if (prev === undefined) Reflect.deleteProperty(process.env, "JS2WASM_IR_FIRST");
-    else process.env.JS2WASM_IR_FIRST = prev;
-  }
-}
-
 function noHardErrors(r: CompileResult): void {
   const hard = (r.errors ?? []).filter((e) => e.severity === "error");
   expect(hard.map((e) => e.message)).toEqual([]);
@@ -60,12 +47,9 @@ describe("#3213 — inline-small cross-block call-result rename", () => {
         let s: number = r * r + b * b;
         return s;
       }`;
-    const { ir, legacy } = await compileBoth(SRC, "h.ts");
+    const ir = await compile(SRC, { fileName: "h.ts" });
     noHardErrors(ir);
-    // Anti-vacuity: both the inlined callee and the caller are IR-owned.
-    expect([...(ir.irFirstSkipped ?? [])]).toContain("h");
     const hi = (await instantiate(ir)).h;
-    const hl = (await instantiate(legacy)).h;
     for (const n of [0, 2, 5, 10, 20]) {
       const expected = (() => {
         const b = n * 2 + 1;
@@ -74,7 +58,6 @@ describe("#3213 — inline-small cross-block call-result rename", () => {
         return r * r + b * b;
       })();
       expect(hi(n)).toBe(expected);
-      expect(hl(n)).toBe(expected);
     }
   });
 
@@ -89,11 +72,9 @@ describe("#3213 — inline-small cross-block call-result rename", () => {
         if (n > 0) { acc = 1; }
         return acc + b + b;
       }`;
-    const { ir, legacy } = await compileBoth(SRC, "h2.ts");
+    const ir = await compile(SRC, { fileName: "h2.ts" });
     noHardErrors(ir);
-    expect([...(ir.irFirstSkipped ?? [])]).toContain("h");
     const hi = (await instantiate(ir)).h;
-    const hl = (await instantiate(legacy)).h;
     for (const n of [-3, 0, 4]) {
       const expected = (() => {
         const b = n + n;
@@ -102,7 +83,6 @@ describe("#3213 — inline-small cross-block call-result rename", () => {
         return acc + b + b;
       })();
       expect(hi(n)).toBe(expected);
-      expect(hl(n)).toBe(expected);
     }
   });
 
@@ -117,11 +97,9 @@ describe("#3213 — inline-small cross-block call-result rename", () => {
         if (a > b) { r = a; }
         return r + a * a + b * b;
       }`;
-    const { ir, legacy } = await compileBoth(SRC, "h3.ts");
+    const ir = await compile(SRC, { fileName: "h3.ts" });
     noHardErrors(ir);
-    expect([...(ir.irFirstSkipped ?? [])]).toContain("h");
     const hi = (await instantiate(ir)).h;
-    const hl = (await instantiate(legacy)).h;
     for (const n of [-2, 0, 1, 3]) {
       const expected = (() => {
         const a = n + 1;
@@ -131,7 +109,6 @@ describe("#3213 — inline-small cross-block call-result rename", () => {
         return r + a * a + b * b;
       })();
       expect(hi(n)).toBe(expected);
-      expect(hl(n)).toBe(expected);
     }
   });
 });

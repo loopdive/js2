@@ -7,15 +7,9 @@ import { describe, expect, it } from "vitest";
 import { BytecodeEmitter } from "../src/experimental/bytecode/bytecode-emitter.js";
 import { PorfforModuleAssembler } from "../src/experimental/porffor/assembler.js";
 import { PorfforEmitter } from "../src/experimental/porffor/sink.js";
-import {
-  asBlockId,
-  asValueId,
-  irVal,
-  verifyIrBackendLegality,
-  verifyIrFunction,
-  type IrFunction,
-  type IrInstr,
-} from "../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import type { NumberKind as Scalar } from "../src/ir/core/machine-operators.js";
 import type { IrBinop, IrUnop } from "../src/ir/core/nodes.js";
 import { NUMBER_OPERATORS } from "../src/ir/core/number-operators.js";

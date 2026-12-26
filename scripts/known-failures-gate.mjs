@@ -35,8 +35,7 @@
 // cannot run 4,400 files locally. So when the baseline file is ABSENT the
 // gate runs in SEED mode: it scores nothing, exits 0, and prints the full red
 // list as the proposed baseline. Only the post-merge bank
-// (`--update-on-decrease --seed-if-missing`, test262-sharded.yml
-// promote-baseline) WRITES it, from a complete merged run on main, and it
+// (`--update-on-decrease --seed-if-missing`, baseline-summary-sync.yml) WRITES it, from a complete merged run on main, and it
 // refuses while the run has an integrity failure or an unexpected pass. From
 // the first seeded commit on the gate ENFORCES; the `issue-tests-gate` check
 // can then be added to the main ruleset (docs/ci-policy.md §7).
@@ -105,6 +104,7 @@ import {
   toPartial,
 } from "./equivalence-gate.mjs";
 import { changeSetAllowances, resolveChangeBase } from "./lib/change-scope.mjs";
+import { annotation } from "./lib/regression-annotation.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..");
@@ -114,13 +114,8 @@ const ALLOW_KEY = "known-failures-allow";
 
 // Root files owned by another gate: linear-*/c-abi/simd* run in `linear-tests`;
 // the test262 chunk / local-shard / vitest entry points run the conformance
-// corpus itself (test262-sharded.yml), not a unit suite. (#7860) issue-6915 runs
-// only under its trusted parent, scripts/hooks/run-linear-append-provenance.mjs,
-// which scripts/hooks/changed-root-tests.sh invokes when a change touches the
-// file (pre-push hook; `quality`'s root-tests lane in the merge queue); plain
-// vitest refuses it for want of that parent's provenance env. No main run covers it.
-export const ROOT_EXCLUDE =
-  /^(linear-|c-abi\.|simd|test262-(chunk|local-shard|vitest\.)|issue-6915-linear-owned-ascii-append-copy-kernel\.test\.ts$)/;
+// corpus itself (test262-sharded.yml), not a unit suite.
+export const ROOT_EXCLUDE = /^(linear-|c-abi\.|simd|test262-(chunk|local-shard|vitest\.))/;
 
 function listTestFiles(root, dir, rel) {
   const abs = join(root, dir);
@@ -431,8 +426,11 @@ export function warnSlowFiles(results, label) {
     const ms = entry?.endTime - entry?.startTime;
     if (ms > limitMs / 2) {
       console.log(
-        `::warning title=Slow test file::${label}: ${file} took ${Math.round(ms / 1000)} s, over half the ` +
-          `${limitMs / 1000} s serial re-run timeout.`,
+        annotation(
+          "warning",
+          "Slow test file",
+          `${label}: ${file} took ${Math.round(ms / 1000)} s, over half the ${limitMs / 1000} s serial re-run timeout.`,
+        ),
       );
     }
   }
@@ -876,6 +874,20 @@ export function mergeKnownPartials(partials, suite) {
 // Report + main
 // ---------------------------------------------------------------------------
 
+/** Files per annotation, so that none is cut off. GitHub shows ten annotations of a step. */
+const FILES_PER_ANNOTATION = 30;
+
+/** (#8896) Red and unscored files as annotations, which the API hands out without the log or an artifact. */
+function annotateRedFiles(score, proposed, scope) {
+  if (!process.env.GITHUB_ACTIONS) return;
+  const files = [
+    ...proposed.map((file) => `${file} — ${score.files.reasons.get(file)}`.slice(0, 200)),
+    ...score.integrityFailures.map(({ file }) => `${file} — not scored`),
+  ];
+  for (let i = 0; i < files.length; i += FILES_PER_ANNOTATION)
+    console.log(annotation("notice", `Red files, ${scope}`, files.slice(i, i + FILES_PER_ANNOTATION).join("\n")));
+}
+
 function printScore(score, { suite, scope, baselineRel }) {
   const { files } = score;
   console.log(
@@ -890,6 +902,7 @@ function printScore(score, { suite, scope, baselineRel }) {
         : `\nProposed ${baselineRel} (${proposed.length} red file(s)):`,
     );
     for (const f of proposed) console.log(`    ${f} — ${files.reasons.get(f)}`);
+    annotateRedFiles(score, proposed, scope);
     console.log(
       "\nSeed mode scores nothing and exits 0. The post-merge bank writes this list from a complete run on main " +
         "(--update-on-decrease --seed-if-missing); from then on the gate enforces.",

@@ -55,7 +55,6 @@ const NATIVE_STRING_LANES: ReadonlyArray<[string, CompileOptions]> = [
 const laneHasUsableHost = (lane: string): boolean => lane === "utf8Storage";
 
 const SHAPES: ReadonlyArray<[string, string]> = [
-  // The exact shape of tests/fixtures/strict-mode/needs-host.ts — the CI failure.
   ["JSON.stringify(obj)", `export function main(o: object): string { return JSON.stringify(o); }`],
   ["parseInt(native string)", `export function test(): number { const s = "42"; return parseInt(s, 10); }`],
   ["Number(native string)", `export function test(): number { const s = "42"; return Number(s); }`],

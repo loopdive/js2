@@ -5,8 +5,6 @@
 // dynamic value: `e === v`, ToBoolean(e) and `throw e` work on it. An unannotated result the checker types
 // `unknown` (a returned catch binding) is the dynamic value, like `any`.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { legalizeDynamicValues, refuseUnadmittedThrows } from "../src/ir/program/dynamic-value-legalization.js";
 import type { IrFunction, IrInstr } from "../src/ir/core/nodes.js";
@@ -38,10 +36,6 @@ const messages = (result: { errors: readonly { message: string }[] }) => result.
 
 /** Compile a script through the strict Prepared entry, run its top-level code and report whether it threw. */
 async function run(source: string): Promise<"returned" | "threw"> {
-  for (const spy of [vi.spyOn(gc, "generateModule"), vi.spyOn(linear, "generateLinearModule")])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, options());
   expect(messages(result)).toEqual([]);

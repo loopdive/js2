@@ -8,7 +8,7 @@ import * as legacy from "../src/ir/passes/gvn.js";
 import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
 import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
-import { admitTypedIrProgramInput } from "../src/ir/program-input.js";
+import { admitTypedIrProgramInput } from "../src/ir/program/input.js";
 import { captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { forEachInstrDeep, irVal } from "../src/ir/nodes.js";
 import * as verification from "../src/ir/runtime/verify.js";

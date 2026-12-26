@@ -32,9 +32,6 @@ export async function bootLandingPage(files: Record<string, unknown>, query = ""
     url: `https://js2.test/${query}`,
     virtualConsole: new VirtualConsole(), // swallow canvas/chart noise
     beforeParse(window: any) {
-      const nothing = () => {};
-      window.matchMedia = () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing });
-      window.scrollTo = nothing;
       window.IntersectionObserver = class {
         observe() {}
         unobserve() {}

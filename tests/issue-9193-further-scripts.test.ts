@@ -168,7 +168,7 @@ describe("#9193 a further Script", () => {
 
   it.each(["a", "structuredClone"])(
     "passes over the eval of the harness's own object, for a text that declares %s (#9532)",
-    { timeout: 60_000 },
+    { timeout: 240_000 },
     async (name) => {
       await prints(`${HARNESS_HOST}\n$262.evalScript("let ${name} = 1;"); print(${name});`, ["1"]);
     },

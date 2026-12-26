@@ -12,7 +12,6 @@
 //   default     gc host (hash only)
 //   standalone-dyn  target standalone with a live `Function(...)` call injected,
 //               which activates the #4504 inherited-set runtime without a JS host
-import "../../scripts/lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { compile } from "../../src/index.ts";
@@ -29,8 +28,6 @@ for (const file of filesArg.split(",").filter(Boolean)) {
   for (const profile of profilesArg.split(",")) {
     const src = profile === "standalone-dyn" ? raw.replace(/^(var f = new foo\(\);\n)/m, `$1${DYN}`) : raw;
     const source = assembleOriginalHarness(src, parseMeta(src) as never).primary.source;
-    if (profile === "regime") process.env.JS2WASM_NATIVE_REGIME_JS = "1";
-    else delete process.env.JS2WASM_NATIVE_REGIME_JS;
     const opts: Record<string, unknown> =
       profile === "regime"
         ? { semanticProviders: "native-first" }

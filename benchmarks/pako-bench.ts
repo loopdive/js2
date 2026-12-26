@@ -22,7 +22,6 @@
  * Run: npx tsx benchmarks/pako-bench.ts
  */
 
-import "../scripts/lib/direct-path.mjs";
 import { compile } from "../src/index.ts";
 import { buildImports } from "../src/runtime.ts";
 

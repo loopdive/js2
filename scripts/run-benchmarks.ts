@@ -17,7 +17,6 @@
  *   npx tsx scripts/run-benchmarks.ts --skip-react          # skip react scheduler
  */
 
-import "./lib/direct-path.mjs";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { compile, buildImports, instantiateWasm } from "../src/index.js";
@@ -494,7 +493,7 @@ async function runReactBench(): Promise<ReactBenchResult[]> {
   try {
     const t0 = performance.now();
     // #6776: `validate: false` keeps compileMs comparable with pre-validation runs.
-    const result = await compile(REACT_SOURCE, { fast: true, validate: false });
+    const result = await compile(REACT_SOURCE, { validate: false });
     const compileMs = performance.now() - t0;
 
     if (!result.success) {

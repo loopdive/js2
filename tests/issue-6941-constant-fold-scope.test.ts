@@ -5,16 +5,8 @@
  * `new Map(entries)` makes through `Map.prototype.set` too, because wall-clock limits flake.
  */
 import { expect, it, vi } from "vitest";
-
-import {
-  asBlockId,
-  asValueId,
-  irVal,
-  verifyIrFunction,
-  type IrFunction,
-  type IrInstr,
-  type IrType,
-} from "../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr, type IrType } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

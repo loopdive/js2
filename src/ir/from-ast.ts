@@ -521,6 +521,7 @@ import {
   lowerBigIntCarryingPrefix,
   lowerBigIntCarryingUpdate,
   numberRepresentation,
+  operatorAnswersNumber,
   refuseBigIntToNumber,
 } from "./dynamic/bigint-operators.js";
 import {
@@ -8432,8 +8433,8 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     const r = lowerStringMethodCall(methodName, recv, expr.expression.expression, expr.arguments, cx);
     if (r !== null) return r;
     // Method not in slice 13c table — fall through to the recvType.kind !== "class"
-    // check below, which throws the clean "not in slice 4" error and routes this
-    // function back to the legacy compiler path. Do NOT throw here — a premature
+    // check below, which throws the clean "not in slice 4" error and refuses this
+    // function. Do NOT throw here — a premature
     // throw here gets caught at the wrong layer and corrupts the claim state.
   }
 
@@ -12607,11 +12608,9 @@ function mixedPrimitiveConditionalProofIsGone(): boolean {
  *
  * A selector-claimed shape whose proof vanished before lowering is a
  * selector⇄builder desync, not a capability gap — the STRICT_IR_POSTCLAIM_CODES
- * doctrine (src/codegen/index.ts) says such a post-claim failure must be a
- * typed invariant, never a silent demote to legacy. Returning null here (as the
- * first cut did) let a claimed function fall back to the legacy compiler with
- * no diagnostic, hiding exactly the drift this route's other guards exist to
- * catch. A conditional whose claim does NOT hold is an ordinary non-#5092
+ * doctrine says such a post-claim failure must be a
+ * typed invariant. Returning null here (as the first cut did) gave no diagnostic,
+ * hiding exactly the drift this route's other guards exist to catch. A conditional whose claim does NOT hold is an ordinary non-#5092
  * expression and returns null for its caller's normal path.
  */
 function requireMixedPrimitiveConditionalProof(
@@ -13072,6 +13071,7 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
   // (#8941) `(a < b) as any`: the value is the expression's own, and the selector judges it by that.
   const uncast = skipOuterExpressions(node);
   if (uncast !== node) return proveAdditiveOperand(uncast, cx);
+  if (operatorAnswersNumber(cx, node)) return "number";
   // #4177 — the checker says `any` for an unannotated param or a call of an unannotated function, where SELECTION may
   // have claimed this one off the fixpoint's lattice facts. The proof has to consume the SAME facts (soundness: there).
   return latticeAdditiveFact(node, cx) ?? "unprovable";
@@ -13083,9 +13083,8 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
  * discharged by a proof on the TS *type*, never the Wasm kind: number /
  * boolean / symbol all collapse to f64 / i32 (the Row-7 trap). The pair must
  * satisfy the shared `+` rule ({@link additiveOperandsProvable}, #7066);
- * anything else demotes to the SAFE legacy dynamic `+` (`emitAnyAdd`), or
- * (#7354 L0b) on the Prepared lane takes the carrier's `+` itself. No checker
- * → no proofs, and the kind-based dispatch stands (#2780).
+ * anything else takes the carrier's `+` (#7354 L0b). No checker → no proofs,
+ * and the kind-based dispatch stands (#2780).
  */
 function provenAdditiveOperands(expr: ts.BinaryExpression, cx: LowerCtx): AdditivePlan {
   const lProof = additiveOperandProof(expr.left, cx);
@@ -13096,9 +13095,8 @@ function provenAdditiveOperands(expr: ts.BinaryExpression, cx: LowerCtx): Additi
     throw new IrUnsupportedError(
       "operand-coercion-unsupported",
       "build",
-      `ir/from-ast: '+' operands not provably both-number or string-concatenable (${lProof}/${rProof}) — ` +
-        `the unboxed numeric-add / string-concat fast path is unsound here; demote to the SAFE dynamic '+' ` +
-        `(emitAnyAdd) in ${cx.funcName}`,
+      `ir/from-ast: '+' operands not provably both-number or string-concatenable (${lProof}/${rProof}) ` +
+        `in ${cx.funcName}`,
     );
   }
   return { proofs: [lProof, rProof], carrier: false };

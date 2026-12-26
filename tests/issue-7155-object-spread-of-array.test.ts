@@ -78,7 +78,7 @@ async function runWasm(src: string, target: "standalone" | "gc" | "wasi"): Promi
   const result = await compile(src, {
     fileName: /: (any|number|string)\[\]/.test(src) ? "probe.ts" : "probe.js",
     deferTopLevelInit: true,
-    ...(target === "standalone" ? { target: "standalone" as const, hostBridge: "always" as const } : {}),
+    ...(target === "standalone" ? { target: "standalone" as const } : {}),
     ...(target === "wasi" ? { target: "wasi" as const } : {}),
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);

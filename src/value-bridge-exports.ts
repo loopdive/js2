@@ -177,13 +177,6 @@ export interface CallableExport extends Omit<BridgedExport, "localName"> {
   readonly unaided: boolean;
 }
 
-/** The exports of the entry file that JavaScript cannot call as they are. */
-export function bridgedExports(...program: Parameters<typeof callableExports>): BridgedExport[] {
-  return callableExports(...program).filter(
-    (target): target is CallableExport & BridgedExport => !target.unaided && target.localName !== undefined,
-  );
-}
-
 export function callableExports(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,

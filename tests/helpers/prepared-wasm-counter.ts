@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { canonicalTypes } from "../../src/backend/wasmgc/program/canonical-gc-types.js";
-import { absoluteFuncIndex } from "../../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./absolute-func-index.js";
 import type { Instr, WasmModule } from "../../src/ir/types.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../src/runtime/wasmgc/values/closure-layouts.js";
 import { PROP_ENTRY_FIELD } from "../../src/runtime/wasmgc/values/object-layouts.js";

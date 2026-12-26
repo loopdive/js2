@@ -7,7 +7,7 @@ import type { CompileOptions, CompileResult } from "../../src/index.js";
 /** What the program `helper` of this folder writes for `input` on its stdin. */
 function outputOf(helper: string, input: string, ...args: string[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, JS2WASM_DEFAULT_PATH: undefined, JS2WASM_VALIDATE_PREPARED: "0" };
+    const env = { ...process.env, JS2WASM_VALIDATE_PREPARED: "0" };
     const file = new URL(helper, import.meta.url).pathname;
     const command = ["--max-old-space-size=4096", "--import", "tsx", file, ...args];
     const options = { env, encoding: "buffer", maxBuffer: 2 ** 28 } as const;

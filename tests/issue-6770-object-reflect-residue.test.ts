@@ -12,6 +12,7 @@
 // value is node's. Guards answer the same on both trees.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { bothAnswers } from "./helpers/both-answers.js";
 
 async function probe(source: string): Promise<number | string> {
   const r = await compile(source, {
@@ -693,4 +694,15 @@ __r |= getOwnKeys.length << 4;\n${END}`;
     },
     T,
   );
+});
+
+it("#6770 `Symbol.prototype[Symbol.toPrimitive]` set to undefined or null: a number of a Symbol object throws", async () => {
+  for (const value of ["undefined", "null"]) {
+    const { js2, node } = await bothAnswers(
+      `Object.defineProperty(Symbol.prototype, Symbol.toPrimitive, { value: ${value} });
+      export function name() { try { return +Object(Symbol()); } catch (error) { return error.name; } }`,
+      "name",
+    );
+    expect(js2).toBe(node);
+  }
 });

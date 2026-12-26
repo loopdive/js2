@@ -55,7 +55,6 @@ Both figures are scored against the same **48,232** official tests (47,146 ECMAS
 | **JS host** | Uses host imports for RegExp, JSON, Promises — maximum compatibility |
 | **Standalone (WASI)** | Pure Wasm output, no JS runtime required — `--target standalone` (no WASI runtime) or `--target wasi` (WASI Preview 1) |
 | **Native strings** | WasmGC i16 arrays instead of `wasm:js-string` — implied by `--target standalone` / `--target wasi` (API option `nativeStrings`) |
-| **Component Model** | WIT interface generation for interop — `--wit` |
 | **Optimized** | Binaryen wasm-opt integration — `--optimize` / `-O` |
 
 ### Tooling

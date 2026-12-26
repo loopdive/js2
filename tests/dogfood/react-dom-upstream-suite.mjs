@@ -23,7 +23,6 @@
 // Invoke:  pnpm run dogfood:react-dom-upstream-suite
 //          node tests/dogfood/react-dom-upstream-suite.mjs --json
 
-import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -138,12 +137,9 @@ export function installNativeHostErrorBoundary(nativeHostErrors) {
 // historical raw-fragment bound; client project batches below use the exact
 // generated entry.ts length instead.
 const MAX_BATCH_CHARS = 120_000;
-// Linked providers remove the 566 KB implementation floor from each client
-// adapter, but generated test bodies can still be super-linear in codegen and
-// binary emission. The first cold compile-once run still timed out on a client
-// adapter whose exact generated entry was larger than the raw-fragment estimate.
-// Bound the artifact the compiler actually sees, and retain the test-count cap
-// as an independent guard against unusually expensive small tests.
+// Generated test bodies can be super-linear in codegen and binary emission: a client adapter timed out whose generated
+// entry was larger than the raw-fragment estimate. Bound what the compiler sees, and keep the test-count cap as an
+// independent guard against unusually expensive small tests.
 export const DEFAULT_PROJECT_BATCH_CHARS = 220_000;
 export const DEFAULT_PROJECT_BATCH_TESTS = 32;
 // A compile-stage timeout may hide one pathological test in an otherwise useful
@@ -1128,7 +1124,6 @@ async function runServerHarness({
       compileMs,
       binaryBytes: result.binaryBytes ?? 0,
       imports: result.imports?.map((entry) => `${entry.module}.${entry.name}`) ?? [],
-      linkPlan: result.linkPlan ?? null,
       compileSuccess: result.success ?? false,
       validates,
       firstError,
@@ -1428,7 +1423,6 @@ async function runProjectHarness({
             workerMs: compile.workerDurationMs ?? compile.durationMs ?? 0,
             binaryBytes: compile.binaryBytes ?? 0,
             imports: compile.imports ?? [],
-            linkPlan: compile.linkPlan ?? null,
             compileSuccess: compile.success === true,
             validates,
             timedOut: compile.timedOut === true,
@@ -1467,7 +1461,6 @@ async function runProjectHarness({
         workerMs: compile.workerDurationMs ?? compile.durationMs ?? 0,
         binaryBytes: compile.binaryBytes ?? 0,
         imports: compile.imports ?? [],
-        linkPlan: compile.linkPlan ?? null,
         compileSuccess: compile.success === true,
         validates: compile.validates === true,
         timedOut: compile.timedOut === true,

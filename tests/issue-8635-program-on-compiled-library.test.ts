@@ -12,6 +12,9 @@ import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
 import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
+
+afterEach(yieldToRpc);
 
 async function moduleOf(source: string, library?: CompiledLibrary): Promise<Uint8Array> {
   const result = await compileOnLibrary(source, library);
@@ -122,8 +125,6 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     stored = await storedLibrary(LIBRARY);
     library = decodeLibrary(stored);
   }, 600_000);
-  // A compile does not yield, and vitest gives up on a worker it does not hear from.
-  afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
   it("gives the result of both texts compiled together", async () => {
     expect(await outcome(LIBRARY + RIGHT)).toBe("passes");
