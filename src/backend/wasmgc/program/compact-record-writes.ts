@@ -2,8 +2,10 @@
 
 import { i32Const as n, localGet as get, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
+import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -73,8 +75,9 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
   const keyOf = setKeys(mod);
   const helpers = new Map<number, number>();
   const extra: WasmFunction<NeutralInstr>[] = [];
+  const writes = callersOf(mod, [setter]);
   const functions = mod.functions.map((fn, index) => {
-    if (index === setter) return fn;
+    if (index === setter || !writes(fn.body)) return fn;
     const literalOf = literalOperands(fn);
     const sites = new Map<NeutralInstr[], Map<number, number>>();
     inspectReceiverSites(fn, (ops, i, op) => {
@@ -106,7 +109,7 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
       memo.set(ops, rewritten);
       return rewritten;
     }
-    return { ...fn, body: rewrite(fn.body) };
+    return withBody(fn, rewrite(fn.body));
   });
   return extra.length ? { ...mod, functions: [...functions, ...extra] } : mod;
 }

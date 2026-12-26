@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { containsAny } from "../../../wasm/physical/body-contents.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -92,6 +93,9 @@ function unusedEnvironment(
   };
 }
 
+/** Whether a body can make a method object with its tag or test for one. */
+const tagsMethods = (body: NeutralInstr[]) => containsAny(body, "record.new", "object.is");
+
 // A closed projection excludes incoming foreign references. Keep the tag for
 // polymorphic readers and only collapse adjacent guards with the same miss.
 export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralInstr>>(input: M): M {
@@ -99,7 +103,7 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
   if (mod === input) return mod;
   const entries = indexPhysicalTypes(mod.types).entries;
   const pending = [
-    ...mod.functions.map((f) => f.body),
+    ...mod.functions.map((f) => f.body).filter(tagsMethods),
     ...mod.globals.map((g) => g.init),
     ...mod.elements.map((e) => e.offset),
   ];
@@ -242,7 +246,7 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
   return {
     ...mod,
     types,
-    functions: mod.functions.map((f) => ({ ...f, body: rewrite(f.body) })),
+    functions: mod.functions.map((f) => (tagsMethods(f.body) ? withBody(f, rewrite(f.body)) : f)),
     globals: mod.globals.map((g) => ({ ...g, init: rewrite(g.init) })),
     elements: mod.elements.map((e) => ({ ...e, offset: rewrite(e.offset) })),
   };

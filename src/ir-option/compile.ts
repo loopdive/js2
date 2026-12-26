@@ -10,14 +10,15 @@ import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
+import { isWasiCommand, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import {
   compileMulti,
+  linearResult,
   requiredPreparedPerformanceReport,
   requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
+import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
@@ -38,7 +39,7 @@ import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { compileOnStoredImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
-import { joinSystem, missesSystem, systemModule, systemUse } from "./system-program.js";
+import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
@@ -72,6 +73,7 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
+  if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
   if (options.webgpu && !isWasiCommand(options)) reasons.push("'webgpu' for anything but a WASI command");
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
@@ -132,8 +134,6 @@ function sourceErrors(
   );
   return [...checkerErrors(ast, judged, libraries), ...early];
 }
-
-const isWasiCommand = (options: CompileOptions): boolean => resolveCompileTargetProfile(options).environment === "wasi";
 
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
@@ -336,9 +336,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
-  // A command's own `process` and `fs` stand on WASI, where Node's stand on what only Node has.
-  const isProvided = (specifier: string) => isCommand && systemModule(specifier) !== undefined;
-  const program = await withNodeModules(python.program, { isProvided });
+  const program = await withNodeModules(python.program, {
+    isForNode: options.platform === "node",
+    provided: isCommand ? providedModule : undefined,
+  });
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -401,6 +402,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         hostServices: true,
         libraryImages,
         realmLibraries: library && [library],
+        // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
+        besideLinear: options.besideLinear && !hasBridgeEntry,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
@@ -410,7 +413,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
-  const compiled: CompileResult = {
+  const present = (result: CompileResult): CompileResult => ({
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
@@ -440,6 +443,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
-  };
-  return applyOptimize(compiled, options, ast.entryFile);
+  });
+  const compiled = await applyOptimize(present(result), options, ast.entryFile);
+  if (!options.besideLinear || !compiled.success) return compiled;
+  const linearOptions: CompileOptions = { ...options, target: "linear", besideLinear: false };
+  const shared = linearResult(result);
+  const linear = shared
+    ? await applyOptimize(present(shared), linearOptions, ast.entryFile)
+    : await compileOnIrPath(given, linearOptions);
+  return { ...compiled, linear };
 }

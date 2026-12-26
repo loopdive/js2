@@ -10,7 +10,10 @@ import {
   stripMultiFileExtension,
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
+import { commandProcess, usesProcess } from "./command-process.js";
+import { readsGlobal } from "./global-reads.js";
 import { MEMBERS } from "./generated/node-files.js";
+import { HTTP, isLeanEnough, leanHttpFiles, leanHttpModule, readsBuffers } from "./lean-http.js";
 import { libraryText } from "./library-text.js";
 import {
   elementMember,
@@ -19,14 +22,16 @@ import {
   namedElements,
   takesNamespace,
 } from "./module-statements.js";
+import { PROCESS } from "./module-names.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
-import { SHIPPED_LIBRARY } from "./shipped-library.js";
-import { LIBRARY_FILE, moduleFile, shippedModule } from "./shipped-modules.js";
+import { suffices } from "./provided-modules.js";
+import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
+import { LIBRARY_FILE, moduleFile } from "../shared/contracts/node-library-files.js";
+import { hasNodeGlobals, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
 
-interface NodeImport {
-  readonly specifier: ts.StringLiteral;
-  readonly id: string;
+/** What a file takes of a module. */
+interface Taking {
   /** What the file takes of the module, by all its imports of that name. */
   readonly members: ReadonlySet<string> | "all";
   /** The members it exports to the file by name. */
@@ -36,6 +41,19 @@ interface NodeImport {
   /** Whether it is erased, as `import type` is, so that nothing of the module runs for it. */
   readonly typeOnly: boolean;
 }
+
+interface NodeImport extends Taking {
+  readonly source: ts.SourceFile;
+  /** The name in the import; for a file that reads the module, or a member of it, as a global the import to add. */
+  readonly place: ts.StringLiteral | string;
+  readonly id: string;
+}
+
+/** The globals of Node that its modules are, or have as a `member`, each with the import that says the same. */
+const GLOBALS: readonly { name: string; id: string; member?: string; statement: string }[] = [
+  { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
+  { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
+];
 
 /** What a program takes of one module. */
 interface TakenModule {
@@ -50,11 +68,6 @@ export interface ProgramFiles {
   readonly files: Readonly<Record<string, string>>;
   /** Of a program whose imports were resolved on disk. In any other, a file `path.ts` answers `import "path"`. */
   readonly resolutions?: ProjectModuleResolutions;
-}
-
-export interface NodeImportOptions {
-  /** Whether the program's environment has a module of its own for the specifier, as a WASI command has for `process`. */
-  readonly isProvided?: (specifier: string) => boolean;
 }
 
 /** The members that `statement` takes by name; a namespace takes those that are read of it. */
@@ -73,27 +86,27 @@ function isTypeOnly(statement: ModuleStatement): boolean {
   return elements.length > 0 && elements.every((element) => element.isTypeOnly);
 }
 
-/** The imports of Node's modules in the file `name` that nothing else in the program answers. */
-function nodeImports(name: string, { files, resolutions }: ProgramFiles, options?: NodeImportOptions): NodeImport[] {
+/** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
+function nodeImports(name: string, { files, resolutions }: ProgramFiles, options: NodeImportOptions): NodeImport[] {
   if (name.endsWith(".json")) return [];
   const answered = (specifier: string): boolean =>
-    options?.isProvided?.(specifier) ||
-    (resolutions
+    resolutions
       ? specifier in (resolutions[name] ?? {})
-      : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier));
-  const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
+      : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
+  const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, true);
   let uses: ModuleUses | undefined;
-  return source.statements.flatMap((statement) => {
+  const imports = source.statements.flatMap((statement): NodeImport[] => {
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = shippedModule(specifier.text);
+    const id = shippedModule(specifier.text, options.provided !== undefined);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
     return [
       {
-        specifier,
+        source,
+        place: specifier,
         id,
         members,
         names: takenNames(statement, members),
@@ -102,6 +115,30 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
       },
     ];
   });
+  if (!hasNodeGlobals(options)) return imports;
+  const globals = GLOBALS.flatMap(({ id, name: global, member, statement }): NodeImport[] => {
+    if (!files[name]!.includes(global) || !readsGlobal(source, global)) return [];
+    const members = member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
+    return members
+      ? [{ source, place: statement, id, members, names: member ? [member] : [], whole: false, typeOnly: false }]
+      : [];
+  });
+  return [...imports, ...globals];
+}
+
+/** `imports` without those of a module that the environment has with all that they take of it. */
+function notProvided<Import extends NodeImport>(
+  imports: readonly Import[],
+  provided: NodeImportOptions["provided"],
+): readonly Import[] {
+  if (provided === undefined) return imports;
+  const beyond = imports.filter(({ id, members, source }) => {
+    const own = provided(id);
+    return own === undefined || !suffices(own, members, source);
+  });
+  const ids = new Set(beyond.map(({ id }) => id));
+  if ([...ids].some(usesProcess)) ids.add(PROCESS);
+  return imports.filter(({ id }) => ids.has(id));
 }
 
 function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string {
@@ -126,6 +163,14 @@ function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string
   ].join("\n");
 }
 
+/** `.on`, `.emit`: the methods of an emitter that the program reads, of whatever object. */
+const EMITTER_METHOD =
+  /(?<=\.\s*)(?:addListener|emit|eventNames|getMaxListeners|listenerCount|listeners|off|on|once|prependListener|prependOnceListener|rawListeners|removeAllListeners|removeListener|setMaxListeners)\b/g;
+
+/** The methods that the outputs of `process` may be asked for (`scripts/node-lib/runtime/process.js`). */
+const readEmitterMethods = (files: ProgramFiles["files"]): ReadonlySet<string> =>
+  new Set(Object.values(files).flatMap((text) => text.match(EMITTER_METHOD) ?? []));
+
 /**
  * The checker takes `node:` in a text for a program that runs in Node, so that an import says `node|path`: a name of the
  * same length, which keeps the places of errors.
@@ -133,30 +178,66 @@ function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string
 const withoutScheme = (specifier: string): string => specifier.replace(/^node:/, "node|");
 
 /** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
-export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptions): ProgramFiles {
+export function joinNodeModules(program: ProgramFiles, options: NodeImportOptions = {}): ProgramFiles {
   const taken = new Map<string, TakenModule>();
   const uses: ModuleUses = new Map();
   const files = { ...program.files };
   const resolutions = { ...program.resolutions };
-  for (const [name, text] of Object.entries(program.files))
-    for (const { specifier, id, members, names, whole, typeOnly } of nodeImports(name, program, options)) {
-      if (!typeOnly) addUse(uses, id, members);
-      const known = taken.get(id);
-      taken.set(id, {
-        names: new Set([...(known?.names ?? []), ...names]),
-        whole: whole || known?.whole === true,
-        typeOnly: typeOnly && known?.typeOnly !== false,
-      });
-      const start = specifier.end - specifier.text.length - 1;
-      files[name] = files[name]!.slice(0, start) + withoutScheme(specifier.text) + text.slice(specifier.end - 1);
-      resolutions[name] = { ...resolutions[name], [withoutScheme(specifier.text)]: moduleFile(id) };
+  /** Imports `target` at the end of `file`, which keeps the places of errors. */
+  const append = (file: string, statement: string, target: string): void => {
+    files[file] += `\n${statement} ${JSON.stringify(target)};\n`;
+    resolutions[file] = { ...resolutions[file], [target]: target };
+  };
+  const isCommand = options.provided !== undefined;
+  const imports = Object.keys(program.files).flatMap((file) =>
+    nodeImports(file, program, options).map((taking) => ({ file, ...taking })),
+  );
+  const take = (id: string, { members, names, whole, typeOnly }: Taking): void => {
+    if (!typeOnly) addUse(uses, id, members);
+    const known = taken.get(id);
+    taken.set(id, {
+      names: new Set([...(known?.names ?? []), ...names]),
+      whole: whole || known?.whole === true,
+      typeOnly: typeOnly && known?.typeOnly !== false,
+    });
+  };
+  for (const { file, place, id, ...taking } of notProvided(imports, options.provided)) {
+    take(id, taking);
+    if (typeof place === "string") {
+      append(file, place, moduleFile(id));
+      continue;
     }
+    const start = place.end - place.text.length - 1;
+    files[file] = files[file]!.slice(0, start) + withoutScheme(place.text) + program.files[file]!.slice(place.end - 1);
+    resolutions[file] = { ...resolutions[file], [withoutScheme(place.text)]: moduleFile(id) };
+  }
   if (taken.size === 0) return program;
+  const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
+  const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
+  const http = uses.get(HTTP);
+  if (http && isLeanEnough(http, uses.keys(), program.files)) {
+    uses.delete(HTTP);
+    const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
+    if (hasNodesBuffer)
+      take("buffer", { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });
+    Object.assign(files, leanHttpFiles(library, hasNodesBuffer));
+    files[moduleFile(HTTP)] = leanHttpModule(new Set([...http, ...taken.get(HTTP)!.names]));
+    taken.delete(HTTP);
+  }
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   if (uses.size > 0) {
-    const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
-    const library = libraryText(SHIPPED_LIBRARY, uses, (name) => words.has(name));
-    files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${library})([], "/");\nexport { load };\n`;
+    const ofProcess = uses.get(PROCESS);
+    if (ofProcess !== undefined && ofProcess !== "all" && (ofProcess.has("stdout") || ofProcess.has("stderr")))
+      addUse(uses, PROCESS, readEmitterMethods(program.files));
+    const ownProcess = isCommand ? commandProcess(uses) : undefined;
+    const taking = new Map([...(ownProcess?.modules ?? []), ...uses]);
+    const text = libraryText(library, taking, (name) => words.has(name), ownProcess?.parts);
+    // Each of these calls Node's timers, also in a file that runs before the first import of a module of Node.
+    if (ownProcess)
+      for (const file of Object.keys(program.files))
+        if (/\bset(Immediate|Interval|Timeout)\b/.test(program.files[file]!)) append(file, "import", LIBRARY_FILE);
+    const setUp = ownProcess?.setUp(library, "load") ?? "";
+    files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
   }
   return { files, resolutions };
 }

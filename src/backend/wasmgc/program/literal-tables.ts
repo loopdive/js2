@@ -12,8 +12,9 @@ import {
   NATIVE_OBJECT_INITIAL_CAPACITY as capacity,
 } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -24,6 +25,7 @@ export interface LiteralTableSlots {
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
+  readonly boxNumber?: number;
   readonly undefinedValue?: number;
   readonly stringWrapper?: number;
   readonly createWithPrototype: number;
@@ -52,7 +54,9 @@ function descriptorIndex(
   if (!load && !(fields && d.undefinedValue !== undefined && match(value, d.undefinedValue))) return;
   // A field may save the value for reuse by a later initializer. Only
   // a fresh literal can move a cell read before the first definition.
-  const extra = fields ? next?.op === "local.tee" && next.index !== owner : next?.op === "record.get";
+  const extra = fields
+    ? next?.op === "local.tee" && next.index !== owner
+    : next?.op === "record.get" || (d.boxNumber !== undefined && match(next, d.boxNumber));
   return valueAt + (extra ? 2 : 1);
 }
 
@@ -86,7 +90,7 @@ function prefix(mod: Module, d: LiteralTableSlots, ops: NeutralInstr[], start: n
     entries.push({ text, key, value: ops.slice(end + 2, word) });
     end = word + 2;
   }
-  if (entries.length >= (fields ? 4 : 2)) return { end, owner: owner.index, entries, size };
+  if (entries.length >= (fields ? 4 : 1)) return { end, owner: owner.index, entries, size };
 }
 
 type Group = NonNullable<ReturnType<typeof prefix>>;
@@ -198,17 +202,14 @@ export function populateLiteralTables<M extends Module>(mod: M, d: LiteralTableS
       : undefined;
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
+  const makesLiterals = callersOf(mod, [literal]);
+  const setsElements = callersOf(mod, [d.element]);
   const functions = mod.functions.map((fn, index) => {
     if (!program.has(index)) return fn;
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return fn;
-    let hasLiteral = false,
-      fields = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (literal !== undefined && match(op, literal)) hasLiteral = true;
-      if (d.element !== undefined && match(op, d.element)) fields = true;
-    });
-    if (!hasLiteral && !fields) return fn;
+    const fields = setsElements(fn.body);
+    if (!fields && !makesLiterals(fn.body)) return fn;
     const first = sig.params.length + fn.locals.length;
     let temps = 0;
     const rewrite = projectionRewriter((ops, child) => {

@@ -14,7 +14,9 @@
 // Whatever a write needs noted is noted before it: the stack may end in between, and what the write reached must stay.
 //
 // (#9205) The block of a record that is no longer in use can hold a new one. The lists of these blocks are emptied when a
-// start moves up and when memory is given back, so such a block lies behind the innermost start like any other new one.
+// start moves up and when memory is given back, so such a block lies behind the innermost start like any other new one. A
+// record that is older does not get into a list: when the page calls the program while it is called itself, the start
+// moves up for the rest of the first call, and a function that began before has records in front of it.
 //
 // Regions lie inside each other, and each has a small block of memory that names the one around it. A branch, a return
 // or an exception may leave one without a word. That only delays giving back: whoever ends a region first ends the ones
@@ -132,7 +134,11 @@ export class MemoryRegions {
   written(target: number, value: number, type: ValType): Instr[] {
     if (!this.#types.isReference(type)) return [];
     const note = when([...this.#address({ type, read: get(value) }), get(target), this.#noteWrite()]);
-    return [get(target), this.#read("start"), op("i32.lt_u"), note];
+    return [...this.isOlder(target), note];
+  }
+  /** `[] -> [i32]`: whether the object whose address is in the local lies before the innermost region. */
+  isOlder(address: number): Instr[] {
+    return [get(address), this.#read("start"), op("i32.lt_u")];
   }
   /** `[] -> []`: a reference goes into the cache of `type` whose address is in the local `target`. */
   cached(target: number, type: number): Instr[] {

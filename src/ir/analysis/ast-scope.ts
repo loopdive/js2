@@ -40,6 +40,7 @@ import {
 import {
   hasDynamicScope,
   identifierWritesOf,
+  type IdentifierWrite,
   occurrenceIsWriteTarget,
   isDeleteOperand,
   outermostParenthesized,
@@ -111,13 +112,17 @@ export function collectFunctionOwnLocals(
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
   for (const p of decl.parameters ?? []) addBindingNames(p.name, out);
-  // Body var/function/class decls. Concise arrow bodies are expressions — no decls.
-  const body = (decl as { body?: ts.Node | undefined }).body;
-  if (body && ts.isBlock(body)) {
-    for (const stmt of body.statements) {
-      collectVarAndTopLevelDecls(stmt, out, /*atTopLevel=*/ true, stopsAt);
-    }
-  }
+  collectBodyLocals(funcLike, out, stopsAt);
+}
+
+/** The `var`, function and class declarations of its body alone. A concise arrow body is an expression: it has none. */
+export function collectBodyLocals(
+  { body }: VarScope,
+  out: Set<string>,
+  stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
+): void {
+  if (body && ts.isBlock(body))
+    for (const statement of body.statements) collectVarAndTopLevelDecls(statement, out, true, stopsAt);
 }
 
 // (#2103) Back the shared binding-info oracle with the own-locals collector
@@ -310,6 +315,20 @@ function storedBindingOf(identifier: ts.Identifier): StoredBinding | undefined {
   return answers.get(text);
 }
 
+/** (#9843) All possible stores to an ordinary local var, including namesakes and nested writers.
+ * A parameter initializer can read the outer name, before the body's variables exist. */
+export function localVarStores(key: ts.Identifier): readonly ScopeStore[] | undefined {
+  const scope = bindingScope(key);
+  if (!scope || !isFunctionScopeBoundary(scope) || !scope.body) return;
+  const { text } = key;
+  if (text === "arguments" || headBinds(scope, text) || hasDynamicScope(scope)) return;
+  if (!ts.findAncestor(key, (ancestor) => ancestor === scope.body)) return;
+  const { variables, stores } = storesOf(scope);
+  const declaration = variables.get(text);
+  // A nested static block owns its vars, even inside a function that mentions the same name.
+  if (declaration?.parent.parent.parent === scope.body) return stores.get(text);
+}
+
 /** The `let`, `const`, parameter or function `var` `identifier` names. */
 export function bindingOf(identifier: ts.Identifier): ts.Node | undefined {
   return storedBindingOf(identifier)?.binding;
@@ -389,15 +408,17 @@ function variableOfFunction(scope: ts.Node, name: string): ts.Node | undefined {
   if (!isFunctionScopeBoundary(scope)) return undefined;
   const isNamed = (binding: ts.BindingName): boolean => ts.isIdentifier(binding) && binding.text === name;
   const { parameters } = scope as ts.SignatureDeclaration;
-  return (
-    parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name)) ??
-    storesOf(scope).variables.get(name)
-  );
+  const parameter = parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name));
+  if (parameter) return parameter;
+  const variable = storesOf(scope).variables.get(name);
+  return variable?.initializer ? variable : undefined;
 }
 
-/** By name: every store in a scope, with the name it writes to, and the first `var` declarator with a value. */
+type ScopeStore = { readonly node: ts.Node; readonly write?: IdentifierWrite };
+
+/** By name: every store in a scope, with the name it writes to, and a `var` declarator, preferring the first with a value. */
 interface ScopeStores {
-  readonly stores: ReadonlyMap<string, readonly { readonly node: ts.Node; readonly target?: ts.Identifier }[]>;
+  readonly stores: ReadonlyMap<string, readonly ScopeStore[]>;
   readonly variables: ReadonlyMap<string, ts.VariableDeclaration>;
 }
 
@@ -407,18 +428,19 @@ const scopeStores = new WeakMap<ts.Node, ScopeStores>();
 function storesOf(scope: ts.Node): ScopeStores {
   const known = scopeStores.get(scope);
   if (known) return known;
-  const stores = new Map<string, { node: ts.Node; target?: ts.Identifier }[]>();
+  const stores = new Map<string, ScopeStore[]>();
   const variables = new Map<string, ts.VariableDeclaration>();
-  const add = (name: string, node: ts.Node, target?: ts.Identifier): void => {
+  const add = (name: string, node: ts.Node, write?: IdentifierWrite): void => {
     const found = stores.get(name);
-    if (found) found.push({ node, target });
-    else stores.set(name, [{ node, target }]);
+    if (found) found.push({ node, write });
+    else stores.set(name, [{ node, write }]);
   };
   const visit = (node: ts.Node, nested: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node !== scope && node.name) add(node.name.text, node);
-    for (const { target } of identifierWritesOf(node)) add(target.text, node, target);
-    if (!nested && ts.isVariableDeclaration(node) && node.initializer && isVarDeclarator(node)) {
-      if (ts.isIdentifier(node.name) && !variables.has(node.name.text)) variables.set(node.name.text, node);
+    for (const write of identifierWritesOf(node)) add(write.target.text, node, write);
+    if (!nested && ts.isVariableDeclaration(node) && isVarDeclarator(node)) {
+      if (ts.isIdentifier(node.name) && !variables.get(node.name.text)?.initializer)
+        variables.set(node.name.text, node);
     }
     const isNested = nested || (node !== scope && isFunctionScopeBoundary(node));
     forEachChild(node, (child) => visit(child, isNested));
@@ -436,7 +458,7 @@ function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonl
     return undefined;
   const found = storesOf(scope).stores.get(name) ?? [];
   return found
-    .filter(({ node, target }) => !target || (node !== declaration && !bindsBelow(target, scope)))
+    .filter(({ node, write }) => !write || (node !== declaration && !bindsBelow(write.target, scope)))
     .map(({ node }) => node);
 }
 
@@ -715,9 +737,6 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (!hasArgumentsFrame(fn) || !fn.body || !needsArgumentsObject(fn)) return false;
-  const { inArrow, rebinds } = argumentsUsePlan(fn);
-  // An arrow captures the object, not a binding that is written.
-  if (inArrow && rebinds) return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
   // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22), and none in class code.
@@ -918,6 +937,9 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
   const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
   if (new Set(names).size !== names.length) return undefined;
   const key = access.argumentExpression;
+  // `arguments[Symbol.iterator]` is no position; the object answers it, and any other value a shadowed `Symbol` gives.
+  if (ts.isPropertyAccessExpression(key) && ts.isIdentifier(key.expression) && key.expression.text === "Symbol")
+    return undefined;
   if (!ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return "computed";
   const index = Number(key.text);
   if (

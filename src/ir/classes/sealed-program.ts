@@ -4,7 +4,6 @@
  * each source, and a global for what no instance can see change: the `prototype` of a constructor that has the same one
  * in every `new`, and the one function that a method's key always finds. Only the first use looks it up.
  */
-import { buildLimits } from "../../shared/contracts/build-preference.js";
 import type {
   IrBindingId,
   IrFunctionIdentity,
@@ -14,11 +13,8 @@ import type {
 import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
-import { runsOnce } from "../analysis/object-flow/contexts.js";
-import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
-import { programModules } from "../analysis/object-flow/program-modules.js";
-import { isPlainLiteral, whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
-import { libraryGlobals, ownSources } from "../realm-library/program-parts.js";
+import { programTypes } from "../analysis/object-flow/whole-program.js";
+import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { irDynamic } from "../core/types.js";
@@ -27,6 +23,7 @@ import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import { planSourceGoal } from "../functions/this-binding.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -86,63 +83,38 @@ export interface SealedProgramStorage {
   readonly sourceMapRequest: object | undefined;
 }
 
-/**
- * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something
- * that pays: a constructor of the program that `new` runs, or a literal in code that can run again. A build without
- * optimizers does not look for the literals.
- */
-function mayHaveSealed(
-  source: ts.SourceFile,
-  { checker, prefer }: Pick<IrProgramSourceInput, "checker" | "prefer">,
-): boolean {
-  const { optimizes } = buildLimits(prefer);
-  return contains(source, (node) =>
-    api.isNewExpression(node)
-      ? !isGlobalName(node.expression, source, checker)
-      : optimizes && isPlainLiteral(node) && !runsOnce(node),
-  );
+export interface ProgramObjectFacts {
+  /** Only where structs are worth it. */
+  readonly sealedFacts?: SealedFacts;
+  /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
+  readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
 }
 
-const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
-  isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
-
-/** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
-const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  api.isIdentifier(node) &&
-  !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
-
 /**
- * (#9445) Octane's programs take up to 6,000 calls and Acorn 31,000; a package that keeps every built-in in a table takes
- * millions, as each of them may be the setter that a store runs.
- */
-const MOST_CALLS = 200_000;
-
-/**
- * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. The sources stand in
+ * What is known of the objects that the program's constructors make; empty where it has none. `sourceFiles` stand in
  * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
  * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
  */
-export function sealedProgramFacts(
+export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
   input: Pick<
     IrProgramSourceInput,
     "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
   >,
   exports: ModuleExports,
-): SealedFacts | undefined {
-  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys } = input;
-  if (!nativeDynamicLane(input.policy)) return undefined;
-  const sources = ownSources(sourceFiles);
-  const entry = entrySource ?? sources[0];
-  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, input))) return undefined;
-  const isScript = entrySourceGoal === "script";
-  const modules = programModules({ sources, entry, isScript }, checker, exports);
-  if (!modules) return undefined;
-  const suppliedGlobals = libraryGlobals(sourceFiles);
-  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
-  const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
-  const facts = known && sealedFacts(known);
-  return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
+): ProgramObjectFacts {
+  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy, prefer } = input;
+  const entry = entrySource ?? ownSources(sourceFiles)[0];
+  if (!nativeDynamicLane(policy) || libraryRole || !entry) return {};
+  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
+  const program = { sourceFiles, entry, isScript, guardsKeys, prefer };
+  const known = programTypes(program, checker, exports);
+  if (!known) return {};
+  const facts = sealedFacts(known.types);
+  return {
+    sealedFacts: facts.areWorthStructs ? facts : undefined,
+    temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
+  };
 }
 
 /** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */

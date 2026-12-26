@@ -12,13 +12,14 @@ import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import { knownClosureOf } from "../shared/known-closures.js";
 import { ts } from "../ts-api.js";
 import { boundNames } from "./binder-names.js";
+import { programTypeChecker } from "./program-type-checker.js";
 
 /** The flow over a file of the program with this `entry`. It runs at the first question about the file. */
 export type FindTypes = (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile) => FoundTypes;
 
-/** The checker of the `program` with this `entry`; the same one where nothing finds types. */
-export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findTypes?: FindTypes): ts.TypeChecker {
-  if (!findTypes) return program;
+/** The checker of the `program` with this `entry`; TypeScript's own where nothing finds types. */
+export function flowChecker(program: ts.Program, entry: ts.SourceFile, findTypes?: FindTypes): ts.TypeChecker {
+  if (!findTypes) return programTypeChecker(program);
   const checker = boundNames(program);
   const any = checker.getAnyType();
   const typeOf: Readonly<Record<FoundType, ts.Type>> = {
@@ -28,6 +29,9 @@ export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findT
     bigint: checker.getBigIntType(),
     undefined: checker.getUndefinedType(),
     null: checker.getNullType(),
+    function: checker.getDeclaredTypeOfSymbol(
+      checker.resolveName("Function", undefined, ts.SymbolFlags.Interface, false)!,
+    ),
     object: checker.getNonPrimitiveType(),
   };
   const found = new Map<ts.SourceFile, FoundTypes>();
@@ -48,10 +52,11 @@ export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findT
       ? ofExpression(declaration.initializer)
       : any;
   };
-  const resultOf = (fn: ts.SignatureDeclaration): ts.Type =>
-    fn.type
-      ? checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!)
-      : typed(inFile(fn).ofResult(fn));
+  const resultOf = (fn: ts.SignatureDeclaration): ts.Type => {
+    if (fn.type) return checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!);
+    const type = inFile(fn).ofResult(fn);
+    return type === "undefined" ? checker.getVoidType() : typed(type); // (#9788) An export without a result is a function.
+  };
   /** The function that `call` calls by its name, also an imported one. */
   const calleeOf = (call: ts.Expression | ts.CallLikeExpression): ts.Declaration | undefined => {
     if (!ts.isCallExpression(call)) return undefined;
@@ -64,7 +69,7 @@ export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findT
     const closure = knownClosureOf(node);
     if (closure) return closure.result === "number" ? typeOf.number : any;
     const callee = calleeOf(node);
-    // The flow sees one file.
+    // The flow may see one file only.
     if (callee && ts.isFunctionDeclaration(callee) && (callee.type || callee.getSourceFile() !== node.getSourceFile()))
       return isInJavaScriptFile(callee) ? resultOf(callee) : checker.getTypeAtLocation(node);
     return typed(inFile(node).ofValue(node));

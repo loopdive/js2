@@ -6,15 +6,18 @@ import {
   rewriteChildren,
   walkChildren,
   walkInstructionDag,
+  withBody,
 } from "../../../wasm/model/instruction-walk.js";
 import { I31_DIFFERENCE_MISS } from "../../../shared/contracts/dynamic-operator-helpers.js";
 import { atPosition, SOURCE_POS, type SourcePos, type ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf, containsAny } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
+import { projectionRewriter } from "./closed-projection.js";
 
 type Choice = Extract<NeutralInstr, { op: "if" }>;
 interface Arm {
@@ -124,33 +127,24 @@ function replaceArms(
   sites: Map<Choice, NeutralInstr[]>,
   side: "then" | "else",
 ): WasmFunction<NeutralInstr> {
-  const lists = new Map<NeutralInstr[], NeutralInstr[]>();
-  function visit(ops: NeutralInstr[]) {
-    let dst = lists.get(ops);
-    if (!dst) lists.set(ops, (dst = []));
-    return dst;
-  }
-  const body = visit(fn.body);
-  for (const [source, out] of lists) {
-    for (const op of source) {
+  const rewrite = projectionRewriter((ops, child) =>
+    ops.map((op) => {
       const replacement = op.op === "if" && sites.get(op);
-      if (op.op === "if" && replacement)
-        out.push(
-          side === "then"
-            ? { ...op, then: replacement, else: op.else && visit(op.else) }
-            : { ...op, then: visit(op.then), else: replacement },
-        );
-      else out.push(rewriteChildren(op, visit));
-    }
-  }
-  return { ...fn, body };
+      if (op.op !== "if" || !replacement) return rewriteChildren(op, child);
+      return side === "then"
+        ? { ...op, then: replacement, else: op.else && child(op.else) }
+        : { ...op, then: child(op.then), else: replacement };
+    }),
+  );
+  return withBody(fn, rewrite(fn.body));
 }
 
 function collect(mod: PhysicalModuleStorage<NeutralInstr>, entries: ReturnType<typeof indexPhysicalTypes>["entries"]) {
   const groups = new Map<string, { arm: Arm; sites: Site[] }>();
   for (const [index, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
+    // An arm is only moved if it throws.
+    if (sig?.kind !== "func" || !containsAny(fn.body, "throw")) continue;
     const choices = new Set<Choice>();
     const uses = new Map<number, number>();
     walkInstructionDag(fn.body, (op) => {
@@ -409,10 +403,11 @@ function outlineCheckedArms<M extends PhysicalModuleStorage<NeutralInstr>>(
   if (probe === undefined || mod.imports.length) return mod;
   const entries = indexPhysicalTypes(mod.types).entries;
   const call = directCallMatcher(mod);
+  const probes = callersOf(mod, [probe]);
   const groups: ReturnType<typeof collect> = new Map();
   for (const [index, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
+    if (sig?.kind !== "func" || !probes(fn.body)) continue;
     const uses = new Map<number, number>();
     const parents = new Map<NeutralInstr[], number>();
     const sites = new Map<Choice, number>();
@@ -576,10 +571,11 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
     group.sites.push(site);
   }
   const constructs = (op: NeutralInstr | undefined) => match(op, ctor);
+  const callsConstructor = callersOf(mod, [ctor]);
   const callAndThrow = 2 + indexBytes(ctor) + indexBytes(resource.tag);
   for (const [functionIndex, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
+    if (sig?.kind !== "func" || !callsConstructor(fn.body)) continue;
     const lists = new Set([fn.body]);
     for (const ops of lists) {
       for (const [end, op] of ops.entries()) {
@@ -654,24 +650,19 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
   if (!edits.size) return mod;
   for (const [index, changes] of edits) {
     const fn = functions[index]!;
-    const lists = new Map<NeutralInstr[], NeutralInstr[]>();
-    function visit(ops: NeutralInstr[]) {
-      let out = lists.get(ops);
-      if (!out) lists.set(ops, (out = []));
-      return out;
-    }
-    const body = visit(fn.body);
-    for (const [ops, out] of lists) {
+    const rewrite = projectionRewriter((ops, child) => {
+      const out: NeutralInstr[] = [];
       const offsets = changes.get(ops);
       for (let i = 0; i < ops.length; ) {
         const edit = offsets?.get(i);
         if (edit) {
           out.push(...edit.body);
           i = edit.end;
-        } else out.push(rewriteChildren(ops[i++]!, visit));
+        } else out.push(rewriteChildren(ops[i++]!, child));
       }
-    }
-    functions[index] = { ...fn, body };
+      return out;
+    });
+    functions[index] = withBody(fn, rewrite(fn.body));
   }
   return { ...mod, functions, types };
 }

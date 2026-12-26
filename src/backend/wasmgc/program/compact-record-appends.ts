@@ -15,9 +15,10 @@ import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { DISTINCT_RECORD_INITIALIZER, FRESH_RECORD_VALUES } from "../../../shared/contracts/ordinary-record-layout.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -267,8 +268,10 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<N
   const cacheSlots = new Map<string, number>();
   const functions = [...mod.functions];
   const prologue = receiverPrologue(mod, d, types);
+  const appends = callersOf(mod, [setter]);
   const predicted = mod.functions.map((fn, index) => {
     const sites: (Site & { ordinal: number; grouped: boolean })[] = [];
+    if (!appends(fn.body)) return sites;
     const constructorLayout = constructorLayouts.get(index);
     const receiver = constructorLayout && prologue?.(fn)?.index;
     for (const [origin, members] of appendSites(mod, fn, d, setter)) {
@@ -330,7 +333,7 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<N
       }
       return out;
     };
-    functions[index] = { ...fn, body: rewrite(fn.body) };
+    functions[index] = withBody(fn, rewrite(fn.body));
   }
   if (!helpers.size) return mod;
   return {

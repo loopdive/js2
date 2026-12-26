@@ -173,6 +173,25 @@ describe("lifecycle", () => {
     await Promise.resolve();
   });
 });
+let isUp = false;
+const start = () => { isUp = true; };
+const stop = async () => { await Promise.resolve(); isUp = false; };
+const suite = () => {
+  beforeAll(start);
+  afterAll(stop);
+  test("has what its suite sets up", () => { expect(isUp).toBe(true); });
+};
+describe("one of two suites with the same hooks", suite);
+test("follows the end of a suite", () => {
+  expect(isUp).toBe(false);
+  expect(setupCount).toBe(2);
+});
+describe("the other one", suite);
+describe("a suite that cannot be set up", () => {
+  beforeAll(() => { throw new Error("no setup"); });
+  test("fails", () => {});
+  test("fails, too", () => {});
+});
 ${UPSTREAM_TEST_EXPORTS}`;
 
     try {
@@ -186,12 +205,12 @@ ${UPSTREAM_TEST_EXPORTS}`;
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
         else process.env.NODE_OPTIONS = previousNodeOptions;
       }
-      expect(result.native.statuses).toEqual([true, true, true]);
-      expect(result.native.errors).toEqual(["", "", ""]);
+      expect(result.native.statuses).toEqual([true, true, true, true, true, true, false, false]);
+      expect(result.native.errors).toEqual(["", "", "", "", "", "", "no setup", "no setup"]);
       expect(result.compile.success).toBe(true);
       expect(result.compile.validates).toBe(true);
-      expect(result.wasm?.statuses).toEqual([true, true, true]);
-      expect(result.wasm?.errors).toEqual(["", "", ""]);
+      expect(result.wasm?.statuses).toEqual([true, true, true, true, true, true, false, false]);
+      expect(result.wasm?.errors).toEqual(["", "", "", "", "", "", "no setup", "no setup"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -505,19 +524,11 @@ describe("upstream suite runner — harness output survives the code it measures
   it("restores a console the guest module stubbed and never put back", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-console-"));
     const generatedPath = join(root, "suite.ts");
-    // Same shape as hono/src/helper/dev/index.test.ts: the stubbing describe is
-    // NOT the one holding the module's last test, so its afterAll is
-    // unreachable through the shim's last-test-only afterAll dispatch.
     const source = `${UPSTREAM_TEST_SHIM}
 describe("stubs console and cannot restore it", () => {
   let captured: string[] = [];
-  let originalLog: typeof console.log;
   beforeAll(() => {
-    originalLog = console.log;
     console.log = (...args) => captured.push(String(args[0]));
-  });
-  afterAll(() => {
-    console.log = originalLog;
   });
   it("captures its own output", () => {
     console.log("swallowed");

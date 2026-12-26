@@ -12,9 +12,10 @@ import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { isTailCall, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isTailCall, rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { containsAny } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -283,13 +284,14 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
     publicBody = rewrite(true);
   for (const [j, fn] of mod.functions.entries()) {
     const exported = !!fn.exported || exposed.has(j);
+    if (!exported && !containsAny(fn.body, "record.set")) continue;
     const body = (exported ? publicBody : internal)(fn.body);
     if (j === refill) {
       // The refill is JS-free. Clear the complete group before writing any sibling.
       const first = body[0];
       if (first?.op !== "block") return mod;
       functions[j] = { ...fn, body: [{ ...first, body: [...clear, ...first.body] }, ...body.slice(1)] };
-    } else functions[j] = { ...fn, body: exported ? [...clear, ...body, ...clear] : body };
+    } else functions[j] = withBody(fn, exported ? [...clear, ...body, ...clear] : body);
   }
   return { ...mod, functions, types: definitions };
 }
