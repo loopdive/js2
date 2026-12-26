@@ -32,7 +32,7 @@ with inlining): the index of `charCodeAt` goes through a local, and `pos += char
 | `realm-cells.ts` (new) | entries of an object of the realm in globals, set at its start; taken out of `global-variable-cells.ts` (#9030), which now uses it |
 | `integer-locals.ts` (new) | an f64 local that is only an index, or gets nothing but small constants, is an i32 |
 | `small-integers.ts` | such a local counts as a small integer, and `a + b` of two small integers is one |
-| `realm-cell-slots.ts` | was `global-variable-slots.ts`; now also has the slots of the methods of texts |
+| `global-variable-slots.ts` | also has the slots of the methods of texts; keeps its name, which the boundary inventory protects |
 | `receiver-helper-sites.ts` | `literalKeyOperands`, taken out of `wide-record-places.ts` |
 
 An entry stays the same while the table grows. Deleting the method or making it an accessor marks the entry, and then the
