@@ -309,6 +309,7 @@
     "typecheck:ts7": "pnpm run typecheck",
     "generate:intl-data": "node scripts/generate-intl-locale-data.mjs && node scripts/generate-intl-stdlib-data.mjs",
     "generate:intl-break-data": "node scripts/generate-intl-break-data.mjs",
+    "generate:temporal-time-zones": "node scripts/generate-temporal-time-zones.mjs",
     "compare:ts7": "tsx scripts/compare-ts-frontends.mts",
     "generate:editions": "npx tsx scripts/generate-editions.ts",
     "generate:feature-badges": "node scripts/derive-feature-badges.mjs",

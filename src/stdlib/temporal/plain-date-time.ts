@@ -44,17 +44,7 @@ import { type DurationRecord, negateDuration, toTemporalDurationRecord } from ".
 import { differencePlainDateTimeWithRounding } from "./duration-relative.js";
 import { getOptionsObject, isObject } from "../shared/get-option.js";
 import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
-import {
-  type ISODate,
-  isLeapYear,
-  isValidISODate,
-  isoDateTimeWithinLimits,
-  isoDayOfWeek,
-  isoDayOfYear,
-  isoDaysInMonth,
-  isoDaysInYear,
-  isoWeekOfYear,
-} from "./iso-calendar.js";
+import { isValidISODate, isoDateTimeWithinLimits } from "./iso-calendar.js";
 import {
   addDurationToISODateTime,
   compareISODateTime,
@@ -66,7 +56,7 @@ import { AUTO_PRECISION, temporalDateTimeToString } from "./iso-format.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
 import { monthCodeToString } from "./month-code.js";
 import {
-  checkTemporalDisambiguationOption,
+  getTemporalDisambiguationOption,
   getDateTimeRoundSettings,
   getDifferenceSettings,
   getSecondsStringSettings,
@@ -347,8 +337,8 @@ export class PlainDateTime {
   toZonedDateTime(temporalTimeZoneLike: unknown, options: unknown = undefined): ZonedDateTime {
     const { isoDate, time, calendar } = requirePlainDateTime(this);
     const timeZone = toTemporalTimeZoneIdentifier(temporalTimeZoneLike);
-    checkTemporalDisambiguationOption(getOptionsObject(options));
-    const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time);
+    const disambiguation = getTemporalDisambiguationOption(getOptionsObject(options));
+    const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time, disambiguation);
     return createTemporalZonedDateTime({ epochNanoseconds, timeZone, calendar });
   }
 
