@@ -10,6 +10,7 @@ import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { callOf } from "./loops.js";
 import { isOptional, isOptionalValue, mapped, NONE, nothingOf } from "./optionals.js";
+import { isSet, isSetName } from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isTuple } from "./tuples.js";
 import { isList, isScalar, keyOf, type ValueType } from "./types.js";
@@ -94,6 +95,7 @@ function testOf(body: PythonBody, asked: Expression): TypeTest["matches"] {
     if (name === "list") return isList;
     if (name === "tuple") return isTuple;
     if (name === "dict") return isDict;
+    if (isSetName(name)) return (other) => isSet(other) && other.name === name;
   }
   return refuse(`isinstance with '${name}' is not supported`, asked);
 }

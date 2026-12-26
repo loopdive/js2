@@ -16,6 +16,7 @@ import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { adapted, eachArm, isAny, isUnionValue } from "./unions.js";
 import { partOfText } from "./runtime-calls.js";
+import { isSet } from "./sets.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
 import { elementStorage, F64, I32, isList, type ListType, type ValueType } from "./types.js";
@@ -27,7 +28,7 @@ function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
   if (isListValue(value)) return body.builder.emitVecLenI32(value.id);
   if (isTuple(value.type)) return i32(body, value.type.elements.length);
   const { type, id } = value;
-  if (isDict(type) || isView(type)) return sizeOf(body, { type: isView(type) ? type.of : type, id });
+  if (isDict(type) || isView(type) || isSet(type)) return sizeOf(body, isView(type) ? type.of : type, id);
   if (type !== "str") return undefined;
   return body.builder.emitUnary("i32.trunc_sat_f64_s", body.builder.emitStringLen(value.id), I32);
 }
@@ -47,7 +48,7 @@ function position(body: PythonBody, of: PythonValue, given: PythonValue, failure
   const index = adapted(body, given, "int");
   if (index.type !== "int") refuse(`an index has to be an int, not ${index.type}`, at);
   const { builder } = body;
-  const size = length(body, of) ?? refuse(`a value of type ${of.type} has no elements`, at);
+  const size = length(body, of)!;
   const number = builder.emitUnary("i32.trunc_sat_f64_s", index.id, I32);
   const place =
     rangeOf(index).min >= 0
@@ -80,6 +81,7 @@ export function indexed(body: PythonBody, of: PythonValue, index: PythonValue, a
   if (hasAny(of)) return askAny(body, "_item", [of, index], at);
   if (isDictValue(of)) return askDict(body, "_get", [of, keyFor(body, of, index, at)], at);
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
+  if (!isListValue(of) && of.type !== "str") refuse(`a value of type ${of.type} has no elements`, at);
   return elementAt(body, of, position(body, of, index, `_${isList(of.type) ? "list" : "string"}_index_error`, at));
 }
 

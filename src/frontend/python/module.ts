@@ -25,6 +25,7 @@ import type {
 import type { OptionalType, OptionalTypes } from "./optionals.js";
 import type { UnionTypes } from "./unions.js";
 import type { DictType, DictTypes } from "./dictionaries.js";
+import type { SetName, SetType, SetTypes } from "./sets.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
@@ -74,6 +75,7 @@ export interface ModuleStorage {
   readonly optionals: OptionalTypes;
   readonly unions: UnionTypes;
   readonly dicts: DictTypes;
+  readonly sets: SetTypes;
   readonly exceptions: Exceptions;
   /** The type of a value whose type only the run knows. */
   readonly any: OptionalType;
@@ -383,6 +385,11 @@ export class PythonModule {
         const [key, value] = [annotation.key, annotation.value].map((each) => this.typeOf(each, element));
         return this.dictOf(key!, value!, annotation);
       }
+      case "set": {
+        const { name } = annotation;
+        if (this.givesMeaning(name)) refuse(`the program gives '${name}' another meaning`, annotation);
+        return this.setOf(name, this.typeOf(annotation.element, element), annotation);
+      }
       case "list": {
         if (this.givesMeaning("list")) refuse("the program gives 'list' another meaning", annotation);
         const inside = this.typeOf(annotation.element, element);
@@ -403,6 +410,10 @@ export class PythonModule {
 
   get any(): OptionalType {
     return this.storage.any;
+  }
+
+  setOf(name: SetName, element: ValueType, at: Node): SetType {
+    return this.storage.sets.of(name, element, at);
   }
 
   dictOf(key: ValueType, value: ValueType, at: Node): DictType {

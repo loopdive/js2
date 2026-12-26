@@ -5,16 +5,14 @@ import type { IrType } from "../../ir/core/types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { itemAt, newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
-import { intConstant, numberOf } from "./numbers.js";
+import { floatConstant, intConstant, numberOf } from "./numbers.js";
 import type { IteratorValue } from "./iterators.js";
-import { DICTIONARIES_MODULE } from "./library.js";
-import { adapted, eachArm, isUnion, isUnionValue } from "./unions.js";
-import type { ExpressionOf, Node } from "./syntax.js";
-import { elementsOf, isTuple, isTupleValue, newTuple, type TupleType } from "./tuples.js";
-import { F64, I32, isList, isScalar, keyOf, listOf, ReferenceType, unique, type ValueType } from "./types.js";
-
-/** Which of the parts holds the number of entries (`dictionary-code.ts`). */
-const STATE = 4;
+import { DICTIONARIES_MODULE, internalCalls, SETS_MODULE } from "./library.js";
+import { adapted, eachArm, isUnionValue } from "./unions.js";
+import type { SetType } from "./sets.js";
+import type { Node } from "./syntax.js";
+import { elementsOf, isTupleValue, newTuple, type TupleType } from "./tuples.js";
+import { canBeKey, I32, keyOf, listOf, type ListType, ReferenceType, unique, type ValueType } from "./types.js";
 
 const keyOfDict = (key: ValueType, value: ValueType): string => `dict[${keyOf(key)}, ${keyOf(value)}]`;
 
@@ -97,16 +95,10 @@ export class DictTypes {
   }
 }
 
-function canBeKey(type: ValueType): boolean {
-  if (isTuple(type)) return type.elements.every(canBeKey);
-  if (isUnion(type)) return type.arms.every(canBeKey);
-  return typeof type === "string" && isScalar(type);
-}
-
-/** The number of entries, as an `i32`. */
-export function sizeOf(body: PythonBody, { type, id }: DictValue): IrValueId {
+/** The number of entries of a dictionary or a set, as an `i32`: the first number of the last part. */
+export function sizeOf(body: PythonBody, { parts }: DictType | SetType, id: IrValueId): IrValueId {
   const { builder } = body;
-  const state = elementsOf(body, { type: type.parts, id })(STATE) as ListValue;
+  const state = elementsOf(body, { type: parts, id })(parts.elements.length - 1) as ListValue;
   const count = itemAt(body, state, builder.emitConst({ kind: "i32", value: 0 }, I32));
   return builder.emitUnary("i32.trunc_sat_f64_s", count.id, I32);
 }
@@ -125,14 +117,22 @@ const runDict = (body: PythonBody, name: string, args: readonly PythonValue[], a
 export const askDict = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue =>
   runDict(body, name, args, at)!;
 
-export function newDict(body: PythonBody, type: DictType): DictValue {
-  const zero = { type: "int", id: body.builder.emitConst({ kind: "f64", value: 0 }, F64) } as const;
-  const lists = type.parts.elements.map((list, index) => {
-    if (!isList(list)) throw new Error("the parts of a dictionary are lists");
-    return newList(body, list, index === STATE ? [zero, zero] : []);
-  });
-  return { type, id: newTuple(body, lists).id };
+/** The struct with the lists `parts`, which start with these numbers. */
+export function newParts(body: PythonBody, parts: TupleType, numbers: readonly (readonly number[])[]): IrValueId {
+  const lists = parts.elements.map((list, index) =>
+    newList(
+      body,
+      list as ListType,
+      numbers[index]!.map((value) => ({ type: "int", id: floatConstant(body, value) })),
+    ),
+  );
+  return newTuple(body, lists).id;
 }
+
+export const newDict = (body: PythonBody, type: DictType): DictValue => ({
+  type,
+  id: newParts(body, type.parts, [[], [], [], [], [0, 0]]),
+});
 
 export function setItem(body: PythonBody, dict: DictValue, key: PythonValue, value: PythonValue, at: Node): void {
   const { type } = dict;
@@ -159,27 +159,14 @@ export function dictIterator(
 }
 
 /** What only the code of `dictionary-code.ts` can call. */
-const INTERNAL: Readonly<Record<string, (body: PythonBody, args: readonly PythonValue[], at: Node) => PythonValue>> = {
+export const internalDictCall = internalCalls(DICTIONARIES_MODULE, {
   _parts: (_, [dict]) => ({ type: (dict as DictValue).type.parts, id: dict!.id }),
   _empty_like: (body, [dict]) => newDict(body, (dict as DictValue).type),
   _hash: (body, [key], at) => hashOf(body, key!, at),
-  _slot: (body, [hash, size]) => {
-    const { builder } = body;
-    const [bits, count] = [hash!, size!].map(({ id }) => builder.emitUnary("i32.trunc_sat_f64_s", id, I32));
-    const mask = builder.emitBinary("i32.sub", count!, builder.emitConst({ kind: "i32", value: 1 }, I32), I32);
-    const slot = builder.emitBinary("js.bitand", bits!, mask, I32);
-    return { type: "int", id: builder.emitUnary("f64.convert_i32_s", slot, F64), range: { min: 0, max: 2 ** 31 - 1 } };
-  },
-};
-
-export function internalDictCall(body: PythonBody, name: string, at: ExpressionOf<"call">): PythonValue | undefined {
-  if (body.module.name !== DICTIONARIES_MODULE || !Object.hasOwn(INTERNAL, name)) return undefined;
-  const args = at.args.map((arg) => body.value(arg));
-  return INTERNAL[name]!(body, args, at);
-}
+});
 
 /** Equal values have the same one, also those of two types. */
-function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValue {
+export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValue {
   if (isTupleValue(key)) {
     const element = elementsOf(body, key);
     const hashes = key.type.elements.map((_, index) => hashOf(body, element(index), at));
@@ -188,5 +175,7 @@ function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValue {
   if (isUnionValue(key)) return eachArm(body, key, "int", (inside) => hashOf(body, inside, at).id);
   if (key.type === "str") return body.callPrelude("_text_hash", key);
   if (key.type === "float") return body.callPrelude("_number_hash", key);
+  // What is left has the type frozenset.
+  if (key.type !== "int" && key.type !== "bool") return body.callLibrary(SETS_MODULE, "_hash_of_all", [key], at)!;
   return body.callPrelude("_int_hash", { type: "int", id: numberOf(body, key).id });
 }

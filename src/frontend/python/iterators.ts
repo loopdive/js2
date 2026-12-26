@@ -6,6 +6,7 @@ import type { IrClassFieldDescriptor, IrType } from "../../ir/core/types.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { isDict, isView } from "./dictionaries.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { isSet } from "./sets.js";
 import { type StructTypes, structOf, structTypes } from "./structs.js";
 import { I32, irTypeOf, isList, ownStorage, ReferenceType, type ValueType } from "./types.js";
 
@@ -98,7 +99,7 @@ export const current = (body: PythonBody, iterator: IteratorValue): PythonValue 
 
 /** The type of the values that a loop over `type` gives; undefined if there is no such loop. */
 export function elementOf(type: ValueType): ValueType | undefined {
-  if (isIterator(type) || isList(type) || isView(type)) return type.element;
+  if (isIterator(type) || isList(type) || isView(type) || isSet(type)) return type.element;
   if (isDict(type)) return type.keyType;
   return type === "str" ? "str" : undefined;
 }

@@ -2,7 +2,7 @@
 /** `items.append(value)` and the other methods of lists, and `del items[place]`. */
 import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
-import { appendAll, isGenerator } from "./comprehensions.js";
+import { eachOf, isGenerator } from "./comprehensions.js";
 import { append, elementAt } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { callInstance } from "./generic.js";
@@ -69,7 +69,7 @@ const runLists = (body: PythonBody, name: string, args: readonly PythonValue[], 
 export function extend(body: PythonBody, list: ListValue, more: Expression): void {
   // As in Python, the list grows with each value, which the code for the next one can see.
   if (isGenerator(more)) {
-    appendAll(body, list, more);
+    eachOf(body, more, list.type.element, (value) => append(body, list, value, more));
     return;
   }
   const values = isLiteral(more) ? body.value(more, list.type) : lowerIterable(body, more);

@@ -33,6 +33,7 @@ import { isForeignField, isPattern, store, targetOf, targetType } from "./target
 import { isList } from "./types.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
+import { changesSet, isSetValue } from "./sets.js";
 
 /** The functions of `any-code.ts` for the operators that change a list in place. */
 const IN_PLACE: Readonly<Partial<Record<ArithmeticOperator, string>>> = { "+": "_add_to", "*": "_multiply_by" };
@@ -122,6 +123,11 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
       if (operator !== "+") refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
       extend(body, old, value);
       written.write(old);
+      return;
+    }
+    if (isSetValue(old)) {
+      const more = lowerExpression(body, value);
+      written.write(changesSet(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
       return;
     }
     const inPlace = hasAny(old) ? IN_PLACE[operator] : undefined;

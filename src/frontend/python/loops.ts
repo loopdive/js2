@@ -10,6 +10,7 @@ import { type Bound, meet } from "./known.js";
 import { advance, current, elementOf, isIteratorValue } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { listOfTuple } from "./literals.js";
+import { setIterator } from "./sets.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
 import { F64, I32, irTypeOf } from "./types.js";
@@ -23,6 +24,7 @@ export function forEach(body: PythonBody, iterable: Expression, visit: Visit): v
   const [turned] = callOf(body, iterable, "reversed")?.args ?? [];
   const falling = turned && callOf(body, turned, "range");
   if (range || (falling && falling.args.length < 3)) forRange(body, (range ?? falling)!, !range, visit);
+  else if (iterable.kind === "set") forValues(body, body.value({ ...iterable, isIterated: true }), iterable, visit);
   else forValues(body, body.value(iterated(iterable)), iterable, visit);
 }
 
@@ -33,7 +35,8 @@ export const iterated = (iterable: Expression): Expression =>
 /** `value` as something with places or an iterator, if it can give values one after the other. */
 export function iterableOf(body: PythonBody, value: PythonValue, at: Node): PythonValue {
   if (hasAny(value)) return askAny(body, "_iterate", [value], at);
-  return isTupleValue(value) ? listOfTuple(body, value, at) : (dictIterator(body, value, at) ?? value);
+  if (isTupleValue(value)) return listOfTuple(body, value, at);
+  return dictIterator(body, value, at) ?? setIterator(body, value, at) ?? value;
 }
 
 function forValues(body: PythonBody, given: PythonValue, at: Node, visit: Visit): void {

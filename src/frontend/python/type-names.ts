@@ -9,6 +9,7 @@ import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone, isPresent, present } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { isOptionalValue, mapped } from "./optionals.js";
+import { isSet } from "./sets.js";
 import type { Node } from "./syntax.js";
 import { isTuple } from "./tuples.js";
 import { isList, type ValueType } from "./types.js";
@@ -32,4 +33,4 @@ export function nameOfType(body: PythonBody, value: PythonValue, at: Node): Pyth
 
 /** The name of `type` without those of its elements. */
 export const nameOf = (type: ValueType): string =>
-  isTuple(type) ? "tuple" : isList(type) ? "list" : isDict(type) ? "dict" : `${type}`;
+  isTuple(type) ? "tuple" : isList(type) ? "list" : isDict(type) ? "dict" : isSet(type) ? type.name : `${type}`;

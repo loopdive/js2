@@ -253,6 +253,14 @@ def _int_hash(number: int) -> int:
         return _spread(_mix(number, 0))
     return _number_hash(float(number))
 
+def _int_hash_in_set(number: int) -> int:
+    return -2 if number == -1 else number
+
+def _number_hash_in_set(number: float) -> int:
+    if _floor(number) == number and -9007199254740991.0 <= number <= 9007199254740991.0:
+        return _int_hash_in_set(_whole(number))
+    return _number_hash(number)
+
 def _mixed(left: int, right: int) -> int:
     return _spread(_mix(left, right))
 

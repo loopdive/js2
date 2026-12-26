@@ -41,6 +41,8 @@ import { callDictMethod } from "./dictionary-methods.js";
 import { internalDictCall, isDict, isDictValue } from "./dictionaries.js";
 import { isOwnCode } from "./library.js";
 import { runtimeCall } from "./runtime-calls.js";
+import { callSetMethod, lowerSet, setCall } from "./set-methods.js";
+import { internalSetCall, isSetValue, ofSets } from "./sets.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
 import { textOf } from "./texts.js";
 import { nameOfType } from "./type-names.js";
@@ -70,15 +72,15 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       ),
     );
   },
-  set: unsupported("sets are"),
+  set: lowerSet,
   dict: lowerDict,
   ellipsis: unsupported("'...' is"),
   starred: unsupported("'*' in front of a value is"),
   slice: unsupported("a slice outside of [ ] is"),
-  comprehension: (body, at) =>
+  comprehension: (body, at, expected) =>
     isGenerator(at)
       ? refuse("a generator expression is only supported in a call such as sum(…)", at)
-      : comprehension(body, at),
+      : comprehension(body, at, expected),
   lambda: unsupported("lambda is"),
   yield: unsupported("'yield' as a value or outside of a function is"),
   formatted: unsupported("a format outside of an f-string is"),
@@ -168,7 +170,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       at,
     );
   },
-  call: (body, at) => lowerCall(body, at) ?? refuse("this call returns None, which is no value here", at),
+  call: (body, at, expected) =>
+    setCall(body, at, expected) ?? lowerCall(body, at) ?? refuse("this call returns None, which is no value here", at),
 };
 
 /** `expected`: the type the context asks for, which only an empty list and None need. */
@@ -248,6 +251,8 @@ export function operated(
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
   if (operator === "+" && isListValue(left) && left.type === right.type)
     return body.callListPrelude("_joined", left, right);
+  const ofBoth = ofSets(body, operator, left, right, at);
+  if (ofBoth) return ofBoth;
   if (operator === "*") {
     const [sequence, count] = left.type === "int" ? [right, left] : [left, right];
     if (count.type === "int" && isListValue(sequence)) return body.callListPrelude("_repeated", sequence, count);
@@ -343,7 +348,7 @@ function callNamed(
       refuse(`${name}() takes no arguments`, at);
     return construct(body, type, initializer ? argumentsOf(body, at, name, initializer, 1) : [], at);
   }
-  const internal = internalDictCall(body, name, at);
+  const internal = internalDictCall(body, name, at) ?? internalSetCall(body, name, at);
   if (internal) return internal;
   const exception = newException(body, name, at, (arg) => lowerExpression(body, arg));
   if (exception) return objectOf(body, exception, at);
@@ -409,6 +414,7 @@ function lowerAttributeCall(
   const given = lowerExpression(body, object);
   const receiver = isAny(given.type) ? withMethod(body, given, name, at) : given;
   if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);
+  if (isSetValue(receiver)) return callSetMethod(body, receiver, name, at);
   if (receiver.type === "str") return callTextMethod(body, object, receiver, name, at);
   if (isListValue(receiver)) return callListMethod(body, object, receiver, name, at);
   if (!isInstanceValue(receiver)) return refuse(`the method '${name}' of ${receiver.type} is not supported`, at);

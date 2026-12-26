@@ -8,7 +8,7 @@ import { isInstanceValue, isPresent } from "./instances.js";
 import { floatConstant, numberOf } from "./numbers.js";
 import { boxed, isMissing, isOptional, isOptionalValue, mapped, nothing, unboxed } from "./optionals.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
-import { EXTERNREF, F64, I32, isNumeric, keyOf, ReferenceType, unique, type ValueType } from "./types.js";
+import { canBeKey, EXTERNREF, F64, I32, isNumeric, keyOf, ReferenceType, unique, type ValueType } from "./types.js";
 
 const FIELDS = [
   { name: "arm", type: I32 },
@@ -38,6 +38,10 @@ export class UnionType extends ReferenceType {
 
   get containsItself(): boolean {
     return this.name !== undefined;
+  }
+
+  override get canBeKey(): boolean {
+    return this.arms.every(canBeKey);
   }
 
   override get key(): string {

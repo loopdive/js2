@@ -34,6 +34,7 @@ import {
 import { isOptional, nothing, type OptionalType, OptionalTypes } from "./optionals.js";
 import { UnionTypes } from "./unions.js";
 import { DictTypes } from "./dictionaries.js";
+import { SetTypes } from "./sets.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
 import { reporting } from "./exception-values.js";
@@ -107,6 +108,7 @@ export class PythonCode implements ModuleStorage {
   private readonly libraries = new Map<string, PythonModule>();
   readonly tuples = new TupleTypes(() => this.classId());
   readonly dicts = new DictTypes((elements) => this.tuples.of(elements));
+  readonly sets = new SetTypes((elements) => this.tuples.of(elements));
   readonly exceptions = new Exceptions();
   readonly unions = new UnionTypes(() => this.classId());
   readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));

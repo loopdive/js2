@@ -15,6 +15,7 @@ import { compared, textsOrdered } from "./numbers.js";
 import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import { adapted, eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
+import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { nameOf, nameOfType } from "./type-names.js";
@@ -87,6 +88,8 @@ function equal(
     return unless(body, isNegated, body.callLibrary(ITERABLES_MODULE, "_have_same", [left, right], at)!.id);
   if (isDictValue(left) && isDictValue(right))
     return unless(body, isNegated, askDict(body, "_equal", [left, right], at).id);
+  if (isSetValue(left) && isSetValue(right))
+    return unless(body, isNegated, askSet(body, "_equal", [left, right], at).id);
   if (isOptionalValue(left)) return unless(body, isNegated, equalOptional(body, left, right, at));
   if (isUnionValue(left)) return unless(body, isNegated, equalUnion(body, left, right, at));
   if (isUnionValue(right)) return unless(body, isNegated, equalUnion(body, right, left, at));
@@ -106,6 +109,10 @@ function inOrder(
   if (isNumeric(left.type) && isNumeric(right.type)) return compared(body, operator, left, right);
   if (left.type === "str" && right.type === "str") return textsOrdered(body, operator, left, right);
   if (isTupleValue(left) && isTupleValue(right)) return orderedTuples(body, operator, left, right, at);
+  if (isSetValue(left) && isSetValue(right)) {
+    const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
+    return askSet(body, operator.length === 1 ? "_less" : "_at_most", [less, more], at).id;
+  }
   if (isInstanceValue(left) && left.type === right.type)
     return ordered(body, operator, left, { ...right, type: left.type }, at) ?? refused(operator, left, right, at);
   return refused(operator, left, right, at);
@@ -113,8 +120,9 @@ function inOrder(
 
 function contains(body: PythonBody, container: PythonValue, given: PythonValue, at: Expression): IrValueId {
   const { type } = container;
-  const canBeUnlike = isList(type) || type === "str" || (isDict(type) && type.keyType === "str");
+  const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
+  if (isSetValue(container)) return setContains(body, container, given, at);
   const wanted = isDict(type) ? type.keyType : isList(type) ? type.element : given.type;
   const value = adapted(body, given, wanted);
   if (isDictValue(container) && value.type === container.type.keyType)
@@ -129,6 +137,13 @@ function contains(body: PythonBody, container: PythonValue, given: PythonValue, 
       .reduce((left, right) => body.builder.emitBinary("i32.or", left, right, irTypeOf("bool")));
   }
   return refuse(`'in' between ${value.type} and ${container.type} is not supported`, at);
+}
+
+/** A value of another type is no element. */
+function setContains(body: PythonBody, set: SetValue, given: PythonValue, at: Expression): IrValueId {
+  const inside = (value: PythonValue): IrValueId => askSet(body, "_contains", [set, value], at).id;
+  if (isOptionalValue(given)) return mapped(body, given, "bool", inside, () => truthConstant(body, false).id).id;
+  return inside(given);
 }
 
 function equalOptional(body: PythonBody, left: OptionalValue, right: PythonValue, at: Expression): IrValueId {

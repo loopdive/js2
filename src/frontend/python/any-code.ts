@@ -203,6 +203,14 @@ def _contains(value, item) -> bool:
             if _same(each, item):
                 return True
         return False
+    if isinstance(value, (set, frozenset)):
+        if isinstance(item, (list, dict)):
+            raise TypeError("unhashable type: '" + _type_name(item) + "'")
+        if isinstance(item, str):
+            return item in value
+        if isinstance(item, (int, float)):
+            return _number(item) in value
+        return False
     if isinstance(value, str):
         if isinstance(item, str):
             return item in value

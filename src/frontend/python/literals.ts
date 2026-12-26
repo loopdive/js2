@@ -6,6 +6,7 @@ import { isDict, newDict, setItem } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { newList } from "./lists.js";
 import { isOptional } from "./optionals.js";
+import { isSet, isSetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isList, listOf, type ValueType } from "./types.js";
@@ -15,18 +16,29 @@ import { adapted, isAny, isUnion } from "./unions.js";
 export const MAX_ELEMENTS = 10_000;
 
 /** The expressions that can need a type from the context. */
-const LITERALS: ReadonlySet<Expression["kind"]> = new Set(["list", "dict", "tuple", "none"]);
-export const isLiteral = ({ kind }: Expression): boolean => LITERALS.has(kind);
+const LITERALS: ReadonlySet<Expression["kind"]> = new Set(["list", "dict", "set", "tuple", "none"]);
+export const isLiteral = (expression: Expression): boolean => LITERALS.has(expression.kind) || isEmptySet(expression);
+
+/** `set()` or `frozenset()` */
+export const isEmptySet = (expression: Expression): expression is ExpressionOf<"call"> =>
+  expression.kind === "call" &&
+  expression.callee.kind === "name" &&
+  isSetName(expression.callee.name) &&
+  !expression.args.length &&
+  !expression.keywords.length;
 
 export const isEmpty = (expression: Expression): boolean =>
   (expression.kind === "list" && !expression.elements.length) ||
-  (expression.kind === "dict" && !expression.entries.length);
+  (expression.kind === "dict" && !expression.entries.length) ||
+  isEmptySet(expression);
 
 /** The type that `expression` can have by itself in a place of the type `type`; undefined if it can be one of several. */
 export function typeWithin(expression: Expression, type: ValueType): ValueType | undefined {
   if (isOptional(type)) return typeWithin(expression, type.element);
   if (!isUnion(type)) return type;
-  const isWanted = { list: isList, dict: isDict }[expression.kind as string];
+  const isWanted = isEmptySet(expression)
+    ? isSet
+    : { list: isList, dict: isDict, set: isSet }[expression.kind as string];
   const [wanted, ...others] = isWanted ? type.arms.filter(isWanted) : [];
   return others.length && !isEmpty(expression) ? undefined : wanted;
 }
@@ -147,15 +159,24 @@ class Alike {
   }
 }
 
+/** The values of `expressions` in one type for all of them, `expected` if each is of it. */
+export function alike(
+  body: PythonBody,
+  expressions: readonly Expression[],
+  expected: ValueType | undefined,
+): ReturnType<Alike["settle"]> {
+  const all = new Alike(body, expressions, expected);
+  expressions.forEach(() => all.next());
+  return all.settle();
+}
+
 export function lowerList(body: PythonBody, at: ExpressionOf<"list">, expected?: ValueType): PythonValue {
   const { elements } = at;
   if (elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
   const wanted = expected && isList(expected) ? expected : undefined;
   if (!elements.length)
     return newList(body, wanted ?? refuse("an empty list needs a type: name: list[int] = []", at), []);
-  const all = new Alike(body, elements, wanted?.element);
-  elements.forEach(() => all.next());
-  const { type, values } = all.settle();
+  const { type, values } = alike(body, elements, wanted?.element);
   return newList(body, listOf(type), values);
 }
 

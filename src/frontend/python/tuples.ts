@@ -3,7 +3,7 @@
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
-import { keyOf, ownStorage, ReferenceType, unique, type ValueType } from "./types.js";
+import { canBeKey, keyOf, ownStorage, ReferenceType, unique, type ValueType } from "./types.js";
 
 const keyOfTuple = (elements: readonly ValueType[]): string => `tuple[${elements.map(keyOf).join()}]`;
 
@@ -25,6 +25,10 @@ export class TupleType extends ReferenceType {
     );
     this.irType = irType;
     this.present = present;
+  }
+
+  override get canBeKey(): boolean {
+    return this.elements.every(canBeKey);
   }
 
   override get key(): string {

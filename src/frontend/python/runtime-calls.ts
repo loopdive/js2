@@ -9,7 +9,7 @@ import { BORDERS } from "./characters.js";
 import { isOwnCode } from "./library.js";
 import { refuse } from "./diagnostics.js";
 import type { Node } from "./syntax.js";
-import { EXTERNREF, F64, I32, irTypeOf, STRING, type ValueType } from "./types.js";
+import { EXTERNREF, F64, I32, I64, irTypeOf, STRING } from "./types.js";
 
 /** The shortest text that reads back as the number, as JavaScript writes it. */
 export const numberText = (body: PythonBody, number: IrValueId): IrValueId =>
@@ -27,10 +27,7 @@ export function writeText(body: PythonBody, text: IrValueId): void {
   body.builder.emitCall(irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN), [text], null);
 }
 
-type RuntimeCall = (
-  body: PythonBody,
-  args: readonly IrValueId[],
-) => { readonly type: ValueType; readonly id: IrValueId };
+type RuntimeCall = (body: PythonBody, args: readonly IrValueId[]) => PythonValue;
 
 const unary =
   (type: "int" | "float", operation: "f64.abs" | "f64.floor" | "f64.trunc"): RuntimeCall =>
@@ -120,6 +117,15 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
       type: "int",
       id: builder.emitUnary("f64.convert_i32_s", builder.emitBinary("js.bitxor", bits, high, I32), F64),
     };
+  },
+  // The low bits of a number in a table of `size` slots, a power of two.
+  _slot: ({ builder }, [number, size]) => {
+    const [bits, count] = [number!, size!].map((id) =>
+      builder.emitUnary("i32.wrap_i64", builder.emitUnary("i64.trunc_f64_s", id, I64), I32),
+    );
+    const mask = builder.emitBinary("i32.sub", count!, builder.emitConst({ kind: "i32", value: 1 }, I32), I32);
+    const slot = builder.emitBinary("js.bitand", bits!, mask, I32);
+    return { type: "int", id: builder.emitUnary("f64.convert_i32_s", slot, F64), range: { min: 0, max: 2 ** 31 - 1 } };
   },
   _part_of: (body, [text, ...places]) => {
     const [start, stop] = places.map((place) => body.builder.emitUnary("i32.trunc_sat_f64_s", place, I32));

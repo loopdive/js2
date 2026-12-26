@@ -14,6 +14,7 @@ import { numberText } from "./runtime-calls.js";
 import { isOptional, isOptionalValue, mapped } from "./optionals.js";
 import { eachArm, isAny, isUnion, isUnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue, isView } from "./dictionaries.js";
+import { askSet, isSet, isSetValue } from "./sets.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
 import { isList, type ScalarType, STRING, type ValueType } from "./types.js";
@@ -36,6 +37,7 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   if (isUnionValue(value)) return eachArm(body, value, "str", inner).id;
   if (isTupleValue(value)) return tupleText(body, value, at);
   if (isDictValue(value)) return askDict(body, "_text", [value], at).id;
+  if (isSetValue(value)) return askSet(body, "_text", [value], at).id;
   if (isView(type)) return refuse(`the text of a ${type} is not supported`, at);
   if (isIterator(type)) return refuse("the text of an iterator is its address, no text to rely on", at);
   if (!isList(type)) return SCALAR_TEXTS[type as ScalarType](body, value);
@@ -94,7 +96,7 @@ function requireText(body: PythonBody, type: ValueType, at: Node): void {
 const partsOf = (type: ValueType): readonly ValueType[] =>
   isAny(type)
     ? []
-    : isList(type) || isOptional(type)
+    : isList(type) || isOptional(type) || isSet(type)
       ? [type.element]
       : isTuple(type)
         ? type.elements

@@ -2,13 +2,15 @@
 /** The modules of Python's own library that are here as Python. */
 import { pythonLibrary } from "../../stdlib/generated/python-library.js";
 import { ANY } from "./any-code.js";
+import type { PythonBody, PythonValue } from "./body.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
 import { ITERABLES } from "./iterables.js";
 import { JSON_MODULE } from "./json-code.js";
 import { LISTS } from "./list-code.js";
 import { parsePython } from "./parser.js";
-import type { ImportedNames, Statement } from "./syntax.js";
+import type { ExpressionOf, ImportedNames, Node, Statement } from "./syntax.js";
+import { SETS } from "./set-code.js";
 import { TEXTS } from "./text-code.js";
 import { TEXTWRAP_MODULE } from "./textwrap-code.js";
 
@@ -17,6 +19,9 @@ export const ITERABLES_MODULE = "<iterables>";
 
 /** The name of `dictionary-code.ts`. */
 export const DICTIONARIES_MODULE = "<dictionaries>";
+
+/** The name of `set-code.ts`. */
+export const SETS_MODULE = "<sets>";
 
 /** The name of `text-code.ts`. */
 export const TEXTS_MODULE = "<texts>";
@@ -33,6 +38,7 @@ export const ANY_MODULE = "<any>";
 const OWN: ReadonlyMap<string, string> = new Map([
   [ITERABLES_MODULE, ITERABLES],
   [DICTIONARIES_MODULE, DICTIONARIES],
+  [SETS_MODULE, SETS],
   [ANY_MODULE, ANY],
   [LISTS_MODULE, LISTS],
   [FORMATS_MODULE, FORMATS],
@@ -40,6 +46,17 @@ const OWN: ReadonlyMap<string, string> = new Map([
   ["json", JSON_MODULE],
   ["textwrap", TEXTWRAP_MODULE],
 ]);
+
+type InternalCall = (body: PythonBody, args: readonly PythonValue[], at: Node) => PythonValue;
+
+/** What the call `at` of `name` stands for if it is one of `calls`, which only the code of `module` can use. */
+export const internalCalls =
+  (module: string, calls: Readonly<Record<string, InternalCall>>) =>
+  (body: PythonBody, name: string, at: ExpressionOf<"call">): PythonValue | undefined => {
+    if (body.module.name !== module || !Object.hasOwn(calls, name)) return undefined;
+    const args = at.args.map((arg) => body.value(arg));
+    return calls[name]!(body, args, at);
+  };
 
 export const isOwnCode = (name: string): boolean => OWN.has(name);
 

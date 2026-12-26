@@ -25,6 +25,7 @@ const FIXTURES = [
   "list-methods",
   "library-arguments",
   "own-exceptions",
+  "sets",
   "known-values",
   "library",
   "numbers",

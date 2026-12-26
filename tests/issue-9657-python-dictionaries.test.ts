@@ -21,7 +21,7 @@ it("refuses what it would not run as Python does", () => {
     [`${D}d["a"] = "b"`]: /the value has to be of type int, not str/,
     [`${D}print(d.get("a", 2, 3))`]: /get\(\) takes at most 2 arguments, not 3/,
     "x = 1\ndel x": /'del' is only supported for a key of a dictionary/,
-    "print({1, 2})": /sets are/,
+    "print({1: 2}.keys()[0])": /a value of type dict_keys has no elements/,
   };
   for (const [source, reason] of Object.entries(refused))
     expect(() => pythonProgram(source, "m.py"), source).toThrow(reason);

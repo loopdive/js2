@@ -7,10 +7,12 @@ import type { IteratorType } from "./iterators.js";
 import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
+import type { SetType } from "./sets.js";
 import type { TupleType } from "./tuples.js";
 
 export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
+export const I64 = irVal({ kind: "i64" });
 export const EXTERNREF = irVal({ kind: "externref" });
 export const STRING: IrType = { kind: "string" };
 
@@ -28,6 +30,7 @@ export type ValueType =
   | OptionalType
   | UnionType
   | DictType
+  | SetType
   | ViewType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
@@ -60,6 +63,11 @@ export abstract class ReferenceType {
     return this.listed;
   }
 
+  /** Whether its values have a hash. */
+  get canBeKey(): boolean {
+    return false;
+  }
+
   /** The same for no other type, as its text can be for two classes with one name. */
   abstract readonly key: string;
   abstract toString(): string;
@@ -89,6 +97,7 @@ const SCALAR_LISTS: Readonly<Record<ScalarType, ListType>> = {
   bool: new ListType("bool"),
 };
 
+export const canBeKey = (type: ValueType): boolean => typeof type === "string" || type.canBeKey;
 export const isScalar = (type: string): type is ScalarType => Object.hasOwn(SCALARS, type);
 export const isList = (type: ValueType): type is ListType => type instanceof ListType;
 

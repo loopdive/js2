@@ -51,13 +51,13 @@ line and the reason. Known differences:
   which for an empty heap says "index out of range" instead of "pop from empty list".
 - The code has to be valid Python; not every syntax error is reported.
 
-Supported: `int`, `float`, `bool`, `str`, lists and dictionaries; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
+Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`, `math.sqrt`, `math.floor`;
 generators, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, sets, empty tuples, closures, and everything else.
+decorators, empty tuples, closures, and everything else.
 
 Types come from the annotations of parameters and results and from the first
 assignment of a variable or field, and do not change after that.
@@ -124,10 +124,19 @@ end the program. `load`, `dump`, `cls`, `default`, `skipkeys` and the hooks are 
 ## Dictionaries
 
 `dict[str, int]` ([#9657](../../../plan/issues/9657-python-dictionaries.md)) is a struct of lists: keys and values in their order, and a table of hashes.
-What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, tuples and unions of these.
+What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, `frozenset`, tuples and unions of these.
 Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary of the same type, `copy`,
 `clear`, `keys`, `values` and `items` are supported. Known differences: a loop over a dictionary that the program changes without changing its size can give
 other keys than in Python; a `__repr__` that adds to the dictionary while it is printed raises `RuntimeError`; an empty literal needs a type.
+
+## Sets
+
+`set[int]` and `frozenset[int]` ([#9708](../../../plan/issues/9708-python-sets.md)) are a struct of lists too: the elements, their hashes and an open table. What they do is
+written in Python (`set-code.ts`), step by step as in CPython 3.13, since a program can see the order of the table: elements that are numbers without a fraction come in the
+same order as there, also after `pop` and a set literal that CPython builds before the program runs. The elements are what the keys of a dictionary can be, and `frozenset`
+is one of these. Literals, comprehensions, `set(…)`, `frozenset(…)`, all methods, the operators, `|=` and its siblings, `in`, comparisons and loops are supported. An empty set needs a type:
+`seen: set[int] = set()`. Two sets in `|`, `&` and `^` have to have elements of one type. Known differences: strings have another order in each run of CPython, and one that does not
+change here; tuples, `frozenset` as an element and numbers with a fraction or beyond 2**53 - 1 have an order of our own; a `nan` is in no set, where Python finds the same object.
 
 ## Generators and iterators
 
@@ -165,7 +174,7 @@ code and no fields of its own, no second base, and is no type for an annotation.
 `type(error).__name__` is its name.
 
 A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple, an iterator or a value
-like `int | None` or `int | str`, a dictionary or a list of `bool` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
+like `int | None` or `int | str`, a dictionary, a set or a list of `bool` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## Importing a Python file into TypeScript
 

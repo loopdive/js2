@@ -349,8 +349,9 @@ class StatementParser extends ExpressionParser {
       this.expect("]");
       return { kind: "iterator", name, element, position };
     }
-    if (name !== "list" || !this.accept("]")) refuse(`the type '${name}[...]' is not supported`, { position });
-    return { kind: "list", element, position };
+    if ((name !== "list" && name !== "set" && name !== "frozenset") || !this.accept("]"))
+      return refuse(`the type '${name}[...]' is not supported`, { position });
+    return name === "list" ? { kind: "list", element, position } : { kind: "set", name, element, position };
   }
 
   private wholeAnnotation(): Annotation {

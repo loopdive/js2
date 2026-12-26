@@ -16,6 +16,9 @@ export function requireBound(body: PythonBody, annotation: Annotation, members?:
   else if (annotation.kind === "list") {
     requireName("list");
     requireBound(body, annotation.element, members);
+  } else if (annotation.kind === "set") {
+    requireName(annotation.name);
+    requireBound(body, annotation.element, members);
   } else if (annotation.kind === "dict") {
     requireName("dict");
     requireBound(body, annotation.key, members);

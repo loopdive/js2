@@ -1,16 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `[element for target in iterable if condition]`, a loop that fills a new list. */
-import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import type { PythonBody, PythonValue } from "./body.js";
 import { append } from "./containers.js";
 import { type DictType, isDict, newDict, setItem } from "./dictionaries.js";
+import { elementOf } from "./iterators.js";
 import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { forEach } from "./loops.js";
 import { namesIn } from "./names.js";
 import { factsWhere } from "./narrowing.js";
 import type { ComprehensionClause, Expression, ExpressionOf } from "./syntax.js";
+import { isSet, newSet, runSet, type SetType } from "./sets.js";
 import { store } from "./targets.js";
-import { EXTERNREF, I32, irTypeOf, listOf, type ListType } from "./types.js";
+import { EXTERNREF, I32, irTypeOf, listOf, type ListType, type ValueType } from "./types.js";
 
 type Comprehension = ExpressionOf<"comprehension">;
 
@@ -37,44 +39,42 @@ export function quantified(body: PythonBody, { element, clauses }: Comprehension
   return { type: "bool", id: builder.emitSlotReadAs(slot, irTypeOf("bool")) };
 }
 
-/** Append each value of a generator to `list` as soon as it is there. */
-export function appendAll(body: PythonBody, list: ListValue, { element, clauses }: Comprehension): void {
+/** Run what `visit` emits for each value of a generator, of the type `expected`, as soon as it is there. */
+export function eachOf(
+  body: PythonBody,
+  { element, clauses }: Comprehension,
+  expected: ValueType,
+  visit: (value: PythonValue) => void,
+): void {
   const { builder } = body;
-  const loops = builder.collectBodyInstrs(() =>
-    forClauses(body, clauses, () => append(body, list, body.value(element, list.type.element), element)),
-  );
+  const loops = builder.collectBodyInstrs(() => forClauses(body, clauses, () => visit(body.value(element, expected))));
   builder.emitLabeledBlock({ label: builder.freshLoopLabel(), body: loops });
 }
 
-/** The list or the dictionary that `at` makes; a list also for what takes all values of a generator before any other code runs. */
-export function comprehension(body: PythonBody, at: Comprehension): PythonValue {
+/** The list, the set or the dictionary that `at` makes; a list also for what takes all values of a generator before any other code runs. */
+export function comprehension(body: PythonBody, at: Comprehension, expected?: ValueType): PythonValue {
   const { result, key, element, clauses } = at;
-  if (result === "set") refuse("a set is not supported", at);
   const { builder } = body;
   // The type of the result is known once its elements are translated.
   const slot = builder.declareSlot("$result", { kind: "externref" });
-  let type: ListType | DictType | undefined;
+  let type: ListType | DictType | SetType | undefined;
+  const made = <T extends ListType | DictType | SetType>(of: T) => {
+    type = of;
+    return { type: of, id: body.fromStorage(of, builder.emitSlotReadAs(slot, EXTERNREF)).id };
+  };
+  const { module } = body;
   const loops = builder.collectBodyInstrs(() =>
     forClauses(body, clauses, () => {
-      const place = key && body.value(key);
-      const value = body.value(element);
-      if (place) {
-        type = body.module.dictOf(place.type, value.type, at);
-        setItem(
-          body,
-          { type, id: body.fromStorage(type, builder.emitSlotReadAs(slot, EXTERNREF)).id },
-          place,
-          value,
-          element,
-        );
-      } else {
-        type = listOf(value.type);
-        append(body, { type, id: body.readSlot(type, slot).id }, value, element);
-      }
+      const [ofKey, ofValue] = expected && isDict(expected) ? [expected.keyType, expected.value] : [];
+      const place = key && body.value(key, ofKey);
+      const value = body.value(element, ofValue ?? (expected && elementOf(expected)));
+      if (place) setItem(body, made(module.dictOf(place.type, value.type, at)), place, value, element);
+      else if (result === "set") runSet(body, "add", [made(module.setOf("set", value.type, at)), value], element);
+      else append(body, made(listOf(value.type)), value, element);
     }),
   );
   if (!type) return refuse("no code gets to the element", at);
-  const empty = isDict(type) ? newDict(body, type) : newList(body, type, []);
+  const empty = isDict(type) ? newDict(body, type) : isSet(type) ? newSet(body, type) : newList(body, type, []);
   builder.emitSlotWrite(slot, body.intoStorage(empty, EXTERNREF));
   builder.emitLabeledBlock({ label: builder.freshLoopLabel(), body: loops });
   return body.fromStorage(type, builder.emitSlotReadAs(slot, EXTERNREF));

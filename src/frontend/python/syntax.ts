@@ -25,8 +25,13 @@ export type Expression = Node &
     | { readonly kind: "ellipsis" }
     | { readonly kind: "list"; readonly elements: readonly Expression[] }
     | { readonly kind: "tuple"; readonly elements: readonly Expression[] }
-    | { readonly kind: "set"; readonly elements: readonly Expression[] }
     /** An entry without a key is `**value`. */
+    | {
+        readonly kind: "set";
+        readonly elements: readonly Expression[];
+        /** Only a loop sees it. */
+        readonly isIterated?: boolean;
+      }
     | { readonly kind: "dict"; readonly entries: readonly DictEntry[] }
     /** `*value` among the elements of a list or the arguments of a call. */
     | { readonly kind: "starred"; readonly value: Expression }
@@ -126,6 +131,7 @@ export type Annotation = Node &
     | { readonly kind: "tuple"; readonly elements: readonly Annotation[] }
     /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
     | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
+    | { readonly kind: "set"; readonly name: "set" | "frozenset"; readonly element: Annotation }
     | { readonly kind: "dict"; readonly key: Annotation; readonly value: Annotation }
     /** `X | None` */
     | { readonly kind: "optional"; readonly type: Annotation }
