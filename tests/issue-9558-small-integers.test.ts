@@ -90,7 +90,7 @@ describe("#9558 small integers stay integers", () => {
     "a code unit is a value or an index without an f64",
     async () => {
       const source = `var out = ""; ["ab"].forEach(function (t, i) { out += t.codePointAt(i); });
-var read = function (i) { return "abc".charCodeAt(i + 1); }; out += read(out.length - 1);`;
+var read = function (i) { return i < 0 ? "none" : "abc".charCodeAt(i + 1); }; out += read(out.length - 1);`;
       const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
       expect(watFunctionNames(result.wat!)).toEqual(expect.arrayContaining(["__code_unit_box", "__code_unit_integer"]));

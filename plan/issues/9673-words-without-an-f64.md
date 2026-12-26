@@ -56,3 +56,7 @@ result: the shorter way of a `switch` skipped the stores to the local of the key
 `switch`, in loops and blocks. Also done after it: the key is found with `local.tee` too, so functions that switch at their top
 level take the shorter way; one recogniser of conversions for both passes; stale comments and names of the removed f64 local;
 a check that a `switch` takes the integer. Evaluation order, ToInt32 at all edges and the retyped locals held.
+
+The row "a code unit is a value or an index without an f64" of `tests/issue-9558-small-integers.test.ts` was red on PR 9356
+together with #9558: with the types of that PR the sample's function answers an f64 and boxes nothing. The sample now answers a
+Number or a text.
