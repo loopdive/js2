@@ -17,7 +17,7 @@ import {
   planNativeSourceClosureRequirements,
   type NativeSourceClosureRequirements,
 } from "../../../ir/program/native-source-closure-requirements.js";
-import type { NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
+import { occurrenceAt, type NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import type { NativeStringValueReservationInput } from "./native-string-values.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { preparedValueTypes } from "../../../ir/program/prepared-value-types.js";
@@ -154,7 +154,7 @@ export function nativeCallAbiBindings(
   const entries = new Map(demands.program.abi.entries.map((row) => [row.plan.id, row]));
   const ownerTypes = new Map(demands.projection.prepared.functions.map((fn) => [fn.unitId, preparedValueTypes(fn)]));
   for (const use of uses) {
-    const call = demands.occurrences[use.occurrence]!.instruction;
+    const call = occurrenceAt(demands, use.occurrence)!.instruction;
     if (call.kind !== "call") throw new Error(`${label}: lost selected call`);
     const types = ownerTypes.get(use.ownerUnitId);
     if (!types) throw new Error(`${label}: selected call has no physical owner`);

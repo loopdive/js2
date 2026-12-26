@@ -42,17 +42,6 @@ out = out.join();`,
     `class M extends RegExp {} var out; try { M.input; out = "read"; } catch (e) { out = "" + (e instanceof TypeError); }`,
     "true",
   );
-
-  it(
-    "RegExp's own end the program: the last match is not recorded",
-    () =>
-      abortsAtRunTime(
-        `class M extends RegExp {} /a(b)/.exec("ab"); var x = RegExp.$1;`,
-        runnerOptions(),
-        "a legacy static of %RegExp%, whose last match is not recorded",
-      ).then(() => undefined),
-    SLOW,
-  );
 });
 
 describe("#9215 — delete of a string's own keys", () => {

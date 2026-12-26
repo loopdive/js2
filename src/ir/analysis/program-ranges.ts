@@ -78,7 +78,7 @@ export class ProgramRanges {
     const key = placeKey(instr);
     if (key === undefined || this.places.has(key)) return;
     const buffer = "buffer" in instr ? instr.buffer : undefined;
-    const initial = buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+    const initial = initialRange(buffer);
     const place: Place = { join: new RangeJoin(), initial, buffer, writes: [], readers: new Set() };
     place.join.update(initial, true);
     this.places.set(key, place);
@@ -144,6 +144,12 @@ function placeKey(access: PlaceRead | PlaceWrite): string | undefined {
 }
 
 const ZERO: Found = { min: 0, max: 0 };
+
+function initialRange(buffer: IrNumberBuffer | undefined): Found {
+  // What is stored through the value of a buffer is not known here.
+  if (buffer?.isValue) return storedRange(buffer, null)!;
+  return buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+}
 
 function contentsRange(contents: readonly number[]): Found {
   const areIntegers = contents.every((value) => Number.isSafeInteger(value) && !Object.is(value, -0));
