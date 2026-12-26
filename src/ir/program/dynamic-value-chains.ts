@@ -15,6 +15,7 @@ import {
   rewriteByPath,
   type KnownKinds,
   type PreparedPath,
+  type PreparedValues,
 } from "./prepared-value-flow.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
@@ -119,6 +120,7 @@ export function byCode<K>(
 export function specializePreparedKindTests(
   functions: readonly IrFunction[],
   unboxBoolean: boolean,
+  finish?: (values: PreparedValues, folded: IrFunction) => IrFunction,
 ): readonly IrFunction[] {
   return mapPreparedValues(functions, (values) => {
     const { types, boundsOf } = values;
@@ -175,7 +177,8 @@ export function specializePreparedKindTests(
             },
           ];
     };
-    return rewriteByPath(values, replacementOf, () => next);
+    const folded = rewriteByPath(values, replacementOf, () => next);
+    return finish ? finish(values, folded) : folded;
   });
 }
 
