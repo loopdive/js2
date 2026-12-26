@@ -63,6 +63,20 @@ export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assum
   knownTypesWhile(() => true, source, checker, assumptions)!;
 
 /**
+ * (#9554) Of 800 files in npm packages, analysed on their own on 2026-12-26, none took over 730,000 calls, and Acorn's
+ * module 620,000 in two seconds.
+ */
+const MOST_CALLS_IN_A_FILE = 2_000_000;
+
+/** The same; undefined where that takes too long. */
+export const knownTypesInTime = (
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  assumptions: Assumptions,
+): KnownTypes | undefined =>
+  knownTypesWhile(() => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS_IN_A_FILE });
+
+/**
  * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
  * long before the end that nothing it wants will come of it. It is asked after each round; what only an export reaches
  * has run after those from outside.

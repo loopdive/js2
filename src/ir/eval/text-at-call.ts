@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What an eval text and the names in it mean at the place of its call. */
-import { globalEvalCallee } from "../../eval-call-shape.js";
+import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
 import { collectPatternBindingNames, namesBeforeScript } from "../analysis/ast-scope.js";
@@ -15,10 +15,14 @@ import { textMayName } from "./run-texts.js";
  */
 export const hasOtherMeaningInCaller = (node: ts.Node, call?: ts.CallExpression): boolean =>
   (ts.isIdentifier(node) && /^(?:await|yield)$/.test(node.text) && (!call || suspendsAround(call))) ||
-  (ts.isCallExpression(node) && globalEvalCallee(node)?.direct === true) ||
+  isDirectEvalCall(node) ||
   ((ts.isYieldExpression(node) || (ts.isForOfStatement(node) && !!node.awaitModifier)) &&
     !ts.findAncestor(node, ts.isFunctionLike)) ||
   ts.forEachChild(node, (child) => hasOtherMeaningInCaller(child, call)) === true;
+
+/** Whether a call under `node` is a direct eval, one that no code stands for. */
+export const holdsDirectEval = (node: ts.Node): boolean =>
+  isDirectEvalCall(node) || ts.forEachChild(node, holdsDirectEval) === true;
 
 /** Whether `await` or `yield` is a keyword at `call`: in a module, a static block, or a function that suspends. */
 const suspendsAround = (call: ts.CallExpression): boolean =>

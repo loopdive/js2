@@ -20,6 +20,10 @@ export function createLiteralObject(builder: IrFunctionBuilder): IrValueId {
   return object;
 }
 
+/** (#9433) What every literal inherits from. */
+export const literalPrototype = (builder: IrFunctionBuilder): IrValueId =>
+  builder.emitCall(irIntrinsicFuncRef("js.object.get-prototype-of"), [createLiteralObject(builder)], irDynamic())!;
+
 function defineLiteralAccessor(
   builder: IrFunctionBuilder,
   object: IrValueId,

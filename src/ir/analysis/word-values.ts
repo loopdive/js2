@@ -25,13 +25,7 @@ import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { IntegerRanges } from "./value-ranges.js";
 import type { WordCalls, WordSignature } from "./word-calls.js";
-import { isMagnitude, WordOperations } from "./word-operations.js";
-
-const WORD_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
-  ["f64.add", "i32.add"],
-  ["f64.sub", "i32.sub"],
-  ["f64.mul", "i32.mul"],
-]);
+import { ARITHMETIC, isArithmetic, isMagnitude, WordOperations } from "./word-operations.js";
 
 export class WordValues {
   private readonly operations: WordOperations;
@@ -94,7 +88,8 @@ export class WordValues {
   /** The operator that takes the words of the operands, where `instr` takes them. */
   wordOperatorOf(instr: IrInstrBinary): IrBinop | undefined {
     if (isWordOperator(instr.op)) return instr.op;
-    if (WORD_ARITHMETIC.has(instr.op)) return this.isWord(instr.result!) ? WORD_ARITHMETIC.get(instr.op) : undefined;
+    const arithmetic = ARITHMETIC.get(instr.op);
+    if (arithmetic) return this.isWord(instr.result!) ? arithmetic.word : undefined;
     return this.staysNumber(instr.lhs) && this.staysNumber(instr.rhs)
       ? undefined
       : this.operations.wordComparisonOf(instr);
@@ -150,7 +145,7 @@ export class WordValues {
         return !this.calls.calledBy(def).result;
       case "binary":
         if (isWordOperator(def.op)) return false;
-        if (!WORD_ARITHMETIC.has(def.op) || !this.operations.isExact(number)) return true;
+        if (!isArithmetic(def) || !this.operations.isExact(number)) return true;
         return this.staysNumber(def.lhs) && this.staysNumber(def.rhs);
       default:
         return !this.wordParameters.has(number);

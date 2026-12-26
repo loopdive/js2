@@ -494,9 +494,9 @@ it("checks both data slots and preserves ordered effects without a compact carri
     `
     function swap(o, a, b) { o.label = a; o.done = b; }
     var item = createEntry(7);
-    swap(item, 1, "hit"); note(item.label); note(item.done);
+    swap(item, "1", "hit"); note(item.label); note(item.done);
     Object.defineProperty(item, "done", { set: function(n) { note(this.label); note(n); throw 91; } });
-    try { swap(item, 2, "caught"); } catch (e) { note(e); }
+    try { swap(item, 2, 3); } catch (e) { note(e); }
     note(item.label); note(read(item));
   `,
     undefined,
@@ -569,7 +569,7 @@ it("moves the seventh value only when the eighth own property is added", async (
       get: function() { note("get"); return this.i; },
       set: function(n) { note(this.g); this.i = n; }
     });
-    note(update(row, 72, 81)); note(alias.h);
+    note(update(row, "72", "81")); note(alias.h);
     delete alias.g; keys(row); row.g = 73; keys(alias);
 
     Object.defineProperty(Entry.prototype, "h", {
@@ -822,6 +822,7 @@ it("reuses a two-parent absence proof and retires it before inherited mutations"
 
 it("constructs an initialized record on a cached parent hit and runs the live suffix once", async () => {
   const subject = `
+    ${ORDINARY_INSTANCES}
     var Reader = function Reader(options) { this.options = options; };
     var Record = function Record(reader, pos, note) {
       this.label = "entry"; this.start = pos; this.end = 0;
@@ -1049,6 +1050,7 @@ it("uses the selected constructor's empty-layout ordinals for guarded receiver a
 
 it("directly allocates shared field values in a nested no-argument construction", async () => {
   const subject = `
+    ${ORDINARY_INSTANCES}
     var Reader = function Reader() {};
     var Record = function Record() { this.a = this.b = this.c = this.d = this.e = -1; };
     var Distinct = function Distinct(value) { this.label = "entry"; this.start = value; this.end = 0; };
