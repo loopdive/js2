@@ -75,7 +75,7 @@ const COMPLETE_CONSTRUCTORS = [
   ...["Promise", "RegExp", "Set", "SharedArrayBuffer", "String", "Symbol", "TypedArray"],
   ...["WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"],
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
-  ...["Float32Array", "Float64Array"],
+  ...["Float16Array", "Float32Array", "Float64Array"],
 ];
 /** The rows whose every own key the catalog and this module list. */
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([

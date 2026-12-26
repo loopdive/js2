@@ -31,9 +31,8 @@ export const ARRAY_BUFFER_IS_VIEW = "isView";
 
 /**
  * Each element type's size in bytes (§23.2, Table 70): a TypedArray's `BYTES_PER_ELEMENT`, and the bytes a DataView
- * accessor and an element read and write. `Uint8Clamped` and (#8653) the BigInt types are a TypedArray's only, and
- * (#8419) `Float16` a DataView's only (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`). The selector the realm's bodies read is a
- * type's position in the list of its kind of view.
+ * accessor and an element read and write. `Uint8Clamped` is a TypedArray's only. The selector the realm's bodies read is
+ * a type's position in the list of its kind of view.
  */
 export const ELEMENT_SIZE = Object.freeze({
   Int8: 1,
@@ -54,22 +53,19 @@ export const BIGINT_ELEMENTS = Object.freeze(["BigInt64", "BigUint64"] as const)
 export type BigIntElement = (typeof BIGINT_ELEMENTS)[number];
 /** The element types of Numbers. */
 export type ViewElement = Exclude<keyof typeof ELEMENT_SIZE, BigIntElement>;
-const numberElementsBut = <T extends ViewElement>(other: T) =>
-  Object.freeze(
-    (Object.keys(ELEMENT_SIZE) as (keyof typeof ELEMENT_SIZE)[]).filter(
-      (element): element is Exclude<ViewElement, T> =>
-        element !== other && !BIGINT_ELEMENTS.some((bigint) => bigint === element),
-    ),
-  );
-export const TYPED_ARRAY_ELEMENTS = numberElementsBut("Float16");
-export type TypedArrayElement = (typeof TYPED_ARRAY_ELEMENTS)[number];
+export const TYPED_ARRAY_ELEMENTS = Object.freeze(
+  (Object.keys(ELEMENT_SIZE) as (keyof typeof ELEMENT_SIZE)[]).filter(
+    (element): element is ViewElement => !BIGINT_ELEMENTS.some((bigint) => bigint === element),
+  ),
+);
+export type TypedArrayElement = ViewElement;
 /**
  * The element types of a realm's TypedArrays, by position the selector its bodies and the IR read: (#8653) the BigInt
  * types last, where it holds them, so a selector past the Number types is a BigInt type's.
  */
 export const realmArrayElements = (bigints: boolean): readonly (TypedArrayElement | BigIntElement)[] =>
   bigints ? [...TYPED_ARRAY_ELEMENTS, ...BIGINT_ELEMENTS] : TYPED_ARRAY_ELEMENTS;
-export const DATA_VIEW_ELEMENTS = numberElementsBut("Uint8Clamped");
+export const DATA_VIEW_ELEMENTS = Object.freeze(TYPED_ARRAY_ELEMENTS.filter((element) => element !== "Uint8Clamped"));
 export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
 
 /** A DataView accessor is `get` or `set` of one element type. */
@@ -184,7 +180,7 @@ export const DETACHED_BUFFER_MESSAGE = "Cannot perform this operation on a detac
  */
 export const MAX_BYTE_LENGTH = 2 ** 30 - 2 ** 16;
 
-/** (#7978) The TypedArray constructors of ES2015, by element type. */
+/** (#7978) The TypedArray constructors of Number elements, by element type. */
 export type TypedArrayConstructor = `${TypedArrayElement}Array`;
 export const TYPED_ARRAY_CONSTRUCTORS = Object.freeze(
   TYPED_ARRAY_ELEMENTS.map((element): TypedArrayConstructor => `${element}Array`),
@@ -194,12 +190,6 @@ export type BigIntArrayConstructor = `${BigIntElement}Array`;
 export const BIGINT_ARRAY_CONSTRUCTORS = Object.freeze(
   BIGINT_ELEMENTS.map((element): BigIntArrayConstructor => `${element}Array`),
 );
-/**
- * The TypedArray constructor of a later edition the realm does not hold (Float16, ES2025): the realm's global object
- * has no such property, so `typeof` of the name is "undefined" (the harness's feature test) and any other read of it
- * is refused by name.
- */
-export const UNHELD_TYPED_ARRAY_CONSTRUCTORS: ReadonlySet<string> = new Set(["Float16Array"]);
 /** %TypedArray% (§23.2.1), the constructors' [[Prototype]]: no global names it. */
 export const TYPED_ARRAY_ID = "%TypedArray%";
 /** A realm holds the TypedArrays whole: where it holds this prototype, it holds every TypedArray row. */

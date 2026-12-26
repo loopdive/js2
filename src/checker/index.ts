@@ -280,6 +280,8 @@ const ES_BASE_LIB_NAMES = [
   "lib.esnext.collection.d.ts",
   // ESNext — DisposableStack / AsyncDisposableStack (#1036)
   "lib.esnext.disposable.d.ts",
+  // ES2025 — Float16Array
+  "lib.esnext.float16.d.ts",
 ];
 
 /** The `console` of a standalone realm (`native-realm-catalog.ts`). */

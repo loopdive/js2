@@ -71,7 +71,7 @@ describe("#8551 a computed read of the global object", () => {
       const inherited = ["constructor", "hasOwnProperty", "toString"];
       const unmodelled = ["console"];
       // What a bare read of the name finds in a realm without a host, or of an earlier edition.
-      const lacking = ["Temporal", "Float16Array", "queueMicrotask", "process", "window"];
+      const lacking = ["Temporal", "queueMicrotask", "process", "window"];
       const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, ...lacking];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];

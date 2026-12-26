@@ -66,7 +66,6 @@ import {
   TYPED_ARRAY_METHODS,
   TYPED_ARRAY_STATICS,
   TYPED_ARRAY_PROTOTYPE_ID,
-  UNHELD_TYPED_ARRAY_CONSTRUCTORS,
   realmArrayElements,
   UINT8_ARRAY_METHODS,
   UINT8_ARRAY_STATICS,
@@ -602,7 +601,7 @@ export { BUFFER_CONSTRUCTORS, BUFFER_CREATION, SHARED_BUFFER_CONSTRUCTORS, SHARE
 /** (#8142) The wrapper constructors, which a value may hold (`dynamic-held-constructors.ts`). */
 export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
-export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
+export { TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
 /** (#8653) The constructors of the TypedArrays whose elements are BigInts, and the element types a realm holds. */
 export { BIGINT_ARRAY_CONSTRUCTORS, realmArrayElements, type BigIntArrayConstructor };
 /** (#8653) Whether `family` is of TypedArray constructors, of either content type. */
@@ -764,14 +763,11 @@ export const isRealmCatalogKey = (key: string, holds: (family: GatedFamily) => b
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
 
 /**
- * (#8004) A provided global the native realm does not hold: a TypedArray constructor of a later edition
- * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`, `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such
- * property, whatever the lib declares.
+ * (#8004) A provided global the native realm does not hold: a host's name (`HOST_ONLY_GLOBAL_NAMES`,
+ * `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such property, whatever the lib declares.
  */
 const isUnheldGlobalName = (name: string): boolean =>
-  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) ||
-  HOST_ONLY_GLOBAL_NAMES.has(name) ||
-  STANDALONE_ABSENT_GLOBAL_NAMES.has(name);
+  HOST_ONLY_GLOBAL_NAMES.has(name) || STANDALONE_ABSENT_GLOBAL_NAMES.has(name);
 
 /**
  * (#8004) Whether the realm's global environment may hold a binding of `name` before any code runs: a provided or realm
