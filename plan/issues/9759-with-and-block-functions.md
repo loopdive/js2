@@ -46,17 +46,18 @@ related: [8589, 8135, 7372, 8477, 9180, 9738]
 - **An `eval` whose text is one `eval`** (`nested-eval-texts.ts`): the inner text runs in its place.
 - **`for` heads** (`entry-lexicals.ts`): a head is a list whose names its own initializers may use, as a block's are.
 
-**Left out.** `block-scoped-functions-annex-b-arguments.js` wants `arguments` to be the function after
+**Left out.** `block-scoped-functions-annex-b-arguments.js` and `regress/regress-602621.js` want `arguments` to be the function after
 `{ function arguments() {} }`; `annexB/language/function-code/block-decl-func-skip-arguments.js`, which passes, wants the
 arguments object. No engine passes both. Node answers the function; the test that passes today belongs to a gated edition.
 
-**Acceptance criteria.** Correctness: every program above agrees with node, the other 10 files pass, no other file is lost.
+**Acceptance criteria.** Correctness: every program above agrees with node, the other 9 files pass, no other file is lost.
 Code quality: no new mechanism where one exists; the list of names a `with` refused and a second `isInWithBody` are gone.
 
 ## Result
 
-10 of the 11 files pass, checked with the queue's runner on the IR path (2026-12-26); the one left is the contradiction
-above. The other language tests that hold `with`, `eval`, a label or a block function lose nothing against main.
+9 of the 11 files pass, checked with the queue's runner on the IR path (2026-12-26); the two left are the contradiction
+above. Four more, `lexical-environment/unscopables-{basics,const,miss,tdz}.js`, pass again: since #9433 a literal inside
+the object of a `with` could be a struct, which no lookup by a name can read (`general-uses.ts`). The other language tests that hold `with`, `eval`, a label or a block function lose nothing against main.
 
 A review with fresh context found an `eval` text with a syntax error that ran instead of throwing. Fixed; the test file
 holds it.

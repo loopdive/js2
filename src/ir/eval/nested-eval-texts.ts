@@ -3,6 +3,7 @@
  * The literal evals of an eval text written into it, where they declare nothing: a direct one needs only the scopes
  * around its call, which an arrow function there has, and one by a name that holds `eval` the global scope alone.
  */
+import { maskFunctionLabels } from "../../shared/function-labels.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
@@ -30,12 +31,13 @@ import { hasOtherMeaningInCaller } from "./text-at-call.js";
 const STRICT = '"use strict";';
 
 /**
- * `text` with those evals written, each a call that asks what `eval` holds where code may replace it, and with the
+ * The text with those evals written, each a call that asks what `eval` holds where code may replace it, and with the
  * literals of sloppy code alone in the spelling that all code has. A function that holds one answers the text it had
  * (`ownTextMark`); one that has no place for it keeps its evals. The one declaration of a text that is a `"function"` gets
- * its mark from the caller, and a `"strict"` text runs in strict code.
+ * its mark from the caller, and a `"strict"` text runs in strict code. Any other loses the labels of its functions.
  */
-export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "function" | "strict"): string {
+export function withOwnEvals(labelled: string, rewrite: EvalRewrite, kind?: "function" | "strict"): string {
+  const text = kind === undefined ? maskFunctionLabels(labelled, true) : labelled;
   if (!text.includes("eval") && !mayHaveOctalLiteral(text)) return text;
   const head = kind === "strict" ? STRICT : "";
   const file = ts.createSourceFile("text.js", head + text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);

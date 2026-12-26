@@ -31,6 +31,7 @@ const programs: Record<string, string> = {
   "a labelled function in the text of an eval in sloppy and in strict code":
     "var out = ''; function t(s) { eval(s); try { eval('\"use strict\";' + s); } catch (e) { out += e.name; } }" +
     ` t('eval("h(); l: function h() { out += 1; }")');`,
+  "a labelled function in the text of an eval in a text, where eval may be replaced": `var out = ''; if (out) eval = 5; function t(s) { eval(s); } t('eval("h(); l: function h() { out += 1; }")');`,
   "an eval whose text is an eval": `var out = ""; function t(s) { return eval(s); } out += t('eval("h(); function h() { out += 1; } 5")');`,
   "an eval whose text is an eval and an error":
     `var out = "", r = 0; try { out += eval('eval("5") )'); } catch (e) { out += e.name; }` +

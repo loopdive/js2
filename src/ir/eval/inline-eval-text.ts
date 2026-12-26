@@ -5,7 +5,6 @@
  * stands that a text makes.
  */
 import { globalEvalCallee } from "../../eval-call-shape.js";
-import { maskFunctionLabels } from "../../shared/function-labels.js";
 import { constantTexts } from "../../shared/literal-string-value.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
@@ -201,8 +200,7 @@ function textsAt(call: ts.CallExpression, isDirect: boolean, isHeld: boolean, re
     if (isRejected(text)) return thrown();
     const inner = isDirect && !isHeld && !facts.mayReplaceEval ? onlyEvalText(given.script.sourceFile) : undefined;
     if (inner !== undefined) return isRejected(inner) ? thrown() : run(inner, kind);
-    const unlabelled = maskFunctionLabels(text, true);
-    const site = siteOf(withOwnEvals(unlabelled, rewrite, given.script.evalIsStrict ? "strict" : undefined));
+    const site = siteOf(withOwnEvals(text, rewrite, given.script.evalIsStrict ? "strict" : undefined));
     if (!site) return undefined;
     const vars = kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars
