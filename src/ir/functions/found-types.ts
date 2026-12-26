@@ -6,9 +6,12 @@
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { isNumber, isPrimitive, type Known, type Type } from "../analysis/object-flow/known.js";
+import { leastFixpoint } from "../analysis/least-fixpoint.js";
+import { isNumber, isPrimitive, type Known, onlyHolds, type Type } from "../analysis/object-flow/known.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
+import { initialValue } from "../dynamic/missing-numbers.js";
+import { returnedExpressions } from "./function-body-shape.js";
 import { isDeclaredNumber } from "./number-parameters.js";
 
 /** The flow over a file whose proven parameters are declared. `checker` answers what names mean. */
@@ -26,37 +29,37 @@ const NOTHING_FOUND: FoundTypes = {
 
 export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
   if (!flow) return NOTHING_FOUND;
-  const known = new Map<ts.Declaration, boolean>();
-  /** Whether the variable starts with a value, or with one read under a key that may be missing. */
-  const startsWithValue = (declaration: ts.Declaration | undefined): boolean => {
-    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
-    const answer = known.get(declaration);
-    if (answer !== undefined) return answer;
-    // A variable that starts with itself starts as undefined.
-    known.set(declaration, false);
-    const starts = isValueOrMissing(declaration.initializer);
-    known.set(declaration, starts);
-    return starts;
-  };
-  /** Whether each undefined that the expression gives was read under a key: who uses the value asks for that itself. */
-  const isValueOrMissing = (expression: ts.Expression): boolean => {
+  /**
+   * The value may be nothing: an undefined that was read under no key. Whoever uses a value asks for a missing element
+   * itself, and of a variable also for later stores and for reads before its start, so its start alone counts here.
+   */
+  const mayBeNothing = (expression: ts.Expression): boolean => {
     const node = skipOuterExpressions(expression);
-    if (ts.isElementAccessExpression(node) || !flow.expression(node).types.has("undefined")) return true;
-    if (ts.isConditionalExpression(node)) return isValueOrMissing(node.whenTrue) && isValueOrMissing(node.whenFalse);
-    return ts.isIdentifier(node) && startsWithValue(flow.declarationOf(node));
+    if (ts.isElementAccessExpression(node) || !flow.expression(node).types.has("undefined")) return false;
+    if (ts.isConditionalExpression(node)) return mayBeNothing(node.whenTrue) || mayBeNothing(node.whenFalse);
+    if (ts.isCallExpression(node)) return !onlyHolds(flow.expression(node.expression), answersSomething);
+    const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
+    return !declaration || givesNothing(declaration);
   };
+  /** The same for what a variable starts with, or a function answers. */
+  const givesNothing = leastFixpoint((given: ts.Node) => givenBy(given)?.some(mayBeNothing) !== false);
+  const answersSomething = (type: Type): boolean =>
+    typeof type !== "string" && typeof type.origin.at !== "string" && !givesNothing(type.origin.at);
   return {
-    ofValue: (node) => oneType(flow.expression(node), isValueOrMissing(node)),
-    ofDeclaration: (declaration) => oneType(flow.declared(declaration), startsWithValue(declaration)),
-    ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), false) : undefined),
+    ofValue: (node) => oneType(flow.expression(node), mayBeNothing(node)),
+    ofDeclaration: (declaration) => oneType(flow.declared(declaration), givesNothing(declaration)),
+    ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), givesNothing(fn)) : undefined),
   };
 }
 
-/** The one type of the value, apart from an `undefined` that its user asks for (`orUndefined`). */
-function oneType({ types, open }: Known, orUndefined: boolean): FoundType | undefined {
+const givenBy = (given: ts.Node): readonly ts.Expression[] | undefined =>
+  isFunction(given) ? returnedExpressions(given) : initialValue(given);
+
+/** The one type of the value, apart from an undefined that its user asks for. */
+function oneType({ types, open }: Known, orNothing: boolean): FoundType | undefined {
   if (open) return undefined;
   const found = new Set([...types].map(foundType));
-  if (orUndefined && found.size > 1) found.delete("undefined");
+  if (!orNothing && found.size > 1) found.delete("undefined");
   const [type, ...others] = found;
   return others.length === 0 ? type : undefined;
 }
