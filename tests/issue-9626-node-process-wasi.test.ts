@@ -9,7 +9,7 @@ import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 describe("#9626 whose `process` a command gets", () => {
   const isNodes = (text: string): boolean => {
-    const program = { files: { "program.js": text } };
+    const program = { files: { "program.ts": text } };
     return joinNodeModules(program, { provided: providedModule }) !== program;
   };
 
@@ -22,6 +22,10 @@ describe("#9626 whose `process` a command gets", () => {
     `for await (const part of process.stdin) process.stderr.write(part)`,
     `const result = { stdout: 1 }; process.exitCode = 2`,
     `const process = { on() {} }; process.on("exit")`,
+    `const { process } = made; process.on("exit")`,
+    `function run(process) { process.on("exit"); }`,
+    `interface Job { process: string }`,
+    `process.stdin.setEncoding("utf8").on("data", f).on("end", g)`,
   ])("keeps the small one for %s", (text) => expect(isNodes(text)).toBe(false));
 
   it.each([
@@ -33,6 +37,11 @@ describe("#9626 whose `process` a command gets", () => {
     `process.stdin.pipe(process.stdout)`,
     `import process from "node:process"; process.stdout.isTTY`,
     `print(process.stdout)`,
+    `process.stdin.setEncoding("utf8").pipe(target)`,
+    `const input = process.stdin.setEncoding("utf8"); input.pipe(target)`,
+    `export const out = process.stdout`,
+    `let out; ({ stdout: out } = process); out.end()`,
+    `declare const process: any; process.on("exit", f)`,
   ])("takes Node's for %s", (text) => expect(isNodes(text)).toBe(true));
 });
 
@@ -48,6 +57,7 @@ process.on("exit", (code) => {
   process.exitCode = 5;
   setTimeout(say, 1, "must not run");
 });
+process.on("unhandledRejection", (error) => say("unhandled", error.message));
 process.on("uncaughtException", (error, origin) => say("caught", error.message, origin));
 say(process.argv.length, typeof process.env.PATH, process.env.NOT_THERE, process.uptime() > 0);
 const start = process.hrtime();
@@ -59,6 +69,13 @@ process.nextTick(say, "tick");
 Promise.resolve().then(() => say("job"));
 setTimeout(() => { throw new Error("late"); }, 100);
 setTimeout(say, 120, "after the error");
+setTimeout(() => {
+  Promise.resolve().then(() => say("job of a timer"));
+  process.nextTick(() => { say("tick of a timer"); throw new Error("in a tick"); });
+  Promise.reject(new Error("rejected"));
+}, 70);
+process.env.COUNT = 1;
+process.stdout.write(new TextEncoder().encode(typeof process.env.COUNT + " as bytes\\n"));
 process.stderr.write("to stderr\\n");
 let input = "";
 process.stdin.setEncoding("utf8").on("data", (part) => { input += part; }).on("close", () => say("closed"));

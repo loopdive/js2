@@ -5,6 +5,7 @@
 // Spelled like this js2 sees which of its libraries the program needs.
 const setTimeout = globalThis.setTimeout;
 const setImmediate = globalThis.setImmediate;
+const setInterval = globalThis.setInterval;
 const clearTimeout = globalThis.clearTimeout;
 /** Without a host that tells the time, `Date.now()` stands still: what was waited for has passed all the same. */
 let waitedUntil = 0;
@@ -95,6 +96,10 @@ Object.assign(module.exports, {
   immediateInfo,
   timeoutInfo: new Int32Array(1),
   getLibuvNow: now,
+  /** js2's own, whose names on the global object can be Node's later. */
+  setImmediate,
+  setInterval,
+  setTimeout,
   /** For `entry.js`: whether the program goes on when its queues are empty. */
   isWaiting: () =>
     (isAwaited && expiry !== Infinity) || completions.length > 0 || activeHandles.size > 0 || isImmediateAwaited(),

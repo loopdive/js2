@@ -3,14 +3,9 @@
 /**
  * What Node's C++ does around each entry into a program, the script or the callback of a timer
  * (`InternalCallbackScope`, `SpinEventLoop`, `TriggerUncaughtException`), and what ends the program. `onEnd` gets the
- * exit code, and the error that ended the program. `isWaiting` says whether the program goes on when its queues are empty.
- * `process` gets here what only a program asks of it.
+ * exit code, and the error that ended the program. `process` gets here what only a program asks of it.
  */
-module.exports = function createEntry(
-  requireBuiltin,
-  onEnd,
-  isWaiting = () => requireBuiltin.library.loadedBindings.timers?.exports.isWaiting(),
-) {
+module.exports = function createEntry(requireBuiltin, onEnd) {
   const { library } = requireBuiltin;
   const { process } = library;
   let hasEnded = false;
@@ -97,7 +92,7 @@ module.exports = function createEntry(
     } while (task_queue?.exports.endEntry());
   }
 
-  const isIdle = () => !hasEnded && !isWaiting();
+  const isIdle = () => !hasEnded && !library.loadedBindings.timers?.exports.isWaiting();
 
   // Node listens for rejections from its start (`setupTaskQueue`).
   const taskQueues = "internal/process/task_queues";

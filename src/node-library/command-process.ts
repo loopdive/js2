@@ -34,12 +34,18 @@ export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
     ([, { streams }]) =>
       members === "all" || streams.some((name) => members.has(name) || (isUsed && name === "stdout")),
   );
-  const parts = ["process/environment", "process/ending", ...streams.map(([part]) => part)];
+  const makers = streams.map(([part]) => part);
+  // The parts say themselves what they take of them.
+  const modules = ["timers", ...streams.flatMap(([, { modules }]) => modules)];
   return {
-    parts: ["entry", ...parts],
-    // The parts say themselves what they take of them.
-    modules: new Map(streams.flatMap(([, { modules }]) => modules.map((id) => [id, new Set<string>()]))),
-    setUp: (library, load) =>
-      parts.map((part) => `${own(library, part)}(${load}, ${own(library, "entry")});\n`).join(""),
+    parts: ["entry", "process/environment", "process/ending", "process/streams", ...makers],
+    modules: new Map(modules.map((id) => [id, new Set<string>()])),
+    setUp: (library, load) => {
+      const made = makers.map((part) => `...${own(library, part)}(${load})`).join(", ");
+      return `${own(library, "process/environment")}(${load});
+${own(library, "process/ending")}(${load}, ${own(library, "entry")});
+${own(library, "process/streams")}(${load}, { ${made} });
+`;
+    },
   };
 }

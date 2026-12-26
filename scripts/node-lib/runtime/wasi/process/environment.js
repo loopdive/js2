@@ -4,10 +4,11 @@
 module.exports = function readEnvironment({ library }) {
   const { programArguments, programEnvironment } = library.internalBinding("wasi");
   library.process.argv = programArguments();
-  library.process.env = programEnvironment();
-  /** The member `name`, which `make` gives its value at the first read. */
-  library.defineOnce = (object, name, make) => {
-    let value;
-    Object.defineProperty(object, name, { get: () => (value ??= make()), enumerable: true, configurable: true });
-  };
+  // Each value is a text, as in the environment of a process.
+  library.process.env = new Proxy(programEnvironment(), {
+    set(variables, name, value) {
+      variables[name] = `${value}`;
+      return true;
+    },
+  });
 };

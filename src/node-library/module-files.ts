@@ -11,6 +11,7 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { commandProcess, usesProcess } from "./command-process.js";
+import { readsGlobal } from "./global-reads.js";
 import { MEMBERS } from "./generated/node-files.js";
 import { libraryText } from "./library-text.js";
 import {
@@ -18,7 +19,6 @@ import {
   isModuleStatement,
   type ModuleStatement,
   namedElements,
-  wholeNames,
   takesNamespace,
 } from "./module-statements.js";
 import { PROCESS } from "./module-names.js";
@@ -82,16 +82,6 @@ function isTypeOnly(statement: ModuleStatement): boolean {
   return elements.length > 0 && elements.every((element) => element.isTypeOnly);
 }
 
-/** Whether `name` is a top-level name of the file. */
-const declares = (source: ts.SourceFile, name: string): boolean =>
-  source.statements.some((statement) =>
-    ts.isImportDeclaration(statement)
-      ? [...wholeNames(statement), ...namedElements(statement).map((element) => element.name.text)].includes(name)
-      : ts.isVariableStatement(statement)
-        ? statement.declarationList.declarations.some((declaration) => declaration.name.getText(source) === name)
-        : (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name,
-  );
-
 /** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
 function nodeImports(name: string, { files, resolutions }: ProgramFiles, isCommand: boolean): NodeImport[] {
   const answered = (specifier: string): boolean =>
@@ -120,7 +110,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, isComma
       },
     ];
   });
-  if (!isCommand || !mayReadProcess({ [name]: files[name]! }) || declares(source, PROCESS)) return imports;
+  if (!isCommand || !mayReadProcess({ [name]: files[name]! }) || !readsGlobal(source, PROCESS)) return imports;
   const members = (uses ?? moduleUsesOf(name, files[name]!)).get(PROCESS);
   if (members === undefined) return imports;
   return [...imports, { source, id: PROCESS, members, names: [], whole: false, typeOnly: false }];
@@ -175,6 +165,11 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
   const uses: ModuleUses = new Map();
   const files = { ...program.files };
   const resolutions = { ...program.resolutions };
+  /** Imports `target` at the end of `file`, which keeps the places of errors. */
+  const append = (file: string, statement: string, target: string): void => {
+    files[file] += `\n${statement} ${JSON.stringify(target)};\n`;
+    resolutions[file] = { ...resolutions[file], [target]: target };
+  };
   const isCommand = options?.provided !== undefined;
   const imports = Object.keys(program.files).flatMap((file) =>
     nodeImports(file, program, isCommand).map((taking) => ({ file, ...taking })),
@@ -188,9 +183,7 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
       typeOnly: typeOnly && known?.typeOnly !== false,
     });
     if (specifier === undefined) {
-      // At the end, which keeps the places of errors.
-      files[file] += `\nimport ${id} from "${withoutScheme(`node:${id}`)}";\n`;
-      resolutions[file] = { ...resolutions[file], [withoutScheme(`node:${id}`)]: moduleFile(id) };
+      append(file, `import ${id} from`, moduleFile(id));
       continue;
     }
     const start = specifier.end - specifier.text.length - 1;
@@ -206,6 +199,10 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
     const ownProcess = isCommand ? commandProcess(uses) : undefined;
     const taking = new Map([...(ownProcess?.modules ?? []), ...uses]);
     const text = libraryText(library, taking, (name) => words.has(name), ownProcess?.parts);
+    // Each of these calls Node's timers, also in a file that runs before the first import of a module of Node.
+    if (ownProcess)
+      for (const file of Object.keys(program.files))
+        if (/\bset(Immediate|Interval|Timeout)\b/.test(program.files[file]!)) append(file, "import", LIBRARY_FILE);
     const setUp = ownProcess?.setUp(library, "load") ?? "";
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
   }

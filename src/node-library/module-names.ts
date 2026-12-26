@@ -23,7 +23,10 @@ export function isMemberName(node: ts.Identifier): boolean {
   if (ts.isPropertyAccessExpression(parent)) return parent.name === node;
   if (ts.isBindingElement(parent)) return parent.propertyName === node;
   return (
-    (ts.isPropertyAssignment(parent) || ts.isClassElement(parent) || ts.isObjectLiteralElementLike(parent)) &&
+    (ts.isTypeElement(parent) ||
+      ts.isEnumMember(parent) ||
+      ts.isClassElement(parent) ||
+      ts.isObjectLiteralElementLike(parent)) &&
     !ts.isShorthandPropertyAssignment(parent) &&
     parent.name === node
   );
@@ -94,7 +97,7 @@ const holdsObject = (source: ts.SourceFile, name: ts.Expression): boolean =>
       ),
   );
 
-const isExported = (node: ts.Declaration): boolean =>
+export const isExported = (node: ts.Declaration): boolean =>
   (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0;
 
 /**

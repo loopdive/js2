@@ -4,8 +4,8 @@
  * `stdout` and `stderr` of a command, as Node has them where they are files
  * (`lib/internal/bootstrap/switches/is_main_thread.js`): what is written is with the host when the call returns.
  */
-module.exports = function defineOutput(requireBuiltin) {
-  const { process, defineOnce } = requireBuiltin.library;
+module.exports = function outputs(requireBuiltin) {
+  const { process } = requireBuiltin.library;
 
   function output(fd) {
     const SyncWriteStream = requireBuiltin("internal/fs/sync_write_stream");
@@ -22,6 +22,5 @@ module.exports = function defineOutput(requireBuiltin) {
     return stream;
   }
 
-  defineOnce(process, "stdout", () => output(1));
-  defineOnce(process, "stderr", () => output(2));
+  return { stdout: () => output(1), stderr: () => output(2) };
 };

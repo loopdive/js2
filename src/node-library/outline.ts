@@ -282,6 +282,8 @@ class Outliner {
       targets.push(...value.arguments.slice(0, 1));
     const changed = targets.map((target) => {
       const member = this.exportedMember(target);
+      // For Node's other files, which read it from where the object is made: `Stream._isUint8Array`.
+      if (member?.startsWith("_")) return undefined;
       if (member !== undefined && isAssignment(expression)) return [this.exports, member] as const;
       let root = target;
       while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = root.expression;

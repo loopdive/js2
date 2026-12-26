@@ -5,11 +5,8 @@
  * a socket to wait for, the rest is here: one call of the host for the sockets and that time.
  */
 const { library } = requireBuiltin;
-const { watchHandles } = library.internalBinding("timers");
+const { watchHandles, setImmediate, setInterval } = library.internalBinding("timers");
 const { calls, WORDS, BYTES, BYTES_SIZE, load, loadWord, storeNumber } = library.internalBinding("wasi");
-// Spelled like this js2 sees which of its libraries the program needs.
-const setImmediate = globalThis.setImmediate;
-const setInterval = globalThis.setInterval;
 
 const KIND = { clock: 0, read: 1, write: 2 };
 const [SUBSCRIPTION_SIZE, EVENT_SIZE] = [48, 32];

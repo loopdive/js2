@@ -19,14 +19,6 @@ const AT_ONCE = 2 ** -10;
 
 /** The number of active timers that keep the program running: without one it ends, whatever other timers it has. */
 let awaited = 0;
-/** What js2's part of Node does around them (`scripts/node-lib/runtime/wasi/process/ending.js`). */
-interface TimerWatcher {
-  /** The timer of the watcher is the last one that keeps the program running. */
-  onAlone(): void;
-  /** Nothing caught the error that the callback of a timer threw. */
-  onError(error: unknown): void;
-}
-let watcher: TimerWatcher | undefined;
 /** The other active timers. They wait only as long as one that counts does: a wait would keep the program running. */
 const unawaited: Timeout[] = [];
 
@@ -35,7 +27,6 @@ function countAwaited(change: number): void {
   awaited += change;
   if (awaited === 0) for (const timer of unawaited) timer.pause();
   else if (before === 0) for (const timer of unawaited) timer.resume();
-  else if (awaited === 1 && change < 0) watcher?.onAlone();
 }
 
 /** What `setTimeout` answers. */
@@ -64,9 +55,6 @@ class Timeout {
       if (!this.repeats) this.stop();
       try {
         apply(this.callback, this, this.args);
-      } catch (error) {
-        if (watcher === undefined) throw error;
-        watcher.onError(error);
       } finally {
         if (this.isActive && this.waits === own) this.begin();
       }
@@ -135,15 +123,6 @@ class Timeout {
 
   hasRef(): boolean {
     return this.isAwaited;
-  }
-
-  /** Whether no other timer keeps the program running. */
-  isAlone(): boolean {
-    return awaited === 1 && this.isActive && this.isAwaited;
-  }
-
-  watch(by: TimerWatcher): void {
-    watcher = by;
   }
 }
 

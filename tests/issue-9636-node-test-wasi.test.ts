@@ -42,6 +42,10 @@ test("throws later", () => {
   setTimeout(() => { throw new Error("late"); }, 1);
   return new Promise((resolve) => setTimeout(resolve, 20));
 });
+test("throws in a tick", () => {
+  process.nextTick(() => { throw new Error("tick"); });
+  return new Promise((resolve) => setTimeout(resolve, 20));
+});
 test("plans", (t) => { t.plan(2); t.assert.ok(true); });
 process.on("exit", (code) => console.log("exit", code));
 `;
@@ -68,7 +72,7 @@ describe("#9636 `node:test`", () => {
 
   it("reports as in Node", async () => {
     const { wasi, node } = await runOnWasiAndNode(PROGRAM);
-    expect(node.lines).toContain("ℹ fail 5");
+    expect(node.lines).toContain("ℹ cancelled 1");
     expect(comparable(wasi.lines)).toEqual(comparable(node.lines));
     expect(wasi.code).toBe(1);
   }, 900_000);

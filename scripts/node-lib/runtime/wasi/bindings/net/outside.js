@@ -9,8 +9,7 @@ const { watch } = library.internalBinding("net/readiness");
 const { calls, ERROR, WORDS, BYTES, BYTES_SIZE, load, loadBytes, loadWord, storeBytes, storeNumber } =
   library.internalBinding("wasi");
 const uv = library.internalBinding("uv");
-// Spelled like this js2 sees which of its libraries the program needs.
-const setTimeout = globalThis.setTimeout;
+const { setTimeout } = library.internalBinding("timers");
 
 const FIRST_DESCRIPTOR = 3;
 const SOCKET_STREAM = 6;
