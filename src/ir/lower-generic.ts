@@ -1174,6 +1174,7 @@ export function lowerIrFunctionBody<S, Slot>(
       case "vec.new_fixed":
         emitVecInstr(instr, bodyContext, out);
         return;
+      case "buffer.value":
       case "buffer.get":
       case "buffer.set":
       case "buffer.matches":

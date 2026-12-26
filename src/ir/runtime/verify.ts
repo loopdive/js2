@@ -21,10 +21,6 @@
 // callers can decide whether to bail or fall back to the legacy path.
 
 import type {
-  IrInstrBufferGet,
-  IrInstrBufferSet,
-  IrInstrVecGet,
-  IrInstrVecSet,
   IrBlock,
   IrInstr,
   IrInstrClassCall,
@@ -63,9 +59,10 @@ import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
-import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
+import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import { memoryOperandMismatches } from "./verify-memory.js";
+import { describeKind, elementAccessMismatches } from "./element-access-verification.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -662,12 +659,6 @@ function returnTypeAssignable(actual: IrType, declared: IrType, stringIsExternre
   // `extern.convert_any` re-tags any anyref subtype into externref, and an
   // externref result accepts every reference IrType.
   return true;
-}
-
-function describeKind(t: IrType): string {
-  const v = asVal(t);
-  if (v) return v.kind;
-  return t.kind;
 }
 
 /**
@@ -1721,6 +1712,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "vec.new_fixed": "checked",
   "vec.set": "checked",
   "vec.set_length": "checked",
+  "buffer.value": "checked",
   "buffer.get": "checked",
   "buffer.set": "checked",
   "buffer.matches": "checked",
@@ -2560,30 +2552,6 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCt
   }
 }
 
-/** The index is an i32, and the element read or stored has the type the array has them in. */
-function elementAccessMismatches(
-  instr: IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet,
-  typeOf: ReadonlyMap<IrValueId, IrType>,
-): string[] {
-  const mismatches: string[] = [];
-  const indexKind = valKindOf(typeOf, instr.index);
-  if (indexKind !== null && indexKind !== "i32") mismatches.push(`${instr.kind} index must be i32, got ${indexKind}`);
-  const arrayType = "vec" in instr ? typeOf.get(instr.vec) : undefined;
-  const elementType =
-    "buffer" in instr
-      ? irVal({ kind: BUFFER_LAYOUTS[instr.buffer.element].value })
-      : arrayType?.kind === "vec"
-        ? arrayType.elementType
-        : undefined;
-  const [role, accessed] =
-    "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
-  if (elementType && accessed && !irTypeEquals(accessed, elementType) && !isUnpackedElement(accessed, elementType))
-    mismatches.push(
-      `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
-    );
-  return mismatches;
-}
-
 function verifyInstrTypeRules(
   func: IrFunction,
   typeOf: ReadonlyMap<IrValueId, IrType>,
@@ -2731,6 +2699,7 @@ function verifyInstrTypeRules(
       }
       case "vec.get":
       case "vec.set":
+      case "buffer.value":
       case "buffer.get":
       case "buffer.set": {
         for (const message of elementAccessMismatches(instr, typeOf))

@@ -147,6 +147,12 @@ describe("#4094 classifyChecks — required contexts from real check rows", () =
     expect(classifyChecks(rows, REQUIRED).green).toBe(false);
   });
 
+  it("waits for a pull request's changed root tests, and for no other optional check (#9619)", () => {
+    const pending = (name: string) => classifyChecks([...allGreenRows(), { name, state: "pending" }], REQUIRED);
+    expect(pending("quality-lane (root-tests, 1/3)")).toMatchObject({ green: false, reason: "pending-required:1" });
+    expect(pending("some-optional-canary").green).toBe(true);
+  });
+
   // NEGATIVE CONTROL #1 — one red REQUIRED check.
   it("NEGATIVE CONTROL: a red required check is excluded", () => {
     const rows = allGreenRows().map((r) => (r.name === "quality" ? { ...r, state: "fail" } : r));

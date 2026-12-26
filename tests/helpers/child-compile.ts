@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Compiles large programs outside the test worker, which has less memory and does not answer vitest meanwhile. */
+import { execFile } from "node:child_process";
+import { deserialize } from "node:v8";
+import type { CompileOptions, CompileResult } from "../../src/index.js";
+
+/** What the program `helper` of this folder writes for `input` on its stdin. */
+function outputOf(helper: string, input: string, ...args: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, JS2WASM_DEFAULT_PATH: undefined, JS2WASM_VALIDATE_PREPARED: "0" };
+    const file = new URL(helper, import.meta.url).pathname;
+    const command = ["--max-old-space-size=4096", "--import", "tsx", file, ...args];
+    const options = { env, encoding: "buffer", maxBuffer: 2 ** 28 } as const;
+    const child = execFile(process.execPath, command, options, (error, stdout) =>
+      error ? reject(error) : resolve(stdout),
+    );
+    child.stdin!.end(input);
+  });
+}
+
+/** (#9351) What `answer()` of the compiled program says once its `start()` is through (`web-program.mjs`). */
+export const answerOf = async (source: string): Promise<string> => `${await outputOf("./web-program.mjs", source)}`;
+
+/** (#9387) The result of `compile`, without `importObject`, whose functions cannot leave a process. */
+export const compileApart = async (source: string, options: CompileOptions): Promise<CompileResult> =>
+  deserialize(await outputOf("./compile-apart.mjs", source, JSON.stringify(options)));

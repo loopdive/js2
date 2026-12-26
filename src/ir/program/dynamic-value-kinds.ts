@@ -235,7 +235,8 @@ export const isKernelObject = (kind: CarrierKind): boolean =>
  * (#7354 C2) Whether a kind's values are ordinary objects of the realm's layout: the kind whose member access is the
  * realm's ordinary [[Get]] / [[Set]] (`MEMBER_ACCESS_ARM` "object"). Their [[Prototype]] links are ordinary objects too
  * (`create-default`, `create-with-prototype`) up to the realm's Object.prototype, so only such an object can be linked
- * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`.
+ * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`. (#9401) One whose links come to a proxy
+ * is of the proxy kind (`madeObjectKinds`).
  */
 export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "object";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
@@ -274,8 +275,8 @@ export interface ProgramObjects {
   /** (#9436) The source may store through a setter of %IteratorPrototype%; elsewhere such a store aborts. */
   readonly storesIntoIterators?: true;
   /**
-   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
-   * `with` statement's HasBinding reads it (§9.1.1.2.1).
+   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, @@unscopables where a
+   * `with` statement's HasBinding reads it (§9.1.1.2.1), and (#8323) @@toPrimitive where it holds `Symbol` and Dates.
    */
   readonly symbolKeys?: ReadonlySet<WellKnownSymbolName>;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
@@ -355,6 +356,8 @@ export interface ProgramObjects {
    * %Iterator%.
    */
   readonly lazyIteratorNames: ReadonlySet<string>;
+  /** (#9545) The names of %RegExp%'s legacy statics that the source spells as a key or a text. */
+  readonly regexpLegacyNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
@@ -380,6 +383,8 @@ export interface ProgramObjects {
   readonly schedulesAgents?: true;
   /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
   readonly tracksRejections?: true;
+  /** (#9540) The source names the entry that sets the async context (`dynamic-async-context.ts`). */
+  readonly carriesAsyncContext?: true;
   /** (#9157) The program runs as a command of its host, which it ends with an error status (`dynamic-command-failures.ts`). */
   readonly isCommand?: true;
   /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
@@ -480,6 +485,8 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
   readonly makesRealms?: boolean;
+  /** (#9218) The function of the texts it gives other realms as code (`realm/realm-code-text.ts`). */
+  readonly realmCode?: IrFuncRef;
   /** (#9190) The build guards computed keys (`CompileOptions.guardKeys`). */
   readonly guardsKeys?: boolean;
   /** (#9262) The build freezes the built-ins (`CompileOptions.freezeBuiltIns`). */
@@ -500,6 +507,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   lazyIteratorNames: new Set<string>(),
+  regexpLegacyNames: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
   setsPrototypeOf: false,
@@ -535,7 +543,7 @@ export const mayReplaceSymbolMethod = (
   objects: Pick<ProgramObjects, "regexpSymbolMethods">,
   name: RegExpSymbolMethod["name"],
 ): boolean => objects.regexpSymbolMethods?.has(name) === true;
-/** (#8589) Whether the source reads the well-known symbol `name` by name (`symbolKeys`). */
+/** (#8589) Whether the source reads the well-known symbol `name` (`symbolKeys`). */
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
 
@@ -603,6 +611,13 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
 }
 
 /**
+ * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy as its
+ * prototype, that makes it a value of the proxy kind, at any time after.
+ */
+export const madeObjectKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
+  program.objects.setsPrototypeOf && holdsFamily(program, "proxy") ? ["proxy", "object"] : ["object"];
+
+/**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
  * carrier form (the coercion and throw rules); with it, `value` is the operand of a box to the dynamic value with that
  * tag refinement (the box arm, and the kind a box proves to the chains). The rules, in order: a Boolean (its tag or
@@ -655,6 +670,7 @@ export function carrierKindOf(
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
     feature === "js.object.date-part-text" ||
+    feature === "js.object.date-locale-text" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-backward-mask-scan" ||
     feature === "js.object.try-cursor-slice-advance" ||

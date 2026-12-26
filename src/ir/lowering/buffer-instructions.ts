@@ -1,17 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8886) `buffer.*`: element read and write of a number buffer, and (#9110) a comparison of many elements. */
+/** (#8886) `buffer.*`: element read and write of a number buffer, its value, and (#9110) a comparison of many elements. */
 import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
-import type { IrInstrBufferGet, IrInstrBufferMatches, IrInstrBufferSet } from "../core/nodes.js";
+import type { IrInstrBufferGet, IrInstrBufferMatches, IrInstrBufferSet, IrInstrBufferValue } from "../core/nodes.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
 
 export function emitBufferInstr<S>(
-  instr: IrInstrBufferGet | IrInstrBufferSet | IrInstrBufferMatches,
+  instr: IrInstrBufferGet | IrInstrBufferSet | IrInstrBufferMatches | IrInstrBufferValue,
   { func, resolver, emitter, emitValue }: IrBodyLoweringContext<S>,
   out: S,
 ): void {
   if (!resolver.resolveNumberBuffer || !emitter.emitBufferGet || !emitter.emitBufferSet || !emitter.emitBufferMatches)
     throw new Error(`ir/lower: the backend lays out no number buffer (${func.name})`);
-  const { global, array } = resolver.resolveNumberBuffer(instr.buffer);
+  const { global, array, value } = resolver.resolveNumberBuffer(instr.buffer);
+  if (instr.kind === "buffer.value") {
+    emitter.emitGlobalGet(value!, out);
+    return;
+  }
   const { storage } = BUFFER_LAYOUTS[instr.buffer.element];
   emitter.emitGlobalGet(global, out);
   emitValue(instr.index, out);

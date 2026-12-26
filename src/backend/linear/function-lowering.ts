@@ -362,9 +362,14 @@ class FunctionLowering implements FunctionLocals {
         return true;
       }
       case "global.set": {
-        const global = this.#module.global(instr.index);
-        this.#objects.popAs(stack, global.type);
-        stack.emit([writeGlobal(global.index), ...this.#module.regions.wroteGlobal(global)]);
+        const { index, type } = this.#module.global(instr.index);
+        this.#objects.popAs(stack, type);
+        const { regions, types } = this.#module;
+        if (types.isReference(type)) {
+          const value = this.scratch(types.carrier(type).kind as CoreKind);
+          stack.emit([set(value), ...regions.writtenToGlobal({ type, read: get(value) }), get(value)]);
+        }
+        stack.emit([writeGlobal(index)]);
         return true;
       }
       case "nop":

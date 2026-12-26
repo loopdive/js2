@@ -12,6 +12,7 @@ import {
   createProxyCarrierType,
   type ProxyOperand,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
+import { buildLinkProxyDefinition } from "../../../runtime/wasmgc/values/proxy-link-bodies.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type {
@@ -19,22 +20,22 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+  type ProxyLinkReservations,
+} from "./native-builtin-functions.js";
 import { hasOptionalFields, type NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
+import type { NativeRealmWrappers } from "./native-realm-wrappers.js";
+import { reserveOrdinarySlotSubtype } from "./native-slot-carriers.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 
 /** Whether a realm that uses `features` holds proxies: it calls one of the proxy contracts. */
-export const usesProxies = (features: readonly string[]): boolean =>
-  features.some((feature) => feature === "js.object.is-proxy" || feature.startsWith("js.object.proxy-"));
-
-export const reserveNativeRealmProxies = (
-  tx: PhysicalModuleReservations,
-  key: string,
-  layouts: NativeObjectLayoutReservations,
-): TypeReservation => tx.reserveType(key, createProxyCarrierType(hasOptionalFields(layouts)));
+const usesProxies = (features: readonly string[]): boolean =>
+  features.some((feature) => /^js\.object\.(is-proxy|link-proxy|proxy-)/.test(feature));
 
 export interface RealmKernel {
   readonly kernel: NativeBuiltinFunctionReservations;
@@ -45,11 +46,46 @@ export interface ProxyCarrier {
   readonly proxies?: TypeReservation;
 }
 
+/** The contract that makes a proxy the prototype of an object that exists. */
+const LINK_PROXY = "js.object.link-proxy";
+export const linksProxies = (features: readonly string[]): boolean => features.includes(LINK_PROXY);
+
+/**
+ * Where a realm that uses `features` holds proxies: their carrier, and (#9401) where it links an ordinary object to one,
+ * what stands for it in the link (`proxy-link-bodies.ts`).
+ */
+export const reserveNativeRealmProxies = (
+  tx: PhysicalModuleReservations,
+  key: string,
+  layouts: NativeObjectLayoutReservations,
+  features: readonly string[],
+): ProxyCarrier & { readonly proxyLink?: ProxyLinkReservations } => ({
+  ...(usesProxies(features) && {
+    proxies: tx.reserveType(key + ":proxies", createProxyCarrierType(hasOptionalFields(layouts))),
+  }),
+  ...(linksProxies(features) && {
+    proxyLink: {
+      type: reserveOrdinarySlotSubtype(tx, key, layouts.object, "proxy-link"),
+      linked: tx.reserveGlobal(key + ":proxy-linked", "__proxy_linked", I32, true),
+    },
+  }),
+});
+
 /** What the proxy rows read of the source objects' dependencies. */
 export interface ProxyDependencies extends ProxyCarrier {
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
 }
+
+/** The carriers whose objects have internal slots and no brand. */
+export interface SlottedDependencies {
+  readonly wrappers?: NativeRealmWrappers;
+  readonly promises?: { readonly carrier: TypeReservation };
+}
+const slottedTypes = ({ wrappers, promises }: SlottedDependencies, tx: PhysicalModuleReservations): number[] =>
+  [...(wrappers ? Object.values(wrappers.layouts.types) : []), ...(promises ? [promises.carrier] : [])].map((type) =>
+    tx.physicalIndex(type),
+  );
 
 /** What tells a function value: the kernel's `match`. */
 export interface FunctionTestDependencies {
@@ -65,6 +101,15 @@ function carrier({ proxies }: ProxyCarrier, tx: PhysicalModuleReservations): num
   return tx.physicalIndex(proxies);
 }
 
+const links = ({ kernel }: RealmKernel, tx: PhysicalModuleReservations) =>
+  nativeBuiltinFunctionOperands(tx, kernel).proxyLink;
+
+const slotRow = (field: "target" | "handler" | "link") => ({
+  signature: { params: [EXT], results: [EXT] },
+  body: (d: ProxyDependencies & RealmKernel, tx: PhysicalModuleReservations) =>
+    buildProxySlotDefinition(carrier(d, tx), field, links(d, tx)),
+});
+
 /** The creation of a proxy, or (`linked`) of an object whose prototype is one: with its holder, where it has one. */
 const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
   buildProxyCreateDefinition(
@@ -74,33 +119,34 @@ const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModul
   );
 
 /**
- * The rows of `js.object.is-proxy`, `js.object.proxy-*` and `js.object.create-linked`, and (#9116) of the key list a
- * for-in over a proxy fills.
+ * The rows of `js.object.is-proxy`, `js.object.proxy-*`, `js.object.create-linked` and `js.object.link-proxy`, and
+ * (#9116) of the key list a for-in over a proxy fills.
  */
 export const PROXY_ROWS = {
   "js.object.is-proxy": {
     signature: { params: [EXT], results: [I32] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildIsProxyDefinition(carrier(d, tx)),
+    body: (d: ProxyDependencies & SlottedDependencies & RealmKernel, tx: PhysicalModuleReservations) =>
+      buildIsProxyDefinition(carrier(d, tx), slottedTypes(d, tx), links(d, tx)),
   },
   "js.object.proxy-create": {
     signature: { params: [EXT, EXT], results: [EXT] },
     body: createBody(false),
   },
-  "js.object.proxy-target": {
-    signature: { params: [EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "target"),
-  },
-  "js.object.proxy-handler": {
-    signature: { params: [EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "handler"),
-  },
+  "js.object.proxy-target": slotRow("target"),
+  "js.object.proxy-handler": slotRow("handler"),
   "js.object.create-linked": {
     signature: { params: [EXT, EXT, EXT], results: [EXT] },
     body: createBody(true),
   },
-  "js.object.proxy-link": {
-    signature: { params: [EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "link"),
+  "js.object.proxy-link": slotRow("link"),
+  [LINK_PROXY]: {
+    signature: { params: [EXT, EXT], results: [I32] },
+    body: (d: ProxyDependencies & SlottedDependencies & RealmKernel, tx: PhysicalModuleReservations) => {
+      const operands = links(d, tx);
+      if (!operands) throw new Error("native realm proxies: missing the stand-in of a linked proxy");
+      const createNull = d.storage.createNull.handle;
+      return buildLinkProxyDefinition({ ...operands, proxyTypeIdx: carrier(d, tx), createNull }, slottedTypes(d, tx));
+    },
   },
   "js.object.proxy-revoke": {
     signature: { params: [EXT, EXT], results: [] },

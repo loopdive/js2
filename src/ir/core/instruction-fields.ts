@@ -104,6 +104,7 @@ const IR_INSTR_FIELDS = {
   "vec.set": { operands: ["vec", "index", "newValue"] },
   "vec.set_length": { operands: ["vec", "length"] },
   "vec.new_fixed": { operands: ["elements"] },
+  "buffer.value": { operands: [] },
   "buffer.get": { operands: ["index"] },
   "buffer.set": { operands: ["index", "newValue"] },
   "buffer.matches": { operands: ["index", "value"] },

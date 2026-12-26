@@ -177,6 +177,25 @@ test("mixed skip, compilation refusal and verified execution have consistent ind
   assert.equal(data.unverifiedExecutionCases, 1);
   assert.equal(data.compilerPathVerified, false);
 });
+test("a program without a statement is a verified execution, units without sections are not", () => {
+  const row = {
+    file: "staging/empty.js",
+    compilerPath: "ir",
+    status: "pass",
+    compilerAttempts: 1,
+    compilerPathVerified: true,
+    executionCompilerPath: "ir",
+  };
+  const summarize = (units) =>
+    summarizeTest262CompilerPaths([{ ...row, preparedExecutionReport: { ...proof, ...units } }], "ir");
+  assert.equal(summarize({ emittedUnits: 0, binaryBytes: 8 }).verifiedExecutionCases, 1);
+  for (const units of [
+    { emittedUnits: 0, binaryBytes: 42 },
+    { emittedUnits: 1, binaryBytes: 8 },
+    { emittedUnits: undefined, binaryBytes: 8 },
+  ])
+    assert.throws(() => summarize(units), /execution report: staging\/empty\.js/);
+});
 test("infrastructure failure is unavailable rather than a uniform compiler-refusal measurement", () => {
   const data = summarizeTest262CompilerPaths(
     [{ compilerPath: "ir", status: "compile_error", compilerAttempts: 1, compilerPathFailureKind: "transport" }],

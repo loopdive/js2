@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** What the definitions and names of a program have to look like for the typed translation. */
+import { refuse } from "./diagnostics.js";
+import type { ClassDefinition, Expression, FunctionDefinition, Node, Parameter, Statement } from "./syntax.js";
+
+/** The variable that `target` is. */
+export const nameOf = (target: Expression): string =>
+  target.kind === "name" ? target.name : refuse("only a name is supported here", target);
+
+export function requireTypedFunction(definition: FunctionDefinition): void {
+  refuseDecorators(definition);
+  for (const { rest, standard, annotation, name, position } of definition.parameters) {
+    if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
+    if (!annotation) refuse(`the parameter '${name}' needs a type`, { position });
+    if (standard && !isConstant(standard))
+      refuse("a default has to be a number, a string, a truth value or None", standard);
+  }
+}
+
+export function requireTypedClass(definition: ClassDefinition): void {
+  refuseDecorators(definition);
+  const [base] = definition.bases ?? [];
+  if (base) refuse("a class that extends another one is not supported", base);
+  for (const statement of definition.body ?? []) requireMember(statement);
+}
+
+function requireMember(statement: Statement): void {
+  if (statement.kind === "assign") refuse("a value of the class itself is not supported", statement);
+  const isMember = ["function", "declaration", "pass"].includes(statement.kind);
+  const isText = statement.kind === "expression" && statement.value.kind === "str";
+  if (!isMember && !isText) refuse("code in a class is not supported", statement);
+}
+
+export const typeOfParameter = (parameter: Parameter): NonNullable<Parameter["annotation"]> =>
+  parameter.annotation ?? refuse(`the parameter '${parameter.name}' needs a type`, parameter);
+
+function refuseDecorators({ decorators }: { readonly decorators?: readonly Node[] }): void {
+  if (decorators?.length) refuse("decorators are not supported", decorators[0]!);
+}
+
+function isConstant(value: Expression): boolean {
+  if (value.kind === "negate") return value.operand.kind === "int" || value.operand.kind === "float";
+  return ["int", "float", "bool", "str", "none"].includes(value.kind);
+}

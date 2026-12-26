@@ -2,10 +2,12 @@
 /** (#8920) What every environment needs to answer a finished closed program's questions with functions of the host. */
 import { commitDefinedFuncOrdinal, inLiveShiftRange, mintDefinedFunc } from "../../wasm/physical/function-handles.js";
 import { liveFunctionShifter } from "../../wasm/physical/live-function-shift.js";
-import type { FuncHandle, ValType } from "../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, ValType } from "../../wasm/model/instructions.js";
 import { isDropped } from "../../wasm/physical/started-module.js";
-import type { FuncTypeDef, Import, WasmFunction } from "../../wasm/model/module-records.js";
+import type { FuncTypeDef, Import, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
+import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { localGet } from "../wasmgc/values/emit-idioms.js";
 
 /** The export that starts a program whose instance does not. */
 export const START_UP = "__module_init";
@@ -63,6 +65,42 @@ export function defineFunction(
   const typeIdx = module.types.push({ kind: "func", params, results }) - 1;
   module.functions.push({ name, typeIdx, locals, body, exported: false });
   return handle;
+}
+
+/** The mutable global `name`, added for the first who asks, and exported if the embedder needs it. */
+export function ensureGlobal(
+  { globals, exports }: PhysicalModuleStorage,
+  name: string,
+  type: ValType,
+  init: Instr,
+  isExported = false,
+): number {
+  const known = globals.findIndex((global) => global.name === name);
+  if (known >= 0) return known;
+  const index = globals.push({ name, type, mutable: true, init: [init] }) - 1;
+  if (isExported) exports.push({ name, desc: { kind: "global", index } });
+  return index;
+}
+
+/** The signature of an exported function, and the call of it with the parameters of a function that has the same. */
+export function forwardedCall(
+  module: PhysicalModuleStorage,
+  { desc }: WasmExport,
+): { readonly signature: Pick<FuncTypeDef, "params" | "results">; readonly call: Instr[] } {
+  const { types, functions, imports } = module;
+  const callee = functions[physicalFunctionIndex(module, desc.index) - imports.length]!;
+  const { params, results } = types[callee.typeIdx] as FuncTypeDef;
+  return {
+    signature: { params, results },
+    call: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx: desc.index }],
+  };
+}
+
+/** The export behind a function that begins with `before`. */
+export function exportBehind(module: PhysicalModuleStorage, entry: WasmExport, before: Instr[]): WasmExport {
+  const { signature, call } = forwardedCall(module, entry);
+  const index = defineFunction(module, entry.name, signature, { locals: [], body: [...before, ...call] });
+  return { ...entry, desc: { kind: "func", index } };
 }
 
 /** Gives the program's own function at `position` another body; nothing where the program has no such function. */

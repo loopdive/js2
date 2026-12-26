@@ -14,6 +14,7 @@ import {
   pageLibrary,
   type PageNames,
 } from "./page-library.js";
+import { runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
@@ -60,17 +61,19 @@ function addParts(parts: Set<LibraryPart>, text: string): void {
   if (/\b(?:ArrayBuffer|Uint8Array)\b/.test(text.replace(/ReadableStream<.*>/g, ""))) parts.add("bytes");
 }
 
-/** Whether `node` reads a member of the window by the window's name. */
-const isOfWindow = (node: ts.Node): boolean =>
-  ts.isPropertyAccessExpression(node) &&
-  ts.isIdentifier(node.expression) &&
-  (node.expression.text === "window" || node.expression.text === "self");
+const isWindow = (node: ts.Node): boolean => ts.isIdentifier(node) && (node.text === "window" || node.text === "self");
 
-/** The name of the member that `node` reads or writes. */
+/** Whether `node` reads a member of the window by the window's name, or looks for one there. */
+const isOfWindow = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node) ? isWindow(node.expression) : ts.isBinaryExpression(node) && isWindow(node.right);
+
+/** The name of the member that `node` reads, writes or looks for. */
 function memberName(node: ts.Node): ts.Identifier | ts.StringLiteralLike | undefined {
   if (ts.isPropertyAccessExpression(node)) return ts.isIdentifier(node.name) ? node.name : undefined;
   if (ts.isElementAccessExpression(node))
     return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression : undefined;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword)
+    return ts.isStringLiteralLike(node.left) ? node.left : undefined;
   if (!ts.isBindingElement(node) || !ts.isObjectBindingPattern(node.parent)) return undefined;
   const name = node.propertyName ?? node.name;
   return ts.isIdentifier(name) ? name : undefined;
@@ -96,6 +99,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const members = new Map<string, MemberKind>();
   const realm = new Set<string>();
   const parts = new Set<LibraryPart>();
+  const needsNames = runTimeNames(checker, (name) => all.has(name));
   const visit = (node: ts.Node): void => {
     const name = memberName(node)?.text;
     if (name !== undefined) {
@@ -104,6 +108,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
       if (kind) members.set(name, kind);
       else if (GLOBAL_VALUE_NAMES.has(name) && isOfWindow(node)) realm.add(name);
     }
+    if (!parts.has("names") && needsNames(node)) parts.add("names");
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
     if (ts.isIdentifier(node) && isUint8(node.text)) parts.add("bytes");
     ts.forEachChild(node, visit);

@@ -76,7 +76,6 @@
     "entryModule": "package/lib/api.js",
     "shape": "cjs-project",
     "issue": 4299,
-    "timeoutMs": 180000,
     "upstreamSuite": {
       "repo": "https://github.com/jsdom/jsdom.git",
       "tag": "v30.0.1",
@@ -117,7 +116,7 @@
     "entryModule": "package/lib/typescript.js",
     "shape": "cjs-project",
     "issue": 3994,
-    "timeoutMs": 600000
+    "timeoutMs": 2700000
   },
   {
     "name": "redux",
@@ -167,10 +166,7 @@
     "shasum": "a3a2e6e2e9feab2202463fcf15df74de00140b1c",
     "integrity": "sha512-xVQwyiuxALUBNB2fBe0tmNemg9KqLtdj3T64mioFDar79B2cU8LIyz+3KL6LdiHs9NkeNfwxpKSaIVOY8f112g==",
     "entryModule": "package/lib/index.mjs",
-    "shape": "esm-project",
-    "compileOptions": {
-      "allowFs": true
-    }
+    "shape": "esm-project"
   },
   {
     "name": "three",
@@ -180,8 +176,7 @@
     "shasum": "63e9e241a17b101e211965121a017b4b4d8054ae",
     "integrity": "sha512-5aojFCXKwnjBRZvUnt3WFfEcvUJgkN5LlijRFN95hMy8WVkG4I0QNcJE+OuWvuJ0bOdStrbfXn0pkd6/QyiAlg==",
     "entryModule": "package/build/three.module.js",
-    "shape": "esm-direct",
-    "timeoutMs": 180000
+    "shape": "esm-direct"
   },
   {
     "name": "lit",

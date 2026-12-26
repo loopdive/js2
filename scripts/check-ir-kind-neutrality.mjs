@@ -669,6 +669,11 @@ const VERDICTS = {
       { file: NODES, quote: "How many elements in turn of a buffer of int32 are in `relation` to the i32 `value`" },
     ],
   },
+  "buffer.value": {
+    verdict: "neutral",
+    why: "The address of a vector that the program allocates once over the memory of a buffer. It reads no element and creates no object, so nothing of a language can be observed.",
+    evidence: [{ file: NODES, quote: "The vector whose elements are the buffer's: always the same one" }],
+  },
   "vec.new_fixed": {
     verdict: "neutral",
     why: "Builds a dense vector from statically-known elements. Sparse literals are explicitly out of scope and fall back to legacy, so no hole can reach this node.",
