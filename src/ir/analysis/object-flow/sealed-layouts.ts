@@ -174,7 +174,7 @@ export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside
   let rounds = 0;
   return (flow, hasRunFromOutside) => {
     if (++rounds > MOST_ROUNDS) return false;
-    if (!hasRunFromOutside || flow.growth.count < SMALL) return true;
+    if (!hasRunFromOutside || flow.growth.values < SMALL) return true;
     const instances = instancesOf(flow);
     const possible = instances.filter((object) => refusalOf(object) === undefined);
     return instances.length === 0 || possible.length * 4 > instances.length;

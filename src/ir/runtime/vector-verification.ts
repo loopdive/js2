@@ -20,6 +20,10 @@ const sequenceShape = (type: IrType | null | undefined): IrClassShape | undefine
 const elementsOf = (type: IrType | null | undefined): IrType | undefined =>
   type?.kind === "vec" ? type.elementType : sequenceShape(type)?.elements;
 
+/** (#8495) Two numbers of an array side by side. */
+const areLanes = (instr: ElementAccess, accessed: IrType, element: IrType): boolean =>
+  "vec" in instr && irTypeEquals(accessed, irVal({ kind: "v128" })) && irTypeEquals(element, irVal({ kind: "f64" }));
+
 /** The index is an i32, and the element read or stored has the type the array has them in. */
 function accessProblems(instr: ElementAccess, typeOf: TypeOf): string[] {
   const problems: string[] = [];
@@ -29,7 +33,13 @@ function accessProblems(instr: ElementAccess, typeOf: TypeOf): string[] {
     "buffer" in instr ? irVal({ kind: BUFFER_LAYOUTS[instr.buffer.element].value }) : elementsOf(typeOf.get(instr.vec));
   const [role, accessed] =
     "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
-  if (elementType && accessed && !irTypeEquals(accessed, elementType) && !isUnpackedElement(accessed, elementType))
+  if (
+    elementType &&
+    accessed &&
+    !irTypeEquals(accessed, elementType) &&
+    !isUnpackedElement(accessed, elementType) &&
+    !areLanes(instr, accessed, elementType)
+  )
     problems.push(
       `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
     );

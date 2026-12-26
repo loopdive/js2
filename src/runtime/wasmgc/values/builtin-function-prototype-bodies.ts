@@ -31,6 +31,7 @@ import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
 import { wherePresentGlobalKey } from "./global-key-bodies.js";
+import { linkedProxy, type ProxyLinkOperands } from "./proxy-link-bodies.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
@@ -50,6 +51,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly makesRealms?: true;
   /** (#9317) The program links an ordinary object to %Function.prototype% (`js.object.link-function-prototype`). */
   readonly functionHeirs?: true;
+  /** (#9401) The program links an ordinary object to a proxy (`js.object.link-proxy`). */
+  readonly proxyLink?: ProxyLinkOperands;
   /** (#9262) The program freezes the built-ins when it starts (`frozen-built-ins-body.ts`). */
   readonly freezesBuiltIns?: true;
 }
@@ -93,12 +96,12 @@ export const unresolvedLink = (
   { op: "i32.eqz" },
   { op: "i32.and" },
 ];
-/** Whether an ordinary object of the realm may link to an entry ({@link entryLink}). */
+/** Whether an ordinary object of the realm may link to an entry or a proxy ({@link entryLink}). */
 export const linksEntries = (d: BuiltinFunctionPrototypeOperands): boolean =>
-  d.functionHeirs === true || entryLinkedObjects(d).length > 0;
+  d.functionHeirs === true || d.proxyLink !== undefined || entryLinkedObjects(d).length > 0;
 /**
  * (#8130) The entry an object of {@link entryLinkedObjects} in `cursor` links to while its link is unresolved, or (#9317)
- * %Function.prototype% for one with the brand of its heirs, else `link`.
+ * %Function.prototype% for one with the brand of its heirs, or (#9401) the proxy its link stands for, else `link`.
  */
 export const entryLink = (
   d: BuiltinFunctionPrototypeOperands,
@@ -136,7 +139,7 @@ export const entryLink = (
       body: [
         ...entryLinkedObjects(d).flatMap((linked) => answeredWhere(isObject(linked.object), linked.entry)),
         ...(d.functionHeirs ? answeredWhere(isHeir, d.entries[0]!.singleton) : []),
-        ...link,
+        ...(d.proxyLink ? linkedProxy(d.proxyLink, [get(cursor)], link) : link),
       ],
     },
   ];

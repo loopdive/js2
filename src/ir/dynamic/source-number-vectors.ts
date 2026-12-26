@@ -39,7 +39,7 @@ import {
   inferArrayElementTypes,
   type ProvenVectorUses,
 } from "../arrays/array-element-inference.js";
-import { isFilledArray, type SizedArray } from "../../shared/filled-arrays.js";
+import { isSizedArray, type SizedArray } from "../../shared/sized-arrays.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { typedArrayType } from "../core/number-buffers.js";
 import { irVal, irVec, type IrType } from "../core/types.js";
@@ -138,7 +138,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
   const places = vectorPlaces(oracle, calls);
-  const isAllocation = (node: ts.Node): node is SizedArray => isFilledArray(node) && isPristineGlobal(node.expression);
+  const isAllocation = (node: ts.Node): node is SizedArray => isSizedArray(node) && isPristineGlobal(node.expression);
   const provenUses: ProvenVectorUses = {
     methodOf: vectorMethodCall,
     isInPlace: (fn) => inPlaceCall(fn) !== undefined,
@@ -207,7 +207,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isPristineGlobal,
     calls,
   });
-  const { namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
+  const { isWorthItsMemory, namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
 
   const isVector = (expression: ts.Expression): boolean => {
     const group = groupOf(expression);
@@ -304,7 +304,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     if (ts.isArrayLiteralExpression(use)) return use.elements.every(isNumber) && goesOn(use);
     const made = vectorMethodCall(use);
     if (isAllocation(use)) {
-      if (!isNumber(use.arguments![0]!)) return false;
+      if (!isNumber(use.arguments![0]!) || !isWorthItsMemory(use)) return false;
     } else if (made) {
       if (!isVector(made.receiver)) return false;
     } else if (ts.isCallExpression(use) && !holdsVectors(places.calleeOf(use)!)) return false;

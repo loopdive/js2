@@ -99,13 +99,18 @@ function isPlainConstructor(
   return isObject && !inheritsCode(instance);
 }
 
-/** Whether the object or one of its prototypes has an accessor. */
+/**
+ * Whether the object or one of its prototypes has an accessor. (#9401) A prototype that the analysis does not know can
+ * be a proxy, whose traps every access under it may run.
+ */
 const inheritsCode = (instance: AbstractObject): boolean =>
-  [...instance.chain()].some((above) =>
-    (["get", "set"] as const).some((accessor) => {
-      const { types, open } = above.accessors(accessor);
-      return types.size > 0 || open !== undefined;
-    }),
+  [...instance.chain()].some(
+    (above) =>
+      above.prototypes.open !== undefined ||
+      (["get", "set"] as const).some((accessor) => {
+        const { types, open } = above.accessors(accessor);
+        return types.size > 0 || open !== undefined;
+      }),
   );
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);

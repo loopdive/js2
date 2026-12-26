@@ -60,7 +60,13 @@ import {
 } from "../modules/module-bindings.js";
 import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { bigIntValues } from "./bigint-values.js";
-import { createdWith, isUnannotated, type LocalDeclaration, sourceDynamicLocals } from "./source-dynamic-locals.js";
+import {
+  createdWith,
+  isUnannotated,
+  type LocalDeclaration,
+  type SourceDynamicLocals,
+  sourceDynamicLocals,
+} from "./source-dynamic-locals.js";
 import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
@@ -115,6 +121,8 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMet
   readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: LocalDeclaration) => boolean;
+  /** (#9382) The resolver's `localStoresOther`. */
+  readonly localStoresOther: SourceDynamicLocals["storesOther"];
   /** (#8369) The program's number vectors: the array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
@@ -219,7 +227,7 @@ function provenanceWith(
     solved,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
-    (initializer, write) => storeRetypes(oracle ?? checker, initializer, write),
+    (first, write) => storeRetypes(oracle ?? checker, first, write),
   );
   /**
    * What a declaration holds, or a function answers, may be the dynamic value. from-ast is the authority on a local's
@@ -441,6 +449,7 @@ function provenanceWith(
     vectorNumberStaysDynamic: staysDynamic,
     ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
     localNeedsDynamicCarrier,
+    localStoresOther: locals.storesOther,
     ...objectAccess,
   };
 }

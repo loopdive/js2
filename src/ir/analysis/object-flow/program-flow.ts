@@ -11,6 +11,7 @@ import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
 import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
+import { Growth } from "./facts.js";
 import { Functions, HEIR } from "./functions.js";
 import {
   From,
@@ -38,7 +39,6 @@ import {
   type Arguments,
   argumentsFrom,
   Cell,
-  Growth,
   INDEX,
   isIndexName,
   type Key,
@@ -75,7 +75,7 @@ const isElsewhere = (callee: Known): boolean => callee.open !== undefined || cal
 export class ProgramFlow implements Machine {
   readonly growth = new Growth();
   readonly builtIns: BuiltIns;
-  readonly contexts = new Contexts();
+  readonly contexts = new Contexts(this.growth);
   readonly clock: Clock;
   readonly functions = new Functions(this);
   readonly outside: Outside;
