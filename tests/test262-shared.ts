@@ -546,7 +546,7 @@ async function runFixtureGraphInProcess({
       // worker would give it — a fresh instance per test, so
       // interpreter globals never leak between fixtures.
       const instance = await instantiateTest262Module(result.binary, importObj as any, {
-        target: target,
+        target,
         providerLabel: RUNTIME_EVAL_PROVIDER_LABEL,
       });
       fixtureInstance = instance;
