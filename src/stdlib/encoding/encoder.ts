@@ -2,7 +2,7 @@
 /** (#9339) `TextEncoder` of the global object. */
 import { utf8Bytes } from "./utf8.js";
 
-globalThis.TextEncoder = class TextEncoder {
+class TextEncoder {
   readonly encoding = "utf-8";
 
   encode(text = ""): Uint8Array {
@@ -23,4 +23,6 @@ globalThis.TextEncoder = class TextEncoder {
     }
     return { read, written };
   }
-} as never;
+}
+// As in Node, a loop over the global object does not see it.
+Object.defineProperty(globalThis, "TextEncoder", { value: TextEncoder, writable: true, configurable: true });

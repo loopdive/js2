@@ -71,6 +71,14 @@ const isNewObject = (value: ts.Expression): boolean =>
   ts.isArrayLiteralExpression(value) ||
   ts.isNewExpression(value);
 
+/** The variables that the static blocks of the classes in `node` set: `static { isKeyObject = (key) => #slots in key; }`. */
+function setByClasses(node: ts.Node, isInBlock = false): string[] {
+  const own = isInBlock && isAssignment(node) && ts.isIdentifier(node.left) ? [node.left.text] : [];
+  const isBlock = isInBlock || ts.isClassStaticBlockDeclaration(node);
+  ts.forEachChild(node, (child) => void own.push(...setByClasses(child, isBlock)));
+  return own;
+}
+
 /** What `node` asks for as `internalBinding('x')`, or `library.internalBinding("x")` in js2's own part. */
 function askedBinding(node: ts.Node): string | undefined {
   if (!ts.isCallExpression(node)) return undefined;
@@ -79,6 +87,19 @@ function askedBinding(node: ts.Node): string | undefined {
   if (!ts.isIdentifier(callee) || callee.text !== "internalBinding") return undefined;
   const [name] = given;
   return name && ts.isStringLiteralLike(name) ? name.text : ANY_BINDING;
+}
+
+/** The texts of a list of string literals, or undefined for anything else. */
+const literalTexts = (list: ts.Expression | undefined): string[] | undefined =>
+  list && ts.isArrayLiteralExpression(list) && list.elements.every(ts.isStringLiteralLike)
+    ? list.elements.map((element) => (element as ts.StringLiteral).text)
+    : undefined;
+
+/** The parts of `whole` beside `part`: the targets of an assignment, the callee of a call. */
+function beside(whole: ts.Node, part: ts.Node): ts.Node[] {
+  if (whole === part) return [];
+  const isAround = whole.pos <= part.pos && part.end <= whole.end;
+  return isAround ? whole.getChildren().flatMap((child) => beside(child, part)) : [whole];
 }
 
 class Outliner {
@@ -116,6 +137,7 @@ class Outliner {
     for (const node of nodes) this.scan(node, uses);
     const unit = { range, uses, within };
     this.units.push(unit);
+    for (const name of nodes.flatMap((node) => setByClasses(node))) Outliner.file(this.byName, name, unit);
     return unit;
   }
 
@@ -134,6 +156,9 @@ class Outliner {
       const [first] = declarations;
       const { name: pattern, initializer: value } = first!;
       const isSeparable = declarations.length === 1 && value !== undefined && !hasFallback(value);
+      const isExports = isSeparable && ts.isIdentifier(pattern) && this.modules.moduleOf(pattern) === this.id;
+      // `const posix = { … }` behind `module.exports = posix`, `const QueryString = module.exports = { … }`
+      if (isExports && this.exportedObject(statement, this.ownValue(value))) return;
       if (isSeparable && ts.isObjectBindingPattern(pattern) && takenMembers(pattern) !== "all")
         this.destructuring(statement, pattern, value);
       else {
@@ -177,9 +202,10 @@ class Outliner {
     const expression = ts.isExpressionStatement(statement) ? statement.expression : undefined;
     if (expression && isAssignment(expression) && isModuleExports(expression.left)) {
       const { right } = expression;
-      if (ts.isObjectLiteralExpression(right) && this.exportedObject(statement, right)) return;
+      if (this.exportedObject(statement, this.ownValue(right))) return;
       if (ts.isIdentifier(right)) this.membersThatAre(right.text).forEach((member) => this.itself.add(member));
     }
+    if (expression && this.definedExports(statement, expression)) return;
     const unit = this.unit(statement, [statement]);
     const code = expression && this.errorCode(expression);
     const changed = expression && this.changed(expression);
@@ -188,16 +214,42 @@ class Outliner {
     else this.effects.push(unit);
   }
 
-  /** `module.exports = { a, b() {} }`, unless its members ask for each other through `this`. */
-  private exportedObject(statement: ts.Statement, object: ts.ObjectLiteralExpression): boolean {
+  /** What the exports are: `{ … }` of `module.exports = fs = { … }`, where `fs` is a name for them. */
+  private ownValue(value: ts.Expression): ts.Expression {
+    return isAssignment(value) && this.modules.moduleOf(value.left) === this.id ? this.ownValue(value.right) : value;
+  }
+
+  /**
+   * `ObjectDefineProperties(module.exports, { a: { get } })` and `defineLazyProperties(module.exports, 'x', ['a'])`,
+   * which make members of the exports.
+   */
+  private definedExports(statement: ts.Statement, expression: ts.Expression): boolean {
+    if (!ts.isCallExpression(expression)) return false;
+    const [target, ...given] = expression.arguments;
+    if (!target || this.modules.moduleOf(target) !== this.id) return false;
+    const callee = expression.expression.getText();
+    if (callee === "ObjectDefineProperties") return this.exportedObject(statement, given[0]!);
+    const names = callee === "defineLazyProperties" ? literalTexts(given[1]) : undefined;
+    if (names === undefined) return false;
+    const unit = this.unit(statement, [statement]);
+    for (const name of names) Outliner.file(this.exports, name, unit);
+    return true;
+  }
+
+  /**
+   * The members of `object` in `module.exports = { a, b() {} }`, unless it is no literal or they ask for each other
+   * through `this`.
+   */
+  private exportedObject(statement: ts.Statement, object: ts.Expression): boolean {
+    if (!ts.isObjectLiteralExpression(object)) return false;
     const usesThis = (node: ts.Node): boolean =>
       node.kind === ts.SyntaxKind.ThisKeyword || (ts.forEachChild(node, usesThis) ?? false);
     if (object.properties.some(ts.isSpreadAssignment) || usesThis(object)) return false;
     const named = object.properties.filter(({ name }) => name && !ts.isComputedPropertyName(name));
-    const whole = this.unit(
-      statement,
-      object.properties.filter((property) => !named.includes(property)),
-    );
+    const whole = this.unit(statement, [
+      ...beside(statement, object),
+      ...object.properties.filter((property) => !named.includes(property)),
+    ]);
     this.effects.push(whole);
     for (const property of named) {
       const name = property.name as ts.Identifier | ts.StringLiteral;
@@ -218,9 +270,10 @@ class Outliner {
     });
   }
 
-  /** `module.exports.x` and `exports.x`. */
+  /** `module.exports.x`, `exports.x` and, where `fs` is a name for the exports, `fs.x`. */
   private exportedMember(target: ts.Expression): string | undefined {
-    return ts.isPropertyAccessExpression(target) && isModuleExports(target.expression) ? target.name.text : undefined;
+    if (!ts.isPropertyAccessExpression(target)) return undefined;
+    return this.modules.moduleOf(target.expression) === this.id ? target.name.text : undefined;
   }
 
   private errorCode(expression: ts.Expression): string | undefined {
@@ -238,6 +291,8 @@ class Outliner {
       targets.push(...value.arguments.slice(0, 1));
     const changed = targets.map((target) => {
       const member = this.exportedMember(target);
+      // For Node's other files, which read it from where the object is made: `Stream._isUint8Array`.
+      if (member?.startsWith("_")) return undefined;
       if (member !== undefined && isAssignment(expression)) return [this.exports, member] as const;
       let root = target;
       while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = root.expression;
@@ -281,14 +336,10 @@ class Outliner {
   private lazyExports(node: ts.Node, uses: Uses): void {
     if (!ts.isCallExpression(node) || node.expression.getText() !== "defineLazyProperties") return;
     const [, id, members] = node.arguments;
-    if (id && ts.isStringLiteralLike(id))
-      addUse(
-        uses.modules,
-        id.text,
-        members && ts.isArrayLiteralExpression(members) && members.elements.every(ts.isStringLiteralLike)
-          ? new Set(members.elements.map((member) => (member as ts.StringLiteral).text))
-          : "all",
-      );
+    if (id && ts.isStringLiteralLike(id)) {
+      const names = literalTexts(members);
+      addUse(uses.modules, id.text, names ? new Set(names) : "all");
+    }
   }
 }
 

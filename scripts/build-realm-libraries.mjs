@@ -91,7 +91,12 @@ const LIBRARIES = {
     WEB_STREAMS: ["streams"],
     WEB_BLOBS: ["blob"],
     WEB_FORMS: ["form-data"],
-    WEB_CRYPTO: ["digests", "crypto"],
+    WEB_CRYPTO: [
+      ...["random", "equal-bytes", "block-hasher", "constants", "sha1", "sha256", "hmac"].map(
+        (name) => `../cryptography/${name}`,
+      ),
+      "crypto",
+    ],
     WEB_MESSAGES: ["body", "request", "response"],
   },
   lockdown: { LOCKDOWN: ["realm", "harden", "options", "tame", "index"] },
@@ -99,6 +104,7 @@ const LIBRARIES = {
     MEMORY: ["memory"],
     TEXT: ["../encoding/utf8", "text-coding"],
     STREAMS: ["streams"],
+    PLACES: ["places"],
     FILES: ["files"],
     ENVIRONMENT: ["environment"],
     ENDING: ["ending"],

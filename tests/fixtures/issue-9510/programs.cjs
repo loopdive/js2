@@ -185,7 +185,33 @@ module.exports = (http) => ({
     response.end("x");
     seen.push(response.write("y", (error) => seen.push(`written ${error.code}`)));
   },
+  "last-answer"(request, response) {
+    seen = [];
+    for (const name of ["aborted", "error", "end", "close"]) request.on(name, () => seen.push(name, request.complete));
+    response.setHeader("Connection", "close");
+    response.end("x");
+  },
+  async "read-after-answer"(request, response) {
+    seen = [];
+    response.setHeader("Connection", "close");
+    response.end("x");
+    for await (const part of request) seen.push(part.toString());
+    seen.push("read");
+  },
   seen: (request, response) => response.end(JSON.stringify(seen)),
+  "body-once"(request, response) {
+    let text = "";
+    request.once("data", (part) => (text += part));
+    request.on("end", () => response.end(text));
+  },
+  "wrong-status-code"(request, response) {
+    response.statusCode = 99;
+    const thrown = outcome(() => response.end("x"), response);
+    response.statusCode = 200;
+    response.end(thrown);
+  },
+  "error-nobody-hears": (request, response) =>
+    response.end(outcome(() => request.socket.server.emit("error", new TypeError("a")), response)),
   emitter(request, response) {
     let count = 0;
     const listener = () => count++;

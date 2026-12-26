@@ -20,10 +20,12 @@ function __js2b_environ_sizes_get(count: number, _size: number): number {
 function hostTexts(what: string, errno: number, fill: (places: number, bytes: number) => number): string[] {
   check(errno, what);
   const [count, size] = [__js2b_load_word(WORDS), __js2b_load_word(WORDS + 4)];
+  // Node's host answers an error to a question for no texts.
+  if (count === 0) return [];
   const bytes = BYTES + 4 * count;
   if (4 * count + size > BYTES_SIZE) throw new RangeError(`${what} has ${size} bytes, more than there is room for`);
   check(fill(BYTES, bytes), what);
-  return count === 0 ? [] : decode(loadBytes(bytes, size - 1)).split("\0");
+  return decode(loadBytes(bytes, size - 1)).split("\0");
 }
 
 let heldArguments: string[] | undefined;

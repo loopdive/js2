@@ -70,6 +70,8 @@ function makeEmitter() {
   };
   Emitter.prototype.emit = function (name, ...args) {
     const entries = entriesOf(this, name);
+    // It ends the program where nobody listens.
+    if (entries.length === 0 && name === "error") throw args[0];
     for (let index = 0; index < entries.length; index++) taken(this, name, entries[index]).apply(this, args);
     return entries.length > 0;
   };
@@ -83,9 +85,4 @@ function makeEmitter() {
 const Emitter = makeEmitter();
 const ServerEmitter = makeEmitter();
 
-/** The event `error`, which ends the program where nobody listens. */
-function emitError(emitter, error) {
-  if (!emitter.emit("error", error)) throw error;
-}
-
-module.exports = { Emitter, ServerEmitter, emitError };
+module.exports = { Emitter, ServerEmitter };

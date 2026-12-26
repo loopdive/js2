@@ -3,26 +3,16 @@
 /**
  * The files of a program without a system, as Linux keeps them on a `tmpfs`: they are there while the program runs, and
  * nothing outside of it sees them. Its only user is root, so that no permission stops it. An operation that Linux
- * refuses throws a `Refusal` with the name of the error.
+ * refuses throws a `Refusal`.
  */
 const { fs: constants } = requireBuiltin.library.internalBinding("constants");
-const { S_IFMT, S_IFDIR, S_IFREG, S_IFLNK, S_IFSOCK } = constants;
+const nodes = requireBuiltin.library.internalBinding("fs/nodes");
+const { BLOCK_SIZE, SECTOR_SIZE, MOST_LINKS, refuse, typeOf, isDirectory, isLink, textOf, namesIn } = nodes;
+const { S_IFDIR, S_IFREG, S_IFLNK, S_IFSOCK } = constants;
 const { O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_EXCL, O_TRUNC, O_APPEND, O_DIRECTORY, O_NOFOLLOW } = constants;
 const O_ACCMODE = O_WRONLY | O_RDWR;
-const MOST_LINKS = 40;
 const LONGEST_NAME = 255;
-const BLOCK_SIZE = 4096;
-const SECTOR_SIZE = 512;
-
-class Refusal {
-  constructor(code) {
-    this.code = code;
-  }
-}
-
-function refuse(code) {
-  throw new Refusal(code);
-}
+const TMPFS_MAGIC = 0x01021994;
 
 /** A moment as the seconds and nanoseconds of a `timespec`. */
 function timespec(seconds) {
@@ -39,6 +29,7 @@ let nodeCount = 0;
 function makeNode(type, permissions, content) {
   const time = now();
   return {
+    device: 1,
     number: ++nodeCount,
     mode: type | permissions,
     uid: 0,
@@ -55,9 +46,6 @@ function makeNode(type, permissions, content) {
 const withoutMask = (mode) => mode & 0o7777 & ~requireBuiltin.library.fileMask;
 const makeDirectory = (mode) => makeNode(S_IFDIR, mode, { entries: new Map() });
 const makeFile = (mode, bytes = new Uint8Array(0)) => makeNode(S_IFREG, mode, { bytes, size: bytes.length });
-const typeOf = (node) => node.mode & S_IFMT;
-const isDirectory = (node) => typeOf(node) === S_IFDIR;
-const isLink = (node) => typeOf(node) === S_IFLNK;
 
 function touch(node, ...times) {
   const time = now();
@@ -98,16 +86,13 @@ function take(directory, name) {
   tell(node, "rename");
 }
 
-const textOf = (path) => (typeof path === "string" ? path : requireBuiltin("buffer").Buffer.from(path).toString());
 function absolutePath(path) {
-  const text = textOf(path);
-  if (text === "") refuse("ENOENT");
+  const text = textOf(path) || refuse("ENOENT");
   return text.startsWith("/") ? text : `${requireBuiltin.library.process.cwd()}/${text}`;
 }
 const byteLength = (text) => requireBuiltin("buffer").Buffer.byteLength(text);
 const isTooLong = (name) =>
   name.length > LONGEST_NAME || (3 * name.length > LONGEST_NAME && byteLength(name) > LONGEST_NAME);
-const namesIn = (path) => path.split("/").filter((name) => name !== "" && name !== ".");
 
 /**
  * Where `path` leads: the names from the root (`trail`, each with its node) to the last one, whose node is missing where
@@ -209,13 +194,10 @@ function openNode(node, flags) {
 const openFile = (descriptor) => opened[descriptor] ?? refuse("EBADF");
 const isWritable = ({ flags }) => (flags & O_ACCMODE) !== O_RDONLY;
 
-/** The state of `node` in the order of `StatsBase` (`FsStatsOffset`), as `TypedArray` holds it. */
 function statsOf(node, isBigint) {
   const size = node.size ?? (isLink(node) ? byteLength(node.target) : BLOCK_SIZE);
   const blocks = node.size === undefined ? 0 : Math.ceil(size / BLOCK_SIZE) * (BLOCK_SIZE / SECTOR_SIZE);
-  const fields = [1, node.mode, node.links, node.uid, node.gid, 0, BLOCK_SIZE, node.number, size, blocks];
-  fields.push(...node.accessed, ...node.modified, ...node.changed, ...node.born);
-  return isBigint ? BigInt64Array.from(fields, BigInt) : Float64Array.from(fields);
+  return nodes.statsOf(node, size, blocks, isBigint);
 }
 
 function removeEntry({ parent, name }) {
@@ -224,15 +206,12 @@ function removeEntry({ parent, name }) {
 }
 
 Object.assign(module.exports, {
-  Refusal,
-  textOf,
   watchers,
   statsOf,
   remove: (path) => removeEntry(existingEntryAt(path)),
 
-  directoryTypes: { S_IFDIR, S_IFLNK, S_IFSOCK },
-  typeOf,
-  BLOCK_SIZE,
+  hasStandardStreams: false,
+  systemType: TMPFS_MAGIC,
 
   stat: (path, isFollowed) => existing(path, isFollowed).node,
   realpath: (path) => nameOf(existing(path)),
@@ -261,11 +240,11 @@ Object.assign(module.exports, {
 
   /** The first of the directories it made, or undefined where all of them were there. */
   mkdirAll(path, mode) {
-    const names = namesIn(absolutePath(path));
+    const text = textOf(path) || refuse("ENOENT");
+    const names = namesIn(text);
     let first;
-    let made = "";
-    for (const [index, name] of names.entries()) {
-      made += `/${name}`;
+    for (const index of names.keys()) {
+      const made = `${text.startsWith("/") ? "/" : ""}${names.slice(0, index + 1).join("/")}`;
       const { node } = find(made);
       if (node === undefined) {
         // A link that leads nowhere.
@@ -349,6 +328,9 @@ Object.assign(module.exports, {
   },
 
   statOf: (descriptor) => openFile(descriptor).node,
+
+  /** Nothing waits to be written. */
+  sync: (descriptor) => void openFile(descriptor),
 
   /** Fills `target` from `position`, or from where the last operation ended, and says how many bytes it was. */
   read(descriptor, target, position) {
