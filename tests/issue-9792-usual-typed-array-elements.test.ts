@@ -8,7 +8,9 @@ import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 it("shares the arms of every element type between the accesses of one element", async () => {
-  const source = `function copy(o, i) { o[i] = o[i + 1]; }\ncopy(new Uint8Array(2), 0); var out = "";`;
+  // Called with one kind of array only, `copy` is compiled for it and asks no shared function.
+  const source = `function copy(o, i) { o[i] = o[i + 1]; }
+copy(new Uint8Array(2), 0); copy([1, 2], 0); var out = "";`;
   const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const names = watFunctionNames(result.wat!);
