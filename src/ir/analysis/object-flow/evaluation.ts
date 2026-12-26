@@ -321,7 +321,7 @@ export class Evaluation {
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
     if (node.text === "undefined") return UNDEFINED;
-    if (node.text === "arguments" && this.place.own && !this.names.isGlobalWritten(node.text))
+    if (node.text === "arguments" && this.place.own && !this.flow.outside.isGlobalWritten(node.text))
       return only(this.place.own.all);
     this.flow.audit?.use(node.text, node);
     const builtIn = this.flow.builtIns.global(node.text);
@@ -329,7 +329,7 @@ export class Evaluation {
     const declaration = symbol?.valueDeclaration;
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
-    const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
+    const isWritten = isDeclared || this.names.isDynamic || this.flow.outside.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
     return builtIn ?? this.names.undeclared(symbol, node);
   }
