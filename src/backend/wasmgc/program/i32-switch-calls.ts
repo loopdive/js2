@@ -26,20 +26,21 @@ function switchesOn(ops: NeutralInstr[], key: number): boolean {
   return branch?.op === "br_table" && branch.targets.length >= 4;
 }
 
-/** How many instructions {@link switchKey} spans. */
-export const SWITCH_KEY_LENGTH = 11;
-
-/** What turns the f64 on the stack into the key of a `switch` over integers: `miss`, which no case has, for any other. */
+/**
+ * What turns the f64 on the stack into the key of a `switch` over integers: `miss`, which no case has, for any other. The
+ * code leaves the f64 in `number` and its integer in `integer`, and the program may read both later.
+ */
 export function switchKey(ops: readonly NeutralInstr[], start: number) {
-  const [number, read, trunc, integer, value, miss, lhs, rhs, promote, exact, select] = ops.slice(
-    start,
-    start + SWITCH_KEY_LENGTH,
-  );
+  const [number, read, trunc, integer] = ops.slice(start, start + 4);
   if (number?.op !== "local.set" || !local(read, number.index) || trunc?.op !== "i32.trunc_sat_f64_s") return;
-  if (integer?.op !== "local.set" || !local(value, integer.index) || miss?.op !== "i32.const") return;
+  if (integer?.op !== "local.set" && integer?.op !== "local.tee") return;
+  const test = start + (integer.op === "local.tee" ? 4 : 5);
+  if (integer.op === "local.set" && !local(ops[test - 1], integer.index)) return;
+  const [miss, lhs, rhs, promote, exact, select] = ops.slice(test, test + 6);
+  if (miss?.op !== "i32.const") return;
   if (!local(lhs, number.index) || !local(rhs, integer.index) || promote?.op !== "f64.convert_i32_s") return;
   if (exact?.op !== "f64.eq" || select?.op !== "select") return;
-  return { number, integer, miss: miss.value };
+  return { number: number.index, integer: integer.index, miss: miss.value, end: test + 5 };
 }
 
 /** Authenticate the entire Number-only selector. The body must not observe its temporary Locals. */
@@ -66,20 +67,20 @@ function switchEntry(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, calls: Ta
     return;
   const from = check.then[0];
   const found = switchKey(check.then, 1);
-  const store = check.then[1 + SWITCH_KEY_LENGTH];
-  if (check.then.length !== 2 + SWITCH_KEY_LENGTH || !local(from, payload.index) || found?.miss !== miss.value) return;
-  if (store?.op !== "local.set" || store.index !== key.index) return;
+  if (!local(from, payload.index) || found?.miss !== miss.value) return;
+  const store = check.then[found.end + 1];
+  if (check.then.length !== found.end + 2 || store?.op !== "local.set" || store.index !== key.index) return;
   const { number, integer } = found;
 
   const prefix = ops.slice(0, 8);
   const suffix = ops.slice(8);
-  const scratch = new Set([save.index, payload.index, number.index, integer.index]);
+  const scratch = new Set([save.index, payload.index, number, integer]);
   const count = sig.params.length;
   const kinds = [
     [save.index, "anyref"],
     [payload.index, "f64"],
-    [number.index, "f64"],
-    [integer.index, "i32"],
+    [number, "f64"],
+    [integer, "i32"],
     [key.index, "i32"],
     [copyKey.index, "i32"],
   ] as const;

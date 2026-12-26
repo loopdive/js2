@@ -2,16 +2,20 @@
 //
 // (#9558) A Number that is a small integer stays one: positions and code units are moved by a constant, read from a text
 // and used as an index without becoming an f64 in between. Every other value takes the code that was there before.
-import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const as n,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { int32CoercionEnd } from "../lowering/wasm-int32-coercion.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { sameLocal } from "./operand-start.js";
-import { SWITCH_KEY_LENGTH, switchKey } from "./i32-switch-calls.js";
-import { integerLocals, isSmallConstant } from "./integer-locals.js";
+import { switchKey } from "./i32-switch-calls.js";
+import { conversionAt, integerLocals, isSmallConstant } from "./integer-locals.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
 
 type Ops = readonly NeutralInstr[];
@@ -41,10 +45,15 @@ function smallOperand(ops: Ops, start: number, choices: ReadonlySet<number>) {
   return;
 }
 
-/** The last position of the code at `start` that takes an f64 for the i32 it is, where it is one. */
-function integerUseEnd(ops: Ops, start: number): number | undefined {
-  if (ops[start]?.op === "i32.trunc_sat_f64_s") return start;
-  return int32CoercionEnd(ops, start) ?? (switchKey(ops, start) && start + SWITCH_KEY_LENGTH - 1);
+/** The use at `start` that takes an f64 for the i32 it is, where it is one. */
+function integerUse(ops: Ops, start: number): Use | undefined {
+  const conversion = conversionAt(ops, start);
+  if (conversion) return { end: start + conversion.length - 1, small: () => [], result: "i32" };
+  const key = switchKey(ops, start);
+  if (!key) return;
+  const { end, number, integer } = key;
+  const small = () => [tee(integer), get(integer), { op: "f64.convert_i32_s" } as const, set(number)];
+  return { end, small, result: "i32" };
 }
 
 /**
@@ -52,8 +61,8 @@ function integerUseEnd(ops: Ops, start: number): number | undefined {
  * integer, or a sum with one as a value.
  */
 function useOf(ops: Ops, start: number, native: NumericProjection, choices: ReadonlySet<number>): Use | undefined {
-  const integerEnd = integerUseEnd(ops, start);
-  if (integerEnd !== undefined) return { end: integerEnd, small: () => [], result: "i32" };
+  const integer = integerUse(ops, start);
+  if (integer) return integer;
   const operand = smallOperand(ops, start, choices);
   if (!operand) return;
   const { end, load } = operand;
@@ -149,13 +158,15 @@ function keepsSmallIntegers(
     for (let i = 0; i < ops.length; i++) {
       const [op, next] = [ops[i]!, ops[i + 1]];
       const toInteger = next?.op === "i32.trunc_sat_f64_s";
-      const integerEnd = op.op === "f64.convert_i32_s" ? integerUseEnd(ops, i + 1) : undefined;
+      const integer = op.op === "f64.convert_i32_s" ? integerUse(ops, i + 1) : undefined;
       const read = useOfRead(ops, i, native, choices);
       if (native.isCodeUnitAt(op) && (toInteger || native.isBox(next))) {
         out.push(native.codeUnitAs(toInteger ? "integer" : "box"));
         i++;
-      } else if (integerEnd !== undefined) i = integerEnd;
-      else if (read) {
+      } else if (integer) {
+        out.push(...integer.small());
+        i = integer.end;
+      } else if (read) {
         const { branch, end } = read;
         out.push({ ...branch, else: [...child(branch.else), ...ops.slice(i + 1, end + 1)] });
         i = end;

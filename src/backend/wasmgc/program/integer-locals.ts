@@ -55,7 +55,7 @@ function targetOf(ops: Ops, i: number, target: number | undefined): number | und
 }
 
 /** What turns the f64 before `start` into an i32: an index, or the operand of a bitwise operation. */
-function conversionAt(ops: Ops, start: number): Ops | undefined {
+export function conversionAt(ops: Ops, start: number): Ops | undefined {
   if (ops[start]?.op === "i32.trunc_sat_f64_s") return ops.slice(start, start + 1);
   const end = int32CoercionEnd(ops, start);
   return end === undefined ? undefined : ops.slice(start, end + 1);
@@ -66,11 +66,11 @@ function integerCandidates(fn: WasmFunction<NeutralInstr>, params: number) {
   const f64s = new Set(fn.locals.flatMap(({ type }, i) => (type.kind === "f64" ? [params + i] : [])));
   /** The conversion that all reads of a local go through. */
   const conversions = new Map<number, Ops>();
-  const indices = new Set(f64s);
+  const converted = new Set(f64s);
   const choices = new Set(f64s);
   const visits = new Map<Ops, number>();
   const exclude = (local: number) => {
-    indices.delete(local);
+    converted.delete(local);
     choices.delete(local);
   };
   const visit = (ops: Ops, target: number | undefined): void => {
@@ -83,17 +83,17 @@ function integerCandidates(fn: WasmFunction<NeutralInstr>, params: number) {
       if (!before && isIdlePair(ops, i, target)) break;
       if (op.op === "local.tee" || (before && (op.op === "local.get" || op.op === "local.set"))) exclude(op.index);
       if (op.op === "local.set" && !isChoice(ops[i - 1])) choices.delete(op.index);
-      if (op.op === "local.get" && indices.has(op.index)) {
+      if (op.op === "local.get" && converted.has(op.index)) {
         const conversion = conversionAt(ops, i + 1);
-        const known = conversions.get(op.index) ?? conversion;
-        if (conversion && conversion.length === known!.length) conversions.set(op.index, conversion);
-        else indices.delete(op.index);
+        const known = conversions.get(op.index);
+        if (conversion && (!known || known[0]!.op === conversion[0]!.op)) conversions.set(op.index, conversion);
+        else converted.delete(op.index);
       }
       walkChildren(op, (child) => visit(child, targetOf(ops, i, target)));
     }
   };
   if (f64s.size) visit(fn.body, undefined);
-  for (const local of conversions.keys()) if (!indices.has(local) || choices.has(local)) conversions.delete(local);
+  for (const local of conversions.keys()) if (!converted.has(local) || choices.has(local)) conversions.delete(local);
   return { conversions, choices };
 }
 

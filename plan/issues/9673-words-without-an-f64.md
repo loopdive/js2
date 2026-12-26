@@ -47,3 +47,12 @@ Base: PR 9356 with #9597, #9614 and main (`fbdb2097e2`), 2026-12-26, 4-core clou
   776 to 763 ms (seven processes). About 2 %, near the noise.
 - `pnpm run check:speed`: all between 1.04 times as fast and 1.01 times as long.
 - Tried and dropped: asking for ordinary objects first in ToBoolean brought nothing.
+
+## Review
+
+An independent review (2026-12-26, fresh context, diff and plan) compared about 400 functions with node and found one wrong
+result: the shorter way of a `switch` skipped the stores to the local of the key, which is the program's own variable in
+`const y = +x; switch (y) { case 1: r += y; }`. It now writes both locals; a row covers the variable read in and after the
+`switch`, in loops and blocks. Also done after it: the key is found with `local.tee` too, so functions that switch at their top
+level take the shorter way; one recogniser of conversions for both passes; stale comments and names of the removed f64 local;
+a check that a `switch` takes the integer. Evaluation order, ToInt32 at all edges and the retyped locals held.

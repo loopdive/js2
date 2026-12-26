@@ -100,7 +100,6 @@ function emitWordOperation<S>(instr: BinaryInstr, word: WordOperation, ctx: IrBo
   const emitWord = (operand: IrValueId): void => {
     ctx.emitValue(operand, out);
     if (isI32(ctx.tryTypeOf(operand))) return;
-    // ToInt32 takes an f64 (#1303).
     ctx.coerceToF64ForBitwise(operand, out);
     emitJsToInt32(emitter, out, ctx.ensureJsBitwiseTmp, ctx.ensureJsBitwiseI64Scratch);
   };

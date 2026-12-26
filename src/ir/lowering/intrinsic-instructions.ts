@@ -65,15 +65,8 @@ export function emitIntrinsicInstr<S>(
   ctx: IrBodyLoweringContext<S>,
   out: S,
 ): void {
-  const {
-    func,
-    resolver,
-    emitter,
-    emitValue,
-    ensureJsBitwiseRhsI32,
-    ensureJsBitwiseI64Scratch,
-    ensureMathMinMaxScratch,
-  } = ctx;
+  const { func, resolver, emitter, emitValue, ensureMathImulRhs, ensureJsBitwiseI64Scratch, ensureMathMinMaxScratch } =
+    ctx;
 
   emitPreparedIntrinsic(
     instr,
@@ -94,7 +87,7 @@ export function emitIntrinsicInstr<S>(
           emitWasmMathClz32(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch());
           return;
         case "math.imul":
-          emitWasmMathImul(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch(), ensureJsBitwiseRhsI32());
+          emitWasmMathImul(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch(), ensureMathImulRhs());
           return;
         case "math.max":
         case "math.min":

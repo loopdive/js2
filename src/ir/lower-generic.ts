@@ -627,20 +627,9 @@ export function lowerIrFunctionBody<S, Slot>(
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
-  // Slice 11 (#1169n) — JS bitwise ops need TWO scratch f64 locals:
-  //   - $js_bitwise_rhs: stash the right operand while we apply
-  //     ToInt32 to the left.
-  //   - $js_bitwise_tmp: scratch slot used INSIDE `emitJsToInt32` to
-  //     duplicate the truncated value for modulo reduction.
-  // Both are allocated lazily; one pair per function, reused across
-  // every bitwise op in the body.
-  //
-  // #1126 Stage 3 — when one operand of a bitwise op is already
-  // i32-typed in the IR, we need a SECOND rhs slot of i32 type for
-  // those calls. This keeps the f64-rhs slot reusable for legacy paths
-  // and avoids type-mismatched local stores. Both slots are allocated
-  // lazily on first use of their type.
-  let jsBitwiseRhsIdxI32: number | null = null;
+  // Slice 11 (#1169n) — scratch locals of the word operations, one of each per function, allocated on first use: the right
+  // operand of `Math.imul`, and the truncated value that `emitJsToInt32` reads twice.
+  let mathImulRhsIdx: number | null = null;
   let jsBitwiseTmpIdx: number | null = null;
   let mathMinMaxScratch: WasmMathMinMaxScratch | null = null;
   let dateSnapshotScratch: { timestamp: number; packed: number; year: number } | null = null;
@@ -729,13 +718,13 @@ export function lowerIrFunctionBody<S, Slot>(
     }
     return jsBitwiseI64Scratch;
   };
-  const ensureJsBitwiseRhsI32 = (): number => {
-    if (jsBitwiseRhsIdxI32 === null) {
-      jsBitwiseRhsIdxI32 = func.params.length + locals.length;
+  const ensureMathImulRhs = (): number => {
+    if (mathImulRhsIdx === null) {
+      mathImulRhsIdx = func.params.length + locals.length;
       const type: ValType = { kind: "i32" };
-      locals.push({ name: "$js_bitwise_rhs_i32", type, logicalType: { kind: "val", val: type } });
+      locals.push({ name: "$math_imul_rhs", type, logicalType: { kind: "val", val: type } });
     }
-    return jsBitwiseRhsIdxI32;
+    return mathImulRhsIdx;
   };
   const ensureMathMinMaxScratch = (): WasmMathMinMaxScratch => {
     if (mathMinMaxScratch === null) {
@@ -1300,7 +1289,7 @@ export function lowerIrFunctionBody<S, Slot>(
     ctrlStack,
     dynamicScratch,
     ensureJsBitwiseTmp,
-    ensureJsBitwiseRhsI32,
+    ensureMathImulRhs,
     ensureJsBitwiseI64Scratch,
     ensureMathMinMaxScratch,
     ensureDateSnapshotScratch,

@@ -58,11 +58,12 @@ each(function (x) { return x >= 1 && x <= 64; }); each(function (x) { return x <
 each(function (x) { return x >= 1 && x <= 1073741823 && x !== 3; }); each(function (x) { var y = +x; return y >= 0 && y < 2; });`,
   ],
   [
-    "every kind of value is true or false",
-    `function P() {} values.push(new P(), Object.create(null), function () {}, new Boolean(false), new String(""), /x/, new Date(NaN), new Proxy({}, {}),
-  0n, -5n, 1n << 70n, "0", new Map(), Math, Symbol.iterator, [][0], new Uint8Array(0));
-each(function (x) { return x ? 1 : 2; }); each(function (x) { return !x; }); each(function (x, y) { return show(typeof (x && y)); });
-each(function (x) { var n = 0; while (x && n < 2) n++; return n; });`,
+    "a variable that a switch reads is read again",
+    `each(function (x) { var r = 0; for (var i = 0; i < 2; i++) { const y = +x; switch (y) { case 0: case 1: case 2: case 3: case 64: r += y; } r += "," + y; } return r; });
+each(function (x) { if (x !== null) { let y = +x; switch (y) { case 0: return y; case 1: return "b" + y; case 2: y++; case 3: return y; case 5: return "e"; } return "z" + y; } });
+each(function (x) { var o = { k: x }, r = ""; for (var i = 0; i < 2; i++) { const y = +o.k; switch (y) { case 1: r += y; case 2: r += "b" + y; break; case 3: case 4: r += y; default: r += "d" + y; } } return r; });
+each(function (x) { const y = +x; switch (y) { case 0: case 1: case 2: case 3: return -y; } return y; });
+each(function (x) { var y; switch (y = +x) { case 0: case 1: case 2: case 3: case 4: y += 0.5; } return y; });`,
   ],
 ];
 
@@ -77,12 +78,14 @@ describe("#9673 bitwise operations, switches and range tests without an f64", ()
     "a small integer reaches the operation as an i32",
     async () => {
       const source = `var out = ""; function word(x) { return x & 64; } function inside(x) { return x >= 48 && x <= 57; }
-[1, 50, "5"].forEach(function (v) { out += word(v) + String(inside(v)); });`;
+function choice(x) { switch (x) { case 0: return "a"; case 1: return "b"; case 2: return "c"; case 3: return "d"; } return "z"; }
+[1, 50, "5"].forEach(function (v) { out += word(v) + String(inside(v)) + choice(v); });`;
       const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
       // `ref.cast (ref i31); i31.get_s` ends the shorter way of the one, and comes right before the comparison of the other.
       expect(watFunction(result.wat!, "word")).toMatch(/i31\.get_s\s*\)\s*\(else/);
       expect(watFunction(result.wat!, "inside").match(/i31\.get_s\s+i32\.const \d+\s+i32\.[gl]e_s/g)).toHaveLength(2);
+      expect(watFunction(result.wat!, "choice")).toMatch(/i31\.get_s\s+local\.tee \d+\s+local\.get/);
     },
     SLOW,
   );
