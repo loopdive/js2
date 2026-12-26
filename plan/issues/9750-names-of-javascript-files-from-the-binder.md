@@ -55,9 +55,13 @@ Measured on 2026-12-26 on top of #9554 (5a9cc42c3), Node 22:
 - All 529 `.js` programs of the corpus compile to the same bytes, and so does Acorn with a driver, in the same time.
 - All 160 `.mjs` and `.cjs` files of those packages, under their own extension: the same symbols, too. A review with fresh
   context had found that `exports.Set = 1` in such a file was taken for a variable `Set`; that is fixed, with tests.
+- A script that declares a function or class with the name of a built-in now uses its own (`function Set() { … } new Set()`,
+  refused before), with tests.
 
 ## Not done
 
 - Members (`Math.floor`), the outer names of imports and exports, the keys of patterns, labels, and `require`, `module`
   and `exports` still go to the checker, and so do globals and `arguments`.
+- What the corpus still asks beyond that (222 programs, 2026-12-26): the types of annotations the compiler declares itself,
+  signatures of declared functions and the types of library declarations.
 - The next change is a table of the built-ins, for globals and their members.

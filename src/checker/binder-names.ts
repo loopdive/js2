@@ -36,11 +36,9 @@ function boundName(
   const key = ts.escapeLeadingUnderscores(name) as string;
   let from: BoundNode | undefined;
   for (let scope = place as BoundNode | undefined; scope; from = scope, scope = scope.parent) {
-    if (!isFile(scope) || ts.isExternalModule(scope) || scope.commonJsModuleIndicator) {
-      const local = scope.locals?.get(key);
-      // Which meanings the target of an import has is known to its own module.
-      if (local && local.flags & (meaning | SymbolFlags.Alias) && !isHiddenFrom(from, local, scope)) return local;
-    }
+    const local = scope.locals?.get(key);
+    // Which meanings the target of an import has is known to its own module.
+    if (local && local.flags & (meaning | SymbolFlags.Alias) && !isHiddenFrom(from, local, scope)) return local;
     if (isFile(scope)) return exportedAs(key, scope, meaning) ?? outside();
     if (name === "arguments" && hasArguments(scope)) return outside();
     if (nameOf(scope) === name && scope.symbol && scope.symbol.flags & meaning) return scope.symbol;

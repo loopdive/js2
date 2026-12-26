@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import { boundNames } from "../src/checker/binder-names.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { standaloneSourceAnalysis } from "../src/compiler/prepared-source-analysis.js";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
+import { laneOptions } from "./helpers/backend-parity.js";
 
 const PROGRAMS: Readonly<Record<string, string>> = {
   "blocks, loops and catch": `let x = 1; { const x = 2; use(x); } for (let x = 0; x < 1; x++) use(x);
@@ -16,7 +18,7 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "names of function and class expressions": `const f = function g(n) { return n ? g(n - 1) : 0; }; const g = class D { static make() { return new D(); } }; export const out = [f, g];`,
   exports: `export var a = 1; export default function named() { return a + named.length; } export class B {} use(B, a); function use() { return arguments.length; }`,
   "leading underscores": `var __proto = 1; function __f() { return __proto; } export const r = __f();`,
-  "a global script": `var shared = 1; function read() { return shared; } read();`,
+  "a global script": `var shared = 1, name = 2; function read() { return shared + name; } function escape() { return read(); } escape();`,
 };
 
 /** A property of `exports` or `this` is no variable: these names stay globals. */
@@ -61,5 +63,23 @@ describe("names of variables", () => {
     expect(wrong).toEqual([]);
     if (ts.isExternalModule(entryFile) && file === "./m.js")
       expect([...asked].filter((name) => name !== "arguments")).toEqual([]);
+  });
+});
+
+describe.each(["wasmgc", "linear"] as const)("a script's own declaration instead of a built-in's on %s", (backend) => {
+  it.each([
+    `function Array() { return { a: 1 }; } if (Array().a !== 1) throw 1;`,
+    `function Set() { this.a = 1; } if (new Set().a !== 1) throw 1;`,
+    `class Map { get() { return 9; } } if (new Map().get() !== 9) throw 1;`,
+  ])("%s", async (source) => {
+    const result = await compileMulti({ "main.js": source }, "main.js", {
+      ...laneOptions(backend),
+      allowJs: true,
+      skipSemanticDiagnostics: true,
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+    });
+    expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
+    expect(() => (exports.__module_init as (() => void) | undefined)?.()).not.toThrow();
   });
 });
