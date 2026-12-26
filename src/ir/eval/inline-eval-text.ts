@@ -10,7 +10,7 @@ import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { convertedFunctionCall } from "./converted-function-call.js";
-import { type EvalRewrite, type InlineEvalFacts, newRewrite } from "./eval-rewrite.js";
+import { callMadeAtScriptStart, type EvalRewrite, type InlineEvalFacts, newRewrite } from "./eval-rewrite.js";
 import { functionThroughCall, mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { functionConstructorCall } from "./function-constructor-calls.js";
 import { functionSubclassEdits } from "./function-subclasses.js";
@@ -77,6 +77,8 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   const madeFunction = (call: ts.CallExpression | ts.NewExpression) =>
     facts.isOnlyScript ? convertedFunctionCall(call, rewrite) : undefined;
   visit(file);
+  for (const body of rewrite.ownEval)
+    edits.push(insertion(body.getStart() + 1, ` var eval = ${callMadeAtScriptStart(rewrite, "() => eval")};`));
   const first = file.statements.find((statement) => !isStringStatement(statement));
   const made = [...edits.map(({ text }) => text), ...rewrite.atScript];
   const start = (made.some(asksForBuiltInEval) ? BUILT_IN_EVAL_CAPTURE : "") + rewrite.atScript.join("");

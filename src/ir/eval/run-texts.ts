@@ -83,7 +83,7 @@ export const textMayName = (text: string, name: string): boolean =>
   text.includes("\\u") || new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}(?![\\w$])`).test(text);
 
 /** The text `node` holds as a string, whole: `"a" + "b"` is `ab`. */
-const heldString = (node: ts.Node): string | undefined =>
+export const heldString = (node: ts.Node): string | undefined =>
   ts.isTemplateLiteralToken(node) ? node.text : ts.isExpression(node) ? constantStringValue(node) : undefined;
 
 /**

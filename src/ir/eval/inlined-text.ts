@@ -38,7 +38,7 @@ export function inlinedText(
   kind: TextKind,
 ): string | undefined {
   const { script, text, direct } = site;
-  const { facts, fresh, late, declaring } = rewrite;
+  const { facts, fresh, late, ownEval, declaring } = rewrite;
   const isEval = kind !== "script";
   if (!hasMeaningInCaller(call, site)) return undefined;
   const isSloppy = isSloppyInStrictCaller(call, site, rewrite);
@@ -49,7 +49,7 @@ export function inlinedText(
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
-  const places = placeNames(call, site, freshBefore, facts.observesGlobalObject, atScript);
+  const places = placeNames(call, site, freshBefore, facts, atScript);
   const held = isEval ? undefined : (path: string) => heldBuiltin(rewrite, path);
   const declarations =
     places &&
@@ -63,12 +63,15 @@ export function inlinedText(
   if (!declarations) return undefined;
   const namesAt = (wanted: NamePlace) => [...places].filter(([, place]) => place === wanted).map(([name]) => name);
   const [freshNames, lateNames] = [namesAt("fresh"), namesAt("late")];
-  if (freshNames.length + lateNames.length > 0) {
+  const givesOwnEval = namesAt("own-eval").length > 0;
+  if (freshNames.length + lateNames.length > 0 || givesOwnEval) {
     // The caller has its `var`s whichever of the texts runs.
-    if (kind === "guess" && [...freshNames, ...lateNames].some((name) => dependsOnText(call, name))) return undefined;
+    const isOneOfMany = () => givesOwnEval || [...freshNames, ...lateNames].some((name) => dependsOnText(call, name));
+    if (kind === "guess" && isOneOfMany()) return undefined;
     declaring.add(call);
   }
   if (freshNames.length > 0) fresh.set(body!, new Set([...freshBefore, ...freshNames]));
+  if (givesOwnEval) ownEval.add(body!);
   if (lateNames.length > 0) {
     const statement = statementRunningOnce(body!.parent, call)!;
     late.set(statement, new Set([...(late.get(statement) ?? []), ...lateNames]));
