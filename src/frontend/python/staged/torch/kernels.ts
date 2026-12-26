@@ -1,49 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** A tensor of up to four dimensions: a to d are its sizes, ta to td the steps between its elements. */
+export const SHAPES = String.raw`
+#define SHAPE int a, int b, int c, int d
+#define STEPS(x) int x##a, int x##b, int x##c, int x##d
+`;
+
 /**
- * What the library asks of `_kernels`, in the C that `src/frontend/c` translates. Every element of a tensor has four
- * bytes. The random numbers are PyTorch's for the same seed.
+ * What `torch` asks of `_kernels`, besides the memory (`../memory-kernels.ts`). Every element of a tensor has four bytes.
+ * The random numbers are PyTorch's for the same seed.
  */
-export const KERNELS = String.raw`
+export const TORCH_KERNELS = String.raw`
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
-
-/* The memory of the tensors: what is allocated last is given back first. */
-#define PAGE 65536ul
-static char *next;
-static char *end;
-
-static void reserve(size_t size) {
-  if (size > (size_t)(end - next)) {
-    size_t pages = (size - (end - next) + PAGE - 1) / PAGE;
-    size_t first = __builtin_memory_grow(pages);
-    if (first == SIZE_MAX) *(int *)(SIZE_MAX - 3) = 0; /* No memory has that address. */
-    if (end == NULL) next = (char *)(first * PAGE);
-    end = (char *)((first + pages) * PAGE);
-  }
-}
-void *kernel_allocate(int count) {
-  reserve((size_t)count * 4);
-  char *made = next;
-  next += count * 4;
-  return made;
-}
-void *kernel_mark(void) {
-  reserve(0);
-  return next;
-}
-void kernel_reset(void *to) { next = to; }
-void kernel_move(void *to, const void *from, int count) { memmove(to, from, count * 4); }
-
-float kernel_load(const float *from) { return *from; }
-int kernel_load_int(const int *from) { return *from; }
-void kernel_store(float *to, float value) { *to = value; }
-void kernel_store_int(int *to, int value) { *to = value; }
-
-/* A tensor of up to four dimensions: a to d are its sizes, ta to td the steps between its elements. */
-#define SHAPE int a, int b, int c, int d
-#define STEPS(x) int x##a, int x##b, int x##c, int x##d
-#define EACH for (int i = 0; i < a; i++) for (int j = 0; j < b; j++) for (int k = 0; k < c; k++) for (int l = 0; l < d; l++)
+${SHAPES}#define EACH for (int i = 0; i < a; i++) for (int j = 0; j < b; j++) for (int k = 0; k < c; k++) for (int l = 0; l < d; l++)
 #define AT(x) x[i * x##a + j * x##b + k * x##c + l * x##d]
 
 void kernel_copy(int *to, const int *from, SHAPE, STEPS(to), STEPS(from)) { EACH AT(to) = AT(from); }

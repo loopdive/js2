@@ -5,6 +5,7 @@ import { walkChildren, walkInstructionDag } from "../../../wasm/model/instructio
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -291,9 +292,11 @@ export function receiverHelperSites(
   if (mod.imports.length || !indices.size) return sites;
   const types = indexPhysicalTypes(mod.types).entries;
   const helpers = new Map<number, Helper>();
+  const looksUp = callersOf(mod, [slots.findOwn]);
   for (const [i, fn] of mod.functions.entries()) {
     const sig = types[fn.typeIdx]?.definition;
-    if (fn.exported || sig?.kind !== "func" || !sig.params.some((t) => t.kind === "anyref")) continue;
+    if (fn.exported || sig?.kind !== "func" || !sig.params.some((t) => t.kind === "anyref") || !looksUp(fn.body))
+      continue;
     const { probes, uncertain } = collectProbes(mod, slots, fn, sig.params);
     if (probes.length >= (i === slots.cursor?.arrayScan ? 1 : 2)) {
       helpers.set(i, { arity: sig.params.length, probes, keys: new Map(), uncertain });

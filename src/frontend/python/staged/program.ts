@@ -9,10 +9,11 @@ import type { Node, Statement } from "../syntax.js";
 import { builtins, mathModule } from "./builtins.js";
 import { Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
+import { libraryWith } from "./libraries.js";
+import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { type Accelerator, kernelModule, stagedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
-import { TORCH } from "./torch/library.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
 
 export interface SourceFile {
@@ -23,7 +24,14 @@ export interface SourceFile {
 /** The file of the program that `import name` means. */
 export type FindModule = (name: string) => SourceFile | undefined;
 
-export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): readonly Statement[] {
+export interface ResidualProgram {
+  readonly statements: readonly Statement[];
+  /** The C of the kernels that it can call. */
+  readonly kernels: ReadonlySet<string>;
+}
+
+export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+  const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
   const start = { position: { line: 1, column: 1 } };
 
@@ -41,8 +49,10 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     const known = modules.get(name) as ModuleObject | undefined;
     if (known) return known;
     const parent = name.includes(".") ? importModule(name.slice(0, name.lastIndexOf(".")), at) : undefined;
-    const library = TORCH.get(name);
-    const own = library === undefined ? find(name) : { name, text: library };
+    const library = libraryWith(name);
+    if (library?.kernels) kernels.add(library.kernels);
+    if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
+    const own = library ? { name, text: library.modules.get(name)! } : find(name);
     if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
     const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
@@ -54,16 +64,16 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
   const run: Evaluator = new Evaluator(
     builtins(() => run),
     importModule,
-    ({ name }, part, at) => (TORCH.has(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
+    ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
   );
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
-    kernelModule("kernel_", () => run),
+    kernelModule("kernel_", () => run, kernels),
   );
   modules.set(
     "_webgpu",
-    kernelModule("webgpu_", () => run),
+    kernelModule("webgpu_", () => run, kernels),
   );
   modules.set(
     "_staged",
@@ -75,7 +85,7 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     if (!(error instanceof Raised)) throw error;
     run.raiseLater(error);
   }
-  return run.residual.program();
+  return { statements: run.residual.program(), kernels };
 }
 
 function loopMemory(run: Evaluator, { cells }: ModuleObject): Evaluator["memory"] {

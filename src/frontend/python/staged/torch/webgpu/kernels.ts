@@ -4,9 +4,13 @@
  * `webgpu_`. Each only asks for its shader to run; the host runs them in this order. An address is that of a byte in
  * the one buffer with all tensors. Only a download waits for the graphics processor.
  */
+import { SHAPES } from "../kernels.js";
 import { SHADERS } from "./shaders.js";
 
 export const WEBGPU_KERNELS = String.raw`
+#include <string.h>
+#include <math.h>
+${SHAPES}
 /* What the host provides. The names and the shaders are texts in the memory of the program. */
 void __webgpu_start(const char *shaders);
 void __webgpu_reserve(const char *size);
