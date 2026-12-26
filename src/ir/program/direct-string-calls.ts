@@ -5,17 +5,23 @@
  * method and has no effect: the read is left out and the call is the method's algorithm. One test of `x`, where the
  * callee is read, decides for both; any other value takes the read and the call of every other program.
  *
+ * (#9707) In any other program the test asks the entry of String.prototype, too, whether it still holds the realm's
+ * method, for the calls that read a code unit: finding the method is most of their time.
+ *
  * What the call answers keeps its type: a number leaves both arms unboxed and is followed into the sums and the locals
  * it reaches (`carrier-kind-flow.ts`), and a Boolean that is only tested is the test.
  */
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { nativeStringMethod } from "./builtin-prototype-keys.js";
+import { nativeStringMethod, wrapperMethodId } from "./builtin-prototype-keys.js";
 import type { CallAnswer } from "./carrier-kind-flow.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
+import { isRealmFunction } from "./dynamic-builtin-methods.js";
+import { heldPrototype } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { methodNameOfCall, uncoerced } from "./dynamic-prototype-methods.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
@@ -31,11 +37,15 @@ interface StringCall {
   readonly name: NonNullable<ReturnType<typeof nativeStringMethod>>;
 }
 
+/** The methods that take less time than finding them. */
+const READS_A_UNIT: ReadonlySet<StringCall["name"]> = new Set(["charCodeAt", "codePointAt"]);
+
 /** The string method calls of `fn` whose callee nothing else uses, by their result. */
 function stringCallsOf(
   fn: IrFunction,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
   useCounts: ReadonlyMap<IrValueId, number>,
+  isPristine: boolean,
 ): Map<IrValueId, StringCall> {
   const calls = new Map<IrValueId, StringCall>();
   for (const block of fn.blocks)
@@ -43,9 +53,10 @@ function stringCallsOf(
       forEachInstrDeep(root, (instr) => {
         if (instr.kind !== "call" || closureMethodArity(instr.target.name) === undefined) return;
         const name = nativeStringMethod(methodNameOfCall(instr, definitions));
+        if (name === undefined || !(isPristine || READS_A_UNIT.has(name))) return;
         const callee = instr.args[1]!;
         const read = definitions.get(uncoerced(callee, definitions)) as MemberGet;
-        if (name === undefined || useCounts.get(callee) !== 1 || useCounts.get(read.result!) !== 1) return;
+        if (useCounts.get(callee) !== 1 || useCounts.get(read.result!) !== 1) return;
         calls.set(instr.result!, { read, name });
       });
   return calls;
@@ -84,15 +95,17 @@ export function directStringCalls(
   useCounts: ReadonlyMap<IrValueId, number>,
   expand: Expand,
 ): DirectStringCalls {
-  const calls = b.program.stringMethodsArePristine
-    ? stringCallsOf(fn, definitions, useCounts)
-    : new Map<IrValueId, StringCall>();
-  const callees = new Set([...calls.values()].map(({ read }) => read.result!));
+  const isPristine = b.program.stringMethodsArePristine === true;
+  const calls =
+    isPristine || heldPrototype(b.program, "string") !== undefined
+      ? stringCallsOf(fn, definitions, useCounts, isPristine)
+      : new Map<IrValueId, StringCall>();
+  const callees = new Map([...calls.values()].map(({ read, name }) => [read.result!, name]));
   /** Only tests that a call answers itself stay here once the call is met. */
   const tests = answerTests(fn, calls, useCounts);
   const answerOf: CallAnswer = (call, kindsOf) => {
     const { read, name } = calls.get(call.result!) ?? {};
-    if (name === undefined) return undefined;
+    if (name === undefined || !isPristine) return undefined;
     const receiver = kindsOf(read!.recv);
     const isRealms = receiver.every((kind) => kind === "string") || b.program.memberIsRealms?.(name) === true;
     const answer = isRealms ? stringMethodAnswer(name, receiver) : undefined;
@@ -115,22 +128,32 @@ export function directStringCalls(
       b.kinds.learn(alias, kinds);
       return [copy, ...arm(alias, r)];
     };
+  /** `arm` over the receiver `value` of the general call: a string only where its method may be another one. */
   const asOther = (value: IrValueId, arm: (alias: IrValueId, r: IrValueId) => readonly IrInstr[]) =>
     narrowed(
       value,
-      b.kinds.kindsOf(value).filter((kind) => kind !== "string"),
+      b.kinds.kindsOf(value).filter((kind) => !isPristine || kind !== "string"),
       arm,
     );
+  /** Whether the receiver of `read` is a string whose method `name` is the realm's, and what the callee is then. */
+  const findsRealms = (read: MemberGet, name: StringCall["name"]): ReturnType<typeof b.holds> & { callee: Arm } => {
+    const isString = b.holds(read, read.recv, ["string"]);
+    if (isPristine || isString.known === false)
+      return { ...isString, callee: (r) => [b.unreadAnswer(read, r, CARRIER)] };
+    const found = b.fresh();
+    const { instrs, cond } = isRealmFunction(b, read, wrapperMethodId("String", name), found);
+    const probe = realmCall("js.object.try-read-string-prototype-data", [read.recv, read.key], found);
+    return { instrs: [probe, ...instrs], cond, known: undefined, callee: (r) => [carried(found, r)] };
+  };
 
-  const readCallee = (instr: MemberGet): readonly IrInstr[] => {
-    const { instrs, cond, known } = b.holds(instr, instr.recv, ["string"]);
+  const readCallee = (instr: MemberGet, name: StringCall["name"]): readonly IrInstr[] => {
+    const { instrs, cond, known, callee: realms } = findsRealms(instr, name);
     if (known === false) return expand(instr);
     const callee = instr.result!;
     receiverIsString.set(callee, known ?? cond);
-    const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
-    if (known) return unread(callee);
+    if (known) return realms(callee);
     const read = asOther(instr.recv, (recv, r) => expand({ ...instr, recv, result: r }).map(inCarrierForm));
-    return [...instrs, b.branch(cond, unread, read, callee, CARRIER)];
+    return [...instrs, b.branch(cond, realms, read, callee, CARRIER)];
   };
 
   const call = (instr: Call, { read, name }: StringCall): readonly IrInstr[] => {
@@ -171,7 +194,8 @@ export function directStringCalls(
     isCallee: (value) => callees.has(value),
     answerOf,
     expand: (instr) => {
-      if (instr.kind === "dyn.member_get" && callees.has(instr.result!)) return readCallee(instr);
+      const callee = instr.kind === "dyn.member_get" ? callees.get(instr.result!) : undefined;
+      if (callee !== undefined) return readCallee(instr as MemberGet, callee);
       if (instr.kind === "dyn.truthy" && tests.has(instr.value)) return [];
       const stringCall = instr.kind === "call" ? calls.get(instr.result!) : undefined;
       return stringCall ? call(instr as Call, stringCall) : expand(instr);
