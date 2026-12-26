@@ -81,6 +81,13 @@ function initializeCollator(internalSlots: any, locales: unknown, options: unkno
   internalSlots.comparisonCollation = usage === 'search' ? 'search' : (r.co ?? localeData.defaultCollation)
 }
 
+/** The order of two texts, for String.prototype.localeCompare. */
+export function compareTexts(x: string, y: string, locales: unknown, options: unknown): number {
+  const slots = objectCreate(null)
+  initializeCollator(slots, locales, options)
+  return compareCollatorStrings(slots, x, y)
+}
+
 // ECMA-402 §10.1 https://tc39.es/ecma402/#sec-the-intl-collator-constructor
 export function Collator(this: unknown, locales?: unknown, options?: unknown): unknown {
   const collator = createFromConstructor(new.target ?? Collator, Collator.prototype)

@@ -34,7 +34,8 @@ const copticSystem = createCopticSystem(-615558);
 const ethiopicSystem = createCopticSystem(-716367);
 const ethioaaSystem = createCopticSystem(-2725242);
 
-const CALENDARS: readonly Calendar[] = [
+/** All of them, for Intl.DateTimeFormat too. */
+export const CALENDARS: readonly Calendar[] = [
   { identifier: "gregory", system: gregorianSystem, eras: GREGORIAN_ERAS },
   { identifier: "japanese", system: gregorianSystem, eras: JAPANESE_ERAS },
   { identifier: "buddhist", system: createGregorianSystem(-543), eras: BUDDHIST_ERAS },
