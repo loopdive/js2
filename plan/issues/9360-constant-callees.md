@@ -63,6 +63,10 @@ so `var f = …; function f() {}` needs a check of its own (`declaresVarNamed`).
 `namedFunction` (`src/ir/core/nodes.ts`) answers which function an instruction names. It replaces the same expression in
 nine places, among them the checks of a program's references, which now see the target of a closure call as well.
 
+TypeScript 5.9.3, scan, parse and bind of seven inputs, 2026-12-26, with every other open speed change (#9445, #9525, #9590,
+#9593, #9597, #9614), five processes per build in turns, median of the summed best times: 848 ms without this change, 735 ms
+with it.
+
 ## Review
 
 A reviewer with fresh context compared about 170 programs with Node on both backends and found no wrong answer that this
