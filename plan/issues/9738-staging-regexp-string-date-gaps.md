@@ -48,6 +48,8 @@ one or more of them:
   buffer never grows beyond it.
 - **Older names** (`method-aliases.ts`): one table names `trimLeft`, `trimRight` and `toGMTString`.
   The rows of the realm and the survey of methods held as values (`builtinMethodName`) read it.
+- **`X.prototype[key]`** with a computed key may read any method of that prototype, so the realm holds them all as values,
+  as #9343 does for `Reflect[key]`.
 - **`X.prototype.constructor`**, by name or a computed key, counts as a read of `X` as a value.
 
 **Acceptance criteria.** Correctness: every program above agrees with node; no test262 file of Date, RegExp or String is

@@ -22,6 +22,9 @@ const programs: Record<string, string> = {
   "trimLeft, trimRight and toGMTString held as values":
     'var l = String.prototype["trimLeft"], r = String.prototype["trimRight"], g = Date.prototype["toGMTString"];' +
     'var out = l.call(" a ") + "|" + r.call(" a ") + "|" + g.call(new Date(0)); try { l.call(null); } catch (e) { out += e.name; }',
+  "every method of a prototype, read by its key":
+    'var names = Object.getOwnPropertyNames(String.prototype).sort(), out = ""; for (var k of names) if (k !== "length")' +
+    ' try { out += String.prototype[k].call(null) + "|"; } catch (e) { out += k + e.name + "|"; }',
   "a constructor read off its prototype and called":
     'var k = "constructor"; var out = String.prototype[k].call(null) + "|" + Array.prototype.constructor.call(null, 1, 2);',
 };
