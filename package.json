@@ -145,6 +145,7 @@
     "random:forced-misses": "tsx scripts/random-forced-misses.mts",
     "annotate:ir": "tsx scripts/annotate-ir.mts",
     "annotate:types": "tsx scripts/annotate-types.mts",
+    "c": "tsx scripts/run-c.mts",
     "python": "tsx scripts/run-python.mts",
     "profile:godfiles": "node scripts/profile-godfiles.mjs",
     "gen:ir-adoption": "node scripts/gen-ir-adoption.mjs",
