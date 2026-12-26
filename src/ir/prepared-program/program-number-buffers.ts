@@ -2,8 +2,11 @@
 /**
  * (#8886) The memory of the number buffers a program's bodies name: one array type for each element, and for each
  * buffer a constant global with its array. Linear memory lays such an array out at compile time, so its address is a
- * constant.
+ * constant. A program that addresses memory itself gets an empty one, which its platform gives a size. (#9472) A buffer
+ * that is a value too has the array type of the vectors, and another constant global with the vector of that array.
  */
+import type { NativeVectorLayout } from "../../backend/wasmgc/resources/native-vectors.js";
+import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type {
   GlobalReservation,
@@ -18,24 +21,32 @@ import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.j
 
 interface NumberBufferReservation {
   readonly buffer: IrNumberBuffer;
-  readonly array: TypeReservation;
+  readonly array: number;
   readonly global: GlobalReservation;
+  readonly value?: { readonly vector: number; readonly global: GlobalReservation };
 }
 
 export function reserveNumberBuffers(
   tx: PhysicalModuleReservations,
   functions: readonly IrFunction[],
+  vectorOf: (element: ValType) => NativeVectorLayout | undefined,
   /** (#8635) A program may have a buffer at the same place of a file of the same name as its library. */
   role: LibraryRole | undefined,
 ): readonly NumberBufferReservation[] {
   const buffers = new Map<string, IrNumberBuffer>();
+  const values = new Set<string>();
+  let addressesMemory = false;
   for (const fn of functions)
     forEachPreparedIrInstruction(fn, (instr) => {
-      if (instr.kind === "buffer.get" || instr.kind === "buffer.set") buffers.set(instr.buffer.id, instr.buffer);
+      if (instr.kind === "buffer.value") values.add(instr.buffer.id);
+      if (instr.kind === "buffer.get" || instr.kind === "buffer.set" || instr.kind === "buffer.value")
+        buffers.set(instr.buffer.id, instr.buffer);
+      else if (instr.kind.startsWith("memory.")) addressesMemory = true;
     });
+  if (addressesMemory) tx.reserveMemory("physical:addressed-memory", { min: 0 });
   const scope = `physical:${role === "library" ? "library-" : ""}number-buffer`;
   const arrays = new Map<string, TypeReservation>();
-  const arrayOf = (kind: BufferElementLayout["storage"]): TypeReservation => {
+  const arrayOf = (kind: BufferElementLayout["storage"]): number => {
     let array = arrays.get(kind);
     if (!array) {
       const name = `__number_buffer_${kind}`;
@@ -47,16 +58,26 @@ export function reserveNumberBuffers(
       );
       arrays.set(kind, array);
     }
-    return array;
+    return array.typeIndex;
   };
+  // Nullable like the other constant arrays of a module: the numeric presentation widens no other reference.
+  const reserveConstant = (id: string, name: string, typeIdx: number): GlobalReservation =>
+    tx.reserveGlobal(`${scope}:${id}`, name, { kind: "ref_null", typeIdx }, false, "program");
   return [...buffers.values()].map((buffer) => {
-    const array = arrayOf(BUFFER_LAYOUTS[buffer.element].storage);
-    // Nullable like the other constant arrays of a module: the numeric presentation widens no other reference.
-    const type = { kind: "ref_null", typeIdx: array.typeIndex } as const;
+    const { id, name, element } = buffer;
+    const { storage } = BUFFER_LAYOUTS[element];
+    if (!values.has(id)) {
+      const array = arrayOf(storage);
+      return { buffer, array, global: reserveConstant(id, name, array) };
+    }
+    const layout = vectorOf({ kind: storage });
+    if (!layout) throw new Error(`number buffer ${name}: the program has no vector of ${storage} elements`);
+    const { arrayTypeIdx: array, vecStructTypeIdx: vector } = layout;
     return {
       buffer,
       array,
-      global: tx.reserveGlobal(`${scope}:${buffer.id}`, buffer.name, type, false, "program"),
+      global: reserveConstant(id, name, array),
+      value: { vector, global: reserveConstant(`${id}:value`, `${name}.value`, vector) },
     };
   });
 }
@@ -66,11 +87,17 @@ export function fillNumberBuffers(
   tx: PhysicalModuleReservations,
   reserved: readonly NumberBufferReservation[],
 ): NonNullable<IrLowerResolver["resolveNumberBuffer"]> {
-  const places = new Map<string, { readonly global: number; readonly array: number }>();
-  for (const { buffer, array, global } of reserved) {
-    const place = { global: tx.physicalIndex(global), array: tx.physicalIndex(array) };
-    tx.fillGlobal(global, initialElements(buffer, place.array));
-    places.set(buffer.id, place);
+  const places = new Map<string, ReturnType<NonNullable<IrLowerResolver["resolveNumberBuffer"]>>>();
+  for (const { buffer, array, global, value } of reserved) {
+    const place = { global: tx.physicalIndex(global), array };
+    tx.fillGlobal(global, initialElements(buffer, array));
+    places.set(buffer.id, value ? { ...place, value: tx.physicalIndex(value.global) } : place);
+    if (value)
+      tx.fillGlobal(value.global, [
+        { op: "i32.const", value: buffer.length },
+        { op: "global.get", index: place.global },
+        { op: "record.new", type: value.vector },
+      ]);
   }
   return ({ id, name }) => {
     const place = places.get(id);

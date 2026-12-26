@@ -11,10 +11,15 @@ const SCRIPT = join(ROOT, "scripts", "hooks", "quality-ratchets.sh");
 const bin = mkdtempSync(join(tmpdir(), "quality-ratchets-"));
 afterAll(() => rmSync(bin, { recursive: true, force: true }));
 
-const gates = /<<'GATES'.*\n([\s\S]*?)\nGATES/.exec(readFileSync(SCRIPT, "utf8"))![1].split("\n");
+const text = readFileSync(SCRIPT, "utf8");
+const gates = /^gates="\n([\s\S]*?)\n"$/m.exec(text)![1].split("\n");
+const allGates = /gates="(.* \$gates .*)"/
+  .exec(text)![1]
+  .split(" ")
+  .flatMap((gate) => (gate === "$gates" ? gates : gate));
 
 /** Runs the script; the stub fails the given gates. */
-function run(...failing: string[]) {
+function run(failing: string[] = [], ...args: string[]) {
   const pnpm = join(bin, "pnpm");
   const arms = failing.map((gate) => `check:${gate}) echo "finding of ${gate}"; exit 1 ;;`).join("\n");
   writeFileSync(
@@ -23,7 +28,7 @@ function run(...failing: string[]) {
   );
   chmodSync(pnpm, 0o755);
   rmSync(join(bin, "calls"), { force: true });
-  const result = spawnSync("sh", [SCRIPT, "origin/main"], {
+  const result = spawnSync("sh", [SCRIPT, "origin/main", ...args], {
     encoding: "utf8",
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   });
@@ -38,7 +43,7 @@ describe("#8985 quality ratchets before the push", () => {
   });
 
   it("fails with the output of the failing gates only, after running all of them", () => {
-    const { status, stdout, calls } = run(gates[0], gates.at(-1)!);
+    const { status, stdout, calls } = run([gates[0], gates.at(-1)!]);
     expect(status).toBe(1);
     expect(stdout.match(/^finding of .*/gm)?.sort()).toEqual(
       [`finding of ${gates[0]}`, `finding of ${gates.at(-1)}`].sort(),
@@ -46,10 +51,25 @@ describe("#8985 quality ratchets before the push", () => {
     expect(calls).toHaveLength(gates.length);
   });
 
+  it("with --all, runs the slower gates and the size budgets too", () => {
+    const { status, calls } = run([], "--all");
+    expect(status).toBe(0);
+    expect(calls).toEqual(allGates.map((gate) => `check:${gate} origin/main origin/main`).sort());
+    expect(run(["dead-exports"], "--all")).toMatchObject({
+      status: 1,
+      stdout: expect.stringContaining("finding of dead-exports"),
+    });
+  });
+
+  it("runs all of them in a pull request's cheap gate", () => {
+    const workflow = readFileSync(join(ROOT, ".github", "workflows", "test262-sharded.yml"), "utf8");
+    expect(workflow).toContain("run: sh scripts/hooks/quality-ratchets.sh HEAD^1 --all\n");
+  });
+
   it("lists only gates that the merge queue runs", () => {
     const ci = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
     const scripts = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
-    for (const gate of gates) {
+    for (const gate of allGates) {
       expect(ci, gate).toMatch(new RegExp(`pnpm run check:${gate}$`, "m"));
       expect(scripts, gate).toHaveProperty([`check:${gate}`]);
     }
