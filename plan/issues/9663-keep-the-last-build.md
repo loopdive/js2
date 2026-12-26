@@ -31,7 +31,7 @@ are the same after the lowering. The others hold the place of a method in its fi
 
 ## Implementation Plan
 
-- `function-objects/previous-build.ts`: at two places of the pipeline a function that equals the one of the last build is
+- `analysis/previous-build.ts`: at two places of the pipeline a function that equals the one of the last build is
   replaced by that object (`asInLastBuild`). `remembered` keeps the result of a step by the function's object, together
   with the facts of the program that it goes by, and runs it again where they are others.
 - `functionStage` answers from the object first, then from the bytes. A stage that takes no longer than its bytes

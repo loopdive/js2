@@ -9,7 +9,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import type { AllocSiteId, IrFunction } from "../core/nodes.js";
 import type { GvnCounters } from "../passes/gvn-core.js";
-import { asInLastBuild, forgetLastBuild, isSame } from "./previous-build.js";
+import { asInLastBuild, forgetLastBuild, isSame } from "../analysis/previous-build.js";
 import { FunctionSymbols, relocatableBytes, relocated } from "./relocatable-function.js";
 
 /** Bytes by bytes. A store may forget; it may not answer with what was written for another question. */

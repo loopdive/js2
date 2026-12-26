@@ -11,7 +11,7 @@ import {
 } from "../core/callable-bindings.js";
 import { createIrAsyncPlan } from "../analysis/async-plan.js";
 import { functionContents } from "../analysis/function-contents.js";
-import { isSame, remembered } from "../function-objects/previous-build.js";
+import { isSame, remembered } from "../analysis/previous-build.js";
 import { createPreparedIrAsyncRuntime } from "./async-attachment.js";
 import { PLAN_FUNC_KIND, type IrAsyncPlan } from "../core/async-plan.js";
 import {

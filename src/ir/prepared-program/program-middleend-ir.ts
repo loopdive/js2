@@ -30,7 +30,7 @@ import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
-import { remembered } from "../function-objects/previous-build.js";
+import { remembered } from "../analysis/previous-build.js";
 import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import {

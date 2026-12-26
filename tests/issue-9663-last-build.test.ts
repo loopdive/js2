@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import type { IrFunction } from "../src/ir/core/nodes.js";
 import { keepLastBuild, useFunctionStore } from "../src/ir/function-objects/function-stage.js";
-import { asInLastBuild, remembered } from "../src/ir/function-objects/previous-build.js";
+import { asInLastBuild, remembered } from "../src/ir/analysis/previous-build.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 
 const checksItself = preparedValidationEnabled();
