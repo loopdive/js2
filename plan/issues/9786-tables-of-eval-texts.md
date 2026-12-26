@@ -53,7 +53,7 @@ main 0233303a06, by cause:
 Measured on 2026-12-26 on main 1b66e99256 with this change, with the runner of
 `tests/test262-chunk-dynamic.test.ts` on the IR path (1 GB per worker).
 
-- STAGING more staging files pass; no file that passes on main fails.
+- 566 changed and related files: 547 pass. 17 more staging files than on main, and none that passes on main fails.
 - Of 3,948 test262 files that name `eval` or `Function`, the written program differs for 208, which were all run.
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
 - `tests/issue-9786-*.test.ts` compares 109 programs with Node. Older tests that expected a refusal of these programs
