@@ -178,7 +178,10 @@ export function reactJestProgram(files, setup) {
       `__jestModules[${JSON.stringify(graph.shortId(id))}] = { names: ${JSON.stringify(graph.names(id))}, ` +
       `factory: function (module, exports, require, __dirname, Error) {\n${code}\n} };`,
   );
+  // Jest's environment for pages has Node's `Buffer`, which a page has not.
+  const usesBuffer = [...graph.modules.values()].some((code) => /\bBuffer\./.test(code));
   const source = [
+    ...(usesBuffer ? [`import { Buffer } from "node:buffer";`] : []),
     UPSTREAM_TEST_SHIM,
     `const __reactBuild = ${JSON.stringify(setup.build)};`,
     REACT_JEST_SHIM,

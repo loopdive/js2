@@ -381,8 +381,15 @@ function toPage(value) {
   if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(toPage);
   if (value instanceof Error) return new Tagged(${TAG.error}, [String(value.name), String(value.message), false]);
-${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}  return new Tagged(${TAG.record}, Object.keys(value).flatMap((key) => [key, toPage(value[key])]));
+${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}  const entries = Object.keys(value).flatMap((key) => [key, toPage(value[key])]);
+  return new Tagged(${TAG.record}, [...entries, ...conversions(value)]);
 }
+
+/** (#9760) The page has a copy of \`value\` without its class. Where it needs a text or a number, \`value\` says which. */
+const conversions = (value) =>
+  ["toString", "valueOf"]
+    .filter((name) => !Object.hasOwn(value, name) && value[name] !== Object.prototype[name])
+    .flatMap((name) => [name, () => value[name]()]);
 
 function recordOf(entries) {
   const record = {};

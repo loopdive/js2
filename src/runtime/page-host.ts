@@ -316,9 +316,18 @@ export class PageHost {
       return hostError(name, message);
     }
     if ("b" in wire) return wire.b;
-    if ("r" in wire)
-      return Object.fromEntries(Object.entries(wire.r).map(([key, value]) => [key, this.fromProgram(value)]));
+    if ("r" in wire) return this.recordOf(wire.r);
     return (wire as readonly Wire[]).map((entry) => this.fromProgram(entry));
+  }
+
+  /** What converts the record is no entry of it, as in a class. */
+  private recordOf(entries: Readonly<Record<string, Wire>>): object {
+    const descriptors = Object.entries(entries).map(([key, wire]) => {
+      const value = this.fromProgram(wire);
+      const enumerable = typeof value !== "function" || !(key in Object.prototype);
+      return [key, { value, enumerable, writable: true, configurable: true }] as const;
+    });
+    return Object.defineProperties({}, Object.fromEntries(descriptors));
   }
 
   /** The same function each time, so that `removeEventListener` finds it. */
