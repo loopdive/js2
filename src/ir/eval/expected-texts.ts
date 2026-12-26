@@ -4,8 +4,8 @@
 import { usesTypeScriptSyntax } from "../../shared/typescript-syntax.js";
 import { ts } from "../../ts-api.js";
 
-/** Each text that runs joins the program, once for every site that expects it. */
-const MAX_TEXTS = 64;
+/** Each text that runs joins the program, once for every site that expects it. Test262's list of intrinsics has 84. */
+const MAX_TEXTS = 128;
 
 export interface ExpectedTexts<T> {
   /** The condition that the value at the call is `text`. */
