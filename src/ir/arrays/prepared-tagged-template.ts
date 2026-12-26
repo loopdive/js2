@@ -5,7 +5,6 @@ import { skipTransparentExpressions } from "../../shared/transparent-expressions
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef, irIntrinsicFuncRef } from "../callable-bindings.js";
-import { isLiteralDynamicCodeFile } from "../eval/literal-dynamic-code.js";
 import {
   functionObjectDynamicValue,
   callFunctionObject,
@@ -36,8 +35,8 @@ export function lowerPreparedTemplate(
 
 /**
  * The call of the function value `callee`, the tag's, with the site's template object, which (#8955) `home` holds from
- * the site's first run on, and the substitutions. The text of an `eval` or `Function` call and a module only `import()` loads
- * have none.
+ * the site's first run on, and the substitutions. The text of an `eval` or `Function` call has
+ * none.
  */
 export function callTemplateTag(
   expr: ts.TaggedTemplateExpression,
@@ -46,8 +45,7 @@ export function callTemplateTag(
   home: IrGlobalRef | undefined,
   host: FunctionObjectLoweringHost,
 ): IrValueId {
-  // Each run of an eval's text is a site of its own, which one home cannot hold.
-  if (home === undefined || isLiteralDynamicCodeFile(expr.getSourceFile()))
+  if (home === undefined)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: tagged template in code run on demand (${host.funcName})`);
   const b = host.builder;
   const texts = templateTexts(expr.template);

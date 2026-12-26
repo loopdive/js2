@@ -995,7 +995,7 @@ export function programDynamicContracts(
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,
-    templateSites: functionObjects ? templateSites(ownStartup, identity.moduleInitUnitIdBySourceFile) : [],
+    templateSites: functionObjects ? templateSites(own, identity.moduleInitUnitIdBySourceFile) : [],
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
     parameter: (declaration, place) => memoryType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
@@ -1269,6 +1269,9 @@ function landsInCarrier(
     // (#8329) A member closure is no unit `landingReturns` could name: its contract's result is the carrier.
     return owner !== undefined && (landsReturn(owner) || isMemberClosure(owner));
   }
+  // (#9670) A generator hands each value on in the carrier. The checker types the place from where the generator goes.
+  if (ts.isYieldExpression(parent))
+    return leavesResultOpen(checker, ts.findAncestor(parent, ts.isFunctionLike) as ts.SignatureDeclaration);
   // An arrow's concise body is its returned value.
   if (ts.isArrowFunction(parent)) return landsReturn(parent);
   if (carrierArgument(value, checker, carries)) return true;
@@ -1372,6 +1375,12 @@ function legalizeSourceDynamicValues(
   return legalized;
 }
 
+/** No annotation other than `any` types what `owner` returns. */
+function leavesResultOpen(checker: ts.TypeChecker, owner: ts.SignatureDeclaration): boolean {
+  const annotation = syntacticAnnotation(owner);
+  return !annotation || annotatedAny(checker, annotation);
+}
+
 /**
  * A value `fn` returns lands without a conversion the source wrote: its logical result (named before legalization
  * lowers the carrier to its physical representation) is the carrier, and no annotation other than `any` types it;
@@ -1385,10 +1394,7 @@ function returnLands(
   owner: ts.SignatureDeclaration,
 ): boolean {
   if (fn.resultTypes.length !== 1) return false;
-  if (fn.resultTypes[0]?.kind === "dynamic") {
-    const annotation = syntacticAnnotation(owner);
-    return !annotation || annotatedAny(checker, annotation);
-  }
+  if (fn.resultTypes[0]?.kind === "dynamic") return leavesResultOpen(checker, owner);
   return (
     ts.isFunctionDeclaration(owner) &&
     !nativeContractLane(policy, owner) &&
