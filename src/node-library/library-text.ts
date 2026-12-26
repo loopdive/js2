@@ -69,6 +69,8 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   // Every error with a code: `path.join(1)`.
   ["internal/errors", ["internal/v8/startup_snapshot"]],
   ["events", ["internal/events/symbols"]],
+  // `AsyncContextFrame.enabled`
+  ["internal/async_local_storage/async_context_frame", ["internal/options"]],
   ["net", ["cluster", "dns"]],
   ["dgram", ["cluster", "dns"]],
   ["internal/readline/interface", ["internal/readline/emitKeypressEvents"]],
@@ -78,6 +80,7 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
 
 /** By a file of `lib/`: the modules behind getters and functions of its exports, in a program that names one of these. */
 const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
+  ["async_hooks", [{ name: "internal/async_local_storage/async_context_frame", members: ["AsyncLocalStorage"] }]],
   ["net", [{ name: "internal/blocklist", members: ["BlockList", "blockList"] }]],
   [
     "util",

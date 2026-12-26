@@ -4,7 +4,7 @@
  * What the program waits on without a time at which it ends (`HandleWrap` in `src/handle_wrap.cc`): a socket, a file
  * that is watched. While one is active and has its reference, the program goes on.
  */
-const { setHandleActive, complete } = requireBuiltin.library.internalBinding("timers");
+const { setHandleActive, completer } = requireBuiltin.library.internalBinding("timers");
 let lastAsyncId = 0;
 
 module.exports.HandleWrap = class HandleWrap {
@@ -12,6 +12,8 @@ module.exports.HandleWrap = class HandleWrap {
   #hasReference = true;
   #isClosing = false;
   #asyncId = --lastAsyncId;
+  /** For the classes below this one: calls its argument later, with the stores this handle was made with. */
+  complete = completer();
 
   #update() {
     setHandleActive(this, this.#isActive && this.#hasReference);
@@ -26,7 +28,7 @@ module.exports.HandleWrap = class HandleWrap {
   }
   /** Calls the program's function `name` of this handle, unless it closes before its turn comes. */
   report(name, ...args) {
-    complete(() => {
+    this.complete(() => {
       if (!this.#isClosing) this[name](...args);
     });
   }
@@ -48,6 +50,6 @@ module.exports.HandleWrap = class HandleWrap {
     if (this.#isClosing) return;
     this.#isClosing = true;
     this.setActive(false);
-    complete(() => callback?.call(this));
+    this.complete(() => callback?.call(this));
   }
 };

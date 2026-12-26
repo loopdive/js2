@@ -15,7 +15,7 @@ import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isNumber, type Known } from "../analysis/object-flow/known.js";
 import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types.js";
-import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
+import { isInitializedInModule, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { enclosingFunction } from "./function-declaration-values.js";
@@ -29,6 +29,38 @@ import {
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
+/** What `calls`, all in sight, prove of numbers and typed arrays: none of it depends on what an object's key finds. */
+function provenByCalls(checker: ts.TypeChecker, sources: readonly ts.SourceFile[], calls: CallsInSight) {
+  const typedArrays = typedArrayFlow({
+    sources,
+    calls: () => calls,
+    declarationOf: (name) => declarationRead(checker, name),
+    isBuiltinConstructor: pristineBuiltinGlobal(checker, sources),
+    keepsInitializer: (variable) =>
+      ts.isIdentifier(variable.name) &&
+      (enclosingFunction(variable)
+        ? isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList)
+        : isInitializedInModule(variable, checker)) &&
+      preparedOtherWrites(checker, variable.name)?.length === 0,
+  });
+  const numbers = provenNumbers(checker, sources, calls, typedArrays);
+  const proven: ProvenDeclaration[] = [
+    ...numbers.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
+    ...typedArrays.groups.flatMap((group) => declaredByGroup(group, checker)),
+  ];
+  return { numbers, proven };
+}
+
+/** (#9190) {@link provenTypes} without the object flow, which does not know that a guarded key misses a built-in. */
+export function provenTypesOfGuardedKeys(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+): readonly ProvenDeclaration[] {
+  const calls = callsInSight(checker, sources, entry);
+  return calls.size === 0 ? [] : provenByCalls(checker, sources, calls).proven;
+}
+
 /** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
 export function provenTypes(
   checker: ts.TypeChecker,
@@ -38,22 +70,7 @@ export function provenTypes(
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (calls.size === 0) return [];
-  const typedArrays = typedArrayFlow({
-    sources,
-    calls: () => calls,
-    declarationOf: (name) => declarationRead(checker, name),
-    isBuiltinConstructor: pristineBuiltinGlobal(checker, sources),
-    keepsInitializer: (variable) =>
-      isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList) &&
-      enclosingFunction(variable) !== undefined &&
-      ts.isIdentifier(variable.name) &&
-      preparedOtherWrites(checker, variable.name)?.length === 0,
-  });
-  const numbers = provenNumbers(checker, sources, calls, typedArrays);
-  const proven: ProvenDeclaration[] = [
-    ...numbers.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
-    ...typedArrays.groups.flatMap((group) => declaredByGroup(group, checker)),
-  ];
+  const { numbers, proven } = provenByCalls(checker, sources, calls);
   const heldNumbers: ReadonlySet<ts.Node> = new Set(numbers);
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
