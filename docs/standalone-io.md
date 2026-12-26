@@ -107,8 +107,8 @@ file contents
 
 ## `process` and `node:fs`
 
-The IR path, the default, has these members. A program that names another one is refused with
-its name.
+The IR path, the default, has these members itself. A program that takes more of `node:fs`, or
+`node:fs/promises`, gets [Node's own `fs`](#nodes-own-fs); one that names another member of `process` is refused with its name.
 
 | Module    | Members                                                                                                                      |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -126,6 +126,13 @@ its name.
   `end` and `close`. `stdout` and `stderr` have `write` and `fd`. There is no `pipe`.
 - A `process.nextTick` callback runs among the promise jobs, in the order they were made.
 - `stdout.write` and `stderr.write` are done when they return.
+
+### Node's own `fs`
+
+Only with `--target wasi`. `import { readdirSync } from "node:fs"` compiles Node's original source, with WASI below it: files,
+directories, links, streams, callbacks and promises. The program is larger and takes longer to compile than
+one with the members above alone. The host has to grant the directories. Missing are what WASI lacks: `watch`, and the
+owner and mode of a file.
 
 ## Running the output across runtimes
 

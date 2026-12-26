@@ -83,6 +83,7 @@ const IR_INSTR_FIELDS = {
   "object.new": { operands: ["values"] },
   "object.get": value,
   "object.set": { operands: ["value", "newValue"] },
+  "object.temporary": value,
   "closure.new": { operands: ["captures"] },
   "closure.cap": { operands: ["self"] },
   "closure.call": { operands: ["callee", "args"] },

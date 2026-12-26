@@ -27,7 +27,7 @@ function runPart(library, owner, source, module, ...given) {
   const absentValues = (object, members, path = "") => {
     for (const member of members) {
       const fail = () => missing(library, `${owner}.${path}${member}`);
-      Object.defineProperty(object, member, { get: fail, set: fail });
+      Object.defineProperty(object, member, { get: fail, set: fail, configurable: true });
     }
   };
   source(module, absent, absentValues, ...given);
@@ -73,6 +73,7 @@ module.exports = function createLoader(library, builtinIds) {
   library.modules = { __proto__: null };
   library.internalBinding = (name) => loadBinding(library, name);
   library.require = (id) => loadBuiltin(library, id);
+  library.require.library = library;
   library.process = runPart(library, "process", library.process, { exports: {} }, library.require, library.cwd);
   library.modules["internal/bootstrap/realm"] = {
     exports: {
@@ -90,6 +91,5 @@ module.exports = function createLoader(library, builtinIds) {
     library.loadedBindings.task_queue?.exports.endEntry();
   };
   library.missing = (what) => missing(library, what);
-  library.require.library = library;
   return library.require;
 };
