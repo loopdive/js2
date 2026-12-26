@@ -14,7 +14,8 @@ export function bindArguments(
   const keywords = new Map(args.keywords);
   let next = 0;
   const missing: string[] = [];
-  for (const { name: parameter, rest } of parameters) {
+  const missingByName: string[] = [];
+  for (const { name: parameter, rest, isKeywordOnly } of parameters) {
     if (rest === "*") {
       cells.set(parameter, tuple(args.values.slice(next)));
       next = args.values.length;
@@ -22,29 +23,36 @@ export function bindArguments(
       cells.set(parameter, dictOf(keywords));
       keywords.clear();
     } else {
-      const given = next < args.values.length ? args.values[next++] : keywords.get(parameter);
+      const given = !isKeywordOnly && next < args.values.length ? args.values[next++] : keywords.get(parameter);
       if (given && given !== keywords.get(parameter) && keywords.has(parameter))
         raise("TypeError", `${name}() got multiple values for argument '${parameter}'`, at);
       keywords.delete(parameter);
       const value = given ?? defaults.get(parameter);
       if (value) cells.set(parameter, value);
-      else missing.push(`'${parameter}'`);
+      else (isKeywordOnly ? missingByName : missing).push(`'${parameter}'`);
     }
   }
   const [unknown] = keywords.keys();
   if (unknown !== undefined) raise("TypeError", `${name}() got an unexpected keyword argument '${unknown}'`, at);
-  if (next < args.values.length)
+  if (next < args.values.length) {
+    const positional = parameters.filter(({ rest, isKeywordOnly }) => !rest && !isKeywordOnly);
+    const optional = positional.filter((parameter) => defaults.has(parameter.name)).length;
     raise(
       "TypeError",
-      `${name}() takes ${accepted(next, defaults.size)} but ${args.values.length} ${args.values.length === 1 ? "was" : "were"} given`,
+      `${name}() takes ${accepted(positional.length, optional)} but ${args.values.length} ${args.values.length === 1 ? "was" : "were"} given`,
       at,
     );
-  if (missing.length)
-    raise(
-      "TypeError",
-      `${name}() missing ${missing.length} required positional ${missing.length === 1 ? "argument" : "arguments"}: ${listed(missing)}`,
-      at,
-    );
+  }
+  for (const [names, kind] of [
+    [missing, "positional"],
+    [missingByName, "keyword-only"],
+  ] as const)
+    if (names.length)
+      raise(
+        "TypeError",
+        `${name}() missing ${names.length} required ${kind} ${names.length === 1 ? "argument" : "arguments"}: ${listed(names)}`,
+        at,
+      );
   return cells;
 }
 

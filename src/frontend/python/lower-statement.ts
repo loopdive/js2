@@ -1,24 +1,44 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's statements as IR. */
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
-import { irBool } from "../../ir/numeric/boolean-brand.js";
-import { RAISED_MARK } from "../../shared/contracts/native-output.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
-import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
+import { askAny, hasAny, runAny } from "./any.js";
+import type { PythonBody, PythonValue } from "./body.js";
+import { meet } from "./known.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
-import { elementAt, joined, lengthOf, truth, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { EXCEPTIONS } from "./exceptions.js";
-import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
-import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
-import { writeText } from "./runtime-calls.js";
-import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
-import { isForeignField, targetOf, targetType } from "./targets.js";
-import { textOf } from "./texts.js";
-import { nameOf } from "./typed-subset.js";
-import { F64, I32, isList } from "./types.js";
+import { constantOf, decided } from "./generic.js";
+import { guarded } from "./handlers.js";
+import { isOwnCode } from "./library.js";
+import { iteratorOf, lowerIterable } from "./iteration.js";
+import { advance, current } from "./iterators.js";
+import { forEach, whileLoop } from "./loops.js";
+import { lowerAs, lowerCall, lowerCondition, lowerExpression, operated } from "./lower-expression.js";
+import { assignedNames } from "./names.js";
+import { factsWhere } from "./narrowing.js";
+import { nothingOf } from "./optionals.js";
+import { isDictValue, removeItem } from "./dictionaries.js";
+import { raise } from "./raising.js";
+import type {
+  ArithmeticOperator,
+  ClassDefinition,
+  Expression,
+  ExpressionOf,
+  Node,
+  Statement,
+  StatementOf,
+} from "./syntax.js";
+import { isForeignField, isPattern, store, targetOf, targetType } from "./targets.js";
+import { isList } from "./types.js";
+import { deleteFrom, extend } from "./list-methods.js";
+import { isListValue } from "./lists.js";
+import { changesSet, isSetValue } from "./sets.js";
 
+/** The functions of `any-code.ts` for the operators that change a list in place. */
+const IN_PLACE: Readonly<Partial<Record<ArithmeticOperator, string>>> = { "+": "_add_to", "*": "_multiply_by" };
+
+const ONLY_ELEMENTS = "'del' is only supported for a key of a dictionary and for elements of a list";
 const NESTED_IMPORT = "an import inside of another statement is not supported";
 
 /** `nested`: the statement stands inside another one, and what it assigns may not reach what follows. */
@@ -32,7 +52,16 @@ const unsupported =
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   assert: unsupported("'assert'"),
   with: unsupported("'with'"),
-  delete: unsupported("'del'"),
+  delete: (body, { targets }) => {
+    for (const target of targets) {
+      if (target.kind !== "index") return refuse(ONLY_ELEMENTS, target);
+      const object = lowerExpression(body, target.object);
+      if (hasAny(object)) runAny(body, "_delete_item", [object, lowerExpression(body, target.index)], target);
+      else if (isListValue(object)) deleteFrom(body, object, target.index);
+      else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
+      else removeItem(body, object, lowerAs(body, target.index, object.type.keyType, "the key"), target);
+    }
+  },
   declaration: unsupported("a declaration without a value"),
   function: (body, at, nested) => {
     if (body.owner || nested) refuse("a function inside of another statement is not supported", at);
@@ -41,20 +70,22 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   class: (body, at, nested) => {
     if (body.owner || nested) refuse("a class inside of another statement is not supported", at);
+    if (body.module.exception(at.name)) return body.bind(at.name);
     requireMembers(body, at);
     bindClass(body, at);
   },
   from: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
     for (const { local } of at.names) {
-      const definition = body.module.definition(local)!;
-      if (definition.kind === "class") bindClass(body, definition);
+      const definition = body.module.definition(local);
+      if (definition?.kind === "class") bindClass(body, definition);
       else body.bind(local);
     }
   },
   import: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
-    if (!Object.hasOwn(LIBRARY, at.module)) refuse(`the module '${at.module}' is not supported`, at);
+    if (!Object.hasOwn(LIBRARY, at.module) && !body.module.library(at.module))
+      refuse(`the module '${at.module}' is not supported`, at);
     if (at.local) refuse("'as' behind the name of a module is not supported", at);
     body.bind(at.module);
   },
@@ -69,10 +100,18 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   assign: (body, { target, annotation, value, also }, nested) => {
     if (also) refuse("an assignment to several targets is not supported", target);
-    const known = annotation ? body.typeNamed(annotation) : targetType(body, target);
-    const lowered = known
-      ? lowerAs(body, value, known, "the value", isForeignField(body, target))
-      : lowerExpression(body, value);
+    if (isPattern(target)) {
+      assignEach(body, target, value, !nested);
+      return;
+    }
+    const constant = target.kind === "name" && constantOf(body, target.name, value);
+    if (constant) {
+      body.define(target.name, constant);
+      return;
+    }
+    const lowered = annotation
+      ? lowerAs(body, value, body.typeNamed(annotation), "the value", isForeignField(body, target))
+      : valueFor(body, target, value);
     targetOf(body, target, !nested).write(lowered);
     // In a function Python does not evaluate it.
     if (annotation && !body.owner) requireBound(body, annotation);
@@ -80,55 +119,95 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   augmented: (body, { target, operator, value }) => {
     const written = targetOf(body, target, false);
     const old = written.read();
-    if (isList(old.type)) refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
+    if (isListValue(old)) {
+      if (operator !== "+") refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
+      extend(body, old, value);
+      written.write(old);
+      return;
+    }
+    if (isSetValue(old)) {
+      const more = lowerExpression(body, value);
+      written.write(changesSet(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
+      return;
+    }
+    const inPlace = hasAny(old) ? IN_PLACE[operator] : undefined;
+    if (inPlace) {
+      written.write(askAny(body, inPlace, [old, lowerExpression(body, value)], target));
+      return;
+    }
     written.write(operated(body, operator, old, lowerExpression(body, value), target));
   },
-  if: (body, { condition, then, otherwise }) => {
-    const cond = truth(body, lowerExpression(body, condition));
+  if: (body, statement, nested) => {
+    const { condition, then, otherwise } = statement;
+    const known = decided(body, condition);
+    if (known !== undefined) {
+      lowerStatements(body, known ? then : otherwise, nested);
+      return;
+    }
+    const cond = conditionOf(body, statement, then);
     const before = body.bound;
-    const thenCode = lowerBlock(body, then);
+    const [ifTrue, ifFalse] = [true, false].map((outcome) => factsWhere(body, condition, outcome));
+    body.learn(ifTrue!);
+    const thenCode = lowerBlock(body, returnsEmpty(body, condition, then) ? [emptyReturn(then[0]!)] : then);
     const afterThen = body.bound;
     body.bound = before;
+    body.learn(ifFalse!);
     const elseCode = lowerBlock(body, otherwise);
     body.bound = meet(afterThen, body.bound);
     body.builder.emitIfStmt({ cond, then: thenCode, else: elseCode });
   },
-  while: (body, { condition, body: statements }) => {
-    const { builder } = body;
-    let condValue!: IrValueId;
-    const cond = builder.collectBodyInstrs(() => {
-      condValue = truth(body, lowerExpression(body, condition));
-    });
-    const endless = condition.kind === "bool" && condition.value;
-    loop(body, endless ? undefined : body.bound, (loopLabel) => {
-      builder.emitWhileLoop({
-        cond,
-        condValue,
-        body: lowerBlock(body, statements),
-        loopLabel,
-      });
-    });
+  while: (body, statement) => {
+    const { condition, body: statements } = statement;
+    body.forget(assignedNames([statement]).locals);
+    const isEndless = condition.kind === "bool" && condition.value;
+    whileLoop(
+      body,
+      isEndless ? undefined : body.bound?.learning(factsWhere(body, condition, false)),
+      () => conditionOf(body, statement, statements),
+      () => {
+        body.learn(factsWhere(body, condition, true));
+        lowerStatements(body, statements, true);
+      },
+    );
   },
   for: (body, statement) => {
-    const { iterable } = statement;
-    const callee = iterable.kind === "call" && iterable.callee.kind === "name" ? iterable.callee.name : undefined;
-    if (iterable.kind === "call" && callee === "range" && !isOwnName(body, callee))
-      return forRange(body, statement, iterable);
-    const values = lowerExpression(body, iterable);
-    if (values.type !== "str" && !isList(values.type)) refuse(`a loop over ${values.type} is not supported`, iterable);
-    const { builder } = body;
-    counted(body, statement, {
-      kind: "i32",
-      start: builder.emitConst({ kind: "i32", value: 0 }, I32),
-      goesOn: (place) => withinLength(body, values, place),
-      next: (place) => builder.emitBinary("i32.add", place, builder.emitConst({ kind: "i32", value: 1 }, I32), I32),
-      value: (place) => elementAt(body, values, place),
-    });
+    const { target, iterable, body: statements } = statement;
+    body.forget(assignedNames([statement]).locals);
+    const { suspension } = body;
+    if (!suspension?.isIn(statements)) {
+      forEach(body, iterable, (value) => {
+        store(body, target, value, true);
+        lowerStatements(body, statements, true);
+      });
+      return;
+    }
+    // The iterator has to be there still when the code comes back.
+    const iterator = suspension.held(() => iteratorOf(body, lowerIterable(body, iterable), iterable));
+    whileLoop(
+      body,
+      body.bound,
+      () => suspension.condition(statements, () => advance(body, iterator()).id),
+      () => {
+        suspension.unlessReturning(() => store(body, target, current(body, iterator()), false));
+        lowerStatements(body, statements, true);
+      },
+    );
   },
   return: (body, at) => {
-    const { returns, owner, builder } = body;
+    if (body.suspension) {
+      if (at.value && at.value.kind !== "none") lowerExpression(body, at.value);
+      body.suspension.end();
+      return;
+    }
+    const { returns, owner, builder, inferred } = body;
     if (!owner) return refuse("'return' outside of a function", at);
-    if (returns !== "None") {
+    if (inferred) {
+      const nothing = at.value ? nothingOf(body, at.value) : "None";
+      if (at.value && isEmptyList(at.value)) inferred.addEmpty(at);
+      else if (nothing === undefined) inferred.add(lowerExpression(body, at.value!).type, at);
+      else inferred.addNothing(nothing, at);
+      builder.emitEarlyReturn(null);
+    } else if (returns !== "None") {
       const value = at.value ?? { kind: "none", position: at.position };
       builder.emitEarlyReturn(lowerAs(body, value, returns, "the returned value").id);
     } else if (at.value && at.value.kind !== "none")
@@ -139,15 +218,13 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     body.bound = undefined;
   },
-  raise: (body, { error, isWhole }) => {
-    const { builder } = body;
-    const raised = raisedError(body, error, isWhole);
-    const { raise } = body.module;
-    if (raise) raise(builder, raised.name, raised.message.id);
-    const thrown = raise ? raised.message : reported(body, raised, error);
-    builder.emitThrow(builder.emitCoerceToExternref(thrown.id));
-    body.bound = undefined;
+  raise: (body, statement) => {
+    const { error } = statement;
+    const isEnd = error?.kind === "name" && error.name === "StopIteration" && isOwnCode(body.module.name);
+    if (isEnd) body.suspension!.pause();
+    else raise(body, statement);
   },
+  try: (body, statement) => guarded(body, statement, (nested) => lowerStatements(body, nested, true)),
   break: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'break' outside loop", at);
     innermost.breaks.push(body.bound);
@@ -161,140 +238,70 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
 };
 
+/** `a, b = value`: all values first, then the targets from left to right. */
+function assignEach(
+  body: PythonBody,
+  { elements, position }: ExpressionOf<"tuple" | "list">,
+  value: Expression,
+  once: boolean,
+): void {
+  // Two literals of the same length need no tuple between them.
+  if (value.kind === "tuple" && value.elements.length === elements.length) {
+    const values = value.elements.map((each, index) => valueFor(body, elements[index]!, each));
+    elements.forEach((each, index) => store(body, each, values[index]!, once));
+  } else store(body, { kind: "tuple", elements, position }, lowerExpression(body, value), once);
+}
+
+/** The value of `value`, which is assigned to `target`. */
+function valueFor(body: PythonBody, target: Expression, value: Expression): PythonValue {
+  const known = targetType(body, target);
+  if (target.kind === "name" && body.canChangeType(target.name)) return lowerExpression(body, value, known);
+  return known ? lowerAs(body, value, known, "the value", isForeignField(body, target)) : lowerExpression(body, value);
+}
+
+const isEmptyList = (value: Expression): boolean => value.kind === "list" && !value.elements.length;
+
+/**
+ * Whether `if condition: then` is `if not result: return result` for a list of the library's code, whose elements can be
+ * of another type than those of the list that the function returns otherwise.
+ */
+function returnsEmpty(body: PythonBody, condition: Expression, [first, ...more]: readonly Statement[]): boolean {
+  if (!body.owner?.constants || condition.kind !== "not" || condition.operand.kind !== "name") return false;
+  if (more.length || first?.kind !== "return" || first.value?.kind !== "name") return false;
+  const { name } = condition.operand;
+  const type = body.typeOf(name);
+  const isParameter = body.owner.definition.parameters.some((parameter) => parameter.name === name);
+  return first.value.name === name && !isParameter && type !== undefined && isList(type);
+}
+
+const emptyReturn = ({ position }: Node): Statement => ({
+  kind: "return",
+  value: { kind: "list", elements: [], position },
+  position,
+});
+
 function bindClass(body: PythonBody, { name, methods }: ClassDefinition): void {
   for (const method of methods) body.bind(methodName(name, method.name));
   body.bind(name);
 }
 
+/** The condition of `statement`, which runs `inside` if it is true. */
+function conditionOf(
+  body: PythonBody,
+  statement: StatementOf<"if" | "while">,
+  inside: readonly Statement[],
+): IrValueId {
+  const lower = (): IrValueId => lowerCondition(body, statement.condition);
+  return body.suspension?.isIn([statement]) ? body.suspension.condition(inside, lower) : lower();
+}
+
 /** Translate `statements` up to the first that control does not get to. */
 export function lowerStatements(body: PythonBody, statements: readonly Statement[], nested: boolean): void {
-  for (const statement of statements) {
-    if (!body.bound) return;
+  const lower = (statement: Statement): void =>
     (LOWER[statement.kind] as Lower<Statement["kind"]>)(body, statement, nested);
-  }
+  if (body.suspension?.isIn(statements)) body.suspension.lower(statements, lower);
+  else for (const statement of statements) if (body.bound) lower(statement);
 }
 
 const lowerBlock = (body: PythonBody, statements: readonly Statement[]): IrInstr[] =>
   body.builder.collectBodyInstrs(() => lowerStatements(body, statements, true));
-
-/** Emit a loop, behind which `after` is bound besides what every `break` had bound. */
-function loop(
-  body: PythonBody,
-  after: Bound,
-  emit: (label: ReturnType<PythonBody["builder"]["freshLoopLabel"]>) => void,
-): void {
-  const label = body.builder.freshLoopLabel();
-  const breaks: Bound[] = [];
-  body.loops.push({ label, breaks });
-  emit(label);
-  body.loops.pop();
-  body.bound = breaks.reduce(meet, after);
-}
-
-/** How a `for` counts, in a variable of its own that the loop's body cannot reach. */
-interface Counting {
-  readonly kind: "i32" | "f64";
-  readonly start: IrValueId;
-  goesOn(count: IrValueId): IrValueId;
-  next(count: IrValueId): IrValueId;
-  value(count: IrValueId): PythonValue;
-}
-
-function counted(
-  body: PythonBody,
-  { target, body: statements, position }: StatementOf<"for">,
-  counting: Counting,
-): void {
-  const name = nameOf(target);
-  const { builder } = body;
-  const slot = builder.declareSlot(`${name}$count`, { kind: counting.kind });
-  builder.emitSlotWrite(slot, counting.start);
-  let condValue!: IrValueId;
-  const cond = builder.collectBodyInstrs(() => {
-    condValue = counting.goesOn(builder.emitSlotRead(slot));
-  });
-  loop(body, body.bound, (loopLabel) => {
-    const code = builder.collectBodyInstrs(() => {
-      body.assign(name, counting.value(builder.emitSlotRead(slot)), { position }, true);
-      lowerStatements(body, statements, true);
-    });
-    const update = builder.collectBodyInstrs(() =>
-      builder.emitSlotWrite(slot, counting.next(builder.emitSlotRead(slot))),
-    );
-    builder.emitForLoop({ cond, condValue, body: code, update, loopLabel });
-  });
-}
-
-function forRange(body: PythonBody, statement: StatementOf<"for">, call: ExpressionOf<"call">): void {
-  const { builder } = body;
-  if (call.args.length < 1 || call.args.length > 3 || call.keywords.length)
-    refuse("range takes one to three arguments", call);
-  const args = call.args.map((arg) => lowerAs(body, arg, "int", "an argument of range()"));
-  const [start, stop] = args.length === 1 ? [intConstant(body, 0), args[0]!] : [args[0]!, args[1]!];
-  const step = args[2] ?? intConstant(body, 1);
-  const [first, last, by] = [rangeOf(start), rangeOf(stop), rangeOf(step)];
-  const [mayRise, mayFall] = [by.max > 0, by.min < 0];
-  const zero = floatConstant(body, 0);
-  if (by.min <= 0 && by.max >= 0)
-    body.failIf(builder.emitBinary("f64.eq", step.id, zero, irBool()), "_range_step_error");
-  const rises = (count: IrValueId): IrValueId => builder.emitBinary("f64.lt", count, stop.id, irBool());
-  const falls = (count: IrValueId): IrValueId => builder.emitBinary("f64.gt", count, stop.id, irBool());
-  const range = {
-    min: Math.max(-MAX_INT, mayFall ? Math.min(first.min, last.min + 1) : first.min),
-    max: Math.min(MAX_INT, mayRise ? Math.max(first.max, last.max - 1) : first.max),
-  };
-  counted(body, statement, {
-    kind: "f64",
-    start: start.id,
-    goesOn: (count) => {
-      if (!mayFall) return rises(count);
-      if (!mayRise) return falls(count);
-      const up = builder.emitBinary("f64.gt", step.id, zero, irBool());
-      return body.choose(
-        "bool",
-        up,
-        () => rises(count),
-        () => falls(count),
-      ).id;
-    },
-    // A sum beyond the exact integers is beyond `stop` too, however it is rounded.
-    next: (count) => builder.emitBinary("f64.add", count, step.id, F64),
-    value: (id) => ({ type: "int", id, range }),
-  });
-}
-
-interface RaisedError {
-  readonly name: string;
-  readonly message: PythonValue;
-  /** The message, if it is a constant. */
-  readonly constant?: string;
-}
-
-function raisedError(body: PythonBody, error: Expression, isWhole = false): RaisedError {
-  const [callee, args, keywords] = error.kind === "call" ? [error.callee, error.args, error.keywords] : [error, [], []];
-  if (callee.kind !== "name" || !(isWhole || EXCEPTIONS.has(callee.name)) || isOwnName(body, callee.name))
-    return refuse("only a built-in exception can be raised", error);
-  if (args.length > 1 || keywords.length) refuse("an exception takes one text", error);
-  const { name } = callee;
-  const given = args[0] ?? { kind: "str", value: "", position: error.position };
-  const message = lowerAs(body, given, "str", "the text of an exception");
-  return given.kind === "str" ? { name, message, constant: given.value } : { name, message };
-}
-
-/**
- * Write what tells the host that an exception ends the program, and answer its text: `ValueError: what is wrong`, as
- * Python's own report ends, without the colon if there is no message.
- */
-function reported(body: PythonBody, { name, message, constant }: RaisedError, at: Node): PythonValue {
-  const { builder } = body;
-  const alone = (): IrValueId => builder.emitStringConst(name);
-  const full = (): IrValueId => joined(body, [builder.emitStringConst(`${name}: `), message.id]).id;
-  const known = constant === undefined ? undefined : constant ? `${name}: ${constant}` : name;
-  const text: PythonValue =
-    known === undefined
-      ? body.choose("str", truth(body, message), full, alone)
-      : { type: "str", id: builder.emitStringConst(known) };
-  const length = known === undefined ? lengthOf(body, text, at) : intConstant(body, known.length);
-  writeText(body, joined(body, [text.id, builder.emitStringConst(RAISED_MARK), textOf(body, length, at)]).id);
-  return text;
-}

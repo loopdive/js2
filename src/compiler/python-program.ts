@@ -97,8 +97,8 @@ export function outcomeOf(exports: PythonRun["exports"], call: () => unknown): P
   try {
     call();
   } catch (thrown) {
-    if (!(thrown instanceof WebAssembly.Exception)) throw thrown;
     const report = reportedText(printed());
+    // A limit of the frontend ends the program with a trap behind its report.
     if (!report) throw thrown;
     return report;
   }

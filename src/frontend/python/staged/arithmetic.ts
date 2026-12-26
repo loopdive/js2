@@ -39,7 +39,12 @@ export function calculatedNow(
     case "**":
       return isFloat || right < 0 ? float(power(left, right, at)) : exact(integerPower(left, right), at);
     case "@":
-      return refuse("'@' of numbers is not supported", at);
+    case "<<":
+    case ">>":
+    case "&":
+    case "^":
+    case "|":
+      return refuse(`'${operator}' of numbers is not supported`, at);
   }
   if (right === 0) return raise("ZeroDivisionError", BY_ZERO[operator][isFloat ? 0 : 1], at);
   if (operator === "/") return float(left / right);

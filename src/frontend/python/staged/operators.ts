@@ -32,6 +32,11 @@ const SPECIAL: Readonly<Record<ArithmeticOperator, string>> = {
   "%": "mod",
   "**": "pow",
   "@": "matmul",
+  "<<": "lshift",
+  ">>": "rshift",
+  "&": "and",
+  "^": "xor",
+  "|": "or",
 };
 const COMPARISON: Readonly<Partial<Record<ComparisonOperator, readonly [string, string]>>> = {
   "==": ["__eq__", "__eq__"],

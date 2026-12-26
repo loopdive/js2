@@ -12,7 +12,27 @@ import { pythonProgram } from "../src/frontend/python/program.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
-const FIXTURES = ["algorithms", "classes", "numbers"];
+const FIXTURES = [
+  "algorithms",
+  "classes",
+  "dictionaries",
+  "exceptions",
+  "iteration-rules",
+  "iterators",
+  "json-values",
+  "texts",
+  "formats",
+  "list-methods",
+  "library-arguments",
+  "own-exceptions",
+  "sets",
+  "known-values",
+  "library",
+  "numbers",
+  "optionals",
+  "tuples",
+  "unions",
+];
 const NODE = `class Node:
     def __init__(self, value: int, next: "Node | None" = None) -> None:
         self.value = value
@@ -103,15 +123,11 @@ it("refuses what it would not run as Python does", () => {
     "x: float = 1": /has to be of type float, not int/,
     "def f(x) -> int:\n    return x": /the parameter 'x' needs a type/,
     "x = []": /an empty list needs a type/,
-    "x = [True]": /a list of bool is not supported/,
-    "print(['a'])": /the text of a str with its quotes/,
-    "x = None": /None is only supported where an instance/,
+    "x = None": /None needs a type here/,
     "x = [1]\nx *= 2": /'\*=' on a list/,
     "import math\ndef math() -> int:\n    return 1\nprint(math.sqrt(4.0))": /'math'/,
     [`x = [${"1, ".repeat(10_001)}]`]: /more than 10000 elements/,
-    "x = {1: 2}": /dictionaries are not supported/,
     "x = 9007199254740992": /beyond 2\*\*53 - 1/,
-    "print('a' < 'b')": /'<' between str and str is not supported/,
     "print('😀')": /characters beyond U\+FFFF/,
     "class A(B):\n    pass": /extends another one is not supported/,
     "class A:\n    count = 0": /a value of the class itself is not supported/,
@@ -136,7 +152,6 @@ it("refuses what it would not run as Python does", () => {
     [`${NODE}Node(1).__init__(2)`]: /a direct call of __init__ is not supported/,
     [`${NODE}Node(1).z = 1`]: /Node has no field 'z'/,
     [`x = Node(1)\n${NODE}`]: /Node\(\) may run before 'Node' has a value/,
-    "try:\n    pass\nexcept:\n    pass": /'try' is not supported/,
     "x = 2 ** x": /'x' is not defined/,
     "print(_number_text(1.0))": /the function '_number_text' is not defined/,
     "x = (1": /expected '\)'/,

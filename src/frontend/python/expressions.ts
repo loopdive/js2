@@ -14,7 +14,14 @@ import type {
 import { type Token, tokenize, unescaped } from "./tokens.js";
 
 /** The loosest first. `**` binds tighter than a sign on its left and is read by itself. */
-const ARITHMETIC: readonly ReadonlySet<string>[] = [new Set(["+", "-"]), new Set(["*", "/", "//", "%", "@"])];
+const ARITHMETIC: readonly ReadonlySet<string>[] = [
+  ["|"],
+  ["^"],
+  ["&"],
+  ["<<", ">>"],
+  ["+", "-"],
+  ["*", "/", "//", "%", "@"],
+].map((operators) => new Set(operators));
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<", "<=", ">", ">=", "is", "in", "not"]);
 const KEYWORDS: ReadonlySet<string> = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield True False None".split(
@@ -50,6 +57,14 @@ export class ExpressionParser {
     return (token.kind === "name" || token.kind === "operator") && token.text === text;
   }
 
+  /** How many `yield`s were read. */
+  protected yields = 0;
+
+  /** Whether the token behind the next one is the operator `text`. */
+  private follows(text: string): boolean {
+    return this.tokens[this.index + 1]?.text === text;
+  }
+
   protected accept(text: string): boolean {
     const found = this.at(text);
     if (found) this.index++;
@@ -81,8 +96,13 @@ export class ExpressionParser {
   expression(): Expression {
     const { position } = this.token;
     if (this.accept("lambda")) {
-      const parameters = this.listUntil(":", () => this.parameter(false));
+      const parameters = this.parameters(":", () => this.parameter(false));
       return { kind: "lambda", parameters, body: this.expression(), position };
+    }
+    if (this.accept("yield")) {
+      this.yields++;
+      const isFrom = this.accept("from");
+      return { kind: "yield", value: this.endsValues() ? undefined : this.values(), isFrom, position };
     }
     const whenTrue = this.disjunction();
     if (!this.accept("if")) return whenTrue;
@@ -120,6 +140,24 @@ export class ExpressionParser {
   /** What a loop or a comprehension assigns, up to its `in`. */
   protected targets(): Expression {
     return this.values(() => this.arithmetic(0));
+  }
+
+  /** Up to and with `close`; `read` reads the next one. */
+  protected parameters(close: string, read: () => Parameter): readonly Parameter[] {
+    let isKeywordOnly = false;
+    return this.listUntil(close, () => {
+      if (this.at("*") && this.follows(",")) {
+        const star = this.take();
+        const isLast = [close, "*", "**"].some((text) => this.follows(text));
+        if (isKeywordOnly || isLast) refuse("a name has to follow the one '*' of the parameters", star);
+        isKeywordOnly = true;
+        return [];
+      }
+      const parameter = read();
+      const own = isKeywordOnly && !parameter.rest ? { ...parameter, isKeywordOnly } : parameter;
+      isKeywordOnly ||= parameter.rest === "*";
+      return [own];
+    }).flat();
   }
 
   /** `annotated`: the parameter can have a type, as those of a lambda cannot. */
@@ -366,8 +404,13 @@ function partsOf(token: Extract<Token, { kind: "str" | "format" }>): Expression[
     : formatParts(token.source, token.raw, position);
 }
 
-/** The texts and values of an f-string or of a format inside of one. */
-function formatParts(source: string, raw: boolean, position: PythonPosition): Expression[] {
+/** The texts and values of an f-string or of a format inside of one; `valueIn`: what the text between braces stands for. */
+export function formatParts(
+  source: string,
+  raw: boolean,
+  position: PythonPosition,
+  valueIn: (field: string) => Expression = (field) => parsed(field, position),
+): Expression[] {
   const parts: Expression[] = [];
   const text = (value: string): unknown =>
     value && parts.push({ kind: "str", value: raw ? value : unescaped(value, position), position });
@@ -385,16 +428,19 @@ function formatParts(source: string, raw: boolean, position: PythonPosition): Ex
     const value = endOf(source, at + 1, position, "!:}");
     const colon = source[value] === "!" ? endOf(source, value + 1, position, ":}") : value;
     const end = source[colon] === ":" ? endOf(source, colon + 1, position, "}") : colon;
-    const conversion = colon > value ? source.slice(value + 1, colon) : undefined;
-    const inside = parsed(source.slice(at + 1, value), position);
     const spec = source.slice(colon + 1, end);
+    // `{x=}` writes the code of the value too.
+    const [, shown, code] = /^((.*[^=!<>])=\s*)$/s.exec(source.slice(at + 1, value)) ?? [];
+    if (shown) text(shown);
+    const conversion = colon > value ? source.slice(value + 1, colon) : shown && !spec ? "r" : undefined;
+    const inside = valueIn(code ?? source.slice(at + 1, value));
     parts.push(
       conversion || spec
         ? {
             kind: "formatted",
             value: inside,
             conversion,
-            spec: { kind: "format", parts: formatParts(spec, raw, position), position },
+            spec: { kind: "format", parts: formatParts(spec, raw, position, valueIn), position },
             position,
           }
         : inside,

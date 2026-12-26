@@ -55,7 +55,8 @@ const CONTROL = {
   },
   return: (run, scope, { value }) => ({ kind: "return", value: value ? evaluate(run, scope, value) : NONE }),
   raise: (run, scope, at) => {
-    const { error } = at;
+    const { error, cause } = at;
+    if (!error || cause) return refuse("only 'raise' with an exception alone is supported", at);
     const [callee, args] = error.kind === "call" ? [error.callee, error.args] : [error, []];
     if (callee.kind !== "name" || args.length > 1) return refuse("only a built-in exception can be raised", at);
     const textFor = callee.name === "KeyError" ? reprOf : textOf;
@@ -78,8 +79,10 @@ const IN_PLACE: Partial<Record<ArithmeticOperator, string>> = {
 };
 
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
-  function: (run, scope, at) =>
-    define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at)),
+  function: (run, scope, at) => {
+    if (at.isGenerator) refuse("a function with 'yield' is not supported", at);
+    define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at));
+  },
   class: (run, scope, at) => define(run, scope, at, () => classOf(run, scope, at)),
   from: (run, scope, at) => {
     const module = run.importModule(at.module, at);
@@ -95,6 +98,7 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   global: (_, scope, { names }) => {
     for (const name of names) scope.globals.add(name);
   },
+  try: (_run, _scope, at) => refuse("'try' in a program without types is not supported", at),
   pass: () => {},
   future: () => {},
   declaration: () => {},
