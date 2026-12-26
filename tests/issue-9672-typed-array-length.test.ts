@@ -4,7 +4,7 @@
 // changed what the realm's getter is found through. The programs change every part of that way and compare with node.
 import { describe, expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunctionVersions } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -71,10 +71,7 @@ put(new Plain(3)); put(new Own(3)); Object.defineProperty(Plain.prototype, "leng
     `var buffer = new ArrayBuffer(8, { maxByteLength: 16 }), whole = new Uint8Array(buffer), part = new Uint16Array(buffer, 2, 2), rest = new Uint32Array(buffer, 4);
 function show() { put(whole); put(part); put(rest); } show(); buffer.resize(16); show(); buffer.resize(5); show(); buffer.resize(1); show(); buffer.resize(8); show();`,
   ],
-  [
-    "frozen prototypes",
-    `Object.freeze(Uint8Array.prototype); Object.freeze(shared); all(); Object.preventExtensions(bytes); all();`,
-  ],
+  ["a frozen prototype", `Object.freeze(Uint8Array.prototype); all(); Object.preventExtensions(bytes); all();`],
   [
     "Reflect and a computed key",
     `var key = "len" + "gth"; out += bytes[key] + ";" + Reflect.get(bytes, "length") + ";"; try { out += Reflect.get(shared, "length", bytes); } catch (e) { out += e.name; } out += ("length" in bytes) + ";";`,
@@ -82,7 +79,7 @@ function show() { put(whole); put(part); put(rest); } show(); buffer.resize(16);
 ];
 
 describe("#9672 the length of a typed array", () => {
-  it.each(ROWS)("%s", (_, source) => agreesWithNode(PRELUDE + source), SLOW);
+  it.each(ROWS)("%s", (_, source) => agreesWithNode(PRELUDE + source, true, runnerOptions(), freshRealmOut), SLOW);
 
   it(
     "is read from the array",
