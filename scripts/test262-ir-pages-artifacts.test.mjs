@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import vm from "node:vm";
 import test from "node:test";
 import { IR_ARTIFACTS, publishIrMeasurements } from "./test262-ir-site-measurements.mjs";
-import { LINEAR_TITLE } from "./test262-ir-site-refresh.mjs";
 
 // Execute the actual deployment boundary with real temporary input/output files.
 // These synthetic metadata fixtures do not represent compiler execution or scores.
@@ -303,6 +302,7 @@ async function planMeasurement(event, day, inputs = {}) {
   assert.equal(outputs.run, String(selected.run));
   return { selected, outputs };
 }
+const artifacts = (outputs) => JSON.parse(outputs.lanes).map(({ artifact }) => artifact);
 test("every scheduled (daily) run has exactly the full IR standalone cell and never Host", async () => {
   const full = {
     run: true,
@@ -311,7 +311,7 @@ test("every scheduled (daily) run has exactly the full IR standalone cell and ne
   };
   for (let day = 0; day < 7; day++) assert.deepEqual(await selectMeasurement("schedule", day), full);
   const { outputs } = await planMeasurement("schedule", 1);
-  assert.equal(outputs.artifact, "test262-ir-standalone-measurement");
+  assert.deepEqual(artifacts(outputs), ["test262-ir-standalone-measurement"]);
   assert.deepEqual(
     JSON.parse(outputs.matrix),
     Array.from({ length: 240 }, (_, i) => i + 1),
@@ -320,13 +320,13 @@ test("every scheduled (daily) run has exactly the full IR standalone cell and ne
   assert.equal(outputs.max_parallel, "100");
 });
 test("a full measurement dispatch is as wide as the daily run (#9061)", async () => {
-  const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir", MEASUREMENT_TARGET: "standalone" };
+  const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir" };
   const { outputs } = await planMeasurement("workflow_dispatch", 1, dispatch);
   assert.equal(outputs.max_parallel, "100");
-  assert.equal(outputs.artifact, "test262-ir-standalone-measurement");
+  assert.deepEqual(artifacts(outputs), ["test262-ir-standalone-measurement"]);
 });
 test("a full run takes the gated editions from the queue's measurement of the same commit (#9061)", async () => {
-  const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir", MEASUREMENT_TARGET: "standalone" };
+  const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir" };
   const plan = async (event, inputs) => (await planMeasurement(event, 1, { ...dispatch, ...inputs })).outputs;
   for (const event of ["schedule", "workflow_dispatch"]) {
     const reused = await plan(event, { QUEUE_RUN: "42", QUEUE_INPUTS: "true" });
@@ -355,8 +355,8 @@ test("every merge to main measures only the configured current edition, under it
     Array.from({ length: chunks }, (_, i) => i + 1),
   );
   // The site reads an edition run only under the edition name, never as the full corpus.
-  assert.equal(outputs.artifact, IR_ARTIFACTS.edition);
-  assert.notEqual(outputs.artifact, IR_ARTIFACTS.full);
+  assert.deepEqual(artifacts(outputs), [IR_ARTIFACTS.edition]);
+  assert.notEqual(IR_ARTIFACTS.edition, IR_ARTIFACTS.full);
   // The edition run is on the merge queue's critical path: never throttled below its chunk count.
   assert.ok(Number(outputs.max_parallel) >= chunks, `max_parallel ${outputs.max_parallel} < ${chunks} chunks`);
 });
@@ -377,7 +377,7 @@ test("the merge queue measures the current edition; the push after it reuses tha
   for (const RUN_SHARDS of ["true", ""]) {
     const { selected, outputs } = await planMeasurement("merge_group", 1, { RUN_SHARDS });
     assert.deepEqual(selected.cells, edition_cell);
-    assert.equal(outputs.artifact, "test262-ir-standalone-edition-measurement");
+    assert.deepEqual(artifacts(outputs), ["test262-ir-standalone-edition-measurement"]);
   }
   // The queue already measured this exact commit: the push runs nothing.
   assert.equal((await selectMeasurement("push", 1, { ACTOR: "github-merge-queue[bot]", QUEUE_RUN: "42" })).run, false);
@@ -392,7 +392,7 @@ test("the merge queue measures the current edition; the push after it reuses tha
   assert.match(plan, /QUEUE_RUN: \$\{\{ steps\.probe\.outputs\.run \}\}/);
 });
 test("one full_run dispatch runs what the daily schedule runs (#7551)", async () => {
-  const dispatch = { COMPILER_PATH: "ir", MEASUREMENT_TARGET: "standalone" };
+  const dispatch = { COMPILER_PATH: "ir" };
   // The IR half: the same full cell the schedule selects.
   assert.deepEqual(
     await selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true", MEASUREMENT: "false" }),
@@ -408,34 +408,54 @@ test("one full_run dispatch runs what the daily schedule runs (#7551)", async ()
   );
   assert.match(workflow, /\n {6}full_run:\n {8}description:/);
 });
-test("a linear measurement is the whole corpus, as wide as the standalone one (#9667), under its own artifact name (#9211)", async () => {
-  const dispatch = { COMPILER_PATH: "ir", MEASUREMENT_TARGET: "linear", QUEUE_RUN: "42", QUEUE_INPUTS: "true" };
-  const { outputs } = await planMeasurement("workflow_dispatch", 1, { ...dispatch, MEASUREMENT: "true" });
-  // The queue measures standalone only, so none of its rows are reused.
-  assert.deepEqual(
-    [outputs.target, outputs.scope, outputs.chunks, outputs.reuse_run, outputs.max_parallel],
-    ["linear", "full", "240", "", "100"],
-  );
-  assert.equal(outputs.artifact, IR_ARTIFACTS.linear);
+test("one dispatch measures the whole corpus on WasmGC and in linear memory, each as its own measurement (#9668)", async () => {
+  const dispatch = { COMPILER_PATH: "ir", LINEAR_MEMORY: "true", QUEUE_RUN: "42", QUEUE_INPUTS: "true" };
+  const { selected, outputs } = await planMeasurement("workflow_dispatch", 1, { ...dispatch, MEASUREMENT: "true" });
+  const cell = { compilerPath: "ir", scope: "full", edition: "", chunks: 256 };
+  assert.deepEqual(selected.cells, [
+    { ...cell, target: "standalone" },
+    { ...cell, target: "linear" },
+  ]);
+  // The queue measures WasmGC only, so none of its rows are reused.
+  assert.deepEqual([outputs.linear, outputs.reuse_run, outputs.max_parallel], ["1", "", "100"]);
+  assert.deepEqual(artifacts(outputs), [IR_ARTIFACTS.full, IR_ARTIFACTS.linear]);
+  const [wasmgc, linear] = JSON.parse(outputs.lanes);
+  // The site looks for the one job with the bare name.
+  assert.equal(wasmgc.suffix, "");
+  assert.notEqual(linear.suffix, "");
   await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true" }), /daily run/);
+  // No other run measures it.
+  for (const event of ["schedule", "merge_group", "push"])
+    assert.equal((await planMeasurement(event, 1, { LINEAR_MEMORY: "true" })).outputs.linear, "");
+});
+test("a shard uploads the rows of both lanes, and each merge job reads its own (#9668)", async () => {
+  const { outputs } = await planMeasurement("workflow_dispatch", 1, {
+    MEASUREMENT: "true",
+    COMPILER_PATH: "ir",
+    LINEAR_MEMORY: "true",
+  });
+  const [wasmgc, linear] = JSON.parse(outputs.lanes);
+  assert.match(workflow, new RegExp(`result_prefix: ${wasmgc.results}\n`));
+  // tests/test262-shared.ts names the second lane's files.
+  assert.equal(linear.results, `${wasmgc.results}-linear`);
+  assert.match(workflow, /TEST262_BESIDE_LINEAR: \$\{\{ needs\.compiler-path-measurement-plan\.outputs\.linear \}\}/);
+  const uploads = workflow.split("${{ matrix.target.result_prefix }}*-results-${{ env.RUN_TIMESTAMP }}").length - 1;
+  assert.equal(uploads, 4);
+  // The first prefix with `-results-` behind it does not match the second lane's files.
+  assert.ok(!`${linear.results}-results-`.startsWith(`${wasmgc.results}-results-`));
 });
 test("a queue check measures what the queue does, and nothing else asks for it (#9498)", async () => {
   const check = {
     MEASUREMENT: "true",
     QUEUE_CHECK: "true",
     COMPILER_PATH: "ir",
-    MEASUREMENT_TARGET: "standalone",
     QUEUE_RUN: "",
   };
   const { outputs } = await planMeasurement("workflow_dispatch", 1, check);
   const { outputs: queued } = await planMeasurement("merge_group", 1, { RUN_SHARDS: "true" });
   assert.deepEqual(outputs, queued);
   // Without the measurement switch a dispatch runs, and promotes, the legacy matrix.
-  for (const wrong of [
-    { MEASUREMENT: "false" },
-    { MEASUREMENT: "false", FULL_RUN: "true" },
-    { MEASUREMENT_TARGET: "linear" },
-  ])
+  for (const wrong of [{ MEASUREMENT: "false" }, { MEASUREMENT: "false", FULL_RUN: "true" }, { LINEAR_MEMORY: "true" }])
     await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...check, ...wrong }), /queue_check needs/);
 });
 test("manual measurement is immediate, explicit and never JS Host", async () => {
@@ -444,7 +464,6 @@ test("manual measurement is immediate, explicit and never JS Host", async () => 
       await selectMeasurement("workflow_dispatch", 3, {
         MEASUREMENT: "true",
         COMPILER_PATH: "ir",
-        MEASUREMENT_TARGET: "standalone",
       })
     ).run,
     true,
@@ -453,15 +472,7 @@ test("manual measurement is immediate, explicit and never JS Host", async () => 
   await assert.rejects(
     selectMeasurement("workflow_dispatch", 1, {
       MEASUREMENT: "true",
-      COMPILER_PATH: "ir",
-      MEASUREMENT_TARGET: "js-host",
-    }),
-  );
-  await assert.rejects(
-    selectMeasurement("workflow_dispatch", 1, {
-      MEASUREMENT: "true",
       COMPILER_PATH: "legacy",
-      MEASUREMENT_TARGET: "standalone",
     }),
   );
 });
@@ -602,10 +613,7 @@ test("IR merge classifies editions with the regular lane's generators, outside t
   assert.match(step, /scripts\/append-run-history\.mjs --runs-dir ir-editions-raw\/runs/);
   assert.match(step, /--standalone-editions ir-editions-raw\/test262-editions\.json/);
   assert.match(step, /if: env\.SCOPE == 'full'/);
-  assert.match(
-    merge,
-    /name: \$\{\{ needs\.compiler-path-measurement-plan\.outputs\.artifact \}\}\n\s+path: ir-measurement\n/,
-  );
+  assert.match(merge, /name: \$\{\{ matrix\.lane\.artifact \}\}\n\s+path: ir-measurement\n/);
 });
 test("IR merge keeps the site-facing reports to the full scope and gates the edition scope per test", () => {
   const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"), workflow.indexOf("\n  test262-shard:"));
@@ -749,8 +757,8 @@ function retrieveMeasurements(artifacts, report = allCompileErrors, options = {}
       if (options.editionRunLookupFails && runId.endsWith("-run")) throw new Error("HTTP 404: Not Found");
       return JSON.stringify({
         id: runId,
-        // The API's `name` is the run's title, and a linear measurement has its own.
-        name: options.linearArtifacts ? LINEAR_TITLE : "Test262 Sharded",
+        // The API's `name` is the run's title, which a run could set itself.
+        name: options.linearArtifacts ? "Another title" : "Test262 Sharded",
         path: options.workflowPath ?? ".github/workflows/test262-sharded.yml",
         status: "completed",
         conclusion: options.conclusion || "success",
@@ -982,7 +990,6 @@ test("the Temporal library is compiled for a full standalone run, and no shard d
   const shard = workflow.slice(start + library.length, workflow.indexOf("  merge-ir-measurement:"));
   // Without `needs:` and without the queue's events it is skipped before a shard of the queue could wait.
   assert.doesNotMatch(library, /needs:|merge_group|'push'/);
-  assert.match(library, /measurement_target != 'linear'/);
   assert.match(library, /\n {4}continue-on-error: true\n/);
   assert.match(library, /timeout-minutes: 10\n/);
   const fetch = shard.slice(shard.indexOf("- name: Fetch the Temporal library"), shard.indexOf("- name: Take the"));
@@ -1052,7 +1059,10 @@ test("IR merge validates each shard manifest as its own --manifest", () => {
   // never published. Pass the per-shard files, as the other lanes do.
   const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"));
   const validate = merge.slice(0, merge.indexOf("      - name: Build requested IR report"));
-  assert.match(validate, /for manifest in ir-shards\/\*\.complete\.json; do\s+manifests\+=\(--manifest "\$manifest"\)/);
+  assert.match(
+    validate,
+    /for manifest in ir-shards\/"\$RESULTS"-results-\*\.complete\.json; do\s+manifests\+=\(--manifest "\$manifest"\)/,
+  );
   assert.match(validate, /"\$\{manifests\[@\]\}" --expected-shards "\$EXPECTED_SHARDS"/);
   assert.match(validate, /EXPECTED_SHARDS: \$\{\{ needs\.compiler-path-measurement-plan\.outputs\.chunks \}\}/);
   assert.doesNotMatch(validate, /completion\.json'?, JSON\.stringify\(files\.map/);

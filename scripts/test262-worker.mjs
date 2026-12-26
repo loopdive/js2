@@ -1159,7 +1159,8 @@ process.on("message", async (msg) => {
       preparedRequest && {
         ...preparedRequest,
         ...preparedJobOptions(msg, fixtureGraph),
-        realmLibraries: REALM_LIBRARIES,
+        // What the prewarm compiles is for WasmGC.
+        realmLibraries: target === "linear" ? TEST262_REALM_LIBRARIES : REALM_LIBRARIES,
         besideLinear: msg.besideLinear === true,
       },
     );
