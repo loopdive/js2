@@ -17,6 +17,7 @@ import { scalarizeRecords } from "../passes/scalar-records.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
+import { projectStringLengths } from "../passes/project-string-length.js";
 import { guessParameters } from "../passes/guess-parameters.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
@@ -71,7 +72,9 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn, standalone);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const { optimizes, groupsIterations, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
+  const { optimizes, groupsIterations, recursionLevels, guessesParameters, lengthVersionValues } = buildLimits(
+    controls.prefer,
+  );
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const {
     hygiene,
@@ -153,19 +156,8 @@ export function optimizePreparedIrProgramIr(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
-  for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) {
-    const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
-    if (!owner)
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `the version ${record.id} of a function has no original owner`,
-      );
-    cloneOwners.set(record.id, owner);
-    derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
-  }
   const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
   const planned = standalone ? foldTests(tagged.functions) : tagged.functions;
-  const reentryOf = reentryIn(planned);
   const folded = planned.map((fn) =>
     // The tests of a copy bound its variables too, so it is made before the tested values are split.
     splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
@@ -182,9 +174,26 @@ export function optimizePreparedIrProgramIr(
   const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions, exported);
   const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
   const numbered = checked ? checkProofs : narrowIntegers;
-  const optimized = numbered(functions, ranges).map((fn) => {
+  const ready = numbered(functions, ranges).map((fn) => widened(unrolled(fn)));
+  // Folding the kind tests exposes the length read. Do this before batching appends hides their individual uses.
+  const projected =
+    standalone && nativeBoolean && lengthVersionValues
+      ? projectStringLengths(ready, allocations, lengthVersionValues)
+      : { functions: ready, derivedUnits: [] };
+  for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits, ...projected.derivedUnits]) {
+    const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
+    if (!owner)
+      throw new PreparedIrProgramInvariantError(
+        "invalid-prepared-data",
+        `the version ${record.id} of a function has no original owner`,
+      );
+    cloneOwners.set(record.id, owner);
+    derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
+  }
+  const reentryOf = reentryIn(projected.functions === ready ? planned : projected.functions);
+  const optimized = projected.functions.map((fn) => {
     const leadsBack = reentryOf(fn);
-    const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
+    const single = afterInlining(staticArrays(fn, leadsBack, allocations));
     return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
   });
   return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions: optimized }, allocations, controls);

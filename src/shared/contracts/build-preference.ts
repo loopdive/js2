@@ -22,6 +22,8 @@ export interface BuildLimits {
   readonly recursionLevels: number;
   /** Whether a function gets a version for the kinds that its parameters seem to have (#9569). */
   readonly guessesParameters: boolean;
+  /** Largest number of SSA values worth copying for callers that ask only for a string length (#9835). */
+  readonly lengthVersionValues: number;
   /** Whether Binaryen optimizes for size (`-Oz`) whatever the level says. */
   readonly shrinks: boolean;
   /** Instructions of the greatest function without loops or calls that Binaryen copies to every caller. */
@@ -38,6 +40,7 @@ const BALANCED: BuildLimits = Object.freeze({
   groupsIterations: true,
   recursionLevels: 3,
   guessesParameters: true,
+  lengthVersionValues: 256,
   shrinks: false,
   copiedCallee: 20,
   hintsBranches: true,
@@ -51,6 +54,7 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
     groupsIterations: false,
     recursionLevels: 0,
     guessesParameters: false,
+    lengthVersionValues: 0,
     shrinks: true,
     hintsBranches: false,
     fillsInliningBudget: false,
