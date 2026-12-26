@@ -86,11 +86,8 @@ export function matcherFrame({ words, units, stack, growStack }: DirectMatcherOp
   const frames = locals.add("frames", { kind: "ref", typeIdx: words });
   const slotLocals = Array.from({ length: slots }, (_, slot) => i32(`slot${slot}`));
 
-  const loadUnit = (ahead = 0): X => [
-    ...get(DATA),
-    ...(ahead ? add(get(at), c(ahead)) : get(at)),
-    { op: "sequence.get_unsigned", type: units },
-  ];
+  const unitAt = (place: X): X => [...get(DATA), ...place, { op: "sequence.get_unsigned", type: units }];
+  const loadUnit = (ahead = 0): X => unitAt(ahead ? add(get(at), c(ahead)) : get(at));
   /** Whether the test holds for the unit `ahead` of the position, which is `inside` the subject. */
   const unitIs = (inside: X, ahead: number, test: (unit: number) => X): X =>
     andThen(inside, [...set(unit, loadUnit(ahead)), ...test(unit)]);
@@ -119,7 +116,7 @@ export function matcherFrame({ words, units, stack, growStack }: DirectMatcherOp
   ];
   return {
     ...{ locals, from, at, end, unit, state, top, work, budget, frames, slotLocals },
-    ...{ loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, reloadStack, keep },
+    ...{ unitAt, loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, reloadStack, keep },
   };
 }
 export type MatcherFrame = ReturnType<typeof matcherFrame>;

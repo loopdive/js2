@@ -24,6 +24,7 @@ import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
+import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
 /** The hashes of the bodies a profile names, by function index. */
@@ -72,6 +73,7 @@ function optimizeProgram(
 export interface LoweredPreparedProgram {
   readonly module: WasmModule;
   readonly started: boolean;
+  readonly regExpModule?: Uint8Array;
 }
 
 export function lowerPreparedProgram(
@@ -80,9 +82,13 @@ export function lowerPreparedProgram(
   options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
   relocatableObject: boolean,
   onLibrary: boolean,
+  regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
   const program = neutralProgram(mod);
   const command = environment === "wasi";
+  const separate = options.regExpLink === "separate";
+  if (separate && (command || onLibrary || relocatableObject || !regExpSlots))
+    throw new Error("Separate RegExp needs a standalone Prepared program.");
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
     if (backend === "linear")
@@ -109,7 +115,9 @@ export function lowerPreparedProgram(
   const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
-  return { module: services ? withHostServices(module, hidesTime) : module, started };
+  const finished = services ? withHostServices(module, hidesTime) : module;
+  if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
+  return { module: finished, started };
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */
