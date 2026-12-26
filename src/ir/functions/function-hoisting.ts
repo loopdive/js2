@@ -16,6 +16,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { definitionParts, isInitializerCode } from "../../shared/class-syntax.js";
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
   isInWithBody,
@@ -332,13 +333,15 @@ function isBodyVarDeclarator(
 }
 
 /**
- * Whether `reference` lies before `declaration` or outside the statement from-ast binds it in: its block, case block,
- * loop or `if` arm. A declaration that is a statement of the function body itself is bound for all the code after it.
+ * Whether `reference` lies before `declaration`, (#9687) in its initializer (`var ns = ns || {}`), or outside the
+ * statement from-ast binds it in: its block, case block, loop or `if` arm. A declaration that is a statement of the
+ * function body itself is bound for all the code after it.
  */
 function outside(reference: ts.Identifier, declaration: ts.VariableDeclaration): boolean {
-  if (reference.end <= declaration.pos) return true;
+  const { initializer } = declaration;
+  if (reference.end <= declaration.pos || (initializer && isDescendantOf(reference, initializer))) return true;
   const container = bindingContainer(declaration);
-  return container !== undefined && ts.findAncestor(reference, (node) => node === container) === undefined;
+  return container !== undefined && !isDescendantOf(reference, container);
 }
 
 function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefined {
