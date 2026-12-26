@@ -164,3 +164,11 @@ export function yieldsRight(e: ts.Expression): e is ts.BinaryExpression {
   const op = e.operatorToken.kind;
   return op === ts.SyntaxKind.CommaToken || op === ts.SyntaxKind.EqualsToken;
 }
+
+/** The expressions one of which gives `value`, under its operators that pass an operand on; else `value` itself. */
+export function answeringOperands(value: ts.Expression): readonly ts.Expression[] {
+  const node = skipOuterExpressions(value);
+  if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse].flatMap(answeringOperands);
+  if (yieldsEitherOperand(node)) return [node.left, node.right].flatMap(answeringOperands);
+  return yieldsRight(node) ? answeringOperands(node.right) : [node];
+}
