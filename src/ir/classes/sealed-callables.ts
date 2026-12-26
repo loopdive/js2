@@ -23,6 +23,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, canNameSlot } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { onlyNamesParts } from "../analysis/object-flow/pattern-parts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
 import type { SealedCall } from "./sealed-invocations.js";
 import type { PrivateNames } from "./sealed-private-names.js";
@@ -92,7 +93,7 @@ export function sealedCallables(
     const uses = ownNodesOf(fn.body, isArguments);
     if (uses.length === 0) return [];
     // In sloppy code a store in a parameter shows in `arguments`.
-    const names = new Set(fn.parameters.map(({ name }) => (name as ts.Identifier).text));
+    const names = new Set(fn.parameters.flatMap(({ name }) => (api.isIdentifier(name) ? name.text : [])));
     if (nodesOf(fn.body, (node) => identifierWritesOf(node).some(({ target }) => names.has(target.text))).length > 0)
       return undefined;
     const calls = uses.map(({ parent }) => (api.isCallExpression(parent) ? callAt(parent) : undefined));
@@ -111,7 +112,9 @@ export function sealedCallables(
       join(...contexts.each(fn, () => part(functions.activation(fn))));
     const result = known.declared(fn);
     const named = fn.parameters.map((parameter, index) =>
-      parameter.initializer ? entering(({ parameters }) => parameters[index]!) : known.declared(parameter),
+      parameter.initializer || !api.isIdentifier(parameter.name)
+        ? entering(({ parameters }) => parameters[index]!)
+        : known.declared(parameter),
     );
     return {
       fn,
@@ -222,7 +225,7 @@ function isTypable(fn: ts.Node, known: KnownTypes, { privateNames }: CodeFacts):
     !fn.modifiers?.length &&
     fn.parameters.every(
       (parameter) =>
-        api.isIdentifier(parameter.name) &&
+        (api.isIdentifier(parameter.name) || (onlyNamesParts(parameter.name) && !parameter.initializer)) &&
         !parameter.dotDotDotToken &&
         !parameter.modifiers?.length &&
         hasPlainDefault(parameter, fn, known),

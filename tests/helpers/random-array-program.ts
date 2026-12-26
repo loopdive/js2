@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9480) Random programs with arrays in fields, variables, parameters and other arrays. Each scenario makes its own arrays,
+// (#9480) Random programs with arrays in fields, variables, parameters, patterns and other arrays. Each scenario makes its own arrays,
 // so what one does with them says nothing about those of another.
 
 import { type SeededPick, seededPick } from "./seeded-pick.js";
@@ -37,6 +37,8 @@ function scenario(id: number, of: SeededPick): string {
     `log.push(tried(function () { return ${place}.length; }));`,
     `for (var i = 0; i < 4; i++) log.push(tried(function () { return show(${place}[i]); }));`,
     `log.push(tried(function () { return show(${place}[${of(KEYS)}]); }));`,
+    `log.push(tried(function () { var [p, , q] = ${place}; return show(p) + show(q); }));`,
+    `log.push(tried(function () { return parts${id}(${place}); }));`,
     `log.push(typeof ${place}, !${place}, ${place} === v, ${place} == null, ${place} === h.a);`,
   ];
   const change = (place: string): string[] => [
@@ -55,6 +57,7 @@ function scenario(id: number, of: SeededPick): string {
   return `
 function H${id}(n) { this.n = n; this.a = ${literal()}; this.b = ${other()}; }
 function id${id}(x) { return x; }
+function parts${id}([p, q]) { return show(q) + show(p); }
 function run${id}(n) {
   function g(o) { return o.${of(["a", "b"])}; }
   var log = [], h = new H${id}(n), v = ${of([() => "h.a", literal, other])()}, rows = [${of(["h.a", "v", literal()])}, ${literal()}];
