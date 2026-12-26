@@ -52,7 +52,7 @@ export interface PageNames {
 }
 
 /** What only some programs need of the library, because each part brings much of the realm along. */
-export type LibraryPart = "classes" | "promises" | "bytes";
+export type LibraryPart = "classes" | "prototypes" | "promises" | "bytes";
 
 /** The page's errors arrive as the program's, but for the class that only the page has. */
 const CLASSES = {
@@ -65,6 +65,10 @@ const CLASSES = {
   error: `  if (dom) Object.defineProperty(error, "${B}dom", { value: true });
 `,
 };
+
+/** All classes of the page share one prototype here, which has the members of them all. */
+const PROTOTYPE = `  member.prototype = PageObject.prototype;
+`;
 
 const PROMISES = `    case ${TAG.promise}:
       return new Promise((...settle) => ask(${operation("settle")}, value.content, "", settle.map(toPage)));
@@ -213,6 +217,10 @@ function valueFrom(head) {
 }
 ${parts.has("bytes") ? BYTES.helpers : SKIPPED_BYTES}`;
 
+/** (#9699) Read when the program asks for it: a program may lack the global that it asks its window for. */
+const windowGlobal = (name: string): string =>
+  `Object.defineProperty(objectOf(${WINDOW}), "${name}", { configurable: true, get: () => ${name} });`;
+
 export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
 class PageObject {
   constructor(id) { this.${B}id = id; }
@@ -234,7 +242,7 @@ function method(object, name) {
   const member = function (...args) {
     return run(new.target ? ${operation("new")} : ${operation("call")}, object, name, args);
   };
-${parts.has("classes") ? CLASSES.method : ""}  return member;
+${parts.has("classes") ? CLASSES.method : ""}${parts.has("prototypes") ? PROTOTYPE : ""}  return member;
 }
 
 function objectOf(id) {
@@ -316,7 +324,7 @@ function exchange(operation, object, name, values) {
 }
 
 ${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
-${realm.size > 0 ? `Object.assign(objectOf(${WINDOW}), { ${[...realm].join(", ")} });` : ""}
+${[...realm].map(windowGlobal).join("\n")}
 
 function ${RUN_REALM_JOBS}() {}
 
