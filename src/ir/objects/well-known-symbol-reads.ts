@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The well-known symbols whose property the source reads (`ProgramObjects.symbolKeys`): spelled, or by its syntax. */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
+import { ARRAY_UNSCOPABLES } from "../../shared/contracts/array-unscopables.js";
+import { isInWithBody, isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import { ts } from "../../ts-api.js";
 import type { RealmFamily } from "../program/builtin-prototype-keys.js";
@@ -30,6 +31,13 @@ export const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefi
 /** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by a well-known symbol. */
 export const disposes = (node: ts.Node): boolean =>
   ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
+
+/**
+ * (#9759) Whether HasBinding of `node`'s name asks an array's @@unscopables object (§9.1.1.2.1): the name is in a `with`
+ * body and one that Array.prototype[@@unscopables] lists, so the program needs symbol keys without spelling `Symbol`.
+ */
+export const asksArrayUnscopables = (node: ts.Node): boolean =>
+  ts.isIdentifier(node) && ARRAY_UNSCOPABLES.includes(node.text) && isInWithBody(node, true);
 
 const DISPOSAL_SYMBOLS = ["dispose", "asyncDispose"] as const;
 

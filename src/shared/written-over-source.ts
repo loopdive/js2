@@ -54,6 +54,12 @@ const MARKED_TEXT = new RegExp(
 );
 
 const writtenOver = new WeakMap<ts.SourceFile, WrittenOver>();
+/** (#9759) The text of a file that was parsed from another one of the same length. */
+const masked = new WeakMap<ts.SourceFile, string>();
+
+export const markMasked = (file: ts.SourceFile, text: string): void => void masked.set(file, text);
+/** The text of `file` before parts of it were masked for the parser. */
+export const unmaskedText = (file: ts.SourceFile): string => masked.get(file) ?? file.text;
 
 export function markWrittenOver(files: readonly ts.SourceFile[], byName: ReadonlyMap<string, WrittenOver>): void {
   for (const file of files) {
@@ -64,7 +70,7 @@ export function markWrittenOver(files: readonly ts.SourceFile[], byName: Readonl
 
 /** What `[start, end)` of `file` held before it was written over. A range that an edit brought in has the edit's text. */
 export function suppliedText(file: ts.SourceFile, start: number, end: number): string {
-  const written = file.text.slice(start, end);
+  const written = unmaskedText(file).slice(start, end);
   // A text that `Function` runs has marks of its own.
   const marked = markedText(written);
   if (marked !== undefined) return marked;

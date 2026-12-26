@@ -671,7 +671,7 @@ function present(
     );
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
-    if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
+    if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable);
     return withoutDiagnostics(
       markedAsWritten(ast, analysis.writtenOver),
       (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryName(analysis.libraries, diagnostic),

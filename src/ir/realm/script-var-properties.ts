@@ -15,6 +15,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import {
+  isInWithBody,
   isModuleInitVarList,
   isTopLevelStatementDeclaration,
   type RepeatedGlobals,
@@ -318,9 +319,8 @@ export function scriptVarProperties({
     }
     const expected = withReceiverSymbols.get(node.text);
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;
-    // The global lookup is valid outside object environments (#8135: a function or class in a `with` body would
-    // capture one). Block, catch and function scopes may still shadow the property; require the exact write symbol.
-    if (isInWithBody(node)) return false;
+    // The global lookup is valid outside object environments, which a function made in a `with` body keeps. Block, catch and function scopes may still shadow the property; require the exact write symbol.
+    if (isInWithBody(node, true)) return false;
     return (
       (identifierValueSymbol(checker, node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
       expected
@@ -383,10 +383,6 @@ const canBeProperty = (
 const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
   node.getSourceFile() === script &&
   !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
-
-const isInWithBody = (node: ts.Node): boolean =>
-  ts.findAncestor(node, (each) => each.parent && ts.isWithStatement(each.parent) && each.parent.statement === each) !==
-  undefined;
 
 /**
  * Whether the global object may have `name` before any code runs as a property of its own. A `var` of a key it only

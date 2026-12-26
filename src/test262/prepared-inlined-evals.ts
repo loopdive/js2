@@ -17,7 +17,14 @@ import {
   sourceWritesMemberNamed,
 } from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { applyEdits, isBroughtIn, markWrittenOver, type TextEdit, type WrittenOver } from "../shared/written-over-source.js";
+import {
+  applyEdits,
+  isBroughtIn,
+  markWrittenOver,
+  type TextEdit,
+  unmaskedText,
+  type WrittenOver,
+} from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { globalEvalCallee } from "../eval-call-shape.js";
 import { ts } from "../ts-api.js";
@@ -130,7 +137,7 @@ function written(
     const edits = name ? editsOf(source, facts) : [];
     if (edits.length === 0) continue;
     inlined[name!] = applyEdits(source.text, edits);
-    writtenOver.set(source.fileName, { source: source.text, edits });
+    writtenOver.set(source.fileName, { source: unmaskedText(source), edits });
   }
   if (writtenOver.size === 0) return undefined;
   return { files: inlined, ast: markedAsWritten(analyze(inlined), writtenOver), writtenOver };

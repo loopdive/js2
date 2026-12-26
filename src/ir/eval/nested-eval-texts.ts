@@ -54,6 +54,18 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
   return applyEdits(head + text, edits).slice(head.length);
 }
 
+/**
+ * The text of the direct eval that is all `file`, a valid text of a direct eval, holds: `eval("…")`. It has the scopes
+ * of that text, in which it declares the same names, and its value is that text's.
+ */
+export function onlyEvalText({ statements }: ts.SourceFile): string | undefined {
+  const [statement] = statements;
+  if (statements.length !== 1 || !ts.isExpressionStatement(statement!) || !ts.isCallExpression(statement.expression))
+    return undefined;
+  const site = literalEvalSite(statement.expression);
+  return site?.direct ? site.text : undefined;
+}
+
 /** The end of `function`, `function*` or `class`, for the mark of what the function answers as its text. */
 function placeOfMark(node: ts.Node): number | undefined {
   if (!ts.isFunctionDeclaration(node) && !ts.isFunctionExpression(node) && !ts.isClassLike(node)) return undefined;

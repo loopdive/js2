@@ -22,6 +22,7 @@ import {
 import { functionPrototypeSurvey } from "./function-prototypes.js";
 import { hasArgumentsFrame, materializesStableArguments, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import {
+  asksArrayUnscopables,
   disposes,
   reserveIteratorDisposers,
   symbolKeyFacts,
@@ -49,6 +50,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
+import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
@@ -318,7 +320,12 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
  * use reaches the prototype of BigInt and Symbol, whose wrappers no `new` makes.
  */
 function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "site" | undefined {
-  if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
+  if (
+    !isInertIntrinsicUse(node) ||
+    isInWithBody(node, true) || // read off the global object, past the statement's
+    BUILTIN_RUNG_NAMES.call.some((name) => name === member)
+  )
+    return "value";
   const access = node.parent;
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
 }
@@ -821,6 +828,7 @@ export function programObjects(
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
     for (const name of wellKnownSymbolsRead(node)) symbolKeys.add(name);
+    if (asksArrayUnscopables(node)) realmFamilies.add("symbol");
     iteratorKey ||= spreadCall || symbolKeys.has("iterator");
     namesSymbol ||= namesSymbolValue(node, isolatedSymbolBinding);
     globalObject ||= readsGlobalObject(node, globals, topLevelThis, readsScriptProperty);

@@ -4,7 +4,8 @@
  * (§14.2.3 BlockDeclarationInstantiation) because code names them before the declaration ran: a function declaration of
  * the list, or anything that stands before the end of what it declares. Such a binding is a cell of the dynamic value,
  * new at each entry, which the declaration initializes. Any other binding is made where its declaration stands
- * (`shared-bindings.ts`).
+ * (`shared-bindings.ts`). The head of a `for` statement is such a list for its own initializers (§14.7.4.2 step 5):
+ * `for (let f = () => f; ; )`.
  */
 import { ts } from "../../ts-api.js";
 import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
@@ -20,7 +21,7 @@ import { runsLater } from "./shared-bindings.js";
 export type LexicalDeclaration = (ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration) & {
   readonly name: ts.Identifier;
 };
-type LexicalList = ts.Block | ts.CaseBlock;
+export type LexicalList = ts.Block | ts.CaseBlock | ts.ForStatement;
 
 /** How a binding made at entry is read: `checked` where a read or write may come before the initialization. */
 export interface EntryLexical {
@@ -30,19 +31,27 @@ export interface EntryLexical {
 const NONE: ReadonlyMap<LexicalDeclaration, EntryLexical> = new Map();
 const analysed = new WeakMap<LexicalList, ReadonlyMap<LexicalDeclaration, EntryLexical>>();
 
-/** The list whose entry binds what `statement` declares. */
-export function lexicalListOf(statement: ts.Node | undefined): LexicalList | undefined {
+/** The list whose entry binds what `statement`, one of its statements, declares. */
+export function lexicalListOf(statement: ts.Node | undefined): ts.Block | ts.CaseBlock | undefined {
   const parent = statement?.parent;
   if (parent === undefined || ts.isBlock(parent)) return parent;
   return ts.isCaseOrDefaultClause(parent) ? parent.parent : undefined;
 }
 
-/** Whether the entry of its block or function body binds `declaration`. */
+/** The list whose entry binds `declaration`. */
+export function declaringList(
+  declaration: ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration,
+): LexicalList | undefined {
+  const statement = ts.isClassDeclaration(declaration) ? declaration : bindingDeclarationList(declaration)?.parent;
+  return statement !== undefined && ts.isForStatement(statement) ? statement : lexicalListOf(statement);
+}
+
+/** Whether the entry of its block, function body or `for` head binds `declaration`. */
 export function isEntryLexical(
   declaration: ts.VariableDeclaration | ts.BindingElement,
   checker: ts.TypeChecker,
 ): boolean {
-  const list = lexicalListOf(bindingDeclarationList(declaration)?.parent);
+  const list = declaringList(declaration);
   return list !== undefined && entryLexicals(list, checker).has(declaration as LexicalDeclaration);
 }
 
@@ -89,7 +98,8 @@ function madeAtEntry(
     if (declaration !== undefined && !namesItself(node, declaration)) refer(declaration, node as ts.Identifier, fn);
     ts.forEachChild(node, (part) => visit(part, fn ?? (runsLater(part, node) ? node : undefined)));
   };
-  visit(list, undefined);
+  // Code behind the head of a `for` comes after what it declares.
+  visit(ts.isForStatement(list) ? list.initializer! : list, undefined);
   // `eval` and a `with` body name bindings no identifier shows, and the global object holds a script's block functions.
   const reachable = ts.isCaseBlock(list) || hasDynamicScope(list) || enclosingFunctionBody(list) === undefined;
   return new Map(
@@ -97,8 +107,12 @@ function madeAtEntry(
   );
 }
 
-/** What the variable statements other than `var` and the class statements of `list` declare. */
+/** What the variable statements other than `var` and the class statements of `list`, or a `for` head, declare. */
 export function lexicalNames(list: LexicalList): LexicalDeclaration[] {
+  if (ts.isForStatement(list)) {
+    const { initializer } = list;
+    return initializer && ts.isVariableDeclarationList(initializer) ? lexicalListNames(initializer) : [];
+  }
   return blockScopeStatements(list).flatMap((statement) => {
     if (ts.isClassDeclaration(statement)) return isClassDefinition(statement) ? [statement as LexicalDeclaration] : [];
     return ts.isVariableStatement(statement) ? lexicalListNames(statement.declarationList) : [];
@@ -106,7 +120,7 @@ export function lexicalNames(list: LexicalList): LexicalDeclaration[] {
 }
 
 /** What `list` declares lexically: nothing if it is a `var` list. */
-export function lexicalListNames(list: ts.VariableDeclarationList): LexicalDeclaration[] {
+function lexicalListNames(list: ts.VariableDeclarationList): LexicalDeclaration[] {
   if (isVarDeclarationList(list)) return [];
   return list.declarations.flatMap((declaration) =>
     ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],

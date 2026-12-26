@@ -5,6 +5,7 @@
  * stands that a text makes.
  */
 import { globalEvalCallee } from "../../eval-call-shape.js";
+import { maskFunctionLabels } from "../../shared/function-labels.js";
 import { constantTexts } from "../../shared/literal-string-value.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { insertion, type TextEdit } from "../../shared/written-over-source.js";
@@ -34,7 +35,7 @@ import {
   rejectsEvalSite,
   rejectsScript,
 } from "./literal-eval-site.js";
-import { withOwnEvals } from "./nested-eval-texts.js";
+import { onlyEvalText, withOwnEvals } from "./nested-eval-texts.js";
 import {
   declaringRun,
   type ParameterVars,
@@ -133,14 +134,18 @@ function textsAt(call: ts.CallExpression, isDirect: boolean, isHeld: boolean, re
     const site = siteOf(text);
     return site !== undefined && rejectsScript(call, site, facts.isValidScript);
   };
-  const run = (constant: string, kind: TextKind): string | undefined => {
-    const given = siteOf(constant);
+  const thrown = () => throws() ?? INVALID_TEXT;
+  const run = (text: string, kind: TextKind): string | undefined => {
+    const given = siteOf(text);
     if (!given) return undefined;
     // The later stages know this error of a plain call.
     const mayStay = kind === "eval" && !isHeld && !call.questionDotToken && !facts.mayReplaceEval;
     if (mayStay && rejectsEvalSite(call, given)) return undefined;
-    if (isRejected(constant)) return throws() ?? INVALID_TEXT;
-    const site = siteOf(withOwnEvals(constant, rewrite, given.script.evalIsStrict ? "strict" : undefined));
+    if (isRejected(text)) return thrown();
+    const inner = isDirect && !isHeld && !facts.mayReplaceEval ? onlyEvalText(given.script.sourceFile) : undefined;
+    if (inner !== undefined) return isRejected(inner) ? thrown() : run(inner, kind);
+    const unlabelled = maskFunctionLabels(text, true);
+    const site = siteOf(withOwnEvals(unlabelled, rewrite, given.script.evalIsStrict ? "strict" : undefined));
     if (!site) return undefined;
     const vars = kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars
