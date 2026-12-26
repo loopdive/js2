@@ -154,6 +154,7 @@ import {
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import { sourceComputedGlobalReads } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  callsDetachedMethods,
   declarationsCalledByName,
   declarationsPassedByName,
   hasUndefinedReceiver,
@@ -767,12 +768,15 @@ function declarationReceivers(
     (part: readonly ts.SourceFile[]) =>
       new Set([...callsByName.get(part)!, ...declarationsPassedByName(checker, naming(part))]),
   );
+  let detachesMethods: boolean | undefined;
   return {
     declarationValues,
     undefinedReceiver: (code: ts.Node): boolean =>
       functionObjects && !homes.has(code) && hasUndefinedReceiver(code, isStrict(code)),
     receivesGlobalObject: (fn: ts.Node): boolean =>
-      !isStrict(fn) && ownParts.some((part) => isCalledWithoutReceiver(checker, receiverless(part), fn)),
+      !isStrict(fn) &&
+      ((detachesMethods ??= callsDetachedMethods(ownStartup)) ||
+        ownParts.some((part) => isCalledWithoutReceiver(checker, receiverless(part), fn))),
   };
 }
 
@@ -1133,9 +1137,9 @@ function propagatedResult(
   // `return undefined;` is the void result a call reads as `undefined`.
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
   // (#9289) An object of the realm the propagation has no type for (`return Math;`), (#9554) or a string that only the
-  // flow knows (`const f = (n) => (n ? f(n - 1) : "e");`).
-  if ((result.flags & (ts.TypeFlags.Object | ts.TypeFlags.String)) !== 0 && nativeContractLane(policy, declaration))
-    return DYNAMIC;
+  // flow knows (`const f = (n) => (n ? f(n - 1) : "e");`), or an object or `null` that a function value answers.
+  const known = ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Null | ts.TypeFlags.String;
+  if ((result.flags & known) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
   // (#9554) The flow follows a value further than the propagation: `const n = true + 1; const f = () => n;`.
   if ((result.flags & ts.TypeFlags.NumberLike) !== 0) return F64;
   throw new IrUnsupportedError(

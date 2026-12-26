@@ -66,10 +66,12 @@ import {
 import {
   argumentKeys,
   askedMemberKey,
+  computedKeys,
   memberKey,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
+  replacesByName,
 } from "./global-names-by-key.js";
 import { isMathUnreached } from "./unreached-math.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
@@ -302,17 +304,21 @@ function builtinGlobalFacts(
     argumentKeys,
     askedMemberKey,
     patternKeys,
+    computedKeys(sourceFiles, replacesByName),
   );
   const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
   const live = new Set(replaced.filter((name) => !declaredByScript(name)));
-  const own = new Set([...[...spelled].filter((name) => lexical.has(name) || !declaredByScript(name)), ...live]);
+  const isBuiltinsProperty = (name: string): boolean => lexical.has(name) || !declaredByScript(name);
+  const own = new Set([...[...spelled].filter(isBuiltinsProperty), ...live]);
+  const computed = namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, computedKeys(sourceFiles));
+  const askedByComputedKey = [...computed].filter(isBuiltinsProperty);
   const ofOtherRealms = namesOfOtherRealms(sourceFiles);
   const declaredBuiltins = new Set([...ofOtherRealms].filter((name) => !own.has(name) && declaredByScript(name)));
   const contested =
     declaredBuiltins.size > 0
       ? namesBesideGlobalObject(checker, sourceFiles, declaredBuiltins, argumentKeys, memberKey, patternKeys)
       : declaredBuiltins;
-  const escaped = new Set([...found.escaped, ...own]);
+  const escaped = new Set([...found.escaped, ...own, ...askedByComputedKey]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
@@ -352,8 +358,9 @@ function builtinGlobalFacts(
   for (const name of own) if (mayWriteKey(name, NO_SITES)) live.add(name);
   let globalsMayEscape: boolean | undefined;
   // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
-  // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
-  const stored = new Set([...own, ...ofOtherRealms]);
+  // own global object, which could change one, stops (`js.object.set`), so none is live or escaped. (#9730) So does a
+  // write of a name only a computed key asks for: the bare name stays the built-in, as fast as without that key.
+  const stored = new Set([...own, ...askedByComputedKey, ...ofOtherRealms]);
   let mathIsUnreached: boolean | undefined;
   const isUnreached = (name: string): boolean =>
     name === "Math" && (mathIsUnreached ??= isMathUnreached(sourceFiles, stored));
@@ -433,7 +440,8 @@ function builtinGlobalFacts(
             : undefined;
         }
         if (unwritten && !created.includes(name)) return "absent";
-        return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
+        const mayBindUnseen = live.has(name) ? evalMayDeclareAround : enclosingScopeMayBindUnseen;
+        return mayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
     foldsBuiltinMember: (identifier) => {
