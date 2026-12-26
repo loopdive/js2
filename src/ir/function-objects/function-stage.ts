@@ -6,8 +6,10 @@
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import type { IrFunction } from "../core/nodes.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
+import type { AllocSiteId, IrFunction } from "../core/nodes.js";
 import type { GvnCounters } from "../passes/gvn-core.js";
+import { asInLastBuild, forgetLastBuild, isSame } from "./previous-build.js";
 import { FunctionSymbols, relocatableBytes, relocated } from "./relocatable-function.js";
 
 /** Bytes by bytes. A store may forget; it may not answer with what was written for another question. */
@@ -17,10 +19,18 @@ export interface FunctionStore {
 }
 
 let store: FunctionStore | undefined;
+let keepsLastBuild = false;
 
 /** One store for all compiles of this process. It changes how long they take, not what they answer. */
 export function useFunctionStore(next: FunctionStore | undefined): void {
+  if (next !== store) forgetLastBuild();
   store = next;
+  keepsLastBuild = next !== undefined;
+}
+
+/** (#9663) For a process that builds a program again and again: the last build is its store, in memory. */
+export function keepLastBuild(): void {
+  keepsLastBuild = true;
 }
 
 /** What the stages of one program change beside its functions. */
@@ -31,6 +41,18 @@ export interface StageState {
   readonly finished: Set<IrFunction>;
 }
 
+/** `functions` as the last build of this process had them at this `place` of the pipeline, where it had the same. */
+export function keptFunctions(
+  place: string,
+  functions: readonly IrFunction[],
+  { finished }: StageState,
+): readonly IrFunction[] {
+  if (!keepsLastBuild) return functions;
+  const kept = asInLastBuild(place, functions);
+  kept.forEach((fn, at) => finished.has(functions[at]!) && finished.add(fn));
+  return kept;
+}
+
 interface StageAnswer {
   /** Absent where the stage changes nothing. */
   readonly fn?: IrFunction;
@@ -39,6 +61,15 @@ interface StageAnswer {
   /** The sites that are gone, each with the one that took its place, if any. */
   readonly gone: readonly (readonly [site: number, into?: number])[];
 }
+
+/** An answer to a function of this process, and the allocation sites that its numbers stand for. */
+interface LiveAnswer {
+  readonly answer: StageAnswer;
+  readonly sites: readonly AllocSiteId[];
+}
+
+/** By the function and the question. A build that has the function of the last one needs no bytes. */
+const liveAnswers = new WeakMap<IrFunction, Map<string, LiveAnswer>>();
 
 const COUNTERS = ["functions", "merged", "poisoned"] as const;
 
@@ -52,27 +83,63 @@ export function functionStage(
   variant: string,
   state: StageState,
   run: (fn: IrFunction) => IrFunction,
+  /** Takes no longer than writing and reading bytes, so only the last build of this process is asked. */
+  isShort = false,
 ): (fn: IrFunction) => IrFunction {
-  const objects = store;
-  if (!objects) return run;
+  if (!keepsLastBuild) return run;
+  const objects = isShort ? undefined : store;
+  const hasOwnSites = (sites: readonly AllocSiteId[]) =>
+    sites.every((site) => state.allocations.resolve(site)?.id === site);
   return (fn) => {
+    const asked = `${variant} ${state.finished.has(fn)}`;
+    const live = liveAnswers.get(fn)?.get(asked);
+    if (live && hasOwnSites(live.sites) && !preparedValidationEnabled()) return replay(live, fn, state);
+    const keep = (answer: StageAnswer, sites: readonly AllocSiteId[]): void => {
+      if (live && !isSame(live.answer, answer))
+        throw new Error(`last build: ${variant} has another result for ${fn.name}`);
+      const answers = liveAnswers.get(fn) ?? new Map<string, LiveAnswer>();
+      liveAnswers.set(fn, answers.set(asked, { answer, sites }));
+    };
+    if (!objects) {
+      const sites = allocationsIn(fn);
+      if (!hasOwnSites(sites)) return run(fn);
+      const before = { ...state.counters };
+      const result = run(fn);
+      // A new site has another number in each build.
+      if (allocationsIn(result).every((site) => sites.includes(site)))
+        keep(answerOf(fn, result, before, sites, state), sites);
+      return result;
+    }
     const symbols = new FunctionSymbols();
     const question = relocatableBytes([variant, state.finished.has(fn), fn], fn, symbols);
     symbols.close();
-    if (question === undefined || !symbols.sites.values.every((site) => state.allocations.resolve(site)?.id === site))
-      return run(fn);
+    const sites = symbols.sites.values;
+    if (question === undefined || !hasOwnSites(sites)) return run(fn);
     const stored = objects.read(question);
     // A damaged file, after a power cut for example, is no answer: the function is made again and written over it.
     const known = stored && (relocated(stored, symbols) as StageAnswer | undefined);
-    if (known && !preparedValidationEnabled()) return replay(known, fn, symbols, state);
+    if (known && !preparedValidationEnabled()) {
+      keep(known, sites);
+      return replay({ answer: known, sites }, fn, state);
+    }
     const before = { ...state.counters };
     const result = run(fn);
-    const answer = answerOf(fn, result, before, symbols, state);
-    if (known && !sameBytes(stored, answer))
+    const answer = answerOf(fn, result, before, sites, state);
+    const bytes = relocatableBytes(answer, result, symbols);
+    if (known && !sameBytes(stored, bytes))
       throw new Error(`function store: ${variant} has another result for ${fn.name}`);
-    if (answer !== undefined) objects.write(question, answer);
+    if (bytes !== undefined) {
+      keep(answer, sites);
+      objects.write(question, bytes);
+    }
     return result;
   };
+}
+
+function allocationsIn(fn: IrFunction): readonly AllocSiteId[] {
+  const sites = new Set<AllocSiteId>();
+  forEachBodyInstruction(fn, ({ alloc }) => alloc !== undefined && sites.add(alloc));
+  return [...sites];
 }
 
 function sameBytes(one: Uint8Array, other: Uint8Array | undefined): boolean {
@@ -83,11 +150,11 @@ function answerOf(
   fn: IrFunction,
   result: IrFunction,
   before: GvnCounters,
-  symbols: FunctionSymbols,
+  sites: readonly AllocSiteId[],
   { allocations, counters, finished }: StageState,
-): Uint8Array | undefined {
-  const { sites } = symbols;
-  const answer: StageAnswer = {
+): StageAnswer {
+  const numbers = new Map(sites.map((site, number) => [site, number]));
+  return {
     ...(result === fn ? {} : { fn: result }),
     finished: finished.has(result),
     counted: {
@@ -95,21 +162,19 @@ function answerOf(
       merged: counters.merged - before.merged,
       poisoned: counters.poisoned - before.poisoned,
     },
-    gone: sites.values.flatMap((site, number): StageAnswer["gone"] => {
+    gone: sites.flatMap((site, number): StageAnswer["gone"] => {
       const now = allocations.resolve(site);
       if (now?.id === site) return [];
-      return [now ? [number, sites.numberOf(now.id)] : [number]];
+      return [now ? [number, numbers.get(now.id)!] : [number]];
     }),
   };
-  return relocatableBytes(answer, result, symbols);
 }
 
-function replay(answer: StageAnswer, fn: IrFunction, symbols: FunctionSymbols, state: StageState): IrFunction {
+function replay({ answer, sites }: LiveAnswer, fn: IrFunction, state: StageState): IrFunction {
   const { allocations, counters, finished } = state;
-  const siteOf = (number: number) => symbols.sites.values[number]!;
   for (const [site, into] of answer.gone) {
-    if (into === undefined) allocations.retire(siteOf(site));
-    else allocations.alias(siteOf(site), siteOf(into));
+    if (into === undefined) allocations.retire(sites[site]!);
+    else allocations.alias(sites[site]!, sites[into]!);
   }
   for (const name of COUNTERS) counters[name] += answer.counted[name];
   const result = answer.fn ?? fn;

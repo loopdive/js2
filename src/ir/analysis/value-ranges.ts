@@ -142,6 +142,17 @@ export class IntegerRanges {
     return range && range.min === range.max ? range.min : undefined;
   }
 
+  /** Whether it answers the same about each value as `others`, the ranges of the same function in another program. */
+  answersAs(others: IntegerRanges): boolean {
+    return (
+      this.values.size === others.values.size &&
+      [...this.values].every(
+        ([value, range]) => others.values.has(value) && isSameRange(range, others.values.get(value)),
+      ) &&
+      [...this.parameters.keys()].every((value) => isSameRange(this.found(value), others.found(value)))
+    );
+  }
+
   /** The values that a branch can answer. */
   private answersOf({ cond, thenValue, elseValue }: IrInstrIf): readonly IrValueId[] {
     const taken = [elseValue, thenValue][this.constantOf(cond) ?? -1];

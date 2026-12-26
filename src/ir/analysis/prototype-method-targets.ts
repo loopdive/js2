@@ -54,9 +54,10 @@ function collect(source: ts.SourceFile): WeakMap<ts.Node, string> {
     const owner = prototype(set.left.expression);
     if (!owner) continue;
     const key = set.left.name.text;
-    const method = { owner, id: source.fileName + ":" + set.right.getStart(source) };
-    expressions.set(set.right, method);
     const list = byKey.get(key) ?? [];
+    // (#9663) Without its place in the file, which every edit before it moves.
+    const method = { owner, id: `${source.fileName}:${owner}.${key}#${list.length}` };
+    expressions.set(set.right, method);
     list.push(method);
     byKey.set(key, list);
   }

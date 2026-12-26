@@ -2754,6 +2754,14 @@
       "nextBoundary": "Moves with the program middle end, whose allocation registry and GVN counters it carries over."
     },
     {
+      "path": "src/ir/function-objects/previous-build.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9663",
+      "nextBoundary": "Moves with function-stage.ts and the program middle end, its only readers."
+    },
+    {
       "path": "src/ir/function-objects/relocatable-function.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -6,7 +6,6 @@
 import { numberComparisonOperator, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import { indexTestOf } from "../analysis/index-conversions.js";
 import { isWordOperator } from "../core/number-operators.js";
-import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { WIDE_ARITHMETIC, WideValues } from "../analysis/wide-values.js";
 import {
@@ -27,8 +26,9 @@ import { rewriteBlocks, withArmValues } from "./rewriting.js";
 const NAN = -(1n << 62n);
 const LEAST_NUMBER = BigInt(Number.MIN_SAFE_INTEGER);
 
-export function widenIntegers(fn: IrFunction, program: ProgramRanges): IrFunction {
-  return fn.asyncPlan ? fn : new IntegerWidening(fn, program.rangesOfNarrowed(fn)).apply();
+/** `ranges` are those of the narrowed function (`rangesOfNarrowed`). */
+export function widenIntegers(fn: IrFunction, ranges: IntegerRanges): IrFunction {
+  return fn.asyncPlan ? fn : new IntegerWidening(fn, ranges).apply();
 }
 
 /** What the new instructions take their site from. */
