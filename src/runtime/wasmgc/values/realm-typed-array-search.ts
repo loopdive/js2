@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9490) The search of a typed array's bytes for a Number, which reads no element as a value of any kind. */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { TYPED_ARRAY_ELEMENTS, TYPED_ARRAY_SEARCH } from "../../contracts/realm-buffer-family.js";
+import { TYPED_ARRAY_ELEMENTS, TYPED_ARRAY_SEARCH, type ViewElement } from "../../contracts/realm-buffer-family.js";
 import {
   blockLoop,
   equals,
@@ -31,6 +31,8 @@ import { find } from "./sequence-scans.js";
 
 const [TYPED_ARRAY, NUMBER, FIRST, LENGTH, SEARCH] = [0, 1, 2, 3, 4];
 const I32 = { kind: "i32" } as const;
+type FloatElement = Extract<ViewElement, `Float${string}`>;
+const isFloat = (element: ViewElement): element is FloatElement => element.startsWith("Float");
 const MISS: NeutralInstr[] = [f64(-1), { op: "return" }];
 
 /** Whether both the Number asked for and the one in `held` are NaN. */
@@ -80,7 +82,7 @@ function toWantedElement(d: RealmBufferOperands, at: ReturnType<typeof searchLoc
       { op: "br_if", depth: 0 },
       ...MISS,
     ]);
-  const amongFloats = (name: "Float32" | "Float64"): NeutralInstr[] =>
+  const amongFloats = (name: FloatElement): NeutralInstr[] =>
     byElement([], { kind: "empty" }, [name])((layout) => [
       oneByOne([
         ...layout.decode(readBits(d, view, byte, layout.size, LITTLE_ENDIAN)),
@@ -113,20 +115,18 @@ function toWantedElement(d: RealmBufferOperands, at: ReturnType<typeof searchLoc
     { op: "i32.add" },
     set(byte),
   ];
-  const isElement = (name: "Float32" | "Float64") => equals(element, TYPED_ARRAY_ELEMENTS.indexOf(name));
-  return [
-    ...isElement("Float64"),
-    ifEmpty(amongFloats("Float64"), [
-      ...isElement("Float32"),
-      ifEmpty(amongFloats("Float32"), [
-        ...equals(size, 4),
-        ifEmpty(amongIntegers(4), [
-          ...equals(size, 2),
-          ifEmpty(amongIntegers(2), [...equals(step, 1), ifEmpty(amongBytesUpwards, amongIntegers(1))]),
-        ]),
-      ]),
+  const amongIntegersOfSize: NeutralInstr[] = [
+    ...equals(size, 4),
+    ifEmpty(amongIntegers(4), [
+      ...equals(size, 2),
+      ifEmpty(amongIntegers(2), [...equals(step, 1), ifEmpty(amongBytesUpwards, amongIntegers(1))]),
     ]),
   ];
+  return TYPED_ARRAY_ELEMENTS.reduce<NeutralInstr[]>(
+    (others, name, selector) =>
+      isFloat(name) ? [...equals(element, selector), ifEmpty(amongFloats(name), others)] : others,
+    amongIntegersOfSize,
+  );
 }
 
 /**

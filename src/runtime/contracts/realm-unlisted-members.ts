@@ -22,6 +22,7 @@ import {
   iteratorPrototypeId,
   lazyIteratorPrototypeId,
 } from "./iterator-objects.js";
+import { TYPED_ARRAY_CONSTRUCTORS } from "./realm-buffer-family.js";
 import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK_TRACE_LIMIT } from "./realm-error-family.js";
 
 interface UnlistedMembers {
@@ -74,8 +75,7 @@ const COMPLETE_CONSTRUCTORS = [
   ...["Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Function", "Map", "Number", "Object"],
   ...["Promise", "RegExp", "Set", "SharedArrayBuffer", "String", "Symbol", "TypedArray"],
   ...["WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"],
-  ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
-  ...["Float32Array", "Float64Array"],
+  ...TYPED_ARRAY_CONSTRUCTORS,
 ];
 /** The rows whose every own key the catalog and this module list. */
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([

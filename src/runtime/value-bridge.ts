@@ -32,10 +32,13 @@ function typeName(value: unknown): string {
   return typeof value === "object" ? Object.prototype.toString.call(value).slice(8, -1) : typeof value;
 }
 
-/** Gives a result, or what a promise resolves to, the typed array type its export declares. */
+/**
+ * Gives a result, or what a promise resolves to, the typed array type its export declares, where the engine has it: Node
+ * 22 lacks `Float16Array`.
+ */
 function asTypedArray(value: unknown, name: string): unknown {
   if (value instanceof Promise) return value.then((settled) => asTypedArray(settled, name));
-  return Array.isArray(value) ? (globalThis as Exports)[name].from(value) : value;
+  return Array.isArray(value) ? ((globalThis as Exports)[name]?.from(value) ?? value) : value;
 }
 
 /** Without trailing `undefined`s, which ask for the same as leaving the arguments out. */
@@ -180,7 +183,7 @@ class ValueBridge {
       return array;
     }
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
-      const name = TYPED_ARRAY_NAMES.find((candidate) => value instanceof globalThis[candidate])!;
+      const name = TYPED_ARRAY_NAMES.find((candidate) => value instanceof (globalThis as Exports)[candidate])!;
       const elements = value as unknown as ArrayLike<number | bigint>;
       const array = remember(this.build(`new_${name}`, value, elements.length));
       for (let index = 0; index < elements.length; index++) {

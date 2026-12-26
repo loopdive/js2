@@ -277,10 +277,10 @@ const ES_BASE_LIB_NAMES = [
   // the checker types these methods' results as boolean/string (else `X === y`
   // on an `any` result silently picks reference equality).
   "lib.es2024.string.d.ts",
-  // ESNext — Set methods (union, intersection, difference, etc.)
+  // ESNext — Set methods, DisposableStack and AsyncDisposableStack (#1036), Float16Array (#9762)
   "lib.esnext.collection.d.ts",
-  // ESNext — DisposableStack / AsyncDisposableStack (#1036)
   "lib.esnext.disposable.d.ts",
+  "lib.esnext.float16.d.ts",
 ];
 
 /** The `console` of a standalone realm (`native-realm-catalog.ts`). */

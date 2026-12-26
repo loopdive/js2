@@ -20,7 +20,7 @@ import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 const SLOW = 300_000;
 const ABORT = "unmodelled:%GlobalObject%";
 /** Globals of the standard that the realm models and node 22 lacks. */
-const NEWER_THAN_NODE_22 = ["SuppressedError", "DisposableStack"];
+const NEWER_THAN_NODE_22 = ["SuppressedError", "DisposableStack", "Float16Array"];
 const MODELLED = [
   ...["Object", "Function", "Boolean", "Number", "String", "Symbol", "BigInt", "Array", "Date", "RegExp", "Proxy"],
   ...["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError"],
@@ -73,7 +73,7 @@ describe("#8551 a computed read of the global object", () => {
       const inherited = ["constructor", "hasOwnProperty", "toString"];
       // What a bare read of the name finds in a realm without a host, or of an earlier edition. `Temporal` is no row
       // here: its library is most of a minutes-long compile, and tests of its own (#9729) read it.
-      const lacking = ["Float16Array", "process", "window"];
+      const lacking = ["process", "window"];
       const names = [...MODELLED, ...misses, ...inherited, ...lacking];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];

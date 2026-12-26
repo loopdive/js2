@@ -111,22 +111,19 @@ export function typedArraySpeciesCreate(
   const create = creation(b, instr, args);
   const fallback = ofSameType(b, exemplar, create);
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, "object.constructor is not a constructor", r);
-  const fromConstructor: Arm = (r) => {
+  // Without a Symbol in the program, a built-in's @@species is the built-in itself and any other constructor's is absent.
+  const byIdentity: Arm = (r) => {
     const realm = realmElementOf(b, instr, ctor);
-    const other = (then: Arm) =>
-      unlessAbstract(b, instr, ctor, unlessBuiltinSpecies(b, instr, ctor, then, "TypedArraySpeciesCreate"));
-    if (!readsSpecies(b))
-      return [...realm.instrs, b.branch(realm.found, create(realm.element), other(fallback), r, CARRIER)];
-    const checked = b.fresh();
-    const keep: Arm = (t) => [carried(ctor, t)];
-    return [
-      ...realm.instrs,
-      b.branch(realm.found, keep, other(keep), checked, CARRIER),
-      ...readSpecies(b, instr, checked, fallback, (species) =>
-        whereConstructor(b.functionOperations, instr, species, typedArrayCreate(b, instr, species, args), invalid),
-      )(r),
-    ];
+    const guarded = unlessBuiltinSpecies(b, instr, ctor, fallback, "TypedArraySpeciesCreate");
+    const other = unlessAbstract(b, instr, ctor, guarded);
+    return [...realm.instrs, b.branch(realm.found, create(realm.element), other, r, CARRIER)];
   };
+  // A built-in species that makes no TypedArray is a TypeError, whether the realm's [[Call]] constructs it or throws.
+  const fromConstructor = readsSpecies(b)
+    ? readSpecies(b, instr, ctor, fallback, (species) =>
+        whereConstructor(b.functionOperations, instr, species, typedArrayCreate(b, instr, species, args), invalid),
+      )
+    : byIdentity;
   return [
     ...read.instrs,
     read.get,

@@ -45,6 +45,7 @@ export const GLOBAL_VALUE_NAMES: ReadonlySet<string> = new Set([
   "Uint16Array",
   "Int32Array",
   "Uint32Array",
+  "Float16Array",
   "Float32Array",
   "Float64Array",
   "BigInt64Array",
@@ -90,7 +91,6 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "window",
   "global",
   "Iterator",
-  "Float16Array",
   "Temporal",
 ]);
 

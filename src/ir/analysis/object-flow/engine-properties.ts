@@ -12,7 +12,7 @@
 const PROPERTIES: Readonly<Record<string, string>> = {
   // What the iterators of the language inherit from, which has no path. Those of `Iterator.from` and its helpers have `return`.
   "%Iterator%.prototype": "next return:get @",
-  "": "parseFloat parseInt decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN globalThis JSON Math Intl Atomics Reflect console Object Function Array Number Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError ArrayBuffer Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float32Array Float64Array Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet Proxy FinalizationRegistry WeakRef Iterator SharedArrayBuffer Infinity:number NaN:number undefined:undefined",
+  "": "parseFloat parseInt decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN globalThis JSON Math Intl Atomics Reflect console Object Function Array Number Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError ArrayBuffer Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float16Array Float32Array Float64Array Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet Proxy FinalizationRegistry WeakRef Iterator SharedArrayBuffer Infinity:number NaN:number undefined:undefined",
   AggregateError: "prototype",
   "AggregateError.prototype": "name:string message:string",
   Array: "isArray from of fromAsync prototype @",
@@ -46,6 +46,8 @@ const PROPERTIES: Readonly<Record<string, string>> = {
   "EvalError.prototype": "name:string message:string",
   FinalizationRegistry: "prototype",
   "FinalizationRegistry.prototype": "register unregister @",
+  Float16Array: "prototype BYTES_PER_ELEMENT:number",
+  "Float16Array.prototype": "BYTES_PER_ELEMENT:number",
   Float32Array: "prototype BYTES_PER_ELEMENT:number",
   "Float32Array.prototype": "BYTES_PER_ELEMENT:number",
   Float64Array: "prototype BYTES_PER_ELEMENT:number",
