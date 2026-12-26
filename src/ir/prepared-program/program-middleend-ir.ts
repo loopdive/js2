@@ -138,11 +138,10 @@ export function optimizePreparedIrProgramIr(
   );
   // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
   const truthTells = !mono.module.functions.some(makesUndefinedEmulation);
-  const foldTests = (functions: readonly IrFunction[]) =>
-    truthTells ? specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native") : functions;
+  const unboxBoolean = input.policy.booleanBoundary?.unbox === "native";
   const guessed =
     nativeNumbers && guessesParameters && truthTells
-      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(foldTests(functions)), allocations)
+      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(functions, unboxBoolean), allocations)
       : { functions: mono.module.functions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];
   const ownerOf = preparedIrProgramOwners(input);
@@ -164,7 +163,8 @@ export function optimizePreparedIrProgramIr(
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
   const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
-  const planned = standalone ? foldTests(tagged.functions) : tagged.functions;
+  const planned =
+    standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions;
   const reentryOf = reentryIn(planned);
   const folded = planned.map((fn) =>
     // The tests of a copy bound its variables too, so it is made before the tested values are split.
