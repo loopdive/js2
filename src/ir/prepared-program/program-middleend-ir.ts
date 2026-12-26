@@ -75,6 +75,7 @@ export function optimizePreparedIrProgramIr(
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const {
     hygiene,
+    foldAnswers,
     validate,
     validateStep,
     withoutBoxes,
@@ -111,7 +112,7 @@ export function optimizePreparedIrProgramIr(
   const exported = new Set<string>(
     (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
   );
-  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, allocations, hygiene);
+  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, foldAnswers);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
