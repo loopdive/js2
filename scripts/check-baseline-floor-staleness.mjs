@@ -245,6 +245,7 @@ const EXACT_TEST262_PATHS = new Set([
   "tests/test262-categories.ts",
   "tests/test262-scope-classification.test.ts",
   "tests/test262-shared.ts",
+  "tests/test262-recorder.ts",
   "scripts/test262-paths-match.sh",
 ]);
 

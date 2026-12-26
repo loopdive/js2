@@ -239,6 +239,8 @@ export type PreparedIrPipelinePresentationResult =
       readonly emission: EmittedPreparedIrProgram;
       readonly startup: IrProgramPresentationStartup;
       readonly artifacts: PreparedIrPresentationArtifacts;
+      /** (#9668) The same program in linear memory, for a compile that asks for it. */
+      readonly linearArtifacts?: PreparedIrPresentationArtifacts;
       readonly finalization?: PreparedPresentationFinalizationReceipt;
     }
   | {

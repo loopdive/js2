@@ -23,6 +23,7 @@ import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
@@ -40,6 +41,15 @@ function profiledBodies(profile: ColdRegionProfile, raw: WasmModule): Map<number
 }
 
 type NeutralProgram = ReturnType<typeof neutralProgram<WasmModule>>;
+
+/** The objects of linear memory have no texts that grow in shared data. */
+function withCopyingConcat(program: NeutralProgram): NeutralProgram {
+  if (!program.copyingConcat) return program;
+  const { concat, ...definition } = program.copyingConcat;
+  const place = physicalFunctionIndex(program, concat);
+  const functions = program.functions.map((fn, index) => (index === place ? { ...fn, ...definition } : fn));
+  return { ...program, functions };
+}
 
 /** The passes over the closed program. `finish` answers the module that a profile names its places in. */
 function optimizeProgram(
@@ -84,7 +94,9 @@ export function lowerPreparedProgram(
   onLibrary: boolean,
   regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
-  const program = neutralProgram(mod);
+  if (backend === "linear" && onLibrary) throw new Error("a compiled library is for WasmGC only");
+  const emitted = neutralProgram(mod);
+  const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
   const command = environment === "wasi";
   const separate = options.regExpLink === "separate";
   if (separate && (command || onLibrary || relocatableObject || !regExpSlots))

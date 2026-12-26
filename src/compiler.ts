@@ -57,6 +57,7 @@ import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/pre
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
 import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
+  inLinearMemory,
   preparedPipelineArtifacts,
   preparedPresentationRequest,
   type PreparedPipelineInput,
@@ -1180,6 +1181,8 @@ function preparedPipelineRequest(
     } {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
   const { options, entryAst, multiAst, errors } = snapshot;
+  const outputFailed = (result: CompileResult) =>
+    ({ kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(result) }) as const;
   const diagnostics = multiAst ?? {
     entryFile: entryAst.sourceFile,
     sourceFiles: [entryAst.sourceFile],
@@ -1189,25 +1192,20 @@ function preparedPipelineRequest(
   };
   const collectedDiagnosticStart = errors.length;
   if (collectMultiDiagnostics(diagnostics, options, errors)) {
-    const rejected = {
-      kind: "output-failed" as const,
-      errors,
-      artifacts: preparedPipelineArtifacts(failResult(errors)),
-    };
+    const rejected = outputFailed(failResult(errors));
     preparedFrontendBoundary.syntax(rejected, diagnostics, errors, collectedDiagnosticStart);
     return rejected;
   }
   const targetProfile = resolveCompileTargetProfile(options);
   const sourceFailure = validatePipelineSource(snapshot);
   if (sourceFailure) {
-    const rejected = { kind: "output-failed" as const, errors, artifacts: preparedPipelineArtifacts(sourceFailure) };
+    const rejected = outputFailed(sourceFailure);
     preparedFrontendBoundary.early(sourceFailure, rejected);
     return rejected;
   }
   // The single-source compiler's type gate, asked after the early pass so that a hard diagnostic which is also an
   // early error (TS1213, `class let {}`) keeps its certified early rejection.
-  if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
-    return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
+  if (!multiAst && singleSourceHasHardTypeErrors(entryAst)) return outputFailed(failResult(errors));
   const request = preparedPresentationRequest(snapshot, targetProfile, unlowerableBodies);
   return { kind: "request", request, targetProfile };
 }
@@ -1245,20 +1243,16 @@ export function runPreparedIrPipelinePresentation(
     ? { token: beginPreparedPresentationFinalization(prepared) }
     : undefined;
   const wit: PreparedWitFinalization | undefined = options.wit ? { presentation: prepared } : undefined;
-  const finalized = finalizePipelineModule(
-    { ...prepared.output, preparedStartup: prepared.startup },
-    finalization?.token.outputModule ?? prepared.emission.module,
-    undefined,
-    {
-      targetProfile,
-      emitWatOutput: options.emitWat !== false,
-      emitSourceMap: options.sourceMap === true,
-      relocatableObject: false,
-      library,
-    },
-    finalization,
-    wit,
-  );
+  const output = { ...prepared.output, preparedStartup: prepared.startup };
+  const emitted = finalization?.token.outputModule ?? prepared.emission.module;
+  const form = {
+    targetProfile,
+    emitWatOutput: options.emitWat !== false,
+    emitSourceMap: options.sourceMap === true,
+    relocatableObject: false,
+    library,
+  };
+  const finalized = finalizePipelineModule(output, emitted, undefined, form, finalization, wit);
   if (wit?.gaps) return { kind: "presentation-unsupported", gaps: wit.gaps };
   if (finalized.success && finalization && !finalization.receipt)
     throw new PreparedIrProgramInvariantError(
@@ -1267,12 +1261,15 @@ export function runPreparedIrPipelinePresentation(
     );
   const artifacts = preparedPipelineArtifacts(finalized);
   if (!finalized.success) return { kind: "output-failed", errors: finalized.errors, artifacts };
+  const linear = input.besideLinear && !library ? inLinearMemory(output, form) : undefined;
   return {
     kind: "artifacts",
     program: prepared.program,
     emission: prepared.emission,
     startup: prepared.startup,
     artifacts,
+    linearArtifacts:
+      linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, undefined, linear.form)),
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }
