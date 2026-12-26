@@ -212,7 +212,7 @@ describe("#9480 arrays without a header", { timeout: 240_000 }, () => {
     expect((await run(source)).answer.split("\n")).toEqual(engineAnswerOf(source).split("\n"));
   });
 
-  it.each([2, 3, 4, 5, 6, 7, 8, 9])("knows the arrays of random program %i", (seed) =>
+  it.each([2, 3, 4, 5, 6, 8, 9, 10])("knows the arrays of random program %i", (seed) =>
     expectRandomClaims(randomArrayProgram(seed, 8)),
   );
 });

@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { collectPropertyReadProfile } from "../src/backend/wasmgc/program/property-read-profile.js";
+import { describe, expect, it, vi } from "vitest";
+import * as calls from "../src/backend/wasmgc/program/call-target-profile.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { laneOptions } from "./helpers/backend-parity.js";
@@ -42,6 +45,40 @@ describe("#9732 literal property tables", () => {
       await agreesWithNode(program, true, { ...runnerOptions(), ...laneOptions(backend) }, freshRealmOut);
     });
   }
+  it("uses the profiled descriptor layout for literal entries (#9784)", async () => {
+    // Enable the closed-module layout without requesting any particular method inline.
+    const heat = vi.spyOn(calls, "preparedGuardedCallHeat").mockReturnValue(new Map([["unused", new Map()]]));
+    try {
+      // Primitive reads require receiver normalization. Method reads enable receiver layouts.
+      const source =
+        program +
+        `
+        function read(value) { return value.test; }
+        out += read(1) + read("a") + read(new String("a")) + read(true);
+        function C(n) { this.x = n; }
+        C.prototype.readX = function() { return this.x; };
+        C.prototype.run = function() { return this.readX(); };
+        out += new C(5).run();
+      `;
+      const { binary, wat, errors } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+      expect(errors.filter((e) => e.severity !== "warning")).toEqual([]);
+      expect(WebAssembly.validate(binary)).toBe(true);
+      const make = watFunction(wat!, "make");
+      expect(make).toMatch(/\barray\.new_fixed \d+ 8\b/);
+      expect(watCallTargets(wat!, make)).toContain("__create_data_entry");
+      const training = await compileAfterRpc(source, {
+        ...runnerOptions(),
+        propertyReadProfiling: { mode: "instrument" },
+      });
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(training.binary));
+      (instance.exports.__module_init as () => void)();
+      const profile = collectPropertyReadProfile(instance);
+      expect(profile.moduleSha256).toBe(createHash("sha256").update(binary).digest("hex"));
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+    } finally {
+      heat.mockRestore();
+    }
+  });
   it("uses a single constant table for the prefix and defines the computed key at runtime", async () => {
     const { wat, errors } = await compileAfterRpc(program, { ...runnerOptions(), emitWat: true });
     expect(errors.filter((e) => e.severity !== "warning")).toEqual([]);

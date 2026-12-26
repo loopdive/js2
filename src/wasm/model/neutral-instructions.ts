@@ -65,14 +65,14 @@ export type NestedInstr =
 
 /**
  * (#8493) A loop over sequences of one type that only reads them, for a backend that can look at several elements at
- * once. The elements are characters of 16 bits, and (#9490) those of `find` bytes.
+ * once. The elements are characters of 16 bits, and (#9490) the elements of `find` may also be bytes.
  *
  * - `equal`: `[a, aStart, b, bStart, count] -> [i32]`, whether the `count` elements are the same. `count` is at least zero.
  * - `search`: `[a, aStart, b, bStart, length, from, last] -> [i32]`, the first place between `from` and `last`, both
  *   included and counted from `aStart`, where the `length` elements of `b` stand; -1 when there is none. `length` is at
  *   least one and `from` at least zero.
  * - `find`: `[a, aStart, count, element] -> [i32]`, the first place among `count` ones, counted from `aStart`, where the
- *   byte `element` stands; -1 when there is none. `count` is at least zero.
+ *   value `element` stands, or -1 when absent. `element` fits the unsigned lane and `count` is at least zero.
  *
  * Every element the operands name lies in its sequence; otherwise the scan traps, at the latest where it reads one
  * outside. When there is none to read, because `count` is zero or `from` lies behind `last`, a backend may still trap
@@ -144,6 +144,8 @@ export type ObjectOperation =
   | { op: "object.is_null" }
   /** Traps on null. */
   | { op: "object.non_null" }
+  /** (#9568) Nothing reaches the operand any more when the function that runs this ends. */
+  | { op: "object.temporary" }
   /** Whether both operands are the same object. */
   | { op: "object.same" }
   /** Whether the operand is of the type or a subtype; false for null. */
