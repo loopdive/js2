@@ -21,7 +21,9 @@ describe("the modules link into one scope", () => {
 
   it("lists every module of the directories", () => {
     const files = ["shared", "temporal"].flatMap((directory) =>
-      readdirSync(new URL(`../src/stdlib/${directory}/`, import.meta.url)).map((file) => `${directory}/${file}`),
+      (readdirSync(new URL(`../src/stdlib/${directory}/`, import.meta.url), { recursive: true }) as string[])
+        .filter((file) => file.endsWith(".ts"))
+        .map((file) => `${directory}/${file}`),
     );
     expect(files.sort()).toEqual(TEMPORAL_MODULES.map((name) => `${name}.ts`).sort());
   });

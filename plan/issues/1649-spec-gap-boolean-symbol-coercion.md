@@ -1,9 +1,10 @@
 ---
 id: 1649
 title: "spec gap: Boolean wrapper + Symbol coercion TypeErrors (24 + 45 test262 fails)"
-status: blocked
+status: done
+completed: 2026-12-25
 created: 2026-05-08
-updated: 2026-06-19
+updated: 2026-12-25
 priority: medium
 feasibility: medium
 reasoning_effort: medium
@@ -172,3 +173,7 @@ drift; the next step should be **architect carve** into:
 
 Sub-issue split avoids stepping on #665/#1564 drift and lets a dev claim one
 small bucket at a time with clear acceptance.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR  (`8d0b81ae82`, 2026-06-02); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

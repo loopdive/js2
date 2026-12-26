@@ -209,7 +209,7 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
     observe: handle(observe),
   };
   const out = emitPreparedGeneratorFrame(
-    { owner, handlers: [], values, states: states(ops) },
+    { owner, handlers: [], kept: new Set(), values, states: states(ops) },
     {
       owner,
       allocator,

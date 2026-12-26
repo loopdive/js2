@@ -185,7 +185,7 @@ export class ProgramRanges {
     const key = isNumberRead(instr) ? placeReadBy(instr, this.known) : undefined;
     if (key === undefined || this.places.has(key)) return;
     const buffer = "buffer" in instr ? instr.buffer : undefined;
-    const start = buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+    const start = initialRange(buffer);
     this.places.set(key, newPlace(this.startsUnseen.has(key) ? undefined : start, buffer));
   }
 }
@@ -218,6 +218,12 @@ function takesOver(place: Place): boolean {
 }
 
 const ZERO: Found = { min: 0, max: 0 };
+
+function initialRange(buffer: IrNumberBuffer | undefined): Found {
+  // What is stored through the value of a buffer is not known here.
+  if (buffer?.isValue) return storedRange(buffer, null)!;
+  return buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+}
 
 function contentsRange(contents: readonly number[]): Found {
   const areIntegers = contents.every((value) => Number.isSafeInteger(value) && !Object.is(value, -0));

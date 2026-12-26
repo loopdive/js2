@@ -162,6 +162,7 @@ export function nativePreparedFrameKernel(
   const plan: PreparedFramePlan = {
     owner,
     handlers: [],
+    kept: new Set(),
     values: [
       { id: 0, type: ext, param: 0 },
       { id: 1, type: ext },

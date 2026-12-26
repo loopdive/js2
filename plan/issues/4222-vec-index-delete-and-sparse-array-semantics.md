@@ -1,11 +1,12 @@
 ---
 id: 4222
 title: "Standalone array semantics: `delete arr[k]` never makes the index absent, `new Array(n)` fills `undefined` instead of holes"
-status: in-review
+status: done
+completed: 2026-12-25
 pr: 4450
 sprint: current
 created: 2026-08-08
-updated: 2026-08-13
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -553,3 +554,7 @@ All 44 rows were present in both artifacts; 42 were unchanged in each lane.
 The two host error rows and their detail strings were identical between arms.
 This validates the bounded carrier slice, not the still-open general
 sparse-array surfaces listed above.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `0582899934` (2026-08-13); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

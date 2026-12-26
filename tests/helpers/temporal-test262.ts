@@ -9,7 +9,7 @@ import { frontmatterList } from "../../scripts/test262-frontmatter.mjs";
 import { assembleOriginalHarness } from "../test262-original-harness.js";
 import { linkedTemporalLibrary } from "./temporal-library.js";
 
-const ROOT = new URL("../../test262/test/built-ins/Temporal/", import.meta.url);
+const ROOT = new URL("../../test262/test/", import.meta.url);
 
 /** The harness and the body of `source`, once for each mode that the file asks for. */
 function variants(source: string): string[] {
@@ -42,9 +42,13 @@ export function failingFiles(
   return { count: files.length, failures };
 }
 
-/** The files that fail in the directory of `type` with the Temporal library. */
-export function failingTemporalFiles(type: string, options = { recursive: true }) {
+/** The files that fail in the directory of `type` with the Temporal library. The calendars and time zones are in `intl402`. */
+export function failingTemporalFiles(
+  type: string,
+  options = { recursive: true },
+  suite: "built-ins" | "intl402" = "built-ins",
+) {
   const library = `${linkedTemporalLibrary()}
     Object.defineProperty(globalThis, "Temporal", { value: Temporal, writable: true, configurable: true });`;
-  return failingFiles(library, new URL(`${type}/`, ROOT), options);
+  return failingFiles(library, new URL(`${suite}/Temporal/${type}/`, ROOT), options);
 }

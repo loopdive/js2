@@ -1357,6 +1357,14 @@ const isOneOfSymbols =
       (r) => [booleanConst(false, r)],
     )(result);
 
+/** `test` where `condition` holds, else false. */
+const onlyFor =
+  (b: MemberAccessBuilders, condition: Arm, test: Arm): Arm =>
+  (result) => {
+    const holds = b.fresh();
+    return [...condition(holds), b.branch(holds, test, (r) => [booleanConst(false, r)], result, BOOLEAN)];
+  };
+
 /**
  * {@link accessSymbolKey} past its identity-only walk: `ordinary`, unless the walk from the receiver reaches one of
  * `owners` before an own `key`, where the realm left out the property `spelled` names.
@@ -1373,14 +1381,15 @@ function unheldOwnersGuard(
   return owners.reduceRight<Arm>(
     (otherwise, { id, omits }) =>
       (s) => {
-        const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
+        const reaches: Arm = (out) => keyPathReaches(b, recv, id, key, out);
         const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[${spelled}]`, out);
         const unheld = (out: IrValueId) => {
           if (mode.kind !== "write") return missing(out);
           // A writable inherited iterator permits a new own property. If a projected property above
           // the missing descriptor would intercept [[Set]], the ordinary kernel cannot perform that write.
-          const [same, found] = [b.fresh(), b.fresh()];
+          const [proto, same, found] = [b.fresh(), b.fresh(), b.fresh()];
           return [
+            ...b.realmIntrinsic(id, proto),
             b.intrinsic(instr, "js.value.strict_eq", [recv, proto], same),
             b.branch(
               same,
@@ -1394,22 +1403,19 @@ function unheldOwnersGuard(
             ),
           ];
         };
-        if (omits === undefined) return [...instrs, b.branch(precedes, unheld, otherwise, s, resultType)];
         const answers = b.fresh();
-        return [
-          ...instrs,
-          b.branch(precedes, isOneOfSymbols(b, instr, key, omits), (r) => [booleanConst(false, r)], answers, BOOLEAN),
-          b.branch(answers, unheld, otherwise, s, resultType),
-        ];
+        // Few keys are one of these symbols, and to compare costs less than the walk.
+        const left = omits === undefined ? reaches : onlyFor(b, isOneOfSymbols(b, instr, key, omits), reaches);
+        return [...left(answers), b.branch(answers, unheld, otherwise, s, resultType)];
       },
     ordinary,
   );
 }
 
 /**
- * (#8083) Get(`recv`, `key`) of the well-known symbol `name` (`key` its value), a built-in's own step (GetMethod), into
- * the carrier `result`: the realm's ordinary [[Get]], behind {@link unheldOwnersGuard}'s aborts for a default the realm
- * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`).
+ * [[Get]] of the well-known Symbol `name`, which `key` holds, off the object `recv` that is no Proxy. (#9590) Most hold it
+ * themselves or on their prototype, which one operation answers; `unknown` is the abort of a walk through an
+ * identity-only object.
  */
 export function wellKnownSymbolGet(
   b: MemberAccessBuilders,
@@ -1417,11 +1423,25 @@ export function wellKnownSymbolGet(
   recv: IrValueId,
   name: WellKnownSymbolName,
   key: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
+  unknown: string,
+): Arm {
   const site: MemberSite = { instr, recv, key, mode: { kind: "read", receiver: recv } };
   const get: Arm = (r) => [realmCall("js.object.get", [recv, key, recv], r)];
   const owners = (b.unheldSymbolKeys.get(name) ?? []).map((id) => ({ id }));
   const abort: Abort = (reason, r) => b.abort(instr, reason, r);
-  return unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort)(result);
+  const held = unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort);
+  const whole: Arm = (r) => {
+    const path = unmodelledKeyPath(b, instr, recv, key, false);
+    return [...path.instrs, b.branch(path.unmodelled, (s) => abort(unknown, s), held, r, b.carrier)];
+  };
+  // A member the realm left out would answer before what the prototype holds.
+  if (owners.length > 0) return whole;
+  return (r) => {
+    const [near, miss] = [b.fresh(), b.fresh()];
+    return [
+      realmCall("js.object.try-read-symbol-method", [recv, key], near),
+      { kind: "unary", op: "ref.is_null", rand: near, result: miss, resultType: BOOLEAN },
+      b.branch(miss, whole, (s) => [carried(near, s)], r, b.carrier),
+    ];
+  };
 }

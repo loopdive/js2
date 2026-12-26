@@ -1,10 +1,11 @@
 ---
 id: 7389
 title: "`s += c ? 'a' : 1` emits an invalid Wasm module (legacy string += passes a non-string ref to __str_concat)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -88,3 +89,7 @@ measured on gc, standalone and wasi, and is the same with or without #7333:
   `src/codegen/expressions/operator-assignment.ts:1520`: the externref arm
   looks up `__extern_toString` but never ensures it, then does a bare
   `ref.cast`. This is the same site as #7300 item 2.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7389.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `95907b8aa2` (2026-11-19).

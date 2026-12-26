@@ -1,10 +1,11 @@
 ---
 id: 4559
 title: "JS-HOST lane: Object MOP descriptor fidelity — 7 landed commits, host lane 0/101 → 68/101 (parked out of the standalone push)"
-status: blocked
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-19
-updated: 2026-08-19
+updated: 2026-12-25
 assignee: ttraenkler/es5-standalone-push
 priority: medium
 horizon: m
@@ -109,3 +110,7 @@ descriptor work above. Route separately.
 Pick this up when the JS-host ES5 lane is a target again (it is at 84.8 %, well
 behind standalone's 94.2 % — see #4163). Re-merge `origin/main` first; the branch
 is based on `f7df34f1`.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

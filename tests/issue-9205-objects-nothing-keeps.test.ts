@@ -28,9 +28,10 @@ function temporaryIn(source: string): string[] {
 
 const engineAnswer = (source: string): number => new Function(`${source.replace("export ", "")}\nreturn run();`)();
 
-/** Runs the program twice: the second call from the host starts with the memory of the first one. */
+/** Runs the program several times: a later call from the host starts with the memory of the earlier ones. */
 async function answers(
   source: string,
+  calls = 2,
 ): Promise<{ answers: number[]; reuses: boolean; megabytes: number; bytes: number }> {
   const options = { target: "linear", optimizeLevel: 0 } as never;
   const built = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), options);
@@ -40,7 +41,7 @@ async function answers(
   module.addMemoryExport("0", "memory");
   const { instance } = await WebAssembly.instantiate(module.emitBinary() as BufferSource, {});
   const { run, memory } = instance.exports as { run(): number; memory: WebAssembly.Memory };
-  const found = [run(), run()];
+  const found = Array.from({ length: calls }, () => run());
   const names = new TextDecoder("latin1").decode(built.binary);
   return {
     answers: found,
@@ -263,12 +264,15 @@ describe("#9205 instances that nothing keeps", { timeout: 120_000 }, () => {
       "if (n === 9) for (var i = 0; i < 3000; i++) d.b += [i].length;",
     ],
   ])("reuses the memory of calls that have ended, %s", async (_, most, extra) => {
+    // The first `new` makes the function object of `D` (#9471). It stays, and with it the memory of the first call from
+    // the host, which is a small one here.
     const source = program(`
+      var calls = 0;
       function walk(n) { var d = new D(n, 1); if (n > 0) { d.b += walk(n - 1); d.b += walk(n - 1); } ${extra} return d.b; }
-      function test() { return walk(20); }`);
-    const { answers: found, megabytes } = await answers(source);
-    const answer = engineAnswer(source);
-    expect(found).toEqual([answer, answer]);
+      function test() { return walk(calls++ ? 20 : 0); }`);
+    const { answers: found, megabytes } = await answers(source, 3);
+    const later = engineAnswer(source.replace("calls = 0", "calls = 1"));
+    expect(found).toEqual([engineAnswer(source), later, later]);
     expect(megabytes).toBeLessThan(most);
   });
 

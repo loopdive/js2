@@ -1,10 +1,11 @@
 ---
 id: 3440
 title: "js-host uncatchable-trap growth baked into baseline by the 64.5% hand-promote — trace culprit codegen PR and lower the floor"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-07-18
-updated: 2026-07-18
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -92,3 +93,7 @@ node -e "const r=require('/tmp/m/host.json');console.log(r.error_categories.null
 - Published baselines: `loopdive/js2wasm-baselines` `test262-current.json` (host,
   27,824) + main-repo `benchmarks/results/test262-current.json`. Trap floor lives
   in the baselines-repo host jsonl that `check-baseline-trap-growth.ts` diffs.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
