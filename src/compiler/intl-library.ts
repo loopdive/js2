@@ -27,6 +27,9 @@ export function intlLibraryText(members: ReadonlySet<string>): string {
   return `${parts.map(({ text }) => text).join("")}defineMember(globalThis, "${INTL}", intl);\n`;
 }
 
+/** The library with every member of Intl, as an ES Module. */
+export const wholeIntlLibraryText = (): string => `${intlLibraryText(new Set(INTL_MEMBERS))}export {};\n`;
+
 /** `Intl`, or the property of the global object by that name with the object in front of it. */
 const intlValue = (node: ts.Identifier): ts.Node =>
   ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;

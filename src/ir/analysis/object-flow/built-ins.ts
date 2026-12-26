@@ -385,7 +385,6 @@ export class BuiltIns {
     }
     this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
     this.#convert(path, self, args, at);
-    if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
     // The callbacks of a promise run later.
     const { clock } = this.machine;
     return clock.at(
@@ -424,6 +423,7 @@ export class BuiltIns {
   #result(path: string, call: Call): Known {
     const { self, args, at } = call;
     const { machine } = this;
+    if (path.startsWith("RegExp.prototype.")) machine.store(self, "lastIndex", NUMBER);
     const row = this.#rows.get(path);
     const makesAnother = MAKES_ANOTHER.test(path);
     const maker = makesAnother ? this.#maker(path, self, at) : NONE;

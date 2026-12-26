@@ -84,6 +84,8 @@ export class ProgramFlow implements Machine {
   readonly thrown = new Cell(this.growth);
   /** (#9383) What the language itself reads properties of, or gives some: no expression of the program shows that. */
   readonly takenApart = new Cell(this.growth);
+  /** How many calls it still follows; at none it gives up, and what it knows is not all there is. */
+  callsLeft = Number.POSITIVE_INFINITY;
   readonly conversions = new Conversions(this);
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
@@ -326,6 +328,8 @@ export class ProgramFlow implements Machine {
   // ── Calls ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
   call(callee: Known, self: Known, args: Arguments, at: ts.Node): Known {
+    if (this.callsLeft <= 0) return NONE;
+    this.callsLeft -= callee.types.size;
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);

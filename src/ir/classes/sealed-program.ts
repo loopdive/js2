@@ -95,6 +95,12 @@ const makesInstances = (source: ts.SourceFile, checker: ts.TypeChecker): boolean
 };
 
 /**
+ * (#9445) Octane's programs take up to 6,000 calls and Acorn 31,000; a package that keeps every built-in in a table takes
+ * millions, as each of them may be the setter that a store runs.
+ */
+const MOST_CALLS = 200_000;
+
+/**
  * What is known of the program's sealed constructors, its arrays and the values of its names; undefined where general
  * objects make up too much of the program for structs to pay. `sources` stand in the order in which they run. (#9165)
  * Several are analysed together, where the imports between them say all that each gets of the others. A library and a
@@ -122,7 +128,7 @@ export function sealedProgramFacts(
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
-  const assumptions = { isCompiled: true, isScript, modules, guardsKeys };
+  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, mostCalls: MOST_CALLS };
   const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
   const facts = known && sealedFacts(known);
   return facts?.areWorthStructs ? facts : undefined;
