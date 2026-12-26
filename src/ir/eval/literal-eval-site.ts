@@ -77,20 +77,14 @@ export function literalEvalSite(call: ts.CallExpression): LiteralEvalSite | unde
 /** What a call of the realm's `eval` with the constant `text` runs, whatever names the function there. */
 export type EvalTextSite = Omit<LiteralEvalSite, "callee" | "source">;
 
-/** `around` is the call whose surroundings allow `super` and the like: another than `call` where that is in an eval text. */
-export function evalTextSite(
-  call: ts.CallExpression,
-  direct: boolean,
-  text: string,
-  around = call,
-): EvalTextSite | undefined {
+export function evalTextSite(call: ts.CallExpression, direct: boolean, text: string): EvalTextSite | undefined {
   if (hasHtmlLikeComment(text)) return undefined;
   const inheritedStrict = direct && isStrictContext(call);
   const script = parseEvalSource(text, inheritedStrict, inheritedStrict);
   const names = foldedEvalDeclarationNames(script.sourceFile);
   const ownError =
-    foldedEvalStaticSyntaxError(around, direct, script, names, undefined) !== undefined ||
-    evalTextCertainlyThrows(around, direct, script);
+    foldedEvalStaticSyntaxError(call, direct, script, names, undefined) !== undefined ||
+    evalTextCertainlyThrows(call, direct, script);
   const callerRejects = !ownError && !script.evalIsStrict && collidesWithCallerLexical(call, direct, names.varNames);
   return {
     direct,

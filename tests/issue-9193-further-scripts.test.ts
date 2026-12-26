@@ -138,15 +138,14 @@ describe("#9193 a further Script", () => {
       ),
   );
 
-  // Node makes no `var` of them (B.3.2.3).
   it.each([
     `{ let f = 1; eval("{ function f() {} }"); print(f); } print(typeof f);`,
     `for (let f of [1, 2]) { eval("{ function f() {} }"); print(f); } print(typeof this.f);`,
     `try { throw 1; } catch (f) { { let f = 2; eval("{ function f() {} }"); print(f); } } print(typeof this.f);`,
-    `let f = 1; eval("{ function f() {} }"); print(f);`,
-  ])("refuses a block function of an eval under a lexical binding: %s (#9573)", { timeout: 60_000 }, async (source) => {
-    await expect(preparedLines(source)).rejects.toThrow();
-  });
+    `let f = 1; eval("{ function f() {} }"); print(f); print(typeof this.f);`,
+  ])("a block function of an eval under a lexical binding (B.3.2.3): %s (#9573)", { timeout: 60_000 }, (source) =>
+    printsAsNode(source),
+  );
 
   it("a function that an eval declares in a block hides behind a catch parameter (#9573)", { timeout: 60_000 }, () =>
     printsAsNode(`try { throw 1; } catch (f) { eval("{ function f() { return 3; } }"); print(f); } print(f());`),

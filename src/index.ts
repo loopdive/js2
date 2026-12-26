@@ -214,6 +214,8 @@ export interface CompileResult {
   regExpModule?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
+  /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
+  linear?: CompileResult;
   /** WAT text representation (debug) */
   wat: string;
   /** TypeScript declaration file for exports and imports */
@@ -416,6 +418,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
+  /**
+   * (#9824) Compile for linear memory as well: {@link CompileResult.linear}. The two share all work up to the target's
+   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript. Only with
+   * target "standalone".
+   */
+  besideLinear?: boolean;
   /**
    * (#8980) What to do with a program that needs something js2 lacks, such as the page's `document`. Left out, that is an
    * error that names it. With `true` the program compiles without it, with a warning, and that code throws an Error with
@@ -742,8 +750,11 @@ export async function compile(source: string, options?: CompileOptions): Promise
   return compileProgram({ files: { [entry]: source }, entry }, options);
 }
 
-const compileProgram = async (program: IrPathProgram, options: CompileOptions = {}): Promise<CompileResult> =>
-  withImportObject(await compileOnIrPath(program, options));
+const compileProgram = async (program: IrPathProgram, options: CompileOptions = {}): Promise<CompileResult> => {
+  const result = await compileOnIrPath(program, options);
+  if (result.linear) withImportObject(result.linear);
+  return withImportObject(result);
+};
 
 /**
  * Attach a lazily-computed `importObject` getter (#1667) to a compile result.

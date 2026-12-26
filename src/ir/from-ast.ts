@@ -315,6 +315,7 @@ import {
   bindEntryLexicals,
   bindUninitialized,
   type CellBinding,
+  dynamicCell,
   type EntryCell,
   initializeCell,
   initializeEntryLexical,
@@ -1511,22 +1512,17 @@ function lowerCursorSliceAdvance(stmts: readonly ts.Statement[], cx: LowerCtx): 
  * values in source order, so a later one of the same name wins. Answers the statements that need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const { declarations, parameters, names, overlapsNonSimpleParameters } = hoisting.functionEntry(
-    body,
-    cx.resolver,
-    cx.checker!,
-  );
-  if (overlapsNonSimpleParameters)
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: function declaration overlaps a non-simple parameter list in ${cx.funcName}`,
-    );
+  const { declarations, parameters, names, apart } = hoisting.functionEntry(body, cx.resolver, cx.checker!);
   for (const [name, storage] of names) {
     if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindHoistedSlot(name, body, cx);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
+  for (const name of apart) {
+    const first = lowerDynamicStoreOperand(ts.factory.createIdentifier(name), cx);
+    cx.scope.set(name, { ...dynamicCell(first, cx.builder), bodyVar: body });
+  }
   hideShadowed(body, cx); // the function's own name, a local one: only `<module-init>` has module bindings
   bindEntryLexicals(body.statements, cx);
   assignFunctionValues(declarations, cx);

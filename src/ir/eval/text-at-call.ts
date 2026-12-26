@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What an eval text and the names in it mean at the place of its call. */
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
-import { opensVarScope, type VarScope } from "../../shared/var-scopes.js";
+import { opensVarScope, parametersOf, type VarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
-import { collectPatternBindingNames, namesBeforeGlobal } from "../analysis/ast-scope.js";
+import { collectBodyLocals, collectPatternBindingNames, namesBeforeGlobal } from "../analysis/ast-scope.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
@@ -46,6 +46,25 @@ export const callerScope = (call: ts.Node): VarScope | undefined => ts.findAnces
 
 /** The body of {@link callerScope}. */
 export const callerBody = (call: ts.Node): ts.Node | undefined => callerScope(call)?.body;
+
+/**
+ * Whether the parameter list of `fn` alone binds `name`, or its `arguments`, in an environment around that of the body's
+ * `var`s: a list with expressions has one (§10.2.11 step 28), and a `var` that an eval makes in the body is a new binding.
+ */
+export function bindsInListAlone(fn: VarScope, name: string): boolean {
+  const parameters = parametersOf(fn);
+  const hasCode = (node: ts.Node): boolean =>
+    ts.isComputedPropertyName(node) ||
+    ((ts.isParameter(node) || ts.isBindingElement(node)) && node.initializer !== undefined) ||
+    ts.forEachChild(node, hasCode) === true;
+  const inList =
+    (name === "arguments" && !ts.isArrowFunction(fn)) ||
+    parameters.some((parameter) => [...collectPatternBindingNames(parameter.name)].includes(name));
+  if (!inList || !parameters.some(hasCode)) return false;
+  const inBody = new Set<string>();
+  collectBodyLocals(fn, inBody, opensVarScope);
+  return !inBody.has(name);
+}
 
 /** A default value reads its own parameter, and those after it, in their TDZ: no such read has a lowering. */
 export function namesLaterParameter(call: ts.Node, text: string): boolean {
