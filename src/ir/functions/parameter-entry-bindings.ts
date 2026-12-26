@@ -36,29 +36,32 @@ export const endsExpectedArguments = (parameter: ts.ParameterDeclaration): boole
  * over a dynamic argument (its reads are [[Get]]s, its elements have defaults). These bind in the entry, in order; a
  * pattern over a typed argument reads fields only.
  */
-export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): boolean {
+function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): boolean {
   return endsExpectedArguments(parameter) || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
 }
 
+type Parameters = readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[];
+
 /**
  * §10.2.11 step 26 binds the formals left to right, so an expression in a parameter (a default, or a pattern
- * element's key or default) that names one of the `uninitialized`, its own name included, reads it in its TDZ: a
- * ReferenceError. In a dynamic entry a direct identifier default can throw at exactly that step (`direct`).
+ * element's key or default) that names a binding not yet initialized, its own included, reads it in its TDZ: a
+ * ReferenceError. Whether one of the `names` is read so, but for the `direct` defaults.
  */
-function readsParameterInTdz(
-  parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
-  uninitialized: Set<string>,
-  direct?: Map<ts.Node, string>,
-): boolean {
-  return parameters.some((parameter) => {
-    const { name, initializer: init } = parameter;
-    if (direct && ts.isIdentifier(name) && init && ts.isIdentifier(init) && uninitialized.has(init.text)) {
-      direct.set(parameter, init.text);
-      uninitialized.delete(name.text);
-      return false;
-    }
-    return readsPendingName(name, init, uninitialized);
+function readsInTdz(parameters: Parameters, names: Iterable<string>, direct?: ReadonlyMap<ts.Node, string>): boolean {
+  const uninitialized = new Set(names);
+  return parameters.some((parameter) =>
+    readsPendingName(parameter.name, direct?.has(parameter) ? undefined : parameter.initializer, uninitialized),
+  );
+}
+
+/** The parameters whose whole default is the name of one not yet bound, with that name: each throws where it is taken. */
+function directDefaults(parameters: Parameters): ReadonlyMap<ts.Node, string> {
+  const direct = new Map<ts.Node, string>();
+  parameters.forEach(({ name, initializer }, index) => {
+    if (!ts.isIdentifier(name) || !initializer || !ts.isIdentifier(initializer)) return;
+    if (parameterNames(parameters.slice(index)).has(initializer.text)) direct.set(parameters[index]!, initializer.text);
   });
+  return direct;
 }
 
 /** What the reads that a parameter list makes of its parameters before their binding need. */
@@ -69,38 +72,49 @@ export interface TdzReads {
   readonly checked: ReadonlySet<ts.ParameterDeclaration>;
 }
 
-/** What the TDZ reads of a dynamic entry need; every read that is not handled is refused before binding. */
-export function parameterTdzReads(
-  parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
-  funcName: string,
-  dynamic = false,
-): TdzReads {
-  const reads = dynamic ? dynamicTdzReads(parameters as readonly ts.ParameterDeclaration[]) : undefined;
-  if (reads ? reads.refused : readsParameterInTdz(parameters, parameterNames(parameters)))
-    demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
-  return reads ?? { defaults: new Map(), checked: new Set() };
+/** The TDZ reads of an all-dynamic entry; undefined where one has no lowering. Nothing writes a `checked` parameter. */
+function dynamicTdzReads(parameters: readonly ts.ParameterDeclaration[], body: ts.Node): TdzReads | undefined {
+  const defaults = directDefaults(parameters);
+  const checked = new Set(
+    parameters.filter(
+      ({ name }) =>
+        ts.isIdentifier(name) &&
+        readsInTdz(parameters, [name.text], defaults) &&
+        !writesAny([name.text], [...parameters, body]),
+    ),
+  );
+  const others = parameterNames(parameters.filter((parameter) => !checked.has(parameter)));
+  return readsInTdz(parameters, others, defaults) ? undefined : { defaults, checked };
 }
 
-export const entryBinding = (
+const refuseTdzRead = (funcName: string): never =>
+  demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
+
+/** The TDZ reads of the parameters of `fn`, any of which is refused in an entry that is not `dynamic`. */
+export function parameterTdzReads(
+  { parameters, body }: Pick<ts.FunctionLikeDeclaration, "parameters" | "body">,
+  funcName: string,
+  dynamic: boolean,
+): TdzReads {
+  if (dynamic) return dynamicTdzReads(parameters, body!) ?? refuseTdzRead(funcName);
+  refuseTdzReads(parameters, funcName);
+  return { defaults: new Map(), checked: new Set() };
+}
+
+/** Refuse every TDZ read of `parameters` before they are bound. */
+export function refuseTdzReads(parameters: Parameters, funcName: string): void {
+  if (readsInTdz(parameters, parameterNames(parameters))) refuseTdzRead(funcName);
+}
+
+/** The binding of `parameter` in its function's entry; undefined where it is bound as it comes. */
+export function entryBinding(
   parameter: ts.ParameterDeclaration,
   rawValue: IrValueId,
   type: IrType,
-  { defaults }: TdzReads,
-): PendingParameterBinding => ({ parameter, rawValue, type, tdzDefault: defaults.get(parameter) });
-
-/** The same for an all-dynamic function, whose named parameters are `checked` where nothing writes them. */
-function dynamicTdzReads(parameters: readonly ts.ParameterDeclaration[]): TdzReads & { readonly refused: boolean } {
-  const checked = new Set(
-    parameters.filter(
-      ({ name, parent }) =>
-        ts.isIdentifier(name) &&
-        readsParameterInTdz(parameters, new Set([name.text]), new Map()) &&
-        !writesAny([name.text], [...parameters, (parent as ts.FunctionLikeDeclaration).body!]),
-    ),
-  );
-  const defaults = new Map<ts.Node, string>();
-  const pending = parameterNames(parameters.filter((parameter) => !checked.has(parameter)));
-  return { defaults, checked, refused: readsParameterInTdz(parameters, pending, defaults) };
+  { defaults, checked }: TdzReads,
+): PendingParameterBinding | undefined {
+  if (!bindsInEntry(parameter, type) && !checked.has(parameter)) return undefined;
+  return { parameter, rawValue, type, tdzDefault: defaults.get(parameter) };
 }
 
 /**
@@ -149,7 +163,7 @@ export function entryBindingRefusal(
   body: ts.Block,
 ): string | undefined {
   if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
-  if (dynamicTdzReads(parameters).refused) return "a parameter that reads a binding in its TDZ";
+  if (!dynamicTdzReads(parameters, body)) return "a parameter that reads a binding in its TDZ";
   if (listClosureSharesWrittenParameter(parameters, body))
     return "a closure in its parameters that shares a written parameter";
   return declaresOverNonSimpleParameters(parameters, body.statements.filter(isFunctionLocalDeclaration))

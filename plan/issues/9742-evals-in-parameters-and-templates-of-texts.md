@@ -51,7 +51,7 @@ again on main 22cf5e6fa3 with `TEST262_COMPILER_PATH=ir`:
 - **String objects.** A realm with String objects holds their iterator where the program names `Symbol.iterator` and reads
   a member by a computed key.
 
-**Quality.** No second TDZ mechanism and no second way to mark a function's own text: `placeOfTextMark` moves next to
+**Quality.** No second TDZ mechanism and no second way to mark a function's own text: `ownTextMark` stands next to
 `textMark`, and the search for a write by name is one helper.
 
 **Acceptance.** The ten files pass, their neighbours keep their verdicts, and the 805 programs of
@@ -59,8 +59,8 @@ again on main 22cf5e6fa3 with `TEST262_COMPILER_PATH=ir`:
 
 ## Limits
 
-- An arrow function or a method that holds a tagged template in a text that runs more than once is refused: it has no
-  place for the text that its `toString` answers.
+- A method or accessor with a computed or quoted name keeps the tagged templates of a text that runs more than once: it has
+  no place for the text that its `toString` answers. Its templates are shared by the runs, as before.
 - In strict code, a function of a `Function` text that reads a function of the script is still refused.
 
 ## Result

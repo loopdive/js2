@@ -5,7 +5,7 @@
  */
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
-import { applyEdits, insertion, placeOfTextMark, textMark, type TextEdit } from "../../shared/written-over-source.js";
+import { applyEdits, ownTextMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
@@ -39,16 +39,16 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
   const edits: TextEdit[] = [];
   const visit = (node: ts.Node): void => {
     const before = edits.length;
-    const mark =
+    const answersText =
       (ts.isFunctionLike(node) || ts.isClassLike(node)) && !(kind === "function" && node === file.statements[0]);
-    const place = mark ? placeOfTextMark(node) : undefined;
-    if (mark && place === undefined) return;
+    const mark = answersText ? ownTextMark(node) : undefined;
+    if (answersText && !mark) return;
     const written = ts.isCallExpression(node) ? writtenEval(node, holders, rewrite) : undefined;
     const literal = respelledOctal(node);
     if (written !== undefined) edits.push(callReplacement(node as ts.CallExpression, written));
     else if (literal !== undefined) edits.push({ pos: node.getStart(), end: node.end, text: literal });
     else ts.forEachChild(node, visit);
-    if (place !== undefined && edits.length > before) edits.push(insertion(place, ` ${textMark(node.getText())}`));
+    if (mark && edits.length > before) edits.push(mark);
   };
   visit(file);
   return applyEdits(head + text, edits).slice(head.length);

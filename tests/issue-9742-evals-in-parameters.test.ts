@@ -89,11 +89,34 @@ for (var i = 0; i < 2; i++) { eval("k.tag\`a\${(1, i)}\`"); eval("k.tag\`a\`\`b\
 print(new Set(seen).size);`,
     "leaves the text of its function": `
 for (let a = 0; a < 2; a++) { var g = eval("(function () { return tag\`x\\\\u0041\`; })"); print(g()); print(g.toString()); }`,
+    "in an arrow function, a method and an accessor": `
+for (let a = 0; a < 2; a++) {
+  for (const text of ["(n) => tag\`a\${n}\`", "n => tag\`b\${n}\`", "async (n) => tag\`c\${n}\`", "async n=>tag\`d\${n}\`",
+    "({ m(n) { return tag\`e\${n}\`; } }).m", "({ async *m (n) { yield tag\`f\${n}\`; } }).m",
+    "Object.getOwnPropertyDescriptor({ get x() { return tag\`g\${1}\`; } }, 'x').get"]) {
+    const g = eval(text); print(g.toString()); const made = g(1); g(2); if (made.next) { made.next(); g(2).next(); }
+  }
+}
+print(seen.length); print(new Set(seen).size);`,
+    "in a class": `
+for (let a = 0; a < 2; a++) {
+  const C = eval("(class { static s(n) { return tag\`a\${n}\`; } constructor() { this.x = tag\`b\${1}\`; } m() { return tag\`c\${2}\`; } f = tag\`d\${3}\`; })");
+  const c = new C(); new C(); print([C.s(1), c.x, c.m(), c.f].join());
+  print(C.toString()); print(C.s.toString()); print(c.m.toString());
+}
+print(new Set(seen).size);`,
+    "in an eval of a field, which runs for each instance": `
+class C { f = eval("tag\`a\${1}\`"); } print(new C().f); new C(); print(seen[0] === seen[1]);`,
+    "in a method with a computed name": `
+for (let a = 0; a < 2; a++) { const o = eval("({ ['m'](n) { return tag\`a\${n}\`; } })"); print(o.m(1)); print(o.m.toString()); }`,
     "in a text of Function": `var make = () => new Function("tag", "b", "return tag\`h\${b}t\`");
 var f = make(), g = make(); print(f(tag, 1)); f(tag, 2); g(tag, 3);
 print([seen[0] === seen[1], seen[1] === seen[2], f.length, f.name].join());
 print(f.toString().split("\\n").join("|"));`,
   };
+  rows["untagged, in a text of Function that calls the script's own"] = `
+var f = new Function("b", "return own(\`h\${b}t\`); // \`"); print(f(1)); function own(x) { return x + "!"; }
+print(new Function("b = \`d\`", "return own(b)")());`;
   describe("in sloppy code", () => agrees(rows, SEEN));
   describe("in strict code", () => agrees(rows, `"use strict";\n${SEEN}`));
 });

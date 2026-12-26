@@ -96,9 +96,11 @@ export function siteOfRun(
   site: EvalTextSite | undefined,
   rewrite: EvalRewrite,
 ): EvalTextSite | undefined {
-  if (!site?.text.includes("`") || !mayRunAgain(call, call.getSourceFile())) return site;
-  const text = textWithOwnTemplates(site.text, rewrite);
-  return text === undefined ? undefined : evalTextSite(call, site.direct, text);
+  // A field's initializer runs for each instance.
+  const runsAgain = () =>
+    mayRunAgain(call, call.getSourceFile()) || ts.findAncestor(call, ts.isPropertyDeclaration) !== undefined;
+  if (!site?.text.includes("`") || !runsAgain()) return site;
+  return evalTextSite(call, site.direct, textWithOwnTemplates(site.text, rewrite));
 }
 
 /** The text as an expression in the scopes of its call. */

@@ -47,9 +47,9 @@ export function parameterVars(
   const { declared, functions } = declaredNames(site);
   if (functions.size > 0) return undefined;
   const names = [...declared];
-  const reads = names.map((name) => readsOutside(owner, call, name, rewrite));
-  if (!reads.every((found) => found !== undefined)) return undefined;
   const inBody = namesBoundInBody(owner);
+  const reads = names.map((name) => readsOutside(owner, call, name, inBody.includes(name), rewrite));
+  if (!reads.every((found) => found !== undefined)) return undefined;
   // The text's own code keeps its `var`s, but not where the body has others of their names.
   if (reads.every((found) => found.length === 0) && !names.some((name) => inBody.includes(name))) return undefined;
   if (showsNames(site.script.sourceFile) || !mayBeOnePattern(owner)) return undefined;
@@ -100,11 +100,10 @@ function listEdits(owner: ts.FunctionLikeDeclaration, names: readonly string[]):
   const patterns = parameters.slice(firstCode(owner), firstDefault(owner));
   const elements = listElements(owner);
   const rest = restPattern(parameters.at(-1)!);
+  const inPlaces = patterns.map((_, index) => `${parameterName(index)}, `);
+  const bindings = names.flatMap((name) => [`${ranName(name)}, `, `${ownName(name)}, `]);
   return [
-    insertion(
-      parameters[firstCode(owner)]!.getStart(),
-      `${patterns.map((_, index) => `${parameterName(index)}, `).join("")}...{ ${names.flatMap((name) => [ranName(name), ownName(name)]).join(", ")}, `,
-    ),
+    insertion(parameters[firstCode(owner)]!.getStart(), [...inPlaces, "...{ ", ...bindings].join("")),
     ...patterns.flatMap((parameter, index) => [
       insertion(parameter.getStart(), `${parameterName(index)}: `),
       insertion(parameter.end, ` = ${parameterName(index)}`),
@@ -164,9 +163,9 @@ function readsOutside(
   owner: ts.FunctionLikeDeclaration,
   call: ts.Node,
   name: string,
+  bodyBinds: boolean,
   rewrite: EvalRewrite,
 ): readonly TextEdit[] | undefined {
-  const bodyBinds = namesBoundInBody(owner).includes(name);
   if ((bodyBinds ? owner.parameters : [owner]).some((part) => isStoredInto(part, name))) return undefined;
   const reads: TextEdit[] = [];
   const skips = (node: ts.Node): boolean => {

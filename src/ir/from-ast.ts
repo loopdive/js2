@@ -283,12 +283,12 @@ import type { TypeErrorMaker } from "./realm/throw-type-error.js";
 import {
   isDynamicClosureSignature,
   lowerDynamicDefault,
-  bindsInEntry,
   entryBinding,
   type PendingParameterBinding,
   type TdzReads,
   refuseParameterListWrite,
   parameterTdzReads,
+  refuseTdzReads,
   checkedParameterValue,
 } from "./functions/parameter-entry-bindings.js";
 import {
@@ -868,8 +868,11 @@ function lowerParameterDefault(initializer: ts.Expression, raw: IrValueId, type:
   return builder.emitSelect(missing, fallback, raw, type);
 }
 
+const isDynamicEntry = (params: readonly IrType[], resolver: LowerCtx["resolver"]): boolean =>
+  functionObjects.onPreparedDynamicLane(resolver) && params.every(({ kind }) => kind === "dynamic");
+
 /**
- * (#7926, #7928) The parameters a function binds in its entry (`bindsInEntry`), left to right: the default is taken,
+ * (#7926, #7928) The parameters a function binds in its entry (`entryBinding`), left to right: the default is taken,
  * then a name is bound (`storeMutable` seeds a reassigned one's slot) or a pattern destructures the value. Shared by
  * declarations and closures.
  */
@@ -1157,20 +1160,18 @@ export function lowerFunctionAstToIr(
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
   const pendingParameters: (() => void)[] = [];
   const pendingBindings: PendingParameterBinding[] = [];
-  const tdzReads = parameterTdzReads(
-    fn.parameters,
-    name,
-    functionObjects.onPreparedDynamicLane(options.resolver) && params.every((p) => p.type.kind === "dynamic"),
-  );
+  const paramTypes = params.map(({ type }) => type);
+  const tdzReads = parameterTdzReads(fn, name, isDynamicEntry(paramTypes, options.resolver));
   for (let i = 0; i < params.length; i++) {
     const p = params[i]!;
     const astParam = fn.parameters[i]!;
     const v = builder.addParam(p.name, p.type);
     parameterValues.push(v);
-    if (bindsInEntry(astParam, p.type) || tdzReads.checked.has(astParam)) {
+    const pending = entryBinding(astParam, v, p.type, tdzReads);
+    if (pending) {
       // The `_init` ABI's constructor body does not run the entry bindings.
       if (isCtor) demoteToLegacy("param-shape-rejected", `ir/from-ast: constructor entry parameter binding (${name})`);
-      pendingBindings.push(entryBinding(astParam, v, p.type, tdzReads));
+      pendingBindings.push(pending);
       continue;
     }
     if (ts.isObjectBindingPattern(astParam.name) || ts.isArrayBindingPattern(astParam.name)) {
@@ -15368,11 +15369,7 @@ function liftClosureBody(
 
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
   const pendingBindings: PendingParameterBinding[] = [];
-  const tdzReads = parameterTdzReads(
-    expr.parameters,
-    liftedName,
-    functionObjects.onPreparedDynamicLane(cx.resolver) && signature.params.every((p) => p.kind === "dynamic"),
-  );
+  const tdzReads = parameterTdzReads(expr, liftedName, isDynamicEntry(signature.params, cx.resolver));
   const parameterValues: IrValueId[] = [];
   for (let i = 0; i < expr.parameters.length; i++) {
     const p = expr.parameters[i]!;
@@ -15380,7 +15377,8 @@ function liftClosureBody(
     const name = ts.isIdentifier(p.name) ? p.name.text : `__pattern_param_${i}`;
     const v = builder.addParam(name, t);
     parameterValues.push(v);
-    if (bindsInEntry(p, t) || tdzReads.checked.has(p)) pendingBindings.push(entryBinding(p, v, t, tdzReads));
+    const pending = entryBinding(p, v, t, tdzReads);
+    if (pending) pendingBindings.push(pending);
     else if (ts.isIdentifier(p.name)) scope.set(name, { kind: "local", value: v, type: t });
     else pendingDestructures.push({ pattern: p.name, value: v });
   }
@@ -15721,7 +15719,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     const catchCx: LowerCtx = { ...cx, scope: catchScope };
     const catchBody = cx.builder.collectBodyInstrs(() => {
       if (pattern) {
-        parameterTdzReads([declaration!], cx.funcName);
+        refuseTdzReads([declaration!], cx.funcName);
         for (const bound of collectPatternBindingNames(pattern)) catchScope.delete(bound);
         lowerBindingPattern(pattern, cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), false, catchCx);
       } else if (name && ts.isIdentifier(name)) {

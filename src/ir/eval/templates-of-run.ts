@@ -4,14 +4,7 @@
  * with template objects of their own (§13.2.8.4), while a site of the program has one for all of its runs. The tag of such
  * a text is called with an object that a `let` of the run holds from the site's first evaluation on.
  */
-import {
-  applyEdits,
-  insertion,
-  markedText,
-  placeOfTextMark,
-  textMark,
-  type TextEdit,
-} from "../../shared/written-over-source.js";
+import { applyEdits, insertion, ownTextMark, type TextEdit } from "../../shared/written-over-source.js";
 import { templateTexts } from "../../shared/template-texts.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { ts } from "../../ts-api.js";
@@ -26,39 +19,44 @@ export interface TemplatesOfRun {
 }
 
 /**
- * `text` with its tags called; undefined where a function around a template has no place for its own text. The one
- * declaration of a text that is a `"function"` gets that from the caller.
+ * `text` with its tags called. The one declaration of a text that is a `"function"` gets the text it answers from the
+ * caller; another function without a place for that text (`ownTextMark`) keeps its templates.
  */
-export function withoutTemplates(text: string, rewrite: EvalRewrite, kind?: "function"): TemplatesOfRun | undefined {
+export function withoutTemplates(text: string, rewrite: EvalRewrite, kind?: "function"): TemplatesOfRun {
   if (!text.includes("`")) return { text, names: [] };
   const file = parsedText(text);
   const names: string[] = [];
   const edits: TextEdit[] = [];
-  const visit = (node: ts.Node): boolean => {
+  const visit = (node: ts.Node): void => {
     const before = names.length;
+    const answersText = (ts.isFunctionLike(node) || ts.isClassLike(node)) && !(kind && node === file.statements[0]);
+    const mark = answersText ? ownTextMark(node) : undefined;
+    if (answersText && !mark) return;
     if (ts.isTaggedTemplateExpression(node)) {
       const name = `${WRITTEN_NAME_PREFIX}template_${names.length}`;
       names.push(name);
       edits.push(...callOfTag(node, `${name} ??= ${templateObject(node.template, rewrite)}`));
     }
-    if (ts.forEachChild(node, (child) => !visit(child))) return false;
-    const isWritten = names.length > before && (ts.isFunctionLike(node) || ts.isClassLike(node));
-    if (!isWritten || (kind === "function" && node === file.statements[0])) return true;
-    // One with an eval of its own has it already.
-    if (markedText(node.getText()) !== undefined) return true;
-    const place = placeOfTextMark(node);
-    if (place !== undefined) edits.push(insertion(place, ` ${textMark(node.getText())}`));
-    return place !== undefined;
+    ts.forEachChild(node, visit);
+    if (mark && names.length > before) edits.push(mark);
   };
-  return visit(file) ? { text: applyEdits(text, edits), names } : undefined;
+  visit(file);
+  return { text: applyEdits(text, edits), names };
 }
 
 /** The same as one text, which declares the names itself. */
-export function textWithOwnTemplates(text: string, rewrite: EvalRewrite): string | undefined {
+export function textWithOwnTemplates(text: string, rewrite: EvalRewrite): string {
   const written = withoutTemplates(text, rewrite);
-  if (!written || written.names.length === 0) return written?.text;
+  if (written.names.length === 0) return text;
   const first = parsedText(written.text).statements.find((statement) => !isStringStatement(statement))!;
   return applyEdits(written.text, [insertion(first.getStart(), declarationOf(written))]);
+}
+
+/** Whether `text` holds a tagged template. */
+export function holdsTemplate(text: string): boolean {
+  const isHeld = (node: ts.Node): boolean =>
+    ts.isTaggedTemplateExpression(node) || ts.forEachChild(node, isHeld) === true;
+  return text.includes("`") && isHeld(parsedText(text));
 }
 
 export const declarationOf = ({ names }: TemplatesOfRun): string => `let ${names.join(", ")}; `;
@@ -101,5 +99,5 @@ function templateObject(template: ts.TemplateLiteral, rewrite: EvalRewrite): str
   return `${freeze}(${define}(${array(cooked)}, "raw", { __proto__: null, value: ${freeze}(${array(raw)}) }))`;
 }
 
-const parsedText = (text: string): ts.SourceFile =>
+export const parsedText = (text: string): ts.SourceFile =>
   ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
