@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { ProvidedModule } from "./provided-modules.js";
 
 /** Node's modules that a program can import, by the names their import has without `node:`. */
 export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
@@ -52,6 +53,21 @@ export function shippedModule(specifier: string, hasSystem: boolean): string | u
 }
 
 const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
+
+/** The environment of the program that imports. */
+export interface NodeImportOptions {
+  /** Whether the program is made for Node, so that it has Node's globals as a command has. */
+  readonly isForNode?: boolean;
+  /**
+   * For a WASI command: what its environment has of the module by itself, or undefined for a module it has not. Node's own
+   * module stands where the program takes more.
+   */
+  readonly provided?: (specifier: string) => ProvidedModule | undefined;
+}
+
+/** Whether a program has the globals of Node that no other environment has. */
+export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): boolean =>
+  provided !== undefined || isForNode === true;
 
 /** Whether a text of `files` may read a global that only Node has. */
 export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
