@@ -20,16 +20,15 @@ import {
   insertion,
   isBroughtIn,
   markedText,
+  ownTextMark,
   markWrittenOver,
   overWritten,
   suppliedText,
-  textMark,
   type TextEdit,
 } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { bindsBelow } from "../analysis/ast-scope.js";
 import { inPlaceOfName } from "./guarded-eval-call.js";
-import { placeOfMark } from "./place-of-mark.js";
 import { isPrivateName, namedAs, WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 /** The names that hold one optional `var` of a function. */
@@ -145,10 +144,9 @@ function referenceEdits(file: ts.SourceFile): readonly TextEdit[] | undefined {
       edits.push({ pos: node.getStart(), end: node.end, text: JSON.stringify(text) });
     }
     if (edits.length === before || !ts.isFunctionLike(node) || !answersItsText(node, file)) return true;
-    const place = placeOfMark(node);
-    if (place !== undefined)
-      edits.push(insertion(place, ` ${textMark(suppliedText(file, node.getStart(), node.end))}`));
-    return place !== undefined;
+    const mark = ownTextMark(node, (start, end) => suppliedText(file, start, end));
+    if (mark) edits.push(mark);
+    return mark !== undefined;
   };
   return visit(file, []) ? edits : undefined;
 }

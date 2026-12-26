@@ -6,15 +6,14 @@
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
-import { applyEdits, insertion, textMark, type TextEdit } from "../../shared/written-over-source.js";
+import { applyEdits, ownTextMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
 import { placesInFunction, withGivenNames } from "./eval-name-places.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
-import { placeOfMark } from "./place-of-mark.js";
 import { callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
-import { arrowBodyOf, runInPlace } from "./inlined-text.js";
+import { arrowBodyOf, runInPlace, siteOfRun } from "./inlined-text.js";
 import { INVALID_TEXT } from "./invalid-text.js";
 import {
   evalTextSite,
@@ -33,7 +32,7 @@ const STRICT = '"use strict";';
 /**
  * `text` with those evals written, each a call that asks what `eval` holds where code may replace it, and with the
  * literals of sloppy code alone in the spelling that all code has. A function that holds one answers the text it had
- * (`textMark`); one that has no place for it keeps its evals. The one declaration of a text that is a `"function"` gets
+ * (`ownTextMark`); one that has no place for it keeps its evals. The one declaration of a text that is a `"function"` gets
  * its mark from the caller, and a `"strict"` text runs in strict code.
  */
 export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "function" | "strict"): string {
@@ -45,16 +44,16 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
   const edits: TextEdit[] = [];
   const visit = (node: ts.Node): void => {
     const before = edits.length;
-    const mark =
+    const answersText =
       (ts.isFunctionLike(node) || ts.isClassLike(node)) && !(kind === "function" && node === file.statements[0]);
-    const place = mark ? placeOfMark(node) : undefined;
-    if (mark && place === undefined) return;
+    const mark = answersText ? ownTextMark(node) : undefined;
+    if (answersText && !mark) return;
     const written = ts.isCallExpression(node) ? writtenEval(node, holders, rewrite, optional) : undefined;
     const literal = respelledOctal(node);
     if (written !== undefined) edits.push(callReplacement(node as ts.CallExpression, written));
     else if (literal !== undefined) edits.push({ pos: node.getStart(), end: node.end, text: literal });
     else ts.forEachChild(node, visit);
-    if (place !== undefined && edits.length > before) edits.push(insertion(place, ` ${textMark(node.getText())}`));
+    if (mark && edits.length > before) edits.push(mark);
   };
   visit(file);
   if (optional) edits.push(...optional.declarations());
@@ -122,6 +121,11 @@ function runOf(
   const own = evalTextSite(call, direct, text);
   if (own && !(direct && asksCaller(text)) && rejectsEvalSite(call, own)) return INVALID_TEXT;
   const site =
-    own && evalTextSite(call, direct, withOwnEvals(text, rewrite, own.script.evalIsStrict ? "strict" : undefined));
+    own &&
+    siteOfRun(
+      call,
+      evalTextSite(call, direct, withOwnEvals(text, rewrite, own.script.evalIsStrict ? "strict" : undefined)),
+      rewrite,
+    );
   return site && isValidEvalSite(site) ? run(site) : undefined;
 }

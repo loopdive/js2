@@ -70,15 +70,48 @@ const NAME_MARK = "__js2wasm_name:";
 const NAME_MARKS = new RegExp(`/\\*${NAME_MARK}([^*]+)\\*/`, "g");
 
 /**
- * A comment after the keyword of a function, a class, a getter or a setter that an edit brought in, or first in a function's body:
- * the text it is to answer.
+ * A comment after the head ({@link MARKED_HEADS}) of a function or class that an edit brought in, or first in a
+ * function's body: the text it is to answer.
  */
 export const textMark = (text: string): string =>
   `/*${TEXT_MARK}${text.replace(/[^\w ]/g, (unit) => `%${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)}*/`;
 const TEXT_MARK = "__js2wasm_text:";
+/** What stands in front of the mark: a keyword, the parenthesis of a list, or the one name of an arrow function. */
+const MARKED_HEADS = {
+  keyword: /^(?:(?:async )?function\*?|class)/,
+  accessor: /^[gs]et/,
+  arrow: /^(?:(?:async ?)?\(|(?:async )?[^\s(=]+)/,
+  method: /^(?:async )?(?:\* ?)?[^\s(){}[\]*]+ ?\(/,
+};
 const MARKED_TEXT = new RegExp(
-  `^(?:(?:(?:async )?function\\*?|get|set|class) |function [^]*?\\{\\n)/\\*${TEXT_MARK}([^*]*)\\*/`,
+  `^(?:(?:${Object.values(MARKED_HEADS)
+    .map(({ source }) => source.slice(1))
+    .join("|")}) |function [^]*?\\{\\n)/\\*${TEXT_MARK}([^*]*)\\*/`,
 );
+
+/**
+ * The edit that lets `node` answer the text it has now, or that `textAt` says it had; undefined where its start is
+ * unlike the heads known.
+ */
+export function ownTextMark(node: ts.Node, textAt?: (start: number, end: number) => string): TextEdit | undefined {
+  const isStatic =
+    ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword);
+  const outside = isStatic ? /^static\s+/.exec(node.getText())?.[0].length : 0;
+  const text = node.getText().slice(outside);
+  const head = headOf(node)?.exec(text);
+  if (outside === undefined || !head) return undefined;
+  const start = node.getStart() + outside;
+  const answered = textAt?.(start, node.end) ?? markedText(text) ?? text;
+  return insertion(start + head[0].length, ` ${textMark(answered)}`);
+}
+
+function headOf(node: ts.Node): RegExp | undefined {
+  if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassLike(node))
+    return MARKED_HEADS.keyword;
+  if (ts.isAccessor(node)) return MARKED_HEADS.accessor;
+  if (ts.isArrowFunction(node)) return MARKED_HEADS.arrow;
+  return ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node) ? MARKED_HEADS.method : undefined;
+}
 
 const writtenOver = new WeakMap<ts.SourceFile, WrittenOver>();
 
