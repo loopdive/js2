@@ -10,15 +10,18 @@
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
-import { inheritsFromProxy, linkedProxy, linkOf, type ProxyLinkOperands } from "./proxy-link-bodies.js";
+import {
+  byFunctionLink,
+  functionLink,
+  inheritsFromProxy,
+  linkedProxy,
+  linkOf,
+  PROXY_FIELD,
+  type ProxyLinkOperands,
+  type SlottedTypes,
+} from "./proxy-link-bodies.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
-
-/**
- * `link`: null for a proxy. `holder`, only where ordinary objects have optional fields: the object that has the proxy's
- * (`object-holder-bodies.ts`).
- */
-export const PROXY_FIELD = { target: 0, handler: 1, link: 2, holder: 3 } as const;
 
 export const createProxyCarrierType = (hasHolder: boolean): StructTypeDef => ({
   kind: "struct",
@@ -62,7 +65,7 @@ export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): Neu
  */
 export function buildIsProxyDefinition(
   proxyTypeIdx: number,
-  slotted: readonly number[],
+  slotted: SlottedTypes,
   links?: ProxyLinkOperands,
 ): Definition {
   if (links === undefined) return { locals: [], body: holds(proxyTypeIdx, 0) };
@@ -107,8 +110,8 @@ export const buildProxyCreateDefinition = (
 
 /**
  * `(externref) -> externref`: the proxy param 0's [[ProxyTarget]], [[ProxyHandler]] or link (`field`), null for no
- * link. (#9401, `links`) An object with a proxy among its prototypes holds its own properties itself, and its link is its
- * [[Prototype]].
+ * link. (#9401, `links`) An object or a function with a proxy among its prototypes holds its own properties itself, and
+ * its link is its [[Prototype]].
  */
 export function buildProxySlotDefinition(
   proxyTypeIdx: number,
@@ -122,7 +125,15 @@ export function buildProxySlotDefinition(
   if (links === undefined || field === "handler") return { locals: [], body: read };
   const object: NeutralInstr[] = [{ op: "local.get", index: 0 }];
   const ofObject =
-    field === "target" ? object : linkedProxy(links, object, [...linkOf(links, object), { op: "value.from_object" }]);
+    field === "target"
+      ? object
+      : byFunctionLink(
+          links,
+          object,
+          (functions) => functionLink(functions, object),
+          linkedProxy(links, object, [...linkOf(links, object), { op: "value.from_object" }]),
+          { kind: "val", type: { kind: "externref" } },
+        );
   return {
     locals: [],
     body: [

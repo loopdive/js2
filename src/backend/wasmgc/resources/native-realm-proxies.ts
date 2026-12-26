@@ -12,7 +12,7 @@ import {
   createProxyCarrierType,
   type ProxyOperand,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
-import { buildLinkProxyDefinition } from "../../../runtime/wasmgc/values/proxy-link-bodies.js";
+import { buildLinkProxyDefinition, type SlottedTypes } from "../../../runtime/wasmgc/values/proxy-link-bodies.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type {
@@ -46,9 +46,11 @@ export interface ProxyCarrier {
   readonly proxies?: TypeReservation;
 }
 
-/** The contract that makes a proxy the prototype of an object that exists. */
+/** The contract that makes a proxy the prototype of an object that exists, and (#9756) the one that makes it a function's. */
 const LINK_PROXY = "js.object.link-proxy";
-export const linksProxies = (features: readonly string[]): boolean => features.includes(LINK_PROXY);
+const LINK_HERITAGE = "js.object.link-constructor-heritage";
+export const linksProxies = (features: readonly string[]): boolean =>
+  features.includes(LINK_PROXY) || (usesProxies(features) && features.includes(LINK_HERITAGE));
 
 /**
  * Where a realm that uses `features` holds proxies: their carrier, and (#9401) where it links an ordinary object to one,
@@ -82,10 +84,10 @@ export interface SlottedDependencies {
   readonly wrappers?: NativeRealmWrappers;
   readonly promises?: { readonly carrier: TypeReservation };
 }
-const slottedTypes = ({ wrappers, promises }: SlottedDependencies, tx: PhysicalModuleReservations): number[] =>
-  [...(wrappers ? Object.values(wrappers.layouts.types) : []), ...(promises ? [promises.carrier] : [])].map((type) =>
-    tx.physicalIndex(type),
-  );
+const slottedTypes = ({ wrappers, promises }: SlottedDependencies, tx: PhysicalModuleReservations): SlottedTypes => ({
+  wrappers: wrappers ? Object.values(wrappers.layouts.types).map((type) => tx.physicalIndex(type)) : [],
+  promises: promises ? [tx.physicalIndex(promises.carrier)] : [],
+});
 
 /** What tells a function value: the kernel's `match`. */
 export interface FunctionTestDependencies {

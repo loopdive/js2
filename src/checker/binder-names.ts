@@ -1,12 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9750) What a name in a JavaScript file means, found in the tables that TypeScript's binder leaves at the nodes: a
- * scope's `locals`, a module's `exports` and a declaration's `symbol`. `outside` answers what no scope of the file
- * declares: a global, `arguments`, and the `require`, `module` and `exports` of a CommonJS file.
+ * scope's `locals`, a module's `exports` and a declaration's `symbol`. A name that no scope of the file declares is a
+ * global (`global-names.ts`). TypeScript answers for the rest: `arguments`, `undefined`, `globalThis`, and the `require`,
+ * `module` and `exports` of a CommonJS file.
  */
 import { isLabelName } from "../shared/identifier-positions.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { ts } from "../ts-api.js";
+import { globalNames } from "./global-names.js";
+import { programTypeChecker } from "./program-type-checker.js";
 
 /** The binder's fields, which TypeScript's public types leave out. */
 type BoundSymbol = ts.Symbol & { readonly exportSymbol?: ts.Symbol };
@@ -68,21 +71,33 @@ function isHiddenFrom(
   return !!body && !!valueDeclaration && valueDeclaration.pos >= body.pos && valueDeclaration.end <= body.end;
 }
 
-/** `checker`, whose answers for the variables that the names of JavaScript files mean come from the binder's tables. */
-export function boundNames(checker: ts.TypeChecker): ts.TypeChecker {
+/**
+ * The checker of `program`, whose answers for the variables that the names of JavaScript files mean, and for the names of
+ * globals, come from the binder's tables.
+ */
+export function boundNames(program: ts.Program): ts.TypeChecker {
+  const checker = programTypeChecker(program);
+  const globals = globalNames(program);
   const { getMergedSymbol } = checker as unknown as { getMergedSymbol(symbol: ts.Symbol): ts.Symbol };
   // The one symbol for all of a variable's declarations, whichever question it answers.
   const merged = (symbol: ts.Symbol | undefined) => symbol && getMergedSymbol(symbol);
+  const global = (name: string, meaning: ts.SymbolFlags): ts.Symbol | undefined => {
+    if (name === "arguments") return undefined; // in a function never the global
+    const symbol = merged(globals(ts.escapeLeadingUnderscores(name) as string));
+    return symbol && symbol.flags & meaning ? symbol : undefined;
+  };
   return {
     ...checker,
     getSymbolAtLocation(node) {
-      if (!ts.isIdentifier(node) || !isInJavaScriptFile(node) || !isVariable(node))
-        return checker.getSymbolAtLocation(node);
-      return merged(symbolAt(node, () => checker.getSymbolAtLocation(node)));
+      const other = () => checker.getSymbolAtLocation(node);
+      if (!ts.isIdentifier(node) || !isInJavaScriptFile(node) || !isVariable(node)) return other();
+      return merged(symbolAt(node, () => global(node.text, SymbolFlags.Value) ?? other()));
     },
     resolveName(name, place, meaning, excludeGlobals) {
-      const outside = () => checker.resolveName(name, place, meaning, excludeGlobals);
-      return isInJavaScriptFile(place) ? merged(boundName(name, place, meaning, outside)) : outside();
+      const other = () => checker.resolveName(name, place, meaning, excludeGlobals);
+      const outside = () => (excludeGlobals ? undefined : global(name, meaning)) ?? other();
+      if (!place) return outside();
+      return isInJavaScriptFile(place) ? merged(boundName(name, place, meaning, outside)) : other();
     },
   };
 }

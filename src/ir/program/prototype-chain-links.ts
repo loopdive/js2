@@ -9,11 +9,11 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
-import type { ProxyArms } from "./dynamic-member-access.js";
+import type { MemberAccessBuilders, ProxyArms } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import type { Arm } from "./dynamic-value-chains.js";
-import { madeObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
+import { linksFunctionsToProxies, madeObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, statementIf } from "./dynamic-value-types.js";
 
 /** Whether an object may link a prototype of `kind` by the proxy carrier, which the program must hold. */
@@ -33,7 +33,7 @@ export const linkedObject =
 
 /** `linked` of the prototype of `proxy` where it is an object with a link, else `unlinked`. */
 export function byLink(
-  b: ObjectStaticBuilders,
+  b: Pick<FunctionOperationBuilders, "fresh" | "kinds" | "branch">,
   proxy: IrValueId,
   linked: (prototype: IrValueId) => Arm,
   unlinked: Arm,
@@ -46,6 +46,55 @@ export function byLink(
       realmCall("js.object.proxy-link", [proxy], link),
       { kind: "unary", op: "ref.is_null", rand: link, result: none, resultType: BOOLEAN },
       b.branch(none, unlinked, linked(link), r, resultType),
+    ];
+  };
+}
+
+/**
+ * Whether the function value or proxy `value` is a proxy, whose target is another object. (#9756) A function that inherits
+ * from one is of the proxy kind too, but its own holder.
+ */
+export function wrapsFunction(
+  b: Pick<FunctionOperationBuilders, "fresh" | "kinds" | "branch" | "program">,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  if (!linksFunctionsToProxies(b.program)) return [realmCall("js.object.is-proxy", [value], result)];
+  const is = b.fresh();
+  const known =
+    (answer: boolean): Arm =>
+    (r) => [booleanConst(answer, r)];
+  const unlinked = byLink(b, value, () => known(false), known(true), BOOLEAN);
+  return [realmCall("js.object.is-proxy", [value], is), b.branch(is, unlinked, known(false), result, BOOLEAN)];
+}
+
+/**
+ * (#9723) `proxied` of the prototype of `base`, an object whose heir a primitive is, where that is a proxy and `base` has no
+ * own `key`; else `ordinary`, which the realm answers.
+ */
+export function byProxyAbove(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  base: IrValueId,
+  key: IrValueId,
+  proxied: (proxy: IrValueId) => Arm,
+  ordinary: Arm,
+): Arm {
+  return (r) => {
+    const [parent, proxy, isProxy, passes] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    b.kinds.learn(proxy, ["proxy"]);
+    const lacksKey: Arm = (s) => {
+      const own = b.fresh();
+      return [
+        ...b.selectorCall("js.object.has-own", [base, key], 0, own),
+        { kind: "unary", op: "i32.eqz", rand: own, result: s, resultType: BOOLEAN },
+      ];
+    };
+    return [
+      realmCall("js.object.get-prototype-of", [base], parent),
+      ...b.anyKind(instr, ["proxy"], parent, isProxy),
+      b.branch(isProxy, lacksKey, (s) => [booleanConst(false, s)], passes, BOOLEAN),
+      b.branch(passes, (s) => [carried(parent, proxy), ...proxied(proxy)(s)], ordinary, r, b.carrier),
     ];
   };
 }
