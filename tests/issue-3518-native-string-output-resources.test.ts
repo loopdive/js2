@@ -261,7 +261,7 @@ function issuedModule(emptyIdentity: boolean, utf8Storage: boolean) {
   fillNativeStringOutputResources(tx, output);
   expect(requireCompletedNativeStringOutput(tx, output)).toBe(output);
   const canonicalConcat = buildStringConcatDefinition(
-    { ...layout, tailStrTypeIdx: output.tail.typeIndex },
+    { ...layout, growing: { tail: output.tail.typeIndex, roomy: output.roomy.typeIndex } },
     { flattenIdx: flatten.flatten.handle, emptyIdentity },
   );
   expect(concat.object.locals).toEqual(canonicalConcat.locals);
@@ -568,6 +568,7 @@ describe("one symbolic output recipe and allocator trace", () => {
       expect(earlyIndex).not.toHaveBeenCalled();
       expect(s.plan.declarations.map((row) => [row.key, row.role])).toEqual([
         ["output:tail", ["output", "tail"]],
+        ["output:roomy", ["output", "roomy"]],
         ["output:concat", ["output", "concat"]],
         ["output:batch:5", ["output", "batch", "5"]],
         ["output:accumulator", ["output", "stdout-accumulator"]],
@@ -598,7 +599,7 @@ describe("one symbolic output recipe and allocator trace", () => {
         ["reserveFunction", "output:char"],
         ["internFunctionType", "<unnamed>"],
       ]);
-      expect(s.module.types.length - before.types).toBe(preseed ? 3 : 6);
+      expect(s.module.types.length - before.types).toBe(preseed ? 4 : 7);
       expect(s.module.functions.length - before.functions).toBe(5);
       expect(s.module.globals.length - before.globals).toBe(2);
       const std = output.stdout!;
@@ -610,7 +611,7 @@ describe("one symbolic output recipe and allocator trace", () => {
         });
       });
       const rows = nativeStringOutputReservationInventory(s.tx, output, s.plan);
-      expect(rows).toHaveLength(8);
+      expect(rows).toHaveLength(9);
       expect(rows.map((row) => row.key)).toEqual(s.plan.declarations.map((row) => row.key));
       expect(Object.isFrozen(rows)).toBe(true);
       expect(rows.every((row) => row !== s.flatten.flatten && !s.strings.types.includes(row as never))).toBe(true);
@@ -663,7 +664,7 @@ describe("before-allocation admission and issued owner checks", () => {
     ["nonboolean", { ...full, stdout: 1 }],
   ] as const)
     it("rejects recipe " + name, () => {
-      expect(declareNativeStringOutputResources(keys.key, keys.stringKey, full).declarations).toHaveLength(8);
+      expect(declareNativeStringOutputResources(keys.key, keys.stringKey, full).declarations).toHaveLength(9);
       expect(() => declareNativeStringOutputResources(keys.key, keys.stringKey, selection as typeof full)).toThrow();
     });
   it("rejects empty keys and leaves empty output selection allocation-free", () => {
@@ -718,8 +719,8 @@ describe("before-allocation admission and issued owner checks", () => {
       if (name === "wrong option") plan = { ...plan, options: { emptyIdentity: !plan.options.emptyIdentity } };
       if (name === "recipe signature") {
         const changed = structuredClone(plan);
-        const row = changed.declarations[1]!;
-        if (row.space !== "function") throw Error("function premise");
+        const row = changed.declarations.find((declaration) => declaration.space === "function");
+        if (row?.space !== "function") throw Error("function premise");
         (row.signature.results as unknown[])[0] = { kind: "i32" };
         plan = changed;
       }

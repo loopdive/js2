@@ -5,23 +5,11 @@
  * (`realm-regexp-replace.ts`), despite the module's name.
  */
 import { RE_FLAG_G, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
-import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import {
-  RE_FIELD_CLASS_TABLE,
-  RE_FIELD_FLAGS,
-  RE_FIELD_NGROUPS,
-  RE_FIELD_NSCRATCH,
-  RE_FIELD_PROG,
-} from "./regexp-carrier-layouts.js";
-import { i32Const as int, localGet as get, localSet as set } from "./emit-idioms.js";
-import { regExpFlagSet } from "./regexp-shared-instrs.js";
-import {
-  NATIVE_STR_FIELD_DATA,
-  NATIVE_STR_FIELD_LEN,
-  NATIVE_STR_FIELD_OFF,
-  flatStringField,
-} from "./string-layouts.js";
+import { RE_FIELD_FLAGS, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
+import { i32Const as int, i32If, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
+import { regExpFlagSet, regExpSearchCall, regExpSlotCount, type RegExpSearchOperands } from "./regexp-shared-instrs.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
 import { andThen, eqz, sel } from "./regexp-pattern-compiler/dsl.js";
 
@@ -32,17 +20,6 @@ function field(local: number, typeIdx: TypeHandle, fieldIdx: number): NeutralIns
   return [get(local), { op: "record.get", type: typeIdx, field: fieldIdx }];
 }
 
-/** The VM capture array includes two slots per group and the progress-guard scratch slots. */
-function regExpSlotCount(regexp: number, carrier: TypeHandle): NeutralInstr[] {
-  return [
-    ...field(regexp, carrier, RE_FIELD_NGROUPS),
-    int(2),
-    { op: "i32.mul" },
-    ...field(regexp, carrier, RE_FIELD_NSCRATCH),
-    { op: "i32.add" },
-  ];
-}
-
 interface RegExpLastIndexAccess {
   /** Read and coerce the receiver's lastIndex to Number. */
   read(): readonly NeutralInstr[];
@@ -50,13 +27,8 @@ interface RegExpLastIndexAccess {
   write(value: readonly NeutralInstr[]): readonly NeutralInstr[];
 }
 
-export interface RegExpBuiltinExecOperands {
-  readonly regexp: number;
-  readonly subject: number;
-  readonly carrier: TypeHandle;
-  readonly flatString: TypeHandle;
+export interface RegExpBuiltinExecOperands extends RegExpSearchOperands {
   readonly words: TypeHandle;
-  readonly search: FuncHandle;
 }
 
 /** Only the built-in Boolean matcher can discard the capture result of an authenticated indexed program. */
@@ -84,6 +56,8 @@ interface RegExpBuiltinExecOutput {
   local(name: string, type: ValType): number;
   acquireCaptures(slots: number): number;
   readonly lastIndex: RegExpLastIndexAccess;
+  /** (#9545) Records a match that the search from `start` on found. */
+  readonly matchedFrom?: (start: readonly NeutralInstr[]) => readonly NeutralInstr[];
 }
 
 /** The locals RegExpBuiltinExec leaves: whether it matched (i32), and the VM's capture slots. */
@@ -97,9 +71,10 @@ export interface RegExpBuiltinMatch {
  * update. `test` answers `matched`; `exec` builds its Array from the captures (`realm-regexp-result.ts`).
  */
 export function emitRegExpBuiltinExec(
-  { regexp, subject, carrier, flatString, words, search }: RegExpBuiltinExecOperands,
-  { emit, local, acquireCaptures, lastIndex }: RegExpBuiltinExecOutput,
+  operands: RegExpBuiltinExecOperands,
+  { emit, local, acquireCaptures, lastIndex, matchedFrom }: RegExpBuiltinExecOutput,
 ): RegExpBuiltinMatch {
+  const { regexp, carrier, words } = operands;
   const slots = local("nslots", i32);
   emit(...regExpSlotCount(regexp, carrier), set(slots));
   const captures = acquireCaptures(slots);
@@ -110,26 +85,12 @@ export function emitRegExpBuiltinExec(
   // The conversion happens even when the regexp is neither global nor sticky.
   const index = local("lastindex", f64);
   emit(...lastIndex.read(), set(index));
-  emit(
-    ...field(regexp, carrier, RE_FIELD_PROG),
-    ...field(regexp, carrier, RE_FIELD_CLASS_TABLE),
-    get(slots),
-    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_DATA),
-    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_OFF),
-    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_LEN),
-    get(stateful),
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: [get(index), { op: "i32.trunc_sat_f64_s" }],
-      else: [int(0)],
-    },
-    get(sticky),
-    get(captures),
-    { op: "call", funcIdx: search },
-  );
+  const start = (): NeutralInstr[] => [get(stateful), i32If([get(index), { op: "i32.trunc_sat_f64_s" }], [int(0)])];
+  emit(...regExpSearchCall(operands, slots, start(), [get(sticky)], [get(captures)]));
   const matched = local("matched", i32);
-  emit(set(matched), get(stateful));
+  emit(set(matched));
+  if (matchedFrom) emit(get(matched), ifEmpty([...matchedFrom(start())]));
+  emit(get(stateful));
   emit({
     op: "if",
     blockType: { kind: "empty" },
