@@ -38,6 +38,8 @@ export interface Assumptions {
   readonly isScript?: boolean;
   readonly modules?: ProgramModules;
   readonly audit?: Audit;
+  /** How many calls the analysis follows before it gives up. */
+  readonly mostCalls?: number;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
@@ -102,6 +104,7 @@ export function knownTypesWhile(
     isScript = !api.isExternalModule(source),
     modules = onlyModule(source),
     audit,
+    mostCalls = Number.POSITIVE_INFINITY,
   }: Assumptions = {},
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, audit !== undefined);
@@ -123,6 +126,7 @@ export function knownTypesWhile(
     audit,
   );
   const { flow, names } = evaluation;
+  flow.callsLeft = mostCalls;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
   /** Whether the rounds went on to the end. */
@@ -132,7 +136,7 @@ export function knownTypesWhile(
       flow.growth.round++;
       if (audit) flow.outside.gatherShared();
       evaluation.round(functions);
-      if (!isUseful(flow, hasRunFromOutside)) return false;
+      if (flow.callsLeft <= 0 || !isUseful(flow, hasRunFromOutside)) return false;
     }
     return true;
   };
@@ -143,6 +147,7 @@ export function knownTypesWhile(
     before = flow.growth.count;
     flow.growth.round++;
     flow.outside.callFromOutside();
+    if (flow.callsLeft <= 0) return undefined;
     if (before !== flow.growth.count) continue;
     for (const fn of functions) {
       const isCalled = isLibrary && flow.contexts.each(fn, () => flow.functions.isReached(fn)).some(Boolean);

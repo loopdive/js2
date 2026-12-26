@@ -98,8 +98,9 @@ class Cutter {
     const outline = this.outlines.get(id);
     if (!outline) return;
     this.enter(id, outline);
+    const takesAll = members === "all" || [...outline.itself].some((name) => members.has(name));
     for (const [name, units] of outline.exports)
-      if (members === "all" || members.has(name)) for (const unit of units) this.take(id, unit);
+      if (takesAll || members.has(name)) for (const unit of units) this.take(id, unit);
   }
 
   private enter(id: string, outline: FileOutline): void {
