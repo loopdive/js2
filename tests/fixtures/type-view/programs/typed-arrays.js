@@ -181,3 +181,10 @@ for (const each of words) word = each;
 const [first] = words;
 const out = [word, first, words[0], new Uint8Array([2])[0]];
 delete Int8Array.prototype[Symbol.iterator];
+//// typed-several-views
+class Named extends DataView { constructor(buffer, name) { super(buffer); this.name = name; } first() { return this.getInt8(0); } }
+const small = new DataView(new ArrayBuffer(1)), large = new DataView(new SharedArrayBuffer(8)), named = new Named(large.buffer, null);
+large.setInt8(0, 3); small.name = "s"; large.name = 4; large.buffer.mark = true; const before = small.name; delete small.name;
+Object.setPrototypeOf(small, { kind: "own", getInt8() { return "none"; } });
+const out = [before, small.name, large.name, named.name, named.first(), small.kind, large.kind, small.getInt8(0), large.getInt8(0),
+  small.buffer, large.buffer.mark, small instanceof DataView, new ArrayBuffer(2).mark];

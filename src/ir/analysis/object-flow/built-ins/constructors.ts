@@ -13,6 +13,11 @@ export interface Constructor {
   readonly isIterable?: boolean;
   /** (#9765) What a typed array holds. */
   readonly element?: Known;
+  /**
+   * (#9849) One object of the analysis stands for all that it makes. They hold nothing that sets them apart, and a file
+   * that puts hundreds of them into one variable would have each of its uses looked up in each of them.
+   */
+  readonly isOneForAll?: boolean;
   /** Runs on the new object. */
   readonly fill?: (call: Call) => void;
 }
