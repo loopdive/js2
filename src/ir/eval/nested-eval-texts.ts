@@ -11,10 +11,10 @@ import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
 import { arrowBodyOf, runInPlace } from "./inlined-text.js";
+import { INVALID_TEXT } from "./invalid-text.js";
 import {
   evalTextSite,
   type EvalTextSite,
-  INVALID_TEXT,
   isValidEvalSite,
   literalEvalSite,
   rejectsEvalSite,
