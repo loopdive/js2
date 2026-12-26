@@ -14,6 +14,7 @@ import {
   REGEX_STEP_CAP_LEN_SATURATION,
   REGEX_STEP_CAP_PER_UNIT,
 } from "../../contracts/regexp-bytecode.js";
+import { and, c, ge, get, if_, set, shrU, sub, tee } from "./regexp-pattern-compiler/dsl.js";
 import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
@@ -31,7 +32,7 @@ import {
   restoreCaps,
   runLocals,
   saveArm,
-  splitArm,
+  saveAlternative,
   wboundArm,
   // the frame locals the loop shares with the arms
   A,
@@ -46,6 +47,8 @@ import {
   INB,
   OP,
   PC,
+  PENDING_PC,
+  PENDING_SP,
   PROG,
   SDATA,
   SLEN,
@@ -389,6 +392,53 @@ function dispatch(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   ];
 }
 
+function splitArm(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  const save =
+    operands.deferBacktrackFrames === false
+      ? saveAlternative(operands, B, SP)
+      : [...set(PENDING_PC, get(B)), ...set(PENDING_SP, get(SP))];
+  return [...save, ...set(PC, get(A))];
+}
+
+// A new choice replaces the pending target. SAVE, CLEAR and recursive
+// assertions can change captures. No other instruction overwrites either.
+const SPILL_OPS = (1 << ReOp.SPLIT) | (1 << ReOp.SAVE) | (1 << ReOp.CLEAR) | (1 << ReOp.LOOKAROUND);
+
+function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  const { frameTypeIdx: type, frameArrayTypeIdx, stackPoolGlobalIdx } = operands;
+  const field = (field: number): NeutralInstr[] => [...get(FRAME), { op: "record.get", type, field }];
+  return [
+    ...if_(
+      [...get(TOP), { op: "i32.eqz" }],
+      [...get(STACK), { op: "global.set", index: stackPoolGlobalIdx }, ...c(0), { op: "return" }],
+    ),
+    ...set(TMPI, tee(TOP, sub(get(TOP), c(1)))),
+    ...set(FRAME, get(STACK), get(TMPI), [{ op: "sequence.get", type: frameArrayTypeIdx }, { op: "object.non_null" }]),
+    ...set(PC, field(0)),
+    ...set(SP, field(1)),
+    ...set(SNAP, field(2)),
+    ...restoreCaps(operands, SNAP),
+  ];
+}
+
+/** The pending pair is always newer than every entry on the stack. Its
+ * captures are live and need no restoration until the pair spills. */
+function backtracking(operands: Readonly<RegExpRunOperands>) {
+  const pop = popFrame(operands);
+  if (operands.deferBacktrackFrames === false) return { init: [], spill: [], resume: pop };
+  const pending = () => ge(get(PENDING_PC), c(0));
+  const clear = () => set(PENDING_PC, c(-1));
+  // pending() is 0 or 1, so only the low bit of the shifted mask counts.
+  return {
+    init: clear(),
+    spill: if_(and(pending(), shrU(c(SPILL_OPS), get(OP))), [
+      ...saveAlternative(operands, PENDING_PC, PENDING_SP),
+      ...clear(),
+    ]),
+    resume: if_(pending(), [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP)), ...clear()], pop),
+  };
+}
+
 /** The rest of the chain after CHAR/CHARI, split out so that arm stays readable. */
 function dispatchTail(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   const { stackPoolGlobalIdx } = operands;
@@ -575,13 +625,8 @@ function linearHandoff(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
  * lookarounds atomic (no backtrack entries leak into the outer attempt).
  */
 export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegExpVmBody {
-  const {
-    i32ArrayTypeIdx: i32Arr,
-    frameTypeIdx: frameIdx,
-    frameArrayTypeIdx: frameArrIdx,
-    stackPoolGlobalIdx,
-    stepCapThrow,
-  } = operands;
+  const { i32ArrayTypeIdx: i32Arr, stepCapThrow } = operands;
+  const alternatives = backtracking(operands);
   const body: NeutralInstr[] = [
     // pc = entryPc (#1911 — 0 for the main program); sp = start; steps = 0
     { op: "local.get", index: ENTRYPC },
@@ -607,6 +652,7 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
     { op: "i32.add" },
     { op: "local.set", index: BUDGET },
     ...stackCheckout(operands),
+    ...alternatives.init,
     { op: "i32.const", value: 0 },
     { op: "local.set", index: TOP },
     {
@@ -634,50 +680,9 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
         ...readProg(i32Arr, 2),
         { op: "local.set", index: B },
         // dispatch (sets PC/SP/CAPS/FAILED or returns 1 on MATCH)
+        ...alternatives.spill,
         ...dispatch(operands),
-        // if failed: pop a frame or return 0
-        { op: "local.get", index: FAILED },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            // if top == 0 return 0
-            { op: "local.get", index: TOP },
-            { op: "i32.eqz" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [
-                { op: "local.get", index: STACK },
-                { op: "global.set", index: stackPoolGlobalIdx }, // (#3673 r22) pool check-in
-                { op: "i32.const", value: 0 },
-                { op: "return" },
-              ],
-            },
-            // top--; frame = stack[top]
-            { op: "local.get", index: TOP },
-            { op: "i32.const", value: 1 },
-            { op: "i32.sub" },
-            { op: "local.tee", index: TOP },
-            { op: "local.set", index: TMPI },
-            { op: "local.get", index: STACK },
-            { op: "local.get", index: TMPI },
-            { op: "sequence.get", type: frameArrIdx },
-            { op: "object.non_null" },
-            { op: "local.set", index: FRAME },
-            // pc = frame.pc; sp = frame.sp; restore caps from frame.caps
-            { op: "local.get", index: FRAME },
-            { op: "record.get", type: frameIdx, field: 0 },
-            { op: "local.set", index: PC },
-            { op: "local.get", index: FRAME },
-            { op: "record.get", type: frameIdx, field: 1 },
-            { op: "local.set", index: SP },
-            { op: "local.get", index: FRAME },
-            { op: "record.get", type: frameIdx, field: 2 },
-            { op: "local.set", index: SNAP },
-            ...restoreCaps(operands, SNAP),
-          ],
-        },
+        ...if_(get(FAILED), alternatives.resume),
         // continue loop
         { op: "br", depth: 0 },
       ],
