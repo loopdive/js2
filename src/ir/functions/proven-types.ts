@@ -81,8 +81,7 @@ export function provenTypes(
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
   const types = knownTypes(source, checker, { proven: numberOf, isScript });
   for (const fn of calls.keys() as Iterable<NamedFunction>)
-    if (fn.getSourceFile() === source)
-      proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
+    if (fn.getSourceFile() === source) proven.push(...typesInFunction(fn, types, calls, declared));
   return proven;
 }
 
@@ -149,19 +148,36 @@ function onlyPassesValues(source: ts.SourceFile, checker: ts.TypeChecker): boole
   return forEachChild(source, doesMore) !== true;
 }
 
-function typesInFunction(fn: NamedFunction, types: KnownTypes, calls: CallsInSight): readonly ProvenDeclaration[] {
-  const parameters = fn.parameters.filter(
-    (parameter) =>
-      takesProvenType(parameter) &&
-      // A value stored into it later would need a conversion of its own.
-      !parameterIsWritten(parameter) &&
-      passedArguments(parameter, calls) !== undefined,
-  );
-  return [...parameters, ...(fn.type ? [] : [fn])].flatMap((declaration) => {
-    const type = provenType(types.declared(declaration));
-    return type ? [{ declaration, type }] : [];
+/**
+ * What the flow proves of `fn` beside the types already `declared`. It finds no type for an argument in a function that
+ * nobody calls. That call is compiled too, so unless the argument is a literal of the type that all others have, its
+ * parameter and the result stay dynamic values.
+ */
+function typesInFunction(
+  fn: NamedFunction,
+  types: KnownTypes,
+  calls: CallsInSight,
+  declared: ReadonlySet<ts.Node>,
+): readonly ProvenDeclaration[] {
+  const typeOf = (argument: ts.Expression) => provenType(types.expression(argument)) ?? literalType(argument);
+  const parameters = fn.parameters.flatMap((declaration) => {
+    const type = declared.has(declaration) ? undefined : provenType(types.declared(declaration));
+    const passed = passedArguments(declaration, calls);
+    return type && passed ? [{ declaration, type, fits: passed.every((argument) => typeOf(argument) === type) }] : [];
   });
+  const result =
+    fn.type || declared.has(fn) || parameters.some(({ fits }) => !fits) ? undefined : provenType(types.declared(fn));
+  return [
+    // A value stored into a parameter later would need a conversion of its own.
+    ...parameters.filter(
+      ({ declaration, fits }) => fits && takesProvenType(declaration) && !parameterIsWritten(declaration),
+    ),
+    ...(result ? [{ declaration: fn, type: result }] : []),
+  ];
 }
+
+const literalType = (node: ts.Expression): ProvenType | undefined =>
+  ts.isNumericLiteral(node) ? "number" : ts.isStringLiteralLike(node) ? "string" : undefined;
 
 function provenType({ types, open }: Known): ProvenType | undefined {
   if (open || types.size === 0) return undefined;
