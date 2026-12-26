@@ -355,6 +355,8 @@ export interface ProgramObjects {
    * %Iterator%.
    */
   readonly lazyIteratorNames: ReadonlySet<string>;
+  /** (#9545) The names of %RegExp%'s legacy statics that the source spells as a key or a text. */
+  readonly regexpLegacyNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
@@ -380,6 +382,8 @@ export interface ProgramObjects {
   readonly schedulesAgents?: true;
   /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
   readonly tracksRejections?: true;
+  /** (#9540) The source names the entry that sets the async context (`dynamic-async-context.ts`). */
+  readonly carriesAsyncContext?: true;
   /** (#9157) The program runs as a command of its host, which it ends with an error status (`dynamic-command-failures.ts`). */
   readonly isCommand?: true;
   /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
@@ -480,6 +484,10 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
   readonly makesRealms?: boolean;
+  /** (#9190) The build guards computed keys (`CompileOptions.guardKeys`). */
+  readonly guardsKeys?: boolean;
+  /** (#9262) The build freezes the built-ins (`CompileOptions.freezeBuiltIns`). */
+  readonly freezesBuiltIns?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -496,6 +504,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   lazyIteratorNames: new Set<string>(),
+  regexpLegacyNames: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
   setsPrototypeOf: false,

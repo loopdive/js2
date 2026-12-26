@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { forEachInstrDeep, type IrInstr } from "../core/nodes.js";
+import { functionContents } from "../analysis/function-contents.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 
@@ -15,18 +15,12 @@ export function numberBoxDemandGap(
   if (projection.target === "standalone" && projection.prepared.manifest.policy.numberBoundary.box === "native")
     return undefined;
   for (const fn of projection.prepared.functions) {
-    let demanded = false;
-    const visit = (instruction: IrInstr): void => {
-      demanded ||= instruction.kind === "intrinsic" && instruction.id === "js.number.box";
-    };
-    const roots = [
-      ...fn.blocks.flatMap((block) => block.instrs),
-      ...(fn.asyncPlan?.states.flatMap((state) => state.body) ?? []),
-    ];
-    for (const root of roots) {
-      forEachInstrDeep(root, visit);
-      if (demanded) return { unitId: fn.unitId, detail: "number boxing requires the native number-boundary provider" };
-    }
+    if (
+      functionContents(fn)
+        .ofKind("intrinsic")
+        .some(({ id }) => id === "js.number.box")
+    )
+      return { unitId: fn.unitId, detail: "number boxing requires the native number-boundary provider" };
   }
   return undefined;
 }

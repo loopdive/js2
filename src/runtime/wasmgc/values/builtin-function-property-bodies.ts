@@ -56,7 +56,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
-    /** The well-known keys proven absent initially. Live descriptors take precedence. */
+    /** The well-known keys that a miss in the storage proves absent: never there, or stored and deleted since. */
     readonly absentSymbolIds: readonly number[];
     readonly hiddenKeys: readonly NeutralInstr[][];
     readonly whole?: true;
@@ -338,20 +338,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
             ],
     },
   ]);
-  // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
-  // well-known Symbols may be omitted. A function's storage is complete for every Symbol (`symbolStorageIsComplete`).
-  const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): NeutralInstr[] => {
-    if (!identityOnly || d.boxFamilySymbol === undefined) return [];
-    const keys = properties.flatMap(({ key, configurable }): NeutralInstr[] =>
-      typeof key === "number" && configurable
-        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
-        : [],
-    );
-    return keys.length
-      ? [...isHeldObject([get(0)], [{ op: "global.get", index: global }]), { op: "if", blockType: empty, then: keys }]
-      : [];
-  });
-  const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
+  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
     ...isHeldObject([get(0)], [{ op: "global.get", index: singleton }]),
     {
       op: "if",
@@ -369,7 +356,6 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ],
     },
   ]);
-  const shapeMiss = [...deletedSymbols, ...stringMiss];
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
     {
       op: "block",

@@ -7,6 +7,7 @@
 // The file is in memory before the clock starts, so the disk is not measured. V8 runs with its default flags.
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 import { loadRuntimeInput } from "../../tests/dogfood/acorn-runtime-input.mjs";
@@ -14,23 +15,27 @@ import { SCRIPT_GLOBAL } from "./script.mjs";
 
 /** How each kind of program is loaded and started. Both return the program's exports. */
 const START = {
-  wasm(bytes) {
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {});
+  wasm(bytes, page) {
+    const module = new WebAssembly.Module(bytes);
+    const { exports } = page ? page.startOnPage(module) : new WebAssembly.Instance(module, {});
     exports.__module_init?.();
     return exports;
   },
-  js(text) {
+  js(text, page) {
+    if (page) globalThis.document = page.mockDocument;
     new vm.Script(text).runInThisContext();
     return globalThis[SCRIPT_GLOBAL];
   },
 };
 
-const { kind, file, entry, args, input } = JSON.parse(process.argv[2]);
+const { kind, file, entry, args, input, page: pageFile } = JSON.parse(process.argv[2]);
 const program = readFileSync(file, kind === "js" ? "utf8" : undefined);
+// The page is there before the program, like the browser's.
+const page = pageFile && (await import(pathToFileURL(pageFile)));
 const inputText = input && readFileSync(input, "utf8");
 
 const loadStarted = performance.now();
-const exports = START[kind](program);
+const exports = START[kind](program, page);
 let ms = performance.now() - loadStarted;
 // Handing over the input is the work of the host, not of the program.
 if (inputText) loadRuntimeInput(exports, inputText);

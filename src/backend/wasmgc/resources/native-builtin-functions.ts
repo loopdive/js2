@@ -839,7 +839,11 @@ function operands(
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
-          absentSymbolIds: absentSymbolIds(row.id),
+          // (#9537) A Symbol key the realm stored and does not find is one the program deleted.
+          absentSymbolIds: [
+            ...absentSymbolIds(row.id),
+            ...row.properties.flatMap(({ key }) => (typeof key === "number" ? [key] : [])),
+          ],
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];
@@ -874,6 +878,8 @@ function operands(
     ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
     isExtensible: pack.functions.isExtensible.handle,
     ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
+    ...(pack.requests.requirements.brandsBuiltIns && { brandsBuiltIns: true as const }),
+    ...(pack.requests.requirements.freezesBuiltIns && { freezesBuiltIns: true as const }),
     sameValue: dd.sameValue.sameValue.handle,
     ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {
