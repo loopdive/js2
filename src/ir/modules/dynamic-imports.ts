@@ -153,6 +153,9 @@ export function programDynamicImports({
     sitesOf.set(source, phases);
   }
 
+  // A module that `import defer` names runs at the first use of its namespace, whatever it is.
+  const usedLater = new Set(evaluated.values());
+  const atLoad = new Set(modules.filter((module) => isMadeAtLoad(module) && !usedLater.has(module)));
   const requests = moduleRequests(checker);
   const deferredByName = new Map(
     [...evaluated.values()].map((module, index) => [deferredNamespaceName(index), module]),
@@ -160,7 +163,7 @@ export function programDynamicImports({
   const requestsOf = (source: ts.SourceFile): readonly GraphRequest<ts.SourceFile>[] =>
     source.statements.flatMap((statement) => {
       const module = importedModule(moduleOf, requests, statement);
-      if (!module || isMadeAtLoad(module)) return [];
+      if (!module || atLoad.has(module)) return [];
       const deferred = module === evaluator ? importedNames(statement).map((name) => deferredByName.get(name)!) : [];
       return [{ module, deferred: false }, ...deferred.map((other) => ({ module: other, deferred: true }))];
     });
@@ -169,13 +172,13 @@ export function programDynamicImports({
   const roots = new Set([...modules.filter((source) => source === entrySource), ...imported]);
   const asyncGraph = ordersAtRunTime
     ? asyncModuleGraph(
-        [...roots].filter((root) => !isMadeAtLoad(root)),
+        [...roots].filter((root) => !atLoad.has(root)),
         requestsOf,
         suspendsAtAwait,
       )
     : undefined;
   const startup = new Set([
-    ...modules.filter(isMadeAtLoad),
+    ...atLoad,
     ...(ordersAtRunTime ? [entrySource] : evaluationOrder([entrySource], requested)),
   ]);
   const deferred = new Set(modules.filter((source) => !startup.has(source)));

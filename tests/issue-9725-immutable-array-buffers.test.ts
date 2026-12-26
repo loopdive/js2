@@ -147,6 +147,21 @@ globalThis.Uint8Array = function () { throw 2; };`;
     it(`is made of the intrinsics, which it does not read after ${name}`, () =>
       modulesAnswer({ ...files, "patch.mjs": patches, ...file }, shown));
 
+  it(
+    "is imported deferred",
+    () =>
+      modulesAnswer(
+        {
+          "entry.mjs": `import defer * as ns from "./data.bin" with { type: "bytes" }; import data from "./data.bin" with { type: "bytes" };
+import "./wait.mjs"; var out = String(ns.default === data);`,
+          "wait.mjs": "await 0;",
+          ...file,
+        },
+        "true",
+      ),
+    120_000,
+  );
+
   it("is read from the disk byte for byte", async () => {
     const directory = mkdtempSync(join(tmpdir(), "bytes-modules-"));
     try {

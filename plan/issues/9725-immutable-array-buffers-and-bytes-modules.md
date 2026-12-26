@@ -62,5 +62,6 @@ name what it leaves out.
 
 All 66 files pass on the IR path, standalone.
 
-**Not included.** `compileProject` finds its files through TypeScript, which resolves no import of a file it does not
+**Not included.** A bytes module that `import defer` names is made at its first use, not at load, and so reads what the
+program has made of `Uint8Array` by then. `compileProject` finds its files through TypeScript, which resolves no import of a file it does not
 know (`./data.bin`), so bytes modules work for `js2 run` and for programs given as sources, as text modules do.
