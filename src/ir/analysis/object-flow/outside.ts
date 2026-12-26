@@ -30,10 +30,10 @@ import {
   type Cell,
   INDEX,
   isIndex,
-  isIndexName,
   type Key,
   SYMBOL,
 } from "./objects.js";
+import { isIndexName } from "./slot-names.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
 import type { ProgramFlow } from "./program-flow.js";

@@ -10,7 +10,8 @@ import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
+import { canNameSlot } from "../analysis/object-flow/slot-names.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
 import type { PrivateNames } from "./sealed-private-names.js";

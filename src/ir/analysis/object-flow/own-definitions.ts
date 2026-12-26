@@ -6,7 +6,7 @@
 import type { ts } from "../../../ts-api.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Machine } from "./machine.js";
-import { canNameSlot } from "./objects.js";
+import { canNameSlot } from "./slot-names.js";
 
 /** The `value: …` of a descriptor. */
 export type OwnDefinition = ts.PropertyAssignment & { readonly parent: ts.ObjectLiteralExpression };

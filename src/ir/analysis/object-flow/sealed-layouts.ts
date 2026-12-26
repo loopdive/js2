@@ -8,7 +8,8 @@ import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import { type AbstractObject, canNameSlot, type OnlyAccessors } from "./objects.js";
+import { type AbstractObject, type OnlyAccessors } from "./objects.js";
+import { canNameSlot } from "./slot-names.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { ArrayKind, ProvenArrays } from "./proven-arrays.js";
 

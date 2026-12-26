@@ -6,6 +6,7 @@ import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
 import { bothFields, type Fields, type Start } from "./constructor-fields.js";
+import { isIndexName } from "./slot-names.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED, wider } from "./known.js";
 
 import { type Certainty, PropertyValues } from "./property-values.js";
@@ -52,11 +53,6 @@ export const UNSPELLED = {
 /** Symbols are not told apart. */
 export const SYMBOL = "@@symbol";
 
-/** Of all names, few start like a number, `NaN` and `Infinity` among them. */
-const STARTS_AS_NUMBER = /^[-0-9IN]/;
-/** The name of a property that a number spells. */
-export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name) && String(Number(name)) === name;
-
 /** The object that the value always is, where the analysis stands for no other one by it. */
 export function oneObject({ types, open }: Known): AbstractObject | undefined {
   const [object, ...others] = types;
@@ -64,8 +60,6 @@ export function oneObject({ types, open }: Known): AbstractObject | undefined {
   return isOne ? object : undefined;
 }
 
-/** Whether a struct can keep a property of that name in a slot. */
-export const canNameSlot = (name: string): boolean => name !== "__proto__" && !isIndexName(name);
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>

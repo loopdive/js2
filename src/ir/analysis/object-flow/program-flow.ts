@@ -40,12 +40,12 @@ import {
   Cell,
   Growth,
   INDEX,
-  isIndexName,
   type Key,
   type Shape,
   SYMBOL,
   UNSPELLED,
 } from "./objects.js";
+import { isIndexName } from "./slot-names.js";
 import { Outside } from "./outside.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */
