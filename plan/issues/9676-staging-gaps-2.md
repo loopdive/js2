@@ -53,7 +53,8 @@ part reuses what is there.
 
 ## Result
 
-`tests/issue-9676-staging-gaps-2.test.ts` agrees with node. Nine files more pass (21 of the 42):
+`tests/issue-9676-staging-gaps-2.test.ts` agrees with node. Ten files more pass (22 of the 42, one of them
+through main).
 Sizes in bytes, the merge of main 4e2d6133cb and #9624 against this change (2026-12-26):
 
 | Program | Before | After |

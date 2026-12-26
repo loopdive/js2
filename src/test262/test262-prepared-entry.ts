@@ -27,6 +27,8 @@ import {
 import { ts } from "../ts-api.js";
 import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/deferred-modules.js";
 import { withDeferredModules } from "./deferred-modules.js";
+import { parseSloppyScript } from "../frontend/eval/script.js";
+import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withInlinedEvals } from "./prepared-inlined-evals.js";
@@ -666,7 +668,10 @@ function present(
   // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
-  const elidedFiles = elide(deferringFiles, deferringAst, profile, options, importable);
+  // (#9218) The texts the Script gives other realms join it at its end, where no place of its own moves.
+  const givesTexts = standalone && scriptGoal && options.allowJs === true;
+  const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
+  const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
   const elidedAst = elidedFiles === deferringFiles ? deferringAst : analyze(elidedFiles);
   const compileWritten = (graph: Graph): CompileResult => {
     const joins = (libraries: readonly SourceSupply[]) =>
@@ -683,6 +688,17 @@ function present(
   const supplied = compileWritten(asSupplied);
   return supplied.success ? supplied : result;
 }
+
+const entryKeyOf = (files: Record<string, string>, entryFile: string): string =>
+  Object.keys(files).find((key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile))!;
+
+/** (#9218) `files`, whose entry is a Script, with the function of the texts it gives other realms; itself without any. */
+function withRealmTexts(files: Record<string, string>, entryFile: string): Record<string, string> {
+  const key = entryKeyOf(files, entryFile);
+  const text = withRealmCode(key, files[key]!, parseSloppyScript);
+  return text === files[key] ? files : { ...files, [key]: text };
+}
+
 /** `present`'s compile of one written graph, with the scripts of its dynamic code and the realm libraries it demands. */
 function presentWithTexts(
   request: PresentRequest,
@@ -693,9 +709,7 @@ function presentWithTexts(
   const { entryFile, options, scriptGoal, isolatedEval, profile } = request;
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
-  const entryKey = Object.keys(analyzedFiles).find(
-    (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
-  )!;
+  const entryKey = entryKeyOf(analyzedFiles, entryFile);
   const codeTexts =
     options.allowJs !== true
       ? []
@@ -733,8 +747,9 @@ function presentWithTexts(
   // (#9390) A library that the caller brings takes the place of the compiler's own with the same globals.
   const isReplaced = ({ library }: RealmLibrarySupply): boolean =>
     given.some((supply) => supply.library.globals.some((name) => library.globals.includes(name)));
-  const own = [...GLOBAL_LIBRARIES, intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code))];
-  const supplies = options.allowJs ? [...own.filter((supply) => !isReplaced(supply)), ...given] : [];
+  // (#9549) Intl is the last: it writes methods of Temporal.
+  const all = [...GLOBAL_LIBRARIES, ...given, intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code))];
+  const supplies = options.allowJs ? all.filter((supply) => given.includes(supply) || !isReplaced(supply)) : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
   // source library joins a program on a compiled one, (#9338) which then needs that one's text.

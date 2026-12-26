@@ -7,7 +7,6 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolGet } from "./dynamic-member-access.js";
-import { unmodelledKeyPath } from "./unmodelled-keys.js";
 import { requireCallable } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, operand as argument, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -29,21 +28,8 @@ export const getSymbolProperty =
     const trapped =
       (proxy: IrValueId): Arm =>
       (r) => [objectOperation(b, "get", [proxy, key, proxy], r)];
-    const ordinary =
-      (held: IrValueId): Arm =>
-      (r) => {
-        const path = unmodelledKeyPath(b, instr, held, key, false);
-        return [
-          ...path.instrs,
-          b.branch(
-            path.unmodelled,
-            (s) => b.abort(instr, `${method}: unknown @@${name} lookup`, s),
-            (s) => wellKnownSymbolGet(b.memberAccess, instr, held, name, key, s),
-            r,
-            CARRIER,
-          ),
-        ];
-      };
+    const ordinary = (held: IrValueId): Arm =>
+      wellKnownSymbolGet(b.memberAccess, instr, held, name, key, `${method}: unknown @@${name} lookup`);
     const read = mayBeProxy(b, object) ? byProxy(b, instr, object, trapped, ordinary, CARRIER) : ordinary(object);
     return [...wellKnownSymbol(b, name, key), ...read(result)];
   };

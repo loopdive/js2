@@ -17,6 +17,7 @@ import { holdsConstructors } from "./dynamic-held-constructors.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { completedConstruction } from "./construction-failure.js";
 import { byProxy } from "./proxy-dispatch.js";
 import { crossesRealms, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall } from "./shared-function-family.js";
@@ -228,16 +229,21 @@ export function constructThroughProxies(
 }
 
 /**
- * Construct(`callee`, `args`) by the program's shared construction (`CONSTRUCT_HELPER`) where IsConstructor(`callee`),
- * asked in the running realm, else `otherwise`. (#8781) The shared construction runs in a built-in callee's realm, whose
- * copy of the kernel alone knows that realm's constructors.
+ * Construct(`callee`, `args`) by the program's shared construction (`CONSTRUCT_HELPER`), and, where `otherwise` is
+ * given, that where not IsConstructor(`callee`), asked in the running realm. (#8781) The shared construction runs in a
+ * built-in callee's realm, whose copy of the kernel alone knows that realm's constructors.
  */
-export const constructShared =
-  (b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId, args: readonly IrValueId[], otherwise: Arm): Arm =>
-  (r) => {
-    const call: Arm = (s) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [callee, ...args], s, CARRIER)];
-    return whereBaseConstructs(b, instr, callee, call, otherwise)(r);
-  };
+function constructShared(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  otherwise: Arm | undefined,
+): Arm {
+  const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [callee, ...args], r, CARRIER)];
+  const completed = completedConstruction(b, instr, call);
+  return otherwise === undefined ? completed : whereBaseConstructs(b, instr, callee, completed, otherwise);
+}
 
 /**
  * (#8781) {@link constructShared} with `new`'s TypeError, which is the running realm's, where the program makes realms,
@@ -253,9 +259,8 @@ export const constructInCalleesRealm = (
 
 /**
  * Construct(`callee`, `args`), a callee that is no proxy by `construct`; a proxy's by the program's shared construction
- * (`CONSTRUCT_HELPER`) where it has one, else in place ({@link constructThroughProxies}). `otherwise` answers a proxy of
- * no constructor, the TypeError where left out. (#8781) Where the program makes realms, any callee is constructed by the
- * shared construction, in its own realm, (#9676) and where it may bind a proxy too.
+ * where it has one, else in place ({@link constructThroughProxies}); (#8781) any callee's by that one where the program
+ * makes realms, (#9676) or may bind a proxy. `otherwise` answers a proxy of no constructor, the TypeError where left out.
  */
 function constructSharing(
   b: ObjectStaticBuilders,
@@ -269,11 +274,7 @@ function constructSharing(
     return constructShared(b, instr, callee, args, otherwise ?? notConstructor(b, instr));
   if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
     return constructThroughProxies(b, instr, callee, args, construct, otherwise);
-  const shared = (proxy: IrValueId): Arm => {
-    const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER)];
-    return otherwise === undefined ? call : whereBaseConstructs(b, instr, proxy, call, otherwise);
-  };
-  return byProxy(b, instr, callee, shared, construct, CARRIER);
+  return byProxy(b, instr, callee, (proxy) => constructShared(b, instr, proxy, args, otherwise), construct, CARRIER);
 }
 
 /**

@@ -32,6 +32,7 @@
  *   reported as "no binding" (`undefined`), never as a guess — matching the
  *   oracle's `unresolvable`-over-guess contract.
  */
+import { declarationListKind } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 
 /** How a name was introduced. Mirrors the declaration syntax, not a type. */
@@ -321,10 +322,7 @@ export class FileBinder {
 
   private variableKind(decl: ts.VariableDeclaration): BindingKind {
     const list = decl.parent;
-    if (!list || !ts.isVariableDeclarationList(list)) return "var";
-    if (list.flags & ts.NodeFlags.Const) return "const";
-    if (list.flags & ts.NodeFlags.Let) return "let";
-    return "var";
+    return list && ts.isVariableDeclarationList(list) ? declarationListKind(list) : "var";
   }
 
   private walk(node: ts.Node, scope: Scope): void {
