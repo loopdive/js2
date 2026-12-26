@@ -3762,11 +3762,6 @@
       "layer": "frontend-ts"
     },
     {
-      "path": "src/checker/es-base-library.ts",
-      "state": "unmigrated",
-      "layer": "frontend-ts"
-    },
-    {
       "path": "src/checker/node-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

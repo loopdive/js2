@@ -30,7 +30,6 @@ for Node threw when it was reached: "identifier "console" is not in scope" (meas
 - Those of Node that js2 lacks (`fetch`, `WebSocket`) are no error: packages name them behind `typeof` and in functions a
   program never calls. The checker's hint that names them stays.
 - `src/checker/index.ts`: the library for Node and Deno has that part behind ECMAScript's.
-- `src/checker/es-base-library.ts` (new): the list of ECMAScript's library files, moved out of the long `index.ts`.
 
 Quality: two lists of names, no copy of any type.
 
