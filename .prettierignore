@@ -16,8 +16,7 @@ website/public/benchmarks/results/test262-file-editions.json
 public/benchmarks/results/
 website/public/benchmarks/results/test262-report.json
 website/public/benchmarks/results/test262-standalone-report.json
-# (#9529) Written by the compiler in one line per report. A merge of main that needs a commit by hand would spread them over
-# 38,000 lines.
+# (#9387) Written minified by the generator of the package pages; a merge of main would spread them over 38,000 lines.
 website/public/packages/*.performance.json
 .test262-cache/
 .test-src/

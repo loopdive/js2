@@ -213,6 +213,11 @@ to whoever called the program. After an error in its start a program gets no fur
 timer with it fires only while the program has others that wait. A script with timers is
 compiled as a module.
 
+A program that uses `crypto` gets its random numbers from its host's secure generator:
+`random_get` under `--target wasi`, else the import `env.__random_bits()`, which answers a
+whole number from 0 to 4294967295. `buildCompiledImports` has it, and fails on a host without
+one. There is no other source: where the host answers anything else, the call throws.
+
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
 `JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports

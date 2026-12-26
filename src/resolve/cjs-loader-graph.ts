@@ -23,7 +23,8 @@ import {
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
 import { wrapperNames } from "../cjs-wrapper-names.js";
-import { isPythonFile } from "../compiler/python-modules.js";
+import { isPythonFile } from "../compiler/python-files.js";
+import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
 import { shippedModule } from "../node-library/shipped-modules.js";
 import type { ModuleResolver } from "../resolve.js";
@@ -52,11 +53,14 @@ function readText(filePath: string): string | undefined {
   }
 }
 
+const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
+  new Set(source.statements.flatMap((statement) => importSpecifier(statement) ?? []));
+
 interface LoadedFile extends LoadedModule {
   /** The `require` an ES module creates. */
   readonly createdRequire: CreatedRequire | undefined;
-  /** Whether imports of an ES module stand for `require` calls, which resolve without the `import` condition. */
-  readonly importsStandForRequires: boolean;
+  /** What an ES module requires, for which it has imports that resolve as a `require` does. */
+  readonly requires: ReadonlySet<string>;
   readonly loads: { target: string; leading: boolean }[];
   isTimeless: boolean;
   /** Specifier to module, as `projectResolutions` holds it. */
@@ -111,11 +115,20 @@ class CjsLoaderGraph {
     );
   }
 
-  /** (#9504) A Python file, which loads nothing of the graph. */
+  /** (#9504) A Python file, with the TypeScript files it imports. */
   private addPython(filePath: string): string | undefined {
+    if (this.files.has(filePath)) return filePath;
     const text = readText(filePath);
-    if (text !== undefined) this.files.set(filePath, text);
-    return text === undefined ? undefined : filePath;
+    if (text === undefined) return undefined;
+    this.files.set(filePath, text);
+    const imports = new Map<string, string>();
+    this.imports.set(filePath, imports);
+    for (const specifier of pythonSpecifiers(text)) {
+      const target = this.resolver.resolve(specifier, filePath);
+      const module = target === null ? undefined : this.importTarget(target);
+      if (module !== undefined) imports.set(specifier, module);
+    }
+    return filePath;
   }
 
   /** The module whose loader `require` of the file calls. */
@@ -162,14 +175,14 @@ class CjsLoaderGraph {
     return file;
   }
 
-  private linkImports(filePath: string, { source, imports, loads, importsStandForRequires }: LoadedFile): void {
-    const edge = importsStandForRequires ? undefined : "esm-import";
-    for (const statement of source.statements) {
-      const specifier = importSpecifier(statement);
-      const target = specifier === undefined ? null : this.resolver.resolve(specifier, filePath, edge);
+  private linkImports(filePath: string, { source, imports, loads, requires }: LoadedFile): void {
+    for (const specifier of importedSpecifiers(source)) {
+      const target = requires.has(specifier)
+        ? this.resolver.resolveRequireInModule(specifier, filePath)
+        : this.resolver.resolve(specifier, filePath, "esm-import");
       const module = target === null ? undefined : this.importTarget(target);
       if (module === undefined) continue;
-      imports.set(specifier!, module);
+      imports.set(specifier, module);
       if (this.visited.has(target!)) loads.push({ target: target!, leading: true });
     }
   }
@@ -225,12 +238,14 @@ class CjsLoaderGraph {
     const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
     const text = isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text);
-    const importsStandForRequires = text !== source.text;
+    const written = text === source.text ? source : parseModule(filePath, text);
+    const requires = importedSpecifiers(written);
+    for (const specifier of importedSpecifiers(source)) requires.delete(specifier);
     return {
-      source: importsStandForRequires ? parseModule(filePath, text) : source,
+      source: written,
       isCommonJs,
       createdRequire,
-      importsStandForRequires,
+      requires,
       loads: [],
       isTimeless: false,
       imports: new Map(),
