@@ -38,8 +38,8 @@ export class FunctionSymbols {
 }
 
 /**
- * The fields that shift with the program. The identities are those of `src/ir/identity.ts`, and the source place that
- * names a method on a prototype. Known by name: a string of the program may look like one.
+ * The fields that shift with the program. The identities are those of `src/ir/identity.ts`, and the id of a method on
+ * a prototype, which holds its file. Known by name: a string of the program may look like one.
  */
 const NUMBERED: ReadonlyMap<string, "identity" | "alloc" | "label" | "place"> = new Map([
   ["unitId", "identity"],

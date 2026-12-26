@@ -11,7 +11,7 @@ import { constantTexts } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { isBuiltInFunction } from "./eval-value-calls.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
-import { whereExpected } from "./expected-texts.js";
+import { bodyWithExpected, whereExpected } from "./expected-texts.js";
 import { functionOfGuess, functionOfTexts } from "./function-at-script-start.js";
 import type { FunctionKeyword } from "./function-kinds.js";
 import { argumentTexts, type FunctionSite, rejectsFunctionTexts } from "./function-site-texts.js";
@@ -56,10 +56,12 @@ export function withConvertedArguments(
         run: (pieces) => run(pieces, rewrite),
         isRejected: (pieces) => rejectsFunctionTexts(pieces, keyword, rewrite.facts.isValidScript),
         throws: () => thrownSyntaxError(rewrite),
+        keyOf: (pieces) => pieces.at(-1) ?? "",
+        isBefore: (key) => `${texts.at(-1)} < ${JSON.stringify(key)}`,
       },
     );
     const converted = values.map((value) => `\`\${${value}}\``).join(", ");
-    return `((${texts.join(", ")}) => ${known}${otherwise(callee, texts.join(", "))})(${converted})`;
+    return `((${texts.join(", ")}) => ${bodyWithExpected(known, otherwise(callee, texts.join(", ")))})(${converted})`;
   };
   if (!passed.some(ts.isSpreadElement)) {
     const values = passed.map((_, index) => `${WRITTEN_VALUE}_${index}`);
@@ -79,4 +81,4 @@ const otherwise = (callee: string, args: string): string => `((${CALLEE}) => ${C
 
 /** Whether `site` is the call that {@link convertedFunctionCall} wrote for a guess. */
 export const isGuessedTextCall = (site: ts.Node): boolean =>
-  ts.findAncestor(site, ts.isConditionalExpression)?.condition.getText().startsWith(TEXT) === true;
+  ts.findAncestor(site, ts.isIfStatement)?.expression.getText().startsWith(TEXT) === true;

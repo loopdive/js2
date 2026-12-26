@@ -39,18 +39,6 @@ const method =
       rows: [heldAlone(callable(id, name, length, `${owner}.${name}`, requires))],
     };
   };
-/** (#8994) §20.4.3.5 */
-export const SYMBOL_TO_PRIMITIVE_ID = "%Symbol.prototype[@@toPrimitive]%";
-const symbolToPrimitive: UnlistedMembers = {
-  properties: [symbolKeyed(reference("", SYMBOL_TO_PRIMITIVE_ID, false), "Symbol.toPrimitive")],
-  rows: [
-    heldAlone(
-      callable(SYMBOL_TO_PRIMITIVE_ID, "[Symbol.toPrimitive]", 1, "Symbol.prototype [ @@toPrimitive ]", [
-        "ThisSymbolValue",
-      ]),
-    ),
-  ],
-};
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
@@ -58,7 +46,6 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
     method("Error")([ERROR_CAPTURE_STACK_TRACE, 2, ["RequireObject"]]),
     { properties: [data(ERROR_STACK_TRACE_LIMIT, { kind: "number", value: 10 }, true, true, true)], rows: [] },
   ],
-  "%Symbol.prototype%": [symbolToPrimitive],
 };
 
 /** The properties the catalog row `owner` leaves out. */

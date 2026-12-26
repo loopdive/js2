@@ -546,7 +546,8 @@
         "src/stdlib/date",
         "src/stdlib/library-function.ts",
         "src/stdlib/number",
-        "src/stdlib/text.ts"
+        "src/stdlib/text.ts",
+        "src/stdlib/unicode"
       ],
       "required": true,
       "entries": [
@@ -598,7 +599,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
-        "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+        "src/runtime/wasmgc/values/string-normalize-body.ts",
         "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-locale-text-body.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
@@ -2428,6 +2429,10 @@
     {
       "from": "src/backend/wasmgc/program/comparable-carriers.ts",
       "to": "src/backend/wasmgc/program/closed-eqref.ts"
+    },
+    {
+      "from": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+      "to": "src/runtime/wasmgc/values/string-normalize-body.ts"
     }
   ],
   "evidence": [
@@ -2711,6 +2716,11 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/unicode",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
       "path": "src/stdlib/date",
@@ -4070,6 +4080,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
+    },
+    {
+      "path": "src/shared/eval-text-callers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Where an eval stands whose text is a file of its own, for the early errors and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
     },
     {
       "path": "src/codegen/expressions/eval-script.ts",
@@ -7186,7 +7204,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+      "path": "src/runtime/wasmgc/values/string-normalize-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -8067,14 +8085,6 @@
       "note": "Pure virtual-first String definition lookup and compatible no-op bodies."
     },
     {
-      "path": "src/frontend/builtins/prepare-object-create.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Source-owned AST/checker preparation; isolate checker/library identity dependencies before certifying the complete frontend boundary."
-    },
-    {
       "path": "src/runtime/contracts/realm-unlisted-members.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -8646,6 +8656,14 @@
       "destination": "frontend-ts",
       "owner": "9173",
       "nextBoundary": "Object-flow proof of which function literals a call reaches (#9173); moves under frontend/ts."
+    },
+    {
+      "path": "src/ir/functions/tail-call-cycles.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9799",
+      "nextBoundary": "Which proven results strict tail calls leave dynamic (#9799); moves under frontend/ts with proven-types.ts."
     },
     {
       "path": "src/ir/functions/proven-types.ts",
@@ -9231,6 +9249,11 @@
     },
     {
       "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-unheld-symbol-owners.ts",
       "state": "clean",
       "layer": "ir-program"
     },
