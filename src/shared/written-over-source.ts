@@ -34,6 +34,8 @@ export function applyEdits(source: string, edits: readonly TextEdit[]): string {
 /** What a file's text was made from. */
 export interface WrittenOver {
   readonly source: string;
+  /** What `source` itself was made from. */
+  readonly before?: WrittenOver;
   readonly edits: readonly TextEdit[];
 }
 
@@ -63,16 +65,18 @@ export function markWrittenOver(files: readonly ts.SourceFile[], byName: Readonl
 }
 
 /** What `[start, end)` of `file` held before it was written over. A range that an edit brought in has the edit's text. */
-export function suppliedText(file: ts.SourceFile, start: number, end: number): string {
-  const written = file.text.slice(start, end);
+export const suppliedText = (file: ts.SourceFile, start: number, end: number): string =>
+  textBefore(file.text, writtenOver.get(file), start, end);
+
+function textBefore(text: string, made: WrittenOver | undefined, start: number, end: number): string {
+  const written = text.slice(start, end);
   // A text that `Function` runs has marks of its own.
   const marked = markedText(written);
   if (marked !== undefined) return marked;
-  const made = writtenOver.get(file);
   if (!made) return written.replace(NAME_MARKS, "$1");
   const from = placeBefore(made.edits, start);
   const to = placeBefore(made.edits, end);
-  if (from !== undefined && to !== undefined) return made.source.slice(from, to);
+  if (from !== undefined && to !== undefined) return textBefore(made.source, made.before, from, to);
   return written.replace(NAME_MARKS, "$1");
 }
 
@@ -84,8 +88,10 @@ export function markedText(written: string): string | undefined {
 
 /** Whether an edit of `file` goes on after `at`. */
 export function isBroughtIn(file: ts.SourceFile, at: number): boolean {
-  const made = writtenOver.get(file);
-  return made !== undefined && placeBefore(made.edits, at) === undefined;
+  let place: number | undefined = at;
+  for (let made = writtenOver.get(file); made && place !== undefined; made = made.before)
+    place = placeBefore(made.edits, place);
+  return place === undefined;
 }
 
 const unmarked = (marked: string): string =>

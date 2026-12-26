@@ -5,12 +5,13 @@
 import { expect, it } from "vitest";
 import { autoAccessorEdits } from "../src/ir/classes/auto-accessor-text.js";
 import { applyEdits } from "../src/shared/written-over-source.js";
-import { ts } from "../src/ts-api.js";
+import { analyzeSource } from "../src/checker/index.js";
+import { checkerOracleOf } from "../src/checker/oracle.js";
 import { preparedLines } from "./helpers/prepared-print-agreement.js";
 
 const written = (source: string): string => {
-  const file = ts.createSourceFile("test.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  return applyEdits(source, autoAccessorEdits(file));
+  const { sourceFile, checker } = analyzeSource(source, "test.js");
+  return applyEdits(source, autoAccessorEdits(sourceFile, checkerOracleOf(checker)));
 };
 
 it("#9341 an auto-accessor is a getter and a setter over a private field", async () => {

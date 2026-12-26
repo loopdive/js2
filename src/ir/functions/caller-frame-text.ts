@@ -1,0 +1,122 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9733) `f.caller` and `f.arguments` of a running function, which the specification leaves to the engine (§17.1), as
+ * code of a script that reads one of a function: each of its functions then starts with a `using` declaration that
+ * stands for its call until it ends, and the reads look for the last call of `f`. Any other script pays nothing, and
+ * there a sloppy function's `caller` is `undefined` (#9217).
+ *
+ * Only a sloppy `function` answers, as §17.1 and the proposal "legacy function reflection" have it: `null` stands for
+ * any other caller. The call of a generator, an async or an arrow function and one that a built-in makes stand for
+ * nothing, so the answer is the function around them.
+ */
+import type { TypeOracle } from "../../checker/oracle.js";
+import { isDeleteOperand, isStoreTarget } from "../../shared/binding-writes.js";
+import { isSimpleParameterList, isStrictFunction } from "../../shared/is-strict-function.js";
+import { nodesOf } from "../../shared/syntax-nodes.js";
+import { isStringStatement } from "../../shared/use-strict-directive.js";
+import { insertion, type TextEdit } from "../../shared/written-over-source.js";
+import { ts } from "../../ts-api.js";
+import { collectFunctionOwnLocals } from "../analysis/ast-scope.js";
+import { suspends } from "../analysis/loop-counter.js";
+import { WRITTEN_NAME_PREFIX } from "../eval/written-names.js";
+
+const LAST = `${WRITTEN_NAME_PREFIX}last_call`;
+const ENTER = `${WRITTEN_NAME_PREFIX}enter_call`;
+const LEAVE = `${WRITTEN_NAME_PREFIX}leave_call`;
+const CALL_OF = `${WRITTEN_NAME_PREFIX}call_of`;
+const READERS = { caller: `${WRITTEN_NAME_PREFIX}caller_of`, arguments: `${WRITTEN_NAME_PREFIX}arguments_of` } as const;
+const CALL_CALLER = `${WRITTEN_NAME_PREFIX}call_caller`;
+
+/**
+ * What the script starts with. Each call knows the one it was made in. The own `caller` of a sloppy function is
+ * `undefined` (#9217), and a function without one answers for itself, a strict one by a TypeError.
+ */
+const CALLS = [
+  `let ${LAST} = null;`,
+  `function ${ENTER}(callee, list) { return ${LAST} = { outer: ${LAST}, callee, list, [Symbol.dispose]: ${LEAVE} }; }`,
+  `function ${LEAVE}() { ${LAST} = ${LAST}.outer; }`,
+  `function ${CALL_OF}(f) { let call = ${LAST}; while (call !== null && call.callee !== f) call = call.outer; return call; }`,
+  `function ${READERS.caller}(f) { const own = f.caller; if (typeof f !== "function" || own !== undefined) return own;`,
+  `const call = ${CALL_OF}(f); return call === null || call.outer === null ? null : call.outer.callee; }`,
+  `function ${READERS.arguments}(f) { let isSloppy = false;`,
+  `try { isSloppy = typeof f === "function" && f.caller === undefined; }`,
+  // The realm takes any function that owns a `caller` for a sloppy one, whose own `arguments` it has not.
+  `catch (error) { if (f === Function.prototype) throw error; } if (!isSloppy) return f.arguments;`,
+  `const call = ${CALL_OF}(f); return call === null ? null : call.list; }`,
+  `function ${CALL_CALLER}(f, ...list) { return Reflect.apply(${READERS.caller}(f), f, list); }`,
+  "",
+].join(" ");
+
+type Member = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+/** The edits that give the functions of the only script `file` their callers and arguments. */
+export function callerFrameEdits(file: ts.SourceFile, oracle: TypeOracle): readonly TextEdit[] {
+  if (!/\bcaller\b|\barguments\b/.test(file.text)) return [];
+  const reads = nodesOf(file, isLegacyRead);
+  const isFunctionBySight = ({ expression }: Member): boolean => {
+    const fact = oracle.typeFactOf(expression);
+    return fact.kind === "function" || (fact.kind === "builtin" && fact.name === "Function");
+  };
+  if (!reads.some(isFunctionBySight)) return [];
+  return [
+    insertion(startOf(file.statements) ?? file.end, CALLS),
+    ...nodesOf(file, hasCall).flatMap(callEdits),
+    ...reads.flatMap(readEdits),
+  ];
+}
+
+const legacyKeyOf = (node: Member): string | undefined => {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
+};
+
+/** A plain read of a `caller` or `arguments` member, or a call of a `caller`. */
+const isLegacyRead = (node: ts.Node): node is Member =>
+  (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+  /^(?:caller|arguments)$/.test(legacyKeyOf(node) ?? "") &&
+  node.expression.kind !== ts.SyntaxKind.SuperKeyword &&
+  !ts.isOptionalChain(node) &&
+  !isStoreTarget(node) &&
+  !isDeleteOperand(node) &&
+  !(
+    (isCallee(node) && (node.parent.questionDotToken || legacyKeyOf(node) !== "caller")) ||
+    ts.isTaggedTemplateExpression(node.parent)
+  );
+
+const isCallee = (node: Member): node is Member & { readonly parent: ts.CallExpression } =>
+  ts.isCallExpression(node.parent) && node.parent.expression === node;
+
+function readEdits(read: Member): readonly TextEdit[] {
+  const [object, start] = [read.expression, read.getStart()];
+  // `f.caller(1)` has `f` as its receiver.
+  if (isCallee(read))
+    return [insertion(start, `${CALL_CALLER}(`), { pos: object.end, end: read.parent.arguments.pos, text: ", " }];
+  const reader = READERS[legacyKeyOf(read) as keyof typeof READERS];
+  return [insertion(start, `${reader}(`), { pos: object.end, end: read.end, text: ")" }];
+}
+
+type Called = ts.FunctionLikeDeclaration & { readonly body: ts.Block };
+
+/** A function whose body runs from its call to its end. */
+const hasCall = (node: ts.Node): node is Called =>
+  ts.isFunctionLike(node) &&
+  !ts.isArrowFunction(node) &&
+  (node as ts.FunctionLikeDeclaration).body !== undefined &&
+  !suspends(node as ts.FunctionLikeDeclaration);
+
+function callEdits(fn: Called): readonly TextEdit[] {
+  const made = `${ENTER}(${answersAsCaller(fn) ? "arguments.callee, arguments" : "null, null"})`;
+  return [insertion(startOf(fn.body.statements) ?? fn.body.end - 1, `using ${WRITTEN_NAME_PREFIX}call = ${made}; `)];
+}
+
+/** Whether `fn` is a sloppy `function` whose `arguments` has the function as its `callee`. */
+function answersAsCaller(fn: Called): boolean {
+  if (!ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn)) return false;
+  const names = new Set<string>();
+  collectFunctionOwnLocals(fn, names);
+  return !isStrictFunction(fn) && isSimpleParameterList(fn.parameters) && !names.has("arguments");
+}
+
+/** Where the first statement after the directives starts. */
+const startOf = (statements: readonly ts.Statement[]): number | undefined =>
+  statements.find((statement) => !isStringStatement(statement))?.getStart();

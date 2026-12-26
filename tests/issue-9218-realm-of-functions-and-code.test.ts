@@ -34,6 +34,9 @@ var Class = other.eval("(class { #p = 1; read(o) { return o.#p; } })");
 out += ";" + [new Class().read(new Class()), Object.getPrototypeOf(Class) === other.Function.prototype].join();
 var generator = Object.getPrototypeOf(other.eval("(0, function* () {})")).constructor;
 out += ";" + [generator("yield 1;")().next().value, generator !== Object.getPrototypeOf(function* () {}).constructor].join();`,
+  "declares the functions of an eval's text in the realm of that eval (#9733)": `
+var out = [other.eval("function f(a) { return a + 1; } var n = 2; f(n)"), other.f(4), typeof f].join();
+out += ";" + [other.f instanceof other.Function, other.f instanceof Function, String(other.f)].join();`,
   "looks a function's inherited names up in the function's realm": `
 var f = other.eval("(function () {})");
 class D extends f {}

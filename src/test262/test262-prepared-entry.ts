@@ -31,7 +31,7 @@ import { parseSloppyScript } from "../frontend/eval/script.js";
 import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
-import { type Graph, markedAsWritten, withInlinedEvals } from "./prepared-inlined-evals.js";
+import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inlined-evals.js";
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import { linkError } from "./prepared-module-linking.js";
@@ -693,7 +693,7 @@ function present(
   const asSupplied: Graph = { files: elidedFiles, ast: elidedAst, writtenOver: new Map() };
   if (!standalone || options.allowJs !== true) return compileWritten(asSupplied);
   // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
-  const inlined = withInlinedEvals(elidedFiles, elidedAst, analyze, options);
+  const inlined = withWrittenForms(elidedFiles, elidedAst, analyze, options);
   const result = compileWritten(inlined);
   if (result.success || inlined.writtenOver.size === 0) return result;
   const supplied = compileWritten(asSupplied);

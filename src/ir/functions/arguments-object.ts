@@ -33,6 +33,7 @@ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../core/callable-bindings.
 import { ARGUMENT_ARRAY_HELPER } from "../program/dynamic-realm-calls.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
+import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import { isDynamicFunction } from "../eval/function-site-texts.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { declareDynamicSlot, type SlotContext } from "./closure-captures.js";
@@ -49,18 +50,29 @@ function argumentsUnmapped(fn: ts.SignatureDeclaration, strict: boolean): boolea
 /**
  * Whether `fn`'s unit takes its own function object as a leading parameter, since no home holds it: each evaluation of
  * a class makes a new one of a generator or async method (#8124, #8364), and each run of a `Function` site a new one of
- * its text (#9348), whose arguments object has it as `callee`.
+ * its text (#9348), whose arguments object has it as `callee`. (#9733) So does a Script's function whose binding is
+ * rewritten, as the `checker` of the Prepared lane tells: no call by name reaches its body directly (`callReadsBinding`).
  */
-export const takesFunctionObject = (fn: ts.Node): boolean =>
-  isClassFrameMethod(fn) || (isDynamicFunction(fn) && materializesStableArguments(fn, true));
+export const takesFunctionObject = (fn: ts.Node, checker?: ts.TypeChecker): boolean =>
+  isClassFrameMethod(fn) ||
+  (ts.isFunctionDeclaration(fn) &&
+    materializesStableArguments(fn, true) &&
+    ((!!checker && ts.isSourceFile(fn.parent) && callReadsBinding(checker, fn)) || isDynamicFunction(fn)));
 
 /** The part of `fn`'s unit contract {@link takesFunctionObject} decides (`IrDirectCallSignature`). */
-export const functionObjectContract = (fn: ts.Node): { readonly leadingFunctionObject?: true } =>
-  takesFunctionObject(fn) ? { leadingFunctionObject: true } : {};
+export const functionObjectContract = (
+  fn: ts.Node,
+  checker?: ts.TypeChecker,
+): { readonly leadingFunctionObject?: true } =>
+  takesFunctionObject(fn, checker) ? { leadingFunctionObject: true } : {};
 
 /** The leading parameter of such a unit. */
-export const leadingFunctionObject = (fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined =>
-  takesFunctionObject(fn) ? builder.addParam("__function", irDynamic()) : undefined;
+export const leadingFunctionObject = (
+  fn: ts.Node,
+  builder: IrFunctionBuilder,
+  checker?: ts.TypeChecker,
+): IrValueId | undefined =>
+  takesFunctionObject(fn, checker) ? builder.addParam("__function", irDynamic()) : undefined;
 
 /** Per-invocation storage for a written index independent of its parameter (unmapped or originally omitted). */
 interface MutablePosition {

@@ -103,9 +103,9 @@ function functionArm(
 }
 
 /**
- * §19.2.1.1 PerformEval of an indirect eval of its one argument, where that is `var`s and expressions ending in one.
- * A `var` is a property of the global object (CreateGlobalVarBinding), which a Script's own (`declares`: not one) could
- * not delete.
+ * §19.2.1.1 PerformEval of an indirect eval of its one argument, where that is `var`s, (#9733) functions and expressions
+ * ending in one. A `var` or a function is a property of the global object (CreateGlobalVarBinding), which a Script's own
+ * (`declares`: not one) could not delete.
  */
 function evalArm(
   bound: ScriptNames,
@@ -121,33 +121,39 @@ function evalArm(
   const answers = last !== undefined && ts.isExpressionStatement(last);
   // The value of an expression before a last declaration is the text's.
   if (!answers && statements.some(ts.isExpressionStatement)) return undefined;
-  if (
-    !statements.every((statement) => ts.isExpressionStatement(statement) || (declares && declaresPlainVars(statement)))
-  )
-    return undefined;
+  const isServed = (statement: ts.Statement): boolean =>
+    ts.isExpressionStatement(statement) ||
+    (declares && (declaresPlainVars(statement) || declaresPlainFunction(statement)));
+  if (!statements.every(isServed)) return undefined;
   const declarations = statements.flatMap((statement) =>
     ts.isVariableStatement(statement) ? (statement.declarationList.declarations as readonly PlainVar[]) : [],
   );
-  const vars = new Set(declarations.map(({ name }) => name.text));
+  const functions = statements.filter(ts.isFunctionDeclaration);
+  const vars = new Set([...declarations, ...functions].map(({ name }) => (name as ts.Identifier).text));
+  if (vars.size < functions.length + new Set(declarations.map(({ name }) => name.text)).size) return undefined;
   // A `var` may not meet a lexical binding of the Script, and `in` would find what the global object inherits.
   if ([...vars].some((name) => bound.lexical.has(name) || bound.inherited.has(name) || name in Object.prototype))
     return undefined;
   const reads = freeNames(file).filter(({ text: name }) => vars.has(name) || bound.has(name));
   if (!reads.every(isPlainRead)) return undefined;
-  const written = statements.flatMap((statement) =>
-    ts.isExpressionStatement(statement)
-      ? [`${statement === last ? "return " : ""}(${withReads(file, statement.expression, reads)});`]
-      : (statement as ts.VariableStatement).declarationList.declarations.flatMap(({ name, initializer }) =>
-          initializer ? [`globalThis.${(name as ts.Identifier).text} = (${withReads(file, initializer, reads)});`] : [],
-        ),
-  );
+  const made = functions.map((declared) => storeOf(declared.name!, declared.getText(file)));
+  const run = statements.flatMap((statement) => {
+    if (ts.isExpressionStatement(statement))
+      return `${statement === last ? "return " : ""}(${withReads(file, statement.expression, reads)});`;
+    return declarations
+      .filter(({ initializer, parent }) => initializer && parent.parent === statement)
+      .map(({ name, initializer }) => storeOf(name, withReads(file, initializer!, reads)));
+  });
   const hoisted = [...vars].map((name) => {
     const isAbsent = `if (!(${JSON.stringify(name)} in globalThis))`;
     // It stays absent where the global object is not extensible.
     return `${isAbsent} { globalThis.${name} = void 0; ${isAbsent} ${STOP}; }`;
   });
-  return arm("%eval%", pieces, file, [...hoisted, ...written, ...(answers ? [] : ["return void 0;"])].join(" "));
+  const code = [...hoisted, ...made, ...run, ...(answers ? [] : ["return void 0;"])];
+  return arm("%eval%", pieces, file, code.join(" "));
 }
+
+const storeOf = (name: ts.Identifier, value: string): string => `globalThis.${name.text} = (${value});`;
 
 type PlainVar = ts.VariableDeclaration & { readonly name: ts.Identifier };
 
@@ -159,6 +165,17 @@ const declaresPlainVars = (statement: ts.Statement): boolean =>
     ({ name, initializer }) =>
       ts.isIdentifier(name) && !(initializer !== undefined && isAnonymousFunctionDefinition(initializer)),
   );
+
+/** A function whose expression means the same: that binds its name inside, so no code of it may name it. */
+const declaresPlainFunction = (statement: ts.Statement): boolean =>
+  ts.isFunctionDeclaration(statement) && !namesItself(statement, statement.name!.text);
+
+const namesItself = (node: ts.Node, name: string): boolean =>
+  ts.forEachChild(node, (child) =>
+    ts.isIdentifier(child) && child.text === name
+      ? child !== (node as ts.FunctionDeclaration).name
+      : namesItself(child, name),
+  ) === true;
 
 /** Whether another expression can stand for the read `name`: no write, and in no function, whose text would show it. */
 const isPlainRead = (name: ts.Identifier): boolean =>
