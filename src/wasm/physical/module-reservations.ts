@@ -1016,6 +1016,15 @@ export class PhysicalModuleReservations {
     return true;
   }
 
+  /**
+   * Whether the library this module started with carries `token`, whose definition follows from the compiler and from
+   * other resources of the library alone. It is filled then, and has no body here.
+   */
+  fillsFromLibrary(token: FunctionReservation): boolean {
+    this.#requireFunctionFill(token);
+    return this.#held?.settlesUnmade(token) ?? false;
+  }
+
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     if (this.#check(() => this.#settledByLibrary(token, definition))) return;

@@ -143,7 +143,14 @@ export class HeldResources {
     return true;
   }
 
-  /** The records whose content {@link settles} settled. */
+  /** {@link settles} for a content that no program can change, so that nobody has to make it. The self-checks do. */
+  settlesUnmade(token: PhysicalReservation): boolean {
+    if (!this.has(token) || preparedValidationEnabled()) return false;
+    this.#settled.add(token.object);
+    return true;
+  }
+
+  /** The records whose content {@link settles} or {@link settlesUnmade} settled. */
   settled(): ReadonlySet<unknown> {
     return this.#settled;
   }
