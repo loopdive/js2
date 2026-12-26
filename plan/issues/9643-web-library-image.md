@@ -1,9 +1,10 @@
 ---
 id: 9643
 title: "Quick builds take the classes of the web from a compiled library"
-status: in-progress
+status: done
 created: 2026-12-26
 updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 feasibility: easy
 reasoning_effort: medium
@@ -34,4 +35,7 @@ a class of the web are byte-identical.
 
 ## Result
 
-(measured below before the PR opens)
+One run each, 4-core cloud box under load, 2026-12-26: the program above compiles in 2.5 s instead of 15.6 s, the whole
+`js2 --prefer quick-build` command takes 5.0 s instead of 16.2 s. The output is the same with and without the image. The
+Wasm file is larger (4.65 MB instead of 1.57 MB), and the executable grows from 251 to 264 MB. The image takes 102 s to
+make, once per build of the executable.

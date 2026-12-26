@@ -1,9 +1,10 @@
 ---
 id: 9649
 title: "js2 --cache: a program that did not change is not compiled again"
-status: in-progress
+status: done
 created: 2026-12-26
 updated: 2026-12-26
+completed: 2026-12-26
 priority: medium
 feasibility: easy
 reasoning_effort: medium

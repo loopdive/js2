@@ -2623,6 +2623,14 @@
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
+      "path": "src/run",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
+    },
+    {
       "path": "src/runtime",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -9711,30 +9719,6 @@
       "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
       "state": "clean",
       "layer": "native-runtime"
-    },
-    {
-      "path": "src/run/run-program.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "9316",
-      "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
-    },
-    {
-      "path": "src/run/warm-compiler.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "9437",
-      "nextBoundary": "Moves with src/run/run-program.ts, whose builds it hands to a process in the background."
-    },
-    {
-      "path": "src/run/program-files.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "9316",
-      "nextBoundary": "Moves with src/run/run-program.ts; the module graph it reads is the frontend's."
     },
     {
       "path": "src/shared/contracts/native-output.ts",
