@@ -19,13 +19,14 @@ import { BumpAllocator } from "./bump-allocator.js";
 import { CallGraph } from "./call-graph.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
+import { FreeRecords } from "./free-records.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import { HostRegions } from "./host-regions.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
-import { pagesOf } from "./memory-image.js";
+import { PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
@@ -43,15 +44,19 @@ interface LinearStart {
   readonly reserved?: number;
 }
 
-/** A program without objects has nothing to lower and is returned as it is. */
+/**
+ * A program without objects has nothing to lower and is returned as it is. One that addresses memory itself can have
+ * constant objects: they lie behind the pages that it says are its own.
+ */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
   { start, reserved }: LinearStart = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
-  if (program.imports.length || program.tables.length || program.memories.length)
-    throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
-  const lowering = new ModuleLowering(program, reserved);
+  if (program.imports.length || program.tables.length)
+    throw new Error("linear backend: a program with objects cannot have an import or a table");
+  const [own] = program.memories;
+  const lowering = new ModuleLowering(program, own ? own.min * PAGE_SIZE : reserved);
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(lowered, lowering, start) : lowered;
 }
@@ -116,10 +121,11 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
+    const free = new FreeRecords(this, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
-    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, this.#caches);
+    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches);
     const calls = new CallGraph(program);
-    this.allocating = new AllocatingCode(program, this.types, calls);
+    this.allocating = new AllocatingCode(program, this.types);
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
       this,
@@ -128,7 +134,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       this.#allocator,
       program.exports.map(({ name }) => name),
     );
-    this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
+    this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator, free);
     this.scans = new SequenceScans(this, this.layouts);
   }
 
@@ -148,6 +154,8 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
+    if (this.#program.memories.length && this.#allocator.used)
+      throw new Error("linear backend: a program that addresses memory itself cannot make objects");
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     return {
       ...this.#output,

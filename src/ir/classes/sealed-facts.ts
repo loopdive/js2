@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8948) What the analysis (`analysis/object-flow/sealed-layouts.ts`) says about the places of one source, for the
+ * (#8948) What the analysis (`analysis/object-flow/sealed-layouts.ts`) says about the places of a program, for the
  * constructors whose instances can be structs: its layouts, without those that a struct cannot stand for. (#9117) A
  * function that has a body for each call of the helper that makes it has a view of its places for each of them.
  */
@@ -10,14 +10,16 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import { type ArrayMethod, type ElementKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
+import type { ArrayMethod } from "../analysis/object-flow/array-uses.js";
+import { type ElementKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
+import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
-import { type SealedCallable, sealedCallables } from "./sealed-callables.js";
-import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { codeOf, type SealedCallable, sealedCallables } from "./sealed-callables.js";
+import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 
@@ -40,6 +42,8 @@ export interface SealedConstruction {
   readonly isSteady: boolean;
   /** Whether the constructor can return another instance of its own. */
   readonly mayReturnInstance: boolean;
+  /** (#9205) Whether nothing reaches the instance any more when the function around the `new` ends. */
+  readonly isTemporary: boolean;
 }
 
 /** (#9115) What is known of a value that is one of the arrays of `proven-arrays.ts`, or null or undefined. */
@@ -73,6 +77,8 @@ export interface SealedView {
   typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
   /** The number that every read of the name or the property gives, where it is a constant of the program. */
   constantOf(read: ConstantRead): number | undefined;
+  /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
+  isInitialized(name: ts.Identifier): boolean;
 }
 
 export interface SealedFacts extends SealedView {
@@ -83,14 +89,26 @@ export interface SealedFacts extends SealedView {
   holdsScalar(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
   receivesObject(fn: ts.Node): boolean;
+  /**
+   * (#9445) Whether the structs are worth it: general objects with known fields have at most `MOST_GENERAL` times as many
+   * accesses. The backends remember where the methods of a general object find its fields, but not in the bodies for
+   * direct calls: a few structs beside a large general class, as in Acorn's parser (one in seven), cost more than they gain.
+   */
+  readonly areWorthStructs: boolean;
 }
 
-export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFacts {
+const MOST_GENERAL = 4;
+
+export function sealedFacts(known: KnownTypes): SealedFacts {
   const { flow } = known;
   const { contexts, functions } = flow;
-  const arrays = provenArrays(source, known);
+  const arrays = provenArrays(known);
   const layouts = sealedLayouts(known, arrays);
-  const places = placesIn(source);
+  const places = placesIn(...known.sources);
+
+  /** Whether the callee is one known function, never undefined or null, and no argument is spread. */
+  const runsDirectly = (node: ts.NewExpression): boolean =>
+    !node.arguments?.some(api.isSpreadElement) && known.expression(node.expression).types.size === 1;
 
   /** What `node` makes, where it is always an instance of the one function that it calls. */
   const instanceAt = (node: ts.NewExpression): AbstractObject | undefined => {
@@ -99,13 +117,14 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     const isDirect =
       instance &&
       isOnly(made, instance) &&
-      isOnly(known.expression(node.expression), flow.madeWith(instance, "function"));
+      isOnly(known.expression(node.expression), flow.madeWith(instance, "function")) &&
+      (hasGenericCall(instance) || runsDirectly(node));
     return isDirect ? instance : undefined;
   };
   const madeOtherwise = new Set(
     places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
   );
-  const uses = generalUses(source, known);
+  const uses = generalUses(known);
   const receivesObject = (fn: ts.Node): boolean => {
     const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
     return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
@@ -113,12 +132,15 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   const constructors = new SealedConstructors(
     known,
     layouts,
+    receivesObject,
     (instance) =>
       !madeOtherwise.has(instance) &&
       !uses.has(instance) &&
       !(uses.isAddend(instance) && !hasDirectText(instance, known, layouts, receivesObject)) &&
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
+
+  const temporary = temporaries(known, layouts.sealed);
 
   const accessAt = (node: Access): SealedAccess | undefined => {
     const { types, open } = known.expression(node.expression);
@@ -164,14 +186,14 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     if (!maker) return undefined;
     const fn = flow.madeWith(instance, "function")!;
     const { context, at } = fn.origin;
-    const isListed = !node.arguments?.some(api.isSpreadElement);
-    const callable = isListed && known.expression(node.expression).types.size === 1 ? callableOf(fn) : undefined;
-    const result = contexts.within(context, () => known.declared(at as SealedCallable["fn"]));
+    const callable = runsDirectly(node) ? callableOf(fn) : undefined;
+    const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node) as SealedCallable["fn"]));
     return {
       maker,
       callable,
       isSteady: callable !== undefined && steadyObject(node.expression, known) === fn,
       mayReturnInstance: ownObjects(result).length > 0,
+      isTemporary: temporary.has(instance),
     };
   };
 
@@ -198,6 +220,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       typeOf,
       typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
       constantOf: constantReads(known, typeOf),
+      isInitialized: known.isInitialized,
     };
   };
   const all = viewIn(undefined, places);
@@ -215,6 +238,9 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     }
   };
   addBodies(all);
+  const reachesGeneral = ({ expression }: Access): boolean =>
+    objectsOf(known.expression(expression)).some((object) => layouts.ofInstance.has(object));
+  const general = places.accesses.filter((node) => !all.accesses.has(node) && reachesGeneral(node));
   return {
     ...all,
     constructors: constructors.all,
@@ -224,6 +250,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
+    areWorthStructs: general.length <= MOST_GENERAL * all.accesses.size,
   };
 }
 

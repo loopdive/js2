@@ -9,11 +9,17 @@ export interface PythonPosition {
 /** A program that is no Python, or that uses what this frontend does not compile. It never compiles to something else. */
 export class PythonCompileError extends Error {
   constructor(
-    detail: string,
+    readonly detail: string,
     readonly position: PythonPosition,
+    /** Undefined: the file that is being compiled. */
+    readonly file?: string,
   ) {
-    super(`line ${position.line}, column ${position.column}: ${detail}`);
+    super(`${file ? `${file}: ` : ""}line ${position.line}, column ${position.column}: ${detail}`);
     this.name = "PythonCompileError";
+  }
+
+  in(file: string): PythonCompileError {
+    return new PythonCompileError(this.detail, this.position, file);
   }
 }
 

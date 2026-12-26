@@ -1,7 +1,9 @@
 ---
 id: 5219
 title: An omitted optional argument is lowered to null, not undefined — n.sort() reaches Array.prototype.sort as sort(null) and throws
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: medium
 horizon: m
@@ -45,3 +47,7 @@ parameters see undefined for both).
 
 - Id reserved with a degraded PR scan; manually checked against open PR
   head branches 2026-08-30.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5219.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

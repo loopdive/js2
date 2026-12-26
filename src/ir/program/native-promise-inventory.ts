@@ -99,7 +99,8 @@ export function collectNativePromiseSourceCensus(
       }),
     );
     instructions.forEach((instruction, instructionIndex) => {
-      supportOccurrences.push(Object.freeze({ bufferIndex, instructionIndex, instruction }));
+      const occurrence = supportOccurrences.length;
+      supportOccurrences.push(Object.freeze({ occurrence, bufferIndex, instructionIndex, instruction }));
       forEachChildBuffer(instruction, instructionIndex, path, (child, childPath) => visit(fn, root, childPath, child));
     });
     active.delete(instructions);

@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The names that statements assign, by the text alone: once for each place that does. */
+import type { Expression, Statement } from "./syntax.js";
+import { nameOf } from "./typed-subset.js";
+
+export interface AssignedNames {
+  /** Those of `global` statements. */
+  readonly globals: readonly string[];
+  readonly locals: readonly string[];
+}
+
+export function assignedNames(statements: readonly Statement[]): AssignedNames {
+  const globals: string[] = [];
+  const locals: string[] = [];
+  eachStatement(statements, (statement) => {
+    if (statement.kind === "global") globals.push(...statement.names);
+    else if (statement.kind === "for") locals.push(nameOf(statement.target));
+    else if ((statement.kind === "assign" || statement.kind === "augmented") && statement.target.kind === "name")
+      locals.push(statement.target.name);
+  });
+  return { globals, locals };
+}
+
+/** Visit all statements of a function or module, also those in others, but not the code of definitions in it. */
+function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
+  for (const statement of statements) {
+    visit(statement);
+    if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
+    else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
+      eachStatement(statement.body, visit);
+  }
+}
+
+/** All names that `statements` make local to the function they are the body of. */
+export function localNames(statements: readonly Statement[]): ReadonlySet<string> {
+  const globals: string[] = [];
+  const locals: string[] = [];
+  const bind = (target: Expression | undefined): void => {
+    if (target?.kind === "name") locals.push(target.name);
+    else if (target?.kind === "starred") bind(target.value);
+    else if (target?.kind === "tuple" || target?.kind === "list") target.elements.forEach(bind);
+  };
+  eachStatement(statements, (statement) => {
+    if ("target" in statement) bind(statement.target);
+    switch (statement.kind) {
+      case "global":
+        globals.push(...statement.names);
+        return;
+      case "function":
+      case "class":
+        locals.push(statement.name);
+        return;
+      case "from":
+        locals.push(...statement.names.map(({ local }) => local));
+        return;
+      case "import":
+        locals.push(statement.local ?? statement.module.split(".")[0]!);
+        return;
+      case "assign":
+        statement.also?.forEach(bind);
+        return;
+      case "with":
+        statement.items.forEach(({ target }) => bind(target));
+        return;
+      case "delete":
+        statement.targets.forEach(bind);
+    }
+  });
+  return new Set(locals.filter((name) => !globals.includes(name)));
+}

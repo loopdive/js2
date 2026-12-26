@@ -4,8 +4,8 @@ import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
-import { openCacheDirectory } from "./cli-cache-directory.js";
 import { openFunctionStore } from "./cli-function-store.js";
+import { openLibraryStore } from "./cli-library-store.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
@@ -93,11 +93,24 @@ Options:
                     (--link, --wit, --utf8-storage, most of Node's modules).
   --ir              Compile a program on the IR path without what it does not
                     support: that code throws when it is reached (#8980).
+  --guard-keys      Let object[key] find only what the program stored, never
+                    __proto__, constructor or a member of a built-in, so that
+                    data cannot reach what all code shares (#9190). Always
+                    compiles on the IR path.
+  --freeze-built-ins Freeze Array.prototype, Object.prototype, Math and all other
+                    built-ins before the program runs, so that no code can
+                    change what all code shares (#9262). Always compiles on the
+                    IR path.
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
                     Faster for long strings, but the module then runs only in
                     an engine that has them. Off by default.
+  --hide-time       For code you do not trust: the program cannot measure how
+                    long its own code runs. Its clocks stand still while it
+                    runs, and it cannot use a web page. This makes Spectre
+                    attacks harder, it does not prevent them: keep secrets in
+                    another process.
   --native          Write a program for this machine in place of the .wasm file:
                     the IR path, linear memory, LLVM. Building needs clang 15 or
                     newer (CC names another one); running needs nothing. Linux
@@ -174,10 +187,9 @@ Options:
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
                     The exception is --ir with -O0: a program that prints
-                    objects is linked to a compiled console library, which
-                    the first such build makes in about a minute. Later
-                    builds take half the time. The file has about 3 MB and
-                    there is no .wat.
+                    objects is linked to the compiled console library that
+                    ships with js2. The build takes about half the time, the
+                    file has about 2 MB and there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -255,7 +267,10 @@ let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
 let ir: boolean | undefined;
+let guardKeys = false;
+let freezeBuiltIns = false;
 let jsStringBuiltins = false;
+let hideTime = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeCpu: string | undefined;
@@ -361,8 +376,14 @@ for (let i = 0; i < args.length; i++) {
     native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
+  } else if (arg === "--guard-keys") {
+    guardKeys = true;
+  } else if (arg === "--freeze-built-ins") {
+    freezeBuiltIns = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
+  } else if (arg === "--hide-time") {
+    hideTime = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -546,8 +567,9 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
-if (jsStringBuiltins && ir === false) {
-  console.error("--js-string-builtins works on the IR path only, without --no-ir");
+const irOnly = jsStringBuiltins ? "--js-string-builtins" : hideTime ? "--hide-time" : undefined;
+if (irOnly && ir === false) {
+  console.error(`${irOnly} works on the IR path only, without --no-ir`);
   process.exit(1);
 }
 
@@ -555,12 +577,15 @@ const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
-  ...(native ? { target: "linear" as const, environment: "wasi" as const } : {}),
+  ...(native ? { target: "linear" as const, environment: "wasi" as const, laneWidth: "open" as const } : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
   ...(ir === undefined ? {} : { ir }),
+  ...(guardKeys ? { guardKeys: true } : {}),
+  ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
+  ...(hideTime ? { hideTime } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -580,7 +605,7 @@ if (ir && packageCacheDir) {
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
   if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-    useLibraryStore(openCacheDirectory(packageCacheDir, "libraries"));
+    useLibraryStore(openLibraryStore(packageCacheDir));
   }
 }
 

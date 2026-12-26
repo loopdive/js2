@@ -1,10 +1,11 @@
 ---
 id: 7076
 title: "standalone: `yield*` over a generic iterable (`[1,2,3].values()`, custom `[Symbol.iterator]`) throws 'Invalid iterator protocol' — #2173 slice-2b regressed (9 tests)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-18
-updated: 2026-10-18
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -46,3 +47,7 @@ factory protocol + host iterator-result keys), 145df02b4c (#6984).
    arms for the native vec/array-iterator carrier and for closed-struct
    iterables, or route those subjects back to the `__iterator` runtime.
 3. Acceptance: the 9 tests green, host-free (they assert zero imports).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7076.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

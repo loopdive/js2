@@ -1,10 +1,11 @@
 ---
 id: 7254
 title: "IR: nested expression statements refused as `body-exprstmt-other` — measure the hidden value refusals"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-05
-updated: 2026-11-06
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -173,3 +174,7 @@ closure — on top of a new callee site and a selector + `from-ast` arm
   inner arm; route, compileOk and invariant counts identical.
 - Claim outcomes and binaries identical with and without SHAPE_DIAG
   (`tests/issue-7254-exprstmt-refusal-attribution.test.ts`).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `595ef2b10e` (2026-11-05); 10 of the 10 test262 files it names pass in the standalone baseline of 2026-12-25.

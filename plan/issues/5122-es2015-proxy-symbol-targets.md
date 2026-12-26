@@ -1,10 +1,11 @@
 ---
 id: 5122
 title: "ES2015 standalone Proxy rejects Symbol target and handler"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-30
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -313,3 +314,7 @@ verified equal before publication. The non-draft upstream follow-up is PR 5270:
 Description/CLA body, and a checked CLA box. CI and merge-queue validation are
 now the remaining blockers to `done`; freeze the exact head once queued. Do not
 create a GitHub issue; this markdown file remains the canonical tracker.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5270 (`0b58c4b9b1`, 2026-08-29); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

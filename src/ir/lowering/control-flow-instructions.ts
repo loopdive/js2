@@ -3,12 +3,12 @@
  * Structured control flow: `if` as a value, `if.stmt`, `switch`, and the `while.loop` / `for.loop` pair. Each
  * pushes its frame on `ctx.ctrlStack` around its nested buffers so `br.label` can derive branch depths.
  */
-import { denseI32SwitchRange } from "../core/switch-table.js";
+import { i32SwitchTables, type SwitchTable } from "../core/switch-table.js";
 import { type IrInstr, type IrValueId, asVal } from "../nodes.js";
 import type { BlockType } from "../types.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
-import { bufferHasBrLabel } from "./buffer-walks.js";
+import { bufferHasBrLabel } from "../core/labels.js";
 import { lowerIrTypeToValType } from "./value-types.js";
 
 /**
@@ -70,9 +70,25 @@ export function emitIfStatementInstr<S>(
   emitBranch(instr, { kind: "empty" }, ctx, out);
 }
 
+/** Leaves to the clause of the i32 in local `index`. Without one, the `last` table leaves for good and others go on. */
+function askTable(index: number, { min, clauses }: SwitchTable, noMatch: number, last: boolean): LoweredInstr[] {
+  const key: LoweredInstr = { op: "local.get", index };
+  if (clauses.length === 1) {
+    const test: LoweredInstr[] = [key, { op: "i32.const", value: min }, { op: "i32.eq" }];
+    test.push({ op: "br_if", depth: clauses[0]! });
+    return last ? [...test, { op: "br", depth: noMatch }] : test;
+  }
+  const offset: LoweredInstr[] = min === 0 ? [key] : [key, { op: "i32.const", value: min }, { op: "i32.sub" }];
+  // A table that is not the last one stands in a block of its own, whose end is the way to the next table.
+  const outside = last ? 0 : 1;
+  const targets = clauses.map((clause) => outside + (clause ?? noMatch));
+  const jump: LoweredInstr[] = [...offset, { op: "br_table", targets, defaultDepth: last ? noMatch : 0 }];
+  return last ? jump : [{ op: "block", blockType: { kind: "empty" }, body: jump }];
+}
+
 // #2952 slice 4 — switch over literal tests: the block-per-case
 // ladder documented on IrInstrSwitch (nodes.ts). Dispatch is an
-// eq-chain (or br_table for a dense-int i32 disc); bodies are laid
+// eq-chain (or tables for an i32 disc); bodies are laid
 // out in source order so fallthrough is the natural block exit.
 export function emitSwitchInstr<S>(
   instr: Extract<IrInstr, { kind: "switch" }>,
@@ -102,40 +118,17 @@ export function emitSwitchInstr<S>(
   const noMatchDepth = defaultIdx >= 0 ? defaultIdx : n;
 
   const dispatch: LoweredInstr[] = [];
-  // br_table fast path: i32 disc, every test an int32, dense span.
-  const range = discK === "i32" ? denseI32SwitchRange(instr.tests) : null;
-  if (range) {
-    const { min, span } = range;
-    const targets: number[] = new Array(span).fill(noMatchDepth);
-    for (let k = 0; k < instr.tests.length; k++) {
-      const t = instr.tests[k];
-      if (t === null) continue;
-      // First matching clause wins on duplicate tests (source order).
-      if (targets[t - min] === noMatchDepth) targets[t - min] = k;
-    }
-    dispatch.push({ op: "local.get", index: slotWasmIdx(instr.discSlot) });
-    if (min !== 0) {
-      dispatch.push({ op: "i32.const", value: min });
-      dispatch.push({ op: "i32.sub" });
-    }
-    dispatch.push({ op: "br_table", targets, defaultDepth: noMatchDepth });
-  } else {
-    for (let k = 0; k < instr.tests.length; k++) {
-      const t = instr.tests[k]!;
-      if (t === null) continue; // default: no comparison
-      if (discK === "i32" && !Number.isInteger(t)) continue; // can never match an i32 disc
-      dispatch.push({ op: "local.get", index: slotWasmIdx(instr.discSlot) });
-      if (discK === "i32") {
-        dispatch.push({ op: "i32.const", value: t });
-        dispatch.push({ op: "i32.eq" });
-      } else {
-        dispatch.push({ op: "f64.const", value: t });
-        dispatch.push({ op: "f64.eq" });
-      }
+  const disc = slotWasmIdx(instr.discSlot);
+  const tables = discK === "i32" ? i32SwitchTables(instr.tests) : [];
+  for (const [i, table] of tables.entries())
+    dispatch.push(...askTable(disc, table, noMatchDepth, i === tables.length - 1));
+  if (discK === "f64")
+    for (const [k, test] of instr.tests.entries()) {
+      if (test === null) continue; // default: no comparison
+      dispatch.push({ op: "local.get", index: disc }, { op: "f64.const", value: test }, { op: "f64.eq" });
       emitter.emitBrIf(k, dispatch as unknown as S);
     }
-    emitter.emitBr(noMatchDepth, dispatch as unknown as S);
-  }
+  if (tables.length === 0) emitter.emitBr(noMatchDepth, dispatch as unknown as S);
 
   // Wrap the ladder inside-out; body k sits after block bk's end.
   // ctrl frames while emitting body k: the exit break-frame plus one

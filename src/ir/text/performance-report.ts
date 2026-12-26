@@ -4,6 +4,7 @@
 // does at run time instead, and in which functions. Data only: the command line prints it and the website shows it.
 
 import type { SlowSpot, SourceFunction } from "./slow-spots.js";
+import { proofCounts, type ProvenOperation, type TypeProof } from "./type-proofs.js";
 
 export const PERFORMANCE_REPORT_SCHEMA_VERSION = 1 as const;
 
@@ -40,6 +41,8 @@ export interface ReportedTotal {
 
 export interface PerformanceReport {
   readonly schemaVersion: typeof PERFORMANCE_REPORT_SCHEMA_VERSION;
+  /** (#9513) How many of the operations that need to know a type have which answer. */
+  readonly types: Readonly<Record<TypeProof, number>>;
   readonly functionCount: number;
   /** The functions with a slow place or measured time, by time where it was measured, otherwise by estimated cost. */
   readonly functions: readonly ReportedFunction[];
@@ -83,6 +86,7 @@ const unprovenName = ({ unproven }: SlowSpot, { name }: SourceFunction): string 
 /** `wasmFunction` finds the code of a function of the IR, if the module still has it. */
 export function performanceReport(
   functions: readonly SourceFunction[],
+  operations: readonly Pick<ProvenOperation, "proof">[],
   wasmFunction: (part: SourceFunction["parts"][number]) => WasmFunction | undefined,
 ): PerformanceReport {
   const whole = costOf(functions.flatMap(({ spots }) => spots));
@@ -101,6 +105,7 @@ export function performanceReport(
   );
   return {
     schemaVersion: PERFORMANCE_REPORT_SCHEMA_VERSION,
+    types: proofCounts(operations),
     functionCount: functions.length,
     functions: rows.sort((a, b) => b.cost - a.cost),
     work: totals(functions, ({ work }) => work, whole),

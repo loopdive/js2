@@ -1,7 +1,8 @@
 ---
 id: 9509
 title: "Failing test262 rows of the IR path say why they fail"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-25
 updated: 2026-12-25
 priority: high

@@ -1,10 +1,11 @@
 ---
 id: 4367
 title: "Jest parenthesized accessor descriptors miss the getter-callback import"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-11
-updated: 2026-08-11
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -66,3 +67,7 @@ missing `__make_getter_callback` reports are gone, and only the independently
 tracked async-in-`try` refusal remains. The graph still emits no binary until
 that async slice lands, so this result is compile-frontier evidence rather than
 runtime correctness evidence.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4379 (`6f95c12164`, 2026-08-11).

@@ -18,6 +18,8 @@ export interface InlineEvalFacts {
   readonly isValidScript: (text: string) => boolean;
   /** The call has the host run its first argument as a further Script of the realm. */
   readonly runsScript: (call: ts.CallExpression) => boolean;
+  /** The host's own `eval` of what such a call passes. Its text is unknown, but none reaches it: the program ends first. */
+  readonly isHostsEval: (node: ts.Node) => boolean;
 }
 
 export interface EvalRewrite {
@@ -30,8 +32,10 @@ export interface EvalRewrite {
   readonly inParameters: ParameterVars[];
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
+  /** The function bodies whose `eval` is a `var` that starts as the global one. */
+  readonly ownEval: Set<ts.Node>;
   /** The `let`s each statement gets before it. */
-  readonly late: Map<ts.Statement, readonly string[]>;
+  readonly late: Map<ts.Statement, ReadonlySet<string>>;
   /** The calls whose texts have `var`s among those. */
   readonly declaring: Set<ts.CallExpression>;
   /** The declarations the script's start gets, of functions that run in the global scope. */
@@ -46,6 +50,7 @@ export const newRewrite = (file: ts.SourceFile, facts: InlineEvalFacts, holders:
   holders,
   inParameters: [],
   fresh: new Map(),
+  ownEval: new Set(),
   late: new Map(),
   declaring: new Set(),
   atScript: [],

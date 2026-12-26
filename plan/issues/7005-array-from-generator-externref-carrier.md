@@ -1,10 +1,11 @@
 ---
 id: 7005
 title: "standalone: `Array.from(<native generator>)` emits INVALID Wasm (`array.set[2] expected f64, found externref`) when the generator's element carrier is externref (`yield*` of a returning inner generator, `yield` inside catch/finally with a non-numeric fact); `for…of` over the same generator is correct"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-15
-updated: 2026-10-15
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -48,3 +49,7 @@ Also `function* g(){ try { throw 1 } catch(e){ yield 10 + e; yield 12 } finally 
 - Scoped checks before pushing: the new test file, the nearest existing equivalence files for the touched area, `npx tsc --noEmit -p .` if it is fast enough, and the chained gates from CLAUDE.md (`check-loc-budget`, `check-func-budget`, `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`).
 - Keep gc output byte-identical where the change is standalone-only; if a shared path changes, say so in the PR body and name the equivalence files that cover it.
 - Do not widen scope: one root cause per PR. Record anything adjacent you notice as a note in this file, not as code.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7005.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).
