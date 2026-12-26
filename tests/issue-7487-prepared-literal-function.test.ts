@@ -112,15 +112,21 @@ describe("#7487 — the function site predicate", () => {
   // The parse and the shared check do not report these; the compile's own gates do on the joined source, as for an
   // eval text, so no source joins and the call keeps the built-in `Function`'s refusal.
   it.each([
-    ['`"use strict"` with non-simple parameters', `Function("a = 1", "'use strict'")`],
-    ["a duplicate label", 'Function("l: l: ;")'],
-    ["strict `with`", `Function("'use strict'; with (o) {}")`],
     ["`super` outside a method", 'Function("super.x")'],
     ["`super` through an arrow", 'Function("return () => super.x")'],
   ])("an early error only the compile's gates report: %s", async (_label, source) => {
     for (const [, settings] of SETTINGS)
       expect(errorsOf(await compile(source, settings, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
   });
+
+  // (#9378) The rewrite of a call asks those gates, where no caller could make the text valid.
+  it.each([
+    ['`"use strict"` with non-simple parameters', `Function("a = 1", "'use strict'")`],
+    ["a duplicate label", 'Function("l: l: ;")'],
+    ["strict `with`", `Function("'use strict'; with (o) {}")`],
+  ])("the SyntaxError of an early error only the compile's gates report: %s", (_label, source) =>
+    agreesWithNode(`var out = "none"; try { ${source}; } catch (e) { out = e.name; }`, true, options),
+  );
 
   // Annex B.1.1: TypeScript parses `a <!--b` as `a < !(--b)`, so a text that may hold one makes no source, for both
   // kinds (`hasHtmlLikeComment`), and the call keeps its refusal: the built-in `Function`'s, or the eval provider's.
@@ -363,9 +369,9 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     );
   });
 
-  it("keeps today's refusal for a site that is none", async () => {
+  it("throws for a site that is none", async () => {
     for (const source of [`Function("'use strict'; 010");`, 'Function("l: l: ;");'])
-      expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
+      expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([]);
   });
 });
 

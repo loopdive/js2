@@ -380,6 +380,19 @@ test("a wait polls until main moves, and gives up after 20 minutes", () => {
   assert.deepEqual(waitFor(Infinity), { outputs: [], minutes: 20 });
 });
 
+test("a commit that the queue built twice counts by its newest run (#9662)", () => {
+  const outputs = [];
+  const cancelled = (id, head_sha) => ({ ...run, id, head_sha, status: "completed", conclusion: "cancelled" });
+  const api = github(
+    () => pair,
+    (commit) =>
+      commit === a ? [cancelled(1, a), { ...run, id: 3 }] : [cancelled(2, b), { ...run, id: 4, head_sha: b }],
+    () => [],
+  );
+  coordinate("plan", { ...env, GITHUB_RUN_ID: "3" }, api, (_, value) => outputs.push(value));
+  assert.deepEqual(outputs, ["deferred=" + b + "\n"]);
+});
+
 test("one deferral, and one retry after the shared run failed", () => {
   const outputs = [];
   const reruns = [];

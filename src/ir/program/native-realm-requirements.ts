@@ -22,6 +22,7 @@ import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-m
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
+  GLOBALS_HELD_UNSTORED,
   HELD_GLOBALS,
   isObjectPrototypeName,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
@@ -289,10 +290,13 @@ const PROTOTYPE_METHODS: readonly { readonly names: readonly string[]; readonly 
  * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
  * constant key or as the method itself, since no other read can reach one.
  */
-const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
-  PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
-    uses.some((use) => ids.includes(intrinsicOf(use) ?? "") || names.includes(use.constantKey ?? "")) ? ids : [],
+const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] => {
+  const keys = new Set(uses.map(({ constantKey }) => constantKey));
+  const intrinsics = new Set(uses.map(intrinsicOf));
+  return PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
+    ids.some((id) => intrinsics.has(id)) || names.some((name) => keys.has(name)) ? ids : [],
   );
+};
 /**
  * The contracts that can raise each error beyond TypeError: (#7350 B3e) a RangeError's creation and (#7715) a match
  * past the VM's step budget, whose VM a read of the flags holds too, though every match after it may abort; (#7699) a
@@ -967,7 +971,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
-  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS.values()) named.add(id);
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of GLOBALS_HELD_UNSTORED) named.add(id);
   for (const name of globalNamesOf(program.startup)?.stored ?? []) named.add(HELD_GLOBALS.get(name)!.id);
   // A presence test of a conversion method needs the root's own property, also where nothing reads its value. Its proof
   // of absence tells it from the `js.object.has` ToPrimitive makes itself.
@@ -978,10 +982,11 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     if (feature === "js.object.has-own" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(constantKey ?? ""))
       named.add(OBJECT_PROTOTYPE_ID);
   }
+  const features = new Set<string>(uses.map(({ feature }) => feature));
   const used = HELD_FAMILIES.filter(
     (family) =>
       family.members.some((id) => named.has(id)) ||
-      uses.some((use) => family.contracts.has(use.feature)) ||
+      [...family.contracts].some((contract) => features.has(contract)) ||
       family.implied?.(program) === true,
   );
   const thrown = used.flatMap((family) => family.throws ?? []);

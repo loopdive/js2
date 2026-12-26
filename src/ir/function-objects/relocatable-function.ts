@@ -3,9 +3,9 @@
 // (#9188) A function in a form that does not depend on the program it is part of: the identities of units, bindings and
 // allocation sites are numbered by their first use, and a table says what each number stands for. Two programs that
 // hold the same function have the same bytes for it. This is what a relocation is in a linker. (#9376) The names,
-// ordinals and source places that shift when the program around a function is edited are numbered as well.
+// ordinals, source places and error messages that shift when the program around a function is edited are numbered as well.
 
-import type { AllocSiteId, IrFuncRef, IrFunction } from "../core/nodes.js";
+import type { AllocSiteId, IrFuncRef, IrFunction, IrInstrStringConst } from "../core/nodes.js";
 import { type FlatFields, flatBytes, flatData, NotFlat, type NumberOf } from "./flat-data.js";
 
 class Numbering<T> {
@@ -51,14 +51,19 @@ const NUMBERED: ReadonlyMap<string, "identity" | "alloc" | "label" | "place"> = 
   ["site", "place"],
   ["name", "label"],
   ["ordinal", "label"],
+  ["value", "label"],
 ]);
 
 /** Nearly every instruction names its result type, and a function has a handful of types. */
 const FIELDS: FlatFields = { numbered: NUMBERED, repeated: new Set(["resultType"]) };
 
-/** The name of a source function and its place among its siblings. No stage asks for them but to report an error. */
+/**
+ * The name of a source function and its place among its siblings, which no stage asks for but to report an error; and
+ * (#9555) the message of an error, which no stage reads.
+ */
 function isLabel(fn: IrFunction, holder: object, key: string): boolean {
   if (holder === fn) return key === "name" || key === "ordinal";
+  if (key === "value") return (holder as Partial<IrInstrStringConst>).message === true;
   return key === "name" && "kind" in holder && holder.kind === "func" && (holder as IrFuncRef).binding.kind === "unit";
 }
 
