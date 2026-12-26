@@ -239,23 +239,28 @@ const pageObject = (id) => new PageObject(id);
 `,
   byAnyName: (members: PageNames["members"], accessors: string, isExtended: boolean): string => `
 class PageObject {
-  constructor(id) { Object.defineProperty(this, "${B}id", { value: id }); }
+  constructor(id) { defineId(this, "${B}id", { __proto__: null, value: id }); }
 ${accessors}
 }
 
-/** The names that are written out, as far as they are known: whether each is a method. */
-const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))});
-const methods = new Map();
+const defineId = Object.defineProperty;
+
+/** A property is false. Every method has one strict function shared by all receivers. */
+const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))}
+  .map(([name, method]) => [name, method && pageMethod(name)]));
+
+// A later lookup, even in an argument, can change this hint before the call.
+let lastTarget;
 
 /** The function that calls the page's method \`name\` of its \`this\`, which is never the global object. */
-function methodNamed(name) {
+function pageMethod(name) {
   "use strict";
-  let known = methods.get(name);
-  if (known === undefined) {
-    known = function (...args) { return run(${operation("call")}, this, name, args); };
-    methods.set(name, known);
-  }
-  return known;
+  return function known(...args) {
+    const target = lastTarget;
+    // Only the exact page proxy can use the target's immutable number directly.
+    const receiver = target && objects[target.${B}id] === this ? target : this;
+    return run(${operation("call")}, receiver, name, args);
+  };
 }
 
 /** Whether the page has no say about \`key\`: the program added it, it is a symbol, or every object has the same. */
@@ -267,15 +272,21 @@ ${isExtended ? ADDED_BY_CLASS : "const isAdded = Object.hasOwn;"}
 
 const askAbout = (operation, target, key) => ask(operation, target.${B}id, key, []);
 
+// Both private tables must ignore indexed accessors added to Array.prototype.
+const slots = () => Object.setPrototypeOf([], null);
+
 /** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
-const stores = [];
+const stores = slots();
 const isStore = (target) => (stores[target.${B}id] ??= askAbout(${operation("takes")}, target, ""));
 
 /** The target has the number of the page's object and the properties that the program added. */
 const traps = {
   get(target, key, receiver) {
     if (isKept(target, key)) return Reflect.get(target, key, receiver);
-    return written.get(key) && !isStore(target) ? methodNamed(key) : askAbout(${operation("get")}, target, key);
+    const method = written.get(key);
+    if (!method || isStore(target)) return askAbout(${operation("get")}, target, key);
+    lastTarget = target;
+    return method;
   },
   set(target, key, value, receiver) {
     const isOfPage = !isKept(target, key) && ((written.get(key) === false && !isOwn(value)) || askAbout(${operation("takes")}, target, key));
@@ -332,7 +343,7 @@ export function pageLibrary({ globals, members: used, realm, statics, probed, mi
 ${parts.has("names") ? OBJECTS.byAnyName(members, hasPrototypes ? prototype : "", isExtended) : OBJECTS.byWrittenName(prototype)}
 
 ${LINE(parts)}
-const objects = [];
+const objects = ${when("names", "slots()", "[]")};
 const functions = [];
 const numbers = new Map();
 
