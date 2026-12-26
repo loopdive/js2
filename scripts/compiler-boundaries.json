@@ -9865,6 +9865,14 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
+      "path": "src/cli-library-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/ir-option/compiled-library-store.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
