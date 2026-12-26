@@ -120,4 +120,17 @@ describe("#9569 in a build", () => {
       expect(new Set(targets.filter((target) => target.startsWith(name)))).toEqual(new Set([`${name}$guessed`]));
     }
   }, 60_000);
+
+  it("takes a list for no text, and no kind that the calls inside never pass", async () => {
+    const source = `export function inSet(code, set) {
+        let at = 0;
+        for (let i = 0; i < set.length; i += 2) { at += set[i]; if (at > code) return false; if ((at += set[i + 1]) >= code) return true; }
+        return false;
+      }
+      export function sized(value) { let s = 0; for (let i = 0; i < 9; i++) s += value * i; return s; }
+      export function inside(n) { return sized("2") + (inSet(n, [1, 2, 3]) ? 1 : 0); }`;
+    const { wat = "" } = await compile(source, { fileName: "a.js", target: "standalone", emitWat: true, ir: true });
+    expect(watFunction(wat, "inSet$guessed").split("\n")[0]).toContain("(param f64 eqref)");
+    expect(wat).not.toContain("$sized$guessed");
+  }, 60_000);
 });

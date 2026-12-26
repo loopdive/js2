@@ -2,14 +2,25 @@
 /**
  * (#9569) Which kind a function seems to want for its parameters of unknown type, by what its body does with them:
  * `i < n` tests whether `n` is a number, and calls the general conversion where it is none.
+ *
+ * Code outside is taken to call a function as the code inside does: a kind that no call inside passes is no guess.
  */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { forEachBodyInstruction, isBranch, isLoop, isPlainCarrier } from "../core/node-questions.js";
-import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../core/nodes.js";
+import { calledIntrinsic, forEachBodyInstruction, isBranch, isLoop, isPlainCarrier } from "../core/node-questions.js";
+import {
+  directUses,
+  forEachNestedBuffer,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrCall,
+  type IrValueId,
+} from "../core/nodes.js";
 
 export type GuessedKind = "number" | "string";
 /** By the position of a parameter: what it seems to be. */
 export type ParameterGuesses = ReadonlyMap<number, GuessedKind>;
+/** By function and position: whether a call inside the program may pass a value of the kind. Without calls all may be. */
+export type PassedKinds = ReadonlyMap<IrUnitId, ReadonlyMap<number, ReadonlySet<string>>>;
 
 /** A loop counts as this many passes, and a function that calls itself as this many calls. */
 const REPEATED = 8;
@@ -22,7 +33,10 @@ const TESTS: ReadonlyMap<string, GuessedKind> = new Map([
 ]);
 
 /** Those of `functions` that are worth a version of their own, with their guesses. */
-export function parameterGuesses(functions: readonly IrFunction[]): ReadonlyMap<IrFunction, ParameterGuesses> {
+export function parameterGuesses(
+  functions: readonly IrFunction[],
+  passed: PassedKinds,
+): ReadonlyMap<IrFunction, ParameterGuesses> {
   const uses = new Map(functions.map((fn) => [fn, new ParameterUses(fn)]));
   const guesses = new Map<IrFunction, ParameterGuesses>();
   const known = new Map<IrUnitId, ParameterGuesses>();
@@ -30,7 +44,7 @@ export function parameterGuesses(functions: readonly IrFunction[]): ReadonlyMap<
   for (let before = -1; before !== known.size; ) {
     before = known.size;
     for (const [fn, ofFn] of uses) {
-      const guess = known.has(fn.unitId) ? undefined : guessFrom(ofFn, known);
+      const guess = known.has(fn.unitId) ? undefined : guessFrom(ofFn, known, passed.get(fn.unitId));
       if (!guess) continue;
       known.set(fn.unitId, guess);
       guesses.set(fn, guess);
@@ -40,20 +54,30 @@ export function parameterGuesses(functions: readonly IrFunction[]): ReadonlyMap<
 }
 
 function guessFrom(
-  { tests, handedOn }: ParameterUses,
+  { tests, handedOn, isText }: ParameterUses,
   known: ReadonlyMap<IrUnitId, ParameterGuesses>,
+  passed: ReadonlyMap<number, ReadonlySet<string>> | undefined,
 ): ParameterGuesses | undefined {
   const weights = new Map([...tests].map(([position, byKind]) => [position, new Map(byKind)]));
   for (const { parameter, to, position, weight } of handedOn) {
     const kind = known.get(to)?.get(position);
     if (kind) add(weights, parameter, kind, weight);
   }
+  for (const [position, byKind] of weights) {
+    // What takes the elements of a list or a text by index has a guess of its own, which says nothing about this one.
+    if (tests.has(position) && !isText(position)) byKind.delete("string");
+    for (const kind of byKind.keys()) if (passed?.get(position)?.has(kind) === false) byKind.delete(kind);
+    if (byKind.size === 0) weights.delete(position);
+  }
   const best = [...weights].map(([position, byKind]) => {
     const [first] = [...byKind].sort(([, a], [, b]) => b - a);
     return [position, ...first!] as const;
   });
-  const saved = best.reduce((sum, [, , weight]) => sum + weight, 0);
-  return saved >= MIN_TESTS ? new Map(best.map(([position, kind]) => [position, kind])) : undefined;
+  // A list and a text are read alike by an index. One wrong guess would cost the others their version.
+  const sure = best.filter(([position, kind]) => kind !== "string" || isText(position));
+  const taken = sure.length > 0 ? sure : best;
+  const saved = taken.reduce((sum, [, , weight]) => sum + weight, 0);
+  return saved >= MIN_TESTS ? new Map(taken.map(([position, kind]) => [position, kind])) : undefined;
 }
 
 type Weights = Map<number, Map<GuessedKind, number>>;
@@ -80,6 +104,10 @@ class ParameterUses {
   /** The parameters that conditions test, and those whose test failed on the way here. */
   private readonly testedBy = new Map<IrValueId, number>();
   private readonly failed: number[] = [];
+  /** The texts made of parameters, and the parameters whose text is good for more than its length. */
+  private readonly texts = new Map<IrValueId, number>();
+  private readonly asText = new Set<number>();
+  private readonly asArray = new Set<number>();
   private weight: number;
 
   constructor(fn: IrFunction) {
@@ -96,7 +124,11 @@ class ParameterUses {
     for (const { instrs } of fn.blocks) instrs.forEach(this.visit);
   }
 
+  /** The read of a field asks for a string too, and an array has a length and elements as a string has characters. */
+  readonly isText = (parameter: number): boolean => this.asText.has(parameter) && !this.asArray.has(parameter);
+
   private readonly visit = (instr: IrInstr): void => {
+    this.noteText(instr);
     if (instr.kind === "slot.read") this.copy(this.slots.get(instr.slotIndex), instr);
     else if (instr.kind === "coerce.to_externref") this.copy(this.origins.get(instr.value), instr);
     else if (instr.kind === "intrinsic") this.noteTest(instr.id, instr.args[0], instr);
@@ -125,6 +157,20 @@ class ParameterUses {
     if (parameter === undefined) return;
     this.testedBy.set(result!, parameter);
     if (!this.failed.includes(parameter)) add(this.tests, parameter, kind!, this.weight);
+  }
+
+  private noteText(instr: IrInstr): void {
+    if (instr.kind === "intrinsic" && instr.id === "js.value.as_string") {
+      const parameter = this.origins.get(instr.args[0]!);
+      if (parameter !== undefined) this.texts.set(instr.result!, parameter);
+    }
+    for (const value of directUses(instr)) {
+      const text = this.texts.get(value);
+      if (text !== undefined && instr.kind !== "string.len") this.asText.add(text);
+    }
+    if (calledIntrinsic(instr) !== "js.object.dense-length" || instr.kind !== "call") return;
+    const array = this.origins.get(instr.args[0]!);
+    if (array !== undefined) this.asArray.add(array);
   }
 
   private noteCall(call: IrInstrCall): void {

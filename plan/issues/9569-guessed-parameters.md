@@ -112,6 +112,15 @@ answer. Fixed after it: a recursion on `n + 1` still tested every call (2.46 ms,
 emitter written a second time now use `rewriting.ts` and `intrinsicOf`; the versions are
 validated as a step.
 
+### Calls from inside (2026-12-26)
+
+Thomas, 2026-12-26: assume that code outside calls an exported function the way the code inside does, with one test and a
+way back when that is wrong. So the kinds that the calls inside show now rule out other guesses. A value that may be of
+any kind shows nothing. A parameter whose length is read, but none of its text, is no text: before, a list was guessed as
+one. Acorn 8.16 alone goes from 25 guessed versions to 12. Most of those removed took lists and nodes for texts.
+Its module is 0.2 % smaller, and the time per parse stays within the noise (17 to 21 ms at best, six runs of each build in turn).
+The same 260 test262 files give the same verdicts.
+
 ## Not done
 
 - Whole numbers are not guessed: `gcd` and the seed of the hash stay f64.

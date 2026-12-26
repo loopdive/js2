@@ -9,10 +9,11 @@
  * directly, which moves the test further out, to the caller that gets the values from outside.
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { calledUnit, parameterGuesses, type GuessedKind } from "../analysis/parameter-guesses.js";
+import { calledUnit, parameterGuesses, type GuessedKind, type PassedKinds } from "../analysis/parameter-guesses.js";
 import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
+import { KIND_ORDER } from "../program/dynamic-value-kinds.js";
 import {
   mapPreparedValues,
   preparedCarrier,
@@ -53,7 +54,7 @@ export function guessParameters(
   registry?: AllocSiteRegistry,
 ): GuessedModule {
   const versions = new Map<IrUnitId, Version>();
-  for (const [fn, guesses] of parameterGuesses(functions.filter(canHaveVersions))) {
+  for (const [fn, guesses] of parameterGuesses(functions.filter(canHaveVersions), passedKinds(functions))) {
     const version = versionOf(fn, guesses);
     if (version) versions.set(fn.unitId, version);
   }
@@ -72,6 +73,27 @@ export function guessParameters(
     functions: [...withDirectCalls(others, versions, numeric, tidy), ...guessed],
     derivedUnits: [...versions.values()].flatMap((version) => [version.guessed, version.general]),
   };
+}
+
+/** What the calls inside pass, as far as they show it: a value of any kind may come from outside, as the guess is about. */
+function passedKinds(functions: readonly IrFunction[]): PassedKinds {
+  const passed = new Map<IrUnitId, Map<number, Set<string>>>();
+  mapPreparedValues(functions, ({ fn, types, kindsOf }) =>
+    forEachBodyInstruction(fn, (instr) => {
+      const callee = calledUnit(instr);
+      // A function that calls itself may only hand on what it got.
+      if (callee === undefined || callee === fn.unitId) return;
+      const byPosition = passed.get(callee) ?? new Map<number, Set<string>>();
+      passed.set(callee, byPosition);
+      (instr as IrInstrCall).args.forEach((value, position) => {
+        if (!preparedCarrier(types.get(value))) return;
+        const kinds = kindsOf(value);
+        if (kinds.length < KIND_ORDER.length)
+          byPosition.set(position, new Set([...(byPosition.get(position) ?? []), ...kinds]));
+      });
+    }),
+  );
+  return passed;
 }
 
 function canHaveVersions(fn: IrFunction): boolean {
