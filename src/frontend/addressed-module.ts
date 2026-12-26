@@ -31,9 +31,10 @@ export interface Signature {
 }
 
 export interface HostStub {
-  /** The name of the function in the module, and that of the host's. */
+  /** The name of the function in the module, and that of the host's with the module that it is imported from. */
   readonly name: string;
   readonly host: string;
+  readonly from: string;
 }
 
 interface NewFunction {
@@ -145,12 +146,11 @@ export abstract class AddressedModule {
    * anything from: raw instructions are not looked at, and the result is read from a variable.
    */
   protected placeHost(
-    host: string,
-    name: string,
+    { host, name, from }: HostStub,
     { parameters, result }: Signature,
     position: ProgramFunction["position"],
   ): IrFuncRef {
-    this.hosts.push({ name, host });
+    this.hosts.push({ name, host, from });
     return this.placeFunction({ name, position, result }, (builder) => {
       parameters.forEach((kind, index) => builder.addParam(`arg${index}`, irTypeOf(kind)));
       builder.openBlock();

@@ -50,8 +50,37 @@ def dataclass(cls):
     return cls
 `;
 
+const ACCELERATOR = `
+import _staged
+import torch
+
+
+def is_available():
+    return _staged.accelerator() is not None
+
+
+def current_accelerator():
+    return torch.device(_staged.accelerator()) if is_available() else None
+
+
+def device_count():
+    return 1 if is_available() else 0
+`;
+
+/** The graphics processor of a browser is none that CUDA drives. */
+const CUDA = `
+def is_available():
+    return False
+
+
+def device_count():
+    return 0
+`;
+
 export const TORCH: ReadonlyMap<string, string> = new Map([
   ["torch", TENSORS],
+  ["torch.accelerator", ACCELERATOR],
+  ["torch.cuda", CUDA],
   ["torch.nn", MODULES],
   ["torch.nn.functional", FUNCTIONS],
   ["torch.nn.init", INITIALIZATION],

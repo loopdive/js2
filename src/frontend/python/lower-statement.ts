@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's statements as IR. */
+import { RAISED_MARK } from "../../shared/contracts/python-raised.js";
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
@@ -17,12 +18,6 @@ import { isForeignField, targetOf, targetType } from "./targets.js";
 import { textOf } from "./texts.js";
 import { nameOf } from "./typed-subset.js";
 import { F64, I32, isList } from "./types.js";
-
-/**
- * Nothing can catch an exception yet, so each one ends the program, and the last thing in its output is the text of what
- * was raised, then this mark and the length of the text.
- */
-export const RAISED_MARK = "\0";
 
 const NESTED_IMPORT = "an import inside of another statement is not supported";
 

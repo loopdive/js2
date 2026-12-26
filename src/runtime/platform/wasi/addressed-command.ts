@@ -4,20 +4,10 @@
  * functions take the place of the stubs that stand for them, and its start-up becomes `_start`.
  */
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { localGet } from "../../wasmgc/values/emit-idioms.js";
-import {
-  type HostFunction,
-  importHostFunctions,
-  openModule,
-  position,
-  replaceBody,
-  START_UP,
-} from "../host-functions.js";
-import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
-import { WASI } from "./system-calls.js";
+import { connectHosts, type HostStub, openModule, START_UP } from "../host-functions.js";
 
 export interface AddressedProgram {
-  readonly hosts: readonly { readonly name: string; readonly host: string }[];
+  readonly hosts: readonly HostStub[];
   readonly segments: readonly { readonly offset: number; readonly bytes: Uint8Array }[];
   /** The program's functions that the host can call besides `_start`. */
   readonly exports?: readonly string[];
@@ -42,17 +32,6 @@ export function toAddressedCommand<M extends PhysicalModuleStorage>(
       desc: module.exports.find(({ name }) => name === exported)!.desc,
     })),
   ];
-  const stubs = hosts.map(({ name }) => position(module.functions, name));
-  const calls = hosts.map(({ host }, index): HostFunction => {
-    const { params, results } = module.types[module.functions[stubs[index]!]!.typeIdx] as FuncTypeDef;
-    return { module: WASI, name: host, params, results };
-  });
-  importHostFunctions(module, calls);
-  calls.forEach(({ params }, funcIdx) =>
-    replaceBody(module, stubs[funcIdx], {
-      locals: [],
-      body: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx }],
-    }),
-  );
+  connectHosts(module, hosts);
   return module;
 }

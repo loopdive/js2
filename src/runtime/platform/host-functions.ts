@@ -129,6 +129,29 @@ export function replaceBody(
   if (position !== undefined) functions[position] = { ...functions[position]!, ...code };
 }
 
+/** A function of the program that stands for the one of the host `host` from the module `from`. */
+export interface HostStub {
+  readonly name: string;
+  readonly host: string;
+  readonly from: string;
+}
+
+/** Imports the host's functions into a module without imports, and makes each stub call its own. */
+export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): void {
+  const places = stubs.map(({ name }) => position(module.functions, name)!);
+  const calls = stubs.map(({ host, from }, index): HostFunction => {
+    const { params, results } = signatureAt(module, module.functions[places[index]!]!.typeIdx);
+    return { module: from, name: host, params, results };
+  });
+  importHostFunctions(module, calls);
+  calls.forEach(({ params }, funcIdx) =>
+    replaceBody(module, places[funcIdx], {
+      locals: [],
+      body: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx }],
+    }),
+  );
+}
+
 /** Where the one entry of that name is; undefined when there is none. */
 export function position(
   rows: readonly { readonly name: string }[],

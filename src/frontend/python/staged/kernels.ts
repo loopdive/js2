@@ -14,6 +14,7 @@ import { refuse } from "../diagnostics.js";
 import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../syntax.js";
 import { F64 } from "../types.js";
 import { KERNELS } from "./torch/kernels.js";
+import { WEBGPU_KERNELS } from "./torch/webgpu/kernels.js";
 
 const FILE = "<kernels>";
 
@@ -23,7 +24,7 @@ export class KernelCode implements ForeignCode {
   private readonly allocations: AllocSiteRegistry;
 
   constructor(home: ModuleHome) {
-    const units = cUnits({ name: FILE, text: KERNELS });
+    const units = cUnits({ name: FILE, text: KERNELS + WEBGPU_KERNELS });
     this.unit = units[0]!;
     this.module = new CModule(units, home);
     this.allocations = home.allocations;

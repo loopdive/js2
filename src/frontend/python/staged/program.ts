@@ -9,7 +9,7 @@ import type { Node, Statement } from "../syntax.js";
 import { builtins, mathModule } from "./builtins.js";
 import { Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
-import { kernelModule, stagedModule } from "./support.js";
+import { type Accelerator, kernelModule, stagedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import { TORCH } from "./torch/library.js";
@@ -23,7 +23,7 @@ export interface SourceFile {
 /** The file of the program that `import name` means. */
 export type FindModule = (name: string) => SourceFile | undefined;
 
-export function residualProgram(main: SourceFile, find: FindModule): readonly Statement[] {
+export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): readonly Statement[] {
   const modules = new Cells();
   const start = { position: { line: 1, column: 1 } };
 
@@ -59,11 +59,15 @@ export function residualProgram(main: SourceFile, find: FindModule): readonly St
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
-    kernelModule(() => run),
+    kernelModule("kernel_", () => run),
+  );
+  modules.set(
+    "_webgpu",
+    kernelModule("webgpu_", () => run),
   );
   modules.set(
     "_staged",
-    stagedModule(() => run),
+    stagedModule(() => run, accelerator),
   );
   try {
     load("__main__", main, false, start);
