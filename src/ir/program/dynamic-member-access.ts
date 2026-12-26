@@ -35,6 +35,7 @@ import {
   type PropertyError,
   type PropertyErrorBuilders,
 } from "./dynamic-property-errors.js";
+import { ordinaryOrShared, sharesNamed, type NamedAccess } from "./dynamic-shared-named-access.js";
 import { callPropertyReadBase } from "./dynamic-property-read-base.js";
 import {
   MEMBER_ACCESS_ARM,
@@ -70,7 +71,7 @@ import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
 import { byProxyAbove } from "./prototype-chain-links.js";
-import { UNPINNED_KEY, keyPathReaches, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
+import { UNPINNED_KEY, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
 import {
   constantIndex,
   convertingSet,
@@ -105,6 +106,7 @@ import {
   sharesRead,
   type Abort,
 } from "./dynamic-member-reads.js";
+import { omittedSymbols, unheldOwnersGuard } from "./dynamic-unheld-symbol-owners.js";
 
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
@@ -112,6 +114,8 @@ export interface MemberAccessBuilders
   readonly propertyReadBase?: () => IrFuncRef;
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
+  /** (#9600) The names whose accesses have shared functions. */
+  readonly sharedNames?: ReadonlySet<string>;
   /** (#9190) Whether the source's accesses by a computed key are {@link MemberSite.guarded}. */
   readonly guardsKeys: boolean;
   /** (#9262) Whether the program's start freezes the built-ins. */
@@ -411,6 +415,16 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   const site = readSite(b, member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, result);
+  if (sharesNamed(b, member.recv, constant.name))
+    return ordinaryOrShared(b, member, { access: "read", name: constant.name }, [member.recv], result, (r) => [
+      ...constant.prelude,
+      ...constantRead(b, { ...member, key: constant.key }, constant.name, r, ["object"]),
+    ]);
+  return namedRead(b, member, constant, result);
+}
+
+/** The read of a constant key off a receiver of any kind. */
+function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
   const { key, name, prelude } = constant;
   const ordinary: Arm = (r) => constantRead(b, { ...member, key }, name, r);
   const kinds = b.kindsOf(member.recv);
@@ -431,8 +445,28 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   ];
 }
 
-/** The read of the constant key `name`. */
-function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, result: IrValueId): IrInstr[] {
+/** (#9600) The body of the shared function of a named read or write, whose call is `instr`. */
+export function namedAccessFunction(b: MemberAccessBuilders, instr: Call, { access, name }: NamedAccess): IrInstr[] {
+  const [recv, value] = instr.args as [IrValueId, IrValueId];
+  const { key, instrs: spelled } = namedKey(b, name);
+  const constant: ConstantKey = { name, prelude: [], key };
+  if (access === "read") {
+    const read: MemberGet = { kind: "dyn.member_get", recv, key, result: instr.result, resultType: b.carrier };
+    return [...spelled, ...namedRead(b, read, constant, instr.result!)];
+  }
+  const strict: MemberSet = { kind: "dyn.member_set", recv, key, value, result: null, resultType: null };
+  const write: MemberSet = access === "write_ignore" ? { ...strict, sloppy: true } : strict;
+  return [...spelled, ...namedWrite(b, write, constant, instr.result!)];
+}
+
+/** The read of the constant key `name` off a receiver of one of `receiverKinds`. */
+function constantRead(
+  b: MemberAccessBuilders,
+  instr: MemberGet,
+  name: string,
+  result: IrValueId,
+  receiverKinds = b.kindsOf(instr.recv),
+): IrInstr[] {
   // (#7561) A wrapper constructor's, (#7352) Array's, (#7574) Object's or (#7557) Function's `prototype` is read only
   // and non-configurable: the realm's prototype object.
   const ctor = realmConstructorOf(instr.recv, b.definitions);
@@ -508,7 +542,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   };
   const site = readSite(b, instr);
   const access = errorStatic ? errorStaticRead(b, site, plain) : plain;
-  const kinds: readonly CarrierKind[] = ctor === undefined ? b.kindsOf(instr.recv) : ["function"];
+  const kinds: readonly CarrierKind[] = ctor === undefined ? receiverKinds : ["function"];
   const element = constantIndex(b, name);
   if (element) {
     // (#8552) Only a primitive's realm object reads an element by its key: the primitive is the receiver.
@@ -636,8 +670,23 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
   const site = writeSite(b, member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, b.fresh());
+  if (!sharesNamed(b, member.recv, constant.name)) return namedWrite(b, member, constant);
+  const access: NamedAccess = { access: member.sloppy ? "write_ignore" : "write_throw", name: constant.name };
+  return ordinaryOrShared(b, member, access, [member.recv, member.value], b.fresh(), (r) =>
+    namedWrite(b, member, constant, r, ["object"]),
+  );
+}
+
+/** The write of a constant key off a receiver of one of `receiverKinds`. */
+function namedWrite(
+  b: MemberAccessBuilders,
+  member: MemberSet,
+  constant: ConstantKey,
+  result = b.fresh(),
+  receiverKinds = b.kindsOf(member.recv),
+): IrInstr[] {
   const { property, instrs } = constantProperty(b, constant);
-  return [...instrs, ...constantWrite(b, member, constant.name, property)];
+  return [...instrs, ...constantWrite(b, member, constant.name, property, result, receiverKinds)];
 }
 
 /** The well-known symbol the key of `site` is defined as, if any. */
@@ -786,8 +835,15 @@ function settleWrite(
   ];
 }
 
-/** The write of the constant key `name`, which names `property`. */
-function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, property: PropertyName): IrInstr[] {
+/** The write of the constant key `name`, which names `property`, off a receiver of one of `kinds`, into `result`. */
+function constantWrite(
+  b: MemberAccessBuilders,
+  instr: MemberSet,
+  name: string,
+  property: PropertyName,
+  result: IrValueId,
+  kinds: readonly CarrierKind[],
+): IrInstr[] {
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   const site = writeSite(b, instr);
   const readOnly = (kind: CarrierKind): PropertyError => ({ access: "assign", kind, name });
@@ -828,8 +884,6 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
       return [...instrs, ...write];
     },
   };
-  const result = b.fresh();
-  const kinds = b.kindsOf(instr.recv);
   // Only the native realm provides the ordinary-carrier test. Keep arguments on the function-specific path.
   if (
     !b.propertyReadBase ||
@@ -1335,95 +1389,6 @@ export function accessSymbolKey(
       resultType,
     ),
   ];
-}
-
-/**
- * A built-in object `id` whose own property under the access's Symbol key the realm left out; `omits` where the key is
- * known only at run time: the symbols it left out there.
- */
-interface UnheldOwner {
-  readonly id: string;
-  readonly omits?: readonly WellKnownSymbolName[];
-}
-
-/** Every object that leaves out a well-known symbol's property, with the symbols it leaves out. */
-function omittedSymbols(b: MemberAccessBuilders): readonly UnheldOwner[] {
-  const entries = [...b.unheldSymbolKeys];
-  return [...new Set(entries.flatMap(([, ids]) => ids))].map((id) => ({
-    id,
-    omits: entries.filter(([, ids]) => ids.includes(id)).map(([name]) => name),
-  }));
-}
-
-/** Whether the Symbol `key` is one of `names`, into the Boolean `result`. */
-const isOneOfSymbols =
-  (b: MemberAccessBuilders, instr: IrInstr, key: IrValueId, names: readonly WellKnownSymbolName[]): Arm =>
-  (result) =>
-    names.reduceRight<Arm>(
-      (otherwise, name) => (r) => {
-        const [symbol, same] = [b.fresh(), b.fresh()];
-        return [
-          ...wellKnownSymbol(b, name, symbol),
-          b.intrinsic(instr, "js.value.strict_eq", [key, symbol], same),
-          b.branch(same, (s) => [booleanConst(true, s)], otherwise, r, BOOLEAN),
-        ];
-      },
-      (r) => [booleanConst(false, r)],
-    )(result);
-
-/** `test` where `condition` holds, else false. */
-const onlyFor =
-  (b: MemberAccessBuilders, condition: Arm, test: Arm): Arm =>
-  (result) => {
-    const holds = b.fresh();
-    return [...condition(holds), b.branch(holds, test, (r) => [booleanConst(false, r)], result, BOOLEAN)];
-  };
-
-/**
- * {@link accessSymbolKey} past its identity-only walk: `ordinary`, unless the walk from the receiver reaches one of
- * `owners` before an own `key`, where the realm left out the property `spelled` names.
- */
-function unheldOwnersGuard(
-  b: MemberAccessBuilders,
-  { instr, recv, key, mode }: MemberSite,
-  spelled: string,
-  owners: readonly UnheldOwner[],
-  resultType: IrType,
-  ordinary: Arm,
-  abort: Abort,
-): Arm {
-  return owners.reduceRight<Arm>(
-    (otherwise, { id, omits }) =>
-      (s) => {
-        const reaches: Arm = (out) => keyPathReaches(b, recv, id, key, out);
-        const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[${spelled}]`, out);
-        const unheld = (out: IrValueId) => {
-          if (mode.kind !== "write") return missing(out);
-          // A writable inherited iterator permits a new own property. If a projected property above
-          // the missing descriptor would intercept [[Set]], the ordinary kernel cannot perform that write.
-          const [proto, same, found] = [b.fresh(), b.fresh(), b.fresh()];
-          return [
-            ...b.realmIntrinsic(id, proto),
-            b.intrinsic(instr, "js.value.strict_eq", [recv, proto], same),
-            b.branch(
-              same,
-              missing,
-              (t) => [
-                realmCall("js.object.has", [recv, key], found),
-                b.branch(found, missing, ordinary, t, resultType),
-              ],
-              out,
-              resultType,
-            ),
-          ];
-        };
-        const answers = b.fresh();
-        // Few keys are one of these symbols, and to compare costs less than the walk.
-        const left = omits === undefined ? reaches : onlyFor(b, isOneOfSymbols(b, instr, key, omits), reaches);
-        return [...left(answers), b.branch(answers, unheld, otherwise, s, resultType)];
-      },
-    ordinary,
-  );
 }
 
 /**

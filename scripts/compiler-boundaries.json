@@ -9170,6 +9170,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-unheld-symbol-owners.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/dynamic/guarded-keys.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
