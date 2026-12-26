@@ -7,6 +7,8 @@ import { type Token, tokenize, unescaped } from "./tokens.js";
 /** The loosest first. `**` binds tighter than a sign on its left and is read by itself. */
 const ARITHMETIC: readonly ReadonlySet<string>[] = [new Set(["+", "-"]), new Set(["*", "/", "//", "%"])];
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<", "<=", ">", ">=", "is"]);
+/** What engines let one instruction take off the stack. */
+const MAX_ELEMENTS = 10_000;
 const KEYWORDS: ReadonlySet<string> = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield True False None".split(
     " ",
@@ -201,12 +203,12 @@ export class ExpressionParser {
         }
         break;
       case "operator":
-        if (token.text === "[")
-          return {
-            kind: "list",
-            elements: this.listUntil("]", () => this.expression()),
-            position,
-          };
+        if (token.text === "[") {
+          const elements = this.listUntil("]", () => this.expression());
+          if (elements.length > MAX_ELEMENTS)
+            refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, { position });
+          return { kind: "list", elements, position };
+        }
         if (token.text === "(") {
           const inner = this.expression();
           if (this.at(",")) refuse("tuples are not supported", this.token);
