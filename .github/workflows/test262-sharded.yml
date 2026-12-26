@@ -1457,9 +1457,9 @@ jobs:
           const cells = run ? lanes.map(({ target }) => ({ compilerPath: 'ir', target, scope, edition, chunks })) : [];
           console.log(JSON.stringify({ run, cells, promotion: false }));
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
-          // A full run costs the queue the same runner-minutes at any width, so it is a short burst (#9061).
-          // It leaves 20 of the ~120 runners to the short jobs the queue also waits for.
-          const maxParallel = scope === 'edition' ? chunks : 100;
+          // (#9811) A full run takes 54 to 108 runner-hours since it measures linear memory too. At any width near the
+          // ~120 runners it stops the merge queue for an hour or two, so it leaves the queue two thirds of them.
+          const maxParallel = scope === 'edition' ? chunks : 40;
           const { appendFileSync } = await import('node:fs');
           appendFileSync(process.env.GITHUB_OUTPUT,
             `run=${run}\nlinear=${linear ? '1' : ''}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\neditions=${editions}\nreuse_run=${reuseRun}\nlanes=${JSON.stringify(lanes)}\n`);
