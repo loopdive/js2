@@ -308,14 +308,20 @@ export class AbstractObject {
 
   /** Whether an object that inherits from this one can find something here under `name`. */
   offers(name: string): boolean {
-    return this.stores(name) || this.isFixed(name) || this.shape.inherent?.(name) !== undefined;
-  }
-
-  /** Whether something was stored in the object itself that can be found under `name`. */
-  stores(name: string): boolean {
+    const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);
     const unspelled = isIndexName(name) ? [this.#others, this.elements] : [this.#others];
     const others = unspelled.some(({ types, open }) => types.size > 0 || open !== undefined);
-    return others || this.#properties.get(name) !== undefined || this.#hasAccessor(name);
+    return isStored || others || this.shape.inherent?.(name) !== undefined;
+  }
+
+  /** Whether a store or `delete` changes what the object itself has under `name` from the start. */
+  isChanged(name: string): boolean {
+    return this.#properties.get(name) !== undefined || this.#hasAccessor(name) || this.isRemoved(name);
+  }
+
+  /** The same of what this object inherits from. */
+  inheritsChanged(name: string): boolean {
+    return [...this.chain()].some((above) => above !== this && above.isChanged(name));
   }
 
   /** Code outside the file has it, so what happens to `anyHandedOut` can happen to it. */
