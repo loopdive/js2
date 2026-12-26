@@ -6,8 +6,8 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { unlessProxy } from "./proxy-target-checks.js";
-import { getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { type Arm, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, statementIf } from "./dynamic-value-types.js";
@@ -60,10 +60,10 @@ function byMatchProperty(
   result: IrValueId,
 ): IrInstr[] {
   const object = holdsObject(b, instr, value);
-  const read = (held: IrValueId): Arm => {
+  const read: Arm = (r) => {
     const [matcher, truth, absent, slot] = Array.from({ length: 4 }, b.fresh);
-    return (r) => [
-      ...getSymbolProperty(b, instr, "IsRegExp", held, "match")(matcher),
+    return [
+      ...getSymbolProperty(b, instr, "IsRegExp", value, "match")(matcher),
       b.intrinsic(instr, "js.value.to_boolean", [matcher], truth),
       ...b.anyKind(instr, ["undefined"], matcher, absent),
       { kind: "binary", op: "i32.and", lhs: absent, rhs: branded, result: slot, resultType: BOOLEAN },
@@ -73,13 +73,7 @@ function byMatchProperty(
   return [
     ...(holdsFamily(b.program, "regexp") ? isRealmRegExp(b, instr, value, branded) : [booleanConst(false, branded)]),
     ...object.instrs,
-    b.branch(
-      object.cond,
-      unlessProxy(b, instr, value, "IsRegExp of a Proxy", read, BOOLEAN),
-      (r) => [booleanConst(false, r)],
-      result,
-      BOOLEAN,
-    ),
+    b.branch(object.cond, read, (r) => [booleanConst(false, r)], result, BOOLEAN),
   ];
 }
 
@@ -124,7 +118,7 @@ export function requireGlobal(
   if (!mayBeRegExp(b, regexp)) return [];
   const [branded, matches, flags, missing, text] = Array.from({ length: 5 }, b.fresh);
   const refuse = (message: string) => typeError({ ...b, carrier: CARRIER }, `${method}: ${message}`);
-  const read = getNamed(b, regexp, "flags", flags);
+  const read = getNamedOf(b, regexp, "flags", flags);
   const converted = argumentString(b, instr, flags, text);
   const global = holdsLiteral(b, converted, text, "g");
   return [

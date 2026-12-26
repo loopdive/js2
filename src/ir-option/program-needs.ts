@@ -15,6 +15,7 @@ import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
 import { isTypeScriptName, ownSources } from "./javascript-program.js";
 import { isGuarded, valueSymbol } from "./name-reads.js";
 import { isBareProcess, type SystemUse } from "./system-program.js";
+import { isWebgpuName, type WebgpuUse } from "./webgpu-program.js";
 
 /** What a program asks for, in words, and the first place that does. */
 export interface ProgramNeed {
@@ -125,14 +126,20 @@ function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | und
   return isOwnMember ? `'${name.text}.${parent.name.text}'` : undefined;
 }
 
+/** The libraries that a command has, each where the program uses it. */
+export interface CommandLibraries {
+  readonly system?: SystemUse;
+  readonly webgpu?: WebgpuUse;
+}
+
 /**
- * The needs, each once. `joined` names the globals that the program gets from its page, and from a library, and `system`
- * what a command gets of `process` and `node:fs`.
+ * The needs, each once. `joined` names the globals that the program gets from its page, and from a library, and the
+ * libraries what a command gets of `process`, `node:fs` and WebGPU.
  */
 export function programNeeds(
   ast: MultiTypedAST,
   joined: { readonly page?: ReadonlySet<string>; readonly library?: readonly string[] },
-  system: SystemUse | undefined,
+  { system, webgpu }: CommandLibraries,
 ): ProgramNeed[] {
   const { sourceFiles, checker } = ast;
   const own = new Set(sourceFiles);
@@ -172,7 +179,7 @@ export function programNeeds(
       // A property of `globalThis` has no symbol: the page's globals are names only.
       const isOfPage = symbol !== undefined && joined.page?.has(node.text) === true;
       const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
-      const isServed = system !== undefined && isBareProcess(node);
+      const isServed = (system && isBareProcess(node)) || (webgpu && isWebgpuName(node));
       if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node, checker))
         add({ what, at: node });
     }
@@ -181,7 +188,7 @@ export function programNeeds(
         missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
-  system?.missing.forEach(add);
+  for (const library of [system, webgpu]) library?.missing.forEach(add);
   for (const file of ownSources(ast)) {
     missingModules(file, checker, system).forEach(add);
     visit(file);

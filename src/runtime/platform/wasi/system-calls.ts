@@ -164,18 +164,23 @@ export function systemBodies(
     ...(passBy && name === "poll_oneoff" ? timePassed(passBy) : []),
   ];
   const address: Instr[] = [localGet(0), { op: "i32.trunc_sat_f64_s" }];
+  const loaded = (op: "i32.load8_u" | "i32.load"): Instr[] => [
+    ...address,
+    { op, align: 0, offset: 0 },
+    { op: "f64.convert_i32_u" },
+  ];
+  const stored = (op: "i32.store8" | "i32.store"): Instr[] => [
+    ...address,
+    localGet(1),
+    { op: "i32.trunc_sat_f64_u" },
+    { op, align: 0, offset: 0 },
+    { op: "f64.const", value: 0 },
+  ];
   return new Map<SystemContract, Instr[]>([
     ...SYSTEM_HOST_CALLS.map((name) => [systemContract(name), asked(name)] as const),
-    [systemContract("load"), [...address, { op: "i32.load8_u", align: 0, offset: 0 }, { op: "f64.convert_i32_u" }]],
-    [
-      systemContract("store"),
-      [
-        ...address,
-        localGet(1),
-        { op: "i32.trunc_sat_f64_s" },
-        { op: "i32.store8", align: 0, offset: 0 },
-        { op: "f64.const", value: 0 },
-      ],
-    ],
+    [systemContract("load"), loaded("i32.load8_u")],
+    [systemContract("load_word"), loaded("i32.load")],
+    [systemContract("store"), stored("i32.store8")],
+    [systemContract("store_word"), stored("i32.store")],
   ]);
 }

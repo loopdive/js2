@@ -3,13 +3,12 @@
  * (#7732) The BigInt family on the dynamic-value legalization: `BigInt(v)` (§21.2.1.1), thisBigIntValue's two methods
  * (§21.2.3.3, §21.2.3.4) and a BigInt's ToString. A BigInt's carrier is the realm's canonical narrow or wide one
  * (`native-bigint.ts`); its parse and format are the realm's exact rows (`js.object.bigint-from-string`,
- * `js.object.bigint-to-string`).
+ * `js.object.bigint-from-number`, `js.object.bigint-to-string`).
  *
  * `BigInt(v)` takes `v` by its kind: a string is StringToBigInt (a SyntaxError where the realm answers null), a number
  * or a Boolean NumberToBigInt (a RangeError for a non-integral one; a Boolean is 0 or 1), a BigInt itself, `undefined`
  * and `null` the TypeError, an object its ToPrimitive(v, number), but in a program that refuses that conversion
- * (`namesUnheldSymbol`) the run-time abort. An integral number outside the narrow carrier has no exact producer: the
- * run-time abort. `new BigInt(v)` is the TypeError (step 1).
+ * (`namesUnheldSymbol`) the run-time abort. `new BigInt(v)` is the TypeError (step 1).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
@@ -33,7 +32,6 @@ export const BIGINT_TO_NUMBER = "Cannot convert a BigInt value to a number";
 export const BIGINT_ABORT = {
   represented: "a BigInt in a parameter or result the compiler represents as a Number",
   object: "BigInt(v) of an object in a program that names 'Symbol'",
-  wide: "BigInt(v) of an integral number outside the narrow carrier [-2^63, 2^63)",
 } as const;
 
 /** The exact format of the BigInt `value` in the f64 radix `radix` (2–36), a carrier, into `result`. */
@@ -115,24 +113,7 @@ function fromNumber(
       },
       r,
     );
-  // The narrow carrier holds [-2^63, 2^63).
-  const convert: Arm = (r) => {
-    const [low, high, atLeast, below, narrow] = Array.from({ length: 5 }, b.fresh);
-    return [
-      numberConst(-(2 ** 63), low),
-      numberConst(2 ** 63, high),
-      booleanOf("f64.le", low, x, atLeast),
-      booleanOf("f64.lt", x, high, below),
-      booleanOf("i32.and", atLeast, below, narrow),
-      b.branch(
-        narrow,
-        (s) => [realmCall("js.object.bigint-from-number", [x], s)],
-        (s) => b.abort(instr, BIGINT_ABORT.wide, s),
-        r,
-        CARRIER,
-      ),
-    ];
-  };
+  const convert: Arm = (r) => [realmCall("js.object.bigint-from-number", [x], r)];
   return [
     b.intrinsic(instr, "js.number.unbox", [value], x),
     { kind: "unary", op: "f64.floor", rand: x, result: floor, resultType: F64 },
