@@ -6,7 +6,7 @@
  */
 import { outermostTransparent } from "./transparent-expressions.js";
 import { storesRightOperand } from "./binding-writes.js";
-import { phase1PropertyName } from "./property-key-fold.js";
+import { phase1PropertyName, setsLiteralPrototype } from "./property-key-fold.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -166,7 +166,11 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   if (ts.isShorthandPropertyAssignment(parent) && parent.objectAssignmentInitializer === node) {
     return parent.name.text;
   }
-  if (ts.isPropertyAssignment(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
+  if (ts.isPropertyAssignment(parent) && parent.initializer === node) {
+    // The predicate would narrow `parent` to nothing in the other arm.
+    const isPrototype: boolean = setsLiteralPrototype(parent);
+    return isPrototype ? "" : propertyKeyFunctionName(parent.name);
+  }
   if (ts.isPropertyDeclaration(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
   if (
     ts.isBinaryExpression(parent) &&

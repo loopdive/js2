@@ -191,7 +191,7 @@ export function buildOwnKeyListDefinition(
           { op: "if", blockType: empty, then: enumerableOnly ? enumerable() : append() },
         ];
   const globalObject = d.keys === "symbols" ? undefined : d.globalObject;
-  const walked = { keys, key, ...(enumerableOnly ? { word } : {}) };
+  const walked = { keys, index, key, ...(enumerableOnly ? { word } : {}) };
   return {
     locals: [
       { name: "keys", type: { kind: "externref" } },
@@ -223,7 +223,7 @@ export function buildOwnKeyListDefinition(
             ]),
           ]
         : []),
-      ...eachOwnKey(d, [get(0)], { index, ...walked }, listed()),
+      ...eachOwnKey(d, [get(0)], walked, listed()),
       get(array),
     ],
   };
