@@ -640,7 +640,6 @@ export function lowerIrFunctionBody<S, Slot>(
   // those calls. This keeps the f64-rhs slot reusable for legacy paths
   // and avoids type-mismatched local stores. Both slots are allocated
   // lazily on first use of their type.
-  let jsBitwiseRhsIdxF64: number | null = null;
   let jsBitwiseRhsIdxI32: number | null = null;
   let jsBitwiseTmpIdx: number | null = null;
   let mathMinMaxScratch: WasmMathMinMaxScratch | null = null;
@@ -702,10 +701,6 @@ export function lowerIrFunctionBody<S, Slot>(
     vecElementScratch.set(key, idx);
     return idx;
   };
-  // #3733 — tmp-only accessor, split out of `ensureJsBitwiseScratch` so the
-  // `x | 0` / `x ^ 0` zero-operand fast path below (which needs only the
-  // ToInt32 scratch, not an rhs-holding slot) doesn't allocate an unused
-  // rhs local on every call.
   const ensureJsBitwiseTmp = (): number => {
     if (jsBitwiseTmpIdx === null) {
       jsBitwiseTmpIdx = func.params.length + locals.length;
@@ -741,18 +736,6 @@ export function lowerIrFunctionBody<S, Slot>(
       locals.push({ name: "$js_bitwise_rhs_i32", type, logicalType: { kind: "val", val: type } });
     }
     return jsBitwiseRhsIdxI32;
-  };
-  const ensureJsBitwiseScratch = (rhsIsI32: boolean): { rhs: number; tmp: number } => {
-    const tmp = ensureJsBitwiseTmp();
-    if (rhsIsI32) {
-      return { rhs: ensureJsBitwiseRhsI32(), tmp };
-    }
-    if (jsBitwiseRhsIdxF64 === null) {
-      jsBitwiseRhsIdxF64 = func.params.length + locals.length;
-      const type: ValType = { kind: "f64" };
-      locals.push({ name: "$js_bitwise_rhs", type, logicalType: { kind: "val", val: type } });
-    }
-    return { rhs: jsBitwiseRhsIdxF64, tmp };
   };
   const ensureMathMinMaxScratch = (): WasmMathMinMaxScratch => {
     if (mathMinMaxScratch === null) {
@@ -1317,7 +1300,6 @@ export function lowerIrFunctionBody<S, Slot>(
     ctrlStack,
     dynamicScratch,
     ensureJsBitwiseTmp,
-    ensureJsBitwiseScratch,
     ensureJsBitwiseRhsI32,
     ensureJsBitwiseI64Scratch,
     ensureMathMinMaxScratch,

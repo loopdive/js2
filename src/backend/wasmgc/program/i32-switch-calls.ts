@@ -7,6 +7,7 @@ import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-recor
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { readsLocal as local } from "./operand-start.js";
 import {
   guardedBridge,
   remapReceiverLocals,
@@ -17,13 +18,28 @@ import {
 type Direct = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
 type Target = (op: NeutralInstr | undefined) => number | undefined;
 const I32 = { kind: "i32" } as const;
-const local = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
 
 function switchesOn(ops: NeutralInstr[], key: number): boolean {
   while (ops[0]?.op === "block" && ops[0].blockType.kind === "empty") ops = ops[0].body;
   if (!local(ops[0], key)) return false;
   const branch = ops[1]?.op === "i32.const" && ops[2]?.op === "i32.sub" ? ops[3] : ops[1];
   return branch?.op === "br_table" && branch.targets.length >= 4;
+}
+
+/** How many instructions {@link switchKey} spans. */
+export const SWITCH_KEY_LENGTH = 11;
+
+/** What turns the f64 on the stack into the key of a `switch` over integers: `miss`, which no case has, for any other. */
+export function switchKey(ops: readonly NeutralInstr[], start: number) {
+  const [number, read, trunc, integer, value, miss, lhs, rhs, promote, exact, select] = ops.slice(
+    start,
+    start + SWITCH_KEY_LENGTH,
+  );
+  if (number?.op !== "local.set" || !local(read, number.index) || trunc?.op !== "i32.trunc_sat_f64_s") return;
+  if (integer?.op !== "local.set" || !local(value, integer.index) || miss?.op !== "i32.const") return;
+  if (!local(lhs, number.index) || !local(rhs, integer.index) || promote?.op !== "f64.convert_i32_s") return;
+  if (exact?.op !== "f64.eq" || select?.op !== "select") return;
+  return { number, integer, miss: miss.value };
 }
 
 /** Authenticate the entire Number-only selector. The body must not observe its temporary Locals. */
@@ -48,27 +64,12 @@ function switchEntry(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, calls: Ta
     !switchesOn(ops.slice(10), copyKey.index)
   )
     return;
-  const [from, number, readNumber, trunc, integer, value, fallback, lhs, rhs, promote, exact, select, store] =
-    check.then;
-  if (
-    check.then.length !== 13 ||
-    !local(from, payload.index) ||
-    number?.op !== "local.set" ||
-    !local(readNumber, number.index) ||
-    trunc?.op !== "i32.trunc_sat_f64_s" ||
-    integer?.op !== "local.set" ||
-    !local(value, integer.index) ||
-    fallback?.op !== "i32.const" ||
-    fallback.value !== miss.value ||
-    !local(lhs, number.index) ||
-    !local(rhs, integer.index) ||
-    promote?.op !== "f64.convert_i32_s" ||
-    exact?.op !== "f64.eq" ||
-    select?.op !== "select" ||
-    store?.op !== "local.set" ||
-    store.index !== key.index
-  )
-    return;
+  const from = check.then[0];
+  const found = switchKey(check.then, 1);
+  const store = check.then[1 + SWITCH_KEY_LENGTH];
+  if (check.then.length !== 2 + SWITCH_KEY_LENGTH || !local(from, payload.index) || found?.miss !== miss.value) return;
+  if (store?.op !== "local.set" || store.index !== key.index) return;
+  const { number, integer } = found;
 
   const prefix = ops.slice(0, 8);
   const suffix = ops.slice(8);

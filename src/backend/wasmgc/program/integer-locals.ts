@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9614) A local that holds an f64 although an i32 says the same: one that is read only as an index, and one that gets
-// nothing but small constants, such as the length of a character.
+// (#9614, #9673) A local that holds an f64 although an i32 says the same: one that is read only as an index or only by bitwise
+// operations, and one that gets nothing but small constants, such as the length of a character.
 import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { int32CoercionEnd } from "../lowering/wasm-int32-coercion.js";
+import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { projectionRewriter } from "./closed-projection.js";
+import { readsLocal } from "./operand-start.js";
 
 type Ops = readonly NeutralInstr[];
 
@@ -51,9 +54,18 @@ function targetOf(ops: Ops, i: number, target: number | undefined): number | und
   return next ? (next.op === "local.set" ? next.index : undefined) : target;
 }
 
+/** What turns the f64 before `start` into an i32: an index, or the operand of a bitwise operation. */
+function conversionAt(ops: Ops, start: number): Ops | undefined {
+  if (ops[start]?.op === "i32.trunc_sat_f64_s") return ops.slice(start, start + 1);
+  const end = int32CoercionEnd(ops, start);
+  return end === undefined ? undefined : ops.slice(start, end + 1);
+}
+
 /** The f64 locals of `fn` that an i32 can replace. */
 function integerCandidates(fn: WasmFunction<NeutralInstr>, params: number) {
   const f64s = new Set(fn.locals.flatMap(({ type }, i) => (type.kind === "f64" ? [params + i] : [])));
+  /** The conversion that all reads of a local go through. */
+  const conversions = new Map<number, Ops>();
   const indices = new Set(f64s);
   const choices = new Set(f64s);
   const visits = new Map<Ops, number>();
@@ -71,22 +83,44 @@ function integerCandidates(fn: WasmFunction<NeutralInstr>, params: number) {
       if (!before && isIdlePair(ops, i, target)) break;
       if (op.op === "local.tee" || (before && (op.op === "local.get" || op.op === "local.set"))) exclude(op.index);
       if (op.op === "local.set" && !isChoice(ops[i - 1])) choices.delete(op.index);
-      if (op.op === "local.get" && ops[i + 1]?.op !== "i32.trunc_sat_f64_s") indices.delete(op.index);
+      if (op.op === "local.get" && indices.has(op.index)) {
+        const conversion = conversionAt(ops, i + 1);
+        const known = conversions.get(op.index) ?? conversion;
+        if (conversion && conversion.length === known!.length) conversions.set(op.index, conversion);
+        else indices.delete(op.index);
+      }
       walkChildren(op, (child) => visit(child, targetOf(ops, i, target)));
     }
   };
   if (f64s.size) visit(fn.body, undefined);
-  return { indices, choices };
+  for (const local of conversions.keys()) if (!indices.has(local) || choices.has(local)) conversions.delete(local);
+  return { conversions, choices };
+}
+
+/** `fn` without the f64 locals that only pass a value on: `local.set x; local.get x`, with no other read of `x`. */
+function withoutRelays(fn: WasmFunction<NeutralInstr>, params: number): WasmFunction<NeutralInstr> {
+  const reads = new Map<number, number>();
+  walkInstructionDag(fn.body, (op) => {
+    if (op.op === "local.get" && fn.locals[op.index - params]?.type.kind === "f64")
+      reads.set(op.index, (reads.get(op.index) ?? 0) + 1);
+  });
+  const isRelay = (write: NeutralInstr | undefined, read: NeutralInstr | undefined) =>
+    write?.op === "local.set" && readsLocal(read, write.index) && reads.get(write.index) === 1;
+  const rewrite = projectionRewriter((ops, child) =>
+    ops.flatMap((op, i) => (isRelay(op, ops[i + 1]) || isRelay(ops[i - 1], op) ? [] : [rewriteChildren(op, child)])),
+  );
+  return { ...fn, body: rewrite(fn.body) };
 }
 
 /** `choices` are the locals that hold one of some small constants, now as an i32. */
 export function integerLocals(
-  fn: WasmFunction<NeutralInstr>,
+  source: WasmFunction<NeutralInstr>,
   params: number,
 ): { readonly fn: WasmFunction<NeutralInstr>; readonly choices: ReadonlySet<number> } {
-  const { indices, choices } = integerCandidates(fn, params);
-  if (!indices.size && !choices.size) return { fn, choices };
-  const isInteger = (local: number) => indices.has(local) || choices.has(local);
+  const fn = withoutRelays(source, params);
+  const { conversions, choices } = integerCandidates(fn, params);
+  if (!conversions.size && !choices.size) return { fn, choices };
+  const isInteger = (local: number) => conversions.has(local) || choices.has(local);
   const memo = new Map<Ops, NeutralInstr[]>();
   const rewrite = (ops: NeutralInstr[], target: number | undefined): NeutralInstr[] => {
     const known = memo.get(ops);
@@ -97,10 +131,11 @@ export function integerLocals(
       const op = ops[i]!;
       if (isIdlePair(ops, i, target) && isInteger(target!)) break;
       if (op.op === "local.set" && choices.has(op.index)) out.push(asInteger(out.pop()!), op);
-      else if (op.op === "local.set" && indices.has(op.index)) out.push({ op: "i32.trunc_sat_f64_s" }, op);
+      else if (op.op === "local.set" && conversions.has(op.index)) out.push(...conversions.get(op.index)!, op);
       else if (op.op === "local.get" && isInteger(op.index)) {
         out.push(get(op.index));
-        if (ops[i + 1]?.op === "i32.trunc_sat_f64_s") i++;
+        const conversion = conversionAt(ops, i + 1);
+        if (conversion) i += conversion.length;
         else out.push({ op: "f64.convert_i32_s" });
       } else out.push(rewriteChildren(op, (child) => rewrite(child, targetOf(ops, i, target))));
     }

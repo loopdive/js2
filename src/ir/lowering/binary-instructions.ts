@@ -5,7 +5,7 @@
 import type { BackendEmitter } from "../backend/emitter.js";
 import { emitWasmInt32Coercion, type WasmInt32CoercionScratch } from "../backend/wasm-int32-coercion.js";
 import { NUMBER_OPERATORS, type WordOperation } from "../core/number-operators.js";
-import { type IrInstr, type IrType, asVal } from "../nodes.js";
+import { type IrInstr, type IrType, type IrValueId, asVal } from "../nodes.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
 
@@ -17,7 +17,7 @@ import type { IrBodyLoweringContext } from "./body-context.js";
  *
  * This mirrors the legacy `emitToInt32` helper in
  * `src/codegen/binary-ops.ts:1973`. It needs a single f64 scratch
- * local (passed in `tmpLocalIdx`) to duplicate the truncated value
+ * local (from `allocF64Scratch`) to duplicate the truncated value
  * for the modulo-2^32 reduction step.
  *
  * Sequence:
@@ -49,7 +49,7 @@ import type { IrBodyLoweringContext } from "./body-context.js";
 function emitJsToInt32<S>(
   emitter: BackendEmitter<S>,
   out: S,
-  tmpLocalIdx: number,
+  allocF64Scratch: () => number,
   allocI64Scratch: () => WasmInt32CoercionScratch,
 ): void {
   if (Array.isArray(out)) {
@@ -57,6 +57,7 @@ function emitJsToInt32<S>(
     emitWasmInt32Coercion(wasmOut, allocI64Scratch());
     return;
   }
+  const tmpLocalIdx = allocF64Scratch();
   // Stack: [f64]
   emitter.emitUnary("f64.trunc", out);
   // Stack: [f64_trunc]
@@ -93,41 +94,20 @@ export function emitBinaryInstr<S>(instr: BinaryInstr, ctx: IrBodyLoweringContex
  * stays one, so a chain of these operators computes in i32 (#1126).
  */
 function emitWordOperation<S>(instr: BinaryInstr, word: WordOperation, ctx: IrBodyLoweringContext<S>, out: S): void {
-  const {
-    emitter,
-    emitValue,
-    coerceToF64ForBitwise,
-    tryTypeOf,
-    tryConstOf,
-    ensureJsBitwiseTmp,
-    ensureJsBitwiseScratch,
-    ensureJsBitwiseI64Scratch,
-  } = ctx;
+  const { emitter } = ctx;
   const isI32 = (type: IrType | null): boolean => type !== null && asVal(type)?.kind === "i32";
-  const lhsIsI32 = isI32(tryTypeOf(instr.lhs));
-  const rhsIsI32 = isI32(tryTypeOf(instr.rhs));
-
-  emitValue(instr.lhs, out);
-  if (lhsIsI32 && rhsIsI32) {
-    emitValue(instr.rhs, out);
-    emitter.emitI32Bitwise(word, out);
-  } else if ((word === "i32.or" || word === "i32.xor") && tryConstOf(instr.rhs) === 0) {
-    // `x | 0` is how a program says ToInt32, and 0 changes no bit in `x ^ 0` either (#3733).
-    if (!lhsIsI32) {
-      coerceToF64ForBitwise(instr.lhs, out);
-      emitJsToInt32(emitter, out, ensureJsBitwiseTmp(), ensureJsBitwiseI64Scratch);
-    }
-  } else {
+  // Each operand is converted as soon as it is there: next to its operand, the conversion can use what that knows.
+  const emitWord = (operand: IrValueId): void => {
+    ctx.emitValue(operand, out);
+    if (isI32(ctx.tryTypeOf(operand))) return;
     // ToInt32 takes an f64 (#1303).
-    if (!lhsIsI32) coerceToF64ForBitwise(instr.lhs, out);
-    emitValue(instr.rhs, out);
-    if (!rhsIsI32) coerceToF64ForBitwise(instr.rhs, out);
-    // Wasm has no swap: the right operand waits in a local during ToInt32 of the left one.
-    const { rhs: rhsSlot, tmp: tmpSlot } = ensureJsBitwiseScratch(rhsIsI32);
-    emitter.emitLocalSet(rhsSlot, out);
-    if (!lhsIsI32) emitJsToInt32(emitter, out, tmpSlot, ensureJsBitwiseI64Scratch);
-    emitter.emitLocalGet(rhsSlot, out);
-    if (!rhsIsI32) emitJsToInt32(emitter, out, tmpSlot, ensureJsBitwiseI64Scratch);
+    ctx.coerceToF64ForBitwise(operand, out);
+    emitJsToInt32(emitter, out, ctx.ensureJsBitwiseTmp, ctx.ensureJsBitwiseI64Scratch);
+  };
+  emitWord(instr.lhs);
+  // `x | 0` is how a program says ToInt32, and 0 changes no bit in `x ^ 0` either (#3733).
+  if (!((word === "i32.or" || word === "i32.xor") && ctx.tryConstOf(instr.rhs) === 0)) {
+    emitWord(instr.rhs);
     emitter.emitI32Bitwise(word, out);
   }
   if (isI32(instr.resultType)) return;

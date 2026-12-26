@@ -7,8 +7,10 @@ import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { int32CoercionEnd } from "../lowering/wasm-int32-coercion.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { sameLocal } from "./operand-start.js";
+import { SWITCH_KEY_LENGTH, switchKey } from "./i32-switch-calls.js";
 import { integerLocals, isSmallConstant } from "./integer-locals.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
 
@@ -39,9 +41,19 @@ function smallOperand(ops: Ops, start: number, choices: ReadonlySet<number>) {
   return;
 }
 
-/** What the code at `start` does with an f64: an index, a comparison with a small integer, or a sum with one as a value. */
+/** The last position of the code at `start` that takes an f64 for the i32 it is, where it is one. */
+function integerUseEnd(ops: Ops, start: number): number | undefined {
+  if (ops[start]?.op === "i32.trunc_sat_f64_s") return start;
+  return int32CoercionEnd(ops, start) ?? (switchKey(ops, start) && start + SWITCH_KEY_LENGTH - 1);
+}
+
+/**
+ * What the code at `start` does with an f64: an index, a bitwise operation, the key of a `switch`, a comparison with a small
+ * integer, or a sum with one as a value.
+ */
 function useOf(ops: Ops, start: number, native: NumericProjection, choices: ReadonlySet<number>): Use | undefined {
-  if (ops[start]?.op === "i32.trunc_sat_f64_s") return { end: start, small: () => [], result: "i32" };
+  const integerEnd = integerUseEnd(ops, start);
+  if (integerEnd !== undefined) return { end: integerEnd, small: () => [], result: "i32" };
   const operand = smallOperand(ops, start, choices);
   if (!operand) return;
   const { end, load } = operand;
@@ -77,12 +89,26 @@ function isSumOfLocals(ops: Ops, start: number, native: NumericProjection): bool
   return sameLocal(a, left) && sameLocal(b, right) && unboxed && add?.op === "f64.add" && native.isBox(box);
 }
 
+const resultType = ({ result }: Pick<Use, "result">) => ({ kind: "val", type: { kind: result } }) as const;
+
 const isSmall = (number: NeutralInstr): NeutralInstr[] => [number, { op: "object.is", type: SMALL_INTEGER }];
 const unboxSmall = (number: NeutralInstr): NeutralInstr[] => [
   number,
   { op: "object.as", type: SMALL_INTEGER },
   { op: "integer.unbox" },
 ];
+
+/** The branch at `start` that reads a small integer as an f64, with the use of the f64 taken into its arms. */
+function useOfRead(ops: Ops, start: number, native: NumericProjection, choices: ReadonlySet<number>) {
+  const branch = ops[start];
+  if (branch?.op !== "if" || !branch.else) return;
+  const [unbox, convert] = branch.then.slice(-2);
+  if (unbox?.op !== "integer.unbox" || convert?.op !== "f64.convert_i32_s") return;
+  const use = useOf(ops, start + 1, native, choices);
+  if (!use) return;
+  const then = [...branch.then.slice(0, -1), ...use.small()];
+  return { end: use.end, branch: { ...branch, blockType: resultType(use), then, else: branch.else } };
+}
 
 interface Shortcut {
   readonly end: number;
@@ -123,22 +149,28 @@ function keepsSmallIntegers(
     for (let i = 0; i < ops.length; i++) {
       const [op, next] = [ops[i]!, ops[i + 1]];
       const toInteger = next?.op === "i32.trunc_sat_f64_s";
+      const integerEnd = op.op === "f64.convert_i32_s" ? integerUseEnd(ops, i + 1) : undefined;
+      const read = useOfRead(ops, i, native, choices);
       if (native.isCodeUnitAt(op) && (toInteger || native.isBox(next))) {
         out.push(native.codeUnitAs(toInteger ? "integer" : "box"));
         i++;
-      } else if (op.op === "f64.convert_i32_s" && toInteger) i++;
-      else {
+      } else if (integerEnd !== undefined) i = integerEnd;
+      else if (read) {
+        const { branch, end } = read;
+        out.push({ ...branch, else: [...child(branch.else), ...ops.slice(i + 1, end + 1)] });
+        i = end;
+      } else {
         const shortcut = shortcutAt(ops, i, native, choices);
         if (!shortcut) {
           out.push(rewriteChildren(op, child));
           continue;
         }
-        const { end, test, then, result } = shortcut;
+        const { end, test, then } = shortcut;
         // The matched code itself stays as it is: a second test in it would never find a small integer.
         const general = ops
           .slice(i, end + 1)
           .map((part) => (part.op === "if" && part.else ? { ...part, else: child(part.else) } : part));
-        out.push(...test, { op: "if", blockType: { kind: "val", type: { kind: result } }, then, else: general });
+        out.push(...test, { op: "if", blockType: resultType(shortcut), then, else: general });
         i = end;
       }
     }
