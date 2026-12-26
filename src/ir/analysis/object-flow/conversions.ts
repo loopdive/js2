@@ -15,7 +15,7 @@ export const NUMBERS: ReadonlySet<Key> = new Set(["length", "lastIndex"]);
 
 /** Functions that only hand their arguments on, keep them or compare them. For any other, all they get counts. */
 const KEEPS =
-  /^Function\.prototype\.(apply|bind|call)$|^Array\.(isArray|of)$|^Array\.prototype\.(at|concat|every|fill|filter|find|findIndex|forEach|includes|indexOf|lastIndexOf|map|pop|push|reduce|reduceRight|reverse|shift|slice|some|splice|unshift)$|^(Weak)?(Map|Set)(\.prototype\.(add|delete|get|has|set|forEach))?$|^Promise$|^Object\.is$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$|^Boolean$/;
+  /^Function\.prototype\.(apply|bind|call)$|^Array\.(isArray|of)$|^Array\.prototype\.(at|concat|every|fill|filter|find|findIndex|forEach|includes|indexOf|lastIndexOf|map|pop|push|reduce|reduceRight|reverse|shift|slice|some|splice|unshift)$|^(Weak)?(Map|Set)(\.prototype\.(add|delete|get|has|set|forEach))?$|^Promise$|^Object\.is$|^%TypedArray%\.prototype\.(every|filter|find|findIndex|findLast|findLastIndex|forEach|map|reduce|reduceRight|some)$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$|^Boolean$/;
 
 /** The position of the first argument that is an index, for those of them that take one. */
 const FIRST_INDEX: Readonly<Record<string, number>> = {

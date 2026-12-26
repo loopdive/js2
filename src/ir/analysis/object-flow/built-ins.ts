@@ -47,6 +47,7 @@ import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { STRINGS } from "./built-ins/strings.js";
+import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
 import { convertedBy } from "./conversions.js";
 import { engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
@@ -54,7 +55,7 @@ import type { Machine } from "./machine.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
-  /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice)$|^Promise\.(?!prototype\.catch)/;
+  /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice)$|^%TypedArray%\.(from|of)$|^%TypedArray%\.prototype\.(filter|map|slice|subarray)$|^(Shared)?ArrayBuffer\.prototype\.slice$|^Promise\.(?!prototype\.catch)/;
 
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
 const NOTHING_OF_ITS_OWN = /^Object\.prototype$/;
@@ -67,14 +68,19 @@ const PARENTS: Readonly<Record<string, string>> = {
   "GeneratorFunction.prototype.prototype": "Iterator",
   "AsyncGeneratorFunction.prototype.prototype": "AsyncIterator",
 };
-/** These constructors and their prototypes inherit from those of `Error`. */
-const ERROR_OF_A_KIND = /^(?:Aggregate|Eval|Range|Reference|Syntax|Type|URI)Error(?<suffix>(?:\.prototype)?)$/;
+/** These constructors inherit from another one, and their prototypes from that of the other. */
+const KINDS: readonly (readonly [of: string, kinds: RegExp])[] = [
+  ["Error", /^(?:Aggregate|Eval|Range|Reference|Syntax|Type|URI)Error(?<suffix>(?:\.prototype)?)$/],
+  ["%TypedArray%", /^(?:Big)?(?:Float|Int|Uint)\d+(?:Clamped)?Array(?<suffix>(?:\.prototype)?)$/],
+];
 
 /** What the built-in object at `path` inherits from; undefined for the end of the chain. */
 function parentOf(path: string): string | undefined {
   if (path === "Object.prototype") return undefined;
-  const error = ERROR_OF_A_KIND.exec(path);
-  if (error) return `Error${error.groups!.suffix}`;
+  for (const [of, kinds] of KINDS) {
+    const kind = kinds.exec(path);
+    if (kind) return of + kind.groups!.suffix;
+  }
   const isFunction = isEngineFunction(path) || path.endsWith("Function.prototype");
   const owner = PARENTS[path] ?? (isFunction && path !== "Function.prototype" ? "Function" : "Object");
   return `${owner}.prototype`;
@@ -82,6 +88,9 @@ function parentOf(path: string): string | undefined {
 
 /** Constructors that a call without `new` runs too, or runs alike. */
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
+
+/** What a getter of a container counts. */
+const COUNTS: ReadonlySet<string> = new Set(["size", "length", "byteLength", "byteOffset", "maxByteLength"]);
 
 /** Names that some hosts give the global object. */
 const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
@@ -109,8 +118,15 @@ export class BuiltIns {
   /** The iterators, with the generator behind each that has one. */
   readonly #iterators = new Map<AbstractObject, Generator | undefined>();
   readonly #rows = new Map<string, Row>(
-    [ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) => Object.entries(table)),
+    [ARRAYS, TYPED_ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) =>
+      Object.entries(table),
+    ),
   );
+  /** (#9765) The buffers that views are made on. */
+  readonly buffers: Cell;
+  /** What a method finds in a typed array whose buffer another function has shortened: undefined, where one can. */
+  readonly missing: Cell;
+
   constructor(
     readonly machine: Machine,
     readonly source: ts.SourceFile,
@@ -118,6 +134,8 @@ export class BuiltIns {
     readonly keysAt: (at: ts.Node | undefined, index: number, value: Known) => readonly Key[],
   ) {
     this.runs = new Runs(machine);
+    this.buffers = machine.cell();
+    this.missing = machine.cell();
     this.#isReentered = new Fact(machine.growth);
     for (const [result, owners] of RESULTS)
       for (const [owner, names] of Object.entries(owners))
@@ -321,7 +339,9 @@ export class BuiltIns {
 
   /** `size`, `flags`, …: accessors of a prototype. */
   #getter(path: string, name: string): Known {
-    if (name === "size") return NUMBER;
+    if (COUNTS.has(name)) return NUMBER;
+    // Without one to be on, a view makes its own.
+    if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.source)));
     if (path === "RegExp.prototype") return name === "source" || name === "flags" ? STRING : BOOLEAN;
     return open(`built-in property ${name}`, this.source, From.given);
   }
@@ -332,7 +352,7 @@ export class BuiltIns {
     if (!made) return { call, construct: call };
     return {
       call,
-      create: (at) => this.#make(path, made, at),
+      create: (at) => this.make(path, at),
       construct: (self, args, at) => {
         this.#convert(path, NONE, args, at);
         const call = { self, args, at, in: this };
@@ -341,8 +361,10 @@ export class BuiltIns {
     };
   }
 
-  #make(path: string, { makes, isIterable }: Constructor, at: ts.Node): AbstractObject {
-    return this.machine.objectAt(at, "new", { name: makes, prototype: this.prototype(path), isIterable });
+  /** The object that the constructor at `path` makes, without what it stores there. */
+  make(path: string, at: ts.Node): AbstractObject {
+    const { makes: name, isIterable, element } = constructorAt(path)!;
+    return this.machine.objectAt(at, `new ${path}`, { name, prototype: this.prototype(path), isIterable, element });
   }
 
   #fill({ fill }: Constructor, call: Call): Known {
@@ -369,7 +391,7 @@ export class BuiltIns {
     const made = global && constructorAt(path);
     if (made) {
       this.#convert(path, NONE, args, at);
-      const object = only(this.#make(path, made, at));
+      const object = only(this.make(path, at));
       const filled = { ...call, self: object };
       this.runs.run(`new ${path}`, filled, (each) => this.#fill(made, each));
       // `RegExp(r)` gives `r` itself.

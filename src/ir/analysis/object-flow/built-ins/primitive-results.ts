@@ -12,6 +12,8 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "String.prototype": "charCodeAt indexOf lastIndexOf localeCompare",
       "Date.prototype":
         "getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds setTime valueOf",
+      "%TypedArray%.prototype": "indexOf lastIndexOf",
+      "DataView.prototype": "getFloat16 getFloat32 getFloat64 getUint32",
       Date: "now parse UTC",
       Math: "abs acos acosh asin asinh atan atan2 atanh cbrt ceil cos cosh exp expm1 floor fround hypot log log10 log1p log2 max min pow random round sign sin sinh sqrt tan tanh trunc",
       Number: "parseFloat parseInt",
@@ -19,11 +21,12 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "": "Number parseFloat parseInt",
     },
   ],
-  [INT32, { Math: "clz32 imul" }],
+  [INT32, { Math: "clz32 imul", "DataView.prototype": "getInt8 getInt16 getInt32 getUint8 getUint16" }],
   [
     STRING,
     {
       "Array.prototype": "join toLocaleString",
+      "%TypedArray%.prototype": "join toLocaleString",
       "Function.prototype": "toString",
       "Object.prototype": "toString",
       "Error.prototype": "toString",
@@ -44,7 +47,9 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
     BOOLEAN,
     {
       "Array.prototype": "includes",
+      "%TypedArray%.prototype": "includes",
       Array: "isArray",
+      ArrayBuffer: "isView",
       "Map.prototype": "delete has",
       "Set.prototype": "delete has",
       "WeakMap.prototype": "delete has",
@@ -59,9 +64,20 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "": "Boolean isFinite isNaN",
     },
   ],
-  [UNDEFINED, { console: "debug error info log trace warn", "Map.prototype": "clear", "Set.prototype": "clear" }],
+  [
+    UNDEFINED,
+    {
+      console: "debug error info log trace warn",
+      "%TypedArray%.prototype": "set",
+      "DataView.prototype":
+        "setBigInt64 setBigUint64 setFloat16 setFloat32 setFloat64 setInt8 setInt16 setInt32 setUint8 setUint16 setUint32",
+      "SharedArrayBuffer.prototype": "grow",
+      "Map.prototype": "clear",
+      "Set.prototype": "clear",
+    },
+  ],
   [only("symbol"), { Symbol: "for", "": "Symbol" }],
-  [only("bigint"), { BigInt: "asIntN asUintN", "": "BigInt" }],
+  [only("bigint"), { BigInt: "asIntN asUintN", "DataView.prototype": "getBigInt64 getBigUint64", "": "BigInt" }],
   [only("number", "undefined"), { "String.prototype": "codePointAt" }],
   [only("string", "undefined"), { "String.prototype": "at" }],
 ];

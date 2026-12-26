@@ -112,7 +112,18 @@ describe("#8869 — the types of objects", () => {
     expect((await checkClaims(source)).wrong).toEqual([]);
   });
 
-  it.each(["built-ins", "calls", "everyday", "libraries", "methods", "numbers", "properties", "start-up", "layouts"])(
+  it.each([
+    "built-ins",
+    "calls",
+    "everyday",
+    "libraries",
+    "methods",
+    "numbers",
+    "properties",
+    "start-up",
+    "layouts",
+    "typed-arrays",
+  ])(
     "states no type that a value does not have: %s",
     async (file) => {
       const wrong: string[] = [];

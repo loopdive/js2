@@ -4,6 +4,7 @@
  * compiler asked TypeScript's inference before (`checker/flow-checker.ts`).
  */
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { isNumber, isPrimitive, type Known, type Type } from "../analysis/object-flow/known.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
@@ -25,11 +26,18 @@ const NOTHING_FOUND: FoundTypes = {
 
 export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
   if (!flow) return NOTHING_FOUND;
+  /** Whether an undefined that the expression gives can only be an element that is missing. */
+  const isValueOrMissing = (expression: ts.Expression): boolean => {
+    const node = skipOuterExpressions(expression);
+    if (ts.isElementAccessExpression(node) || !flow.expression(node).types.has("undefined")) return true;
+    if (ts.isConditionalExpression(node)) return isValueOrMissing(node.whenTrue) && isValueOrMissing(node.whenFalse);
+    return ts.isIdentifier(node) && startsWithValue(flow.declarationOf(node));
+  };
   const startsWithValue = (declaration: ts.Declaration | undefined): boolean =>
     declaration !== undefined &&
     ts.isVariableDeclaration(declaration) &&
     declaration.initializer !== undefined &&
-    !flow.expression(declaration.initializer).types.has("undefined");
+    isValueOrMissing(declaration.initializer);
   const mayTurnOutUndefined = (node: ts.Expression): boolean =>
     ts.isElementAccessExpression(node) || (ts.isIdentifier(node) && startsWithValue(flow.declarationOf(node)));
   return {

@@ -3,6 +3,7 @@
 // (#8869) What the functions of arrays give, store and call.
 import {
   BOOLEAN,
+  isArray,
   join,
   keep,
   type Known,
@@ -49,19 +50,26 @@ const copied =
   (call) =>
     call.in.array(call.at, elementsOf(call), added(call));
 
-/** The arrays among the values taken apart, as deep as they go. */
-function flattened(call: Call, values: Known): Known {
-  const { at, in: builtIns } = call;
-  const isArray = (type: Type): boolean => typeof type !== "string" && type.isIterable;
+/** An object can inherit from an array without being one. Typed arrays, Sets and `arguments` do not even that. */
+const canBeArray = (type: Type): boolean => typeof type !== "string" && type.inheritsFrom("Array.prototype");
+
+/** The values, and instead of each array what it holds. */
+const takenApart = ({ at, in: { machine } }: Call, values: Known): Known =>
+  join(
+    keep(values, (type) => !isArray(type)),
+    machine.iterate({ types: keep(values, canBeArray).types }, at),
+  );
+
+/** With a depth, any level of the arrays in arrays can be left. */
+function atAnyDepth(call: Call, values: Known): Known {
   const parts = [values];
   const seen = new Set<Type>();
-  for (const part of parts)
-    for (const type of part.types) {
-      if (seen.has(type) || !isArray(type)) continue;
-      seen.add(type);
-      parts.push(builtIns.machine.iterate(only(type), at));
-    }
-  return keep(join(...parts), (type) => !isArray(type));
+  for (const part of parts) {
+    const arrays = [...part.types].filter((type) => canBeArray(type) && !seen.has(type));
+    for (const array of arrays) seen.add(array);
+    if (arrays.length > 0) parts.push(takenApart(call, { types: new Set(arrays) }));
+  }
+  return join(...parts);
 }
 
 const reduce: Row = (call) => {
@@ -74,7 +82,7 @@ const reduce: Row = (call) => {
   return total;
 };
 
-const sort =
+export const sort =
   (sorted: (call: Call) => Known): Row =>
   (call) => {
     const listed = [elementsOf(call), elementsOf(call)];
@@ -92,7 +100,20 @@ const joined: Row = (call) => {
   return join(STRING, machine.call(only(...ownObjects(machine.stored(self, "join", at))), self, { listed: [] }, at));
 };
 
-const forEach = (result: (call: Call, given: Known) => Known): Row => each(result, () => NUMBER);
+export const forEach = (result: (call: Call, given: Known) => Known): Row => each(result, () => NUMBER);
+
+/** The elements that `from` makes its array of. */
+export function taken(call: Call): Known {
+  const { args, at } = call;
+  const { machine } = call.in;
+  // An object with a length but without elements gives undefined.
+  const isLike = objectsOf(first(call)).some(({ isIterable }) => !isIterable);
+  const elements = join(machine.iterate(first(call), at), machine.elements(first(call), at));
+  const given = join(elements, isLike ? UNDEFINED : NONE);
+  const mapper = argument(args, 1);
+  const isMapped = mapper.open || objectsOf(mapper).length > 0;
+  return isMapped ? machine.call(mapper, argument(args, 2), { listed: [given, NUMBER] }, at) : given;
+}
 
 export const ARRAYS: Record<string, Row> = {
   "Array.prototype.push": (call) => append(call, argumentsFrom(call.args, 0)),
@@ -108,20 +129,18 @@ export const ARRAYS: Record<string, Row> = {
   "Array.prototype.toSpliced": copied(({ args }) => argumentsFrom(args, 2)),
   "Array.prototype.with": copied(({ args }) => argument(args, 1)),
   "Array.prototype.concat": (call) => {
-    const added = join(argumentsFrom(call.args, 0), itself(call));
-    const lists = keep(added, (type) => typeof type !== "string" && type.isIterable);
+    const { at, args } = call;
+    const { machine } = call.in;
+    const added = join(argumentsFrom(args, 0), itself(call));
     // `Symbol.isConcatSpreadable` lets an object pass for an array.
-    const others = keep(added, (type) => typeof type !== "string" && !type.isIterable);
-    const isSpread = call.in.machine.stored(others, SYMBOL, call.at).types.size > 0;
-    return call.in.array(
-      call.at,
-      elementsOf(call),
-      keep(added, (type) => !lists.types.has(type)),
-      isSpread ? call.in.machine.elements(others, call.at) : NONE,
-      call.in.machine.iterate({ types: lists.types }, call.at),
-    );
+    const others = keep(added, (type) => typeof type !== "string" && !canBeArray(type));
+    const isSpread = machine.stored(others, SYMBOL, at).types.size > 0;
+    return call.in.array(at, elementsOf(call), takenApart(call, added), isSpread ? machine.elements(others, at) : NONE);
   },
-  "Array.prototype.flat": (call) => call.in.array(call.at, flattened(call, elementsOf(call))),
+  "Array.prototype.flat": (call) => {
+    const { listed, more } = call.args;
+    return call.in.array(call.at, (listed.length > 0 || more ? atAnyDepth : takenApart)(call, elementsOf(call)));
+  },
   "Array.prototype.splice": (call) => {
     reorder(call);
     append(call, argumentsFrom(call.args, 2));
@@ -137,7 +156,7 @@ export const ARRAYS: Record<string, Row> = {
   "Array.prototype.toSorted": sort((call) => call.in.array(call.at, elementsOf(call))),
   "Array.prototype.forEach": forEach(() => UNDEFINED),
   "Array.prototype.map": forEach((call, given) => call.in.array(call.at, given)),
-  "Array.prototype.flatMap": forEach((call, given) => call.in.array(call.at, flattened(call, given))),
+  "Array.prototype.flatMap": forEach((call, given) => call.in.array(call.at, takenApart(call, given))),
   "Array.prototype.filter": forEach((call) => call.in.array(call.at, elementsOf(call))),
   "Array.prototype.some": forEach(() => BOOLEAN),
   "Array.prototype.every": forEach(() => BOOLEAN),
@@ -150,20 +169,7 @@ export const ARRAYS: Record<string, Row> = {
   "Array.prototype.values": (call) => call.in.iterator(call.at, elementsOf(call)),
   "Array.prototype.keys": (call) => call.in.iterator(call.at, NUMBER),
   "Array.prototype.entries": (call) => call.in.iterator(call.at, call.in.pair(call.at, NUMBER, elementsOf(call))),
-  "Array.from": (call) => {
-    const { args, at } = call;
-    const { machine } = call.in;
-    // An object with a length but without elements gives undefined.
-    const isLike = objectsOf(first(call)).some(({ isIterable }) => !isIterable);
-    const elements = join(machine.iterate(first(call), at), machine.elements(first(call), at));
-    const given = join(elements, isLike ? UNDEFINED : NONE);
-    const mapper = argument(args, 1);
-    const isMapped = mapper.open || objectsOf(mapper).length > 0;
-    return call.in.array(
-      at,
-      isMapped ? machine.call(mapper, argument(args, 2), { listed: [given, NUMBER] }, at) : given,
-    );
-  },
+  "Array.from": (call) => call.in.array(call.at, taken(call)),
   "Array.prototype.toString": joined,
   "Array.of": (call) => call.in.array(call.at, argumentsFrom(call.args, 0)),
 };

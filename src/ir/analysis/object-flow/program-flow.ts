@@ -261,6 +261,7 @@ export class ProgramFlow implements Machine {
         key === "__proto__" ||
         (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
+      if (object.converts(key)) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn(self));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);

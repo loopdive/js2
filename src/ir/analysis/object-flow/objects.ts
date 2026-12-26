@@ -124,6 +124,8 @@ export interface Shape {
   readonly unspelled?: () => Known | undefined;
   /** An array, or another object that the language iterates by itself. */
   readonly isIterable?: boolean;
+  /** (#9765) All that a typed array can hold: what is stored in it is converted to this. */
+  readonly element?: Known;
   readonly isBuiltIn?: boolean;
 }
 
@@ -186,6 +188,7 @@ export class AbstractObject {
     this.#others = new Cell(growth);
     this.prototypes = new Cell(growth);
     this.#iterated = new Cell(growth);
+    if (shape.element) this.elements.add(shape.element);
   }
 
   get name(): string {
@@ -211,11 +214,32 @@ export class AbstractObject {
 
   /** What iterating it gives besides its elements. */
   get iterated(): Known {
+    if (this.shape.element) return NONE;
     this.#state.read();
     return this.#anyHandedOut ? join(this.#iterated, this.#anyHandedOut.iterated) : this.#iterated;
   }
 
+  inheritsFrom(path: string): boolean {
+    return [...this.chain()].some(({ origin }) => origin.at === path);
+  }
+
+  /** (#9765) Whether what is stored under `key` can become an element of a typed array. */
+  converts(key: Key): boolean {
+    return isIndex(key) && (this.shape.element !== undefined || this.inheritsFrom("%TypedArray%.prototype"));
+  }
+
+  /** What a method puts into an array, a Map or a Set. */
+  insert(value: Known): void {
+    if (!this.shape.element) this.elements.add(value);
+  }
+
+  /** The key is that of an element of a typed array and nothing else, whatever the prototypes have. */
+  #isOfElement(key: Key): boolean {
+    return this.shape.element !== undefined && isIndex(key) && key !== ANY;
+  }
+
   store(key: Key, value: Known, run: Run): void {
+    if (this.#isOfElement(key)) return;
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (typeof key === "string") this.#properties.add(key, value);
@@ -406,6 +430,10 @@ export class AbstractObject {
   read(key: Key, run: Run, found: Cell, absent = UNDEFINED, seen = new Set<AbstractObject>()): void {
     if (seen.has(this)) return;
     seen.add(this);
+    if (this.#isOfElement(key)) {
+      found.add(join(this.elements, absent));
+      return;
+    }
     this.#state.read();
     for (const cell of this.#held(key)) found.add(cell);
     const [getters, setters] = [this.#found(this.#accessors.get, key), this.#found(this.#accessors.set, key)];
@@ -431,9 +459,7 @@ export class AbstractObject {
 
   /** `object.__proto__ = …` gives it another prototype. */
   get hasSetPrototype(): boolean {
-    return (
-      this.prototypes.open !== undefined || [...this.chain()].some(({ origin: { at } }) => at === "Object.prototype")
-    );
+    return this.prototypes.open !== undefined || this.inheritsFrom("Object.prototype");
   }
 
   /** What a read of `name` can find that the file stored, and not the language. */
