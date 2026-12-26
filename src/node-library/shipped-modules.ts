@@ -35,6 +35,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "url",
   "util",
   "util/types",
+  "zlib",
 ]);
 
 /** Those that only a program with a system can import: in any other, what it writes would be gone with the program. */

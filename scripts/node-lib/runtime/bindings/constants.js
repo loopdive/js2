@@ -264,4 +264,5 @@ module.exports.crypto = {
   POINT_CONVERSION_UNCOMPRESSED: 4,
   POINT_CONVERSION_HYBRID: 6,
 };
-absentValues(module.exports, ["internal", "trace", "zlib"]);
+module.exports.zlib = requireBuiltin.library.internalBinding("zlib/constants");
+absentValues(module.exports, ["internal", "trace"]);
