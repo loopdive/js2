@@ -18,7 +18,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../core/nodes.js";
-import { isBranch } from "../core/node-questions.js";
+import { isBranch, isPlainCarrier } from "../core/node-questions.js";
 import type { IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
@@ -364,8 +364,7 @@ export function knownKinds(
   return graph.solve()(0);
 }
 
-export const preparedCarrier = (type: IrType | null | undefined) =>
-  type?.kind === "val" && type.val.kind === "externref" && !type.typeRef;
+export const preparedCarrier = isPlainCarrier;
 
 export const preparedTagTests: ReadonlyMap<IntrinsicId, CarrierKind> = new Map([
   ["js.value.is_boolean", "boolean"],
@@ -672,6 +671,7 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
 }
 
 export interface PreparedValues extends KnownKinds {
+  readonly definitions: Definitions;
   readonly fn: IrFunction;
   readonly types: ValueTypes;
   readonly path: ReturnType<typeof preparedPath>;
@@ -716,7 +716,16 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
   return bodies.map(({ fn, offset, aliases }) => {
     const facts = lookup(offset);
     const types = irValueTypes(fn);
-    return visit({ fn, types, ...facts, path: preparedPath(fn, facts, types, definitionsOf(fn), aliases) });
+    const definitions = definitionsOf(fn);
+    // Argument and return summaries need no branch or dominance information.
+    let path: PreparedValues["path"] | undefined;
+    return visit({
+      fn,
+      types,
+      definitions,
+      ...facts,
+      path: (block) => (path ??= preparedPath(fn, facts, types, definitions, aliases))(block),
+    });
   });
 }
 

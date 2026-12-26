@@ -14,7 +14,8 @@ interface CallEdge {
   readonly caller: IrFunction;
   readonly target: IrFunction;
   readonly call: IrInstrCall;
-  readonly kind: "unit" | "guarded";
+  readonly kind: "unit" | "guarded" | "miss";
+  readonly fallback?: IrFunction;
 }
 
 export interface PreparedCallFrequency {
@@ -198,8 +199,7 @@ export function preparedCallFrequencies(
     groups.set(root, group);
     groupOf.set(fn, group);
   }
-  for (const edge of edges) {
-    if (!locals.get(edge.caller)!.calls.get(edge.call)) continue;
+  function connect(edge: CallEdge) {
     const from = groupOf.get(edge.caller)!,
       to = groupOf.get(edge.target)!;
     if (from === to) from.internal.push(edge);
@@ -210,7 +210,15 @@ export function preparedCallFrequencies(
     }
   }
 
-  const weights = new Map<IrInstrCall, PreparedCallFrequency>();
+  for (const edge of edges) {
+    if (!locals.get(edge.caller)!.calls.get(edge.call)) continue;
+    connect(edge);
+    if (edge.fallback) connect({ ...edge, kind: "miss", target: edge.fallback });
+  }
+
+  // One instruction may have two successors. Only the authenticated
+  // edge contributes to its estimated hit count.
+  const weights = new Map<CallEdge, PreparedCallFrequency>();
   const counts = new Map<IrFunction, number>();
   const remaining = new Map<Group, number>();
   const queue: Group[] = [];
@@ -229,8 +237,9 @@ export function preparedCallFrequencies(
   }
   function record(edge: CallEdge, arrivals: number): number {
     const local = locals.get(edge.caller)!.calls.get(edge.call)!;
-    const count = cap(local * arrivals * (edge.kind === "guarded" ? GUARDED_HIT_SHARE : 1));
-    weights.set(edge.call, { local, estimated: cap((weights.get(edge.call)?.estimated ?? 0) + count) });
+    const share = edge.kind === "unit" ? 1 : edge.kind === "miss" ? 1 - GUARDED_HIT_SHARE : GUARDED_HIT_SHARE;
+    const count = cap(local * arrivals * share);
+    weights.set(edge, { local, estimated: cap((weights.get(edge)?.estimated ?? 0) + count) });
     return count;
   }
   for (const group of queue) {
@@ -283,7 +292,7 @@ export function preparedCallFrequencies(
   }
   return {
     call: (edge: CallEdge): PreparedCallFrequency =>
-      weights.get(edge.call) ?? { local: locals.get(edge.caller)!.calls.get(edge.call) ?? 0, estimated: 0 },
+      weights.get(edge) ?? { local: locals.get(edge.caller)!.calls.get(edge.call) ?? 0, estimated: 0 },
     work: (fn: IrFunction) => locals.get(fn)!.work,
   };
 }
