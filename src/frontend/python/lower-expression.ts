@@ -17,6 +17,7 @@ import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeBy, type
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided } from "./generic.js";
+import { callFormat, formattedText, percentFormatted } from "./formats.js";
 import { callTextMethod } from "./text-methods.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
 import { iterableCall, lowerForLibrary, sort } from "./iteration.js";
@@ -78,7 +79,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       : comprehension(body, at),
   lambda: unsupported("lambda is"),
   yield: unsupported("'yield' as a value or outside of a function is"),
-  formatted: unsupported("a format in an f-string is"),
+  formatted: unsupported("a format outside of an f-string is"),
   int: (body, at) =>
     at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
   float: (body, { value }) => ({
@@ -95,11 +96,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   name: (body, at) =>
     at.name === "__name__" && !body.isVariable(at.name) ? textConstant(body, "__main__") : body.read(at.name, at),
   list: lowerList,
-  format: (body, { parts }) =>
-    joined(
-      body,
-      parts.map((part) => textOf(body, lowerExpression(body, part), part)),
-    ),
+  format: (body, { parts }) => formattedText(body, parts, (value) => lowerExpression(body, value)),
   negate: (body, { operand }) => {
     const value = lowerExpression(body, operand);
     if (hasAny(value)) return askAny(body, "_negative", [value], operand);
@@ -108,7 +105,9 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   },
   not: (body, at) => ({ type: "bool", id: lowerCondition(body, at) }),
   arithmetic: (body, at) =>
-    operated(body, at.operator, lowerExpression(body, at.left), lowerExpression(body, at.right), at),
+    at.operator === "%" && at.left.kind === "str"
+      ? percentFormatted(body, at.left.value, lowerExpression(body, at.right), at)
+      : operated(body, at.operator, lowerExpression(body, at.left), lowerExpression(body, at.right), at),
   and: (body, at) => shortCircuit(body, at),
   or: (body, at) => shortCircuit(body, at),
   comparison: (body, at) => {
@@ -417,6 +416,7 @@ function lowerAttributeCall(
     if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
     return library[name]!(body, args(), at);
   }
+  if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
   const receiver = isAny(given.type) ? withMethod(body, given, name, at) : given;
   if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);

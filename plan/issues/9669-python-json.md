@@ -14,6 +14,9 @@ language_feature: python
 goal: ir-full-coverage
 sprint: current
 related: [9491, 9651, 9657]
+loc-budget-allow:
+  # 2026-12-26: dryRun needs the private body and allocation sites of the builder.
+  - src/ir/builder.ts
 ---
 
 # Python: the type Any and the module json

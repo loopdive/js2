@@ -1,0 +1,59 @@
+.2f ['0.50', '1.50', '-2.67', '0.00', '10000000000000000000000.00', '123456.79', '0.00']
+e ['5.000000e-01', '1.500000e+00', '-2.675000e+00', '0.000000e+00', '1.000000e+22', '1.234568e+05', '4.940656e-324']
+g ['0.5', '1.5', '-2.675', '0', '1e+22', '123457', '4.94066e-324']
+.3g ['0.5', '1.5', '-2.67', '0', '1e+22', '1.23e+05', '4.94e-324']
+,.1f ['0.5', '1.5', '-2.7', '0.0', '10,000,000,000,000,000,000,000.0', '123,456.8', '0.0']
++.0f ['+0', '+2', '-3', '+0', '+10000000000000000000000', '+123457', '+0']
+#.3g ['0.500', '1.50', '-2.67', '0.00', '1.00e+22', '1.23e+05', '4.94e-324']
+010.2f ['0000000.50', '0000001.50', '-000002.67', '0000000.00', '10000000000000000000000.00', '0123456.79', '0000000.00']
+.1% ['50.0%', '150.0%', '-267.5%', '0.0%', '999999999999999983222784.0%', '12345678.9%', '0.0%']
+ ['0.5', '1.5', '-2.675', '0.0', '1e+22', '123456.789', '5e-324']
+.4 ['0.5', '1.5', '-2.675', '0.0', '1e+22', '1.235e+05', '4.941e-324']
+z.0f ['0', '2', '-3', '0', '10000000000000000000000', '123457', '0']
+d ['65', '7', '1234567']
+x ['41', '7', '12d687']
+#X ['0X41', '0X7', '0X12D687']
+b ['1000001', '111', '100101101011010000111']
+08,d ['0,000,065', '0,000,007', '1,234,567']
+_b ['100_0001', '111', '1_0010_1101_0110_1000_0111']
++d ['+65', '+7', '+1234567']
+^9 ['   65    ', '    7    ', ' 1234567 ']
+*<6 ['65****', '7*****', '1234567']
+.1f ['65.0', '7.0', '1234567.0']
+c ['A', '\x07', 'a']
+>5 ['[   ab]', '[abcdef]']
+*^6 ['[**ab**]', '[abcdef]']
+.2 ['[ab]', '[ab]']
+<5s ['[ab   ]', '[abcdef]']
+05 ['[ab000]', '[abcdef]']
+d Unknown format code 'd' for object of type 'float'
+d Unknown format code 'd' for object of type 'str'
+3
+1.5
+a
+.2 Precision not allowed in integer format specifier
+,s Cannot specify ',' with 's'.
+,s Cannot specify ',' with 's'.
+,s Cannot specify ',' with 's'.
+q Unknown format code 'q' for object of type 'float'
+q Unknown format code 'q' for object of type 'str'
+q Unknown format code 'q' for object of type 'int'
+  1.5
+=5 '=' alignment not allowed in string format specifier
+    3
+. Format specifier missing precision
+. Format specifier missing precision
+. Format specifier missing precision
+5x5 Invalid format specifier '5x5' for object of type 'float'
+5x5 Invalid format specifier '5x5' for object of type 'str'
+5x5 Invalid format specifier '5x5' for object of type 'int'
+,_ Cannot specify both ',' and '_'.
+,_ Cannot specify both ',' and '_'.
+,_ Cannot specify both ',' and '_'.
+w=6 name =  'ab'   'ab' {w * 2 = 12}   1
+1 ab {} b-a-   2
+ab    ab|6    |00042|+2.35|ff| 12.2%|A|'ab'
+[0, 2, 2, 0] 2.67 1200 1200 1e+300
+0xff -0o10 0b101 0x0
+9.99    3    x 3%
+unsupported format string passed to list.__format__

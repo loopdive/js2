@@ -53,7 +53,7 @@ line and the reason. Known differences:
 
 Supported: `int`, `float`, `bool`, `str`, lists and dictionaries; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
-`raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
+`raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`, `math.sqrt`, `math.floor`;
 generators, list comprehensions, slices without a step, `list.sort`, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
@@ -93,12 +93,18 @@ type for all of them (`literals.ts`). None or an empty literal without another v
 
 ## Texts
 
-The methods of `str` ([#9678](../../../plan/issues/9678-python-texts.md)) are Python code (`text-code.ts`): all but `casefold`, `encode`, `format`, `format_map`, `isidentifier`,
+The methods of `str` ([#9678](../../../plan/issues/9678-python-texts.md)) are Python code (`text-code.ts`): all but `casefold`, `encode`, `format_map`, `isidentifier`,
 `maketrans` and `translate`. `str.lower` and the others can be a `key` or the function of `map`. `title` and `capitalize` end the program for `ŉ`, `ǆ` and the Greek letters
 from U+1F80 on, whose title case is no capital letter.
 
 `textwrap` is our own code (`textwrap-code.ts`), since CPython's needs regular expressions: `wrap`, `fill`, `shorten`, `dedent` and `indent` with all their
 options, but not the class `TextWrapper`.
+
+## Formats
+
+`f"{x:>8.2f}"`, `format`, `"{} {name}".format(…)`, `"%5.1f" % x` and `round` ([#9688](../../../plan/issues/9688-python-formats.md)) write a number from the digits of its exact value (`format-code.ts`), so
+they round as CPython does. The text in front of `.format` and `%` has to be a literal. Fields such as `{0.x}` and `{0[1]}`, `!a`, `%(name)s`, `%*d` and `%.3d` are not supported. `round` of a
+number beyond 2**53 - 1 without a second argument ends the program.
 
 ## Any and json
 

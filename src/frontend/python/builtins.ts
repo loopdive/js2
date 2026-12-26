@@ -4,8 +4,10 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { askAny, hasAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
+import { askFormats } from "./formats.js";
 import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
@@ -54,6 +56,14 @@ const extreme =
     );
   };
 
+/** A function of one `int`, which gives its text in the format `spec`. */
+const ofFormat = (name: string, spec: string): Builtin =>
+  ofValue(name, (body, value, at) =>
+    value.type === "int" || value.type === "bool"
+      ? askFormats(body, "format", [value, textConstant(body, spec)], at)
+      : refuse(`${name} takes an int`, at),
+  );
+
 const BUILTINS: Readonly<Record<string, Builtin>> = {
   len: ofValue("len", lengthOf),
   str: ofValue("str", (body, value, at) => ({
@@ -90,6 +100,18 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
       range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
     };
   }),
+  round: (body, [value, places, ...more], at) => {
+    if (!value || more.length || !isNumeric(value.type) || (places && places.type !== "int"))
+      return refuse("round takes a number and an int", at);
+    return places ? askFormats(body, "round_to", [value, places], at) : askFormats(body, "round", [value], at);
+  },
+  format: (body, [value, spec, ...more], at) =>
+    value && spec?.type === "str" && !more.length
+      ? askFormats(body, "format", [value, spec], at)
+      : refuse("format takes a value and a text", at),
+  bin: ofFormat("bin", "#b"),
+  oct: ofFormat("oct", "#o"),
+  hex: ofFormat("hex", "#x"),
   min: extreme("min", "<"),
   max: extreme("max", ">"),
 };

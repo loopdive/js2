@@ -21,6 +21,7 @@ const FIXTURES = [
   "iterators",
   "json-values",
   "texts",
+  "formats",
   "known-values",
   "library",
   "numbers",

@@ -404,8 +404,13 @@ function partsOf(token: Extract<Token, { kind: "str" | "format" }>): Expression[
     : formatParts(token.source, token.raw, position);
 }
 
-/** The texts and values of an f-string or of a format inside of one. */
-function formatParts(source: string, raw: boolean, position: PythonPosition): Expression[] {
+/** The texts and values of an f-string or of a format inside of one; `valueIn`: what the text between braces stands for. */
+export function formatParts(
+  source: string,
+  raw: boolean,
+  position: PythonPosition,
+  valueIn: (field: string) => Expression = (field) => parsed(field, position),
+): Expression[] {
   const parts: Expression[] = [];
   const text = (value: string): unknown =>
     value && parts.push({ kind: "str", value: raw ? value : unescaped(value, position), position });
@@ -423,16 +428,19 @@ function formatParts(source: string, raw: boolean, position: PythonPosition): Ex
     const value = endOf(source, at + 1, position, "!:}");
     const colon = source[value] === "!" ? endOf(source, value + 1, position, ":}") : value;
     const end = source[colon] === ":" ? endOf(source, colon + 1, position, "}") : colon;
-    const conversion = colon > value ? source.slice(value + 1, colon) : undefined;
-    const inside = parsed(source.slice(at + 1, value), position);
     const spec = source.slice(colon + 1, end);
+    // `{x=}` writes the code of the value too.
+    const [, shown, code] = /^((.*[^=!<>])=\s*)$/s.exec(source.slice(at + 1, value)) ?? [];
+    if (shown) text(shown);
+    const conversion = colon > value ? source.slice(value + 1, colon) : shown && !spec ? "r" : undefined;
+    const inside = valueIn(code ?? source.slice(at + 1, value));
     parts.push(
       conversion || spec
         ? {
             kind: "formatted",
             value: inside,
             conversion,
-            spec: { kind: "format", parts: formatParts(spec, raw, position), position },
+            spec: { kind: "format", parts: formatParts(spec, raw, position, valueIn), position },
             position,
           }
         : inside,

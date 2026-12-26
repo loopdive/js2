@@ -3,6 +3,7 @@
 import { pythonLibrary } from "../../stdlib/generated/python-library.js";
 import { ANY } from "./any-code.js";
 import { DICTIONARIES } from "./dictionary-code.js";
+import { FORMATS } from "./format-code.js";
 import { ITERABLES } from "./iterables.js";
 import { JSON_MODULE } from "./json-code.js";
 import { parsePython } from "./parser.js";
@@ -19,6 +20,9 @@ export const DICTIONARIES_MODULE = "<dictionaries>";
 /** The name of `text-code.ts`. */
 export const TEXTS_MODULE = "<texts>";
 
+/** The name of `format-code.ts`. */
+export const FORMATS_MODULE = "<formats>";
+
 /** The name of `any-code.ts`. */
 export const ANY_MODULE = "<any>";
 
@@ -26,6 +30,7 @@ const OWN: ReadonlyMap<string, string> = new Map([
   [ITERABLES_MODULE, ITERABLES],
   [DICTIONARIES_MODULE, DICTIONARIES],
   [ANY_MODULE, ANY],
+  [FORMATS_MODULE, FORMATS],
   [TEXTS_MODULE, TEXTS],
   ["json", JSON_MODULE],
   ["textwrap", TEXTWRAP_MODULE],
