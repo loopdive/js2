@@ -3,6 +3,8 @@
 // #7354 slice Str — the string operations `preparedNativeStringResolver` realises for an owner's body, and the one
 // refusal a policy can reach: a length provider that is no carrier field. (#7702) The forged-request tests (wrong
 // owner, wrong provider) left with the per-emit occurrence check they attacked.
+import { censusRows } from "./helpers/census-occurrences.js";
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -54,10 +56,10 @@ function emitter(len: "native" | "host" = "native") {
   fillNativeStringValueResources(tx, pack);
   // The executable occurrence of each kind, and the unit that owns it.
   const occurrence = (kind: string) => {
-    const index = demands.occurrences.findIndex(
+    const index = censusRows(demands).findIndex(
       (row) => row.instruction.kind === kind && demands.buffers[row.bufferIndex]!.view === "projection",
     );
-    const row = demands.occurrences[index]!;
+    const row = occurrenceAt(demands, index)!;
     return { instruction: row.instruction, owner: demands.buffers[row.bufferIndex]!.ownerUnitId };
   };
   const resolver = (owner: Parameters<typeof preparedNativeStringResolver>[2]) =>

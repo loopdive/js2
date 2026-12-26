@@ -136,7 +136,7 @@ export class Evaluation {
   };
 
   #resolved(node: ts.Identifier): ts.Symbol | undefined {
-    const isDeclared = node.parent && api.isVariableDeclaration(node.parent);
+    const isDeclared = node.parent && api.isVariableDeclaration(node.parent) && node.parent.name === node;
     if (!this.#symbols.has(node))
       this.#symbols.set(
         node,

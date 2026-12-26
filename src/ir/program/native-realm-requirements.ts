@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { occurrenceRows } from "./native-string-value-demands.js";
 import {
   type PrimitiveObjectConstructor,
   primitiveObjectSelector,
@@ -21,6 +22,7 @@ import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-m
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
+  GLOBALS_HELD_UNSTORED,
   HELD_GLOBALS,
   isObjectPrototypeName,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
@@ -149,7 +151,7 @@ import {
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { forEachInstrDeep } from "../core/nodes.js";
+import { forEachInstrDeep, type IrInstrCall } from "../core/nodes.js";
 import {
   ORDINARY_OBJECT_RUNTIME_FEATURES,
   OWN_KEY_LIST_CONTRACTS,
@@ -216,12 +218,8 @@ function fail(detail: string): never {
 function same(a: unknown, b: unknown, detail: string): void {
   if (preparedIrDataMismatch(a, b) !== undefined) fail(detail);
 }
-type NumberCall = Extract<
-  NativeObjectAccessRequirements["demands"]["occurrences"][number]["instruction"],
-  { kind: "call" }
->;
 interface NumberCallRow {
-  readonly call: NumberCall;
+  readonly call: IrInstrCall;
   readonly declaration: NonNullable<ReturnType<typeof irNumberConversionCallableDeclaration>>;
 }
 /** Whether the program calls a Number conversion, each checked against its declaration and across the projection. */
@@ -231,18 +229,18 @@ function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   // rather than owners × occurrences.
   const calls = new Map<string, NumberCallRow[]>();
   const callKey = (unitId: IrUnitId, view: string) => JSON.stringify([unitId, view]);
-  demands.occurrences.forEach((row) => {
+  for (const row of occurrenceRows(demands)) {
     const call = row.instruction;
-    if (call.kind !== "call") return;
+    if (call.kind !== "call") continue;
     const declaration = irNumberConversionCallableDeclaration(call.target);
-    if (!declaration) return;
+    if (!declaration) continue;
     const region = demands.buffers[row.bufferIndex]!;
     const key = callKey(region.ownerUnitId, region.view);
     const entry = { call, declaration };
     const rows = calls.get(key);
     if (rows) rows.push(entry);
     else calls.set(key, [entry]);
-  });
+  }
   for (const owner of demands.owners) {
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
@@ -292,10 +290,13 @@ const PROTOTYPE_METHODS: readonly { readonly names: readonly string[]; readonly 
  * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
  * constant key or as the method itself, since no other read can reach one.
  */
-const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
-  PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
-    uses.some((use) => ids.includes(intrinsicOf(use) ?? "") || names.includes(use.constantKey ?? "")) ? ids : [],
+const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] => {
+  const keys = new Set(uses.map(({ constantKey }) => constantKey));
+  const intrinsics = new Set(uses.map(intrinsicOf));
+  return PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
+    ids.some((id) => intrinsics.has(id)) || names.some((name) => keys.has(name)) ? ids : [],
   );
+};
 /**
  * The contracts that can raise each error beyond TypeError: (#7350 B3e) a RangeError's creation and (#7715) a match
  * past the VM's step budget, whose VM a read of the flags holds too, though every match after it may abort; (#7699) a
@@ -449,6 +450,8 @@ const SPELLED_VALUES: ReadonlySet<string> = new Set(
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
   const computed = uses.filter((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+  /** (#9574) The map of a define may hold a key the source does not spell, and the root is a target any program reaches. */
+  const definesMap = uses.some((use) => use.feature === "js.object.descriptors-define");
   return (id: string, mode: "named" | "computed" | "static", always: readonly string[] = []) => {
     const addresses = (use: Use) =>
       use.receiverIntrinsicSelector === undefined
@@ -456,14 +459,11 @@ function pinDataMethods(uses: readonly Use[]) {
         : NATIVE_INTRINSIC_SELECTORS[use.receiverIntrinsicSelector] === id;
     const all =
       mode === "computed"
-        ? computed.length > 0
+        ? computed.length > 0 || (id === OBJECT_PROTOTYPE_ID && definesMap)
         : mode === "static" &&
           (computed.some(addresses) ||
             uses.some((use) => WHOLE_KEY_QUERIES.has(use.feature) && addresses(use)) ||
-            (id === MATH_ID &&
-              uses.some(
-                (use) => use.feature === "js.object.for-in-keys" || use.feature === "js.object.descriptors-define",
-              )));
+            (id === MATH_ID && (definesMap || uses.some((use) => use.feature === "js.object.for-in-keys"))));
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
       !OBJECT_LINKS.includes(p.key.value) && (all || keys.has(p.key.value) || always.includes(p.key.value))
@@ -971,7 +971,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
-  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS.values()) named.add(id);
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of GLOBALS_HELD_UNSTORED) named.add(id);
   for (const name of globalNamesOf(program.startup)?.stored ?? []) named.add(HELD_GLOBALS.get(name)!.id);
   // A presence test of a conversion method needs the root's own property, also where nothing reads its value. Its proof
   // of absence tells it from the `js.object.has` ToPrimitive makes itself.
@@ -982,10 +982,11 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     if (feature === "js.object.has-own" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(constantKey ?? ""))
       named.add(OBJECT_PROTOTYPE_ID);
   }
+  const features = new Set<string>(uses.map(({ feature }) => feature));
   const used = HELD_FAMILIES.filter(
     (family) =>
       family.members.some((id) => named.has(id)) ||
-      uses.some((use) => family.contracts.has(use.feature)) ||
+      [...family.contracts].some((contract) => features.has(contract)) ||
       family.implied?.(program) === true,
   );
   const thrown = used.flatMap((family) => family.throws ?? []);
@@ -1263,6 +1264,8 @@ function globalObjectKeys(
   const readsUnstored =
     readsNames ||
     bindingKeys.some((key) => !GLOBAL_FUNCTION_IDS.has(key)) ||
+    // (#9218) Another realm's global object is read like any object, by keys no plan of the Script knows.
+    uses.some(({ feature }) => feature === "js.object.create-realm") ||
     startup.some((plan) => plan.readsUnstoredGlobalKey);
   if (stored.length || readsUnstored || bindingKeys.length) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
