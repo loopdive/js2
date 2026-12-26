@@ -3,15 +3,18 @@
 // (#9622) Checks files in a thread of its own, so that the server can answer meanwhile, and ends a check whose text is
 // out of date: a large file takes seconds, and the next key press makes the result useless.
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { readFileSync } from "node:fs";
 import { checkTypes, type ProgramCheck } from "../check-types.js";
-import { loadProgram } from "../program-files.js";
+import type { PackageVersion } from "../declarations.js";
+import { FetchedTypes } from "../fetched-types.js";
+import { loadProgram, readText } from "../program-files.js";
 
 /** A program and what is known of it; a name in `check` stands for a path in `paths`. */
 export interface CheckedProgram {
   readonly entry: string;
   readonly paths: ReadonlyMap<string, string>;
   readonly check: ProgramCheck;
+  /** The packages without declarations, which others may have written. */
+  readonly undeclared: readonly PackageVersion[];
 }
 
 interface Job {
@@ -72,17 +75,10 @@ function checkProgram(
   open: ReadonlyMap<string, string>,
   isWanted: () => boolean,
 ): CheckedProgram | undefined {
-  const { program, paths } = loadProgram(path, (file) => open.get(file) ?? readText(file));
+  const read = (file: string): string | undefined => open.get(file) ?? readText(file);
+  const { program, paths, undeclared } = loadProgram(path, read, new FetchedTypes().folderOf);
   const check = checkTypes(program, isWanted);
-  return check && { entry: program.entry, paths, check };
-}
-
-function readText(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
+  return check && { entry: program.entry, paths, undeclared, check };
 }
 
 if (!isMainThread && workerData === ROLE)

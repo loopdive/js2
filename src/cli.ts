@@ -45,14 +45,14 @@ if (args.includes("--ts7")) {
 // (#9622) The commands that check types and compile nothing.
 if (args[0] === "types") {
   const { typesCommand } = await import("./type-check/cli-types.js");
-  const { output, exitCode } = typesCommand(args.slice(1));
+  const { output, exitCode } = await typesCommand(args.slice(1));
   // process.exit() alone would cut off a long report in a pipe.
   await new Promise((written) => process.stdout.write(output, written));
   process.exit(exitCode);
 }
 if (args[0] === "lsp") {
   const { serveLanguage } = await import("./type-check/language-server/server.js");
-  process.exit(await serveLanguage(process.stdin, process.stdout));
+  process.exit(await serveLanguage(process.stdin, process.stdout, { fetches: !args.includes("--no-fetch") }));
 }
 
 const { compile, compileProject, entryHasRelativeImports, formatCompileExplanation, validateEmittedBinary } =

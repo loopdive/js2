@@ -5,7 +5,7 @@ import { withoutRoot } from "../checker/multi-file-paths.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { CheckedConstructor, CheckedPlace, FilePlace, ProgramCheck, Range, TypeState } from "./check-types.js";
 import { Lines } from "./lines.js";
-import { isDeclared, unknownCauses } from "./unknown-causes.js";
+import { guessRestsOn, isDeclared, unknownCauses } from "./unknown-causes.js";
 import { type CostlyNames, costlyNames } from "./unused-types.js";
 
 type Counts = Readonly<Record<TypeState, number>>;
@@ -28,6 +28,7 @@ export interface TypeReport {
   readonly syntaxErrors: readonly (Place & { readonly message: string })[];
   /** Names and results of functions; expressions. */
   readonly counts: { readonly names: Counts; readonly expressions: Counts };
+  readonly guessRestsOn: string;
   /** What makes types unknown, the one that most expressions depend on first; `from` is no place for a built-in. */
   readonly causes: readonly {
     readonly reason: string;
@@ -85,6 +86,7 @@ export function typeReport(
       names: countStates(names),
       expressions: countStates(check.places.filter((each) => !isDeclared(each))),
     },
+    guessRestsOn: guessRestsOn(check),
     causes: unknownCauses(check).map((cause) => ({
       ...cause,
       from: from(cause.from),
@@ -134,7 +136,6 @@ function countStates(places: readonly CheckedPlace[]): Counts {
   return counts;
 }
 
-const GUESSED = "A guess holds for as long as other code uses the exports as this program does";
 const guesses = ({ names, expressions }: TypeReport["counts"]): number => names.guessed + expressions.guessed;
 
 const LISTED = 20;
@@ -165,7 +166,7 @@ export function formatTypeReport(report: TypeReport): string {
       report.looseConstructors.map((made) => `${at(made)}: ${made.name}: ${made.reason}`),
     ),
     ...(report.costly ? costs(report.costly) : []),
-    guesses(counts) > 0 ? [GUESSED] : [],
+    guesses(counts) > 0 ? [`A guess ${report.guessRestsOn}`] : [],
     ["Types known", `  names and results: ${share(counts.names)}`, `  expressions: ${share(counts.expressions)}`],
   ];
   return `${sections

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Lines, type Position } from "../lines.js";
 import { type CheckedProgram, CheckerThread, type RunningCheck } from "./checker-thread.js";
 import { diagnosticsOf, hoverOf, inlayHintsOf, type View } from "./editor-view.js";
+import { FetchedTypes } from "../fetched-types.js";
 import { Connection } from "./json-rpc.js";
 
 interface OpenDocument {
@@ -30,13 +31,19 @@ interface AtDocument {
 const PAUSE_MS = 150;
 const FULL_TEXT = 1;
 
+export interface ServerOptions {
+  /** Whether to get declarations from npm for packages that have none. */
+  readonly fetches: boolean;
+}
+
 /** Resolves with the exit code when the client ends the connection. */
-export function serveLanguage(input: Readable, output: Writable): Promise<number> {
+export function serveLanguage(input: Readable, output: Writable, { fetches }: ServerOptions): Promise<number> {
   return new Promise((exit) => {
     const checker = new CheckerThread((error) => {
       console.error(error);
       exit(1);
     });
+    const types = new FetchedTypes();
     const documents = new Map<string, OpenDocument>();
     let isShutDown = false;
     let refreshesHints = false;
@@ -55,6 +62,11 @@ export function serveLanguage(input: Readable, output: Writable): Promise<number
         const checked = await running.result;
         if (!isWanted || !checked) return undefined;
         document.files = new Set(checked.paths.values());
+        if (fetches)
+          types
+            .fetch(checked.undeclared)
+            .then((hasMore) => hasMore && recheck())
+            .catch(showError);
         const hasProblems = [...checked.check.values()].some(({ syntaxProblems }) => syntaxProblems.length > 0);
         return hasProblems ? undefined : viewOf(uri, lines, checked);
       });
@@ -70,8 +82,10 @@ export function serveLanguage(input: Readable, output: Writable): Promise<number
           connection.notify("textDocument/publishDiagnostics", { uri, version, diagnostics: diagnosticsOf(result) });
           if (refreshesHints) connection.request("workspace/inlayHint/refresh");
         })
-        .catch((error: Error) => connection.notify("window/logMessage", { type: 1, message: error.message }));
+        .catch(showError);
     };
+
+    const showError = ({ message }: Error): void => connection.notify("window/logMessage", { type: 1, message });
 
     /** Checks the documents again that use the file, or all of them. */
     const recheck = (changed?: OpenDocument): void => {

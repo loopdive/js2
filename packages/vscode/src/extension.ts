@@ -7,13 +7,15 @@ import { LanguageClient, TransportKind } from "vscode-languageclient/node";
 let client: LanguageClient | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const checksTypeScript = vscode.workspace.getConfiguration("js2").get("typescript", false);
+  const settings = vscode.workspace.getConfiguration("js2");
+  const checksTypeScript = settings.get("typescript", false);
   const languages = ["javascript", "javascriptreact", ...(checksTypeScript ? ["typescript", "typescriptreact"] : [])];
   client = new LanguageClient(
     "js2",
     "js2 types",
     {
       module: context.asAbsolutePath("dist/server.mjs"),
+      args: settings.get("fetchTypes", true) ? [] : ["--no-fetch"],
       transport: TransportKind.stdio,
     },
     {

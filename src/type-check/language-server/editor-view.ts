@@ -3,7 +3,7 @@
 // (#9622) What an editor shows of a type check, in the terms of the Language Server Protocol.
 import type { CheckedPlace, FilePlace, Range, TypeCheck, Unknown } from "../check-types.js";
 import { Lines, type Position } from "../lines.js";
-import { causeKey, isDeclared, unknownCauses } from "../unknown-causes.js";
+import { causeKey, guessRestsOn, isDeclared, unknownCauses } from "../unknown-causes.js";
 
 interface LspRange {
   readonly start: Position;
@@ -41,9 +41,6 @@ const rangeIn = (lines: Lines, { start, end }: Range): LspRange => ({
   start: lines.positionAt(start),
   end: lines.positionAt(end),
 });
-
-/** What a guess rests on. */
-const GUESS = "holds for as long as other code uses the exports as this program does";
 
 /**
  * A warning at each name whose type is unknown, which is only an information where there is a guess, a warning at each
@@ -87,7 +84,7 @@ export function diagnosticsOf({ lines, check, fileOf }: View): Diagnostic[] {
       case "unknown":
         return [unknown(place, what, cause!)];
       case "guessed": {
-        const message = `The compiler can only guess that ${what} is \`${type}\`: ${cause!.reason}. The guess ${GUESS}.`;
+        const message = `The compiler can only guess that ${what} is \`${type}\`: ${cause!.reason}. The guess ${guessRestsOn(check)}.`;
         const relatedInformation = origin(cause!, start);
         return [
           {
@@ -184,7 +181,7 @@ function explain({ state, type, unknown }: CheckedPlace, view: View): string {
     case "several":
       return `${intro} one of \`${type}\``;
     case "guessed":
-      return `${intro} \`${type}\`, a guess that ${GUESS} (${reasonOf(unknown!, view)})`;
+      return `${intro} \`${type}\`, a guess that ${guessRestsOn(view.check)} (${reasonOf(unknown!, view)})`;
     case "unused":
       return `${intro} no value ever gets here, because nothing in this program runs the code`;
     case "unknown":

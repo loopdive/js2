@@ -1,59 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9622) A library is used by code that nobody sees, so what its exports get is unknown. This module writes a program
-// that uses them as the library itself does: it calls only what the library never calls, and stores nothing in the
-// objects. What the analysis finds with it is a guess: right for as long as other code keeps to that.
+// (#9622) What code outside does with an export of which no declaration tells anything: it calls only what the library
+// never calls, with arguments that can be anything, and stores nothing in the objects.
 import type ts from "typescript";
 import type { KnownTypes } from "../ir/analysis/object-flow/known-types.js";
 import { objectsOf } from "../ir/analysis/object-flow/known.js";
 import { type AbstractObject, SYMBOL } from "../ir/analysis/object-flow/objects.js";
 import { isBinding, isFunction } from "../ir/analysis/object-flow/source-index.js";
-import { isResolvedBinding, type ModuleExports } from "../ir/modules/module-export-resolution.js";
 import { ts as api } from "../ts-api.js";
-import type { SourceProgram } from "./program-files.js";
-
-export interface Library {
-  readonly entry: ts.SourceFile;
-  readonly known: KnownTypes;
-  readonly exports: ModuleExports;
-}
-
-/** No file of a program has this name. */
-const OUTSIDE = "./js2 outside.mjs";
-const UNKNOWN = "unknown";
-const GIVEN = "given";
-
-/** `program` behind an entry that uses what it exports; undefined where it exports nothing. */
-export function usedFromOutside(program: SourceProgram, { entry, known, exports }: Library): SourceProgram | undefined {
-  const names = exports.exportedNames(entry);
-  if (names.length === 0) return undefined;
-  const values = names.flatMap((name, index) => {
-    const declaration = exports.resolve(entry, name);
-    if (!isResolvedBinding(declaration)) return [];
-    return valuesOf(declaration, known).map((object) => ({
-      local: `export${index}`,
-      object,
-    }));
-  });
-  const imports = names.map((name, index) => `${isPlain(name) ? name : JSON.stringify(name)} as export${index}`);
-  const calls = new Calls(known);
-  const text = [
-    `import { ${imports.join(", ")} } from ${JSON.stringify(program.entry)};`,
-    `const ${UNKNOWN} = JSON.parse("0");`,
-    // Methods are called on the objects that code outside gets.
-    `for (const ${GIVEN} of [${values.flatMap(({ local, object }) => calls.of(local, object)).join(", ")}]) {`,
-    ...values.flatMap(({ object }) => calls.ofMethods(object)),
-    "}",
-  ].join("\n");
-  return {
-    ...program,
-    files: { ...program.files, [OUTSIDE]: text },
-    entry: OUTSIDE,
-  };
-}
-
-/** Whether the name can stand without quotes. */
-const isPlain = (name: string): boolean => /^[A-Za-z_$][\w$]*$/.test(name);
+import { isPlain } from "./declared-values.js";
+import { type ExportUse, GIVEN, UNKNOWN } from "./declared-uses.js";
 
 function valuesOf(declaration: ts.Declaration, { flow, declared, expression }: KnownTypes): readonly AbstractObject[] {
   if (api.isExportAssignment(declaration)) return objectsOf(expression(declaration.expression));
@@ -62,8 +18,7 @@ function valuesOf(declaration: ts.Declaration, { flow, declared, expression }: K
   return made ? [made] : [];
 }
 
-/** The calls that the library never makes. */
-class Calls {
+export class UndeclaredUses {
   /** What the library calls as a property, by name: it can be a method of an object that the analysis does not know. */
   readonly #byName: ReadonlyMap<string, readonly ts.Node[]>;
 
@@ -71,17 +26,26 @@ class Calls {
     this.#byName = methodCalls(known.sources);
   }
 
-  /** Of `object`, which code outside has as `name`, and of the functions in its properties. */
-  of(name: string, object: AbstractObject): string[] {
+  /** Of the export with this declaration, which code outside has as `name`. */
+  of(name: string, declaration: ts.Declaration): ExportUse {
+    const objects = valuesOf(declaration, this.known);
+    return {
+      results: objects.flatMap((object) => this.#callsOf(name, object)),
+      calls: objects.flatMap((object) => this.#callsOfMethods(object)),
+    };
+  }
+
+  /** Of `object` and of the functions in its properties. */
+  #callsOf(name: string, object: AbstractObject): string[] {
     const own = object.isBuiltIn ? [] : this.#properties(object, name);
     if (!object.code || !this.#isUnused(object)) return own;
     return [...own, `${this.#isConstructor(object) ? "new " : ""}${name}(${argumentsOf(object)})`];
   }
 
   /** Of the methods that `object` gives what it constructs. */
-  ofMethods(object: AbstractObject): string[] {
+  #callsOfMethods(object: AbstractObject): string[] {
     const prototype = this.known.flow.madeWith(object, "prototype");
-    return prototype ? this.#properties(prototype, GIVEN).map((call) => `${call};`) : [];
+    return prototype ? this.#properties(prototype, GIVEN) : [];
   }
 
   #properties(holder: AbstractObject, path: string): string[] {

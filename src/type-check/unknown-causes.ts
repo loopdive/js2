@@ -24,5 +24,11 @@ export function unknownCauses({ places }: TypeCheck): UnknownCause[] {
 
 export const causeKey = ({ reason, from }: Unknown): string => `${from ? `${from.file} ${from.start}` : ""} ${reason}`;
 
+/** What the guesses of a check rest on. */
+export function guessRestsOn({ declarations }: TypeCheck): string {
+  const use = "holds for as long as other code uses the exports as this program does";
+  return declarations.length > 0 ? `${use} and ${declarations.join(", ")} is right` : use;
+}
+
 /** Names and results, where a type can be told once for all uses. */
 export const isDeclared = ({ kind }: CheckedPlace): boolean => kind !== "expression";

@@ -4,4 +4,5 @@
 import { isMainThread } from "node:worker_threads";
 import { serveLanguage } from "../../../src/type-check/language-server/server.js";
 
-if (isMainThread) process.exit(await serveLanguage(process.stdin, process.stdout));
+if (isMainThread)
+  process.exit(await serveLanguage(process.stdin, process.stdout, { fetches: !process.argv.includes("--no-fetch") }));

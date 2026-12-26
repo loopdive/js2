@@ -14,11 +14,11 @@ import { type Binding, isBinding, isFunction } from "../ir/analysis/object-flow/
 import { typeName } from "../ir/analysis/object-flow/type-name.js";
 import { createModuleExports, type ModuleExports } from "../ir/modules/module-export-resolution.js";
 import { ts as api } from "../ts-api.js";
-import { usedFromOutside } from "./outside-use.js";
-import type { SourceProgram } from "./program-files.js";
+import { guessedProgram } from "./guessed-program.js";
+import { declarationsOf, type SourceProgram } from "./program-files.js";
 
 /**
- * `guessed`: what holds for as long as code outside uses the exports as the program itself does (`outside-use.ts`).
+ * `guessed`: what holds for as long as code outside uses the exports as the program itself does (`guessed-program.ts`).
  * `unused`: no value ever gets there, because nothing in the file runs the code.
  */
 export type TypeState = "one" | "several" | "guessed" | "unknown" | "unused";
@@ -71,6 +71,8 @@ export interface TypeCheck {
   readonly places: readonly CheckedPlace[];
   readonly constructors: readonly CheckedConstructor[];
   readonly syntaxProblems: readonly SyntaxProblem[];
+  /** The TypeScript declarations that the guesses in it go by. */
+  readonly declarations: readonly string[];
 }
 
 /** By the names of the files in the program, the entry last. */
@@ -103,16 +105,18 @@ export function checkTypes(program: SourceProgram, isWanted: () => boolean = () 
   const constructors = sealedLayouts(analysis.known).all;
   const places = new Map([...modules.sources].map((source) => [nameOfFile(source), placesOf(source, analysis)]));
   if ([...places.values()].some((each) => each.some(({ unknown }) => unknown))) {
-    const outside = usedFromOutside(program, analysis);
+    const outside = guessedProgram(program, analysis);
     const guessed = outside && analyze(outside, isWanted);
     if (!isWanted()) return undefined;
     if (guessed && !("size" in guessed)) addGuesses(places, guessed);
   }
+  const declarations = declarationsOf(program);
   const checkOf = (source: ts.SourceFile): TypeCheck => ({
     text: source.text,
     places: places.get(nameOfFile(source))!,
     constructors: constructors.flatMap((layout) => constructorIn(source, layout)),
     syntaxProblems: [],
+    declarations,
   });
   return new Map([...modules.sources].map((source) => [nameOfFile(source), checkOf(source)]));
 }
@@ -164,6 +168,7 @@ const unread = (
   places: [],
   constructors: [],
   syntaxProblems: syntacticDiagnostics.filter(({ file }) => file === source).map(syntaxProblem),
+  declarations: [],
 });
 
 type Named = Range & Pick<CheckedPlace, "name">;

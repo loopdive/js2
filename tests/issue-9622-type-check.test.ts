@@ -109,6 +109,15 @@ describe("the types of a file (#9622)", () => {
     ]);
   });
 
+  it("knows a name that only gets what an import gives", () => {
+    const main = 'import { area } from "./lib.js";\nconst same = area;\nconst a = same(2, 3);\n';
+    const { places } = programOf({ "./lib.js": LIBRARY, "./main.js": main }).get("./main.js")!;
+    expect(places.filter(({ kind }) => kind === "variable")).toMatchObject([
+      { name: "same", type: "Function" },
+      { name: "a", type: "number" },
+    ]);
+  });
+
   it("knows the rest where one of the imports is missing", () => {
     const main = 'import { area } from "./lib.js";\nimport { x } from "missing";\nconst a = area(2, 3), b = x;\n';
     const { places } = programOf({ "./lib.js": LIBRARY, "./main.js": main }).get("./main.js")!;
@@ -223,9 +232,9 @@ describe("js2wasm types (#9622)", () => {
   };
   afterAll(() => rmSync(folder, { recursive: true }));
 
-  it("writes one line for each finding", () => {
+  it("writes one line for each finding", async () => {
     const file = fileOf("a.js", SOURCE);
-    const { output, exitCode } = typesCommand([file]);
+    const { output, exitCode } = await typesCommand([file]);
     expect(exitCode).toBe(0);
     expect(output).toContain(
       `${file}:8:9: variable \`data\`: unknown (what a JSON text holds, from 8:16 \`JSON.parse(text)\`)`,
@@ -234,15 +243,15 @@ describe("js2wasm types (#9622)", () => {
     expect(output).not.toContain("`width`");
   });
 
-  it("tells a guess from what is certain", () => {
+  it("tells a guess from what is certain", async () => {
     const file = fileOf("guess.js", "export const same = (x) => x;\nexport const one = () => same(1);\n");
-    const { output } = typesCommand([file]);
+    const { output } = await typesCommand([file]);
     expect(output).toContain(`${file}:1:22: parameter \`x\`: number (a guess: value from outside the file`);
     expect(output).toContain("A guess holds for as long as");
   });
 
-  it("writes the same as JSON for several files", () => {
-    const { output } = typesCommand([fileOf("a.js", SOURCE), fileOf("b.js", "const n = 1;"), "--json"]);
+  it("writes the same as JSON for several files", async () => {
+    const { output } = await typesCommand([fileOf("a.js", SOURCE), fileOf("b.js", "const n = 1;"), "--json"]);
     const reports = JSON.parse(output);
     expect(reports).toHaveLength(2);
     expect(reports[0].counts.names).toEqual({
@@ -255,7 +264,7 @@ describe("js2wasm types (#9622)", () => {
     expect(reports[1].names).toEqual([]);
   });
 
-  it("shows each file of a program once, also where it is given too", () => {
+  it("shows each file of a program once, also where it is given too", async () => {
     fileOf("package.json", '{ "type": "module" }');
     const lib = fileOf("lib.js", "export const twice = (n) => n * 2;");
     fileOf("old.cjs", "module.exports = 1;");
@@ -263,15 +272,15 @@ describe("js2wasm types (#9622)", () => {
       "main.js",
       'import { twice } from "./lib.js";\nimport old from "./old.cjs";\nconst n = twice(old);',
     );
-    const reports = JSON.parse(typesCommand([lib, main, "--json"]).output);
+    const reports = JSON.parse((await typesCommand([lib, main, "--json"])).output);
     expect(reports.map(({ file }: { file: string }) => basename(file))).toEqual(["lib.js", "main.js"]);
     // A CommonJS file is not read, and what it gives is unknown.
     expect(reports[0].names[0]).toMatchObject({ text: "n", state: "unknown", from: { text: "old" } });
     expect(reports[0].names[0].from.file).toMatch(/main\.js$/);
   });
 
-  it("fails for a file with a syntax error", () => {
-    const { output, exitCode } = typesCommand([fileOf("c.js", "let = = 1;")]);
+  it("fails for a file with a syntax error", async () => {
+    const { output, exitCode } = await typesCommand([fileOf("c.js", "let = = 1;")]);
     expect(exitCode).toBe(1);
     expect(output).toMatch(/c\.js:1:\d+: error: /);
   });

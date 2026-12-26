@@ -37,6 +37,11 @@
           "type": "boolean",
           "default": false,
           "description": "Check TypeScript files too. The compiler goes by what the code does and not by its annotations. Takes effect after the window is reloaded."
+        },
+        "js2.fetchTypes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Fetch TypeScript declarations (@types) from npm for imported packages that have none. The registry learns the names of these packages. Takes effect after the window is reloaded."
         }
       }
     }

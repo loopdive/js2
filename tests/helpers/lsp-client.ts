@@ -17,7 +17,7 @@ const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 
 export class LspClient {
   readonly received: Message[] = [];
-  readonly #server: ChildProcess = spawn(process.execPath, ["--import", "tsx", CLI, "lsp"], {
+  readonly #server: ChildProcess = spawn(process.execPath, ["--import", "tsx", CLI, "lsp", "--no-fetch"], {
     stdio: ["pipe", "pipe", "inherit"],
   });
   #buffer = Buffer.alloc(0);

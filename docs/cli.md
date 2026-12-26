@@ -653,11 +653,13 @@ js2wasm scratch.ts --wat | head -80
 ### `js2wasm types <file.js> ...`
 
 Show where the compiler can tell the types of a file and where it cannot. It runs the analysis of the compiler
-(`src/ir/analysis/object-flow/`) and nothing else: most small files take well under a second, Acorn (230 kB) three to five.
+(`src/ir/analysis/object-flow/`) and nothing else: most small files take well under a second, Acorn (230 kB) six to ten,
+because a library is analysed twice.
 
 ```
 app.js:12:9: variable `data`: unknown (what a JSON text holds, from 12:16 `JSON.parse(text)`)
 app.js:22:10: result `find`: Point | null
+app.js:30:23: parameter `text`: string (a guess: value from outside the file, from 30:23 `text`)
 ```
 
 After the names without one known type come the places that unknown types start from, with the number of expressions that
@@ -665,8 +667,15 @@ depend on each, then the constructors whose objects cannot have fixed fields.
 
 - Each file counts as a program with the ES modules that it imports, also from packages, and the report shows all of them.
   So the types in a library are those that this program uses it with. A function that nothing calls or exports has none.
-- Unknown stays what comes from CommonJS files, from modules of Node, through `import * as`, from imports in a cycle and
-  from what goes beyond the first million characters of a program.
+- What an export gets from outside, and what an import gives whose code is not ES modules, is a **guess**. It goes by the
+  TypeScript declarations of the package where there are some, and otherwise takes it that other code calls the exports
+  as the program itself does. In both cases, other code leaves exported objects as they are. The compiler must test a
+  guess before it may use it; today it uses none of them.
+- For a package without declarations, npm fetches those of `@types` into the cache of the user (`js2wasm/types`), without
+  running scripts. The registry learns the name of the package, so a scoped one is asked for only where the lock file in
+  `node_modules` says that it came from the public registry. `--no-fetch` switches this off.
+- Unknown stays what comes from modules of Node, through `import * as`, from imports in a cycle and from what goes beyond the first million
+  characters of a program, unless there are declarations for it.
 - A known type is what the compiler **can** use. Whether the compiled code uses it is in the performance report.
 - `--json` prints an array with one report per file, for scripts and agents.
 - The exit code is 1 for a syntax error and 2 for a wrong command. Unknown types are no error.
@@ -686,4 +695,4 @@ knows it and the generated code does not use it. The time of a function is split
 ### `js2wasm lsp`
 
 A language server on stdin and stdout with the same results for an editor: types behind names, unknown types as warnings
-and the type of any expression on hover. The extension for VS Code is in `packages/vscode`.
+guesses marked as such, and the type of any expression on hover. It takes `--no-fetch` too. The extension for VS Code is in `packages/vscode`.

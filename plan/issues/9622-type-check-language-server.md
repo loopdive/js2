@@ -59,8 +59,27 @@ Built on PR 9356, whose analysis takes all modules of a program together (#9165,
 - `import { parse } from "acorn"` with one call: 0 of 19,225 expressions of Acorn 8.16 unknown, instead of 60 % for Acorn
   alone as a library. 4.3 s for the command.
 
+## Guesses and declarations (2026-12-26)
+
+Asked for by the project lead: take it that other code uses the exports as the library does, and use the declarations of
+packages, fetched where they are missing.
+
+- The analysis stays as it is. `guessed-program.ts` writes a second program: an entry that uses the exports, and a module
+  for each import that has declarations and no code. What only its analysis knows is a guess. It carries the reason why
+  nothing is proven, which names the parameter or the exported object, and the report names the declarations.
+- `outside-use.ts`: without declarations, the entry calls what the library never calls, with unknown arguments.
+- `declarations.ts` finds declarations: beside the file, in the package, in `@types`. `declared-values.ts` turns a type
+  into code that makes a value of it, `declared-uses.ts` an export into calls or into a module. No library of TypeScript
+  is needed, and properties that the program never names are left out.
+- `fetched-types.ts` lets npm install `@types` into a cache, without scripts.
+- Acorn 8.16 as a library, expressions unknown: 57 % proven only, 12 % with guesses, 0.7 % with its declarations.
+- Bug found in #9165: `const same = imported` counted as unknown and hid that `same` is the imported object. A program that
+  then converted `same` to a string trapped. Fixed in `evaluation.ts`, with a test.
+
 ## Limits
 
-- What comes from CommonJS files, from modules of Node, through `import * as` and from cycles of imports is unknown.
+- Values in place of a rest parameter are left out, and what TypeScript computes, such as a mapped type, is unknown.
+
+- What comes from modules of Node, through `import * as` and from cycles of imports is unknown.
 - A value with several unknown sources names the first.
 - The time of a function is split evenly among its slow operations.
