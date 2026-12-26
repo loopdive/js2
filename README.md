@@ -79,7 +79,7 @@ optimizer. There, `npm install -g binaryen` makes the output smaller.
 Compile a file:
 
 ```bash
-js2wasm input.ts --target standalone          # writes input.wasm (+ .wat, .d.ts, .imports.js) into the current directory
+js2wasm input.ts --target standalone          # writes input.wasm (+ .d.ts, .imports.js) into the current directory
 js2wasm input.ts --target standalone -o dist  # -o is an existing output DIRECTORY, not a file
 ```
 

@@ -9,12 +9,13 @@
  * emitter and a Prepared-path binding register the same function.
  */
 import {
+  LOOKAROUND_READ_ONLY,
   ReOp,
   REGEX_STEP_CAP,
   REGEX_STEP_CAP_LEN_SATURATION,
   REGEX_STEP_CAP_PER_UNIT,
 } from "../../contracts/regexp-bytecode.js";
-import { and, c, ge, get, if_, set, shrU, sub, tee } from "./regexp-pattern-compiler/dsl.js";
+import { and, andThen, c, eqz, ge, get, if_, ne, or, set, shrU, sub, tee } from "./regexp-pattern-compiler/dsl.js";
 import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
@@ -418,12 +419,12 @@ function backtracking(operands: Readonly<RegExpRunOperands>) {
   const pending = () => ge(get(PENDING_PC), c(0));
   const clear = () => set(PENDING_PC, c(-1));
   // pending() is 0 or 1, so only the low bit of the shifted mask counts.
+  const candidate = and(pending(), shrU(c(SPILL_OPS), get(OP)));
+  // A read-only assertion leaves this choice live even when its private stack backtracks.
+  const changesState = or(ne(get(OP), c(ReOp.LOOKAROUND)), eqz(and(get(B), c(LOOKAROUND_READ_ONLY))));
   return {
     init: clear(),
-    spill: if_(and(pending(), shrU(c(SPILL_OPS), get(OP))), [
-      ...saveAlternative(operands, PENDING_PC, PENDING_SP),
-      ...clear(),
-    ]),
+    spill: if_(andThen(candidate, changesState), [...saveAlternative(operands, PENDING_PC, PENDING_SP), ...clear()]),
     resume: if_(pending(), [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP)), ...clear()], pop),
   };
 }

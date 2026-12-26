@@ -28,7 +28,8 @@ function trimmed(text) {
 
 /**
  * Tells `sink` of each message: `onMessageBegin`, `onHeader(name, value)`, `onHeadersComplete`, which answers whether
- * the message has a body (`1` for none, `2` for another protocol after it), `onBody(start, end)`, `onMessageComplete`.
+ * the message has a body (`1` for none, `2` for another protocol after it), `onBody(start, end)`, `onMessageComplete`. Its
+ * `join(parts)` makes one of the bytes that came through `readNext`.
  */
 class MessageParser {
   constructor(sink, methods) {
@@ -63,7 +64,7 @@ class MessageParser {
       throw reason;
     }
     const { at } = this;
-    if (this.next.length > 0 && !this.isStopped) this.execute(requireBuiltin("buffer").Buffer.concat(this.next));
+    if (this.next.length > 0 && !this.isStopped) this.execute(this.sink.join(this.next));
     return at;
   }
   /** Bytes that come while `sink` still learns of those before them. */

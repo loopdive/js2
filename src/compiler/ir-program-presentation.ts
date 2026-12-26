@@ -525,9 +525,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
         // (#9348) Nor does one that leads with its function object.
-        const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
-        const signature =
-          leadsWithNewTarget || takesFunctionObject(node) ? undefined : primitiveSignature(input.checker, node);
+        const lane = createsFunctionObjects(input.policy);
+        const leads = newTargetParameter(node, lane) || takesFunctionObject(node, lane ? input.checker : undefined);
+        const signature = leads ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
@@ -545,8 +545,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
           gap(
             "declaration",
             "non-numeric-boundary",
-            leadsWithNewTarget
-              ? "an exported function that reads new.target has no slot for it in its export's signature (#7844)"
+            leads
+              ? "an exported function that reads new.target or its function object has no slot for it in its export's signature (#7844)"
               : "complete synchronous numeric or Boolean function declarations are required",
             { sourceFile: source.fileName },
           );

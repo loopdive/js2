@@ -14,6 +14,7 @@
 import {
   BACKREF_CODE_POINTS,
   BACKREF_FOLDS,
+  LOOKAROUND_READ_ONLY,
   ReOp,
   RE_FLAG_I,
   RE_FLAG_M,
@@ -74,12 +75,15 @@ import {
   allOf,
   and,
   anyOf,
+  block,
+  brIf,
   c,
   call,
   drop,
   eq,
   eqz,
   ge,
+  geU,
   get,
   gt,
   if_,
@@ -116,13 +120,13 @@ const restore = (E: RxEnv, state: X): X => [
   ...ss(E, F_REV, and(shrU(state, c(3)), c(1))),
 ];
 
-export function defineEmitter(E: RxEnv): void {
+export function defineEmitter(E: RxEnv, prepared = false): void {
   defineEmitNode(E);
   defineLists(E);
   defineLoops(E);
   defineAnalyses(E);
   defineEmitChar(E);
-  defineDrain(E);
+  defineDrain(E, prepared);
 }
 
 function defineEmitNode(E: RxEnv): void {
@@ -501,14 +505,43 @@ function defineEmitChar(E: RxEnv): void {
   });
 }
 
+// The queue emits a closed body through MATCH. A nested assertion has its own queued body,
+// so decline it here, along with captures, progress slots and every unfamiliar opcode.
+const readOnlyOps = [
+  ReOp.CHAR,
+  ReOp.CHARI,
+  ReOp.ANY,
+  ReOp.CLASS,
+  ReOp.CPCLASS,
+  ReOp.BOL,
+  ReOp.EOL,
+  ReOp.WBOUND,
+  ReOp.SPLIT,
+  ReOp.JMP,
+  ReOp.MATCH,
+].reduce((mask, op) => mask | (1 << op), 0);
+
+function markReadOnly(E: RxEnv, owner: X, pc: number, op: number): X {
+  return block("unproven", [
+    ...set(pc, progGet(E, owner, 1)),
+    ...whileLoop("proof", lt(get(pc), sg(E, F_PC)), [
+      ...set(op, progGet(E, get(pc), 0)),
+      ...brIf("unproven", or(geU(get(op), c(32)), eqz(and(c(readOnlyOps), shl(c(1), get(op)))))),
+      ...inc(pc),
+    ]),
+    ...patch(E, owner, 2, or(progGet(E, owner, 2), c(LOOKAROUND_READ_ONLY))),
+  ]);
+}
+
 /** drain(st): emit queued lookaround bodies (each + MATCH), FIFO; bodies may
  *  queue further lookarounds. */
-function defineDrain(E: RxEnv): void {
+function defineDrain(E: RxEnv, prepared: boolean): void {
   const { fn } = E;
   defineRxFn(E, "drain", [], [], (L) => {
     const I = L.add("i");
     const SAVED = L.add("saved");
     const pend = (k: number): X => ag(E, sg(E, F_PEND), add(get(I), c(k)));
+    const proof = prepared ? markReadOnly(E, pend(1), L.add("pc"), L.add("opcode")) : [];
     return [
       ...whileLoop("queue", lt(get(I), sg(E, F_PENDLEN)), [
         ...patch(E, pend(1), 1, sg(E, F_PC)),
@@ -516,6 +549,7 @@ function defineDrain(E: RxEnv): void {
         ...restore(E, pend(2)),
         ...call(fn.emitNode, ST, pend(0)),
         ...emitV(E, ReOp.MATCH),
+        ...proof,
         ...restore(E, get(SAVED)),
         ...inc(I, 3),
       ]),

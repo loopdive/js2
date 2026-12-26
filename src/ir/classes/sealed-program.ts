@@ -117,32 +117,43 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
  */
 const MOST_CALLS = 200_000;
 
+export interface ProgramObjectFacts {
+  /** Only where structs are worth it. */
+  readonly sealedFacts?: SealedFacts;
+  /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
+  readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
+}
+
 /**
- * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. The sources stand in
+ * What is known of the objects that the program's constructors make; empty where it has none. The sources stand in
  * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
  * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
  */
-export function sealedProgramFacts(
+export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
   input: Pick<
     IrProgramSourceInput,
     "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
   >,
   exports: ModuleExports,
-): SealedFacts | undefined {
-  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys } = input;
-  if (!nativeDynamicLane(input.policy)) return undefined;
+): ProgramObjectFacts {
+  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy } = input;
+  if (!nativeDynamicLane(policy)) return {};
   const sources = ownSources(sourceFiles);
   const entry = entrySource ?? sources[0];
-  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, input))) return undefined;
+  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, input))) return {};
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
-  if (!modules) return undefined;
+  if (!modules) return {};
   const suppliedGlobals = libraryGlobals(sourceFiles);
   const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
   const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
-  const facts = known && sealedFacts(known);
-  return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
+  if (!known) return {};
+  const facts = sealedFacts(known);
+  return {
+    sealedFacts: facts.areWorthStructs ? facts : undefined,
+    temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
+  };
 }
 
 /** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */
