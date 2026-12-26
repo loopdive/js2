@@ -4,10 +4,12 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
+import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
-import type { IrFunction, IrModule } from "../nodes.js";
+import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
+import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
@@ -15,10 +17,15 @@ import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { mathOfIntegers } from "../passes/integer-math.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
+import { mathToOperators } from "../passes/math-operators.js";
+import { splitTestedValues } from "../passes/split-tested-values.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
+import { widenIntegers } from "../passes/widen-integers.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
+import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
@@ -71,6 +78,7 @@ export function optimizePreparedIrProgramIr(
         nativeBoolean,
         gvnMode,
         jamsLoops,
+        searchesInRuns: backend === "linear",
         batch: input.policy.stringConcatMany?.batch ?? "off",
         verifyDominanceNaive,
         verifyIntermediateAllocations,
@@ -135,13 +143,25 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.functions;
   const reentryOf = reentryIn(planned);
-  const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
-  const functions = numbered(planned.map(foldIntoArms)).map((fn) => {
+  const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
+  const foldedRanges = new ProgramRanges(folded);
+  // A checked program computes with f64.
+  const { checkProofs: checked } = controls;
+  const divided = (fn: IrFunction): IrFunction => {
+    const integers = foldedRanges.rangesOf(fn);
+    const next = divideIntegers(mathOfIntegers(fn, integers), integers);
+    return next === fn ? fn : hygiene(next);
+  };
+  const functions = checked ? folded : mapArray(folded, divided);
+  const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions);
+  const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
+  const numbered = checked ? checkProofs : narrowIntegers;
+  const optimized = numbered(functions, ranges).map((fn) => {
     const leadsBack = reentryOf(fn);
-    const optimized = afterInlining(staticArrays(unrolled(fn), leadsBack, allocations));
-    return finished(unfoldRecursion(optimized, recursionLevels, leadsBack, allocations));
+    const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
+    return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
   });
-  return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions }, allocations, controls);
+  return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions: optimized }, allocations, controls);
 }
 
 /** `ir`, unless it unites types that no backend can hold in one value. */

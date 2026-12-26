@@ -15,6 +15,8 @@ for (const strict of [false, true]) {
     ["boolean", "let x = false; let y = (x = true); if (!y) return 0; return x ? 1 : 0;", 1],
     ["signed promoted result", "let x = 0; return (x = (-1 | 0)) + x;", -2],
     ["unsigned result", "let x = 0; return (x = (4294967295 >>> 0)) + x;", 8589934590],
+    ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', 1],
+    ["any", "let x: any = 0; return (x = 7) + 1;", 8],
     ["loop assignment result", "let sum = 0; for (let i = 0; i < 3;) sum = sum + (i = i + 1); return sum;", 6],
   ] as const) {
     it(`prepared assignment ${name} (${strict ? "explicit strict directive" : "module strictness"})`, async () => {
@@ -59,24 +61,6 @@ if (x !== ${literal} || y !== ${literal}) throw "stored";`,
       (instance.exports.__module_init as () => void)();
     });
   }
-}
-
-for (const [name, body, code] of [
-  ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', "body-shape-rejected"],
-  ["any", "let x: any = 0; return (x = 7) + 1;", "unboxed-number-local-unprovable"],
-] as const) {
-  it(`keeps existing prepared ${name} storage boundary explicit`, async () => {
-    // (#7354 U) Without abort bodies, under which the refusal would be `run`'s abort body.
-    const options = {
-      target: "standalone",
-      wholeProgram: { kind: "prepared-program-required", version: 1 },
-      sourceMap: false,
-      optimize: false,
-    } as const;
-    const result = await compile(`export function run(): number { ${body} }`, options, undefined, "refuse");
-    expect(result.success).toBe(false);
-    expect(result.errors.some((error) => error.code === code)).toBe(true);
-  });
 }
 
 for (const strict of [false, true]) {

@@ -15,7 +15,7 @@ import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-
 import { MACHINE_BINARY, MACHINE_UNARY, type MachineBinop, type MachineUnop } from "../core/machine-operators.js";
 import { calledIntrinsic } from "../core/node-questions.js";
 import { foldMachineBinary, foldMachineUnary } from "./fold-machine-operators.js";
-import { isWordOperator } from "./operator-ranges.js";
+import { isWordOperator } from "../core/number-operators.js";
 
 /** What `operator` answers, where its constant operands decide it. */
 export function foldOperator(
@@ -34,26 +34,17 @@ export function foldOperator(
   return l && r ? foldBinary(op, l, r, resultType) : null;
 }
 
-/** Which way a branch on `c` goes, or `null` if that is no condition. */
-export function isConstTruthy(c: IrConst): boolean | null {
-  switch (c.kind) {
+/** Whether a condition holds that is this constant. */
+export function truthOf(condition: IrConst | undefined): boolean | undefined {
+  switch (condition?.kind) {
     case "bool":
-      return c.value;
+      return condition.value;
     case "i32":
-      return c.value !== 0;
-    case "f64":
-      // Wasm br_if expects i32; f64-typed conditions shouldn't reach here in
-      // well-typed IR. If they do, treat as undecidable.
-      return null;
-    case "i64":
-    case "f32":
-    case "null":
-    case "undefined":
-      return null;
+      return condition.value !== 0;
   }
 }
 
-const isNaNConstant = (constant: IrConst | undefined): boolean =>
+export const isNaNConstant = (constant: IrConst | undefined): boolean =>
   constant?.kind === "f64" && Number.isNaN(constant.value);
 
 // ---------------------------------------------------------------------------
@@ -98,7 +89,7 @@ const BINARY_FOLD_TABLE: Readonly<Record<Exclude<IrBinop, MachineBinop>, BinaryF
   "i32.add": (l, r) => i32Arith(l, r, (a, b) => a + b),
   "i32.sub": (l, r) => i32Arith(l, r, (a, b) => a - b),
   "i32.mul": (l, r) => i32Arith(l, r, Math.imul),
-  "i32.div_s": (l, r) => ((toI32(r) ?? 0) >= 2 ? i32Arith(l, r, (a, b) => a / b) : null),
+  "i32.div_s": (l, r) => ((toI32(r) ?? 0) >= 1 ? i32Arith(l, r, (a, b) => a / b) : null),
   "i64.rem_s": (l, r) => {
     if (l.kind !== "i64" || r.kind !== "i64" || r.value === 0n) return null;
     if (l.value === -(1n << 63n) && r.value === -1n) return null;

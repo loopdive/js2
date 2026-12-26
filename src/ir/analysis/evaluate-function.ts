@@ -16,7 +16,7 @@ import type {
   IrLabelId,
   IrValueId,
 } from "../core/nodes.js";
-import { foldNumberFunction, foldOperator, isConstTruthy } from "./operator-results.js";
+import { foldNumberFunction, foldOperator, truthOf } from "./operator-results.js";
 
 /** The instructions one answer may take, and all answers of a program together. */
 const MAX_STEPS = 50_000;
@@ -121,8 +121,8 @@ class Frame {
   }
 
   private isTrue(id: IrValueId): boolean {
-    const truth = isConstTruthy(this.valueOf(id));
-    if (truth === null) throw new Unknown();
+    const truth = truthOf(this.valueOf(id));
+    if (truth === undefined) throw new Unknown();
     return truth;
   }
 

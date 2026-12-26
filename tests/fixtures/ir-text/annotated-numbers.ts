@@ -4,13 +4,13 @@ export function hypotenuse(a: number, b: number): number { //| tail-calling func
                                                            //|   %2: f64 = binary f64.mul %0, %0
                                                            //|   %3: f64 = binary f64.mul %1, %1
                                                            //|   %4: f64 = binary f64.add %2, %3
-                                                           //|   %5: f64 = intrinsic math.sqrt (%4)
+                                                           //|   %5: f64 = unary f64.sqrt %4
                                                            //|   return %5
                                                            //| }
   return Math.sqrt(a * a + b * b);                         //|   %2: f64 = binary f64.mul %0, %0
                                                            //|   %3: f64 = binary f64.mul %1, %1
                                                            //|   %4: f64 = binary f64.add %2, %3
-                                                           //|   %5: f64 = intrinsic math.sqrt (%4)
+                                                           //|   %5: f64 = unary f64.sqrt %4
                                                            //|   return %5
                                                            //| }
 }

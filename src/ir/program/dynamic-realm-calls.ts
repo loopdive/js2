@@ -16,6 +16,8 @@ import {
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
   MUTABLE_OBJECT_SELECTOR,
+  REGEXP_ID,
+  REGEXP_WITHOUT_STATICS_SELECTOR,
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
@@ -207,7 +209,7 @@ export const argumentCountOf = (
  */
 export function passedArgument(
   b: Pick<ObjectStaticBuilders, "fresh" | "intrinsic">,
-  call: BuiltinCall,
+  call: Pick<BuiltinCall, "args" | "argumentVector"> & { readonly instr: IrInstr },
   position: number,
   passed: IrValueId,
 ) {
@@ -344,6 +346,7 @@ export function sourceRealmSelector(symbol: string, objects: ProgramObjects): nu
   const id = realmIntrinsicOfHelper(symbol);
   if (id === MATH_ID && objects.mathOwnProperties) return MATH_OWN_PROPERTIES_SELECTOR;
   if (id === "%Object%" && objects.mutableObjectStatics) return MUTABLE_OBJECT_SELECTOR;
+  if (id === REGEXP_ID && objects.regexpLegacyNames.size === 0) return REGEXP_WITHOUT_STATICS_SELECTOR;
   return id === undefined ? undefined : realmIntrinsicSelector(id);
 }
 

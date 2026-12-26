@@ -42,6 +42,7 @@
 import type { IrBackendKind } from "./legality.js";
 import type { IrMemoryInstr } from "../core/nodes.js";
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../nodes.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { BlockType, ValType } from "../types.js";
@@ -55,6 +56,8 @@ import type {
   LinearVecLowering,
 } from "./handles.js";
 import type { StringBackendEmitter } from "./string-contract.js";
+import type { WordOperation as BackendI32BitwiseOp } from "../core/number-operators.js";
+export type { BackendI32BitwiseOp };
 
 // #1714: the vec primitives accept either backend's vec-layout handle. WasmGc
 // uses IrVecLowering (typeIdx-based); Linear uses LinearVecLowering
@@ -75,7 +78,6 @@ export type BackendNumericConversionOp =
   | "f64.convert_i32_s"
   | "f64.convert_i32_u"
   | "f64.promote_f32";
-export type BackendI32BitwiseOp = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" | "i32.shr_s" | "i32.shr_u";
 
 /**
  * #1584: the trait is generic over its SINK type `S`. `NeutralEmitter` /
@@ -133,6 +135,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitBufferGet?(array: number, packed: boolean, out: S): void;
   /** The array of a number buffer + i32 index + element value on stack -> in-place store. */
   emitBufferSet?(array: number, out: S): void;
+  /** (#9110) The array of a number buffer + i32 index + i32 value on stack -> count of `sequence.matches`. */
+  emitBufferMatches?(array: number, relation: OrderRelation, direction: 1 | -1, out: S): void;
   /** The operands of a `memory.*` instruction on stack -> its result. Only a backend with a memory to address has it. */
   emitMemory?(instr: IrMemoryInstr, out: S): void;
   /** vec ref + i32 logical length on stack -> update the vec length field. */
@@ -274,8 +278,9 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // `{op:"record.set"}`; Bytecode realizes `OP.STRUCT_NEW` / `STRUCT_GET` /
   // `STRUCT_SET` over a VM heap (struct ref ≡ f64(heapIndex), null ≡ f64(-1)).
   /** Allocate an aggregate from `fieldCount` values already on the stack
-   * (canonical field order, field0 deepest); leaves the new struct ref. */
-  emitAggregateNew(layout: IrObjectStructLowering, fieldCount: number, out: S): void;
+   * (canonical field order, field0 deepest); leaves the new struct ref.
+   * (#9205) `isTemporary`: nothing reaches it any more when the function ends. */
+  emitAggregateNew(layout: IrObjectStructLowering, fieldCount: number, out: S, isTemporary?: boolean): void;
   /** struct ref on stack -> the named field's value. */
   emitFieldGet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: S): void;
   /** struct ref + value on stack -> writes the named field (void). */

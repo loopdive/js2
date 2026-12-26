@@ -37,6 +37,9 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.same-value": CONSTANT,
   // Strings never change, and one that is still being filled (`string-buffer-put`) is not read before it is done.
   "js.object.string-char-code-at": CONSTANT,
+  "js.object.string-is-flat": CONSTANT,
+  "js.object.string-flatten": CONSTANT,
+  "js.object.flat-string-unit": CONSTANT,
   "js.object.string-index-of": CONSTANT,
   "js.object.string-last-index-of": CONSTANT,
   "js.object.string-primitive-index": CONSTANT,
