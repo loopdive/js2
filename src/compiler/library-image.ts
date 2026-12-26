@@ -42,10 +42,10 @@ const inBlock = ({ text }: Pick<SourceSupply, "text">): string => `{\n${text.rep
 /** How a program prints objects. */
 export const CONSOLE_IMAGE: LibraryImageSource = { text: WHOLE_CONSOLE, holds: [CONSOLE_LIBRARY.name], globals: [] };
 
-/** The console library and `libraries`. Their texts have megabytes, so they are joined where one asks for the text. */
+/** The console library and `libraries`, a Module: in a Script, their functions would be global. Their texts have megabytes, so they are joined where one asks for the text. */
 const imageWith = (libraries: readonly SourceSupply[]): LibraryImageSource => ({
   get text() {
-    return [{ text: WHOLE_CONSOLE }, ...joinWebLibrary(libraries)].map(inBlock).join("");
+    return [{ text: WHOLE_CONSOLE }, ...joinWebLibrary(libraries)].map(inBlock).join("") + "export {};\n";
   },
   holds: [CONSOLE_LIBRARY, ...libraries.map(({ library }) => library)].map(({ name }) => name),
   globals: libraries.flatMap(({ library }) => library.globals),
@@ -72,7 +72,7 @@ const readsClock = ({ text }: SourceSupply): boolean => /\bDate\.now\b/.test(tex
 /** What asks for random bits, for a wait or the monotonic clock, and for the date alone. */
 const NEED_ALL_SLOTS = globalsThat((used) => used === CRYPTO_LIBRARY);
 const NEED_TIME_SLOTS = ["Atomics", ...globalsThat((used) => used === TIMER_LIBRARY || used === PERFORMANCE_LIBRARY)];
-const needDateSlots = (): readonly string[] => ["Date", ...globalsThat(readsClock)];
+const NEED_DATE_SLOTS = ["Date", ...globalsThat(readsClock)];
 
 /**
  * (#9595) How many slots of its library a program can ask, and undefined where that may be all. Its text tells, with what
@@ -82,7 +82,9 @@ function neededSlots({ sourceFiles, checker }: MultiTypedAST, sources: readonly 
   const mayObtain = obtainableGlobals(sourceFiles, checker);
   if (NEED_ALL_SLOTS.some(mayObtain)) return undefined;
   if (NEED_TIME_SLOTS.some(mayObtain)) return TIME_SLOTS;
-  return sources.some(readsClock) || needDateSlots().some(mayObtain) ? DATE_SLOTS : 0;
+  // `toLocaleString("de")` brings a library whose global the program does not name.
+  const brought = sources.flatMap(({ library }) => library.globals);
+  return NEED_DATE_SLOTS.some((name) => brought.includes(name) || mayObtain(name)) ? DATE_SLOTS : 0;
 }
 
 /**

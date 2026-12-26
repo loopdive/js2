@@ -849,25 +849,25 @@ function withLibraryInScript(files: Record<string, string>, entryKey: string, so
 
 /**
  * The libraries that the program of `ast` may name. (#9390) One that the caller brings takes the place of the compiler's
- * own with the same globals, (#9594) also for a program that names only a member of that one. (#9753) A program that
+ * own with the same name or globals, (#9594) also for a program that names only a member of that one. (#9753) A program that
  * `makesOthers`, more realms, has the compiler's own instead of a compiled one, whose realm has no copies.
  */
-function suppliesOf(
-  { realmLibraries = [] }: Test262CompileOptions,
+export function suppliesOf(
+  { realmLibraries = [] }: Pick<Test262CompileOptions, "realmLibraries">,
   ast: MultiTypedAST,
   dynamicCode: readonly ts.SourceFile[],
   makesOthers: boolean,
 ): readonly RealmLibrarySupply[] {
   const intl = intlLibrary(ast, dynamicCode);
   const own = [...GLOBAL_LIBRARIES, intl];
-  const hasGlobalOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
-    one.library.globals.some((name) => library.globals.includes(name));
+  const takesPlaceOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
+    one.library.name === library.name || one.library.globals.some((name) => library.globals.includes(name));
   const given = realmLibraries.filter(
-    (supply) => !makesOthers || supply.kind === "source" || !own.some((one) => hasGlobalOf(one, supply)),
+    (supply) => !makesOthers || supply.kind === "source" || !own.some((one) => takesPlaceOf(one, supply)),
   );
-  const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => hasGlobalOf(one, supply));
+  const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => takesPlaceOf(one, supply));
   const brought = given.map((supply) => {
-    const members = own.filter((one) => hasGlobalOf(one, supply)).flatMap(({ library }) => library.members);
+    const members = own.filter((one) => takesPlaceOf(one, supply)).flatMap(({ library }) => library.members);
     return { ...supply, library: { ...supply.library, members: [...supply.library.members, ...members] } };
   });
   // (#9549) Intl is the last: it writes methods of Temporal.

@@ -64,9 +64,12 @@ export function planNativeStringLiteral(
   };
 }
 
-/** `value` for a key: as it is, or if it is long its beginning and its digest, because a compiled library stores its keys. */
-const keyText = (value: string): string =>
-  value.length <= 80 ? value : `${value.slice(0, 40)}\u2026${value.length}:${fnv1a64(value)}`;
+/**
+ * The end of a key: the text, or for a long one its beginning and its digest, because a compiled library stores its keys.
+ * What is before the text tells the two apart, so no text has the key of another.
+ */
+const textKey = (value: string): string =>
+  value.length <= 80 ? `:${value}` : `-digest:${value.length}:${fnv1a64(value)}:${value.slice(0, 40)}`;
 
 /** The same canonical selection without physical layout coordinates. */
 export function selectNativeStringLiteral(
@@ -79,20 +82,20 @@ export function selectNativeStringLiteral(
   if (utf8 && utf8Encode(value).length <= ARRAY_NEW_FIXED_MAX) {
     return {
       kind: "global",
-      key: `u8:${keyText(value)}`,
+      key: `u8${textKey(value)}`,
       encoding: "utf8",
     };
   }
   if (value.length > ARRAY_NEW_FIXED_MAX) {
     return {
       kind: "callable",
-      key: `__strlit_materialize:u16:${keyText(value)}`,
+      key: `__strlit_materialize:u16${textKey(value)}`,
       chunks: splitOversizedNativeLiteral(value),
     };
   }
   return {
     kind: "global",
-    key: `u16:${keyText(value)}`,
+    key: `u16${textKey(value)}`,
     encoding: "wtf16",
   };
 }

@@ -520,7 +520,7 @@ that uses `Intl`, `Temporal` or a method with a locale
 (`n.toLocaleString("de")`) to one that has these too. Such a build takes less
 than half the time. The npm package brings the three libraries; in a checkout of
 js2 the first build makes the one it needs, which takes one to three minutes.
-The module has 2 to 5 MB, with `Intl` or `Temporal` about 13 MB, and more where
+The module has 2 to 5 MB, with `Intl` or `Temporal` about 11 MB, and more where
 the program picks built-ins by names made at run time (`Math[name]()`).
 
 A program that imports modules of Node (`node:util`, `node:crypto` and the like)
@@ -531,8 +531,9 @@ wake-up and random numbers. WASI commands get no library, nor does such a progra
 whose first file neither imports nor exports anything, or that uses `Intl` or
 `Temporal` too.
 
-`--emit-wat` compiles without a library. A program that does not fit on the
-library is compiled as without the cache, and a warning says why.
+`--emit-wat` compiles without a library. A program that needs more than a
+library holds is compiled as without the cache, and so is, with a warning, one
+that does not fit on it.
 
 ### `--host-bridge <auto|always|off>`
 

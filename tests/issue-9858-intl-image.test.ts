@@ -46,6 +46,12 @@ describe("the image a program asks for", () => {
     [`new URL("https://x.example");`, "web"],
     [`console.log({ a: (1.5).toLocaleString(), b: "a".localeCompare("b") });`, "console"],
     [`/* Intl */ console.log("plain");`, undefined],
+    [`console.log({ Intl: 1 });`, "console"],
+    [
+      `/** @type {Intl.NumberFormatOptions} */ const labels = { Temporal: 1 }; console.log(labels.Temporal);`,
+      "console",
+    ],
+    [`Iterator.zip([[1], [2]]); new Intl.NumberFormat();`, undefined],
   ])("%s", async (source, image) => {
     expect(await askedBy(source)).toBe(image);
   });
@@ -56,7 +62,7 @@ describe("a program on the image", { timeout: 120_000 }, () => {
     const checksItself = preparedValidationEnabled();
     setPreparedValidation(false);
     try {
-      const compiled = await storedLibrary(INTL_IMAGE.text, "mjs", { asksHost: true });
+      const compiled = await storedLibrary(INTL_IMAGE.text, "mjs", { asksHost: true, holds: INTL_IMAGE.holds });
       useLibraryStore({ read: () => compiled, write: () => expect.unreachable("a build of the library") });
       for (const [source, printed] of [
         [
@@ -70,6 +76,10 @@ describe("a program on the image", { timeout: 120_000 }, () => {
         [
           `console.log(Temporal.PlainDate.from("2026-12-26").add({ months: 2 }).toString(), Temporal.Now.instant().epochMilliseconds > 1e12);`,
           "2027-02-26 true\n",
+        ],
+        [
+          `try { String.prototype.localeCompare.call(undefined, "b", "de"); } catch (e) { console.log(e.name, typeof isDigit, typeof digits); }`,
+          "TypeError undefined undefined\n",
         ],
       ]) {
         await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
@@ -90,4 +100,5 @@ it("names a long text by its beginning and a digest, and a short one by itself",
   const long = "x".repeat(20_000);
   expect(keyOf(`${long}a`)).not.toBe(keyOf(`${long}b`));
   expect(keyOf(`${long}a`).length).toBeLessThan(120);
+  expect(keyOf(keyOf("x".repeat(100)).slice("u16:".length))).not.toBe(keyOf("x".repeat(100)));
 });
