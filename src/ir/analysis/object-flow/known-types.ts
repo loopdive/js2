@@ -57,22 +57,27 @@ export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assum
 interface ProgramTypes {
   readonly types: KnownTypes;
   readonly isScript: boolean;
+  readonly sources: ReadonlySet<ts.SourceFile>;
 }
 
-/** By the one file of a program: what is known of it, until the sealed classes have asked. */
+/** By the entry of a program: what is known of it, until the sealed classes have asked. */
 const ofPrograms = new WeakMap<ts.SourceFile, ProgramTypes>();
 
 /**
- * (#9652) What is known of a program with one file of its own. The analysis runs before the checker gets the types that
+ * (#9652) What is known of a program with this entry. The analysis runs before the checker gets the types that
  * it proves, and is kept for those who ask later: it goes by the nodes, which are the same for both checkers.
  */
 export function typesOfProgram(
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  { proven, isScript = !api.isExternalModule(source) }: Pick<Assumptions, "proven" | "isScript">,
+  {
+    proven,
+    isScript = !api.isExternalModule(source),
+    modules = onlyModule(source),
+  }: Pick<Assumptions, "proven" | "isScript" | "modules">,
 ): KnownTypes {
-  const types = knownTypes(source, checker, { proven, isScript, isCompiled: true });
-  ofPrograms.set(source, { types, isScript });
+  const types = knownTypes(source, checker, { proven, isScript, modules, isCompiled: true });
+  ofPrograms.set(source, { types, isScript, sources: modules.sources });
   return types;
 }
 
@@ -84,7 +89,11 @@ export function takeTypesOfProgram(
 ): KnownTypes | undefined {
   const known = ofPrograms.get(entry);
   ofPrograms.delete(entry);
-  return known?.isScript === isScript && sources.size === 1 && sources.has(entry) ? known.types : undefined;
+  const isSame =
+    known?.isScript === isScript &&
+    known.sources.size === sources.size &&
+    [...sources].every((each) => known.sources.has(each));
+  return isSame ? known.types : undefined;
 }
 
 /**

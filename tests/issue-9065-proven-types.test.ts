@@ -273,7 +273,7 @@ describe("across modules", () => {
       `import d from './a.js'; import { half } from './lib.js'; export function run() { return d(${call}) + half(4); }`;
     const files = { "a.js": lib, "lib.js": "export * from './a.js';" };
     expect(proven({ ...files, "main.js": main("2") })).toEqual(["twice(x number) number", "half(x number) number"]);
-    expect(proven({ ...files, "main.js": main("'2'") })).toEqual(["twice(x) number", "half(x number) number"]);
+    expect(proven({ ...files, "main.js": main("'2'") })).toEqual(["twice(x string) number", "half(x number) number"]);
     const both = "export * from './a.js'; export { default as double } from './a.js';";
     expect(proven({ ...files, "lib.js": both, "main.js": main("2") })).toEqual([
       "twice(x number) number",

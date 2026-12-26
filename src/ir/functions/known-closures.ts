@@ -11,6 +11,7 @@ import { forEachOwnScopeUse } from "../../shared/body-references-own-this.js";
 import type { KnownClosure } from "../../shared/known-closures.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
+import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { isNumber, objectsOf, onlyHolds } from "../analysis/object-flow/known.js";
 import { takesConstantType } from "./number-parameters.js";
 import { type IrClosureSignature, irDynamic, irVal, type IrType } from "../core/types.js";
@@ -23,8 +24,8 @@ export interface KnownClosureGroup {
   readonly closure: KnownClosure;
 }
 
-export function knownClosures(source: ts.SourceFile, types: KnownTypes): readonly KnownClosureGroup[] {
-  const plain = plainLiterals(source);
+export function knownClosures(sources: Iterable<ts.SourceFile>, types: KnownTypes): readonly KnownClosureGroup[] {
+  const plain = new Set([...sources].flatMap((source) => [...plainLiterals(source)]));
   const seen = new Set<Literal>();
   const groups: KnownClosureGroup[] = [];
   for (const first of plain) {
@@ -83,12 +84,19 @@ const isPlainCall = (at: ts.Node): at is ts.CallExpression =>
 function plainLiterals(source: ts.SourceFile): ReadonlySet<Literal> {
   const found = new Set<Literal>();
   const visit = (node: ts.Node): void => {
-    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && isPlain(node)) found.add(node);
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && isPlain(node) && !isMethod(node))
+      found.add(node);
     forEachChild(node, visit);
   };
   visit(source);
   return found;
 }
+
+/**
+ * A method of a prototype is called through what each site remembers of its receivers. The read of the method is part of
+ * that: with a form of its own the literal leaves it, and with it all that the program remembers of the prototype.
+ */
+const isMethod = (literal: Literal): boolean => prototypeMethodCandidate(literal) !== undefined;
 
 const isPlain = ({ name, asteriskToken, modifiers, type, parameters, body }: Literal): boolean =>
   !name &&

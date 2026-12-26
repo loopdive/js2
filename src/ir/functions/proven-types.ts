@@ -17,6 +17,8 @@ import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.
 import { isArray, isNumber, type Known, onlyHolds } from "../analysis/object-flow/known.js";
 import { INDEX } from "../analysis/object-flow/objects.js";
 import { type KnownTypes, knownTypes, typesOfProgram } from "../analysis/object-flow/known-types.js";
+import { onlyModule, programModules } from "../analysis/object-flow/program-modules.js";
+import { createModuleExports } from "../modules/module-export-resolution.js";
 import { isInitializedInModule, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
@@ -75,19 +77,24 @@ export function provenTypes(
   const { numbers, proven } = provenByCalls(checker, sources, calls);
   const heldNumbers: ReadonlySet<ts.Node> = new Set(numbers);
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
-  // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
-  // Where no module does more than pass values, the entry, whose results the host gets.
+  if (sharesRealm || guardsKeys) return proven;
   const [source = entry, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
-  if (others.length > 0 || sharesRealm || guardsKeys) return proven;
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
   // (#9652) The host can store in what the entry exports, not in what a module behind an entry that passes values does.
-  const typesOf = source === entry ? typesOfProgram : knownTypes;
-  const types = typesOf(source, checker, { proven: numberOf, isScript });
+  const isWhole = others.length > 0;
+  const modules = isWhole
+    ? programModules({ sources, entry, isScript: isScript === true }, checker, createModuleExports(checker, sources))
+    : onlyModule(source);
+  if (!modules) return proven;
+  const types =
+    isWhole || source === entry
+      ? typesOfProgram(entry, checker, { proven: numberOf, isScript, modules })
+      : knownTypes(source, checker, { proven: numberOf, isScript });
   for (const fn of calls.keys() as Iterable<NamedFunction>)
-    if (fn.getSourceFile() === source)
+    if (modules.sources.has(fn.getSourceFile()))
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
-  return [...proven, ...knownClosures(source, types).flatMap(declaredByCalls)];
+  return [...proven, ...knownClosures(modules.sources, types).flatMap(declaredByCalls)];
 }
 
 /**
