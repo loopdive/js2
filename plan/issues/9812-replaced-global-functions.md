@@ -37,6 +37,11 @@ itself or nothing. The constructors (`delete Array`, `Math = 3`) already had the
    library's declaration, which comes first. About 30 places ask a symbol for its declaration, so the symbol is put
    right once, where the checker is made, and none of them changes.
 
+7. `src/ir/eval/trial/`: the trial run knows a RegExp literal (`source`, `flags`, its text), well-known symbols as keys
+   of members, and the values of an iterator whose `next` the program wrote as a function (`handedOut`, one value per
+   round; used by spread, `for`-`of` and `Array.from`). `membersOf` takes the place of a second function that listed keys.
+   It is here because one more pull request for two files is not worth a round of the queue.
+
 Quality criterion: no new arm in lowering, and no place that reads a symbol has a special case.
 
 ## Result
@@ -47,6 +52,11 @@ Measured on 2026-12-26 on the branch of issue 9786 with this change, main 1b66e9
   of the library, no other verdict changes but `recursion.js` (below).
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
 - `tests/issue-9812-replaced-global-functions.test.ts` compares 21 programs with Node; 15 of them did not compile.
+- `built-ins/RegExp/prototype/source/value-u.js` and `language/expressions/call/eval-spread.js` pass. Of the 7,552
+  test262 files that name `eval`, `Function` or a constructor, the trial run sees other texts in four: these two,
+  `source/value.js` and `staging/sm/RegExp/escape.js`, and all four pass.
+
+Not followed: an iterator that a generator makes, and one that a pattern (`var [text] = iterator`) takes apart.
 
 Left open: beside a script's own `function eval`, a direct `eval(…)` in a text of `Function` does not compile; `sm/extensions/recursion.js` compiles now, but needs a `catch` for the stack overflow that the engine raises
 (`function e() { e(); } try { e(); } catch (x) {}` stops the program). `var parseInt; parseInt("12")`, `class escape {}` and a block function of such a name at the top of a
