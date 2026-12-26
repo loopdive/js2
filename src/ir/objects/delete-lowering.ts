@@ -22,12 +22,18 @@ interface DeleteLoweringHost {
   readonly lowerIndexedArgument: (expression: ts.ElementAccessExpression) => IrValueId | undefined;
   readonly lowerKey: (expression: ts.Expression) => IrValueId;
   readonly boxReceiver: (receiver: IrValueId, source: ts.Expression) => IrValueId;
+  /** (#8587) The [[Delete]] `symbol` of the member an optional chain ends at, where the lane lowers chains. */
+  readonly lowerChainDelete: (chain: ts.OptionalChain, symbol: string) => IrValueId | undefined;
   readonly classifyIdentifier: (name: ts.Identifier) => IdentifierRead<{ readonly kind: string }>;
 }
 
 /** Lower the reference of a delete before applying the lane's failure mode. */
-export function lowerDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
-  return lowerReferencelessDelete(expr, cx) ?? lowerDynamicDelete(expr, cx);
+export function lowerDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId {
+  return (
+    lowerReferencelessDelete(expr, cx) ??
+    lowerDynamicDelete(expr, cx) ??
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`)
+  );
 }
 
 /**
@@ -36,12 +42,14 @@ export function lowerDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
  * site's runtime wrapper — legacy's generic externref delete arm
  * (`codegen/ir-dynamic-delete.ts`), or (#7471) on the Prepared path the
  * realm's [[Delete]] (`dynamic-member-access.ts`). Returns the delete's
- * boolean, or null when the operand is not that shape (the caller demotes).
+ * boolean, or null when the operand is not that shape (`lowerDelete` demotes).
  */
 function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
   const operand = skipOuterExpressions(expr.expression);
+  const symbol = cx.resolver?.dynamicDeleteSymbol?.(expr);
+  if (symbol === undefined) return null;
   // Every link after a `?.` belongs to the chain (`delete o?.a.b`): a nullish `o` skips the key and answers `true`.
-  if (ts.isOptionalChain(operand)) return null;
+  if (ts.isOptionalChain(operand)) return cx.lowerChainDelete(operand, symbol) ?? null;
   let keyExpr: ts.Expression | undefined;
   let keyName: string | undefined;
   if (ts.isPropertyAccessExpression(operand) && ts.isIdentifier(operand.name)) {
@@ -53,8 +61,6 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
   } else {
     return null;
   }
-  const symbol = cx.resolver?.dynamicDeleteSymbol?.(expr);
-  if (symbol === undefined) return null;
   const lowered = cx.lowerExpression(operand.expression);
   const receiver =
     cx.resolver?.dynamicDeleteBoxesExternref?.() === true ? cx.boxReceiver(lowered, operand.expression) : lowered;

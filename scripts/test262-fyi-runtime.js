@@ -118,26 +118,21 @@ var $262 = {
   },
   gc: function () {},
   detachArrayBuffer: function (buffer) {
-    if (typeof structuredClone !== "function") {
-      // Standalone/WASI have no host `structuredClone`. The Prepared compiler
-      // recognizes the private host entry below as DetachArrayBuffer. The
-      // legacy pipeline has no such entry: its native ArrayBuffer
-      // representation observes the marker as a detached backing store
-      // (`tryCompileStandaloneDetachedWrite`).
-      try {
-        __js2wasm_detach_array_buffer(buffer);
-      } catch (error) {
-        if (
-          !(error instanceof ReferenceError) ||
-          typeof error.message !== "string" ||
-          error.message.indexOf("__js2wasm_detach_array_buffer") === -1
-        ) {
-          throw error;
-        }
-        buffer.__detached__ = true;
+    // The Prepared compiler recognizes the private entry below as DetachArrayBuffer. The legacy pipeline has no such
+    // entry: its native ArrayBuffer representation observes the marker as a detached backing store
+    // (`tryCompileStandaloneDetachedWrite`). `structuredClone` must not be named here: every test would then get the
+    // part of the web library that defines it (#9703).
+    try {
+      __js2wasm_detach_array_buffer(buffer);
+    } catch (error) {
+      if (
+        !(error instanceof ReferenceError) ||
+        typeof error.message !== "string" ||
+        error.message.indexOf("__js2wasm_detach_array_buffer") === -1
+      ) {
+        throw error;
       }
-      return;
+      buffer.__detached__ = true;
     }
-    structuredClone(buffer, { transfer: [buffer] });
   },
 };

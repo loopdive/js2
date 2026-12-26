@@ -23,6 +23,8 @@
  * emitter's i/m/s state nests with the group.
  */
 import {
+  BACKREF_CODE_POINTS,
+  BACKREF_FOLDS,
   INSTR_WIDTH,
   ReOp,
   RE_FLAG_I,
@@ -316,8 +318,11 @@ class Emitter {
         this.emit(ReOp.WBOUND, node.negated ? 1 : 0);
         return;
       case "backref":
-        // operand a = group index, b = case-insensitive comparison. #1912.
-        this.emit(ReOp.BACKREF, node.index, this.caseInsensitive ? 1 : 0);
+        this.emit(
+          ReOp.BACKREF,
+          node.index,
+          (this.caseInsensitive ? BACKREF_FOLDS : 0) | (this.unicode ? BACKREF_CODE_POINTS : 0),
+        );
         return;
       case "lookaround": {
         // operand a = sub-program start (patched when the queue drains),
