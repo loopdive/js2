@@ -17,7 +17,7 @@ import { toConstructorCalendar } from "./calendar-id.js";
 import { constructors, createTemporalDate, createTemporalMonthDay } from "./create.js";
 import { getOptionsObject, isObject } from "../shared/get-option.js";
 import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
-import { type ISODate, compareISODate, isValidISODate, isoDateWithinLimits } from "./iso-calendar.js";
+import { compareISODate, isValidISODate, isoDateWithinLimits } from "./iso-calendar.js";
 import { temporalMonthDayToString } from "./iso-format.js";
 import { parseTemporalMonthDayString } from "./iso-parse.js";
 import { monthCodeToString } from "./month-code.js";

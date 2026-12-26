@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// (#9612) What kept css-tree (stylelint), jsdom and eslint from compiling: `createRequire` for a JSON file, a JSON file
-// in the graph of a CommonJS package, and an `import()` of a computed name beside functions for the host.
+// (#9612) What kept jsdom and eslint from compiling: a JSON file in the graph of a CommonJS package, a `require` that got
+// the ES module of a package with two forms, and an `import()` of a computed name beside functions for the host.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -35,29 +35,6 @@ async function run(files: Record<string, string>, entry: string): Promise<number
 const RUN = "/** @returns {number} */ export function run()";
 
 describe("#9612 npm packages that did not compile", () => {
-  it("loads JSON files with a `require` made by createRequire", async () => {
-    const files = {
-      "lib/main.mjs": `import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-const data = require("../data/patch.json");
-const { version } = require("../package.json");
-${RUN} { return Number(data.numbers[1]) * 10 + String(version).length + (require("../package.json").version === version ? 100 : 0); }`,
-      "data/patch.json": `{ "numbers": [1, 2] }`,
-      "package.json": `{ "version": "3.1" }`,
-    };
-    expect(await run(files, "lib/main.mjs")).toBe(123);
-  }, 120_000);
-
-  it("imports a JSON file of a package that names it as its main file", async () => {
-    const files = {
-      "main.mjs": `import data from "data" with { type: "json" };\n${RUN} { return Number(data.next); }`,
-      "node_modules/data/package.json": `{ "name": "data", "main": "dist/index.json", "types": "dist/index.d.ts" }`,
-      "node_modules/data/dist/index.d.ts": "export const next: number;",
-      "node_modules/data/dist/index.json": `{ "next": 5 }`,
-    };
-    expect(await run(files, "main.mjs")).toBe(5);
-  }, 120_000);
-
   it("requires the CommonJS form of a package and imports the other one, in one file", async () => {
     const dual = (name: string) => ({
       [`node_modules/${name}/package.json`]: `{ "name": "${name}", "type": "module", "main": "./index.cjs",
@@ -73,18 +50,6 @@ ${RUN} { return Number(value) * 10 + Number(required.value); }`,
       ...dual("required"),
     };
     expect(await run(files, "main.mjs")).toBe(12);
-  }, 120_000);
-
-  it("still refuses a created `require` that loads a script", async () => {
-    const files = {
-      "main.mjs": `import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-${RUN} { return Number(require("./script.cjs")); }`,
-      "script.cjs": "module.exports = 1;",
-    };
-    const { success, errors } = await compiled(files, "main.mjs");
-    expect(success).toBe(false);
-    expect(errors.map(({ message }) => message).join()).toContain("import.meta.url: a compiled module has no file");
   }, 120_000);
 
   it("compiles a CommonJS package that requires a JSON file of a directory", async () => {

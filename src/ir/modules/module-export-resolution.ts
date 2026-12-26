@@ -85,7 +85,6 @@ export function programModuleOf(checker: ts.TypeChecker, sourceFiles: readonly t
     const module = specifier && checkedModule(checker, specifier);
     if (!module || programSources.get(module.fileName) !== module) return undefined;
     const type = requestedType(specifier);
-    // A project's loader supplies a `.json` file under its own name, with the source of its value.
     if (type === "other" || (type === "json" && isJsonFileModule(module.fileName))) return module;
     const file = moduleFile(module.fileName);
     if (type !== "javascript") return programSources.get(typedModuleName(file, type));
