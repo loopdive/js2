@@ -25,7 +25,7 @@ Of the single files of #9735 two are left, both on what #9723 brings:
 | File | Stop |
 | --- | --- |
 | `String/prototype/localeCompare/15.5.4.9_CE.js` | localeCompare of characters without an order |
-| `TypedArrayConstructors/internals/HasProperty/abrupt-from-ordinary-has-parent-hasproperty.js` | a proxy as the prototype of a TypedArray |
+| `TypedArrayConstructors/internals/HasProperty/abrupt-from-ordinary-has-parent-hasproperty.js` and its twin in `BigInt/` | a proxy as the prototype of a TypedArray |
 
 ## Implementation Plan
 
@@ -42,7 +42,7 @@ Of the single files of #9735 two are left, both on what #9723 brings:
 
 ## Acceptance
 
-- Both files pass in the real runner; `tests/issue-9757-*.test.ts` agrees with Node.
+- The three files pass in the real runner; `tests/issue-9757-*.test.ts` agrees with Node.
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes, but those with a decomposed text and a
   localeCompare.
 
