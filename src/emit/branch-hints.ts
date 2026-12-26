@@ -36,6 +36,8 @@ export interface WasmBranchProfile {
   readonly schema: "wasmgc-branch-hints-v1";
   readonly functions: readonly Sample[];
   readonly hotCalls?: readonly HotCall[];
+  /** Call offsets after cold arms have moved to helpers. */
+  readonly outlinedCalls?: readonly HotCall[];
   readonly typedBranches?: readonly TypedBranch[];
 }
 
@@ -141,6 +143,7 @@ function validateProfile(profile: WasmBranchProfile) {
   check(profile?.schema === "wasmgc-branch-hints-v1" && Array.isArray(profile.functions));
   for (const [sites, width] of [
     [profile.hotCalls, 3],
+    [profile.outlinedCalls, 3],
     [profile.typedBranches, 4],
   ] as const) {
     if (sites === undefined) continue;
@@ -242,16 +245,9 @@ export function applyWasmBranchProfile(
     : expanded;
   const target = typed === expanded ? inlined : inspectWasmCode(typed),
     targets = index(target.functions);
-  const masks = new Map<number, readonly number[]>();
-  if (profile.functions.some((f) => f.coldArms)) {
-    for (const [id, fn] of targets.exact) {
-      const mask = samples.exact.get(id)?.coldArms;
-      if (fn && mask?.some(Boolean)) masks.set(fn.j, mask);
-    }
-  }
-  const split = outlineColdArms(typed, target, masks);
+  const split = outlineProfiledArms(typed, target, samples.exact, targets.exact);
   const output = split ? inspectWasmCode(split.binary) : target;
-  return writeBranchHints(split?.binary ?? typed, output, ({ j }) => {
+  const directions = output.functions.map(({ j }) => {
     const fn = target.functions[j];
     if (!fn) return; // new helpers do not inherit hints from any caller
     const id = key(fn);
@@ -263,6 +259,27 @@ export function applyWasmBranchProfile(
     const source = samples.names.get(fn.name);
     if (source && targets.names.get(fn.name) === fn) return matchWindows(source, fn);
   });
+  if (split && profile.outlinedCalls?.length) {
+    const copied = new Map<number, Direction[]>();
+    const late = inlineHotCalls(split.binary, output, profile.outlinedCalls, { directions, copied });
+    if (late !== split.binary)
+      return writeBranchHints(late, inspectWasmCode(late), ({ j }) => copied.get(j) ?? directions[j]);
+  }
+  return writeBranchHints(split?.binary ?? typed, output, ({ j }) => directions[j]);
+}
+
+export function outlineProfiledArms(
+  binary: Uint8Array,
+  code: WasmCode,
+  samples: ReadonlyMap<string, Sample | null>,
+  targets = index(code.functions).exact,
+) {
+  const masks = new Map<number, readonly number[]>();
+  for (const [id, fn] of targets) {
+    const mask = samples.get(id)?.coldArms;
+    if (fn && mask?.some(Boolean)) masks.set(fn.j, mask);
+  }
+  return outlineColdArms(binary, code, masks);
 }
 
 const contextWindows = [12, 6, 3, 1] as const;
