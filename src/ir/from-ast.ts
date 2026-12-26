@@ -3091,7 +3091,10 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
     const carried = widensLocalToDynamic(leaf, cx.resolver) ? boxed() : boxedForOtherStores(leaf, leaf.name, value, cx);
-    bindLocalName(leaf, leaf.name.text, carried ?? value, isConst, cx, { widenDynamic: carried !== undefined });
+    const content = carried ?? value;
+    // (#9495) The dynamic value of a slot has the type of the slot, and a later store any other.
+    const widenDynamic = cx.builder.typeOf(content).kind === "dynamic";
+    bindLocalName(leaf, leaf.name.text, content, isConst, cx, { widenDynamic });
   };
 }
 
@@ -15199,7 +15202,11 @@ function bindSealedParameters(
 ): void {
   const { builder, scope } = cx;
   fn.parameters.forEach((parameter, index) => {
-    const { text } = parameter.name as ts.Identifier;
+    if (!ts.isIdentifier(parameter.name)) {
+      lowerBindingPattern(parameter.name, boxed(builder, parameters[index]!), false, cx);
+      return;
+    }
+    const { text } = parameter.name;
     const given = { value: parameters[index]!, storage: signature.parameters[index]! };
     const { initializer } = parameter;
     const { value: passed, storage } = initializer
