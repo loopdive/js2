@@ -735,7 +735,7 @@ export function legalizeDynamicValues(
             objectStatics,
             instr,
             instr.args[1]!,
-            "called value is not a function",
+            "Value is not callable",
             (result) =>
               builders.abort(instr, `${instr.target.name} in a program that creates no function value`, result),
             instr.result!,
