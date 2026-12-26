@@ -75,7 +75,8 @@ export function knownTypesWhile(
   }: Assumptions = {},
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, audit !== undefined);
-  const refine = (node: ts.Node, value: Known): Known => {
+  const refine = (node: ts.Node, found: Known): Known => {
+    const value = audit ? audit.seen(node, found) : found;
     const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;

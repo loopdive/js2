@@ -118,10 +118,15 @@ export class Evaluation {
   /** One round over all code that is reached so far. */
   round(functions: readonly ts.Node[]): void {
     this.place = {};
-    for (const { statements } of this.modules.sources) statements.forEach(this.statements.atTop);
-    for (const fn of functions)
-      if (isFunction(fn))
-        this.flow.contexts.each(fn, () => this.flow.functions.whenReached(fn, () => this.definitions.body(fn)));
+    for (const source of this.modules.sources) {
+      this.flow.at = source;
+      source.statements.forEach(this.statements.atTop);
+    }
+    for (const fn of functions) {
+      if (!isFunction(fn)) continue;
+      this.flow.at = fn;
+      this.flow.contexts.each(fn, () => this.flow.functions.whenReached(fn, () => this.definitions.body(fn)));
+    }
   }
 
   within<T>(place: Place, walk: () => T): T {

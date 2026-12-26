@@ -2,7 +2,7 @@
 //
 // (#9067) Which of the objects that the file did not make a value can be, and what a property of an unknown one is.
 import { isEngineMethod } from "./engine-properties.js";
-import { From, isPrimitive, join, keep, type Known, NONE, objectsOf } from "./known.js";
+import { BOXES, From, isPrimitive, join, keep, type Known, NONE, objectsOf } from "./known.js";
 import { type AbstractObject, ANY, type Key, SYMBOL } from "./objects.js";
 
 /** Objects that others use too: the paths of built-in ones, and where unknown ones come from. */
@@ -50,7 +50,7 @@ const isMethodKey = (key: Key): boolean => key === SYMBOL || (typeof key === "st
 
 /** What the property `key` of a value from `from` is; `isAnyKey` where a key that is not spelled finds all there is. */
 export function propertyFrom(from: number, key: Key, isAnyKey: boolean): number {
-  let result = from & (From.reached | From.code);
+  let result = from & (From.reached | From.code | BOXES);
   if (from & (From.host | From.loader)) {
     result |= key === "require" || key === "getBuiltinModule" ? From.loader : From.host;
     // A class of the host has a prototype of its own.

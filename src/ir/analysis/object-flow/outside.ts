@@ -137,8 +137,10 @@ export class Outside {
 
   /** The objects that a store into one of the values can change. */
   changed(values: Known, key?: Key): AbstractObject[] {
-    this.flow.audit?.change(values, key, this.flow.at);
-    return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
+    const { audit, at } = this.flow;
+    audit?.change(values, key, at);
+    const known = audit ? objectsOf(values).filter((object) => !audit.isFrozen(object)) : objectsOf(values);
+    return values.open ? [...known, this.#anyHandedOut] : known;
   }
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */

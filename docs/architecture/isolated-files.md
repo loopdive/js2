@@ -87,3 +87,30 @@ name and message. A function with any number of parameters takes at most eight a
 
 So a program differs from ordinary JavaScript where boxes share an object and change it, or pass callbacks. Boxes that
 import each other in a circle are refused, because one could be entered again in the middle of a call.
+
+## Boxes in one memory
+
+`keepObjectsApart` (`src/isolate/merged/`, #9655) is for a program that is compiled as a whole, where a call to a package
+costs nothing and objects are shared. It works on the sources, before they are compiled with `freezeBuiltIns` and
+`guardKeys`, and sees to it that no box changes an object that another box made:
+
+| What the program shows | What happens |
+|---|---|
+| No box changes an object of another | The object is shared |
+| A box changes it, and the one that made it has passed or returned it as the last thing it does with it | The object belongs to the other box from then on |
+| A box changes it, and the one that made it uses it again | The other box gets a copy at the call. With `refusesCopies` this is an error |
+| A copy is not possible: a function, an instance of a class, a Map, or an object that comes on another way than an argument or a result | An error, with file and line |
+
+An example, where `describe` of the package sets `order.price`: the app reads the price afterwards, so
+`describe(order)` becomes `describe(copy(order))`.
+
+The proof comes from the object-flow analysis with `BoxAudit` (`src/ir/analysis/object-flow/box-audit.ts`), which reports
+every store, deletion and changing method of the language. An object belongs to the box that makes it and to the boxes of
+its classes. A value without known objects, such as a typed array, belongs to every box whose code had it. After the
+copies are in, the analysis runs again: what is still changed by another box is an error. So a mistake in choosing the
+places to copy costs an error, and not the separation. A mistake in the analysis or the compiler does cost it, unlike
+with boxes that have a memory each.
+
+Limits: at most 24 boxes. A namespace (`import * as name`) cannot go to another box, and a function that another box
+gives to a built-in, as in `list.forEach(describe)`, gets no copies. The box that made an object may still change it, and
+those that read it see that.

@@ -34,6 +34,9 @@ export const From = {
   code: 64,
 } as const;
 
+/** The bits of `Open.from` behind those above: which boxes of a program had the value (`box-audit.ts`). */
+export const BOXES = ~127;
+
 /** The first reason stays, so that a repeated join is stable. */
 export function wider(first: Open | undefined, second: Open | undefined): Open | undefined {
   if (!first || !second) return first ?? second;

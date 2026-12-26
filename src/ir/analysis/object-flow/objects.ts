@@ -18,7 +18,7 @@ export class Growth {
 }
 
 /** An open value can be any object that code outside the file has, so it does not list them. */
-const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut;
+const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut || type.isTracked;
 
 /** A place that holds values. What it can hold only grows. */
 export class Cell implements Known {
@@ -316,6 +316,11 @@ export class AbstractObject {
   /** Code outside the file has it, so what happens to `anyHandedOut` can happen to it. */
   release(anyHandedOut: AbstractObject): void {
     this.#anyHandedOut = anyHandedOut;
+  }
+
+  /** An audit wants to know of it in an open value too. */
+  get isTracked(): boolean {
+    return this.progress.audit?.tracksObjects === true;
   }
 
   get isHandedOut(): boolean {

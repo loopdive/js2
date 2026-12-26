@@ -1,0 +1,53 @@
+---
+id: 9655
+title: "No box changes an object of another in one memory: share, hand over or copy"
+status: done
+sprint: current
+created: 2026-12-26
+updated: 2026-12-26
+completed: 2026-12-26
+priority: medium
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: feature
+area: isolation
+language_feature: modules
+goal: npm-library-support
+depends_on: [9505, 9591, 9650]
+---
+
+# #9655: objects between the app and a package in one memory
+
+In the merged module a package can change an object that it was only given to read: `describe(order)` sets `order.price`
+to 0, and the app sees it. Boxes with a memory each copy every value, which costs about 1.5 µs a call.
+
+Decision of the project lead (2026-12-25): forbid such changes statically, and force a copy or a transfer of ownership.
+
+## Implementation Plan
+
+Target structure:
+
+- `src/ir/analysis/object-flow/box-audit.ts`: a kind of `Audit`. The audit already hears of every store, so no second
+  list of what changes an object is needed. It reports changes of objects that no owner makes.
+- `src/isolate/merged/`: `crossings.ts` (arguments and results of calls between boxes), `handover.ts` (the maker is done
+  with the object), `insert-copies.ts` and `copy.ts` (the sources with copies), `namespaces.ts` (what the analysis does not
+  follow), `index.ts` (decides, and checks the result with a second analysis).
+- The analysis gets three hooks in `Audit` (`seen`, `running`, `isFrozen`), and nothing changes without an audit.
+
+Acceptance:
+
+- A change that no copy or handover covers is an error with file and line.
+- The page's merged build keeps the price at 20 without a slower sum.
+- Emitted code of programs that do not use it is byte-identical.
+
+## Result
+
+`tests/issue-9655-objects-at-the-border.test.ts`. The merged build of `/demos/module-sandbox/` holds against
+"Change an object it was given".
+
+## Not done
+
+- No option on the command line: `compileIsolated` has none either.
+- A copy has no types, so the box that gets it reads it more slowly than the original.
+- A callback that goes through a built-in (`list.forEach(describe)`) is an error where it would need a copy.

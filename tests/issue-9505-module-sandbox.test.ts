@@ -22,8 +22,7 @@ describe("#9505 module sandbox", { timeout: 120_000 }, () => {
   it.each([
     ["separate", HELD],
     ["joined", HELD],
-    // The app and the package share the order.
-    ["merged", { ...HELD, priceAfterwards: 0 }],
+    ["merged", HELD],
   ])("%s: what the package can do", async (build, expected) => {
     const seen: Record<string, number> = {};
     for (const name of Object.keys(expected)) seen[name] = (await start(build))(name);

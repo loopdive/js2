@@ -9,7 +9,7 @@
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
 import { From, isNullish, join, keep, type Known, NONE, objectsOf, open } from "./known.js";
-import { ANY, type Arguments, argumentsFrom, type Key } from "./objects.js";
+import { type AbstractObject, ANY, type Arguments, argumentsFrom, type Key } from "./objects.js";
 import { handedTo, propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
 
 export const GLOBAL_OBJECT = "globalThis";
@@ -32,7 +32,7 @@ export type Finding = { readonly at: tsTypes.Node } & (
 );
 
 /** Methods that change the object they run on, but have no row in a table that says so. */
-const CHANGES_ITS_OBJECT =
+export const CHANGES_ITS_OBJECT =
   /^(__define[GS]etter__|add|clear|copyWithin|delete|fill|pop|push|reverse|set\w*|shift|sort|splice|unshift)$/;
 
 /** Modules that run a text as code. */
@@ -51,6 +51,22 @@ export class Audit {
   canLeadAway(key: Key): boolean {
     return key === ANY && !this.isKeyGuarded;
   }
+
+  /** Whether an open value still lists the objects that code outside the file has. */
+  readonly tracksObjects: boolean = false;
+
+  /** No code can change the object. */
+  isFrozen(_object: AbstractObject): boolean {
+    return false;
+  }
+
+  /** The code at `node` has the value. */
+  seen(_node: tsTypes.Node, value: Known): Known {
+    return value;
+  }
+
+  /** The built-in function at `path` runs. */
+  running(_path: string, _self: Known, _args: Arguments, _at: tsTypes.Node): void {}
 
   /** What the property `key` of an unknown object is. */
   propertyOf({ open: unknown }: Known, key: Key): Known {
@@ -143,11 +159,16 @@ export class Audit {
 
   /** What the built-in function at `path` makes of `given`, where no table describes it, comes from. */
   madeOf(given: Known, at: tsTypes.Node, run: (callbacks: Known, args: Arguments) => Known): number {
-    this.handOver(given, at);
+    this.passToBuiltIn(given, at);
     const held = reachable(given);
     const callbacks = keep(held, (type) => typeof type !== "string" && type.code !== undefined && !type.isBuiltIn);
     const all = join(held, reachable(run({ types: callbacks.types }, { listed: [], more: held })));
     return (all.open?.from ?? From.given) | (objectsOf(all).some(({ isBuiltIn }) => isBuiltIn) ? From.reached : 0);
+  }
+
+  /** The same for a built-in function without a row in the tables. */
+  protected passToBuiltIn(values: Known, at: tsTypes.Node): void {
+    this.handOver(values, at);
   }
 
   /** Functions that are not told apart get the values, and all that is stored in them. */

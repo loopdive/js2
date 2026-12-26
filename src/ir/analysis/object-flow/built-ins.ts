@@ -307,6 +307,7 @@ export class BuiltIns {
   /** A call without `new`. */
   #called(path: string, call: Call): Known {
     const { self, args, at } = call;
+    this.machine.audit?.running(path, self, args, at);
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
     if (this.machine.audit && RUNS_TEXT.has(path))
       return this.#givesGlobalObject(call)
