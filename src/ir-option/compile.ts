@@ -316,7 +316,7 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
 }
 
 const WHOLE_ANYWAY =
-  "This program is one file: it needs none of js2's compiled libraries, or something that none of them has (docs/cli.md, --library-link).";
+  "This program is one file: it needs none of js2's compiled libraries, or cannot be on one (docs/cli.md, --library-link).";
 
 /** The library beside a program, optimized as the program is. */
 async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
@@ -421,9 +421,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it and no text.
-  const { freezeBuiltIns = false, guardKeys = false, hideTime = false, emitWat = false, libraryLink } = options;
-  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime || emitWat;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, no text, no source map and one module for RegExp.
+  const { freezeBuiltIns, guardKeys, hideTime, emitWat, sourceMap, regExpLink, libraryLink } = options;
+  const isOther = [library, freezeBuiltIns, guardKeys, hideTime, emitWat, sourceMap, regExpLink === "separate"].some(
+    Boolean,
+  );
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(
     ast,

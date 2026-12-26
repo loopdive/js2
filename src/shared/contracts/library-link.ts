@@ -9,7 +9,7 @@ export type LibraryLink = (typeof LIBRARY_LINKS)[number];
 export const isLibraryLink = (value: string | undefined): value is LibraryLink =>
   LIBRARY_LINKS.some((link) => link === value);
 
-/** A library that programs import by `name`, which names its content: a program never runs on another one. */
+/** A library that programs import by `name`, which holds the digest of what they were compiled against. */
 export interface LibraryModule {
   readonly name: string;
   readonly binary: Uint8Array;

@@ -210,11 +210,13 @@ function instantiation(libraryName: string | undefined): readonly [string, strin
   }
   const name = JSON.stringify(libraryName);
   const withLibrary = (program: string, library: string) =>
-    `{ instance: await instantiateBesideLibrary(${program}, ${library}, ${name}, imports) }`;
-  const beside = `await (await fetch(new URL(${JSON.stringify(`${libraryName}.wasm`)}, (await response).url))).arrayBuffer()`;
+    `{ instance: await instantiateBesideLibrary(${program}, ${library}, ${name}, imports, adapterManifest.imports) }`;
   return [
     withLibrary("wasmBytes", "options?.libraryModule"),
-    withLibrary("await (await response).arrayBuffer()", `options?.libraryModule ?? ${beside}`),
+    withLibrary(
+      "await (await response).arrayBuffer()",
+      `options?.libraryModule ?? (await libraryBeside(await response, ${name}))`,
+    ),
   ];
 }
 
@@ -242,7 +244,7 @@ function generateImportsHelper(
     "// when you want the opaque WasmGC handles.",
     "",
     ...(separateRegExp ? ['import { linkRegExpModule } from "@loopdive/js2/runtime";'] : []),
-    ...(libraryName ? ['import { instantiateBesideLibrary } from "@loopdive/js2/runtime";'] : []),
+    ...(libraryName ? ['import { instantiateBesideLibrary, libraryBeside } from "@loopdive/js2/runtime";'] : []),
     'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "@loopdive/js2/runtime";',
     "",
     `const adapterManifest = ${manifestExpression};`,

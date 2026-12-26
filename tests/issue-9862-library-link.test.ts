@@ -78,6 +78,12 @@ describe("libraryLink", { timeout: 240_000 }, () => {
     const imports = importsOf(first);
     expect(stdoutOf((await instantiateLinkedProject(first, imports)).instance.exports)).toBe("changed true\n");
     expect(stdoutOf((await instantiateLinkedProject(second, imports)).instance.exports)).toBe("undefined\n");
+    // A program that is started again starts with new built-ins too, and one that asks for the time gets it or no start.
+    for (let run = 0; run < 2; run++) {
+      const { instance } = await WebAssembly.instantiate(second.binary as BufferSource, second.importObject);
+      expect(stdoutOf(instance.exports)).toBe("undefined\n");
+    }
+    await expect(instantiateLinkedProject(first, { env: {} })).rejects.toThrow("__date_now");
   });
 
   it("compiles whole where asked to, and says so where dynamic is not possible", async () => {
@@ -98,27 +104,37 @@ describe("libraryLink", { timeout: 240_000 }, () => {
     const file = join(directory, "program.imports.mjs");
     const runtime = join(import.meta.dirname, "../src/runtime.ts");
     writeFileSync(file, importsHelper.replaceAll('"@loopdive/js2/runtime"', JSON.stringify(runtime)));
-    const { instantiateBytes, instantiateFromUrl } = await import(/* @vite-ignore */ file);
+    const { instantiateBytes, instantiateFromResponse, instantiateFromUrl } = await import(/* @vite-ignore */ file);
     const { instance } = await instantiateBytes(binary, {}, { libraryModule: libraryModule!.binary });
     expect(stdoutOf(instance.exports)).toBe("on [ 1 ]\n");
     await expect(instantiateBytes(binary)).rejects.toThrow(`${libraryModule!.name}.wasm as options.libraryModule`);
+    await expect(instantiateFromResponse(new Response(binary as BodyInit))).rejects.toThrow("options.libraryModule");
 
     const served = new Map([
       ["https://x.example/app/program.wasm", binary],
       [`https://x.example/app/${libraryModule!.name}.wasm`, libraryModule!.binary],
     ]);
     vi.stubGlobal("fetch", async (url: string | URL) => {
-      const response = new Response(served.get(String(url)) as BodyInit);
+      const bytes = served.get(String(url));
+      const response = new Response(bytes as BodyInit, { status: bytes ? 200 : 404 });
       return Object.defineProperty(response, "url", { value: String(url) });
     });
     try {
       const fromUrl = await instantiateFromUrl("https://x.example/app/program.wasm");
       expect(stdoutOf(fromUrl.instance.exports)).toBe("on [ 1 ]\n");
+      served.delete(`https://x.example/app/${libraryModule!.name}.wasm`);
+      await expect(instantiateFromUrl("https://x.example/app/program.wasm")).rejects.toThrow("status 404");
     } finally {
       vi.unstubAllGlobals();
     }
     await expect(
-      instantiateBesideLibrary(binary as BufferSource, libraryModule!.binary as BufferSource, "js2-library-other", {}),
+      instantiateBesideLibrary(
+        binary as BufferSource,
+        libraryModule!.binary as BufferSource,
+        "js2-library-other",
+        {},
+        [],
+      ),
     ).rejects.toThrow();
   });
 });

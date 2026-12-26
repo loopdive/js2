@@ -38,7 +38,8 @@ Project lead, 2026-12-26: make it an option, whole program or not, static or dyn
   imports what it names of the library. Its code keeps the library's indices and is written with a `ModuleLayout` that maps
   them, so no pass over the code is needed. `emitOnLibrary` (static) keeps its bytes.
 - `namedEntries` (`library-links.ts`) is the part of `reachedFunctions` that both ways need.
-- The library's name holds the digest of its content. A program cannot start on another one.
+- The library's name holds the digest of the library before Binaryen. A program cannot start on another one, and can on
+  the same one with other optimizer settings.
 - One instance of the library for each program: built-in objects are not shared, the engine's compiled code is.
 - The library asks its host for all it may need. The loader answers for what the program does not declare as the functions
   do that a program on a library has in that place (`fillSlots`).

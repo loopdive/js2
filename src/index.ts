@@ -1380,7 +1380,8 @@ function withImportObject(result: CompileResult): CompileResult {
     enumerable: true,
     configurable: true,
     get() {
-      if (cached) return cached;
+      // A library that a program shares only as code (#9862) keeps the program's changes to built-ins: a new one each time.
+      if (cached && !result.libraryModule) return cached;
       cached = buildHostImportObject(result);
       // Package providers are real Wasm modules, not source-cache aliases.
       // Populate their namespaces before returning the object so legacy
@@ -1390,7 +1391,7 @@ function withImportObject(result: CompileResult): CompileResult {
       if (result.linkedModules && result.linkedModules.length > 0) {
         instantiateLinkedProviders(result.linkedModules, cached);
       }
-      if (result.libraryModule) linkLibrary(result.libraryModule, cached);
+      if (result.libraryModule) linkLibrary(result.libraryModule, cached, result.imports);
       return cached;
     },
   });

@@ -84,7 +84,9 @@ js2wasm example.ts --library-link dynamic -o dist
 ```
 
 This writes `example.wasm` and `js2-library-<digest>.wasm`. The digest names the
-library's content, so a program never starts on another library than its own.
+library, so a program never starts on another one than its own. The optimizer
+settings are not part of the name: builds with other settings write other bytes
+under it, which work with all of these programs.
 Programs built by the same js2 name the same file (one library prints objects, the
 other one also has the timers and web classes), so a page or a server loads and
 compiles it once. Each program gets an instance of its own: what one does to
@@ -104,8 +106,9 @@ the library as `libraryModule`, to `instantiateLinkedProject(result)`.
 The npm package brings both libraries. With the optimizer on, the first `dynamic`
 build optimizes the library too, which takes some seconds, and keeps it in the cache
 directory (`--cache-dir`). A program that needs no library, or one with `crypto`,
-`Temporal`, `Intl`, WASI, linear memory, `--emit-wat`, `--freeze-built-ins`,
-`--guard-keys` or `--hide-time`, is compiled whole. With `dynamic`, a warning says so.
+`Temporal`, `Intl`, WASI, linear memory, a source map, `--emit-wat`,
+`--regexp-link separate`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
+compiled whole. With `dynamic`, a warning says so.
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
 
