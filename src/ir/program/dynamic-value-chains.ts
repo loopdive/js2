@@ -249,7 +249,11 @@ export function chainBuilders(
       of.map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
       result,
     ).instrs;
-  /** The kind's test into `result`; (#7354 O2) an object is none of the other admitted kinds. */
+  /**
+   * The kind's test into `result`; (#7354 O2) an object is none of the other admitted kinds. (#9722) An object with a
+   * link that stays its own holder (`prototype-chain-links.ts`) is on the proxy's carrier: below its proxies
+   * (`proxyBase`), where no proxy is left, it is an object.
+   */
   const kindTest = (
     instr: IrInstr,
     kind: CarrierKind,
@@ -260,7 +264,10 @@ export function chainBuilders(
     const test = KIND_TEST[kind];
     if (test === "complement") {
       const other = fresh();
-      const others = admitted.filter((candidate) => KIND_TEST[candidate] !== "complement");
+      const mayBeProxy = kinds.kindsOf(value).includes("proxy");
+      const others = admitted.filter(
+        (candidate) => KIND_TEST[candidate] !== "complement" && (candidate !== "proxy" || mayBeProxy),
+      );
       return [
         ...anyKind(instr, others, value, other),
         { kind: "unary", op: "i32.eqz", rand: other, result, resultType },

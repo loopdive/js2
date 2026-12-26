@@ -34,13 +34,14 @@ const MODELLED = [
 
 /**
  * Compiles the ES module `source`; the answer runs its `answer(index)` in a fresh instance: a number, or the trap. An
- * untyped parameter is not exported, so `next` counts the index up.
+ * untyped parameter is not exported, so `next` counts the index up. Beside a write of a computed global, `Number(…)` is
+ * no number to the compiler, and `run` no function export.
  */
 async function moduleRunner(source: string): Promise<(index: number) => number | string> {
   const entry = `${source}
 let at = 0;
 export function next() { at = at + 1; return at; }
-export function run() { return Number(answer(at)); }`;
+export function run() { return +answer(at); }`;
   const result = await compileMultiAfterRpc({ "entry.js": entry }, "entry.js", {
     ...preparedOptions(),
     skipSemanticDiagnostics: true,
@@ -70,8 +71,9 @@ describe("#8551 a computed read of the global object", () => {
     async () => {
       const misses = ["map", "Mapp", " Map", "", "0", "foo"];
       const inherited = ["constructor", "hasOwnProperty", "toString"];
-      // What a bare read of the name finds in a realm without a host, or of an earlier edition.
-      const lacking = ["Temporal", "Float16Array", "process", "window"];
+      // What a bare read of the name finds in a realm without a host, or of an earlier edition. `Temporal` is no row
+      // here: its library is most of a minutes-long compile, and tests of its own (#9729) read it.
+      const lacking = ["Float16Array", "process", "window"];
       const names = [...MODELLED, ...misses, ...inherited, ...lacking];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];
