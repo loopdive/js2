@@ -234,7 +234,7 @@ describe("#9610 a push past the floor waits for a cheap moment", () => {
   function wait(ages: (number | Error)[], limitMs = 45 * minute) {
     let clock = 0;
     let polls = 0;
-    const said = awaitCheapMoment({
+    const end = awaitCheapMoment({
       age() {
         const age = ages[Math.min(polls++, ages.length - 1)]!;
         if (age instanceof Error) throw age;
@@ -244,22 +244,40 @@ describe("#9610 a push past the floor waits for a cheap moment", () => {
       now: () => clock,
       sleep: (ms: number) => void (clock += ms),
     });
-    return { said, polls };
+    return { ...end, polls };
   }
 
   it("waits until the groups are new, and goes on past an unreadable queue", () => {
     expect(wait([0]).polls).toBe(1);
     expect(wait([9 * minute, new Error("HTTP 502"), 14 * minute, 20_000])).toEqual({
+      cheap: true,
       said: "the oldest merge group is 20 s old",
       polls: 4,
     });
   });
 
-  it("gives up at the limit, so the artifact cannot freeze", () => {
+  it("gives up at the limit", () => {
     expect(wait([5 * minute], minute)).toEqual({
+      cheap: false,
       said: "no cheap moment in 1 min; the oldest merge group is 5 min old",
       polls: 4,
     });
+  });
+
+  it("(#9804) leaves a push without a cheap moment to the next run, up to twice the floor", () => {
+    const bin = mkdtempSync(join(tmpdir(), "gate-gh-"));
+    const gate = (groupAge: number, artifactAge: number) => {
+      const at = (ms: number) => new Date(Date.now() - ms).toISOString();
+      const gh = `#!/bin/sh\ncase "$*" in *committedDate*) echo ${at(groupAge)};; *) echo 6;; esac\n`;
+      writeFileSync(join(bin, "gh"), gh, { mode: 0o755 });
+      const args = ["--repo", "o/r", "--last-refresh", at(artifactAge), "--wait-minutes", "0.00001"];
+      return spawnSync(process.execPath, [resolve(ROOT, "scripts/main-push-queue-gate.mjs"), ...args], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      }).status;
+    };
+    expect(gate(51 * minute, 6.3 * 60 * minute)).toBe(10);
+    expect(gate(51 * minute, 12.1 * 60 * minute)).toBe(0);
+    expect(gate(minute, 6.3 * 60 * minute)).toBe(0);
   });
 
   it("takes the oldest group's age, and 0 when none is built", () => {

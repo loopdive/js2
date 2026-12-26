@@ -128,18 +128,24 @@ function returnFlow(
       opaque = true;
       offer(out, unknown);
     }
-    if (i.kind === "call" && targets.has(i)) owners.set(i, fn);
     const result = i.result;
-    if (result === null) return;
     if (i.kind === "call") {
       const target = targets.get(i);
+      // The unprofiled inliner supplies only physical unit edges. A shared
+      // fallback cannot own a predicate fold or supply an integer result.
+      if (i.sharedMethodArity !== undefined && target?.kind !== "guarded") {
+        if (result !== null) offer(result, unknown);
+        return;
+      }
+      if (target) owners.set(i, fn);
+      if (result === null) return;
       if (target?.kind === "unit") {
         operations.push(i);
         calls.push({ target: target.target, args: i.args, result });
         return;
       }
       // Even a monomorphic observed method may be replaced before execution.
-    }
+    } else if (result === null) return;
     if (i.kind === "if" || i.kind === "select") {
       edge(i.kind === "if" ? i.thenValue : i.whenTrue, result);
       return edge(i.kind === "if" ? i.elseValue : i.whenFalse, result);
