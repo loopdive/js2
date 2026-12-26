@@ -99,8 +99,8 @@ export interface ModuleStorage {
 }
 
 export class PythonModule {
-  /** The library modules it imports, by name. */
-  readonly imports: ReadonlySet<string>;
+  /** The library modules it imports, by the names they have here. */
+  readonly imports: ReadonlyMap<string, string>;
   /** Python does not evaluate the annotations: `from __future__ import annotations`. */
   readonly defersAnnotations: boolean;
   /** The variables that its own code assigns, now or later. */
@@ -129,7 +129,9 @@ export class PythonModule {
     readonly name: string,
   ) {
     this.knowsAny = isOwnCode(name);
-    this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
+    this.imports = new Map(
+      statements.flatMap((each) => (each.kind === "import" ? [[each.local ?? each.module, each.module]] : [])),
+    );
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     this.assigned = new Set(assignedNames(statements).locals);
     // `except` has to know what is derived from an exception.
@@ -141,8 +143,12 @@ export class PythonModule {
         else if (statement.kind === "function" || statement.kind === "class") this.define(statement);
         else if (statement.kind === "from") this.importNames(statement);
     for (const statement of statements)
-      if (origin === "program" && statement.kind === "import" && this.isOwnFunction(statement.module))
-        refuse(`'${statement.module}' is defined twice`, statement);
+      if (
+        origin === "program" &&
+        statement.kind === "import" &&
+        this.isOwnFunction(statement.local ?? statement.module)
+      )
+        refuse(`'${statement.local ?? statement.module}' is defined twice`, statement);
   }
 
   private changed: ReadonlySet<string> | undefined;

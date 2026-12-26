@@ -84,8 +84,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   import: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
     if (!body.module.library(at.module)) refuse(`the module '${at.module}' is not supported`, at);
-    if (at.local) refuse("'as' behind the name of a module is not supported", at);
-    body.bind(at.module);
+    body.bind(at.local ?? at.module);
   },
   global: (body, at) => {
     if (!body.owner) refuse("'global' outside of a function has no effect and is not supported", at);

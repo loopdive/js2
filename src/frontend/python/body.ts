@@ -13,6 +13,7 @@ import type { Suspension } from "./generators.js";
 import { Initialization } from "./initialization.js";
 import type { Constant, GenericFunction } from "./generic.js";
 import type { BodyOwner, PythonFunction, PythonModule } from "./module.js";
+import { intConstant } from "./numbers.js";
 import { type Bound, type Fact, Known } from "./known.js";
 import { LocalVariables, type Place } from "./variables.js";
 import type { Annotation, Expression, Node } from "./syntax.js";
@@ -122,6 +123,15 @@ export class PythonBody {
     return this.isVariable(name) || this.module.isOwnFunction(name);
   }
 
+  /** The module of the library that `object` names after `import math`. */
+  libraryNamed(object: Expression): PythonModule | undefined {
+    if (object.kind !== "name" || this.isOwnName(object.name)) return undefined;
+    const name = this.module.imports.get(object.name);
+    if (name === undefined) return undefined;
+    this.useOfModule(object.name, object);
+    return this.module.library(name);
+  }
+
   value(expression: Expression, expected?: ValueType): PythonValue {
     return this.lowering.value(this, expression, expected);
   }
@@ -162,7 +172,9 @@ export class PythonBody {
   /** The value as the variable `name` holds it. */
   private held(name: string, at: Node): PythonValue {
     const place = this.placeOf(name);
-    if (this.constants.has(name)) refuse(`'${name}' is None or a function here, which is no value`, at);
+    const constant = this.constants.get(name);
+    if (constant?.kind === "number") return intConstant(this, constant.value);
+    if (constant) refuse(`'${name}' is None or a function here, which is no value`, at);
     if (!place) return this.numberNamed(name, at) ?? refuse(`the name '${name}' is not defined`, at);
     if (place.kind === "global") this.useOfModule(name, at);
     else this.checkBound(name, at);

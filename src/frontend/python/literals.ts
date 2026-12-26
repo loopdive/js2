@@ -5,7 +5,7 @@ import { isInstance } from "./classes.js";
 import { isDict, newDict, setItem } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { newList } from "./lists.js";
-import { isOptional } from "./optionals.js";
+import { isOptional, NONE, nothingOf } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
@@ -54,11 +54,12 @@ export function typeOfOther(
   second: Expression,
   lower: (value: Expression) => PythonValue,
 ): ValueType | undefined {
-  const isOpen = (value: Expression): boolean => value.kind === "none" || isEmpty(value);
+  const isNone = (value: Expression): boolean => nothingOf(body, value) === NONE;
+  const isOpen = (value: Expression): boolean => isNone(value) || isEmpty(value);
   const [open, other] = isOpen(first) ? [first, second] : [second, first];
-  if (!isOpen(open) || other.kind === "none") return undefined;
+  if (!isOpen(open) || isNone(other)) return undefined;
   const type = typeBy(body, () => lower(other));
-  return open.kind !== "none" || isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
+  return !isNone(open) || isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
 }
 
 /** The type that holds each value of `types`, and None if `hasNone`; undefined if nothing says which one. */

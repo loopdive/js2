@@ -272,14 +272,18 @@ refusal inside of a function stands at the call. These names win over a file of 
 | Module   | Supported                                                                             | Refused                                          |
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
-| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: lists of several types in one list      |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
+| `itertools` | all but `batched`; `import itertools as it`, `chain.from_iterable` | a length of the tuples that is no constant: `permutations(x)` without `r`; `tee` with a number |
 
 CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
 powers, …) is the same to the last digit. For `sin`, `exp`, `log`, `pow` and the like it asks the C library of the machine, whose last digit is
 not the same everywhere. `precise-code.ts` gives the float that is next to the true value, as glibc does: in a comparison of 2,000 random values for
 each function up to 4 in 1,000 had another last digit. Two known differences are `cbrt`, where glibc is off by a digit for every second number, and `sin`,
 `cos` and `tan` beyond a million, which are JavaScript's.
+
+`itertools-code.ts` can say `r: Constant` for an argument that the compiler has to know, and `*iterables` for a tuple of all others.
+`_tuple(pool[places[index]] for index in range(r))` is a tuple with an element for each `index` (`constant-tuples.ts`).
 
 ## Modules
 

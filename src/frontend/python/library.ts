@@ -6,6 +6,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
 import { ITERABLES } from "./iterables.js";
+import { ITERTOOLS_MODULE } from "./itertools-code.js";
 import { JSON_MODULE } from "./json-code.js";
 import { LISTS } from "./list-code.js";
 import { MATH_MODULE } from "./math-code.js";
@@ -44,6 +45,7 @@ const OWN: ReadonlyMap<string, string> = new Map([
   [LISTS_MODULE, LISTS],
   [FORMATS_MODULE, FORMATS],
   [TEXTS_MODULE, TEXTS],
+  ["itertools", ITERTOOLS_MODULE],
   ["json", JSON_MODULE],
   ["math", MATH_MODULE],
   ["textwrap", TEXTWRAP_MODULE],
@@ -59,6 +61,9 @@ export function libraryNumber(module: string, name: string): number | undefined 
   const numbers = NUMBERS.get(module) ?? {};
   return Object.hasOwn(numbers, name) ? numbers[name] : undefined;
 }
+
+/** Our own modules whose functions take the values of an iterable, where a range is as good as a list. */
+export const TAKING_ITERABLES: ReadonlySet<string> = new Set(["itertools", "math"]);
 
 type InternalCall = (body: PythonBody, args: readonly PythonValue[], at: Node) => PythonValue;
 

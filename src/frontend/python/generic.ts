@@ -15,6 +15,7 @@ import { isOwnCode, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
+import { isTuple, newTuple } from "./tuples.js";
 import type {
   Expression,
   ExpressionOf,
@@ -31,6 +32,7 @@ export type Constant =
   | { readonly kind: "none" }
   /** What `name` means in `module`: a function or a class of the program, of the library or of Python itself. */
   | { readonly kind: "function"; readonly module: PythonModule; readonly name: string }
+  | { readonly kind: "number"; readonly value: number }
   /** An `object()` that stands for a missing value, or `...`; the name says which one. */
   | { readonly kind: "sentinel"; readonly name: string };
 
@@ -50,7 +52,9 @@ const constantName = (constant: Constant): string =>
     ? "None"
     : constant.kind === "sentinel"
       ? constant.name
-      : `${constant.module.name}.${constant.name}`;
+      : constant.kind === "number"
+        ? `${constant.value}`
+        : `${constant.module.name}.${constant.name}`;
 
 /** The same text for the same function. */
 export const argumentKey = (type: ArgumentType): string => (isConstant(type) ? constantName(type) : keyOf(type));
@@ -68,9 +72,13 @@ export function callGeneric(
   // A default that is a name would be looked up in the program.
   if (parameters.some(({ rest, standard }) => rest === "**" || standard?.kind === "name"))
     refuse(`${module.name}.${name}() is not supported`, at);
-  const args = boundArguments(name, parameters, withRest(parameters, at), (value) =>
-    argumentOf(body, value, lower),
-  ).map((arg, index) => ("id" in arg ? given(arg, index) : arg));
+  const args = boundArguments(name, parameters, withRest(parameters, at), (value, index) => {
+    const { rest, annotation, name: parameter } = parameters[index]!;
+    if (rest && value.kind === "tuple") return newTuple(body, value.elements.map(lower));
+    const arg = argumentOf(body, value, lower);
+    const isConstant = annotation?.kind === "name" && annotation.name === "Constant";
+    return isConstant ? numberOf(arg, `the argument '${parameter}' of ${name}()`, at) : arg;
+  }).map((arg, index) => ("id" in arg ? given(arg, index) : arg));
   return callInstance(body, { module, definition }, args, at);
 }
 
@@ -142,6 +150,13 @@ function methodOfText(body: PythonBody, value: Expression): Constant | undefined
   return module.offered(value.name) && { kind: "function", module, name: value.name };
 }
 
+/** The number that the argument `value` of a parameter with the type `Constant` always is. */
+function numberOf(value: Argument, name: string, at: Node): Constant {
+  if ("kind" in value && value.kind === "number") return value;
+  const { min, max } = "id" in value && value.type === "int" && value.range ? value.range : { min: 0, max: 1 };
+  return min === max ? { kind: "number", value: min } : refuse(`${name} has to be a constant number here`, at);
+}
+
 /** What `name` always is in a function without types, whose statement `name = value` this is; undefined for a variable. */
 export function constantOf(body: PythonBody, name: string, value: Expression): Constant | undefined {
   const { owner } = body;
@@ -185,10 +200,22 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
   if (!body.owner?.constants || condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
   const [operator] = condition.operators;
   const [left, right] = condition.operands;
+  if (operator === "==" && right!.kind === "int") {
+    const length = lengthOfTuple(body, left!);
+    return length === undefined ? undefined : length === right!.value;
+  }
   if ((operator !== "is" && operator !== "is not") || left!.kind !== "name") return undefined;
   const isNone = right!.kind === "ellipsis" ? hasDefault(body, left!.name) : body.isNone(left!.name);
   if (right!.kind !== "ellipsis" && right!.kind !== "none") return undefined;
   return isNone === undefined ? undefined : isNone === (operator === "is");
+}
+
+/** What `len(name)` is for a tuple. */
+function lengthOfTuple(body: PythonBody, call: Expression): number | undefined {
+  if (call.kind !== "call" || call.callee.kind !== "name" || call.callee.name !== "len") return undefined;
+  const [of] = call.args;
+  const type = of?.kind === "name" ? body.typeOf(of.name) : undefined;
+  return type && isTuple(type) ? type.elements.length : undefined;
 }
 
 /** Whether the parameter `name` has its default `...`. */

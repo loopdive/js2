@@ -16,7 +16,8 @@ import { isListValue, newList } from "./lists.js";
 import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeOfOther, typeWithin } from "./literals.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
-import { callGeneric, callInstance, decided } from "./generic.js";
+import { callGeneric, callInstance, decided, type GenericFunction } from "./generic.js";
+import { withoutStars } from "./constant-tuples.js";
 import { callFormat, formattedText, percentFormatted } from "./formats.js";
 import { callListMethod } from "./list-methods.js";
 import { callTextMethod } from "./text-methods.js";
@@ -149,7 +150,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   attribute: (body, at) => {
     const typed = at.name === "__name__" ? callOf(body, at.object, "type") : undefined;
     if (typed?.args.length === 1) return nameOfType(body, lowerExpression(body, typed.args[0]!), at);
-    const module = moduleNamed(body, at.object);
+    const module = body.libraryNamed(at.object);
     const number = module && libraryNumber(module.name, at.name);
     if (number !== undefined) return numberConstant(body, number);
     if (module) refuse(`${module.name}.${at.name} is not supported as a value`, at);
@@ -317,7 +318,8 @@ function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonV
 }
 
 /** Undefined: the call returns None. */
-export function lowerCall(body: PythonBody, at: ExpressionOf<"call">): PythonValue | undefined {
+export function lowerCall(body: PythonBody, given: ExpressionOf<"call">): PythonValue | undefined {
+  const at = { ...given, args: withoutStars(body, given.args) };
   const { callee } = at;
   if (callee.kind === "attribute") return lowerAttributeCall(body, at, callee);
   if (callee.kind !== "name") return refuse("only a function can be called by its name", at);
@@ -396,23 +398,25 @@ function argumentsOf(
   });
 }
 
-/** The module of the library that `object` names after `import math`. */
-function moduleNamed(body: PythonBody, object: Expression): PythonModule | undefined {
-  if (object.kind !== "name" || !body.module.imports.has(object.name) || body.isOwnName(object.name)) return undefined;
-  body.useOfModule(object.name, object);
-  return body.module.library(object.name);
+/** What `math.sin` or `chain.from_iterable` is; undefined for an attribute of a value. */
+function functionOfLibrary(body: PythonBody, at: ExpressionOf<"attribute">): GenericFunction | undefined {
+  const { object, name } = at;
+  const module = body.libraryNamed(object);
+  if (module) return module.offered(name) ?? refuse(`${module.name}.${name} is not supported`, at);
+  const isFunction = object.kind === "name" && !body.isVariable(object.name);
+  const outer =
+    object.kind === "attribute" ? functionOfLibrary(body, object) : isFunction && body.module.generic(object.name);
+  return outer ? outer.module.generic(`_${outer.definition.name}_${name}`) : undefined;
 }
 
 function lowerAttributeCall(
   body: PythonBody,
   at: ExpressionOf<"call">,
-  { object, name }: ExpressionOf<"attribute">,
+  callee: ExpressionOf<"attribute">,
 ): PythonValue | undefined {
-  const module = moduleNamed(body, object);
-  if (module) {
-    const generic = module.offered(name) ?? refuse(`${module.name}.${name} is not supported`, at);
-    return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
-  }
+  const { object, name } = callee;
+  const generic = functionOfLibrary(body, callee);
+  if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
   const receiver = isAny(given.type) ? withMethod(body, given, name, at) : given;
