@@ -13,7 +13,12 @@ import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/contracts/host-io.js";
-import { SYSTEM_CONTRACTS, systemContract } from "../../../shared/contracts/system-calls.js";
+import {
+  SHARED_MEMORY_COPIES,
+  SYSTEM_CONTRACTS,
+  type SharedMemoryCopy,
+  systemContract,
+} from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { HOST_RANDOM } from "../../../shared/contracts/host-random.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
@@ -33,7 +38,7 @@ import { HOST_AREA } from "./host-area.js";
 import { hostRandomBody } from "./host-random.js";
 import { StillTime } from "../still-time.js";
 import { agentNowBody, agentWaitBody, clockNowBody, hostTime, stillWait } from "./host-time.js";
-import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, systemBodies, WASI } from "./system-calls.js";
+import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, sharedMemoryCopies, systemBodies, WASI } from "./system-calls.js";
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
 
@@ -46,6 +51,7 @@ const TEXT = ["__stdout_acc", "__stdout_flat"];
 /** What a WASI host looks for. */
 const START = "_start";
 const MEMORY = "memory";
+const PAGE_BYTES = 0x10000;
 /** The status of a command that ends by an exception. */
 const FAILED = 1;
 const I32: ValType = { kind: "i32" };
@@ -71,7 +77,7 @@ export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): nu
 /** `program` belongs to its command afterwards: the functions its instructions name are renumbered in place. */
 export function toWasiCommand<M extends PhysicalModuleStorage>(program: M, hidesTime: boolean): M {
   const module = openModule(program);
-  if (!module.memories.length) module.memories = [{ min: 1 }];
+  if (!module.memories.length) module.memories = [{ min: Math.ceil(hostAreaEnd(module) / PAGE_BYTES) }];
   new CommandModule(module, hidesTime).build();
   return module;
 }
@@ -245,6 +251,7 @@ class CommandModule {
     replaceBody(module, this.#hostRandom, { locals: [], body: hostRandomBody(call("random_get")) });
     for (const [contract, body] of systemBodies(call, flushed, time?.passBy()))
       replaceBody(module, contractPosition(module, contract), { locals: [], body });
+    this.#connectCopies();
     // Who hands text over has printed some, so there is a flush.
     replaceBody(module, this.#hostFlush, {
       locals: [],
@@ -265,6 +272,17 @@ class CommandModule {
         { op: "unreachable" },
       ],
     });
+  }
+
+  /** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
+  #connectCopies(): void {
+    const { types, functions } = this.#module;
+    for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [SharedMemoryCopy, string][]) {
+      const at = contractPosition(this.#module, name);
+      if (at === undefined) continue;
+      const [data] = (types[functions[at]!.typeIdx] as FuncTypeDef).params;
+      replaceBody(this.#module, at, sharedMemoryCopies("typeIdx" in data! ? data : "linear")[copy]);
+    }
   }
 
   /** `[] -> []`: `Math.random` starts from the host's entropy; the generator's state is never zero. */

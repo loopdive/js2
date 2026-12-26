@@ -1,14 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The functions of `system-calls.ts` in a command: each hands its numbers to the call of the host. */
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import {
   HOST_CALL_PARAMETERS,
   hostParameterType,
   systemContract,
+  type SharedMemoryCopy,
   type SystemContract,
   type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
-import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
+import {
+  counterLoopInstrs,
+  i32Const,
+  i32Local,
+  i64Const,
+  ifEmpty,
+  localGet,
+  localSet,
+} from "../../wasmgc/values/emit-idioms.js";
 import { NANOSECONDS } from "./host-time.js";
 
 /** The module that a WASI host provides its functions in. */
@@ -26,6 +35,84 @@ export const SYSTEM_SIGNATURES = Object.fromEntries(
     return [name, { params, results: [{ kind: "i32" }] }];
   }),
 ) as Readonly<Record<SystemHostCall, { readonly params: ValType[]; readonly results: ValType[] }>>;
+
+const [DATA, FROM, ADDRESS, COUNT, INDEX, WORD] = [0, 1, 2, 3, 4, 5];
+/** Between memory and an array eight bytes share one access of the memory; an array has none for more than an element. */
+const WORD_BYTES = 8;
+const sum = (left: number, right: number): Instr[] => [localGet(left), localGet(right), { op: "i32.add" }];
+
+/** (#9485) The body of each function that copies bytes: `linear` data lies in the same memory, from its address on. */
+export function sharedMemoryCopies(
+  data: "linear" | { readonly typeIdx: number },
+): Readonly<Record<SharedMemoryCopy, { locals: LocalDef[]; body: Instr[] }>> {
+  if (data === "linear") {
+    const copied = (to: Instr[], from: Instr[]) => ({
+      locals: [],
+      body: [...to, ...from, localGet(COUNT), { op: "memory.copy" } as const],
+    });
+    return {
+      load_bytes: copied(sum(DATA, FROM), [localGet(ADDRESS)]),
+      store_bytes: copied([localGet(ADDRESS)], sum(DATA, FROM)),
+    };
+  }
+  const place = { align: 0, offset: 0 };
+  const address = sum(ADDRESS, INDEX);
+  const element = (byte: number): Instr[] => [
+    localGet(DATA),
+    ...sum(FROM, INDEX),
+    ...(byte === 0 ? [] : [i32Const(byte), { op: "i32.add" } as const]),
+  ];
+  /** The place of a byte in a word, as the operand of a shift. */
+  const bits = (byte: number): Instr => i64Const(BigInt(8 * byte));
+  const copied = (word: Instr[], byte: Instr[]) => ({
+    locals: [i32Local("index"), { name: "word", type: { kind: "i64" } } as const],
+    body: [
+      ...counterLoopInstrs({
+        i: INDEX,
+        bound: [localGet(COUNT), i32Const(WORD_BYTES - 1), { op: "i32.sub" }],
+        body: word,
+        step: WORD_BYTES,
+      }),
+      ...counterLoopInstrs({ i: INDEX, bound: [localGet(COUNT)], body: byte }),
+    ],
+  });
+  const bytesOfWord = [...Array(WORD_BYTES).keys()];
+  const store: Instr = { op: "array.set", typeIdx: data.typeIdx };
+  const load: Instr = { op: "array.get_u", typeIdx: data.typeIdx };
+  return {
+    load_bytes: copied(
+      [
+        ...address,
+        { op: "i64.load", ...place },
+        localSet(WORD),
+        ...bytesOfWord.flatMap((byte): Instr[] => [
+          ...element(byte),
+          localGet(WORD),
+          bits(byte),
+          { op: "i64.shr_u" },
+          { op: "i32.wrap_i64" },
+          store,
+        ]),
+      ],
+      [...element(0), ...address, { op: "i32.load8_u", ...place }, store],
+    ),
+    store_bytes: copied(
+      [
+        ...address,
+        ...bytesOfWord.flatMap((byte): Instr[] => [
+          ...element(byte),
+          load,
+          { op: "i64.extend_i32_u" },
+          bits(byte),
+          { op: "i64.shl" },
+          ...(byte === 0 ? [] : [{ op: "i64.or" } as const]),
+        ]),
+        { op: "i64.store", ...place },
+      ],
+      [...address, ...element(0), load, { op: "i32.store8", ...place }],
+    ),
+  };
+}
 
 /**
  * (#9503) `[] -> []`, behind `poll_oneoff(subscriptions, events, 2, size)`: where its second subscription alone came to
@@ -61,7 +148,7 @@ const timePassed = (passBy: Instr[]): Instr[] => {
   ];
 };
 
-/** The body of each function; `flushed` hands the printed text over, `passBy` lets time pass where a clock needs it. */
+/** The body of each function but the copies'; `flushed` hands the printed text over, `passBy` lets time pass where a clock needs it. */
 export function systemBodies(
   call: (name: SystemHostCall) => FuncHandle,
   flushed: Instr[],

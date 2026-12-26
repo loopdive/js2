@@ -8,6 +8,12 @@ export function __js2b_load(address: number): number {
 export function __js2b_store(address: number, _byte: number): number {
   return address;
 }
+export function __js2b_load_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
+  return count;
+}
+export function __js2b_store_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
+  return count;
+}
 
 /** Where the shared memory is, and its bytes; the compiler writes the numbers. */
 declare const SHARED: number;
@@ -33,15 +39,15 @@ export function storeNumber(address: number, value: number, size = 4): void {
   }
 }
 
-export const loadBytes = (address: number, length: number): Uint8Array => {
+export const loadBytes = (address: number, length: number): Uint8Array<ArrayBuffer> => {
   const bytes = new Uint8Array(length);
-  for (let index = 0; index < length; index++) bytes[index] = __js2b_load(address + index);
+  __js2b_load_bytes(bytes, 0, address, length);
   return bytes;
 };
 
-export const storeBytes = (address: number, bytes: ArrayLike<number>, from: number, length: number): void => {
-  for (let index = 0; index < length; index++) __js2b_store(address + index, +bytes[from + index]!);
-};
+/** In the order of `loadBytes`, a part of an array: only a Uint8Array has the bytes that the host gets. */
+export const storeBytes = (address: number, bytes: Uint8Array, from: number, length: number): number =>
+  __js2b_store_bytes(bytes, from, address, length);
 
 export const ERROR = { again: 6, isDirectory: 31, nameTooLong: 37, noEntry: 44, notGranted: 76 };
 

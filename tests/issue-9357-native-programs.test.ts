@@ -1,6 +1,6 @@
 // #9357: control flow, memories, exceptions, system calls and errors of native programs.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -39,6 +39,24 @@ async function runOnce(rest: string): Promise<Finished> {
 }
 
 describe("#9357: native programs", { timeout: 120_000 }, () => {
+  // (#9485) Loading it costs 0.3 MB. The oldest x64 processors round by a call of the library.
+  it.runIf(process.platform === "linux" && process.arch === "x64")(
+    "loads the mathematics library only where it is called",
+    async () => {
+      const loads = async (body: string) => {
+        const text = `(module (memory (export "memory") 1) (func (export "_start") ${body}))`;
+        const program = nativeProgram(await assemble(text), { cpu: "x86-64" });
+        const { status } = program.run();
+        const library = readFileSync(program.file).includes("libm.so");
+        program.remove();
+        return { status, library };
+      };
+      const load = "(f64.load (i32.const 0))";
+      expect(await loads(`(f64.store (i32.const 0) ${load})`)).toEqual({ status: 0, library: false });
+      expect(await loads(`(f64.store (i32.const 0) (f64.floor ${load}))`)).toEqual({ status: 0, library: true });
+    },
+  );
+
   it("branches with values, through blocks, loops, ifs and tables", async () => {
     const text = `(module ${CHECKS.replace(/\(import "wasi_snapshot_preview1" "args[^\n]*/, "").replace(/\(func \$count[\s\S]*$/, "")}
       (func $sum (param $n i32) (result i32)

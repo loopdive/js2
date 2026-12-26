@@ -19,8 +19,11 @@ const FLAGS = ["-O3", "-w", "-ffp-contract=off"];
 /** Names the processor whose instructions a program may use. */
 const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
 
-/** Leaves the names of functions out; Apple's linker has no such option. */
-const STRIP = process.platform === "darwin" ? [] : ["-s"];
+/**
+ * The mathematics library only where the program calls it, 0.3 MB of memory otherwise, and no names of functions.
+ * Apple's linker has neither option, and the library is part of the system there.
+ */
+const LINK = process.platform === "darwin" ? ["-lm"] : ["-Wl,--as-needed", "-lm", "-s"];
 
 export class NativeBuildError extends Error {
   override readonly name = "NativeBuildError";
@@ -56,7 +59,7 @@ export function buildExecutable(
     writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, MAIN_C].join("\n"));
     const flags = [...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];
     const [command, ...own] = compiler.split(/\s+/);
-    const run = spawnSync(command!, [...own, ...flags, program, runtime, "-o", unfinished, "-lm", ...STRIP], {
+    const run = spawnSync(command!, [...own, ...flags, program, runtime, "-o", unfinished, ...LINK], {
       encoding: "utf8",
     });
     if (run.error) throw new NativeBuildError(`cannot run ${compiler}: ${run.error.message}`);

@@ -173,7 +173,7 @@ export function programNeeds(
       const isOfPage = symbol !== undefined && joined.page?.has(node.text) === true;
       const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
       const isServed = system !== undefined && isBareProcess(node);
-      if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node))
+      if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node, checker))
         add({ what, at: node });
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
