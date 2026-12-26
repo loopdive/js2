@@ -292,6 +292,17 @@ export function sourceWritesMemberNamed(sourceFile: ts.SourceFile, name: string)
   return prototypeUse(sourceFile).writtenNames.has(name);
 }
 
+/** Whether code gives `Object.prototype` a property `name`: `Object.prototype.x`, or both as arguments of one call. */
+export function definesOnObjectPrototype(node: ts.Node, name: string): boolean {
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype" && node.expression.getText() === "Object") {
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent) && parent.name.text === name) return true;
+    if (ts.isCallExpression(parent) && parent.arguments.some((key) => ts.isStringLiteralLike(key) && key.text === name))
+      return true;
+  }
+  return ts.forEachChild(node, (child) => definesOnObjectPrototype(child, name)) === true;
+}
+
 /** Names that give a program a symbol key it does not make itself. */
 const SYMBOL_KEY_ROUTES = ["Symbol", "Proxy", "getOwnPropertySymbols", "getOwnPropertyDescriptors", "ownKeys"];
 /** The methods that make an array iterator. */
