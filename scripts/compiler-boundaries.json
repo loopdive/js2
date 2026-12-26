@@ -4074,6 +4074,14 @@
       "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
     },
     {
+      "path": "src/shared/eval-text-callers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Where an eval stands whose text is a file of its own, for the early errors and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
+    },
+    {
       "path": "src/codegen/expressions/eval-script.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8972,12 +8980,12 @@
       "nextBoundary": "Source lowering of a list with a spread on the Prepared path; moves with from-ast's frontend half."
     },
     {
-      "path": "src/ir/arrays/template-homes.ts",
+      "path": "src/ir/modules/site-homes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "8955",
-      "nextBoundary": "The scan for tagged templates moves to the frontend; the startup bindings and homes stay with the other module-init homes."
+      "nextBoundary": "The scan for sites moves to the frontend; the startup bindings and homes stay with the other module-init homes."
     },
     {
       "path": "src/ir/arrays/prepared-array-literal.ts",
