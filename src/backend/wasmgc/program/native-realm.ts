@@ -576,7 +576,6 @@ function reserveKernelFamilies(
     holdsCollections,
     holdsGenerators,
     holdsIterators,
-    holdsProxies,
     holdsPromises,
     holdsDisposables,
     holdsSourceBag,
@@ -602,7 +601,7 @@ function reserveKernelFamilies(
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
-  const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies", layouts) : undefined;
+  const proxies = reserveNativeRealmProxies(tx, key, layouts, features);
   const promises = holdsPromises
     ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object, features)
     : undefined;
@@ -628,7 +627,7 @@ function reserveKernelFamilies(
     collections,
     generators,
     iterators,
-    proxies,
+    ...proxies,
     promises,
     disposables,
     realmSymbols,
@@ -747,7 +746,8 @@ function reserveKernelResources(
   const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects, families);
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
   const { regexp, regexpMatch, regexpAccessors, regexpLegacy, regexpShared } = regexps;
-  const { collections, generators, iterators, proxies, promises, disposables, realmSymbols, species } = families;
+  const { collections, generators, iterators, proxies, proxyLink, promises, disposables, realmSymbols, species } =
+    families;
   const { iteratorAccessors, sumPrecise, joinStack, sourceBag, asciiMethodBag, derivedConstructorBag } = families;
   const { storage, descriptors, descriptorDependencies } = model;
   const kernelDependencies = {
@@ -770,6 +770,7 @@ function reserveKernelResources(
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(held.features.includes("js.object.link-function-prototype") ? { functionHeirs: true as const } : {}),
+    ...(proxyLink ? { proxyLink } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     ...(proxies ? { proxies } : {}),
@@ -925,6 +926,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.generators ? [k.generators.carrier] : []),
     ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
+    ...(k.proxyLink ? [k.proxyLink.type] : []),
     ...(k.promises ? [k.promises.carrier] : []),
     ...(k.disposables ? [k.disposables.carrier, k.disposables.capability] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
@@ -946,6 +948,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(indexKeys?.globals ?? []),
     ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
+    ...(k.proxyLink ? [k.proxyLink.linked] : []),
     ...(k.regexpMatch?.globals ?? []),
     ...(k.regexpCompiler?.globals ?? []),
     ...(k.regexpLegacy?.globals ?? []),
