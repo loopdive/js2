@@ -122,12 +122,12 @@ export interface SealedFacts extends SealedView {
   /**
    * (#9445) Whether the structs are worth it: general objects with known fields have at most `MOST_GENERAL` times as many
    * accesses. The backends remember where the methods of a general object find its fields, but not in the bodies for
-   * direct calls: a few structs beside a large general class, as in Acorn's parser (one in seven), cost more than they gain.
+   * direct calls: a few structs beside a large general class, as in Acorn's parser (one in four), cost more than they gain.
    */
   readonly areWorthStructs: boolean;
 }
 
-const MOST_GENERAL = 4;
+const MOST_GENERAL = 2;
 
 const NONE_RUNS: Running = new Map();
 
