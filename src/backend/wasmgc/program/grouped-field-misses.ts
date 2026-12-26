@@ -14,6 +14,7 @@ import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -508,8 +509,10 @@ function inlineFalseExits(
   if (!methods || !heat?.size) return;
   const units = new Map(methods.targets.map((t) => [physicalFunctionIndex(mod, t.handle), t.unitId]));
   const types = indexPhysicalTypes(mod.types).entries;
+  const guarded = callersOf(mod, guards);
   const candidates: { fn: number; site: Site; hits: number }[] = [];
   for (const [index, fn] of mod.functions.entries()) {
+    if (!guarded(fn.body)) continue;
     const hot = new Map<NeutralInstr, number>();
     walkInstructionDag(fn.body, (op) => {
       if (op.op !== "call" || !op.callTargetProfile) return;
@@ -634,8 +637,10 @@ export function groupGuardedFieldMisses(
     }
     return adapter.index;
   };
+  const guarded = callersOf(mod, guards);
   const sharedHits: { body: NeutralInstr[]; guard: Guard; method: number; inputs: number[]; subject: number }[] = [];
   for (const [index, fn] of mod.functions.slice().entries()) {
+    if (!guarded(fn.body)) continue;
     let calls = 0;
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "call" && guards.has(physicalFunctionIndex(mod, op.funcIdx))) calls++;

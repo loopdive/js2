@@ -13,6 +13,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { callersOf, containsAny, holdersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -100,7 +101,12 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
     for (const op of g.init) if (op.op === "function.value") closed.delete(resolves(op.function));
   const unknown = new Map<number, Set<number>>();
   for (const f of closed) unknown.set(f, new Set());
+  const own = new Set([...cursor.functions, ...initFunctions, initAscii]);
+  const calls = callersOf(mod, own);
+  const holds = holdersOf(mod, own);
   for (const [owner, fn] of mod.functions.entries()) {
+    if (!own.has(owner) && !containsAny(fn.body, "record.new", "record.set") && !calls(fn.body) && !holds(fn.body))
+      continue;
     const pending = new Set([fn.body]);
     for (const ops of pending)
       for (let i = 0; i < ops.length; i++) {

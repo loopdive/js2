@@ -18,6 +18,7 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { keptList, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -270,11 +271,13 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
     return previous.value;
   };
   const counts = new Map<number, number>();
+  const writers = callersOf(mod, new Set([setter.target]));
   for (const caller of mod.functions)
-    inspectReceiverSites(caller, (ops, i, op) => {
-      const field = candidate(op, ops[i - 1]);
-      if (field !== undefined) counts.set(field, (counts.get(field) ?? 0) + 1);
-    });
+    if (writers(caller.body))
+      inspectReceiverSites(caller, (ops, i, op) => {
+        const field = candidate(op, ops[i - 1]);
+        if (field !== undefined) counts.set(field, (counts.get(field) ?? 0) + 1);
+      });
   const selected = [...counts]
     .filter(([, count]) => count > 1)
     .sort((a, b) => b[1] - a[1])
