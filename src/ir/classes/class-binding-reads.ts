@@ -24,7 +24,7 @@ import { isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { partOf } from "../realm-library/program-parts.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
-import { localExportSpecifiers } from "../modules/module-init-plan.js";
+import { localExportSpecifiers } from "../modules/module-declares.js";
 
 /**
  * The reads of the binding `name` declares, under `root` in document order. A read bears the binding's own name (an alias
