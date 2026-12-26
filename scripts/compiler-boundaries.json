@@ -3487,6 +3487,14 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/structured-clone.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/utf8-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9777,6 +9785,14 @@
       "nextBoundary": "The libraries of the globals that every host has (#8917, #9339); moves with realm-library-supply.ts."
     },
     {
+      "path": "src/compiler/library-image.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9482",
+      "nextBoundary": "The libraries compiled as one for quick builds (#9482); moves with realm-library-supply.ts."
+    },
+    {
       "path": "src/compiler/timer-libraries.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -10037,7 +10053,7 @@
       "nextBoundary": "Moves with the strict Test262 frontend analysis the library is compiled through (#8759)."
     },
     {
-      "path": "src/ir-option/on-compiled-console.ts",
+      "path": "src/ir-option/on-stored-image.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

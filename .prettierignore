@@ -61,6 +61,9 @@ website/dashboard/data.js
 website/dashboard/data/
 website/public/graph-data.json
 
+# (#9476) Reports that scripts/package-modules/build.mts writes on one line each.
+website/public/packages/*.performance.json
+
 # Markdown: prettier has NO authority here, so make that explicit (#3947).
 #
 # `format:check` is `prettier --check 'src/**/*.ts' 'tests/**/*.ts'
