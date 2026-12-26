@@ -25,7 +25,7 @@ import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { unwrapNumbers } from "../passes/unwrap-numbers.js";
 import { widenLoops } from "../passes/widen-loops.js";
-import { mapPreparedValues } from "../program/prepared-value-flow.js";
+import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
@@ -75,8 +75,8 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
   const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction): IrFunction =>
     nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
   /** What is left of functions whose tests are folded: numbers without boxes, and no flags of what they are. */
-  const withKnownNumbers = (functions: readonly IrFunction[]): readonly IrFunction[] =>
-    mapPreparedValues(functions, unwrapNumbers).map((fn) =>
+  const withKnownNumbers = (functions: readonly IrFunction[], unboxBoolean: boolean): readonly IrFunction[] =>
+    specializePreparedKindTests(functions, unboxBoolean, unwrapNumbers).map((fn) =>
       validateStep(hygiene(forwardBoxedNumbers(constantSlots(fn)))),
     );
   const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>

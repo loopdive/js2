@@ -14,13 +14,14 @@ import { insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { convertedFunctionCall } from "./converted-function-call.js";
+import { storeOfBody } from "./eval-declaration-edits.js";
 import { callMadeAtScriptStart, type EvalRewrite, type InlineEvalFacts, newRewrite } from "./eval-rewrite.js";
 import { functionThroughCall, mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { functionConstructorCall } from "./function-constructor-calls.js";
 import { functionSubclassEdits } from "./function-subclasses.js";
 import { functionOfTexts } from "./function-at-script-start.js";
 import { furtherScript, letsOfScripts } from "./further-script.js";
-import { fitsProgram, whereExpected } from "./expected-texts.js";
+import { bodyWithExpected, fitsProgram, whereExpected } from "./expected-texts.js";
 import {
   ABORT,
   abortsAtBuiltIn,
@@ -125,6 +126,8 @@ function editsWith(
   if (start) edits.unshift(insertion(first?.getStart(file) ?? file.end, start));
   // Each function's fresh `var`s stand at the end of its body: nothing reads them before their eval.
   for (const [body, names] of rewrite.fresh) edits.push(insertion(body.end - 1, `\nvar ${[...names].join(", ")};`));
+  for (const [body, names] of rewrite.pastWith)
+    edits.push(insertion(body.end - 1, `\n${[...names].map(storeOfBody).join(" ")}`));
   if (optional) edits.push(...optional.declarations());
   edits.push(...parameterVarEdits(rewrite.inParameters));
   for (const [{ pos }, names] of rewrite.late) edits.push(insertion(pos, `\nlet ${[...names].join(", ")};`));
@@ -169,7 +172,7 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   const checked = (argument: string): string => {
     const texts = facts.isHostsEval(call) ? [] : reachedTexts(call).texts.map(([text]) => text!);
     const runGuess = (text: string) => (fitsProgram(text) ? run(text, "guess") : undefined);
-    const expected = whereExpected(texts, { is: isValue, run: runGuess, isRejected, throws });
+    const expected = whereExpected(texts, { ...TEXTS_OF_VALUE, run: runGuess, isRejected, throws });
     return checkedArgument(argument, expected, rewrite.declaring.has(call), otherText);
   };
   if (ts.isSpreadElement(source) || !constantTexts(ignored)) {
@@ -197,8 +200,8 @@ function textsAt(call: ts.CallExpression, isDirect: boolean, isHeld: boolean, re
     const mayStay = kind === "eval" && !isHeld && !call.questionDotToken && !facts.mayReplaceEval;
     if (mayStay && rejectsEvalSite(call, given)) return undefined;
     if (isRejected(constant)) return throws() ?? INVALID_TEXT;
-    const strict = given.script.evalIsStrict ? "strict" : undefined;
-    const site = siteOf(withOwnEvals(constant, { ...rewrite, caller: isDirect ? call : undefined }, strict));
+    const strictness = given.script.evalIsStrict ? "strict" : undefined;
+    const site = siteOf(withOwnEvals(constant, rewrite, strictness, isDirect ? call : undefined));
     if (!site) return undefined;
     const vars = kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars
@@ -222,7 +225,13 @@ function runInParameters(
   return declaringRun(run, vars);
 }
 
-const isValue = (text: string): string => `${WRITTEN_VALUE} === ${JSON.stringify(text)}`;
+/** How the value of an argument compares with a text: one that is no string is equal to none, and before none. */
+const TEXTS_OF_VALUE = {
+  is: (text: string): string => `${WRITTEN_VALUE} === ${JSON.stringify(text)}`,
+  keyOf: (text: string): string => text,
+  isBefore: (key: string): string =>
+    `typeof ${WRITTEN_VALUE} === "string" && ${WRITTEN_VALUE} < ${JSON.stringify(key)}`,
+};
 
 /**
  * The value of `source` where it is no string (§19.2.1.1 step 2); a text not `expected` goes to `eval` as a value. A
@@ -233,10 +242,12 @@ const checkedArgument = (
   expected: string,
   isDeclaring: boolean,
   otherText: (text: string) => string,
-): string =>
-  `((${WRITTEN_VALUE}) => ${expected}` +
-  (isDeclaring ? ABORT : `typeof ${WRITTEN_VALUE} === "string" ? ${otherText(WRITTEN_VALUE)} : ${WRITTEN_VALUE}`) +
-  `)(${source})`;
+): string => {
+  const otherwise = isDeclaring
+    ? ABORT
+    : `typeof ${WRITTEN_VALUE} === "string" ? ${otherText(WRITTEN_VALUE)} : ${WRITTEN_VALUE}`;
+  return `((${WRITTEN_VALUE}) => ${bodyWithExpected(expected, otherwise)})(${source})`;
+};
 
 /** The call of `eval` as a value with `text`, which has code for the texts of `value-texts.ts`. */
 const asEvalValue = (text: string): string => `${BUILT_IN_EVAL}(${text})`;

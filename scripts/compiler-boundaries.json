@@ -4075,6 +4075,14 @@
       "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
     },
     {
+      "path": "src/shared/eval-text-callers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Where an eval stands whose text is a file of its own, for the early errors and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
+    },
+    {
       "path": "src/codegen/expressions/eval-script.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

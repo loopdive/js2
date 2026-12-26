@@ -77,7 +77,7 @@ memory states at each branch (`MemoryVersions` keeps a log to go back), and a ma
 - The whole build scatters by 2 s in both versions.
 - What is left of the clean-up is mostly reading a function into the columns and handing it back, once per call. It goes
   away between passes that share a reading, so the next groups gain more than this one.
-- 9,000 random functions, each through every pass of the old and the new code (branches, loops, `try`, joins,
+- 9,000 random functions (3,500 more after the review), each through every pass of the old and the new code (branches, loops, `try`, joins,
   generators, allocation sites): the same functions, the same retired sites, the same counters, and the same object where
   nothing changed.
 
