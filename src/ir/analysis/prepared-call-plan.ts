@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import { forEachInstrDeep, type IrFunction, type IrInstrCall, type IrValueId } from "../core/nodes.js";
+import { strongComponents } from "../../shared/contracts/strong-components.js";
+import { functionContents } from "./function-contents.js";
+import type { IrFunction, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { matchesLiftedSignature } from "../core/node-questions.js";
 import {
   preparedParameterEscapes,
@@ -52,7 +54,7 @@ export interface PreparedCallEdge {
 export type PreparedCallHeat = (caller: IrFunction, call: IrInstrCall, target: IrFunction) => number;
 type Target = Pick<PreparedCallEdge, "target" | "args" | "receiver" | "kind">;
 
-// Only the exact nominal binding identifies a Unit. A source location
+// Only the exact nominal binding identifies a Unit. A method's id
 // merely proposes a guard; conflicting closure definitions drop the hint.
 function indexTargets(functions: readonly IrFunction[]) {
   const units = new Map<IrFunction["unitId"], IrFunction | undefined>();
@@ -63,24 +65,20 @@ function indexTargets(functions: readonly IrFunction[]) {
   for (const fn of functions) {
     const sites: IrInstrCall[] = [];
     calls.set(fn, sites);
-    let size = fn.blocks.length;
-    for (const block of fn.blocks)
-      for (const root of block.instrs)
-        forEachInstrDeep(root, (i) => {
-          size++;
-          if (i.kind === "call") sites.push(i);
-          if (i.kind !== "closure.new" || !i.prototypeMethod) return;
-          const binding = i.liftedFunc.binding;
-          const target = binding.kind === "unit" ? units.get(binding.unitId) : undefined;
-          const valid = target && matchesLiftedSignature(target, i.signature);
-          methods.set(
-            i.prototypeMethod,
-            valid && (!methods.has(i.prototypeMethod) || methods.get(i.prototypeMethod) === target)
-              ? target
-              : undefined,
-          );
-        });
-    sizes.set(fn, size);
+    const contents = functionContents(fn);
+    sizes.set(fn, fn.blocks.length + contents.blockSize);
+    for (const { instr: i, blockIdx } of contents.callables) {
+      if (blockIdx === undefined) continue;
+      if (i.kind === "call") sites.push(i);
+      if (i.kind !== "closure.new" || !i.prototypeMethod) continue;
+      const binding = i.liftedFunc.binding;
+      const target = binding.kind === "unit" ? units.get(binding.unitId) : undefined;
+      const valid = target && matchesLiftedSignature(target, i.signature);
+      methods.set(
+        i.prototypeMethod,
+        valid && (!methods.has(i.prototypeMethod) || methods.get(i.prototypeMethod) === target) ? target : undefined,
+      );
+    }
   }
   const resolve = (call: IrInstrCall): Target | undefined => {
     const binding = call.target.binding;
@@ -106,44 +104,6 @@ function indexTargets(functions: readonly IrFunction[]) {
     return { kind: "guarded", target, args: call.args.slice(1), receiver: call.args[0]! };
   };
   return { calls, sizes, resolve };
-}
-
-// Iterate both graph walks without growing the JS stack on deep source
-// call chains. A call *into* a recursive component is not a backedge.
-function components(graph: ReadonlyMap<IrFunction, Set<IrFunction>>) {
-  const incoming = new Map<IrFunction, Set<IrFunction>>();
-  const order: IrFunction[] = [];
-  const seen = new Set<IrFunction>();
-  for (const fn of graph.keys()) {
-    const stack: [IrFunction, boolean][] = [[fn, false]];
-    while (stack.length) {
-      const [current, finish] = stack.pop()!;
-      if (finish) {
-        order.push(current);
-        continue;
-      }
-      if (seen.has(current)) continue;
-      seen.add(current);
-      stack.push([current, true]);
-      for (const to of graph.get(current)!) {
-        const from = incoming.get(to) ?? new Set<IrFunction>();
-        incoming.set(to, from);
-        from.add(current);
-        stack.push([to, false]);
-      }
-    }
-  }
-  const ids = new Map<IrFunction, IrFunction>();
-  for (const root of order.reverse()) {
-    if (ids.has(root)) continue;
-    const pending = new Set([root]);
-    for (const fn of pending) {
-      if (ids.has(fn)) continue;
-      ids.set(fn, root);
-      for (const from of incoming.get(fn) ?? []) pending.add(from);
-    }
-  }
-  return ids;
 }
 
 function projectSupplied(summary: PreparedFunctionFacts, count: number): PreparedFunctionFacts {
@@ -180,7 +140,10 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
       targets.set(call, item);
     }
   }
-  const ids = components(graph);
+  // Include guarded cycles for speculation. Direct inlining only follows unit bindings.
+  const ids = new Map<IrFunction, IrFunction>();
+  for (const group of strongComponents(graph.keys(), (fn) => graph.get(fn)!))
+    for (const fn of group) ids.set(fn, group[0]!);
   const types = new Map(functions.map((fn) => [fn, irValueTypes(fn)]));
   const returnedArguments = preparedReturnedArguments(functions, (fn) => types.get(fn)!);
   const escapes = preparedParameterEscapes(functions);
