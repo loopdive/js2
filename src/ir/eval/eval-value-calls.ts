@@ -6,6 +6,7 @@ import { constantTexts, primitiveToStringValue } from "../../shared/literal-stri
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { resolvesPastWiths } from "./with-objects.js";
 
 const isEvalName = (expression: ts.Expression): boolean => {
   const node = stripParens(expression);
@@ -43,16 +44,25 @@ export function namesHoldingEval(file: ts.SourceFile): ReadonlySet<string> {
   return names;
 }
 
-/** Whether the callee may be the global `eval` as a value: one of the names `holders`, or `(1, eval)`. */
-export function mayCallHeldEval(call: ts.CallExpression, holders: ReadonlySet<string>): boolean {
+/**
+ * Whether the callee may be the global `eval` as a value: one of the names `holders`, or `(1, eval)`. In a `with` body, a
+ * held one is taken only in `program` itself, whose code is all that may give a `with` object a member.
+ */
+export function mayCallHeldEval(
+  call: ts.CallExpression,
+  holders: ReadonlySet<string>,
+  program: ts.SourceFile,
+): boolean {
   if (call.questionDotToken) return false;
   const callee = stripParens(call.expression);
-  // The object of a `with` may hold another `eval`. A held one is an indirect eval whatever holds it, and the receiver
-  // that it gives a function of another name ends the program there (`guardedEvalCall`).
-  if (ts.isIdentifier(callee) && isEvalName(callee) && isInWithBody(call, true))
-    return !resolvesToSourceBinding(callee) && !sourceWritesMemberNamed(call.getSourceFile(), "eval");
-  if (ts.isIdentifier(callee)) return holders.has(callee.text);
-  return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
+  if (!ts.isIdentifier(callee))
+    return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
+  if (!isInWithBody(call, true)) return holders.has(callee.text);
+  // The object of a `with` may hold another `eval`, or a function of another name whose call would get that object
+  // as `this`.
+  const file = call.getSourceFile();
+  if (isEvalName(callee)) return !resolvesToSourceBinding(callee) && !sourceWritesMemberNamed(file, "eval");
+  return holders.has(callee.text) && file === program && resolvesPastWiths(call, callee.text);
 }
 
 /** Whether `expression` names the realm's `Function`. */

@@ -10,18 +10,16 @@ import { isProvidedGlobalName } from "../../shared/contracts/provided-global-nam
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import type { InlineEvalFacts } from "./eval-rewrite.js";
-import {
-  declaresOnly,
-  furtherScriptLexicalNames,
-  isBareDeclaration,
-  namesOnlyInDeclarations,
-} from "./further-script-names.js";
+import { furtherScriptLexicalNames } from "./further-script-names.js";
 import { type EvalTextSite, evalTextSite, literalEvalSite } from "./literal-eval-site.js";
 import {
   codeMayName,
+  declaresOnly,
   findUse,
   heldString,
+  isBareDeclaration,
   isDirectEval,
+  namesOnlyInDeclarations,
   readsReceiver,
   runTexts,
   spellsIt,
@@ -37,8 +35,9 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
  *   same ReferenceError;
  * - `own-eval`: the name `eval` as a `var` that starts as the global one, which the name means until the text runs;
  * - `global`: a property the text creates on the global object;
- * - `hidden`: such a property of a function, whose name means a catch parameter around the call (B.3.4), or the
- *   `let` of a further Script that stands among the program's own (`further-script-names.ts`).
+ * - `hidden`: such a property of a function, which another binding of its name hides, so that it is stored through
+ *   the global object: a catch parameter around the call (B.3.4), or the `let` of a further Script that comes to
+ *   stand among the program's own statements (`further-script-names.ts`).
  */
 export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "global" | "hidden";
 
@@ -81,11 +80,11 @@ export function placeNames(
       (isGlobal && !isFunction && realmKeeps(owner, name));
     if (isGlobal && !isCallers && !mayCreateGlobal(owner, name)) return undefined;
     // A store through the global object means the same where no `let` of a further Script hides it yet.
-    const isScriptLexical = !isCallers && !!byScripts?.has(name) && declaresOnly(site, name);
-    const isHidden = isScriptLexical || (!atScript && nameBoundBelow(call, name, owner));
+    const isHiddenLater = !isCallers && !!byScripts?.has(name) && declaresOnly(site, name);
+    const isHidden = isHiddenLater || (!atScript && nameBoundBelow(call, name, owner));
     // A function is stored into the variable environment, past the binding that the name means at the call.
-    if (isHidden && isFunction)
-      return isGlobal && !isCallers && (isScriptLexical || !blockFunctions.has(name)) ? "hidden" : undefined;
+    const isStoredPast = isGlobal && !isCallers && (isHiddenLater || !blockFunctions.has(name));
+    if (isHidden && isFunction) return isStoredPast ? "hidden" : undefined;
     const isSeen = everyGlobalSeen || namesOutside(owner, call, name);
     // The text's own binding, a property of the global object apart, is none that `delete` can remove.
     const isDeleted = deletesName(script.sourceFile, name);

@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A Script that the test host runs in the realm of the program, written in place of the call that asks for it. */
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
+import { constantTexts } from "../../shared/literal-string-value.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { ownDescriptor } from "./eval-declaration-edits.js";
 import { namedOnlyAfter, statementRunningOnce } from "./eval-name-places.js";
-import { declaresOnly, furtherScriptSite, lexicalNames } from "./further-script-names.js";
-import { codeMayName, isDirectEval, runTexts, spellsIt } from "./run-texts.js";
+import { furtherScriptSite, lexicalNames } from "./further-script-names.js";
+import { codeMayName, declaresOnly, isDirectEval } from "./run-texts.js";
 import { type EvalRewrite, heldBuiltin } from "./eval-rewrite.js";
 import { throwsSyntaxError } from "./invalid-text.js";
 import { ABORT } from "./guarded-eval-call.js";
@@ -73,34 +74,44 @@ function mayStandInProgram(
 ): boolean {
   const program = call.getSourceFile();
   const { runsScript, isHostsEval } = rewrite.facts;
-  const passesOver = (name: string) => (node: ts.Node) => isHostsEval(node) || declaresBefore(node, call, name);
+  const evalsBefore = constantEvalsBefore(program, call);
   // Whether a text other than a further Script's names `name`: an `eval` may declare it, too.
-  const evalNames = (node: ts.Node, name: string): boolean =>
+  const evalNames = (node: ts.Node, name: string, skips: (node: ts.Node) => boolean): boolean =>
     !(ts.isCallExpression(node) && runsScript(node)) &&
-    !passesOver(name)(node) &&
-    (codeMayName(node, name, program) || ts.forEachChild(node, (child) => evalNames(child, name)) === true);
+    !skips(node) &&
+    (codeMayName(node, name, program) || ts.forEachChild(node, (child) => evalNames(child, name, skips)) === true);
+  const standsFor = (name: string): boolean => {
+    const skips = (node: ts.Node) => isHostsEval(node) || declaresOnly(evalsBefore.get(node), name);
+    return !realmGlobalMayHold(name) && namedOnlyAfter(program, call, name, skips) && !evalNames(program, name, skips);
+  };
   return (
     meansTheSameInCaller(call, site, rewrite) &&
     !site.script.bodyIsStrict &&
     ts.isExpressionStatement(call.parent) &&
     ts.isSourceFile(call.parent.parent) &&
     scriptGlobalDeclarations(site.script.sourceFile).names.length === 0 &&
-    lexical.every(
-      (name) =>
-        !realmGlobalMayHold(name) && namedOnlyAfter(program, call, name, passesOver(name)) && !evalNames(program, name),
-    )
+    lexical.every(standsFor)
   );
 }
 
 /**
- * Whether `node` is a direct eval that the script runs once before `call`, whose texts at most declare `name`: on the
- * global object, where the Script's `let` does not stand yet (`eval-name-places.ts`).
+ * The text of each direct eval that `program` runs once before `call`, where every argument is a constant: the call
+ * runs no code but its text. Where that text at most declares a name, it declares it on the global object, where the
+ * Script's `let` does not stand yet (`eval-name-places.ts`), and the call may be passed over.
  */
-function declaresBefore(node: ts.Node, call: ts.CallExpression, name: string): boolean {
-  if (!ts.isCallExpression(node) || node.end > call.pos || !isDirectEval(node)) return false;
-  const declaresAtMost = (text: string) => !spellsIt(text, name) || declaresOnly(evalTextSite(node, true, text), name);
-  const texts = runTexts(node);
-  return (
-    texts.length > 0 && statementRunningOnce(call.getSourceFile(), node) !== undefined && texts.every(declaresAtMost)
-  );
+function constantEvalsBefore(program: ts.SourceFile, call: ts.CallExpression): ReadonlyMap<ts.Node, EvalTextSite> {
+  const found = new Map<ts.Node, EvalTextSite>();
+  const visit = (node: ts.Node): void => {
+    if (node.pos >= call.pos) return;
+    const site = ts.isCallExpression(node) && node.end <= call.pos ? constantEvalSite(program, node) : undefined;
+    if (site) found.set(node, site);
+    ts.forEachChild(node, visit);
+  };
+  visit(program);
+  return found;
+}
+
+function constantEvalSite(program: ts.SourceFile, node: ts.CallExpression): EvalTextSite | undefined {
+  const [text] = isDirectEval(node) ? (constantTexts(node.arguments) ?? []) : [];
+  return text !== undefined && statementRunningOnce(program, node) ? evalTextSite(node, true, text) : undefined;
 }

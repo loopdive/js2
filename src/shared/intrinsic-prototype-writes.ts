@@ -85,6 +85,8 @@ interface PrototypeUse {
   readonly computedGlobalReads: ts.Identifier[];
   /** A member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
   unspelledWrite: boolean;
+  /** The same, other than by a Proxy's handler, for an object that is no Proxy. */
+  unspelledOrdinaryWrite: boolean;
   /** The key of each store `x[e] = v` whose `e` is no constant: the other way to install such a member. */
   readonly computedStoreKeys: ts.Expression[];
   /** A member of an object which exists may be written, defined or removed under such a name. */
@@ -252,6 +254,17 @@ export function sourceMayWriteUnspelledMember(
 }
 
 /**
+ * (#9661) {@link sourceMayWriteUnspelledMember} for an ordinary object: a Proxy's members are its handler's, and only a
+ * copy (`Object.assign`, `defineProperties`) gives them to another object.
+ */
+export function sourceMayWriteUnspelledOrdinaryMember(sourceFile: ts.SourceFile): boolean {
+  const use = prototypeUse(sourceFile);
+  const copies = MEMBER_COPIERS.some((name) => use.spelledNames.has(name) || use.memberNames.has(name));
+  const written = copies ? use.unspelledWrite : use.unspelledOrdinaryWrite;
+  return runsAfterUnseenCode(sourceFile) || written || use.computedStoreKeys.length > 0;
+}
+
+/**
  * (#8624) Whether the source gives no object a member named `name`: it names one only to read it, and installs none
  * under a name it does not spell ({@link sourceMayWriteUnspelledMember}).
  */
@@ -349,6 +362,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       dynamicCodeReferences: [],
       computedGlobalReads: [],
       unspelledWrite: false,
+      unspelledOrdinaryWrite: false,
       computedStoreKeys: [],
       unspelledChange: false,
       memberNames: new Set(),
@@ -402,7 +416,9 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         found.writtenNames.add(written);
         if (!ts.isIdentifier(node)) found.writtenMemberNames.add(written);
       }
-      found.unspelledWrite ||= installsUnspelledMember(node);
+      const installs = installsUnspelledMember(node);
+      found.unspelledWrite ||= installs;
+      found.unspelledOrdinaryWrite ||= installs && referencedName(node) !== "Proxy";
       if (storesComputedKey(node)) found.computedStoreKeys.push(node.argumentExpression);
       found.unspelledChange ||= changesUnspelledMember(node) || removesUnspelledMember(node);
       if (ts.isPropertyAccessExpression(node)) {

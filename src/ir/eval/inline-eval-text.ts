@@ -67,7 +67,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
     if (made !== undefined) return made;
     if (ts.isNewExpression(call)) return madeFunction(call);
     if (facts.isOnlyScript && facts.runsScript(call)) return furtherScript(call, rewrite);
-    const isHeld = mayCallHeldEval(call, holders);
+    const isHeld = mayCallHeldEval(call, holders, file);
     const inlined = inlinedCall(call, isHeld, rewrite);
     if (inlined !== undefined && (isHeld || facts.mayReplaceEval))
       return guardedEvalCall(call, inlined, rewrite.declaring.has(call));

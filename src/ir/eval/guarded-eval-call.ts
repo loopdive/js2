@@ -20,11 +20,20 @@ export const ABORT = `${BUILT_IN}("")`;
 
 /**
  * `inlined`, or the call of what the callee is instead. Where the text `declaresInCaller`, the caller has the `var`s of
- * the text whatever runs. Then the other call has no right scope, and the program ends ({@link ABORT}). The same where
- * the object of a `with` may hold the callee, which its call then gets as `this`.
+ * the text whatever runs. Then the other call has no right scope, and the program ends ({@link ABORT}).
  */
 export const guardedEvalCall = (call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string =>
-  guardedCall(call, [{ builtIn: BUILT_IN, inlined }], declaresInCaller || isInWithBody(call, true) ? ABORT : undefined);
+  guardedCall(call, [{ builtIn: BUILT_IN, inlined }], declaresInCaller ? ABORT : callInWith(call));
+
+/**
+ * In a `with` body, the object of the `with` may hold the callee, which its call then gets as `this`, and the program
+ * ends. Only a name other than `eval` is known to mean a binding past it (`mayCallHeldEval`): that call is the plain one.
+ */
+function callInWith(call: ts.CallExpression): string | undefined {
+  if (!isInWithBody(call, true)) return undefined;
+  const callee = skipOuterExpressions(call.expression);
+  return ts.isIdentifier(callee) && callee.text !== "eval" ? undefined : ABORT;
+}
 
 /** The code `inlined` that a call runs where its callee is the realm's function that the name `builtIn` holds. */
 interface GuardedArm {

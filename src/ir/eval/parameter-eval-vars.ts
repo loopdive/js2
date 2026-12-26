@@ -182,6 +182,7 @@ const standsInOtherCode = (name: ts.Node, owner: ts.Node, holders: ReadonlySet<s
   ts.findAncestor(name, (node) => {
     if (node === owner) return "quit";
     if (ts.isNewExpression(node)) return namesDynamicCode(node.expression);
-    if (ts.isCallExpression(node)) return namesDynamicCode(node.expression) || mayCallHeldEval(node, holders);
+    if (ts.isCallExpression(node))
+      return namesDynamicCode(node.expression) || mayCallHeldEval(node, holders, node.getSourceFile());
     return ts.isWithStatement(node);
   }) !== undefined;

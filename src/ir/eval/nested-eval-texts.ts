@@ -64,7 +64,7 @@ function placeOfMark(node: ts.Node): number | undefined {
 function writtenEval(call: ts.CallExpression, holders: ReadonlySet<string>, rewrite: EvalRewrite): string | undefined {
   const direct = directRun(call, rewrite);
   if (direct !== undefined) return rewrite.facts.mayReplaceEval ? guardedEvalCall(call, direct, false) : direct;
-  const held = mayCallHeldEval(call, holders) ? heldRun(call, rewrite) : undefined;
+  const held = mayCallHeldEval(call, holders, rewrite.file) ? heldRun(call, rewrite) : undefined;
   return held === undefined ? undefined : guardedEvalCall(call, held, false);
 }
 

@@ -8,7 +8,7 @@ import { ts } from "../../ts-api.js";
 import { bindsBelow, isInitializedAt, lexicalVariableDeclarationOf } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
-import { evalTextSite, rejectsEvalSite } from "./literal-eval-site.js";
+import { type EvalTextSite, evalTextSite, rejectsEvalSite } from "./literal-eval-site.js";
 import { partlyKnownTexts } from "./partly-known-text.js";
 import { reachedTexts } from "./reached-texts.js";
 
@@ -45,10 +45,17 @@ function heldText(name: ts.Identifier, call: ts.CallExpression): string | undefi
 }
 
 /** Whether code of `file`, a string it may run as code included, may store into a variable `name`. */
-function mayStoreInto(file: ts.SourceFile, name: string): boolean {
+const mayStoreInto = (file: ts.SourceFile, name: string): boolean =>
+  storesOf(file).names.has(name) || stringsMayName(file, name);
+
+/** Whether a string of `file`, which it may run as code, may name `name`. */
+export const stringsMayName = (file: ts.SourceFile, name: string): boolean =>
+  storesOf(file).strings.some((text) => textMayName(text, name));
+
+function storesOf(file: ts.SourceFile): Stores {
   let stores = byFile.get(file);
   if (!stores) byFile.set(file, (stores = storesIn(file)));
-  return stores.names.has(name) || stores.strings.some((text) => textMayName(text, name));
+  return stores;
 }
 
 /** The names that code of a file stores into, and its strings. */
@@ -133,6 +140,31 @@ export function textNames(call: ts.CallExpression, text: string, name: string): 
   const { sourceFile } = site.script;
   return !rejectsEvalSite(call, site) && findUse(sourceFile, sourceFile, name, () => false) !== undefined;
 }
+
+/** Whether the code of `text` names `name` nowhere but where `isDeclaration` says it declares it. */
+export function namesOnlyInDeclarations(
+  text: ts.SourceFile,
+  name: string,
+  isDeclaration: (node: ts.Identifier) => boolean,
+): boolean {
+  const uses = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === name && !isDeclaration(node)) || ts.forEachChild(node, uses) === true;
+  return !uses(text);
+}
+
+/** `x` in `var x;`. */
+export const isBareDeclaration = ({ parent }: ts.Identifier): boolean =>
+  ts.isVariableDeclaration(parent) && !parent.initializer && ts.isVariableStatement(parent.parent.parent);
+
+/** `x` in `var x;` or `function x() {}`: a declaration whose name no code of the text reads or stores into. */
+const declaresWithoutUse = (node: ts.Identifier): boolean =>
+  isBareDeclaration(node) || (ts.isFunctionDeclaration(node.parent) && node.parent.name === node);
+
+/** Whether the text of `site` names `name` only in such declarations, and runs no eval of its own that may name it. */
+export const declaresOnly = (site: EvalTextSite | undefined, name: string): boolean =>
+  site !== undefined &&
+  !textMayName(site.text, "eval") &&
+  namesOnlyInDeclarations(site.script.sourceFile, name, declaresWithoutUse);
 
 /**
  * The string may be the text, or a part of it, of a call of `eval`, `Function` or the test host's `evalScript`: in one,
