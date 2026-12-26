@@ -99,3 +99,9 @@ programs like that are among the shared cases. Acorn's numbers are the same afte
 Also fixed: the outdated precondition in `temporaries.ts`, the unused `SealedLayouts.sealed`, the comments on
 `giveBackObject` and on the effect of the mark, and what is said to be not covered. Not changed: `areWorthStructs` answers
 one question for its one caller, whether to make structs, and its comment says so.
+
+A second reviewer looked at the reuse together with the regions and the collector, and found a wrong answer. When the page
+calls the program while a call of it waits for the page, the start behind which memory goes moves up and stays there. An
+object that the first call had made before was then given back, a new one took its block, and what that one refers to was
+released at the end of the call, because an older object is not expected to get a reference unnoticed. Now a record that lies
+before the innermost start gets into no list (`giveBackBlock`), for structs too. The program is among the tests.

@@ -129,10 +129,11 @@ export class Heap {
     return [get(address), when([get(address), call(this.#giveBackBlock(type))])];
   }
 
-  /** `[address] -> []`: the record is the first one to use again. */
+  /** `[address] -> []`: the record is the first one to use again, unless it is older than the innermost region. */
   #giveBackBlock(type: number): number {
     const free = this.#free.of(type);
     return this.#sink.helper(`__free_${type}`, [I32], [], [], () => [
+      ...[...this.#regions.isOlder(0), when([op("return")])],
       ...header(0, HEADER_COUNT, [free.read]),
       get(0),
       free.write,

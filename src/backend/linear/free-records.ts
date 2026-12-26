@@ -45,6 +45,7 @@ export class FreeRecords {
   mayServe({ type, isTemporary }: Extract<NeutralInstr, { op: "record.new" }>): boolean {
     return isTemporary === true || type === this.object;
   }
+
   of(type: number): FreeList {
     return this.#lists.get(type)!;
   }

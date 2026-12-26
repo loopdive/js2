@@ -3,6 +3,7 @@
 // (#9568) The programs of #9205, and some more, where no constructor gets a struct because nearly all accesses are of
 // other objects (#9445). On linear memory their ordinary objects are given back all the same.
 import { describe, expect, it } from "vitest";
+import { linearProgramOnPage } from "./helpers/linear-page-program.js";
 import { answers, type Case, engineAnswer, KEPT, PASSING, program } from "./helpers/temporary-objects.js";
 
 /** `Object.keys` keeps `Other` from having a struct. The reads are more than four times all other ones in the cases. */
@@ -75,5 +76,34 @@ describe("#9568 ordinary objects that nothing keeps", { timeout: 120_000 }, () =
     const answer = engineAnswer(program(walk[1]));
     expect(found).toEqual([answer, answer]);
     expect(megabytes).toBeLessThan(2);
+  });
+
+  // The page's call moves the start behind which memory goes. The block of `d` lies before it, and what the prototype of
+  // the kept object refers to lies behind it.
+  it.each([false, true])("keeps what a call kept (the page calls the program meanwhile: %s)", async (isCalled) => {
+    const { api, button } = (
+      await linearProgramOnPage(`${reads(5)}
+        function Q() { this.q = 1; } function R() { this.r = 2; } var q = new Q(), r = new R();
+        function D(a, b) { this.a = a; this.b = b; }
+        const button = document.createElement("button");
+        document.body.appendChild(button);
+        var keep = null;
+        function same(x) { return x; }
+        function make(n) {
+          var d = new D(n, 1); button.click(); var K = function () { this.n = 7; };
+          K.prototype.x = [n, n + 1, n + 2]; if (d.a < 0) K = null; return K;
+        }
+        export function run(n: number): number {
+          var K = make(n); keep = new K(); var e = new D(1, 2); return same(e.a);
+        }
+        export function other(n: number): number { if (n === 12345) { reads(); q.q + r.r; } return n; }
+        export function read() { return keep.x.length + ":" + keep.x[1] + ":" + keep.n; }`)
+    )();
+    if (isCalled) button.addEventListener("click", () => api.other!(1));
+    const kept = [0, 10, 20, 30].map((n) => {
+      api.run!(n);
+      return api.read!();
+    });
+    expect(kept).toEqual(["3:1:7", "3:11:7", "3:21:7", "3:31:7"]);
   });
 });
