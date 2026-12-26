@@ -27,10 +27,13 @@ So nearly the whole time of `for (let i = 0; i < a.length; i++) s += a[i]` is th
   answers the length as a plain number, or NaN where the general read has to answer.
 - It answers where the array has no property of its own and its two prototypes are as the realm made them. For that it
   uses the guard mark that %RegExp.prototype% and %String.prototype% have already (`NativeRealmIntrinsic.guarded`): every
-  write to a guarded object clears it. No new state and no new place that has to keep it right.
+  write to a guarded object clears it. One way did not, as nothing had relied on a missing property before: a [[Set]]
+  that creates a property on another object than the one it looked at (`Reflect.set({}, "length", 1, prototype)`,
+  `super.length = 1`). It does now.
 - The site is the object arm of a constant read of `length`, in programs that hold typed arrays only
   (`dynamic-typed-element-sites.ts`, next to the element's read, with one shared helper for "a number or the rest").
-- Removes a duplicate: the test of the guard mark (`hasGuardMark`), so far written out in `realm-regexp-replace.ts`.
+- Removes duplicates: the test of the guard mark (`hasGuardMark`), so far written out in `realm-regexp-replace.ts`,
+  `regexp-literal-replace-probe.ts` and `ascii-cursor-checks.ts`.
 
 ## Acceptance criteria
 

@@ -17,8 +17,9 @@ export const BUILTIN_IDENTITY_ONLY_FLAG = 0x100;
  */
 export const BUILTIN_FIXED_FLAG = 0x200;
 /**
- * (#8150) The `$Object.flags` bit of a plain object whose properties the realm's RegExp VM relies on
- * (`NativeRealmIntrinsic.guarded`, %RegExp.prototype%): set by the seed, cleared by the first write that takes effect.
+ * (#8150) The `$Object.flags` bit of a plain object whose properties the realm answers for without reading them
+ * (`NativeRealmIntrinsic.guarded`): set by the seed, cleared by the first write that changes, adds or deletes any property
+ * of the object. So it also tells that the object still lacks what it lacked.
  */
 export const BUILTIN_GUARDED_FLAG = 0x400;
 

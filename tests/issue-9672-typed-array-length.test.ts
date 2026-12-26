@@ -3,6 +3,7 @@
 // #9672: the `length` of a value that turns out to be a TypedArray is read from the array, as long as no write has
 // changed what the realm's getter is found through. The programs change every part of that way and compare with node.
 import { describe, expect, it } from "vitest";
+import { laneOptions } from "./helpers/backend-parity.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunctionVersions } from "./helpers/wat-functions.js";
@@ -30,6 +31,11 @@ put(new BigInt64Array(4)); put(new DataView(new ArrayBuffer(8))); put(new ArrayB
   [
     "a length on the prototype of one kind",
     `Object.defineProperty(Uint8Array.prototype, "length", { value: 77, configurable: true }); all(); delete Uint8Array.prototype.length; all();`,
+  ],
+  [
+    "a write that names a prototype as its receiver",
+    `Reflect.set({}, "length", 47, Uint8Array.prototype); all(); ({ m() { super.length = 54; } }).m.call(Uint16Array.prototype); all();
+class S { t() { super.length = 56; } } S.prototype.t.call(Float64Array.prototype); all(); Reflect.set(new Proxy({}, {}), "length", 58, Int32Array.prototype); put(new Int32Array(1));`,
   ],
   [
     "another getter",
@@ -81,6 +87,15 @@ function show() { put(whole); put(part); put(rest); } show(); buffer.resize(16);
 describe("#9672 the length of a typed array", () => {
   it.each(ROWS)("%s", (_, source) => agreesWithNode(PRELUDE + source, true, runnerOptions(), freshRealmOut), SLOW);
 
+  it(
+    "on linear memory",
+    async () => {
+      const [ways] = ROWS.filter(([title]) => title.startsWith("a write that names"));
+      const options = { ...runnerOptions(), ...laneOptions("linear") };
+      await agreesWithNode(PRELUDE + ways![1], true, options as ReturnType<typeof runnerOptions>, freshRealmOut);
+    },
+    SLOW,
+  );
   it(
     "is read from the array",
     async () => {

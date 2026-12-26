@@ -1886,7 +1886,8 @@ function elementArrayRows(element: keyof typeof ELEMENT_SIZE): NativeRealmIntrin
         ...methodProperties(`${name}.prototype`, methods),
       ]),
       prototype: TYPED_ARRAY_PROTOTYPE_ID,
-      // (#9672) The key that every realm holds: the mark tells that no write has put a `length` before the getter.
+      // (#9672) What a TypedArray's `length` relies on is that this object has none. A realm marks an object for a property
+      // it holds, and it always holds this one.
       guarded: ["BYTES_PER_ELEMENT"],
     },
     ...members(`${name}.prototype`, methods),

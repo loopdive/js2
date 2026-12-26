@@ -493,7 +493,7 @@ export function fillNativeRealmBuffers(
       flatten: flatten.flatten.handle,
     },
     undecidedKey: typed.undecidedKey.handle,
-    guardedPrototype: d.objects.find(({ id, guarded }) => id === TYPED_ARRAY_PROTOTYPE_ID && guarded)?.global,
+    typedArrayPrototype: prototype("TypedArray"),
     denseArrayTypeIdx: arrays?.dense.types.arrayTypeIdx,
     numberElements: { read: typed.numberElements.read.handle, write: typed.numberElements.write.handle },
   };

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9058) The Number element of a TypedArray, read or written at the site of the access, and (#9672) its `length`, read
- * there: one call that takes and gives plain numbers, in front of the access as it is for every other object, key and
- * value. Only a program that holds TypedArrays has it.
+ * What the site of an access asks a TypedArray for: (#9058) the read or the write of a Number element and (#9672) the
+ * read of `length`. Each is one call that takes and gives plain numbers, in front of the access as it is for every other
+ * object, key and value. Only a program that holds TypedArrays has them.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { numberOrNaN, whereNumber } from "./dynamic-index-operations.js";

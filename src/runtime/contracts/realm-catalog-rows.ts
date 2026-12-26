@@ -58,9 +58,10 @@ export interface NativeRealmIntrinsic {
    */
   readonly fixed?: readonly string[];
   /**
-   * (#7826, #8150) The own properties the RegExp VM answers for from a RegExp's matcher (flags, `exec`, `constructor`).
-   * Unlike `fixed`, a write takes effect: it clears the object's guard mark (`BUILTIN_GUARDED_FLAG`), after which the
-   * VM's gate (`js.object.regexp-global`) answers `shadowed`.
+   * (#7826, #8150) The own properties the realm answers for without reading them: the RegExp VM from a RegExp's matcher
+   * (flags, `exec`, `constructor`), the string scans, (#9672) a TypedArray's `length`. A realm that holds one of them marks
+   * the object. Unlike `fixed`, a write takes effect: a write of any property, one the object lacks included, clears the
+   * mark (`BUILTIN_GUARDED_FLAG`), after which the realm reads the properties.
    */
   readonly guarded?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */

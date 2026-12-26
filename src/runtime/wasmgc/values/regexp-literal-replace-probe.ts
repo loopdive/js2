@@ -3,10 +3,9 @@
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
-import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "./emit-idioms.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
+import { hasGuardMark } from "./ordinary-object-descriptor-common.js";
 
 /** A fresh global literal has only its private lastIndex. A guarded miss
  * observes no coercion, callback or escaping allocation. */
@@ -42,12 +41,7 @@ export function buildRegExpLiteralReplaceProbe(
           { op: "object.same" },
           eqz,
           miss,
-          { op: "global.get", index: prototype },
-          { op: "value.to_object" },
-          { op: "object.as", type: d.objectTypeIdx },
-          { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
-          n(BUILTIN_GUARDED_FLAG),
-          { op: "i32.and" },
+          ...hasGuardMark(d.objectTypeIdx, [{ op: "global.get", index: prototype }]),
           eqz,
           miss,
           get(0),

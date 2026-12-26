@@ -520,8 +520,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   }
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
   // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys, (#8659) a Symbol's
-  // `description` and (#8827) V8's own keys of Error. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
-  // first test keeps out.
+  // `description` and (#8827) V8's own keys of Error. (#7732) A family method answered
+  // without its prototype is one of Object.prototype's keys, which the first test keeps out. (#9672) `length` asks an
+  // object for that of a TypedArray first.
   // An object or a function (`this` of sloppy code) is its own base.
   const ownBase = kinds.every((kind) => IS_OBJECT[kind]);
   if (

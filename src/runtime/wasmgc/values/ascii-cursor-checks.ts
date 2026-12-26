@@ -6,7 +6,6 @@
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
-import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
@@ -20,6 +19,7 @@ import {
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
+  hasGuardMark,
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
@@ -132,12 +132,7 @@ export function originalStringPrototype({ kernel: k, stringPrototype }: CursorOp
     objectAs(obj),
   ];
   return [
-    ...prototype,
-    recordGet(obj, OBJECT_FIELD.flags),
-    n(BUILTIN_GUARDED_FLAG),
-    { op: "i32.and" },
-    { op: "i32.eqz" },
-    { op: "i32.eqz" },
+    ...hasGuardMark(obj, [{ op: "global.get", index: stringPrototype }]),
     ...prototype,
     recordGet(obj, OBJECT_FIELD.proto),
     { op: "global.get", index: k.objectPrototype },

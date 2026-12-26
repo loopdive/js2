@@ -18,14 +18,13 @@ import { liveElementCount } from "./realm-typed-array-bodies.js";
 
 export interface TypedArrayLengthOperands extends CarrierOperands {
   readonly objectTypeIdx: number;
-  /** The global that holds %TypedArray.prototype%, where the realm's mark tells that no write has changed it. */
-  readonly guardedPrototype?: number;
+  /** The global that holds %TypedArray.prototype%. */
+  readonly typedArrayPrototype: number;
 }
 
 export function buildTypedArrayReadLengthDefinition(d: TypedArrayLengthOperands): Definition {
-  if (d.guardedPrototype === undefined) return { locals: [], body: [f64(NaN)] };
   const [object, prototype] = [0, 1];
-  const shared: NeutralInstr = { op: "global.get", index: d.guardedPrototype };
+  const shared: NeutralInstr = { op: "global.get", index: d.typedArrayPrototype };
   const parentOf = (local: number): NeutralInstr[] => [
     get(local),
     ...asOrdinaryObject(d.objectTypeIdx),

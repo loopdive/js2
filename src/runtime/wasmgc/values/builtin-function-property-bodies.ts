@@ -127,18 +127,23 @@ type EffectiveWriteOperands = Pick<
  * (#7580) The step before a write about to take effect on the storage `storage` pushes (a `$Object`): a function's
  * bag or (#7826) a plain object. On fixed storage (`BUILTIN_FIXED_FLAG`) it aborts: the Prepared path answers its
  * fixed properties without reading them, so no define, [[Set]] or delete may change one, whatever route reached the
- * object. (#8150) It clears the guard mark (`BUILTIN_GUARDED_FLAG`), so the RegExp VM's gate sees the change. Each
- * emitted only where the realm holds such a row. The written key is local 1 in every caller.
+ * object. (#8150) It clears the guard mark ({@link clearGuardMark}). Each emitted only where the realm holds such a row. The written key is local 1 in every caller.
  */
 export const beforeEffectiveWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] => [
   ...abortOnHeldGlobalWrite(d, storage),
   ...(holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : []),
-  ...(holdsMarked(d, "guarded")
-    ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "value.from_object" }], BUILTIN_GUARDED_FLAG)
-    : []),
+  ...clearGuardMark(d, storage),
 ];
+/** (#8150) The guard mark (`BUILTIN_GUARDED_FLAG`) taken off the storage `storage` pushes, so that who relies on it asks the table. */
+export const clearGuardMark = (
+  d: Pick<EffectiveWriteOperands, "entries" | "objects" | "objectTypeIdx">,
+  storage: readonly NeutralInstr[],
+): NeutralInstr[] =>
+  holdsMarked(d, "guarded")
+    ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "value.from_object" }], BUILTIN_GUARDED_FLAG)
+    : [];
 /** `then` where the object `object` pushes (a `$Object`) is the held object in `global`. */
 const whereObjectIs = (
   { objectTypeIdx }: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx">,
