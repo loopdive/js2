@@ -36,6 +36,7 @@ import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from
 import { compileOnStoredImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, systemModule, systemUse, type SystemUse } from "./system-program.js";
+import { lockdownLibrary, provideSes } from "./ses-package.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -160,7 +161,7 @@ const isFunction = (symbol: ts.Symbol, { checker, entryFile }: MultiTypedAST): b
 function programLacks(
   ast: MultiTypedAST,
   lost: readonly ts.Symbol[],
-  ofPage: ReadonlySet<string>,
+  joined: { readonly page?: ReadonlySet<string>; readonly library?: readonly string[] },
   system: SystemUse | undefined,
   options: CompileOptions,
 ): Lack[] {
@@ -169,7 +170,7 @@ function programLacks(
     what: `the export '${symbol.name}', which takes or returns more than data,`,
     at: declarationOf(symbol, ast),
   }));
-  return [...programNeeds(ast, ofPage, system), ...exports];
+  return [...programNeeds(ast, joined, system), ...exports];
 }
 
 /** Whether the program's own code has the word. */
@@ -270,18 +271,20 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
  */
 export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
   rejectRemovedOptions(options);
-  const { files, locate: undefine } = definedProgram(given.files, options.define);
+  const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
+  const { files, locate: undefine } = definedProgram(provided.files, options.define);
   const placeOf = (at: ts.Node) => undefine(placeIn(at.getSourceFile(), at.getStart()));
-  const failed = (lacks: readonly Lack[]): CompileResult =>
-    failResult(
-      lacks.map((lack) => ({
-        ...entryRow(given.entry, unsupported(lack), "error"),
-        ...(lack.at && placeOf(lack.at)),
-      })),
-    );
-  const refused = requestLacks(given, options);
-  if (refused.length > 0) return failed(refused);
-  const python = await withPythonModules({ ...given, files });
+  const lackRows = (lacks: readonly Lack[]): CompileError[] =>
+    lacks.map((lack) => ({
+      ...entryRow(given.entry, unsupported(lack), "error"),
+      ...(lack.at && placeOf(lack.at)),
+    }));
+  const refused = [
+    ...lackRows(requestLacks(given, options)),
+    ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
+  ];
+  if (refused.length > 0) return failResult(refused);
+  const python = await withPythonModules({ ...provided, files });
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
@@ -309,9 +312,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
+  const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
   const { joined: page, warnings } = pageUse(ast, options.platform === "web");
-  const lacks = options.ir ? [] : programLacks(ast, lost, page?.globals ?? new Set(), system, options);
-  if (lacks.length > 0) return failed(lacks);
+  const joined = { page: page?.globals, library: library?.library.globals };
+  const lacks = options.ir ? [] : programLacks(ast, lost, joined, system, options);
+  if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, program.resolutions);
   const javaScript = system ? joinSystem(plain, system) : plain;
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
@@ -341,11 +346,14 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         performanceReport: options.performanceReport !== false,
         hostServices: true,
         libraryImages,
+        realmLibraries: library && [library],
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
+  // An image holds neither frozen built-ins nor guarded keys, and has no library beside it.
+  const isOther = library !== undefined || options.freezeBuiltIns === true || options.guardKeys === true;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, usesHost, compileWith);
+  const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
@@ -360,7 +368,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...placeOf(declarationOf(symbol, ast)),
       })),
       ...libraryWarnings.map(undefine),
-      ...result.errors.map(locate).filter((row) => !judgesLostTypes(row)),
+      // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
+      ...result.errors
+        .filter(({ code }) => !result.success || code === undefined)
+        .map(locate)
+        .filter((row) => !judgesLostTypes(row)),
       ...unsupportedWarnings(result, program.entry),
       ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),
     ],
