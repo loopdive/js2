@@ -839,9 +839,9 @@ const SITE_METHODS: ReadonlySet<string> = new Set([
   ...["charAt", "charCodeAt", "get", "includes", "indexOf", "isArray", "push", "test"],
 ]);
 
-/** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program uses it often. */
+/** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program calls it repeatedly. */
 const sharesMethod = (program: LegalizationProgram, name: string): boolean =>
-  program.sharedNames?.has(name) === true &&
+  program.sharedNames?.methods.has(name) === true &&
   program.objects.functions &&
   !SITE_METHODS.has(name) &&
   heldBuiltinRungs(program).some((rung) => rung.name === name);

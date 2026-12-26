@@ -47,7 +47,7 @@ import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction, IrFuncRef } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { destructuredValue, isDecoratorCode, passedOn } from "./value-destinations.js";
-import { namesUsedOften } from "../objects/names-used-often.js";
+import { sharedNamesOf } from "../objects/shared-names.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import { F64 } from "../program/dynamic-value-types.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
@@ -967,7 +967,7 @@ export function programDynamicContracts(
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
     (builtinCaller || needsSharedFunctions(imports, facts) ? sharedFunctionFallback : undefined);
-  const sharedNames = sharedFunctionOwner && namesUsedOften(sourceFiles);
+  const sharedNames = sharedFunctionOwner && sharedNamesOf(sourceFiles);
   const scripts = ownStartup.filter((source) => sourceGoal(source) !== "module");
   const unbacked = propertyVars ? [] : libraryGlobals(sourceFiles);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(scripts, own, repeatedGlobals, unbacked, globalNames);

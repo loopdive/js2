@@ -269,8 +269,15 @@ function defaultIteratorMethod(
 }
 
 /** IteratorClose of a default array iterator: its `return` the program defined is the run-time abort. */
-export const closeDefaultIterator = (b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined =>
+export const defaultCloseInPlace = (b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined =>
   defaultIteratorMethod(b, instr, "return", `${what} closing an iterator whose \`return\` the program defined`);
+
+/** {@link defaultCloseInPlace}, by the shared function where the program's iterations have one. */
+export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
+  const close = defaultCloseInPlace(b, instr, what);
+  if (close === undefined || !sharesProtocol(b)) return close;
+  return [sharedCall(instr, SHARED_ITERATION.helperOf("close_default"), [], b.fresh(), CARRIER)];
+}
 
 /** `steps` of a default array iterator's step, which close it where they throw ({@link closeDefaultIterator}). */
 export function closingDefaultIterator(

@@ -11,6 +11,7 @@
  * and a write calls a setter on it, or fails (§10.1.9.2 step 2.b). A
  * String object's index keys are virtual: the realm's own-property lookup answers them (#7350 B3c).
  */
+import type { SharedNames } from "../objects/shared-names.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -112,7 +113,7 @@ export interface MemberAccessBuilders
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
   /** (#9600) The names whose accesses have shared functions. */
-  readonly sharedNames?: ReadonlySet<string>;
+  readonly sharedNames?: SharedNames;
   /** (#9190) Whether the source's accesses by a computed key are {@link MemberSite.guarded}. */
   readonly guardsKeys: boolean;
   /** (#9262) Whether the program's start freezes the built-ins. */

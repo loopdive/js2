@@ -4,7 +4,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { undefinedAnswer } from "./builtin-method-algorithms.js";
 import { getIterator, type Iterated } from "./dynamic-for-of.js";
 import { pairOf } from "./dynamic-iterator-pair.js";
-import { closeInPlace, stepInPlace, type CloseCompletion } from "./dynamic-iterator-protocol.js";
+import { closeInPlace, defaultCloseInPlace, stepInPlace, type CloseCompletion } from "./dynamic-iterator-protocol.js";
 import { FAMILY_CODES } from "./dynamic-iterator-record.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { SHARED_ITERATION, WHAT } from "./dynamic-shared-iteration.js";
@@ -34,9 +34,15 @@ const close =
   (completion: CloseCompletion): SharedBody =>
   (b, call) => [...closeInPlace(b, call, WHAT, call.args[0]!, completion), ...undefinedAnswer(b, call)(call.result!)];
 
+const closeDefault: SharedBody = (b, call) => [
+  ...(defaultCloseInPlace(b, call, WHAT) ?? []),
+  ...undefinedAnswer(b, call)(call.result!),
+];
+
 export const ITERATION_ALGORITHMS = [
   [SHARED_ITERATION.helperOf("open"), open],
   [SHARED_ITERATION.helperOf("step"), step],
   [SHARED_ITERATION.helperOf("close"), close("normal")],
   [SHARED_ITERATION.helperOf("close_throw"), close("throw")],
+  [SHARED_ITERATION.helperOf("close_default"), closeDefault],
 ] as const;

@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import type { SharedNames } from "../objects/shared-names.js";
 import { isInstanceViewed } from "../core/frame-forms.js";
 import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
@@ -483,7 +484,7 @@ export interface LegalizationProgram {
    */
   readonly sharedToPrimitive?: boolean;
   /** (#9600) The names whose accesses the sites share functions for (`dynamic-shared-named-access.ts`); none if left out. */
-  readonly sharedNames?: ReadonlySet<string>;
+  readonly sharedNames?: SharedNames;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
    * whose [[Call]] throws without the record, or a function that reads it (`source-program-facts.ts`,

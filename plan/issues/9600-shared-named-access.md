@@ -43,7 +43,7 @@ shared read base and [[Set]] apply (#7756, #8090), which a program that holds a 
   `namedWrite` (`dynamic-member-access.ts`). No algorithm has a second copy.
 - A named read or write off an ordinary object stays at its site; every other receiver goes to the function. Only sites
   whose receiver may be a proxy share; the others are short already.
-- `src/ir/objects/names-used-often.ts` decides which names: those spelled by at least 8 member accesses of the program.
+- `src/ir/objects/shared-names.ts` decides which names: those spelled by at least 8 member accesses of the program.
   A shared call costs a hot loop some nanoseconds, so small programs keep their code.
 - Methods whose algorithm is short, or that need what only the site knows (`charCodeAt`, `push`, `call`, ...), stay.
 
