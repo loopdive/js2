@@ -47,9 +47,9 @@ export class SequenceScans {
     this.#layouts = layouts;
   }
 
-  #sequenceOf(type: number, elementSize: 1 | 2): SequenceLayout {
+  #characterSequence(type: number): SequenceLayout {
     const layout = this.#layouts.sequence(type);
-    if (layout.elementSize !== elementSize) throw new Error(`linear backend: no scan of ${layout.elementSize} bytes`);
+    if (layout.elementSize !== 2) throw new Error(`linear backend: no scan of ${layout.elementSize} bytes`);
     return layout;
   }
 
@@ -98,7 +98,7 @@ export class SequenceScans {
 
   /** `[a, aStart, b, bStart, count] -> [whether the elements are the same]`. */
   equal(type: number): number {
-    const layout = this.#sequenceOf(type, 2);
+    const layout = this.#characterSequence(type);
     const [a, aStart, b, bStart, count] = [0, 1, 2, 3, 4];
     return this.#sink.helper(`__equal_${type}`, [I32, I32, I32, I32, I32], [I32], [], () => [
       ...checkRange(a, aStart, count, layout),
@@ -209,7 +209,7 @@ export class SequenceScans {
    * steps.
    */
   search(type: number): number {
-    const layout = this.#sequenceOf(type, 2);
+    const layout = this.#characterSequence(type);
     const [a, aStart, b, bStart, length, hit, last] = [0, 1, 2, 3, 4, 5, 6];
     const [count, stop, head, needle] = [7, 8, 9, 10];
     const params = [I32, I32, I32, I32, I32, I32, I32];
@@ -256,17 +256,20 @@ export class SequenceScans {
     ]);
   }
 
-  /** (#9490) `[a, aStart, count, element] -> [the first of `count` places where the byte `element` stands, or -1]`. */
+  /** (#9490) `[a, aStart, count, element] -> [the first of `count` places where `element` stands, or -1]`. */
   find(type: number): number {
-    const layout = this.#sequenceOf(type, 1);
+    const layout = this.#layouts.sequence(type);
+    const size = layout.elementSize;
+    if (size !== 1 && size !== 2) throw new Error(`linear backend: no find of ${size} bytes`);
+    const lanes = VECTOR_BYTES / size;
     const [a, aStart, count, element, head, place, last, hits, wanted] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
-    const atPlace = [get(head), get(place), op("i32.add")];
+    const atPlace = size === 2 ? character(head, [get(place)]) : [get(head), get(place), op("i32.add")];
     return this.#sink.helper(`__find_${type}`, [I32, I32, I32, I32], [I32], [I32, I32, I32, I32, V128], () => [
       ...checkRange(a, aStart, count, layout),
       ...elementAddress(a, aStart, layout),
       set(head),
       get(count),
-      i32(VECTOR_BYTES),
+      i32(lanes),
       op("i32.lt_u"),
       when([
         loop([
@@ -275,7 +278,7 @@ export class SequenceScans {
           op("i32.eq"),
           when(giveBack([i32(-1)])),
           ...atPlace,
-          { op: "i32.load8_u", align: 0, offset: 0 },
+          size === 2 ? loadCharacter : { op: "i32.load8_u", align: 0, offset: 0 },
           get(element),
           op("i32.eq"),
           when(giveBack([get(place)])),
@@ -286,18 +289,18 @@ export class SequenceScans {
         ]),
       ]),
       get(element),
-      op("i8x16.splat"),
+      op(size === 2 ? "i16x8.splat" : "i8x16.splat"),
       set(wanted),
       get(count),
-      i32(VECTOR_BYTES),
+      i32(lanes),
       op("i32.sub"),
       set(last),
       loop([
         ...atPlace,
         { op: "v128.load", align: 0, offset: 0 },
         get(wanted),
-        op("i8x16.eq"),
-        op("i8x16.bitmask"),
+        op(size === 2 ? "i16x8.eq" : "i8x16.eq"),
+        op(size === 2 ? "i16x8.bitmask" : "i8x16.bitmask"),
         tee(hits),
         when(
           giveBack([get(place), get(hits), op("i64.extend_i32_u"), op("i64.ctz"), op("i32.wrap_i64"), op("i32.add")]),
@@ -306,7 +309,7 @@ export class SequenceScans {
         get(last),
         op("i32.eq"),
         when(giveBack([i32(-1)])),
-        ...advance(place, VECTOR_BYTES, last),
+        ...advance(place, lanes, last),
       ]),
       op("unreachable"),
     ]);

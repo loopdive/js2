@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The state of one rewrite of a file: what is known of the program, and what the calls written so far need elsewhere. */
 import { ts } from "../../ts-api.js";
+import type { OptionalVars } from "./optional-vars.js";
 import type { ParameterVars } from "./parameter-eval-vars.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
@@ -32,6 +33,8 @@ export interface EvalRewrite {
   readonly inParameters: ParameterVars[];
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
+  /** The `var`s that a function may have; undefined where the code around the evals has no form for them. */
+  readonly optional: OptionalVars | undefined;
   /** The function bodies whose `eval` is a `var` that starts as the global one. */
   readonly ownEval: Set<ts.Node>;
   /** The `let`s each statement gets before it. */
@@ -51,12 +54,14 @@ export const newRewrite = (
   facts: InlineEvalFacts,
   holders: ReadonlySet<string>,
   scriptLets: ReadonlySet<string>,
+  optional: OptionalVars | undefined,
 ): EvalRewrite => ({
   file,
   facts,
   holders,
   inParameters: [],
   fresh: new Map(),
+  optional,
   ownEval: new Set(),
   late: new Map(),
   declaring: new Set(),

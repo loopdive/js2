@@ -10,19 +10,20 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
+import { partKey, spelledName, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
-/** The key that an access of an instance spells; none for one that is computed or {@link canNameSlot} excludes. */
+/** The key that an access of an instance spells; none for one that is computed or {@link spelledName} excludes. */
 export function spelledKey(node: Access): string | undefined {
   const key = api.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
   if (api.isPrivateIdentifier(key)) return key.text;
-  const isSpelled = api.isStringLiteralLike(key) || (api.isPropertyAccessExpression(node) && api.isIdentifier(key));
-  return isSpelled && canNameSlot(key.text) ? key.text : undefined;
+  const isName = api.isPropertyAccessExpression(node) || api.isStringLiteralLike(key);
+  return isName ? spelledName(key) : undefined;
 }
 
 /** The function whose `this` and `new.target` the code at `node` means. */
@@ -153,14 +154,10 @@ class Uses {
   }
 
   #pattern(node: ts.BindingPattern): void {
-    const { parent } = node;
-    if (api.isParameter(parent)) {
-      const { contexts, functions } = this.known.flow;
-      const index = parent.parent.parameters.indexOf(parent);
-      contexts.each(parent.parent, () => this.#add(functions.activation(parent.parent).parameters[index]!));
-      this.#addAt(parent.initializer);
-    } else if (api.isVariableDeclaration(parent) && parent.initializer) this.#addAt(parent.initializer);
-    else this.areAll = true;
+    const value = takenApart(node, this.known);
+    if (!value) this.areAll = true;
+    else if (!api.isObjectBindingPattern(node) || node.elements.some((part) => partKey(part) === undefined))
+      this.#add(value);
   }
 
   #call(node: ts.CallExpression | ts.NewExpression): void {

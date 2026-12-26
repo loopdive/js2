@@ -38,6 +38,7 @@ export function evalCode(
   const parts = evalParts(file);
   if (!parts || !mayDeclare(bound, parts)) return undefined;
   const { functions, vars, lexicals, written, answers } = parts;
+  if (functions.length > 0 && (bound.has("Object") || lexicals.includes("Object"))) return undefined;
   if (!declares && (functions.length + vars.length > 0 || lexicals.some(isShared))) return undefined;
   const free = freeNames(file);
   const own = free.filter((name) => functions.some((made) => made.name.text === name.text && isWithin(name, made)));
@@ -52,9 +53,11 @@ export function evalCode(
     return `${isAbsent} { this.${name} = void 0; ${isAbsent} ${REALM_CODE_STOP}; }`;
   });
   const made = functions.map((declaration) => {
-    const property = `this.${declaration.name.text}`;
-    // It stays another value where the property takes no store.
-    return `if ((${property} = (${scope.textOf(declaration)})) !== ${property}) ${REALM_CODE_STOP};`;
+    const name = declaration.name.text;
+    // CreateGlobalFunctionBinding defines the property anew, as a store does to one with the attributes it gives.
+    const own = `const own = Object.getOwnPropertyDescriptor(this, ${JSON.stringify(name)});`;
+    const isPlain = "own && own.writable && own.enumerable && own.configurable";
+    return `this.${name} = (${scope.textOf(declaration)}); { ${own} if (!(${isPlain})) ${REALM_CODE_STOP}; }`;
   });
   const run = written.map((part) => {
     if (ts.isVariableStatement(part)) return `${scope.textOf(part)};`;

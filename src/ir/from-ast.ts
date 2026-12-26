@@ -1149,7 +1149,7 @@ export function lowerFunctionAstToIr(
   // One scope map for params and let/const locals (the selector forbids shadowing), led by `leadingEnvironment`'s.
   const derivedFrame = takesDerivedFrame(fn, options.constructorInitClassShape);
   const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options, builder, derivedFrame));
-  const functionObject = argumentObject.leadingFunctionObject(fn, builder);
+  const functionObject = argumentObject.leadingFunctionObject(fn, builder, preparedLane ? options.checker : undefined);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the first parameter so its SSA index matches the
   // legacy `local 0` slot the pre-allocated typeIdx expects (`class-bodies.ts`); `this` is bound in scope to it.
   if (options.selfParam) {
@@ -3091,7 +3091,10 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
     const carried = widensLocalToDynamic(leaf, cx.resolver) ? boxed() : boxedForOtherStores(leaf, leaf.name, value, cx);
-    bindLocalName(leaf, leaf.name.text, carried ?? value, isConst, cx, { widenDynamic: carried !== undefined });
+    const content = carried ?? value;
+    // (#9495) The dynamic value of a slot has the type of the slot, and a later store any other.
+    const widenDynamic = cx.builder.typeOf(content).kind === "dynamic";
+    bindLocalName(leaf, leaf.name.text, content, isConst, cx, { widenDynamic });
   };
 }
 
@@ -6387,6 +6390,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
     sealedSites: cx.resolver?.sealedSites,
+    makesTemporary: (expr) => cx.resolver?.temporaryConstructions?.has(expr) === true,
   };
 }
 
@@ -15198,7 +15202,11 @@ function bindSealedParameters(
 ): void {
   const { builder, scope } = cx;
   fn.parameters.forEach((parameter, index) => {
-    const { text } = parameter.name as ts.Identifier;
+    if (!ts.isIdentifier(parameter.name)) {
+      lowerBindingPattern(parameter.name, boxed(builder, parameters[index]!), false, cx);
+      return;
+    }
+    const { text } = parameter.name;
     const given = { value: parameters[index]!, storage: signature.parameters[index]! };
     const { initializer } = parameter;
     const { value: passed, storage } = initializer

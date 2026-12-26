@@ -4,6 +4,8 @@
 // a `setTimeout` of js2 (`src/stdlib/timers`), which also waits only while something counts.
 // Spelled like this js2 sees which of its libraries the program needs.
 const setTimeout = globalThis.setTimeout;
+const setImmediate = globalThis.setImmediate;
+const setInterval = globalThis.setInterval;
 const clearTimeout = globalThis.clearTimeout;
 /** Without a host that tells the time, `Date.now()` stands still: what was waited for has passed all the same. */
 let waitedUntil = 0;
@@ -38,11 +40,15 @@ let expiry = Infinity;
 let isAwaited = false;
 /** What `handle_wrap.js` keeps the program waiting for. */
 const activeHandles = new Set();
+let onHandles;
 /** Whether the program goes on whatever the timers are, so that also those it does not wait for become due. */
 const isKept = () => isAwaited || activeHandles.size > 0;
 function wait() {
   clearTimeout(timer);
-  if (isKept() && expiry !== Infinity) timer = setTimeout(expire, Math.max(expiry - now(), 1));
+  if (expiry === Infinity) return;
+  timer = setTimeout(expire, Math.max(expiry - now(), 1));
+  // It still becomes due while a timer of js2's own keeps the program going.
+  if (!isKept()) timer.unref();
 }
 function expire() {
   waitedUntil = expiry;
@@ -58,9 +64,12 @@ function expire() {
 const completions = [];
 let immediate;
 function awaitImmediates() {
-  immediate ??= setTimeout(runImmediates, 0);
+  // Not a timeout of 0, for which a host waits a whole millisecond.
+  immediate ??= setImmediate(runImmediates);
 }
-const isImmediateAwaited = () => immediateInfo[requireBuiltin("internal/timers").immediateInfoFields.kRefCount] > 0;
+/** The number of immediates that the program waits for lies there, `kRefCount` of a file that not every program has. */
+const REF_COUNT = 1;
+const isImmediateAwaited = () => immediateInfo[REF_COUNT] > 0;
 function runImmediates() {
   immediate = undefined;
   // One at a time, as the program waits for the rest of them; those that come meanwhile have their turn later.
@@ -87,6 +96,10 @@ Object.assign(module.exports, {
   immediateInfo,
   timeoutInfo: new Int32Array(1),
   getLibuvNow: now,
+  /** js2's own, whose names on the global object can be Node's later. */
+  setImmediate,
+  setInterval,
+  setTimeout,
   /** For `entry.js`: whether the program goes on when its queues are empty. */
   isWaiting: () =>
     (isAwaited && expiry !== Infinity) || completions.length > 0 || activeHandles.size > 0 || isImmediateAwaited(),
@@ -101,6 +114,12 @@ Object.assign(module.exports, {
     if (isActive) activeHandles.add(handle);
     else activeHandles.delete(handle);
     if (isKept() !== wasKept) wait();
+    onHandles?.(activeHandles.size > 0);
+  },
+  /** Calls `callback` now and after each change with whether the program waits for any handle. */
+  watchHandles(callback) {
+    onHandles = callback;
+    callback(activeHandles.size > 0);
   },
   /** A timer that is none of the program's; `callback` runs as an entry into it. */
   setSystemTimer: (callback, milliseconds) => setTimeout(() => enterIn(undefined, callback), milliseconds),

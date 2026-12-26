@@ -6,26 +6,30 @@
 // - is left by an exception or a tail call, which would not come past its end;
 // - has a loop of the program: that gives its own memory back, and its regions and collections must not lose any of it
 //   without being told (`memory-regions.ts`);
-// - makes a record that is given back on its own (#9205). It may take an older block, which would go on referring to what
-//   goes here.
+// - makes a record that may be in an older block (#9205, #9568), which would go on referring to what goes here.
 
 import { someInstruction } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { CallGraph } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
+import type { FreeRecords } from "./free-records.js";
 import { storesIn } from "./kept-objects.js";
 
 export function tidyFunctions(
   program: PhysicalModuleStorage<NeutralInstr>,
   types: DeclaredTypes,
   calls: CallGraph,
+  free: FreeRecords,
 ): ReadonlySet<number> {
   const indices = program.functions.map((_, index) => index);
   const untidy = calls.reaching(
     indices.filter((index) => {
       const { body } = program.functions[index]!;
-      return someInstruction(body, isUntidy) || storesIn(body, program, types).some(({ creates }) => !creates);
+      return (
+        someInstruction(body, (instr) => isUntidy(instr, free)) ||
+        storesIn(body, program, types).some(({ creates }) => !creates)
+      );
     }),
   );
   const returnsReference = (index: number): boolean =>
@@ -33,7 +37,7 @@ export function tidyFunctions(
   return new Set(indices.filter((index) => !untidy.has(index) && !returnsReference(index)));
 }
 
-function isUntidy(instr: NeutralInstr): boolean {
+function isUntidy(instr: NeutralInstr, free: FreeRecords): boolean {
   switch (instr.op) {
     case "throw":
     case "try_table":
@@ -43,7 +47,7 @@ function isUntidy(instr: NeutralInstr): boolean {
     case "loop":
       return instr.ofProgram === true;
     case "record.new":
-      return instr.isTemporary === true;
+      return free.mayServe(instr);
     default:
       return false;
   }
