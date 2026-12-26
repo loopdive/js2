@@ -119,7 +119,9 @@ it("keeps dynamic keys, different receivers, and unstable call results with the 
       const mixed = specializeCompactRecordAppends(mod, d, 1, 3, new Map(), undefined);
       expect(mixed.functions[4]!.body.slice(0, 8)).toEqual(body.slice(0, 8));
       expect(mixed.functions[4]!.body.filter((op) => op.op === "call")).toEqual([call(0), call(1), call(5), call(5)]);
-      for (const i of [8, 14]) body[i + (change === "receiver" ? 3 : 1)] = get(1);
+      const others = [...body];
+      for (const i of [8, 14]) others[i + (change === "receiver" ? 3 : 1)] = get(1);
+      mod.functions[4]!.body = others;
     }
     expect(specializeCompactRecordAppends(mod, d, 1, 3, new Map(), undefined)).toBe(mod);
   }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "./encoder.js";
-import type { inspectWasmCode } from "./branch-hints.js";
+import type { Direction, inspectWasmCode } from "./branch-hints.js";
 import { type ArmOp, liveAtEntry } from "./cold-arm-flow.js";
 import { armTypes, canRewriteCode, rewriteBodies, type FunctionFrame } from "./cold-arm-types.js";
 import { codeImmediates, Reader } from "../wasm/code-immediates.js";
@@ -10,13 +10,18 @@ export type HotCall = readonly [caller: number, offset: number, callee: number];
 type Edit = { off: number; end: number; op: number; index: number };
 // Keep the training filter and hard limit on copied target bytes in sync.
 export const MAX_HOT_BODY_BYTES = 768;
-const callerBudget = 3072,
-  maxLocals = 2000;
+export const MAX_OUTLINED_BODY_BYTES = 4096;
+const maxLocals = 2000;
+
+type Outlined = {
+  directions: readonly (readonly Direction[] | undefined)[];
+  copied: Map<number, Direction[]>;
+};
 type Body = { bytes: Uint8Array; frame: FunctionFrame; edits: Edit[]; live: bigint; copyable: boolean };
 
 // Profile entries only control profitability. All instruction boundaries,
 // indices, signatures and exit depths come from the current validated binary.
-function inspect(code: Code, sites: readonly HotCall[]) {
+function inspect(code: Code, sites: readonly HotCall[], outlined: boolean) {
   const section = (id: number) => code.parts.find((p) => p.id === id)!.payload;
   if (!code.functions.length) return;
   const types = armTypes(section(1), section(3));
@@ -40,7 +45,9 @@ function inspect(code: Code, sites: readonly HotCall[]) {
         frame,
         edits: [],
         live: -1n,
-        copyable: bytes.length <= MAX_HOT_BODY_BYTES && !frame.locals.some((t) => t[0] === 0x7b),
+        copyable:
+          bytes.length <= (outlined ? MAX_OUTLINED_BODY_BYTES : MAX_HOT_BODY_BYTES) &&
+          !frame.locals.some((t) => t[0] === 0x7b),
       });
   }
   const ops: ArmOp[] = [];
@@ -63,6 +70,10 @@ function inspect(code: Code, sites: readonly HotCall[]) {
         const index = op === 15 ? depth : r.u32();
         if (op !== 16 || edges.get(j)?.get(off) === index) f.edits.push({ off, end: r.pos, op, index });
       }
+      // A late copy must carry the hints of each nested body in emission order.
+      if (outlined && (op === 4 || op === 13)) {
+        f.edits.push({ off, end: off, op, index: 0 });
+      }
       // Collect only bounded callees with scratch slots. The outer end
       // completes the graph once, even when many callers copy this body.
       if (f.copyable && needed.has(j) && f.frame.params < f.frame.locals.length) {
@@ -78,6 +89,23 @@ function inspect(code: Code, sites: readonly HotCall[]) {
     false,
   );
   return bodies;
+}
+
+/** Rank only edges the copier can use. An unsupported tail transfer or
+ * vector frame must not set the threshold for unrelated callees. */
+export function hottestOutlinedCalls(code: Code, sites: { edge: HotCall; hits: number }[]): HotCall[] {
+  if (!sites.length) return [];
+  const bodies = inspect(
+    code,
+    sites.map((s) => s.edge),
+    true,
+  );
+  if (!bodies) return [];
+  const eligible = sites
+    .filter(({ edge: [caller, , target] }) => bodies.has(caller) && bodies.get(target)?.copyable)
+    .sort((a, b) => b.hits - a.hits);
+  const peak = eligible[0]?.hits ?? 0;
+  return eligible.filter(({ hits }) => hits * 3 >= peak).map(({ edge }) => edge);
 }
 
 // A site in a loop reuses its local slots. Recreate observable entry
@@ -98,14 +126,21 @@ function reset(out: WasmEncoder, type: Uint8Array, index: number) {
   out.u32(index);
 }
 
-function expand(j: number, root: Body, bodies: Map<number, Body>) {
+function expand(j: number, root: Body, bodies: Map<number, Body>, outlined?: Outlined) {
   const extra: Uint8Array[] = [];
   const path = new Set([j]);
   const out = new WasmEncoder();
+  const directions: Direction[] = [];
+  const callerBudget = outlined ? 8192 : 3072;
   let budget = callerBudget;
-  function copy(f: Body, base: number) {
+  function copy(id: number, f: Body, base: number) {
+    let branch = 0;
     let pos = f.frame.start;
     for (const { off, end, op, index } of f.edits) {
+      if (op === 4 || op === 13) {
+        directions.push(outlined?.directions[id]?.[branch++] ?? null);
+        continue;
+      }
       if (op === 16) {
         const target = bodies.get(index);
         if (!target?.copyable || path.has(index) || path.size > 3 || target.bytes.length > budget) continue;
@@ -128,7 +163,7 @@ function expand(j: number, root: Body, bodies: Map<number, Body>) {
           if (target.live & (1n << BigInt(i))) reset(out, frame.locals[i]!, first + i);
         }
         path.add(index);
-        copy(target, first);
+        copy(index, target, first);
         path.delete(index);
       } else if (base >= 0) {
         out.bytes(f.bytes.subarray(pos, off));
@@ -139,7 +174,7 @@ function expand(j: number, root: Body, bodies: Map<number, Body>) {
     }
     out.bytes(f.bytes.subarray(pos)); // original final end closes the typed block
   }
-  copy(root, -1);
+  copy(j, root, -1);
   if (budget === callerBudget) return;
   const local = new WasmEncoder();
   local.u32(root.frame.groups + extra.length);
@@ -149,21 +184,22 @@ function expand(j: number, root: Body, bodies: Map<number, Body>) {
     local.bytes(type);
   }
   local.bytes(out.finish());
-  return local.finish();
+  return { bytes: local.finish(), directions };
 }
 
-export function inlineHotCalls(binary: Uint8Array, code: Code, sites: readonly HotCall[]) {
+export function inlineHotCalls(binary: Uint8Array, code: Code, sites: readonly HotCall[], outlined?: Outlined) {
   if (!sites.length || !canRewriteCode(code.parts)) return binary;
-  const bodies = inspect(code, sites);
+  const bodies = inspect(code, sites, !!outlined);
   if (!bodies) return binary;
   const replacements = new Map<number, Uint8Array>();
-  let growth = Math.floor(binary.length / 4) + 4096;
+  let growth = Math.floor(binary.length / (outlined ? 64 : 4)) + 4096;
   for (const [j, body] of bodies) {
     if (!body.edits.some((e) => e.op === 16)) continue;
-    const next = expand(j, body, bodies);
-    if (!next || next.length - body.bytes.length > growth) continue;
-    growth -= next.length - body.bytes.length;
-    replacements.set(j, next);
+    const next = expand(j, body, bodies, outlined);
+    if (!next || next.bytes.length - body.bytes.length > growth) continue;
+    growth -= next.bytes.length - body.bytes.length;
+    replacements.set(j, next.bytes);
+    outlined?.copied.set(j, next.directions);
   }
   return rewriteBodies(binary, code, replacements);
 }

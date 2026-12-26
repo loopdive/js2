@@ -2,7 +2,8 @@
 import { expect, it } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
-import { applyWasmBranchProfile, inspectWasmCode } from "../src/emit/branch-hints.js";
+import { readBranchHints } from "../src/emit/branch-hint-section.js";
+import { applyWasmBranchProfile, inspectWasmCode, withoutBranchHints } from "../src/emit/branch-hints.js";
 import { codeImmediates } from "../src/wasm/code-immediates.js";
 import { recordBranchProfile } from "./dogfood/wasmgc-cold-if.js";
 
@@ -234,4 +235,93 @@ it("ignores stale feedback on a named module with no functions or types", () => 
   expect(
     applyWasmBranchProfile(bytes, { schema: "wasmgc-branch-hints-v1", functions: [], hotCalls: [[0, 1, 1]] }).binary,
   ).toEqual(bytes);
+});
+
+it("copies a hot residual body with its hints and preserves the untrained effect once", () => {
+  const bytes = fixture([
+    get(0),
+    n(6000),
+    { op: "i32.eq" },
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        ...Array.from({ length: 300 }, () => [n(1), set(2)]).flat(),
+        { op: "global.get", index: 0 },
+        n(1),
+        add,
+        { op: "global.set", index: 0 },
+      ],
+    },
+    get(2),
+  ]);
+  const hot = (e: WebAssembly.Exports) => (e.run as CallableFunction)(5000);
+  const p = recordBranchProfile(bytes, [hot, hot], undefined, true, true);
+  expect(p.hotCalls).toBeUndefined();
+  expect(p.outlinedCalls).toHaveLength(1);
+  expect(recordBranchProfile(bytes, [hot, run], undefined, true, true).outlinedCalls).toBeUndefined();
+  const { binary } = applyWasmBranchProfile(bytes, JSON.parse(JSON.stringify(p)));
+  const e = instance(binary);
+  expect([e.run(6001), e.run(1), e.count.value]).toEqual([1, 0, 1]);
+  const { functions } = inspectWasmCode(withoutBranchHints(binary));
+  const caller = functions[0]!;
+  const hints = readBranchHints(new WebAssembly.Module(binary as BufferSource)).get(0);
+  expect(hints).toEqual(caller.offsets.map((offset, i) => ({ offset, usually: i })));
+  expect(caller.offsets).toHaveLength(2);
+  const [j, off, target] = p.outlinedCalls![0]!;
+  const stale = applyWasmBranchProfile(bytes, { ...p, outlinedCalls: [[j, off + 1, target]] });
+  expect(stale.binary).toEqual(applyWasmBranchProfile(bytes, { ...p, outlinedCalls: [] }).binary);
+  expect(() => applyWasmBranchProfile(bytes, { ...p, outlinedCalls: [[j, -1, target]] })).toThrow(
+    /invalid Wasm branch profile/,
+  );
+});
+
+it("ranks only copyable callees and preserves nested hints across a rejected copy", () => {
+  const m = createEmptyModule();
+  m.types.push({ kind: "func", params: [i32], results: [i32] });
+  const pad = (size: number) => Array.from({ length: size }, (): Instr => ({ op: "nop" }));
+  const branch = (then: Instr[]): Instr => ({ op: "if", blockType: empty, then });
+  const addFn = (name: string, body: Instr[], vector = false) =>
+    m.functions.push({
+      name,
+      typeIdx: 0,
+      body,
+      locals: vector ? [{ name: "unused", type: { kind: "v128" } }] : [],
+    });
+  addFn("run", [get(0), call(3), call(1), n(0), branch([n(99), { op: "return" }])]);
+  addFn("second", [
+    ...pad(850),
+    get(0),
+    { op: "i32.eqz" },
+    branch([...pad(64), get(0), branch([n(0), set(0)])]),
+    get(0),
+    call(2),
+    get(0),
+    branch([n(55), { op: "return" }]),
+  ]);
+  addFn("third", [...pad(900), get(0), branch([n(4), { op: "return" }]), get(0)]);
+  addFn("large", [...pad(4096), get(0)]);
+  addFn("busy", [get(0), call(5)]);
+  addFn("vector", [...pad(900), get(0)], true);
+  m.exports.push({ name: "run", desc: { kind: "func", index: 0 } }, { name: "busy", desc: { kind: "func", index: 4 } });
+  const bytes = emitBinary(m);
+  const train = (e: WebAssembly.Exports) => {
+    for (let i = 0; i < 5000; i++) (e.run as CallableFunction)(1);
+    for (let i = 0; i < 20000; i++) (e.busy as CallableFunction)(1);
+  };
+  const p = recordBranchProfile(bytes, [train, train], undefined, true, true);
+  expect(p.outlinedCalls?.map((edge) => edge[2])).toEqual([1, 2]);
+  const large = inspectWasmCode(bytes, false).functions[0]!.refs.find((r) => r.kind === "func" && r.value === 3)!;
+  const { binary } = applyWasmBranchProfile(bytes, {
+    ...p,
+    outlinedCalls: [[0, large.offset - 1, 3], ...p.outlinedCalls!],
+  });
+  const e = instance(binary);
+  expect([e.run(1), e.run(0)]).toEqual([55, 0]);
+  // Only the oversized callee and the extracted cold helper remain.
+  const callsLeft = inspectWasmCode(binary, false).functions[0]!.refs.filter((r) => r.kind === "func");
+  expect(callsLeft.map((r) => r.value)).toEqual([3, 6]);
+  const hints = readBranchHints(new WebAssembly.Module(binary as BufferSource)).get(0);
+  expect(hints?.map((h) => h.usually)).toEqual([0, 1, 1, 0]);
+  expect(hints?.map((h) => h.offset)).toEqual(inspectWasmCode(withoutBranchHints(binary)).functions[0]!.offsets);
 });
