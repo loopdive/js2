@@ -6,7 +6,6 @@ import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.j
 import { ts } from "../../ts-api.js";
 import { classDefinitionParts, definitionParts, isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
-import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
   createsFunctionObjects,
   nativeDynamicLane,
@@ -1538,9 +1537,6 @@ function prepareInitializedSources(
       identity,
       allocations,
       dynamicContracts,
-      objectCreate: nativeDynamicLane(input.policy)
-        ? prepareObjectCreateProof(input.checker, input.sourceFiles)
-        : undefined,
       signatures,
       bodyResults,
       globals,
