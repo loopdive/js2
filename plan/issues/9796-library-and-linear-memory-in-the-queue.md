@@ -30,7 +30,7 @@ full run on 38b896af5 showed them hours later:
 ## Implementation Plan
 
 - `scripts/library-guard/run.mjs` compiles the library ahead as the full runs do and requires a pass from every file of
-  two fixed lists: 25 Temporal and Intl files on that library, and 51 files on WasmGC and linear memory, two of them with
+  two fixed lists: 24 Temporal and Intl files on that library, and 48 files on WasmGC and linear memory, two of them with
   the text of a library.
 - It reuses the full run's parts: `prewarm-test262-realm-library.mjs`, `test262-run-shard.sh`, `TEST262_BESIDE_LINEAR`.
 - `quality-lane (library)` runs it, and `quality-lane (library-tests)` runs six root test files with
@@ -41,11 +41,14 @@ Quality criterion: no second test262 runner, library builder or root-test runner
 
 ## Result
 
-Measured on 2026-12-26 in a container with 4 cores.
+Measured on 2026-12-26.
 
-- On main f4a1cc3f1 every file passes, in 4 min 54 s with the library's compile.
-- On c0da3241e, the commit before PR 9536, the run fails: all 25 files on the library name the invalid function, and
-  3 files on linear memory name the undefined variable.
+- On main b9e4d8837 every file passes. `check:library` takes 4 min 21 s and the root tests 4 min 10 s on 4 cores.
+- On c0da3241e, the commit before PR 9536, the first version of the lists (25 and 51 files) fails: all files on the
+  library name the invalid function, and 3 files on linear memory name the undefined variable. Those 3 are still listed.
+- On CI's runners (run 51983105345) `library` took 7 min 7 s with that first version and `library-tests` 4 min 38 s. The
+  slowest other lane took 6 min 2 s. So eight slow files were dropped or replaced by quick ones, which saves about 35 s
+  on 4 cores.
 
 Left out because they are red on main b9e4d8837 for other faults of the same day. Add each once it is green:
 `issue-8530-local-records`, `issue-3518-native-realm-requirements`, `issue-9263-compiled-console` and

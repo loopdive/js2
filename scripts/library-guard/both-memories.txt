@@ -45,7 +45,4 @@ test/language/statements/try/dstr/obj-ptrn-prop-ary-init.js
 test/language/statements/variable/dstr/obj-ptrn-id-init-skipped.js
 test/language/statements/with/S12.10_A3.11_T4.js
 test/language/types/reference/8.7.2-4-s.js
-test/built-ins/TypedArrayConstructors/Int16Array/prototype.js
-test/built-ins/TypedArrayConstructors/ctors/buffer-arg/byteoffset-throws-from-modulo-element-size.js
 test/built-ins/TypedArray/prototype/map/speciesctor-get-species-custom-ctor.js
-test/built-ins/TypedArray/prototype/copyWithin/undefined-end.js
