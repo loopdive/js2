@@ -8,6 +8,7 @@ import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-sh
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
+import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 /** The methods that such an array answers. */
 const METHODS = { "Array.prototype.push": "push", "Array.prototype.pop": "pop" } as const;
@@ -47,7 +48,11 @@ export class ArrayUses {
   /** What every function inherits from. */
   readonly #aboveFunctions: ReadonlySet<AbstractObject>;
 
-  constructor(private readonly known: KnownTypes) {
+  constructor(
+    private readonly known: KnownTypes,
+    /** Whether iterating an array reads one index after the other and runs no other code. */
+    private readonly iteratesByIndex: boolean,
+  ) {
     const prototypes = objectsOf(known.flow.builtIns.prototype("Function"));
     this.#aboveFunctions = new Set(prototypes.flatMap((each) => [...each.chain()]));
   }
@@ -76,14 +81,20 @@ export class ArrayUses {
   }
 
   readonly visit = (node: ts.Node): void => {
-    if (api.isBindingName(node) && !api.isIdentifier(node)) {
-      const { parent } = node;
-      this.areAll ||= !(api.isVariableDeclaration(parent) && parent.initializer);
-    } else if (api.isIdentifier(node) && node.text === "arguments")
+    if (api.isBindingName(node) && !api.isIdentifier(node)) this.#pattern(node);
+    else if (api.isIdentifier(node) && node.text === "arguments")
       for (const object of objectsOf(this.known.expression(node))) this.#arguments.add(object);
     if (api.isExpression(node) && !api.isParenthesizedExpression(node)) this.#expression(node);
     api.forEachChild(node, this.visit);
   };
+
+  /** (#9528) What the parts are, the uses of their names show. */
+  #pattern(node: ts.BindingPattern): void {
+    const value = takenApart(node, this.known);
+    if (!value) this.areAll = true;
+    else if (this.iteratesByIndex && onlyNamesElements(node)) this.receivers.push(value);
+    else this.#add(value);
+  }
 
   #expression(node: ts.Expression): void {
     if (isPattern(node)) {
@@ -142,7 +153,7 @@ export class ArrayUses {
 
   /** Whether the value goes to a place whose own uses show, or only its identity matters. */
   #isHandedOn(node: ts.Expression, parent: ts.Node): boolean {
-    if (api.isVariableDeclaration(parent)) return parent.initializer === node && api.isIdentifier(parent.name);
+    if (api.isVariableDeclaration(parent)) return parent.initializer === node;
     if (api.isBinaryExpression(parent)) return this.#isOperand(node, parent);
     if (api.isCallExpression(parent) || api.isNewExpression(parent))
       return parent.expression !== node && (this.#runsOwnCode(parent) || this.#isStoredIn(parent));

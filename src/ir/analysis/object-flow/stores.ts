@@ -6,7 +6,7 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
-import { isNullish, join, keep, type Known, objectsOf, only, UNDEFINED } from "./known.js";
+import { isNullish, join, type Known, objectsOf, only, orDefault, UNDEFINED } from "./known.js";
 import type { Cell, Key } from "./objects.js";
 import type { Certainty } from "./property-values.js";
 import { isAlwaysRunBy, statementOf } from "./start-up.js";
@@ -144,8 +144,6 @@ export class Stores {
   }
 
   orDefault(value: Known, initializer: ts.Expression | undefined): Known {
-    if (!initializer) return value;
-    const given = keep(value, (type) => type !== "undefined");
-    return value.types.has("undefined") || value.open ? join(given, this.evaluation.expression(initializer)) : given;
+    return initializer ? orDefault(value, () => this.evaluation.expression(initializer)) : value;
   }
 }

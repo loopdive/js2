@@ -8,6 +8,7 @@
  * after the other. A `throw` ends the function it is in and nothing around that. A `catch` runs after every `try`.
  */
 import { foldedEvalDeclarationNames } from "../../../shared/eval-declaration-names.js";
+import { hasUseStrictPrologue } from "../../../shared/is-strict-function.js";
 import { ts } from "../../../ts-api.js";
 import { builtInGlobal, type Caller, iterated } from "./built-ins.js";
 import { type FunctionKeyword, sourceTextOfTexts } from "../function-kinds.js";
@@ -112,8 +113,9 @@ class TrialRun implements Run {
     const file = this.parsed(text);
     if (!file || this.depth >= MAX_DEPTH) return UNKNOWN;
     this.depth++;
-    this.declareVars(file, scope);
-    const inner = new Scope(scope);
+    const isStrict = scope.isStrict || hasUseStrictPrologue(file.statements);
+    const inner = new Scope(scope, isStrict, isStrict);
+    this.declareVars(file, inner.varScope());
     this.hoist(file.statements, inner);
     let value: Value;
     for (const statement of file.statements) {
@@ -136,7 +138,8 @@ class TrialRun implements Run {
     this.uncalled.delete(node);
     if (this.depth >= MAX_DEPTH || !node.body) return UNKNOWN;
     this.depth++;
-    const scope = new Scope(fn.scope, true);
+    const isStrict = fn.scope.isStrict || (ts.isBlock(node.body) && hasUseStrictPrologue(node.body.statements));
+    const scope = new Scope(fn.scope, true, isStrict);
     if (ts.isFunctionExpression(node) && node.name) scope.declare(node.name.text, fn);
     if (!ts.isArrowFunction(node)) {
       scope.declare("this", receiver);
