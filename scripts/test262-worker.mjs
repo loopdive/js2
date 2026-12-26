@@ -10,6 +10,7 @@ import {
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
 import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 import { compiledSupplies, takesCompiledLibraries } from "./test262-realm-library.mjs";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 /**
  * Unified test262 worker — compiles AND executes a test in one process.
  * Uses child_process.fork for full memory isolation.
@@ -159,7 +160,7 @@ function buildOriginalHarnessSandbox(consoleProxy) {
 requireTest262CompilerPath(process.env.TEST262_COMPILER_PATH);
 /** (#8759) From their text, or as `prewarm-test262-realm-library.mjs` compiled them. The run says which. */
 const REALM_LIBRARIES = takesCompiledLibraries(process.env.TEST262_REALM_LIBRARY)
-  ? compiledSupplies(TEST262_REALM_LIBRARIES, compilerBundle.decodeLibrary)
+  ? compiledSupplies(await wholeRealmLibraries(compilerBundle.wholeIntlLibraryText()), compilerBundle.decodeLibrary)
   : TEST262_REALM_LIBRARIES;
 
 /** (#9668) The program of job `id` for linear memory, which the job behind it runs. */
