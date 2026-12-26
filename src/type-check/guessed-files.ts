@@ -15,8 +15,11 @@ import {
 import { ts as api } from "../ts-api.js";
 import { isPlain, UNKNOWN_VALUE } from "./declared-values.js";
 import type { SourceProgram } from "./program-files.js";
+import { TYPED_ARRAYS, withTypedArrays } from "./typed-arrays.js";
 import { UsableValues } from "./usable-values.js";
-import type { UsedProgram, UseGraph } from "./use-graph.js";
+import type { UseGraph } from "../ir/analysis/value-uses/use-graph.js";
+import { isTypedArray } from "../ir/analysis/value-uses/guessed-kinds.js";
+import type { Library } from "./guessed-program.js";
 
 /** No file of a program has this name. */
 const GUESSED = "./js2 guessed.mjs";
@@ -32,10 +35,12 @@ interface Reads {
   readonly parsed: ts.CallExpression[];
   /** The names that nothing declares. */
   readonly globals: Set<string>;
+  /** The constructors of typed arrays. */
+  readonly typed: Set<string>;
 }
 
 /** `program` itself where it gets nothing of the kind. */
-export const withGuessedValues = (program: SourceProgram, library: UsedProgram, graph: UseGraph): SourceProgram =>
+export const withGuessedValues = (program: SourceProgram, library: Library, graph: UseGraph): SourceProgram =>
   new GuessedValues(program, library, graph).program();
 
 class GuessedValues {
@@ -53,7 +58,7 @@ class GuessedValues {
 
   constructor(
     private readonly given: SourceProgram,
-    private readonly library: UsedProgram,
+    private readonly library: Library,
     graph: UseGraph,
   ) {
     this.#usable = new UsableValues(graph);
@@ -64,24 +69,29 @@ class GuessedValues {
 
   program(): SourceProgram {
     for (const source of this.library.known.sources) {
-      const reads: Reads = { parsed: [], globals: new Set() };
+      const reads: Reads = { parsed: [], globals: new Set(), typed: new Set() };
       this.#reads.set(source, reads);
       this.#collect(source, reads);
     }
     for (const [source, reads] of this.#reads) this.#change(source, reads);
-    if (this.#exports.size > 0)
-      this.#files[GUESSED] = [
+    if (this.#exports.size > 0) {
+      const text = [
         UNKNOWN_VALUE,
         ...this.#usable.makers,
         ...[...this.#exports].map(([name, value]) => `export const ${name} = ${value};`),
       ].join("\n");
-    if (Object.keys(this.#files).length === Object.keys(this.given.files).length) return this.given;
+      this.#files[GUESSED] = withTypedArrays(text);
+    }
+    const isChanged = Object.entries(this.#files).some(([name, text]) => this.given.files[name] !== text);
+    if (!isChanged) return this.given;
     return { ...this.given, files: this.#files, resolutions: this.#resolutions };
   }
 
   #collect(node: ts.Node, reads: Reads): void {
     if (isTypePosition(node)) return;
-    if (api.isIdentifier(node) && this.#isFromElsewhere(node)) {
+    if (api.isIdentifier(node) && isTypedArray(node.text) && !isNonReferenceName(node) && !this.#isDeclared(node))
+      reads.typed.add(node.text);
+    else if (api.isIdentifier(node) && this.#isFromElsewhere(node)) {
       reads.globals.add(node.text);
       this.#globals.set(node.text, [...(this.#globals.get(node.text) ?? []), node]);
     } else if (api.isCallExpression(node) && this.#isParse(node)) reads.parsed.push(node);
@@ -108,7 +118,7 @@ class GuessedValues {
     return api.isIdentifier(holder) && holder.text === JSON_NAME && !this.#isDeclared(holder);
   }
 
-  #change(source: ts.SourceFile, { parsed, globals }: Reads): void {
+  #change(source: ts.SourceFile, { parsed, globals, typed }: Reads): void {
     const file = this.library.nameOfFile(source);
     const imports = [...globals].map((name) => `${this.#ofGlobal(name)} as ${name}`);
     let { text } = source;
@@ -143,6 +153,10 @@ class GuessedValues {
     if (imports.length > 0) {
       text += `\n;import { ${imports.join(", ")} } from ${JSON.stringify(GUESSED)};`;
       this.#resolve(file, GUESSED, GUESSED);
+    }
+    if (typed.size > 0) {
+      text += `\n;import { ${[...typed].join(", ")} } from ${JSON.stringify(TYPED_ARRAYS)};`;
+      this.#resolve(file, TYPED_ARRAYS, TYPED_ARRAYS);
     }
     this.#files[file] = text;
   }

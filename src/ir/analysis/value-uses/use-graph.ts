@@ -2,16 +2,18 @@
 //
 // (#9622) Finds the uses of a value and follows it through variables, calls, results and properties.
 import type ts from "typescript";
-import type { KnownTypes } from "../ir/analysis/object-flow/known-types.js";
-import { isNumber, objectsOf } from "../ir/analysis/object-flow/known.js";
-import { type FunctionNode, isBinding, isFunction } from "../ir/analysis/object-flow/source-index.js";
-import { isImportBinding, isResolvedBinding, type ModuleExports } from "../ir/modules/module-export-resolution.js";
-import { identifierValueSymbol } from "../shared/binding-writes.js";
-import { ts as api } from "../ts-api.js";
+import type { KnownTypes } from "../object-flow/known-types.js";
+import { isNumber, objectsOf } from "../object-flow/known.js";
+import { type FunctionNode, isBinding, isFunction } from "../object-flow/source-index.js";
+import { isImportBinding, isResolvedBinding, type ModuleExports } from "../../modules/module-export-resolution.js";
+import { identifierValueSymbol } from "../../../shared/binding-writes.js";
+import { ts as api } from "../../../ts-api.js";
 import {
   ADDITION,
   ARITHMETIC,
   ARRAY_METHODS,
+  BITWISE,
+  OF_TYPED_ARRAY,
   DATE_METHOD,
   EITHER,
   EQUALITY,
@@ -26,13 +28,13 @@ import {
   isWrapper,
   noteBuiltIn,
 } from "./use-evidence.js";
+import { isTypedArray } from "./guessed-kinds.js";
 import { elementsOf, type Kind, type LikelyKind, noUses, propertyOf, resultOf, type ValueUses } from "./value-uses.js";
 
 export interface UsedProgram {
   readonly known: KnownTypes;
   readonly exports: ModuleExports;
   readonly checker: ts.TypeChecker;
-  nameOfFile(source: ts.SourceFile): string;
 }
 
 const { SyntaxKind } = api;
@@ -208,6 +210,7 @@ export class UseGraph {
     const name = access.name.text;
     if (access.expression.getText() === "process.env") propertyOf(uses, name).certain.add("string");
     const call = api.isCallExpression(access.parent) && access.parent.expression === access ? access.parent : undefined;
+    if (OF_TYPED_ARRAY.has(name)) uses.certain.add("Uint8Array");
     if (name === "length") uses.likely.add("sequence");
     else if (!call) this.#note(access, propertyOf(uses, name));
     else if (STRING_METHODS.has(name)) uses.certain.add("string");
@@ -246,7 +249,7 @@ export class UseGraph {
       return;
     }
     const { types } = this.program.known.expression(key);
-    uses.likely.add(types.has("string") ? "object" : "sequence");
+    uses.likely.add(types.has("string") && ![...types].some(isNumber) ? "object" : "sequence");
     this.#note(access, elementsOf(uses));
   }
 
@@ -307,6 +310,7 @@ export class UseGraph {
   ): void {
     const operator = operatorToken.kind;
     const other = node === left ? right : left;
+    if (BITWISE.has(operator)) uses.isBits = true;
     if (ARITHMETIC.has(operator)) uses.certain.add("number");
     else if (ADDITION.has(operator)) this.#noteAddition(other, uses);
     else if (EQUALITY.has(operator)) this.#compared(other, uses.certain);
@@ -320,14 +324,16 @@ export class UseGraph {
         this.#note(node.parent as ts.Expression, uses);
     } else if (operator === SyntaxKind.InstanceOfKeyword && node === left) {
       if (isAnswer(node.parent)) return;
-      if (objectsOf(this.program.known.expression(right)).some(({ origin }) => origin.at === "Date"))
-        uses.certain.add("date");
+      for (const { origin } of objectsOf(this.program.known.expression(right)))
+        if (origin.at === "Date") uses.certain.add("date");
+        else if (typeof origin.at === "string" && isTypedArray(origin.at)) uses.certain.add(origin.at);
     } else if (operator === SyntaxKind.InKeyword && node === right) uses.likely.add("object");
     else if (operator === SyntaxKind.CommaToken) {
       if (node === right) this.#note(node.parent as ts.Expression, uses);
     } else if (operator === SyntaxKind.EqualsToken) {
       if (node === left) {
         this.#compared(right, uses.likely);
+        if (api.isBinaryExpression(right) && BITWISE.has(right.operatorToken.kind)) uses.isBits = true;
         return;
       }
       if (api.isPropertyAccessExpression(left)) uses.same.add(this.#property(left.name.text));
@@ -390,6 +396,7 @@ export class UseGraph {
     if (hasNumber) kinds.add("number");
     for (const type of types) {
       if ((type === "string" && !hasNumber) || type === "boolean") kinds.add(type);
+      else if (typeof type !== "string" && isTypedArray(type.name)) kinds.add(type.name);
       else if (typeof type !== "string" && type.isIterable) kinds.add("array");
     }
   }

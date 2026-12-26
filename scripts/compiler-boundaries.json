@@ -2572,6 +2572,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
+    },
+    {
       "path": "src/ir/core",
       "state": "clean",
       "layer": "ir-core"
@@ -4708,12 +4716,28 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
+    },
+    {
       "path": "src/ir/analysis/object-flow/built-ins/any-function.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
     },
     {
       "path": "src/ir/analysis/object-flow/built-ins/runs.ts",
@@ -4724,12 +4748,28 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
+    },
+    {
       "path": "src/ir/analysis/object-flow/conditions.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
     },
     {
       "path": "src/ir/analysis/object-flow/contexts.ts",
@@ -4740,12 +4780,28 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
+    },
+    {
       "path": "src/ir/analysis/object-flow/keys.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
     },
     {
       "path": "src/ir/analysis/object-flow/outside.ts",
@@ -4756,12 +4812,28 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
+    },
+    {
       "path": "src/ir/analysis/object-flow/passed-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9324",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
     },
     {
       "path": "src/ir/analysis/object-flow/program-flow.ts",
@@ -4772,12 +4844,28 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
+    },
+    {
       "path": "src/ir/analysis/object-flow/property-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
     },
     {
       "path": "src/ir/analysis/object-flow/provenance.ts",
@@ -4788,12 +4876,28 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
+    },
+    {
       "path": "src/ir/analysis/object-flow/source-index.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
     },
     {
       "path": "src/ir/analysis/object-flow/statements.ts",
@@ -4804,12 +4908,28 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
+    },
+    {
       "path": "src/ir/analysis/object-flow/store-where-missing.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8986",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/value-uses",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9622",
+      "nextBoundary": "Guesses from the uses of a value in the source (#9622); moves with the object flow that it asks."
     },
     {
       "path": "src/ir/analysis/number-operations.ts",

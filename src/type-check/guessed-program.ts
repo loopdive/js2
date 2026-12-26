@@ -6,6 +6,7 @@
 import type ts from "typescript";
 import { isResolvedBinding } from "../ir/modules/module-export-resolution.js";
 import { importSpecifier } from "../resolve/module-specifiers.js";
+import { TYPED_ARRAY_NAMES } from "../shared/contracts/value-bridge-abi.js";
 import { ts as api } from "../ts-api.js";
 import type { Declarations } from "./declarations.js";
 import { isPlain } from "./declared-values.js";
@@ -13,11 +14,13 @@ import { declaredModule, DeclaredUses, type ExportUse, GIVEN, UNKNOWN_VALUE } fr
 import { UndeclaredUses } from "./outside-use.js";
 import { withGuessedValues } from "./guessed-files.js";
 import type { SourceProgram } from "./program-files.js";
+import { TYPED_ARRAYS, typedArrays, withTypedArrays } from "./typed-arrays.js";
 import { UsableValues } from "./usable-values.js";
-import { type UsedProgram, UseGraph } from "./use-graph.js";
+import { type UsedProgram, UseGraph } from "../ir/analysis/value-uses/use-graph.js";
 
 export interface Library extends UsedProgram {
   readonly entry: ts.SourceFile;
+  nameOfFile(source: ts.SourceFile): string;
 }
 
 /** No file of a program has this name. */
@@ -29,7 +32,10 @@ export function guessedProgram(program: SourceProgram, library: Library): Source
   const graph = new UseGraph(library);
   const complete = withGuessedValues(withDeclaredModules(program, library, words), library, graph);
   const outside = usesOf(program, library, words, new UsableValues(graph));
-  return outside ? { ...complete, files: { ...complete.files, [OUTSIDE]: outside }, entry: OUTSIDE } : complete;
+  if (complete === program && !outside) return program;
+  const typed = typedArrays(TYPED_ARRAY_NAMES.filter((name) => name === "Uint8Array" || words.has(name)));
+  const files = { ...complete.files, [TYPED_ARRAYS]: typed };
+  return outside ? { ...complete, files: { ...files, [OUTSIDE]: outside }, entry: OUTSIDE } : { ...complete, files };
 }
 
 /** Code that uses what the program exports. */
@@ -53,7 +59,7 @@ function usesOf(
   });
   const others = undeclaredUses.others().map((call) => `${call};`);
   const imports = [...locals].map(([name, local]) => `${isPlain(name) ? name : JSON.stringify(name)} as ${local}`);
-  return [
+  const text = [
     `import { ${imports.join(", ")} } from ${JSON.stringify(file)};`,
     UNKNOWN_VALUE,
     ...(declaredUses?.makers ?? []),
@@ -64,6 +70,7 @@ function usesOf(
     ...others,
     "}",
   ].join("\n");
+  return withTypedArrays(text);
 }
 
 /** With a module for each one that is declared and whose code is not there. */
@@ -91,7 +98,7 @@ function withDeclaredModules(
   if (modules.size === 0) return program;
   const added = [...modules].map(([declarations, { file, names }]) => [
     file,
-    declaredModule(declarations, names, words),
+    withTypedArrays(declaredModule(declarations, names, words)),
   ]);
   return { ...program, files: { ...files, ...Object.fromEntries(added) }, resolutions: found };
 }

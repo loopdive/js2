@@ -91,6 +91,28 @@ Asked for by the project lead: guess the types more aggressively.
   ones are typed arrays that count as lists here. No proven type was wrong in any run.
 - Acorn 8.16 as a library without its declarations: 0.7 % of the expressions unknown, as with them. Time as before.
 
+### Typed arrays, and the guesses for the compiler (2026-12-26)
+
+Asked for by the project lead: guess typed arrays too, and use the guesses.
+
+- The object flow takes what `new Uint8Array(4)` makes for unknown. `typed-arrays.ts` writes a class for each typed
+  array into the second program, which the flow follows like any other class.
+- Evidence of a `Uint8Array`: `subarray`, `byteOffset`, elements that bit operations take or give. `instanceof` and
+  comparisons name others.
+- The use graph moved to `src/ir/analysis/value-uses/`, so that a compile can ask it: `ValueGuesses` answers for a
+  parameter, a variable, a result or an expression with the kinds, where each comes from (`callers`: code inside passes
+  such values; `use`: only the use tells), the fields that are read of an object, and whether a list holds numbers. It
+  needs only the `KnownTypes`, checker and exports of the compile, no second program, and reads nothing before the
+  first question. `given-kinds.ts` finds what the calls inside pass, typed arrays included.
+- Test and fallback in the generated code are the work of issue 9569.
+- Same check as above. The display: right 1,664 of 1,965, wrong 140, unknown 161; in the 6 other packages right 171 of
+  202, wrong 26, unknown 5. `ValueGuesses`: right 1,563, wrong 181, unknown 221; in the 6 others right 163, wrong 33,
+  unknown 6. No proven type was wrong.
+- By kind and origin, right of all (17 packages): number 240 of 246 (`callers`), 115 of 130 (`use`); string 134 of 146,
+  136 of 169; object 190 of 196, 340 of 357; function 43 of 53, 62 of 68; `Uint8Array` 9 of 9, 29 of 37; other array
+  68 of 79, but only 66 of 110 by use.
+- Cost on Acorn: about 0.15 s for all 464 parameters, of a compile of 53 s (measured once, 4-core box).
+
 ## Limits
 
 - Values in place of a rest parameter are left out, and what TypeScript computes, such as a mapped type, is unknown.

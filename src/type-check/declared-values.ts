@@ -3,6 +3,7 @@
 // (#9622) JavaScript that makes a value of each declared type, for the analysis to read; it never runs. What TypeScript
 // computes, such as a mapped type, is unknown. TypeScript's own library is not needed: its types are known by name.
 import type ts from "typescript";
+import { TYPED_ARRAY_NAMES } from "../shared/contracts/value-bridge-abi.js";
 import { ts as api } from "../ts-api.js";
 
 /** The variable of the text that can hold anything. */
@@ -61,6 +62,7 @@ const GLOBALS: Readonly<Record<string, (...of: string[]) => string>> = {
   RegExp: () => `new RegExp(${STRING})`,
   Date: () => "new Date()",
   Error: () => `new Error(${STRING})`,
+  ...Object.fromEntries(TYPED_ARRAY_NAMES.map((name) => [name, () => `new ${name}()`])),
   // Not told apart from the type that they change.
   ...Object.fromEntries(
     ["Partial", "Required", "Readonly", "NonNullable", "Awaited"].map((name) => [name, (of: string) => of]),

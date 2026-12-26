@@ -11,7 +11,7 @@ import { ts as api } from "../ts-api.js";
 import { isPlain } from "./declared-values.js";
 import { type ExportUse, GIVEN } from "./declared-uses.js";
 import type { UsableValues } from "./usable-values.js";
-import { givenTo } from "./use-graph.js";
+import { givenTo } from "../ir/analysis/value-uses/use-graph.js";
 
 function valuesOf(declaration: ts.Declaration, { flow, declared, expression }: KnownTypes): readonly AbstractObject[] {
   if (api.isExportAssignment(declaration)) return objectsOf(expression(declaration.expression));

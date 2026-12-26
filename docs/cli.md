@@ -670,9 +670,10 @@ depend on each, then the constructors whose objects cannot have fixed fields.
   So the types in a library are those that this program uses it with. A function that nothing calls or exports has none.
 - What comes from outside is a **guess**: arguments of exports, JSON texts, global names such as `document`, and imports
   whose code is not ES modules. It goes by the TypeScript declarations of a package where there are some, and otherwise by
-  what the code does with the value: `x * 2` makes a number, `user.name.trim()` an object with a text. A guess can be wrong.
-  In real runs of 11 packages, 84 % of the parameters with a guess or without a type had what was guessed, 7 % something
-  else, and 8 % stayed unknown; in 6 other packages 81 %, 16 % and 3 %. The compiler must test a guess before it may use
+  what the code does with the value: `x * 2` makes a number, `user.name.trim()` an object with a text, and
+  `b[0] | (b[1] << 8)` a `Uint8Array`. A guess can be wrong. In real runs of 11 packages, 85 % of the parameters with a
+  guess or without a type had what was guessed, 7 % something else, and 8 % stayed unknown; in 6 other packages 85 %,
+  13 % and 2 %. The compiler must test a guess before it may use
   it; today it uses none of them.
 - For a package without declarations, npm fetches those of `@types` into the cache of the user (`js2wasm/types`), without
   running scripts. The registry learns the name of the package, so a scoped one is asked for only where the lock file in

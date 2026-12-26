@@ -4,10 +4,12 @@
 // guesses, and where it is lost there too, what the code does with the value.
 import type ts from "typescript";
 import { ARRAY, isPrimitive, OBJECT } from "../ir/analysis/object-flow/known.js";
+import type { TypedArrayName } from "../shared/contracts/value-bridge-abi.js";
+import { isTypedArray, kindsOf, propertiesOf, withSame } from "../ir/analysis/value-uses/guessed-kinds.js";
+import { UseGraph } from "../ir/analysis/value-uses/use-graph.js";
+import type { Kind, ValueUses } from "../ir/analysis/value-uses/value-uses.js";
 import type { Analysis, CheckedPlace } from "./check-types.js";
 import { placesOf } from "./places.js";
-import { typesByUse } from "./usable-values.js";
-import { UseGraph } from "./use-graph.js";
 
 /** `places`: of each file, by its name. `guessed` has the same ones in each. */
 export function addGuesses(places: ReadonlyMap<string, CheckedPlace[]>, guessed: Analysis): void {
@@ -49,3 +51,19 @@ function likeliest(values: readonly string[], byUse: readonly string[]): string 
 }
 
 const isObject = (type: string): boolean => !isPrimitive(type) && type !== ARRAY && type !== "Function";
+
+const TYPE_NAMES: Readonly<Record<Exclude<Kind, TypedArrayName>, string>> = {
+  number: "number",
+  string: "string",
+  boolean: "boolean",
+  array: ARRAY,
+  object: OBJECT,
+  function: "Function",
+  date: "Date",
+};
+
+/** The types that a value with the uses likely has, as the analysis names them. */
+function typesByUse(uses: ValueUses): string[] {
+  const all = withSame([uses]);
+  return [...kindsOf(all, propertiesOf(all).size > 0)].map((kind) => (isTypedArray(kind) ? kind : TYPE_NAMES[kind]));
+}

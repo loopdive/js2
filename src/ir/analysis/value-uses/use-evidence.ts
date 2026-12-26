@@ -2,7 +2,7 @@
 //
 // (#9622) What a method, an operator or a built-in function tells of the kind of value that it works with.
 import type ts from "typescript";
-import { ts as api } from "../ts-api.js";
+import { ts as api } from "../../../ts-api.js";
 import type { ValueUses } from "./value-uses.js";
 
 const words = (text: string): ReadonlySet<string> => new Set(text.split(" "));
@@ -23,6 +23,12 @@ export const GIVES_ELEMENT = words("at find findLast pop shift");
 /** Those that give another list with the same elements. */
 export const GIVES_LIST = words("concat filter reverse slice sort splice");
 export const NUMBER_METHODS = words("toExponential toFixed toPrecision");
+
+/** Those that give another value of the same kind. */
+export const GIVES_SAME = words("fill filter reverse slice sort subarray");
+
+/** What a typed array has and a list does not. */
+export const OF_TYPED_ARRAY = words("subarray byteOffset BYTES_PER_ELEMENT");
 
 export const DATE_METHOD =
   /^(?:[gs]et(?:UTC)?(?:Time|FullYear|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds)|getTimezoneOffset|toISOString)$/;
@@ -51,6 +57,16 @@ export const ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
   SyntaxKind.LessThanLessThanEqualsToken,
   SyntaxKind.GreaterThanGreaterThanEqualsToken,
   SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
+]);
+/** Those that take a number apart into bits, or put it together. */
+export const BITWISE: ReadonlySet<ts.SyntaxKind> = new Set([
+  SyntaxKind.AmpersandToken,
+  SyntaxKind.BarToken,
+  SyntaxKind.LessThanLessThanToken,
+  SyntaxKind.GreaterThanGreaterThanToken,
+  SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
+  SyntaxKind.AmpersandEqualsToken,
+  SyntaxKind.BarEqualsToken,
 ]);
 export const ADDITION: ReadonlySet<ts.SyntaxKind> = new Set([SyntaxKind.PlusToken, SyntaxKind.PlusEqualsToken]);
 export const ORDER: ReadonlySet<ts.SyntaxKind> = new Set([

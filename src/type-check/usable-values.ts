@@ -2,16 +2,13 @@
 //
 // (#9622) JavaScript that makes a value with which the code can do what it does, for the analysis to read; it never runs.
 import type ts from "typescript";
-import { ARRAY, OBJECT } from "../ir/analysis/object-flow/known.js";
+import { isTypedArray, kindsOf, propertiesOf, withSame } from "../ir/analysis/value-uses/guessed-kinds.js";
+import type { UseGraph } from "../ir/analysis/value-uses/use-graph.js";
+import type { Kind, ValueUses } from "../ir/analysis/value-uses/value-uses.js";
 import { BOOLEAN, either, NUMBER, STRING, UNKNOWN } from "./declared-values.js";
-import type { UseGraph } from "./use-graph.js";
-import type { Kind, LikelyKind, ValueUses } from "./value-uses.js";
 
 /** Values beyond this number are unknown: every one is code to analyse. */
 const MAX_VALUES = 400;
-
-/** What is most usual first: where nothing is certain, the first kind that is likely counts. */
-const LIKELIEST: readonly LikelyKind[] = ["date", "array", "object", "number", "string", "sequence", "boolean"];
 
 const SIMPLE: Partial<Record<Kind, string>> = {
   number: NUMBER,
@@ -49,6 +46,7 @@ export class UsableValues {
     const properties = propertiesOf(all);
     const kinds = kindsOf(all, properties.size > 0);
     const values = [...kinds].map((kind) => {
+      if (isTypedArray(kind)) return `new ${kind}()`;
       const simple = SIMPLE[kind];
       if (simple) return simple;
       return this.#made(all, kind, () => {
@@ -100,51 +98,4 @@ export class UsableValues {
     this.#numbers.set(uses, number);
     return number;
   }
-}
-
-function withSame(uses: readonly ValueUses[]): ReadonlySet<ValueUses> {
-  const all = new Set(uses);
-  for (const each of all) for (const same of each.same) all.add(same);
-  return all;
-}
-
-function propertiesOf(all: ReadonlySet<ValueUses>): ReadonlyMap<string, ValueUses[]> {
-  const properties = new Map<string, ValueUses[]>();
-  for (const each of all)
-    for (const [name, uses] of each.properties) properties.set(name, [...(properties.get(name) ?? []), uses]);
-  return properties;
-}
-
-/** What is in a text is a text: only elements that are used in another way tell of a list. */
-function sequenceOf(all: ReadonlySet<ValueUses>): Kind {
-  const elements = withSame([...all].flatMap((each) => each.elements ?? []));
-  const kinds = kindsOf(elements, propertiesOf(elements).size > 0);
-  return kinds.size === 0 || (kinds.size === 1 && kinds.has("string")) ? "string" : "array";
-}
-
-/** None where the uses tell nothing. The nearest ones count, since the links between uses are guesses too. */
-function kindsOf(all: ReadonlySet<ValueUses>, hasProperties: boolean): ReadonlySet<Kind> {
-  const certain = new Set([...all].find((each) => each.certain.size > 0)?.certain);
-  if (hasProperties && !certain.has("array")) certain.add("object");
-  if (certain.size > 0) return certain;
-  const likely = [...all].find((each) => each.likely.size > 0)?.likely;
-  const first = LIKELIEST.find((kind) => likely?.has(kind));
-  if (first === "sequence") return new Set([sequenceOf(all)]);
-  return new Set(first ? [first] : []);
-}
-
-const TYPE_NAMES: Readonly<Record<Kind, string>> = {
-  number: "number",
-  string: "string",
-  boolean: "boolean",
-  array: ARRAY,
-  object: OBJECT,
-  function: "Function",
-  date: "Date",
-};
-
-/** The types that a value with the uses likely has, as the analysis names them. */
-export function typesByUse(uses: ValueUses): string[] {
-  const all = withSame([uses]);
-  return [...kindsOf(all, propertiesOf(all).size > 0)].map((kind) => TYPE_NAMES[kind]);
 }
