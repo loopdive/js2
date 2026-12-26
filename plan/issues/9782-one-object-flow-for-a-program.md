@@ -25,13 +25,15 @@ Since #9554 js2's object flow finds the types of JavaScript files, one file at a
 ## Implementation Plan
 
 - New `src/ir/analysis/object-flow/whole-program.ts`: `programTypes(program, …)` is the flow over all modules of a compiled
-  program. It keeps the last flow of each entry, and gives it again only for the same modules, in the same order, with the
-  same goal and the same globals of libraries. The limit of calls moves there from `sealed-program.ts`.
-- `sealedProgramFacts` asks it.
-- `standaloneSourceAnalysis` asks it for the types of each module but the entry, and runs the flow over one file where
-  there is no answer: for a library's source, for programs that share a realm, and where the limit is reached.
-- The entry keeps a flow of its own. The whole-program flow says that the host may store into its exported variables, so
-  they would lose their type.
+  program. It keeps the last run for each entry, and gives it again only for the same modules, in the same order, with the
+  same goal and the same globals of libraries. The test whether layouts can come of a program, and the limit of calls, move
+  there from `sealed-program.ts`.
+- `sealedProgramFacts` and `standaloneSourceAnalysis` both ask it.
+- `standaloneSourceAnalysis` runs the flow over one file where there is no answer: for a library's source, for programs that
+  share a realm, where no layout can come of the program, and where the limit is reached.
+- A module that hands out variables other than by a named import keeps a flow of its own: the entry with its exports, and
+  one that is imported as a namespace. The flow over the program takes such a variable for one that anybody writes, so it
+  would lose its type. The first version did that, and loops over such variables ran 2 to 7 times slower.
 
 ## Acceptance criteria
 
@@ -41,9 +43,9 @@ Since #9554 js2's object flow finds the types of JavaScript files, one file at a
 
 ## Result
 
-Measured on 2026-12-26 against main 2263f9e7c2, Node 22, two runs in turns: Acorn with a TypeScript driver compiles in 38.0
-and 34.8 s instead of 40.7 and 39.2 s, 2,029,354 instead of 2,029,356 bytes. Five npm files (immer, preact,
-marked, redux, uuid) keep their size.
+Measured on 2026-12-26 against main of 17:00Z, Node 22, two runs in turns: Acorn with a TypeScript driver compiles in 25.8
+and 26.5 s instead of 30.0 and 29.6 s, 1,998,502 instead of 1,998,504 bytes. All 178 programs of the review, most of several
+modules, have the same size and answers as on main, and 400 functions without layouts take the same time (13.0 s).
 
 ## Not done
 

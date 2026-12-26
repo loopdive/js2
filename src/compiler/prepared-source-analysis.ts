@@ -7,7 +7,7 @@ import { programTypes } from "../ir/analysis/object-flow/whole-program.js";
 import { declaredFlow, foundTypes } from "../ir/functions/found-types.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
 import { type ProgramGoal, provenTypes } from "../ir/functions/proven-types.js";
-import { libraryGlobals, ownSources } from "../ir/realm-library/program-parts.js";
+import { isLibrarySource, ownSources } from "../ir/realm-library/program-parts.js";
 
 /**
  * How the standalone lane of the Prepared path analyzes the sources of a program. (#8948) With `isScript`, the entry is a
@@ -16,21 +16,20 @@ import { libraryGlobals, ownSources } from "../ir/realm-library/program-parts.js
 export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOptions {
   const goal = { ...program, isScript: program.isScript || undefined };
   // One analysis of a program asks for the proven types first.
-  let all: readonly ts.SourceFile[] = [];
+  let sourceFiles: readonly ts.SourceFile[] = [];
   const flows = new Map<ts.SourceFile, KnownTypes | undefined>();
   /**
-   * (#9782) The flow over the whole program, which the layouts of its objects need as well, or one over the file alone:
-   * for the entry, whose exported variables the host may change in the eyes of the other.
+   * (#9782) The flow over the whole program, where its layouts need that one as well, or one over the file alone: also for
+   * a module that hands out variables, whose types the other does not know.
    */
   const flowOver = (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile): KnownTypes | undefined => {
     if (flows.has(source)) return flows.get(source);
-    const { guardsKeys } = goal;
-    const sources = ownSources(all);
-    if (source !== entry && sources.includes(source) && !goal.sharesRealm) {
+    const { sharesRealm, guardsKeys } = goal;
+    if (!sharesRealm && ownSources(sourceFiles).length > 1 && !isLibrarySource(source)) {
       const isScript = goal.isScript ?? !ts.isExternalModule(entry);
-      const program = { sources, entry, isScript, guardsKeys, suppliedGlobals: libraryGlobals(all) };
-      const known = programTypes(program, checker, createModuleExports(checker, sources));
-      if (known) return known;
+      const exports = createModuleExports(checker, sourceFiles);
+      const whole = programTypes({ sourceFiles, entry, isScript, guardsKeys }, checker, exports);
+      if (whole?.handsOutVariable(source) === false) return whole.types;
     }
     return declaredFlow(source, checker, { isScript: source === entry ? goal.isScript : undefined, guardsKeys });
   };
@@ -40,7 +39,7 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
     requireIsOrdinary: true,
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (checker, sources, entry) => {
-      all = sources;
+      sourceFiles = sources;
       return provenTypes(boundNames(checker), sources, entry, goal, flows);
     },
     // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference. Like that, the flow takes

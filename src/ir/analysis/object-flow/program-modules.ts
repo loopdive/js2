@@ -17,6 +17,8 @@ export interface ProgramModules {
   bindingOf(binding: ImportBinding): ts.Declaration | undefined;
   /** Whether code gets the value of the declaration otherwise than by an import that names it. */
   isHandedOut(declaration: ts.Declaration): boolean;
+  /** Whether that is so of a variable of the module. */
+  handsOutVariable(source: ts.SourceFile): boolean;
 }
 
 /** Whether statements of the file import others. */
@@ -31,6 +33,7 @@ export const onlyModule = (source: ts.SourceFile): ProgramModules => ({
   isEntryLast: !importsFiles(source),
   bindingOf: () => undefined,
   isHandedOut: () => false,
+  handsOutVariable: () => false,
 });
 
 export interface ProgramOrder {
@@ -87,8 +90,17 @@ export function programModules(
     return !names || (api.isNamespaceImport(names) ? handOut(module) : names.elements.every(isKnown));
   };
   if (!sources.every(({ statements }) => statements.every(followRequest)) || !handOut(entry)) return undefined;
-  return { sources: own, isEntryLast: true, bindingOf, isHandedOut: (declaration) => handedOut.has(declaration) };
+  return {
+    sources: own,
+    isEntryLast: true,
+    bindingOf,
+    isHandedOut: (declaration) => handedOut.has(declaration),
+    handsOutVariable: (source) => [...handedOut].some((each) => each.getSourceFile() === source && isVariable(each)),
+  };
 }
+
+const isVariable = (declaration: ts.Declaration): boolean =>
+  api.isVariableDeclaration(declaration) || api.isBindingElement(declaration);
 
 const holdsImportCall = (node: ts.Node): boolean =>
   isImportCall(node) || api.forEachChild(node, holdsImportCall) === true;

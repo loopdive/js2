@@ -54,4 +54,22 @@ describe.each(["wasmgc", "linear"] as const)("#9782 on %s", (backend) => {
     expect(knownTypes.knownTypesInTime).toHaveBeenCalledTimes(1);
     expect((exports.made as WebAssembly.Global).value).toBe(1);
   });
+
+  it.each([
+    ["a namespace", `import * as lib from "./lib.js"; export function run(): number { return lib.step(); }`],
+    [
+      "a re-export",
+      `import { step } from "./lib.js"; export { n } from "./lib.js"; export function run(): number { return step(); }`,
+    ],
+  ])("a variable that %s hands out keeps its type", async (_name, entry) => {
+    const lib = "export let n = 0; export const by = 7; export function step() { n = n + by; return n; }";
+    const files = { "points.js": POINTS, "seen.js": SEEN, "lib.js": lib };
+    const others = `import { total } from "./points.js"; import { see } from "./seen.js"; see(total(4)); `;
+    const { run } = await build({ ...files, "main.ts": others + entry }, "main.ts", backend);
+    expect([run(), run()]).toEqual([7, 14]);
+    // Only the flow over its file alone knows that nobody else writes it.
+    expect(vi.mocked(knownTypes.knownTypesInTime).mock.calls.map(([{ fileName }]) => fileName)).toEqual([
+      expect.stringContaining("lib.js"),
+    ]);
+  });
 });
