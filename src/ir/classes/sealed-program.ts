@@ -97,14 +97,16 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
 /**
  * What is known of the program's sealed constructors; undefined where it has none. The analysis reads one file and
  * takes it for the whole program, so a program of several, one that imports, a library and a program on one (#8635) have
- * none.
+ * none. Nor has a build that guards keys (#9190): the analysis does not know that such a key misses a built-in.
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
-  { checker, entrySourceGoal, libraryRole }: Pick<IrProgramSourceInput, "checker" | "entrySourceGoal" | "libraryRole">,
+  input: Pick<IrProgramSourceInput, "checker" | "entrySourceGoal" | "libraryRole" | "guardsKeys">,
 ): SealedFacts | undefined {
+  const { checker, entrySourceGoal } = input;
   const [source, ...others] = sources;
-  if (libraryRole || !source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
+  if (input.libraryRole || input.guardsKeys || !source || others.length > 0 || !mayHaveSealed(source, checker))
+    return undefined;
   const assumptions = { isCompiled: true, isScript: entrySourceGoal === "script" || undefined };
   const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, assumptions);
   const facts = known && sealedFacts(source, known);

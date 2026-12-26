@@ -413,6 +413,8 @@ const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-arguments",
   "js.object.create-array",
   ...OWN_KEY_LIST_CONTRACTS,
+  "js.object.built-ins",
+  "js.object.built-in-keys",
   "js.object.regexp-exec",
   "js.object.string-split",
   "js.object.regexp-split",
@@ -517,6 +519,22 @@ const pinnedMembers =
         ...methods(prototype, "computed", always),
       ];
     });
+  };
+/**
+ * (#9545) `pinned` without the legacy statics of %RegExp% where the program cannot reach %RegExp% itself: `input` is a
+ * common name, and a realm that holds one records each match.
+ */
+const withoutUnreachedStatics =
+  (pinned: ReturnType<typeof pinnedMembers>): ReturnType<typeof pinnedMembers> =>
+  (uses, named) => {
+    const ids = pinned(uses, named);
+    const reached =
+      named.has(REGEXP_ID) ||
+      uses.some(
+        ({ feature, constantKey }) =>
+          constantKey === "constructor" || (constantKey === undefined && COMPUTED_KEY_CONTRACTS.has(feature)),
+      );
+    return reached ? ids : ids.filter((id) => !REGEXP_LEGACY_STATIC_IDS.includes(id));
   };
 /**
  * (#8121) The iterator helpers a key of the program reaches on %IteratorPrototype%, which both iterator families' chains
@@ -744,6 +762,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set([
       ...REGEXP_CREATING,
       "js.object.shared-regexp",
+      "js.object.set-regexp-input",
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
       "js.object.regexp-global",
@@ -753,18 +772,20 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
-    pinned: pinnedMembers([
-      {
-        name: "RegExp",
-        creates: (use) => REGEXP_CREATING.has(use.feature),
-        always: ["exec"],
-      },
-      {
-        name: "RegExp",
-        creates: (use) => ["js.object.try-regexp-test", "js.object.own-regexp-method"].includes(use.feature),
-        always: ["test", "exec"],
-      },
-    ]),
+    pinned: withoutUnreachedStatics(
+      pinnedMembers([
+        {
+          name: "RegExp",
+          creates: (use) => REGEXP_CREATING.has(use.feature),
+          always: ["exec"],
+        },
+        {
+          name: "RegExp",
+          creates: (use) => ["js.object.try-regexp-test", "js.object.own-regexp-method"].includes(use.feature),
+          always: ["test", "exec"],
+        },
+      ]),
+    ),
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
