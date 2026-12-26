@@ -78,3 +78,7 @@ no abstract operation. It now names `OrdinaryObjectCreate`, the task it makes; n
 
 The guard for built-in objects that lack a well-known symbol's property left `dynamic-member-access.ts`, which was at its
 size limit, for a module of its own, `dynamic-unheld-symbol-owners.ts`.
+
+The merge queue found two lost ES5 files, `throw/S12.13_A2_T6.js` and `try/S12.14_A18_T6.js`: a program that names `parseInt` and
+calls its own method `eval` compares the callee with `%eval%`, which no family of `native-realm-requirements.ts` held. It is
+now a member beside `parseInt`.
