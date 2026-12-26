@@ -93,6 +93,8 @@ function requestReader(): (numbers: readonly number[]) => Wire[] {
         return { o: content };
       case TAG.function:
         return { f: content };
+      case TAG.listener:
+        return { l: value() as number };
       case TAG.error:
         return { e: value() as unknown as readonly [string, string, boolean] };
       case TAG.bytes:

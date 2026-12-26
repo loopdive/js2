@@ -24,6 +24,7 @@ export interface LiteralTableSlots {
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
+  readonly boxNumber?: number;
   readonly undefinedValue?: number;
   readonly stringWrapper?: number;
   readonly createWithPrototype: number;
@@ -52,7 +53,9 @@ function descriptorIndex(
   if (!load && !(fields && d.undefinedValue !== undefined && match(value, d.undefinedValue))) return;
   // A field may save the value for reuse by a later initializer. Only
   // a fresh literal can move a cell read before the first definition.
-  const extra = fields ? next?.op === "local.tee" && next.index !== owner : next?.op === "record.get";
+  const extra = fields
+    ? next?.op === "local.tee" && next.index !== owner
+    : next?.op === "record.get" || (d.boxNumber !== undefined && match(next, d.boxNumber));
   return valueAt + (extra ? 2 : 1);
 }
 
@@ -86,7 +89,7 @@ function prefix(mod: Module, d: LiteralTableSlots, ops: NeutralInstr[], start: n
     entries.push({ text, key, value: ops.slice(end + 2, word) });
     end = word + 2;
   }
-  if (entries.length >= (fields ? 4 : 2)) return { end, owner: owner.index, entries, size };
+  if (entries.length >= (fields ? 4 : 1)) return { end, owner: owner.index, entries, size };
 }
 
 type Group = NonNullable<ReturnType<typeof prefix>>;

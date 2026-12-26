@@ -117,7 +117,9 @@ const LAYOUTS: Record<string, string[]> = {
 
 describe("#8944 — object flow in the compiler", () => {
   it("lists what the engine has", () => {
-    expect(differences("", ENGINE)).toEqual([]);
+    const { Int8Array: kind } = ENGINE as typeof globalThis;
+    const found = [...differences("", ENGINE), ...differences("%TypedArray%", Object.getPrototypeOf(kind))];
+    expect(found).toEqual([]);
   });
 
   it("gives each constructor fixed fields or the reason why not", () => {

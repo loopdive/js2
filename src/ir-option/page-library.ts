@@ -7,6 +7,7 @@ import {
   EXCHANGE_CALL,
   KEPT_TEXT,
   NEXT,
+  operation,
   OPERATIONS,
   REPLY,
   SEND,
@@ -21,6 +22,7 @@ import {
   TEXT_CALLS,
   VALUE_BRIDGE_PREFIX as B,
 } from "../shared/contracts/value-bridge-abi.js";
+import { INSTANCES, LISTENERS, probes, PROTOTYPE, STATICS, SUBCLASSES } from "./page-classes.js";
 
 /** A name that is a method on some of the page's objects only is a property: its value may be a method. */
 export type MemberKind = "method" | "property";
@@ -30,14 +32,11 @@ export const CALLED_BY_PAGE = `${B}call_back`;
 /** The library's export that holds the page's global `name`. */
 export const pageGlobal = (name: string): string => `${B}page_${name}`;
 
-/** An operation as the program sends it. */
-const operation = (name: (typeof OPERATIONS)[number]): number => OPERATIONS.indexOf(name);
-
 function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
   if (kind === "method") return `  ${name}(...args) { return run(${operation("call")}, this, ${key}, args); }`;
   return `  get ${name}() { return ask(${operation("get")}, this.${B}id, ${key}, []); }
-  set ${name}(value) { ask(${operation("set")}, this.${B}id, ${key}, [toPage(value)]); }`;
+  set ${name}(value) { assign(this, ${key}, value); }`;
 }
 
 const accessors = (members: PageNames["members"]): string =>
@@ -51,27 +50,25 @@ export interface PageNames {
   readonly members: ReadonlyMap<string, MemberKind>;
   /** The realm's globals that the program reads as members of its window, such as `window.Math`. */
   readonly realm: ReadonlySet<string>;
+  /** What the program reads of the page's classes themselves, such as `Node.ELEMENT_NODE`. */
+  readonly statics: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The members that the program looks for in the prototypes of the page's classes, with the names of the classes. */
+  readonly probed: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The page's globals that the program may read as members of `globalThis`. */
+  readonly mirrored: ReadonlySet<string>;
   readonly parts: ReadonlySet<LibraryPart>;
 }
 
 /** What only some programs need of the library, because each part brings much of the realm along. */
-export type LibraryPart = "classes" | "prototypes" | "promises" | "bytes" | "names";
-
-/** The page's errors arrive as the program's, but for the class that only the page has. */
-const CLASSES = {
-  method: `  Object.defineProperty(member, Symbol.hasInstance, {
-    value: (value) => value instanceof PageObject
-      ? ask(${operation("instance")}, object.${B}id, name, [toPage(value)])
-      : name === "DOMException" && value instanceof Error && value.${B}dom === true,
-  });
-`,
-  error: `  if (dom) Object.defineProperty(error, "${B}dom", { value: true });
-`,
-};
-
-/** All classes of the page share one prototype here, which has the members of them all. */
-const PROTOTYPE = `  member.prototype = PageObject.prototype;
-`;
+export type LibraryPart =
+  | "classes"
+  | "statics"
+  | "subclasses"
+  | "prototypes"
+  | "promises"
+  | "bytes"
+  | "names"
+  | "listeners";
 
 const PROMISES = `    case ${TAG.promise}:
       return new Promise((...settle) => ask(${operation("settle")}, value.content, "", settle.map(toPage)));
@@ -220,23 +217,30 @@ function valueFrom(head) {
 }
 ${parts.has("bytes") ? BYTES.helpers : SKIPPED_BYTES}`;
 
+/** A class of the program may have members with the names of the page's. */
+const ADDED_BY_CLASS = `function isAdded(target, key) {
+  for (let at = target; at !== PageObject.prototype; at = Object.getPrototypeOf(at))
+    if (Object.hasOwn(at, key)) return true;
+  return false;
+}`;
+
 /**
  * How a program finds the page's members by their names. The names that it writes out are accessors, which cost nothing
  * else. One that has a name only at run time asks the page about each, through a proxy.
  */
 const OBJECTS = {
-  byWrittenName: (members: PageNames["members"]): string => `
+  byWrittenName: (accessors: string): string => `
 class PageObject {
   constructor(id) { this.${B}id = id; }
-${accessors(members)}
+${accessors}
 }
 
 const pageObject = (id) => new PageObject(id);
 `,
-  byAnyName: (members: PageNames["members"], parts: PageNames["parts"]): string => `
+  byAnyName: (members: PageNames["members"], accessors: string, isExtended: boolean): string => `
 class PageObject {
   constructor(id) { Object.defineProperty(this, "${B}id", { value: id }); }
-${parts.has("prototypes") ? accessors(members) : ""}
+${accessors}
 }
 
 /** The names that are written out, as far as they are known: whether each is a method. */
@@ -256,7 +260,10 @@ function methodNamed(name) {
 
 /** Whether the page has no say about \`key\`: the program added it, it is a symbol, or every object has the same. */
 const isKept = (target, key) =>
-  typeof key === "symbol" || (key in target && ((key !== "toString" && !written.has(key)) || Object.hasOwn(target, key)));
+  typeof key === "symbol" || (key in target && ((key !== "toString" && !written.has(key)) || isAdded(target, key)));
+
+/** Whether the program gave \`key\` to the object${isExtended ? " or to the class it wrote for it" : ""}. */
+${isExtended ? ADDED_BY_CLASS : "const isAdded = Object.hasOwn;"}
 
 const askAbout = (operation, target, key) => ask(operation, target.${B}id, key, []);
 
@@ -271,7 +278,7 @@ const traps = {
     return written.get(key) && !isStore(target) ? methodNamed(key) : askAbout(${operation("get")}, target, key);
   },
   set(target, key, value, receiver) {
-    const isOfPage = !isKept(target, key) && (written.get(key) === false || askAbout(${operation("takes")}, target, key));
+    const isOfPage = !isKept(target, key) && ((written.get(key) === false && !isOwn(value)) || askAbout(${operation("takes")}, target, key));
     if (!isOfPage) return Reflect.set(target, key, value, receiver);
     ask(${operation("set")}, target.${B}id, key, [toPage(value)]);
     return true;
@@ -291,12 +298,38 @@ const pageObject = (id) => new Proxy(new PageObject(id), traps);
 `,
 };
 
+/** Values of the page that a program reads by the name of `globalThis` or of a variable that holds it. */
+const mirror = (names: ReadonlySet<string>): string => `
+for (const name of ${JSON.stringify([...names])}) {
+  const value = ask(${operation("global")}, 0, name, []);
+  if (value !== undefined && !(name in globalThis)) globalThis[name] = value;
+}
+`;
+
 /** (#9699) Read when the program asks for it: a program may lack the global that it asks its window for. */
 const windowGlobal = (name: string): string =>
   `Object.defineProperty(objectOf(${WINDOW}), "${name}", { configurable: true, get: () => ${name} });`;
 
-export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
-${parts.has("names") ? OBJECTS.byAnyName(members, parts) : OBJECTS.byWrittenName(members)}
+export function pageLibrary({ globals, members: used, realm, statics, probed, mirrored, parts }: PageNames): string {
+  const when = (part: LibraryPart, text: string, otherwise = ""): string => (parts.has(part) ? text : otherwise);
+  const isExtended = parts.has("subclasses");
+  // The program's `define` stands for the registry's.
+  const members = new Map([...used].filter(([name]) => !(isExtended && name === "define")));
+  const prototype = accessors(members) + when("subclasses", SUBCLASSES.define);
+  const hasPrototypes = isExtended || parts.has("prototypes");
+  const memberSetup = [
+    when("classes", INSTANCES.member),
+    when("statics", STATICS.member),
+    hasPrototypes ? PROTOTYPE : "",
+  ].join("");
+  const helpers = [
+    when("classes", INSTANCES.helper),
+    when("statics", STATICS.helper(statics)),
+    when("subclasses", SUBCLASSES.helper(memberSetup)),
+    when("listeners", LISTENERS.helper),
+  ].join("");
+  return `
+${parts.has("names") ? OBJECTS.byAnyName(members, hasPrototypes ? prototype : "", isExtended) : OBJECTS.byWrittenName(prototype)}
 
 ${LINE(parts)}
 const objects = [];
@@ -304,18 +337,30 @@ const functions = [];
 const numbers = new Map();
 
 function run(operation, object, name, args) {
-  const value = exchange(operation, object.${B}id, name, args.map(toPage));
-${parts.has("bytes") ? BYTES.written : ""}  return fromPage(value);
+${when("listeners", LISTENERS.options)}  const value = exchange(operation, object.${B}id, name, args.map(toPage));
+${when("bytes", BYTES.written)}  return fromPage(value);
+}
+
+/** Whether \`value\` is an object of the program, which the page can only copy. */
+const isOwn = (value) => typeof value === "object" && value !== null && !(value instanceof PageObject);
+
+/** An object under a name that the page's object does not have stays the program's own, and the same. */
+function assign(object, name, value) {
+  const id = object.${B}id;
+  const isOfPage = id !== undefined && (!isOwn(value) || ask(${operation("takes")}, id, name, []));
+  if (isOfPage) ask(${operation("set")}, id, name, [toPage(value)]);
+  else Object.defineProperty(object, name, { value, writable: true, enumerable: true, configurable: true });
 }
 
 /** A function of the page, which may be a class. */
 function method(object, name) {
-  const member = function (...args) {
-    return run(new.target ? ${operation("new")} : ${operation("call")}, object, name, args);
+${when("subclasses", SUBCLASSES.element)}  const member = function (...args) {
+    const value = run(new.target ? ${operation("new")} : ${operation("call")}, object, name, args);
+    return ${when("subclasses", SUBCLASSES.result, "value")};
   };
-${parts.has("classes") ? CLASSES.method : ""}${parts.has("prototypes") ? PROTOTYPE : ""}  return member;
+${memberSetup}  return member;
 }
-
+${helpers}
 function objectOf(id) {
   return (objects[id] ??= pageObject(id));
 }
@@ -336,7 +381,7 @@ function toPage(value) {
   if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(toPage);
   if (value instanceof Error) return new Tagged(${TAG.error}, [String(value.name), String(value.message), false]);
-${parts.has("bytes") ? BYTES.toPage : ""}  return new Tagged(${TAG.record}, Object.keys(value).flatMap((key) => [key, toPage(value[key])]));
+${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}  return new Tagged(${TAG.record}, Object.keys(value).flatMap((key) => [key, toPage(value[key])]));
 }
 
 function recordOf(entries) {
@@ -350,18 +395,18 @@ const errors = { TypeError, RangeError, SyntaxError };
 function errorOf([name, message, dom]) {
   const error = new (errors[name] ?? Error)(String(message));
   if (error.name !== name) error.name = name;
-${parts.has("classes") ? CLASSES.error : ""}  return error;
+${when("classes", INSTANCES.error)}  return error;
 }
 
 /** A value that \`read\` got, as the program knows it. */
 function fromPage(value) {
   if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(fromPage);
-${parts.has("bytes") ? BYTES.fromPage : ""}  switch (value.tag) {
+${when("bytes", BYTES.fromPage)}  switch (value.tag) {
     case ${TAG.method}: return method(objectOf(value.content[0]), value.content[1]);
     case ${TAG.function}: return functions[value.content];
     case ${TAG.error}: return errorOf(value.content);
-${parts.has("promises") ? PROMISES : ""}    case ${TAG.record}: return recordOf(value.content);
+${when("promises", PROMISES)}    case ${TAG.record}: return recordOf(value.content);
   }
   throw new TypeError("The IR path does not take this value from the page yet");
 }
@@ -396,14 +441,15 @@ function exchange(operation, object, name, values) {
 
 ${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
 ${[...realm].map(windowGlobal).join("\n")}
-
+${mirrored.size > 0 ? mirror(mirrored) : ""}${probed.size > 0 ? probes(probed) : ""}
 function ${RUN_REALM_JOBS}() {}
 
 /** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${CALLED_BY_PAGE}(number) {
   try {
     const [self, ...args] = ask(${operation("arguments")}, 0, "", []);
-    const answer = functions[number].apply(self, args);
+    const called = functions[number];
+    const answer = ${when("listeners", LISTENERS.called, "called.apply(self, args)")};
     // The page takes no object of the program as an answer.
     ask(${operation("answer")}, 0, "", [toPage(typeof answer === "object" ? undefined : answer)]);
   } catch (error) {
@@ -413,3 +459,4 @@ export function ${CALLED_BY_PAGE}(number) {
   }
 }
 `;
+}
