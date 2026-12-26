@@ -8,7 +8,7 @@ import {
   isoDateTimeToString,
 } from "./iso-format.js";
 import type { ZonedDateTimeSlots } from "./slots.js";
-import { formatOffsetTimeZoneIdentifier, getISODateTimeFor, getOffsetNanosecondsFor } from "./time-zone.js";
+import { formatOffsetAt, getISODateTimeFor } from "./time-zone.js";
 
 export type ShowTimeZone = "auto" | "never" | "critical";
 export type ShowOffset = "auto" | "never";
@@ -30,7 +30,7 @@ export function temporalZonedDateTimeToString(
 ): string {
   const { epochNanoseconds, timeZone, calendar } = zoned;
   const { isoDate, time } = getISODateTimeFor(timeZone, epochNanoseconds);
-  const offset = shown.offset === "never" ? "" : formatOffsetTimeZoneIdentifier(getOffsetNanosecondsFor(timeZone));
+  const offset = shown.offset === "never" ? "" : formatOffsetAt(timeZone, epochNanoseconds);
   const flag = shown.timeZoneName === "critical" ? "!" : "";
   const annotation = shown.timeZoneName === "never" ? "" : `[${flag}${timeZone}]`;
   const dateTime = isoDateTimeToString(isoDate, time, precision);

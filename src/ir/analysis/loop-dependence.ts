@@ -73,7 +73,7 @@ export function jammableNest(outer: IrInstrForLoop, copies: number, facts: SlotF
   const nest: Nest = { outer, inner, counter, innerCounter: countedLoopOf(inner, facts), written, facts };
   if (!consistsOfJammable(nest) || !slotsStartAfresh(nest)) return undefined;
   const variance = varianceOf(nest);
-  if (!runsAlike(inner, variance.varies)) return undefined;
+  if (!runsAlike(inner, variance.varies) || usesTest(outer, variance.varies)) return undefined;
   if (!lastCopyDecides(variance.ownSlots, nest)) return undefined;
   const accesses = accessesOf(nest);
   const jammable = elementsAreApart(accesses, copies, nest) && isWorthwhile(accesses, variance.ownSlots, nest);
@@ -99,9 +99,13 @@ function consistsOfJammable({ outer, inner, counter }: Nest): boolean {
   const counts = [...outer.cond, ...outer.update].every((instr) =>
     instr.kind === "slot.write" ? instr.slotIndex === counter.slot : instr.result !== null && instr.kind !== "if",
   );
-  const tested = new Set(outer.cond.map((instr) => instr.result));
-  const usesTest = outer.body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
-  return known && counts && !usesTest && size <= MAX_INSTRUCTIONS;
+  return known && counts && size <= MAX_INSTRUCTIONS;
+}
+
+/** The outer condition computes for the last iteration of a group what the others would need of their own. */
+function usesTest({ cond, body }: IrInstrForLoop, varies: (instr: IrInstr) => boolean): boolean {
+  const tested = new Set(cond.filter(varies).map((instr) => instr.result));
+  return body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
 }
 
 /**
@@ -171,7 +175,7 @@ function varianceOf({ outer, inner, counter }: Nest): Pick<JammableNest, "ownSlo
     });
     return nested || collectUses(instr).some((value) => values.has(value));
   };
-  const parts = outer.body.flatMap((instr) => (instr === inner ? partsOf(inner) : [instr]));
+  const parts = [...outer.cond, ...outer.body.flatMap((instr) => (instr === inner ? partsOf(inner) : [instr]))];
   let known: number;
   do {
     known = values.size + ownSlots.size;
@@ -222,7 +226,7 @@ function accessesOf({ outer, inner, counter, innerCounter, written, facts }: Nes
   };
   const formOf = affineForms(facts, termOf);
   const accesses: VecAccess[] = [];
-  for (const instr of outer.body) {
+  for (const instr of [...outer.cond, ...outer.body]) {
     const inInner = instr === inner;
     for (const part of inInner ? partsOf(inner) : [instr]) {
       forEachInstrDeep(part, (access) => {

@@ -848,7 +848,11 @@ function operands(
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
-          absentSymbolIds: absentSymbolIds(row.id),
+          // (#9537) A Symbol key the realm stored and does not find is one the program deleted.
+          absentSymbolIds: [
+            ...absentSymbolIds(row.id),
+            ...row.properties.flatMap(({ key }) => (typeof key === "number" ? [key] : [])),
+          ],
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];

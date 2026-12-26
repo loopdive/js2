@@ -17,6 +17,7 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
+import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
 import {
   ownRegExpMethodBody,
   ownRegExpProtocol,
@@ -25,13 +26,14 @@ import {
 } from "./native-regexp-own-protocol.js";
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
+import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import {
-  fillMathRandom,
-  MATH_RANDOM_ROWS,
-  reserveMathRandom,
-  type MathRandomReservations,
-} from "./native-math-random.js";
+  fillStatefulNumbers,
+  reserveStatefulNumbers,
+  STATEFUL_NUMBER_ROWS,
+  type StatefulNumberReservations,
+} from "./native-stateful-numbers.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -91,7 +93,6 @@ import {
   buildSourceKeyPathUnresolved,
   sourceObjectCreate,
   type SourceObjectCreateOperands,
-  type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
@@ -119,7 +120,6 @@ import {
   buildScannerLookaheadDefinition,
   type CursorMode,
 } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
-import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildRegExpLiteralReplaceProbe } from "../../../runtime/wasmgc/values/regexp-literal-replace-probe.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
@@ -258,6 +258,7 @@ export interface NativeSourceObjectDependencies
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
   readonly regexpShared?: ReturnType<typeof reserveSharedRegExpLiterals>;
+  readonly regexpLegacy?: NativeRealmRegExpLegacy;
   /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
   readonly toBoolean?: FunctionReservation;
   readonly falseBoolean?: GlobalReservation;
@@ -311,6 +312,10 @@ const wrapperMethodMessage = (kind: string, method: string) =>
 const wrapperKinds = (d: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) =>
   realmWrapperOperands(tx, d, stringLayout(tx, d.kernel).anyStrTypeIdx);
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
+/** A function of the module's types where the signature names one. */
+export type DeclaredSignature =
+  | Signature
+  | ((dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => Signature);
 /** (#7354 O1) Descriptor-reading adapters share one ToPropertyDescriptor function. */
 interface RecordHelpers {
   readonly toPropertyDescriptor: FuncHandle;
@@ -333,10 +338,7 @@ type Body = (
  */
 interface OwnHelper {
   readonly name: string;
-  /** A function of the module's types where the signature names one. */
-  readonly signature:
-    | Signature
-    | ((dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => Signature);
+  readonly signature: DeclaredSignature;
   readonly needs?: readonly OwnHelper[];
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
@@ -521,7 +523,7 @@ function asciiCursorBody(
 export type NativeSourceObjectRow = Row;
 type Row =
   | {
-      readonly signature: Signature;
+      readonly signature: DeclaredSignature;
       readonly body: Body;
       /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
       readonly readsDescriptors?: true;
@@ -620,6 +622,9 @@ const ROWS = {
   "js.object.shared-regexp": {
     binds: ({ regexpShared }) => regexpShared?.shared ?? fail("missing shared RegExps"),
     literals: ["lastIndex"],
+  },
+  "js.object.set-regexp-input": {
+    binds: ({ regexpLegacy }) => regexpLegacy?.setInput ?? fail("missing RegExp.input"),
   },
   // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
   // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
@@ -744,7 +749,7 @@ const ROWS = {
   ...PAGE_ROWS,
   ...TEXT_COPY_ROWS,
   ...SYSTEM_ROWS,
-  ...MATH_RANDOM_ROWS,
+  ...STATEFUL_NUMBER_ROWS,
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
@@ -776,11 +781,7 @@ const ROWS = {
     EXTERNREF,
     ["charCodeAt", "slice"],
   ),
-  "js.object.string-char-code-at": {
-    signature: { params: [EXTERNREF, I32], results: [F64] },
-    body: ({ kernel, flatten }, tx) =>
-      buildStringCharCodeAtDefinition(stringLayout(tx, kernel), flatten.flatten.handle, true),
-  },
+  ...STRING_UNIT_ROWS,
   "js.object.string-index-of": STRING_INDEX_OF,
   "js.object.string-split": {
     signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
@@ -1222,8 +1223,8 @@ interface Owner {
   /** (#9239) The writer of plain data (`native-json-plain.ts`), when the program calls `js.object.json-plain-text`. */
   readonly jsonPlain?: ReturnType<typeof reserveJsonPlainWriter>;
   readonly casing?: ReturnType<typeof reserveStringCase>;
-  /** (#8402) The Math.random generator and its state, when the program calls `js.object.math-random`. */
-  readonly random?: MathRandomReservations;
+  /** (#8402) The Math.random generator and (#9537) the clock, each when the program calls it. */
+  readonly statefulNumbers: StatefulNumberReservations;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -1247,22 +1248,21 @@ export function reserveNativeSourceObjectResources(
   features: readonly OrdinaryObjectRuntimeFeature[],
   dependencies: NativeSourceObjectDependencies,
 ): NativeSourceObjectReservations {
+  const reserve = (key: string, signature: DeclaredSignature): FunctionReservation => {
+    const { params, results } = typeof signature === "function" ? signature(dependencies, tx) : signature;
+    return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+  };
   const served = [...new Set(features)]
     .filter(isServed)
     .sort()
     .map((feature) => {
       const key = servedKey(realmKey, feature);
       const row: Row = ROWS[feature];
-      const token =
-        "binds" in row
-          ? row.binds(dependencies)
-          : tx.reserveFunction(key, key, { params: [...row.signature.params], results: [...row.signature.results] });
+      const token = "binds" in row ? row.binds(dependencies) : reserve(key, row.signature);
       return Object.freeze({ feature, key, token });
     });
   const reserveHelper = (name: keyof typeof RECORD_SIGNATURES) => {
-    const key = realmKey + ":source-objects:helper:" + name;
-    const { params, results } = RECORD_SIGNATURES[name];
-    return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+    return reserve(realmKey + ":source-objects:helper:" + name, RECORD_SIGNATURES[name]);
   };
   const readsDescriptors = features.some(nativeSourceObjectReadsDescriptor);
   if (readsDescriptors && !dependencies.toBoolean) fail("descriptor conversion requires the planned ToBoolean");
@@ -1272,10 +1272,7 @@ export function reserveNativeSourceObjectResources(
     const listed = helpers.get(helper);
     if (listed !== undefined) return listed;
     helper.needs?.forEach(reserveOwn);
-    const key = realmKey + ":source-objects:helper:" + helper.name;
-    const { signature } = helper;
-    const { params, results } = typeof signature === "function" ? signature(dependencies, tx) : signature;
-    const token = tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+    const token = reserve(realmKey + ":source-objects:helper:" + helper.name, helper.signature);
     helpers.set(helper, token);
     return token;
   };
@@ -1299,8 +1296,8 @@ export function reserveNativeSourceObjectResources(
   if (jsonPlain) own.set("js.object.json-plain-text", [jsonPlain.functions.text]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
-  const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
-  if (random) own.set("js.object.math-random", [random.next]);
+  const statefulNumbers = reserveStatefulNumbers(tx, realmKey, features);
+  for (const { feature, next } of statefulNumbers) own.set(feature, [next]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
@@ -1310,7 +1307,7 @@ export function reserveNativeSourceObjectResources(
     json,
     jsonPlain,
     casing,
-    random,
+    statefulNumbers,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -1327,14 +1324,14 @@ const ownedHelpers = ({
   json,
   jsonPlain,
   casing,
-  random,
+  statefulNumbers,
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
   ...(json ? Object.values(json.f) : []),
   ...(jsonPlain ? Object.values(jsonPlain.functions) : []),
   ...(casing?.functions ?? []),
-  ...(random ? [random.next] : []),
+  ...statefulNumbers.map(({ next }) => next),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
 ];
 /** Physical types allocated only by the requested JSON and String algorithms. */
@@ -1344,8 +1341,8 @@ export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: Na
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { casing, random } = requireOwner(tx, pack);
-  return [...(casing?.globals.map(({ token }) => token) ?? []), ...(random ? [random.state] : [])];
+  const { casing, statefulNumbers } = requireOwner(tx, pack);
+  return [...(casing?.globals.map(({ token }) => token) ?? []), ...statefulNumbers.map(({ state }) => state)];
 }
 
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
@@ -1382,7 +1379,7 @@ export function fillNativeSourceObjectResources(
     const key = literalKey(tx, owner.dependencies)(TO_JSON);
     fillJsonPlainWriter(tx, owner.jsonPlain, owner.dependencies, key, numberToString);
   }
-  if (owner.random) fillMathRandom(tx, owner.random);
+  fillStatefulNumbers(tx, owner.statefulNumbers);
   for (const [helper, token] of owner.helpers) {
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
     const definition = helper.body(owner.dependencies, tx, needs, lowerLibrary);
