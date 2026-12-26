@@ -2,6 +2,7 @@
 
 import type {
   InvocationContextSlots,
+  CopyingConcatSlots,
   LiteralStringEqualitySlots,
   RealmCopySlots,
 } from "../wasm/model/module-records.js";
@@ -32,6 +33,7 @@ export interface WasmModule {
   invocationContext?: InvocationContextSlots;
   realmCopies?: RealmCopySlots;
   literalStringEquality?: LiteralStringEqualitySlots;
+  copyingConcat?: CopyingConcatSlots;
   /** (#8773) Exports only JavaScript reads, which sees an `externref` and an `anyref` alike. */
   javaScriptExports?: ReadonlySet<string>;
   types: TypeDef[];

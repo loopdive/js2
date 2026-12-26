@@ -95,6 +95,8 @@ import {
   BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_IDS,
   BUFFER_TRANSFER_METHODS,
+  IMMUTABLE_BUFFER_IDS,
+  IMMUTABLE_BUFFER_METHODS,
   NAMED_BUFFER_ACCESSORS,
   NAMED_BUFFER_GETTER_IDS,
   DATA_VIEW_METHODS,
@@ -529,7 +531,12 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(
     WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
   ),
-  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer],
+  "ArrayBuffer.prototype": [
+    "slice",
+    ...BUFFER_TRANSFER_METHODS,
+    BUFFER_RESIZE_METHODS.ArrayBuffer,
+    ...IMMUTABLE_BUFFER_METHODS,
+  ],
   "SharedArrayBuffer.prototype": ["slice", BUFFER_RESIZE_METHODS.SharedArrayBuffer],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
@@ -1852,12 +1859,18 @@ const BUFFER_RESIZES = {
   ArrayBuffer: [BUFFER_RESIZE_METHODS.ArrayBuffer, 1, ["ToIndex", "HostResizeArrayBuffer"]],
   SharedArrayBuffer: [BUFFER_RESIZE_METHODS.SharedArrayBuffer, 1, ["ToIndex", "HostGrowSharedArrayBuffer"]],
 } as const satisfies Record<string, Method>;
+const IMMUTABLE_GETTER_ID = bufferGetterId("ArrayBuffer", "immutable");
 /** (#8571) §25.1.6.7-8: ArrayBufferCopyAndDetach, whose length argument is optional. */
 const BUFFER_TRANSFERS: readonly Method[] = BUFFER_TRANSFER_METHODS.map((name) => [
   name,
   0,
   ["ToIndex", "ArrayBufferCopyAndDetach"],
 ]);
+/** (#9725) The two whose answer is an immutable buffer (ES2027). */
+const IMMUTABLE_BUFFERS: readonly Method[] = [
+  ["transferToImmutable", 0, ["ToIndex", "ArrayBufferCopyAndDetach"]],
+  ["sliceToImmutable", 2, ["ToClampedIndex", "AllocateImmutableArrayBuffer"]],
+];
 const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   name,
   TYPED_ARRAY_STATIC_LENGTHS[name],
@@ -2030,7 +2043,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bufferRows(
       "ArrayBuffer",
       { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
-      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZES.ArrayBuffer],
+      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZES.ArrayBuffer, ...IMMUTABLE_BUFFERS],
     ),
     ...bufferRows(
       "DataView",
@@ -2186,7 +2199,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer.prototype", "slice"),
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
-  ...NAMED_BUFFER_GETTER_IDS,
+  ...NAMED_BUFFER_GETTER_IDS.filter((id) => id !== IMMUTABLE_GETTER_ID),
   realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHODS.ArrayBuffer),
   ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.
@@ -2221,6 +2234,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   PROTO_SETTER_ID,
   DATE_TO_PRIMITIVE_ID,
   throwTypeError,
+  // (#9725) Appended, so no earlier selector moves.
+  ...IMMUTABLE_BUFFER_IDS,
+  IMMUTABLE_GETTER_ID,
   // (#9445) The second %RegExp% selector certifies that the source reads none of its legacy statics.
   REGEXP_ID,
   // (#8791) %IteratorPrototype%[Symbol.dispose] and its async sibling.

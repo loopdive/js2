@@ -100,6 +100,7 @@ import {
   type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
+  IMMUTABLE_BUFFER_METHODS,
   MAX_BYTE_LENGTH_KEY,
   holdsWaiters,
 } from "../program/builtin-prototype-keys.js";
@@ -648,6 +649,10 @@ const entryFacts = (
     yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
   });
 
+/** A literal key calls a String method that takes a pattern too (`s["match"](…)`). */
+const namesPatternMethod = (memberNames: ReadonlySet<string>): boolean =>
+  [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -900,9 +905,7 @@ export function programObjects(
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
   const symbolMethods = regexpSymbolMethods(sourceFiles, namesSymbol, realmFamilies.has("proxy"));
-  // A literal key calls a String method too (`s["match"](…)`).
-  const readsPatternMethod = [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
-  const mayCallOnString = callsStringMethods || readsPatternMethod || wrappers.has("String");
+  const mayCallOnString = callsStringMethods || namesPatternMethod(memberNames) || wrappers.has("String");
   reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbolMethods);
   // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
   // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
@@ -937,6 +940,7 @@ export function programObjects(
       delegatesYield,
       ...iterators,
       resizableBuffers,
+      immutableBuffers: IMMUTABLE_BUFFER_METHODS.some((name) => identifiers.has(name) || methodValues.has(name)),
       derivedClasses,
       readsDescriptors,
       globalNames: globalNames === "all",
