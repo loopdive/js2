@@ -44,7 +44,7 @@ import { knownClosureOf } from "../../shared/known-closures.js";
 import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
-import type { IrFunction } from "../core/nodes.js";
+import type { IrFunction, IrFuncRef } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { destructuredValue, isDecoratorCode, passedOn } from "./value-destinations.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
@@ -805,6 +805,7 @@ export function programDynamicContracts(
     sharedFunctionFallback,
     identity,
     propertyReadBase,
+    realmCode,
     moduleExports,
     sealedFacts,
   }: {
@@ -815,6 +816,8 @@ export function programDynamicContracts(
     readonly sharedFunctionFallback?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
+    /** (#9218) `LegalizationProgram.realmCode`. */
+    readonly realmCode?: IrFuncRef;
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
     readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "bodies">;
@@ -984,6 +987,7 @@ export function programDynamicContracts(
       observesNewTarget: costs.observesNewTarget,
       omitsFunctionSource: input.omitsFunctionSource,
       makesRealms: makesRealms(sourceFiles),
+      realmCode,
       guardsKeys: input.guardsKeys,
       freezesBuiltIns: input.freezesBuiltIns || libraryFreezesBuiltIns(sourceFiles),
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
@@ -1004,7 +1008,7 @@ export function programDynamicContracts(
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,
-    templateSites: functionObjects ? templateSites(ownStartup, identity.moduleInitUnitIdBySourceFile) : [],
+    templateSites: functionObjects ? templateSites(own, identity.moduleInitUnitIdBySourceFile) : [],
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
     parameter: (declaration, place) => arrayType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
@@ -1278,6 +1282,8 @@ function landsInCarrier(
     // (#8329) A member closure is no unit `landingReturns` could name: its contract's result is the carrier.
     return owner !== undefined && (landsReturn(owner) || isMemberClosure(owner));
   }
+  // (#9670) A generator hands each value on in the carrier. The checker types the place from where the generator goes.
+  if (ts.isYieldExpression(parent)) return true;
   // An arrow's concise body is its returned value.
   if (ts.isArrowFunction(parent)) return landsReturn(parent);
   if (carrierArgument(value, checker, carries)) return true;

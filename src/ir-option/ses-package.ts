@@ -4,6 +4,7 @@
  * package itself needs a compiler at run time, so an installed one is not read.
  */
 import { isNonReferenceName } from "../shared/binding-writes.js";
+import { isJsonFileModule } from "../shared/contracts/typed-module.js";
 import { SES_MODULES, SES_PACKAGE } from "../shared/contracts/ses-package.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
@@ -57,8 +58,12 @@ interface SesImport {
 const isOfPackage = (specifier: string): boolean =>
   specifier === SES_PACKAGE || specifier.startsWith(`${SES_PACKAGE}/`);
 
+/** What a file that imports the package contains; few others do, so few are parsed for it. */
+const QUOTED_PACKAGE = new RegExp(`["'\`]${SES_PACKAGE}["'\`/]`);
+
 function importsOf(name: string, text: string): SesImport[] {
-  if (!text.includes(SES_PACKAGE)) return [];
+  // (#9681) A JSON module imports nothing, and its text here is not what TypeScript expects under its name.
+  if (!QUOTED_PACKAGE.test(text) || isJsonFileModule(name)) return [];
   const imports: SesImport[] = [];
   const add = (specifier: ts.Node | undefined, isCall: boolean): void => {
     if (specifier && ts.isStringLiteralLike(specifier) && isOfPackage(specifier.text))

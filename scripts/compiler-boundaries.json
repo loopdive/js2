@@ -414,6 +414,7 @@
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
         "src/backend/wasmgc/program/realm-copies.ts",
+        "src/backend/wasmgc/program/realm-of.ts",
         "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/tail-frames.ts",
@@ -3270,6 +3271,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/realm-copies.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/realm-of.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -8654,6 +8660,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/construction-failure.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-bound-construction.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -8982,6 +8993,45 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "The realm's built-in caller lifted into module-init (#7557): it names the ir-program helper its body is legalized from, so it cannot be ir-core; clean once builder.ts and identity.ts are, moving with module-init-chunk-lowering's frontend half."
+    },
+    {
+      "path": "src/ir/realm/realm-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "Finds the function of the texts a program gives another realm (#9218) in the entry's TS source; clean once planning-identity.ts is."
+    },
+    {
+      "path": "src/ir/realm/realm-code-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "Writes the code a program gives another realm as text (#9218); clean once the scope and realm-entry queries it asks under src/ir are."
+    },
+    {
+      "path": "src/ir/realm/realm-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "Finds the texts a program gives another realm (#9218); clean once literal-field-name.ts is."
+    },
+    {
+      "path": "src/ir/program/dynamic-realm-code.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/default-prototype-family.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-default-prototype.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/realm/realm-entry.ts",

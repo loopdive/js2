@@ -876,6 +876,7 @@ function operands(
     lookup: pack.functions.lookup.handle,
     arrayIndex: pack.functions.arrayIndex.handle,
     ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
+    ...(pack.requests.requirements.makesRealms && { makesRealms: true as const }),
     isExtensible: pack.functions.isExtensible.handle,
     ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
     ...(pack.requests.requirements.brandsBuiltIns && { brandsBuiltIns: true as const }),
