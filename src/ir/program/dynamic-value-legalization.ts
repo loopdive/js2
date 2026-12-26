@@ -29,6 +29,7 @@ import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
  * non-null singleton, so the two stay apart under strict equality and the `undefined` probe.
  */
+import { definitionsOf } from "../analysis/value-ranges.js";
 import { irValueTypes, numberInBox } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import {
@@ -285,7 +286,6 @@ import {
   type ChainBuilders,
   conversionBuilders,
   knownKinds,
-  valueDefinitions,
   type AbortSite,
 } from "./dynamic-value-chains.js";
 import {
@@ -528,7 +528,8 @@ export function legalizeDynamicValues(
 ): IrFunction {
   if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
-  const definitions = valueDefinitions(fn);
+  // `directStringCalls` adds the values it defines.
+  const definitions = new Map(definitionsOf(fn));
   const admitted = admittedKinds(program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const uses = valueUses(fn, definitions, program, boxedNumber);
@@ -812,7 +813,7 @@ export function refuseUnadmittedThrows(fn: IrFunction): void {
       });
   if (throws.length === 0) return;
   const types = irValueTypes(fn);
-  const definitions = valueDefinitions(fn);
+  const definitions = definitionsOf(fn);
   for (const value of throws)
     if (carrierKindOf(value, types, definitions) === undefined)
       gap(`throw of a value outside the dynamic carrier's kinds (${unadmittedValue(value, types, definitions)})`);

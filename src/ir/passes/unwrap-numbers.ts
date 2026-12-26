@@ -9,9 +9,10 @@
  */
 import { leastFixpoint } from "../analysis/least-fixpoint.js";
 import { isNumberBox, slotAccesses } from "../analysis/number-homes.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrIf, IrValueId } from "../nodes.js";
-import { valueDefinitions, type PreparedValues } from "../program/prepared-value-flow.js";
+import type { PreparedValues } from "../program/prepared-value-flow.js";
 import { F64, intrinsicOf, NewValues } from "./new-values.js";
 import { rewriteBlocks, withArmValues } from "./rewriting.js";
 
@@ -57,7 +58,7 @@ function knownNumbers({ fn, types, kindsOf }: PreparedValues) {
   const { slots, reads, writes } = slotAccesses(fn);
   for (const { slotIndex, value } of writes) if (!isNumber(value)) slots.delete(slotIndex);
   for (const [value, slot] of reads) if (!isNumber(value)) slots.delete(slot);
-  const definitions = valueDefinitions(fn);
+  const definitions = definitionsOf(fn);
   const takesBox = leastFixpoint((home: IrInstrIf | number): boolean => {
     const values =
       typeof home === "number"
