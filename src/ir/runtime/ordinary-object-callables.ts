@@ -29,6 +29,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 const EXTERNAL: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
 const FLAGS: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+const STRING: IrType = Object.freeze({ kind: "string" });
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
 function declaration(
@@ -440,6 +441,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#9545) Makes a string what `RegExp.input` answers until the next match.
+  "js.object.set-regexp-input": declaration("js.object.set-regexp-input", [EXTERNAL], [EXTERNAL]),
   // (#7727) IsExtensible and PreventExtensions of an ordinary or function object; SetIntegrityLevel and
   // TestIntegrityLevel, frozen when the i32 is 1, sealed when 0 (`object-static-bodies.ts`).
   "js.object.is-extensible": declaration("js.object.is-extensible", [EXTERNAL], [BOOLEAN]),
@@ -476,6 +479,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, FLAGS, FLAGS], [EXTERNAL]),
   // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
   "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
+  // (#9242) ToString of a Number and the Number itself, in the default format of the locale `en-US`.
+  "js.object.number-locale-text": declaration("js.object.number-locale-text", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
     "js.object.scan-ascii-word",
     [
@@ -590,7 +595,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
     [],
   ),
-  "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [EXTERNAL, I32], [FLAGS]),
+  "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [STRING, I32], [FLAGS]),
+  // (#9133) What the read consists of (`read-flat-strings.ts`): is the string flat, the flat one with its characters,
+  // and the unit of a flat string at one of its indices.
+  "js.object.string-is-flat": declaration("js.object.string-is-flat", [STRING], [BOOLEAN]),
+  "js.object.string-flatten": declaration("js.object.string-flatten", [STRING], [STRING]),
+  "js.object.flat-string-unit": declaration("js.object.flat-string-unit", [STRING, I32], [I32]),
   "js.object.string-index-of": declaration("js.object.string-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   "js.object.string-primitive-index": declaration("js.object.string-primitive-index", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.regexp-split": declaration("js.object.regexp-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),

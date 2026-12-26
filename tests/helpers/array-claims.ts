@@ -46,7 +46,7 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
     allowJs: true,
   });
   const known = knownTypes(entryFile, checker, { isCompiled: true, isScript: true });
-  const arrays = provenArrays(entryFile, known);
+  const arrays = provenArrays(known);
   const wrong = new Set<string>();
   const makers: string[] = [];
   const ofNumbers: string[] = [];

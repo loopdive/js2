@@ -262,7 +262,8 @@ it.each([false, true])(
     const other = b.emitCall(irUnitFuncRef(target), [input], i32);
     const caller = finish(b, b.emitBinary("i32.and", known, other, i32));
     const ops = specialize(caller, [target, inc], profile);
-    expect(ops.filter((i) => i.kind === "call").map((i) => i.target)).toEqual([irUnitFuncRef(inc), irUnitFuncRef(inc)]);
+    // Callees come first (#9110), so `inc` is in the copy already.
+    expect(ops.some((i) => i.kind === "call")).toBe(false);
     const last = ops.at(-1);
     expect(ops.filter((i) => i.kind === "const" && i.value.kind === "i32").map((i) => i.result)).toEqual([
       last?.kind === "binary" ? last.lhs : -1,
@@ -356,8 +357,10 @@ it.each([false, true])(
     call(unknown);
     const ops = specialize(finish(b, positive), [target, identity], profile);
     expect(ops.filter((i) => i.kind === "intrinsic" && i.id === "js.value.is_number")).toHaveLength(3);
-    expect(ops.filter((i) => i.kind === "call")).toHaveLength(4);
-    expect(ops.filter((i) => i.kind === "const" && i.value.kind === "i32")).toMatchObject([{ value: { value: 1 } }]);
+    expect(ops.some((i) => i.kind === "call")).toBe(false);
+    expect(ops.filter((i) => i.kind === "const" && i.value.kind === "bool")).toMatchObject([
+      { value: { value: true } },
+    ]);
   },
 );
 it("never treats a generic carrier bitwise result as an authenticated Number", () => {

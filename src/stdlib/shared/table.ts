@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8843 — the tables of ./locale-data.ts. A table is one text, because a compiled program pays more for an object with a
-// property for each entry. Keys with the same value stand together: `,key,key,=value;`.
-import { sliceText } from "../shared/intrinsics.js";
-import { append, positionOf } from "./intrinsics.js";
+// #8843 — tables of data, as in ../intl/locale-data.ts. A table is one text, because a compiled program pays more for an
+// object with a property for each entry. Keys with the same value stand together: `,key,key,=value;`.
+import { append, positionOf, sliceText } from "./intrinsics.js";
 
 /** The value of `key` in `table`, or the empty text. */
 export function lookup(table: string, key: string): string {
