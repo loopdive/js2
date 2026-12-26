@@ -42,15 +42,14 @@ export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): 
 
 /**
  * §10.2.11 step 26 binds the formals left to right, so an expression in a parameter (a default, or a pattern
- * element's key or default) that names a binding not yet initialized, its own included, reads it in its TDZ: a
- * ReferenceError. In a dynamic entry a direct identifier default can throw at exactly that step.
- * Nested reads still need expression-level tracking and remain a refusal.
+ * element's key or default) that names one of the `uninitialized`, its own name included, reads it in its TDZ: a
+ * ReferenceError. In a dynamic entry a direct identifier default can throw at exactly that step (`direct`).
  */
 function readsParameterInTdz(
   parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
+  uninitialized: Set<string>,
   direct?: Map<ts.Node, string>,
 ): boolean {
-  const uninitialized = parameterNames(parameters);
   return parameters.some((parameter) => {
     const { name, initializer: init } = parameter;
     if (direct && ts.isIdentifier(name) && init && ts.isIdentifier(init) && uninitialized.has(init.text)) {
@@ -62,16 +61,46 @@ function readsParameterInTdz(
   });
 }
 
-/** Record direct defaults for dynamic entries. Refuse every unhandled TDZ read before binding. */
-export function refuseParameterTdzReads(
+/** What the reads that a parameter list makes of its parameters before their binding need. */
+export interface TdzReads {
+  /** The parameter each direct default names. */
+  readonly defaults: ReadonlyMap<ts.Node, string>;
+  /** (#9742) The parameters that live in a cell from the list's start on, which each read of them checks. */
+  readonly checked: ReadonlySet<ts.ParameterDeclaration>;
+}
+
+/** What the TDZ reads of a dynamic entry need; every read that is not handled is refused before binding. */
+export function parameterTdzReads(
   parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
   funcName: string,
   dynamic = false,
-): ReadonlyMap<ts.Node, string> {
-  const direct = new Map<ts.Node, string>();
-  if (readsParameterInTdz(parameters, dynamic ? direct : undefined))
+): TdzReads {
+  const reads = dynamic ? dynamicTdzReads(parameters as readonly ts.ParameterDeclaration[]) : undefined;
+  if (reads ? reads.refused : readsParameterInTdz(parameters, parameterNames(parameters)))
     demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
-  return direct;
+  return reads ?? { defaults: new Map(), checked: new Set() };
+}
+
+export const entryBinding = (
+  parameter: ts.ParameterDeclaration,
+  rawValue: IrValueId,
+  type: IrType,
+  { defaults }: TdzReads,
+): PendingParameterBinding => ({ parameter, rawValue, type, tdzDefault: defaults.get(parameter) });
+
+/** The same for an all-dynamic function, whose named parameters are `checked` where nothing writes them. */
+function dynamicTdzReads(parameters: readonly ts.ParameterDeclaration[]): TdzReads & { readonly refused: boolean } {
+  const checked = new Set(
+    parameters.filter(
+      ({ name, parent }) =>
+        ts.isIdentifier(name) &&
+        readsParameterInTdz(parameters, new Set([name.text]), new Map()) &&
+        !writesAny([name.text], [...parameters, (parent as ts.FunctionLikeDeclaration).body!]),
+    ),
+  );
+  const defaults = new Map<ts.Node, string>();
+  const pending = parameterNames(parameters.filter((parameter) => !checked.has(parameter)));
+  return { defaults, checked, refused: readsParameterInTdz(parameters, pending, defaults) };
 }
 
 /**
@@ -99,10 +128,15 @@ function listClosureSharesWrittenParameter(parameters: readonly ts.ParameterDecl
   };
   parameters.forEach(capture);
   const shared = [...parameterNames(parameters)].filter((name) => captured.has(name));
+  return shared.length > 0 && writesAny(shared, [...parameters, body]);
+}
+
+/** Whether code of `nodes` writes a binding of one of the `names`. */
+function writesAny(names: readonly string[], nodes: readonly ts.Node[]): boolean {
   const writes = (node: ts.Node): boolean =>
-    identifierWritesOf(node).some((write) => shared.includes(write.target.text)) ||
-    (ts.forEachChild(node, (child) => writes(child) || undefined) ?? false);
-  return shared.length > 0 && [...parameters, body].some(writes);
+    identifierWritesOf(node).some((write) => names.includes(write.target.text)) ||
+    ts.forEachChild(node, writes) === true;
+  return nodes.some(writes);
 }
 
 /**
@@ -115,7 +149,7 @@ export function entryBindingRefusal(
   body: ts.Block,
 ): string | undefined {
   if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
-  if (readsParameterInTdz(parameters, new Map())) return "a parameter that reads a binding in its TDZ";
+  if (dynamicTdzReads(parameters).refused) return "a parameter that reads a binding in its TDZ";
   if (listClosureSharesWrittenParameter(parameters, body))
     return "a closure in its parameters that shares a written parameter";
   return declaresOverNonSimpleParameters(parameters, body.statements.filter(isFunctionLocalDeclaration))

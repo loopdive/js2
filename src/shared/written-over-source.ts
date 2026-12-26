@@ -53,6 +53,13 @@ const MARKED_TEXT = new RegExp(
   `^(?:(?:(?:async )?function\\*?|get|set|class) |function [^]*?\\{\\n)/\\*${TEXT_MARK}([^*]*)\\*/`,
 );
 
+/** The place of a {@link textMark} in `node`; undefined for a function without that keyword, which has none. */
+export function placeOfTextMark(node: ts.Node): number | undefined {
+  if (!ts.isFunctionDeclaration(node) && !ts.isFunctionExpression(node) && !ts.isClassLike(node)) return undefined;
+  const head = /^(?:(?:async )?function\*?|class)/.exec(node.getText());
+  return head ? node.getStart() + head[0].length : undefined;
+}
+
 const writtenOver = new WeakMap<ts.SourceFile, WrittenOver>();
 
 export function markWrittenOver(files: readonly ts.SourceFile[], byName: ReadonlyMap<string, WrittenOver>): void {

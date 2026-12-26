@@ -5,12 +5,12 @@
  */
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
-import { applyEdits, insertion, textMark, type TextEdit } from "../../shared/written-over-source.js";
+import { applyEdits, insertion, placeOfTextMark, textMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
-import { arrowBodyOf, runInPlace } from "./inlined-text.js";
+import { arrowBodyOf, runInPlace, siteOfRun } from "./inlined-text.js";
 import { INVALID_TEXT } from "./invalid-text.js";
 import {
   evalTextSite,
@@ -41,7 +41,7 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
     const before = edits.length;
     const mark =
       (ts.isFunctionLike(node) || ts.isClassLike(node)) && !(kind === "function" && node === file.statements[0]);
-    const place = mark ? placeOfMark(node) : undefined;
+    const place = mark ? placeOfTextMark(node) : undefined;
     if (mark && place === undefined) return;
     const written = ts.isCallExpression(node) ? writtenEval(node, holders, rewrite) : undefined;
     const literal = respelledOctal(node);
@@ -52,13 +52,6 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
   };
   visit(file);
   return applyEdits(head + text, edits).slice(head.length);
-}
-
-/** The end of `function`, `function*` or `class`, for the mark of what the function answers as its text. */
-function placeOfMark(node: ts.Node): number | undefined {
-  if (!ts.isFunctionDeclaration(node) && !ts.isFunctionExpression(node) && !ts.isClassLike(node)) return undefined;
-  const head = /^(?:(?:async )?function\*?|class)/.exec(node.getText());
-  return head ? node.getStart() + head[0].length : undefined;
 }
 
 function writtenEval(call: ts.CallExpression, holders: ReadonlySet<string>, rewrite: EvalRewrite): string | undefined {
@@ -104,7 +97,12 @@ function runOf(
   const own = evalTextSite(call, direct, text);
   if (own && !(direct && asksCaller(text)) && rejectsEvalSite(call, own)) return INVALID_TEXT;
   const site =
-    own && evalTextSite(call, direct, withOwnEvals(text, rewrite, own.script.evalIsStrict ? "strict" : undefined));
+    own &&
+    siteOfRun(
+      call,
+      evalTextSite(call, direct, withOwnEvals(text, rewrite, own.script.evalIsStrict ? "strict" : undefined)),
+      rewrite,
+    );
   if (!site || !isValidEvalSite(site)) return undefined;
   const { varNames, blockFunctionNames } = site.names;
   return site.script.evalIsStrict || varNames.size + blockFunctionNames.size === 0 ? run(site) : undefined;

@@ -4,15 +4,18 @@
  * (§10.2.11 step 20): every closure of the parameters and the body sees them, but only once the eval ran, which it does
  * where the argument is missing. Until then their names mean what they mean around the function.
  *
- * Each gets a binding of its own and one that says whether the eval ran, in front of the parameters from the first
- * default on: `(a, b = D)` becomes `(a, ...{ ran, own, 0: b = D })`. A read of the name outside the text chooses.
+ * Each gets a binding of its own and one that says whether the eval ran, in front of the parameters from the first one
+ * that runs code on: `(a, b = D)` becomes `(a, ...{ ran, own, 0: b = D })`. A pattern before the first default counts for
+ * the function's `length`, so it takes its argument from a parameter in its place: `({ [K]: a })` becomes
+ * `(p, ...{ ran, own, p: { [K]: a } = p })`. A read of the name outside the text chooses.
  */
 import { isDeclaredLocalName, isNonReferenceName, isStoredInto } from "../../shared/binding-writes.js";
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { applyEdits, insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
-import { bindsBelow, functionBodyBinds } from "../analysis/ast-scope.js";
-import type { EvalRewrite } from "./eval-rewrite.js";
+import { bindsBelow, namesBoundInBody, resolvesBelowScript } from "../analysis/ast-scope.js";
+import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
+import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval } from "./eval-value-calls.js";
 import { declaredNames } from "./eval-name-places.js";
 import { findUse, namesDynamicCode } from "./run-texts.js";
@@ -36,7 +39,7 @@ const ranName = (name: string): string => `${WRITTEN_NAME_PREFIX}ran_${name}`;
 export function parameterVars(
   call: ts.CallExpression,
   site: EvalTextSite,
-  { holders }: EvalRewrite,
+  rewrite: EvalRewrite,
 ): ParameterVars | undefined {
   const owner = callerScope(call);
   const parameter = ts.findAncestor(call, ts.isParameter);
@@ -44,9 +47,12 @@ export function parameterVars(
   const { declared, functions } = declaredNames(site);
   if (functions.size > 0) return undefined;
   const names = [...declared];
-  const reads = names.map((name) => readsOutside(owner, call, name, holders));
-  if (!reads.every((found) => found !== undefined) || reads.every(({ length }) => length === 0)) return undefined;
-  if (showsNames(site.script.sourceFile) || !mayBeOnePattern(owner, parameter)) return undefined;
+  const reads = names.map((name) => readsOutside(owner, call, name, rewrite));
+  if (!reads.every((found) => found !== undefined)) return undefined;
+  const inBody = namesBoundInBody(owner);
+  // The text's own code keeps its `var`s, but not where the body has others of their names.
+  if (reads.every((found) => found.length === 0) && !names.some((name) => inBody.includes(name))) return undefined;
+  if (showsNames(site.script.sourceFile) || !mayBeOnePattern(owner)) return undefined;
   return { owner, names, reads: reads.flat() };
 }
 
@@ -91,13 +97,18 @@ export const parameterVarEdits = (all: readonly ParameterVars[]): readonly TextE
 /** The edits that give the parameters of `owner` the bindings. */
 function listEdits(owner: ts.FunctionLikeDeclaration, names: readonly string[]): readonly TextEdit[] {
   const { parameters } = owner;
+  const patterns = parameters.slice(firstCode(owner), firstDefault(owner));
   const elements = listElements(owner);
   const rest = restPattern(parameters.at(-1)!);
   return [
     insertion(
-      parameters[firstDefault(owner)]!.getStart(),
-      `...{ ${names.flatMap((name) => [ranName(name), ownName(name)]).join(", ")}, `,
+      parameters[firstCode(owner)]!.getStart(),
+      `${patterns.map((_, index) => `${parameterName(index)}, `).join("")}...{ ${names.flatMap((name) => [ranName(name), ownName(name)]).join(", ")}, `,
     ),
+    ...patterns.flatMap((parameter, index) => [
+      insertion(parameter.getStart(), `${parameterName(index)}: `),
+      insertion(parameter.end, ` = ${parameterName(index)}`),
+    ]),
     ...elements.map((element, index) => insertion(element.getStart(), `${index}: `)),
     ...(rest
       ? [
@@ -112,28 +123,36 @@ function listEdits(owner: ts.FunctionLikeDeclaration, names: readonly string[]):
 const restPattern = ({ dotDotDotToken, name }: ts.ParameterDeclaration): ts.ArrayBindingPattern | undefined =>
   dotDotDotToken && ts.isArrayBindingPattern(name) ? name : undefined;
 
+const parameterName = (index: number): string => `${WRITTEN_NAME_PREFIX}parameter_${index}`;
+
 /** The parameters before it make the function's `length`. */
-const firstDefault = ({ parameters }: ts.FunctionLikeDeclaration): number =>
-  parameters.findIndex(({ initializer, dotDotDotToken }) => initializer || dotDotDotToken);
+function firstDefault({ parameters }: ts.FunctionLikeDeclaration): number {
+  const first = parameters.findIndex(endsExpectedArguments);
+  return first < 0 ? parameters.length : first;
+}
+
+/** The first parameter that is more than a name. */
+const firstCode = ({ parameters }: ts.FunctionLikeDeclaration): number =>
+  parameters.findIndex((parameter) => endsExpectedArguments(parameter) || !ts.isIdentifier(parameter.name));
 
 /** What takes the arguments from the first default on: the parameters and the elements of a rest pattern. */
 function listElements(
   owner: ts.FunctionLikeDeclaration,
 ): readonly (ts.ParameterDeclaration | ts.ArrayBindingElement)[] {
   const listed = owner.parameters.slice(firstDefault(owner));
-  const rest = restPattern(listed.at(-1)!);
+  const rest = listed.length > 0 && restPattern(listed.at(-1)!);
   return rest ? [...listed.slice(0, -1), ...rest.elements] : listed;
 }
 
-/** Whether the parameters from `parameter` on may stand in one pattern, which reads an object where they read a list. */
-function mayBeOnePattern(owner: ts.FunctionLikeDeclaration, parameter: ts.ParameterDeclaration): boolean {
-  const first = firstDefault(owner);
-  if (ts.isAccessor(owner) || first < 0 || owner.parameters.indexOf(parameter) < first) return false;
+/** Whether the parameters of `owner` from the first that runs code on may stand in one pattern, which reads an object where they read a list. */
+function mayBeOnePattern(owner: ts.FunctionLikeDeclaration): boolean {
+  if (ts.isAccessor(owner)) return false;
   if (owner.parameters.some(({ type, questionToken, modifiers }) => type || questionToken || modifiers)) return false;
   const takesOne = (element: ts.ParameterDeclaration | ts.ArrayBindingElement) =>
     !ts.isOmittedExpression(element) && !element.dotDotDotToken;
+  // A pattern in front of the first default reads no index of the list.
   const elements = listElements(owner);
-  return elements.length > 0 && elements.every(takesOne) && !mayPatchArrays(owner.getSourceFile());
+  return elements.length === 0 || (elements.every(takesOne) && !mayPatchArrays(owner.getSourceFile()));
 }
 
 /** Whether a missing element, or the iterator of a list, may be the program's own. */
@@ -145,17 +164,19 @@ function readsOutside(
   owner: ts.FunctionLikeDeclaration,
   call: ts.Node,
   name: string,
-  holders: ReadonlySet<string>,
+  rewrite: EvalRewrite,
 ): readonly TextEdit[] | undefined {
-  if (isStoredInto(owner, name)) return undefined;
-  const bodyBinds = functionBodyBinds(owner, owner.body!, name);
+  const bodyBinds = namesBoundInBody(owner).includes(name);
+  if ((bodyBinds ? owner.parameters : [owner]).some((part) => isStoredInto(part, name))) return undefined;
   const reads: TextEdit[] = [];
   const skips = (node: ts.Node): boolean => {
     if (node === call || (bodyBinds && node === owner.body)) return true;
     if (!ts.isIdentifier(node) || node.text !== name || isNonReferenceName(node) || bindsBelow(node, owner))
       return false;
-    if (!isRead(node) || standsInOtherCode(node, owner, holders)) return false;
-    const chosen = `(${ranName(name)} ? ${ownName(name)} : ${name})`;
+    if (!isRead(node) || standsInOtherCode(node, owner, rewrite.holders)) return false;
+    // The checker takes the name for the body's.
+    const outer = bodyBinds && !resolvesBelowScript(node) ? runAtScriptStart(rewrite, name) : name;
+    const chosen = `(${ranName(name)} ? ${ownName(name)} : ${outer})`;
     reads.push({ pos: node.getStart(), end: node.end, text: inPlaceOfName(node, chosen) });
     return true;
   };

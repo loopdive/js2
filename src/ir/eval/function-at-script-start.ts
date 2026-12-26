@@ -17,12 +17,20 @@ import { leavesOwnScope, propertiesBeside } from "./function-text-scope.js";
 import { ABORT } from "./guarded-eval-call.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import { sloppyFunctionCall } from "./sloppy-function-call.js";
+import { declarationOf, withoutTemplates } from "./templates-of-run.js";
 import { hasOtherMeaningInCaller } from "./text-at-call.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /** The function that `Function(…texts)` makes. */
 export const functionOfTexts = (texts: readonly string[], rewrite: EvalRewrite): string =>
-  placedFunction(texts, rewrite) ?? callOfFunction(texts);
+  functionWithTemplates(texts, rewrite) ?? placedFunction(texts, rewrite) ?? callOfFunction(texts);
+
+/** One whose text holds a template stands in the program, which gives each run of `Function` its template objects. */
+function functionWithTemplates(texts: readonly string[], rewrite: EvalRewrite): string | undefined {
+  if (!rewrite.facts.isOnlyScript || !texts.at(-1)?.includes("`")) return undefined;
+  const made = functionOfKeyword("function", texts, rewrite);
+  return made === "error" ? undefined : made;
+}
 
 /** The same for texts that are a guess: undefined where the program has no such function, and cannot refuse them. */
 export const functionOfGuess = (texts: readonly string[], rewrite: EvalRewrite): string | undefined =>
@@ -94,10 +102,12 @@ function functionExpression(
   keyword: FunctionKeyword,
   rewrite: EvalRewrite,
 ): string | undefined {
-  const code = withOwnEvals(declaration.getText(), rewrite, "function");
-  if (hasDirectEval(code)) return undefined;
+  const written = withoutTemplates(withOwnEvals(declaration.getText(), rewrite, "function"), rewrite, "function");
+  if (!written || hasDirectEval(written.text)) return undefined;
   const mark = textMark(sourceTextOfTexts(texts, keyword));
-  return `({ anonymous: ${code.replace(`${keyword} anonymous`, () => `${keyword} ${mark}`)} }).anonymous`;
+  const code = written.text.replace(`${keyword} anonymous`, () => `${keyword} ${mark}`);
+  const made = `({ anonymous: ${code} }).anonymous`;
+  return written.names.length > 0 ? `(() => { ${declarationOf(written)}return ${made}; })()` : made;
 }
 
 /** `texts` whose body has its evals written; undefined where one has no lowering or the parameters hold one. */
