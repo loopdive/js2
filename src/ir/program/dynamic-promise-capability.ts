@@ -14,7 +14,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { getV } from "./dynamic-member-reads.js";
+import { getNamedV } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
@@ -139,9 +139,8 @@ export function capabilityExecutor(
 }
 
 /**
- * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV reads a primitive's `then` off the realm
- * object it reads through ({@link getV}) and throws for `undefined` and `null`; Call throws for a `then` that is
- * no function.
+ * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. Call throws for a `then` that is no
+ * function.
  */
 export function invokeThen(
   b: ObjectStaticBuilders,
@@ -152,11 +151,8 @@ export function invokeThen(
   result: IrValueId,
 ): IrInstr[] {
   const then = b.fresh();
-  const { key, instrs } = namedKey(b, "then");
-  const primitives = b.admitted.filter((kind) => !IS_OBJECT[kind]);
   return [
-    ...instrs,
-    ...getV(b, instr, receiver, { key, name: "then" }, primitives, then),
+    ...getNamedV(b, instr, receiver, "then", then),
     ...callbackCall(b, instr, method, then, receiver, args, result),
   ];
 }

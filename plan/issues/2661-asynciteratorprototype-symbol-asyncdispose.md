@@ -1,7 +1,8 @@
 ---
 id: 2661
 title: "AsyncIteratorPrototype[Symbol.asyncDispose] — explicit-resource-management disposal protocol (7 test262 fails)"
-status: ready
+status: done
+completed: 2026-12-26
 sprint: Backlog
 created: 2026-06-25
 priority: low
@@ -12,7 +13,7 @@ area: codegen, runtime
 language_feature: async-iterators, explicit-resource-management
 goal: spec-completeness
 parent: 1344
-related: [2029]
+related: [2029, 8791]
 test262_bucket: built-ins/AsyncIteratorPrototype
 ---
 
@@ -65,3 +66,7 @@ the symbol registration if both are in flight.
 Low priority (a narrow well-known-method feature, 7 rows). Pick up after the
 #1344 generator state-machine slices and #2029's disposal cluster settle so the
 shared well-known-symbol plumbing is stable.
+
+## Result (2026-12-26)
+
+Done with [#8791](8791-prepared-iterator-prototype-dispose.md) on the standalone IR path; the JS host is parked.
