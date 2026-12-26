@@ -22,6 +22,7 @@ import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-m
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
+  GLOBALS_HELD_UNSTORED,
   HELD_GLOBALS,
   isObjectPrototypeName,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
@@ -968,7 +969,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
-  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS.values()) named.add(id);
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of GLOBALS_HELD_UNSTORED) named.add(id);
   for (const name of globalNamesOf(program.startup)?.stored ?? []) named.add(HELD_GLOBALS.get(name)!.id);
   // A presence test of a conversion method needs the root's own property, also where nothing reads its value. Its proof
   // of absence tells it from the `js.object.has` ToPrimitive makes itself.
