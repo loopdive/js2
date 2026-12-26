@@ -5,6 +5,7 @@ import { usesSuperProperty } from "../objects/super-syntax.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
+import { isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { isPrivateNameReference, privateNameDeclaration } from "../../shared/private-names.js";
 import { argumentsObjectOwner, collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { Encoding } from "../analysis/encoding.js";
@@ -282,7 +283,7 @@ export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, chec
     const privateName = isPrivateNameReference(node) && privateNameDeclaration(node);
     if (privateName && !declaredInside(privateName.members[0]!, fn))
       referenced.add(classRecordName(privateName.declaringClass));
-    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
+    if (ts.isIdentifier(node) && !isNonReferenceName(node) && !isPropertyKeyName(node)) {
       // (#8900) No declaration binds an arguments object, so its owner tells whether it is `fn`'s, or an outer one's.
       const owner = node.text === "arguments" ? argumentsObjectOwner(node) : undefined;
       if (owner) {
@@ -380,7 +381,7 @@ function inheritedNames(fn: CapturingFunction, resolver: IrFromAstResolver | und
 }
 
 /**
- * Walk a closure / nested-function's parameter initializers and body, collecting identifiers that
+ * Walk a closure / nested-function's parameters and body, collecting identifiers that
  * reference outer-scope `local` bindings. Classifies each capture as
  * mutable (the body OR the outer writes to it) or read-only.
  *
@@ -400,8 +401,10 @@ export function analyseClosureCaptures(
     for (const name of collectPatternBindingNames(p.name)) ownParams.add(name);
   }
 
-  const roots: ts.Node[] = fn.parameters.flatMap((p) => (p.initializer ? [p.initializer] : []));
-  if (fn.body) roots.push(fn.body);
+  // A pattern has code of its own: the defaults of its elements and its computed keys.
+  const roots = [...fn.parameters.flatMap(({ name, initializer }) => [name, initializer]), fn.body].filter(
+    (root) => root !== undefined,
+  );
   return codeCaptures(
     { owner: fn, roots, ownParams, inherited: inheritedNames(fn, host.resolver) },
     host,

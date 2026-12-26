@@ -4,7 +4,7 @@
 // built-in's object, whose [[Prototype]] is new.target's `prototype` (the class's, or a further subclass's): its
 // internal slots, its own properties, the built-in's argument count rules and its species agree with node. Each compile takes
 // seconds, so the sub-checks are batched.
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());

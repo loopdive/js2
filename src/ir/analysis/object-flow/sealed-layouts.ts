@@ -4,7 +4,6 @@
 // calls, before anything is lowered. An object qualifies where the file names every use of its properties and no code
 // outside the file gets it, so nothing can tell its fields from the properties of an ordinary object.
 import type ts from "typescript";
-import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
@@ -49,6 +48,8 @@ export interface SealedLayouts {
   readonly all: readonly (SealedLayout | Refusal)[];
   /** The same, by what stands for the instances of a constructor. */
   readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
+  /** What stands for the instances that have a layout. */
+  readonly sealed: readonly AbstractObject[];
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
   /** The one function of the file that `value` is. */
@@ -146,6 +147,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   return {
     all: [...layouts.values()],
     ofInstance: layouts,
+    sealed: instances.filter((instance) => layout(instance) !== undefined),
     target: ({ expression }) => functionOf(known.expression(expression))?.origin.at as ts.Node | undefined,
     functionOf,
     typeOf: (expression) => typeOf(known.expression(expression)),

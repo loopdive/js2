@@ -87,7 +87,11 @@ export function calculated(
   const left = numberOf(body, given[0]);
   const right = numberOf(body, given[1]);
   if (left.type === "int" && right.type === "int")
-    return operator === "**" ? power(body, left, right, at) : INT_OPERATIONS[operator](body, left, right);
+    return operator === "**" || operator === "@"
+      ? operator === "@"
+        ? refuse("'@' of numbers is not supported", at)
+        : power(body, left, right, at)
+      : INT_OPERATIONS[operator](body, left, right);
   const float = (id: IrValueId): PythonValue => ({ type: "float", id });
   switch (operator) {
     case "+":
@@ -100,6 +104,8 @@ export function calculated(
       return body.callPrelude("_float_floor_division", float(left.id), float(right.id));
     case "%":
       return body.callPrelude("_float_modulo", float(left.id), float(right.id));
+    case "@":
+      return refuse("'@' of numbers is not supported", at);
     case "**":
       return refuse("'**' is only supported for integers: write a product or math.sqrt", at);
   }
@@ -109,7 +115,7 @@ const BINARY = { "+": "f64.add", "-": "f64.sub", "*": "f64.mul" } as const;
 
 type IntOperation = (body: PythonBody, left: PythonValue, right: PythonValue) => PythonValue;
 
-const INT_OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "**">, IntOperation>> = {
+const INT_OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "**" | "@">, IntOperation>> = {
   "+": (body, left, right) => {
     const [a, b] = [rangeOf(left), rangeOf(right)];
     const id = body.builder.emitBinary("f64.add", left.id, right.id, F64);

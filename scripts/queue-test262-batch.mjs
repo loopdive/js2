@@ -104,12 +104,15 @@ function sleepSync(ms) {
 function runReader(api, root) {
   // A covering run does not stop covering before it completes, and a deferral is final.
   const known = new Map();
-  /** The commit's one queue run; undefined when there is none, or more than one. */
+  /**
+   * The commit's newest queue run. GitHub builds the same commits again when an entry that went ahead leaves the
+   * queue, so a commit can have cancelled runs as well (#9662).
+   */
   function run(commit) {
     const { workflow_runs: runs } = JSON.parse(
       api(root + "/actions/workflows/test262-sharded.yml/runs?event=merge_group&head_sha=" + commit + "&per_page=100"),
     );
-    const exact = runs.filter(
+    const own = runs.filter(
       (r) =>
         r.event === "merge_group" &&
         r.head_sha === commit &&
@@ -117,7 +120,7 @@ function runReader(api, root) {
         r.path === ".github/workflows/test262-sharded.yml" &&
         Number.isSafeInteger(r.id),
     );
-    return exact.length === 1 ? exact[0] : undefined;
+    return own.sort((x, y) => y.id - x.id)[0];
   }
   const jobs = (commit) => readJobs(api, root, run(commit).id);
   function state(commit) {

@@ -9,7 +9,6 @@ import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   assignedIdentifier,
-  hasDynamicScope,
   updatedIdentifier,
   identifierValueSymbol,
   skipOuterExpressions,
