@@ -224,6 +224,13 @@ const ADDED_BY_CLASS = `function isAdded(target, key) {
   return false;
 }`;
 
+/** (#9760) What the program puts into the prototype of the page's classes stands for the page's member. */
+const REPLACED_IN_PROTOTYPE = `const ofPage = Object.getOwnPropertyDescriptors(PageObject.prototype);
+function isReplaced(key) {
+  const now = Object.getOwnPropertyDescriptor(PageObject.prototype, key);
+  return now !== undefined && (now.value !== ofPage[key].value || now.get !== ofPage[key].get);
+}`;
+
 /**
  * How a program finds the page's members by their names. The names that it writes out are accessors, which cost nothing
  * else. One that has a name only at run time asks the page about each, through a proxy.
@@ -260,7 +267,9 @@ function methodNamed(name) {
 
 /** Whether the page has no say about \`key\`: the program added it, it is a symbol, or every object has the same. */
 const isKept = (target, key) =>
-  typeof key === "symbol" || (key in target && ((key !== "toString" && !written.has(key)) || isAdded(target, key)));
+  typeof key === "symbol" ||
+  (key in target && ((key !== "toString" && !written.has(key)) || isAdded(target, key)${accessors ? " || (written.has(key) && isReplaced(key))" : ""}));
+${accessors ? REPLACED_IN_PROTOTYPE : ""}
 
 /** Whether the program gave \`key\` to the object${isExtended ? " or to the class it wrote for it" : ""}. */
 ${isExtended ? ADDED_BY_CLASS : "const isAdded = Object.hasOwn;"}

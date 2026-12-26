@@ -5,7 +5,7 @@
 // have jsdom's page. A test that fails in Node needs what this setup lacks (a window of its own, a package that React
 // does not publish) and says nothing about js2.
 
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,8 +24,8 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GENERATED = join(HERE, ".react-upstream-packages", "generated");
-/** How much text of test files a program takes at most. More would be faster in all, but need too much memory. */
-const PROGRAM_BYTES = 360_000;
+/** How long the modules of a program are together at most. More would be faster in all, but need too much memory. */
+const PROGRAM_LENGTH = 1_900_000;
 const COMPILE_LIMIT_MS = 1_800_000;
 
 async function onPage(run) {
@@ -37,18 +37,26 @@ async function onPage(run) {
   }
 }
 
-/** Test files in their order, as many to a program as `PROGRAM_BYTES` allows. */
-function inPrograms(files, sizeOf) {
+const total = (sizes, counts = () => true) =>
+  [...sizes].reduce((sum, [id, size]) => (counts(id) ? sum + size : sum), 0);
+
+/**
+ * Test files, as many to a program as `PROGRAM_LENGTH` allows, beside others that take about as much of the packages.
+ * @param {Map<string, Map<string, number>>} modulesOf the length of each module that a test file takes, by its name
+ */
+function inPrograms(modulesOf) {
+  const packages = (modules) => total(modules, (id) => !id.startsWith("packages/"));
+  const files = [...modulesOf].sort(([, a], [, b]) => packages(a) - packages(b));
   const programs = [];
-  let room = 0;
-  for (const file of files) {
-    const size = sizeOf(file);
-    if (size > room) {
+  let modules;
+  for (const [file, own] of files) {
+    const joined = new Map([...(modules ?? []), ...own]);
+    if (modules && total(joined) <= PROGRAM_LENGTH) modules = joined;
+    else {
       programs.push([]);
-      room = PROGRAM_BYTES;
+      modules = own;
     }
     programs.at(-1).push(file);
-    room -= size;
   }
   return programs;
 }
@@ -82,18 +90,18 @@ async function runReactJestSuite(name, { quiet = false, only = "" } = {}) {
 
   // A file without a test that can pass here is not worth compiling.
   const runs = [];
-  const scorable = [];
+  const scorable = new Map();
   for (const file of selectedFiles) {
-    const { source } = reactJestProgram([file], setup);
+    const { source, sizes } = reactJestProgram([file], setup);
     const run = await runUpstreamFile(file, async () => ({
       native: await onPage(() => runNative(join(GENERATED, `${basename(file, ".js")}.ts`), source)),
     }));
-    if (passes(run.result.native) > 0) scorable.push(file);
+    if (passes(run.result.native) > 0) scorable.set(file, sizes);
     else runs.push(run);
   }
 
   const programs = [];
-  for (const files of inPrograms(scorable, (file) => statSync(join(suiteRoot, file)).size)) {
+  for (const files of inPrograms(scorable)) {
     const { source } = reactJestProgram(files, setup);
     const label = `${name} program ${programs.length + 1}`;
     const program = await runUpstreamFile(

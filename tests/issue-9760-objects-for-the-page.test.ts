@@ -26,6 +26,17 @@ export function details() {
   addEventListener("sent", (event) => { keys = Object.keys(event.detail).join(); });
   dispatchEvent(new CustomEvent("sent", { detail: new Day("a") }));
   return keys;
+}
+export function replaced() {
+  const input = document.body.appendChild(document.createElement("input"));
+  const prototype = HTMLElement.prototype, { focus } = prototype, name = ["fo", "cus"].join("");
+  let seen = "";
+  prototype.focus = function () { seen += this.localName; };
+  Object.defineProperty(prototype, "offsetHeight", { configurable: true, get: () => 77 });
+  input.focus(); input[name]();
+  prototype.focus = focus;
+  input.focus();
+  return [seen, input.offsetHeight, document.activeElement === input].join();
 }`;
 
 describe.each(["standalone", "linear"] as const)("#9760 objects for the page on %s", (target) => {
@@ -35,5 +46,6 @@ describe.each(["standalone", "linear"] as const)("#9760 objects for the page on 
     const { api } = run(result, {}, new JSDOM(""));
     expect(api.texts!()).toBe("2020-01-01|inherited|own|[object Object]|7|TypeError|RangeError");
     expect(api.details!()).toBe("text");
+    expect(api.replaced!()).toBe("inputinput,77,true");
   });
 });

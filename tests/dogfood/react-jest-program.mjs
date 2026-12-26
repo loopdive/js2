@@ -178,10 +178,15 @@ export function reactJestProgram(files, setup) {
       `__jestModules[${JSON.stringify(graph.shortId(id))}] = { names: ${JSON.stringify(graph.names(id))}, ` +
       `factory: function (module, exports, require, __dirname, Error) {\n${code}\n} };`,
   );
-  // Jest's environment for pages has Node's `Buffer`, which a page has not.
-  const usesBuffer = [...graph.modules.values()].some((code) => /\bBuffer\./.test(code));
+  // Jest's environment for pages has these globals of Node, which a page has not.
+  const nodeGlobals = Object.entries({
+    Buffer: `{ Buffer } from "node:buffer"`,
+    process: `process from "node:process"`,
+  })
+    .filter(([name]) => [...graph.modules.values()].some((code) => new RegExp(`(?<![.\\w])${name}\\.`).test(code)))
+    .map(([, imported]) => `import ${imported};`);
   const source = [
-    ...(usesBuffer ? [`import { Buffer } from "node:buffer";`] : []),
+    ...nodeGlobals,
     UPSTREAM_TEST_SHIM,
     `const __reactBuild = ${JSON.stringify(setup.build)};`,
     REACT_JEST_SHIM,
@@ -192,5 +197,6 @@ export function reactJestProgram(files, setup) {
     `__jestRunFiles(${JSON.stringify(tests.map((id) => graph.shortId(id)))}, ${JSON.stringify(graph.globalsSet())});`,
     UPSTREAM_TEST_EXPORTS,
   ].join("\n");
-  return { source, missing: [...graph.missing].sort() };
+  const sizes = new Map([...graph.modules].map(([id, code]) => [graph.shortId(id), code.length]));
+  return { source, sizes, missing: [...graph.missing].sort() };
 }
