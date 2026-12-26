@@ -5,6 +5,8 @@
  */
 import { emitBinary } from "../emit/binary.js";
 import { RAISED_MARK } from "../frontend/python/lower-statement.js";
+import type { FindModule, SourceFile } from "../frontend/python/staged/program.js";
+import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
 import { printedText } from "../shared/contracts/native-output.js";
 import { compileSourceProgram, type SourceBackend } from "./source-program.js";
@@ -18,6 +20,13 @@ export interface PythonCompileOptions {
 export function compilePython(source: string, { backend, fileName = "main.py" }: PythonCompileOptions): Uint8Array {
   const input = pythonProgram(source, fileName);
   return emitBinary(compileSourceProgram(input, fileName, backend));
+}
+
+/** The program is evaluated: what does not depend on its input runs now, and it can use `torch`. */
+export function compileEvaluatedPython(main: SourceFile, find: FindModule): Uint8Array {
+  const { input, segments, memorySize } = evaluatedProgram(main, find);
+  const module = compileSourceProgram(input, main.name, "wasmgc", memorySize);
+  return emitBinary({ ...module, dataSegments: [...module.dataSegments, ...segments] });
 }
 
 export interface PythonRun {
