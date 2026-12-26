@@ -2,13 +2,13 @@
 "use strict";
 /** The hash functions by the names that OpenSSL knows them by, and the bytes that a caller gives and gets. */
 const { library } = requireBuiltin;
-const { md5 } = library.internalBinding("digests/md5");
-const { ripemd160 } = library.internalBinding("digests/ripemd160");
-const { sha1 } = library.internalBinding("digests/sha1");
-const { sha224, sha256 } = library.internalBinding("digests/sha256");
-const { sha384, sha512, sha512Cut224, sha512Cut256 } = library.internalBinding("digests/sha512");
-const { sha3, shake } = library.internalBinding("digests/keccak");
-const { hashOf } = library.internalBinding("digests/hmac");
+const { md5 } = library.internalBinding("cryptography/md5");
+const { ripemd160 } = library.internalBinding("cryptography/ripemd160");
+const { sha1 } = library.internalBinding("cryptography/sha1");
+const { sha224, sha256 } = library.internalBinding("cryptography/sha256");
+const { sha384, sha512, sha512Cut224, sha512Cut256 } = library.internalBinding("cryptography/sha512");
+const { sha3, shake } = library.internalBinding("cryptography/keccak");
+const { lacking } = library.internalBinding("crypto/bytes");
 
 /** `getHashes()` lists the names; any case will do. */
 const NAMES = [
@@ -32,12 +32,11 @@ const EXTENDABLE = [
   [shake(32, 32), "shake-256 shake256"],
 ];
 /** Those of OpenSSL that js2 lacks: the program hears so by their names. */
-const LACKING = {};
-absent(
-  LACKING,
-  "blake2b-512 blake2b512 blake2s-256 blake2s256 md5-sha1 sm3 rsa-sm3 sm3withrsaencryption sha256-192 sha2-256/192".split(
-    " ",
-  ),
+const LACKING = new Set(
+  [
+    "blake2b-512 blake2b512 blake2s-256 blake2s256 md5-sha1 sm3 rsa-sm3 sm3withrsaencryption sha256-192 sha2-256/192",
+    "keccak-224 keccak-256 keccak-384 keccak-512",
+  ].flatMap((names) => names.split(" ")),
 );
 
 const known = (list, isExtendable) =>
@@ -48,7 +47,7 @@ const byName = new Map(all.map(([name, digest]) => [name.toLowerCase(), digest])
 /** Its `make` begins a hash. */
 function digestNamed(name) {
   const lower = `${name}`.toLowerCase();
-  return byName.get(lower) ?? (Object.hasOwn(LACKING, lower) ? LACKING[lower]() : undefined);
+  return byName.get(lower) ?? (LACKING.has(lower) ? lacking(lower) : undefined);
 }
 
 /** For a derivation, a job or a code: a digest that Node's C++ refuses otherwise. */
@@ -58,4 +57,4 @@ function requireDigest(name) {
   return digest;
 }
 
-module.exports = { hashNames: all.map(([name]) => name).sort(), digestNamed, requireDigest, hashOf };
+module.exports = { hashNames: all.map(([name]) => name).sort(), digestNamed, requireDigest };

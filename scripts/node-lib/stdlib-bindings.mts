@@ -1,18 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** js2's hash functions (`src/stdlib/digests`), on which its global `crypto` stands too, as bindings `digests/<name>`. */
+/** What js2's global `crypto` stands on too (`src/stdlib/cryptography`), as bindings `cryptography/<name>`. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-const DIGESTS = fileURLToPath(new URL("../../src/stdlib/digests/", import.meta.url));
+const STDLIB = fileURLToPath(new URL("../../src/stdlib/", import.meta.url));
+const FOLDER = "cryptography/";
 
-export const digestBindings = (): string[] =>
-  readdirSync(DIGESTS).map((file) => `digests/${file.replace(/\.ts$/, "")}`);
+export const stdlibBindings = (): string[] =>
+  readdirSync(STDLIB + FOLDER)
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => FOLDER + file.slice(0, -".ts".length));
 
-/** The module of the binding `name` as the body of a function: `export` and `import` become what a binding does instead. */
-export function digestBinding(name: string): string | undefined {
-  const path = name.startsWith("digests/") ? `${DIGESTS}${name.slice("digests/".length)}.ts` : undefined;
-  if (path === undefined || !existsSync(path)) return undefined;
+/** The module of js2's part `name` as the body of a function: `export` and `import` become what a binding does instead. */
+export function stdlibBinding(name: string): string | undefined {
+  const path = `${STDLIB}${name.slice("bindings/".length)}.ts`;
+  if (!name.startsWith(`bindings/${FOLDER}`) || !existsSync(path)) return undefined;
   const options = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext };
   const script = ts.transpileModule(readFileSync(path, "utf8"), { compilerOptions: options }).outputText;
   const exported = [...script.matchAll(/^export (?:const|class|function) (\w+)/gm)].map(([, member]) => member);
@@ -20,7 +23,7 @@ export function digestBinding(name: string): string | undefined {
     .replace(/^export (?=const|class|function)/gm, "")
     .replace(
       /^import (\{.*\}) from "\.\/(.+)\.js";$/gm,
-      'const $1 = requireBuiltin.library.internalBinding("digests/$2");',
+      'const $1 = requireBuiltin.library.internalBinding("cryptography/$2");',
     );
   return `"use strict";\n${text}module.exports = { ${exported.join(", ")} };\n`;
 }

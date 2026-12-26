@@ -3,27 +3,17 @@
  * The global `crypto` (Web Cryptography API): (#9387) random values and UUIDs of the host's secure generator, and
  * (#9351) `crypto.subtle` for digests and HMAC, where another algorithm is an error that names it.
  */
-import type { MakeHasher } from "../digests/block-hasher.js";
-import { hashOf, Hmac } from "../digests/hmac.js";
-import { sha1 } from "../digests/sha1.js";
-import { sha256 } from "../digests/sha256.js";
+import type { MakeHasher } from "../cryptography/block-hasher.js";
+import { equalBytes } from "../cryptography/equal-bytes.js";
+import { hashOf, Hmac } from "../cryptography/hmac.js";
+import { fillRandomly } from "../cryptography/random.js";
+import { sha1 } from "../cryptography/sha1.js";
+import { sha256 } from "../cryptography/sha256.js";
 import { DOMException } from "./dom-exception.js";
 import { argumentCount, bytesOf, defineClass, defineGlobal, isObject, OWN } from "./values.js";
 
 /** The most bytes that one call of `getRandomValues` fills. */
 const RANDOM_BYTES = 65536;
-
-/** `RANDOM_CALL` of `shared/contracts/host-random.ts`: 32 random bits. */
-function __js2b_random_bits(): number {
-  return 0;
-}
-
-/** The bits, or an error where no host answers any: anything else would turn into guessable bytes. */
-function randomBits(): number {
-  const bits = __js2b_random_bits();
-  if (Number.isInteger(bits) && bits >= 0 && bits < 2 ** 32) return bits;
-  throw new Error("The host has no secure random numbers");
-}
 
 /** The name of a typed array's class, whatever the program made of its prototype; undefined for any other value. */
 const kindOf = Object.getOwnPropertyDescriptor(
@@ -33,14 +23,6 @@ const kindOf = Object.getOwnPropertyDescriptor(
 
 const isIntegerArray = (value: unknown): value is Uint8Array =>
   /^(Uint|Int|BigInt|BigUint)\d+(Clamped)?Array$/.test(`${kindOf.call(value)}`);
-
-/** Whether both hold the same bytes, in a time that does not tell where they differ. */
-function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let difference = 0;
-  for (let index = 0; index < a.length; index++) difference |= a[index]! ^ b[index]!;
-  return difference === 0;
-}
 
 const hexText = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
@@ -191,11 +173,7 @@ class Crypto {
 
   /** Private, so that a call without its `Crypto` is a TypeError. */
   #fill(bytes: Uint8Array): void {
-    let bits = 0;
-    for (let index = 0; index < bytes.length; index++) {
-      bits = index % 4 === 0 ? randomBits() : bits >>> 8;
-      bytes[index] = bits;
-    }
+    fillRandomly(bytes);
   }
 
   getRandomValues<View extends ArrayBufferView>(array: View): View {

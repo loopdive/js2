@@ -5,17 +5,18 @@
  * keys. Ciphers, signatures, key pairs and certificates are absent, and say so by their names.
  */
 const { library } = requireBuiltin;
-const { hashNames, requireDigest, digestNamed } = library.internalBinding("crypto/digests");
-const { bytesOf, equalBytes, failure } = library.internalBinding("crypto/bytes");
+const { hashNames, requireDigest } = library.internalBinding("crypto/digests");
+const { bytesOf, failure, lacking } = library.internalBinding("crypto/bytes");
 const { Job, ...jobModes } = library.internalBinding("crypto/jobs");
-const { Hmac } = library.internalBinding("digests/hmac");
+const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
+const { Hmac } = library.internalBinding("cryptography/hmac");
 const { randomFillSync, RandomBytesJob, RandomPrimeJob, CheckPrimeJob } = library.internalBinding("crypto/random");
 const [kSignJobModeSign, kSignJobModeVerify] = [0, 1];
 
 /** `crypto.subtle.digest`. */
 class HashJob extends Job {
   constructor(mode, name, data, bits) {
-    const { make } = digestNamed(name);
+    const { make } = requireDigest(name);
     super(mode, () => {
       const hasher = make();
       hasher.update(bytesOf(data));
@@ -39,14 +40,13 @@ class HmacJob extends Job {
 
 const isBytes = (value) => ArrayBuffer.isView(value) || requireBuiltin("internal/util/types").isAnyArrayBuffer(value);
 
-function timingSafeEqual(...buffers) {
-  buffers.slice(0, 2).forEach((buffer, index) => {
-    if (isBytes(buffer)) return;
-    const text = `The "buf${index + 1}" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.`;
-    throw failure(new TypeError(text), "ERR_INVALID_ARG_TYPE");
-  });
-  const [first, second] = buffers.map(bytesOf);
-  if (first.length === second.length) return equalBytes(first, second);
+function timingSafeEqual(first, second) {
+  for (const [name, value] of Object.entries({ buf1: first, buf2: second }))
+    if (!isBytes(value)) {
+      const text = `The "${name}" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.`;
+      throw failure(new TypeError(text), "ERR_INVALID_ARG_TYPE");
+    }
+  if (first.byteLength === second.byteLength) return equalBytes(bytesOf(first), bytesOf(second));
   const refusal = new RangeError("Input buffers must have the same byte length");
   throw failure(refusal, "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH");
 }
@@ -56,12 +56,11 @@ const numbered = (...names) => Object.fromEntries(names.map((name, index) => [na
 
 const checkFlag = (name) => `X509_CHECK_FLAG_${name}`;
 
-/** js2's own certificates do not exist, so none has a member. */
-const createX509CertificateClass = (create) => {
-  class NativeX509Certificate {}
-  absent(NativeX509Certificate.prototype, ["parse"]);
-  return create(NativeX509Certificate);
-};
+class NativeX509Certificate {
+  constructor() {
+    lacking("X509Certificate");
+  }
+}
 
 Object.assign(
   module.exports,
@@ -84,7 +83,7 @@ Object.assign(
     getOpenSSLSecLevelCrypto: () => 1,
     isKeyAlgorithmAvailable: () => false,
     isX509Certificate: () => false,
-    createX509CertificateClass,
+    createX509CertificateClass: (create) => create(NativeX509Certificate),
     secureHeapUsed: () => undefined,
     secureBuffer: (size) => new Uint8Array(size),
   },

@@ -2,8 +2,8 @@
 "use strict";
 /** `Hash` and `Hmac` of Node's C++ (`src/crypto/crypto_hash.cc`, `crypto_hmac.cc`). */
 const { digestNamed, requireDigest } = requireBuiltin.library.internalBinding("crypto/digests");
-const { bytesOf, encoded, failure } = requireBuiltin.library.internalBinding("crypto/bytes");
-const { Hmac: Code } = requireBuiltin.library.internalBinding("digests/hmac");
+const { bytesOf, encoded, failure, lacking } = requireBuiltin.library.internalBinding("crypto/bytes");
+const { Hmac: Code } = requireBuiltin.library.internalBinding("cryptography/hmac");
 
 const isLengthOf = ({ make, isExtendable }, length) => length === undefined || isExtendable || length === make().size;
 
@@ -41,7 +41,7 @@ class Hash extends Hashing {
   /** `source` is the name of a hash function, or a hash to go on with. */
   constructor(source, length, _id, _cache, ...names) {
     super();
-    if (names.length > 0) LACKING.cSHAKE();
+    if (names.length > 0) lacking("cSHAKE");
     const isCopy = source instanceof Hash;
     this.#digest = isCopy ? source.#digest : digestNamed(source);
     if (this.#digest === undefined) throw new Error("Digest method not supported");
@@ -49,8 +49,6 @@ class Hash extends Hashing {
     this.begin(isCopy ? source.copyHasher() : this.#digest.make(), length);
   }
 }
-const LACKING = {};
-absent(LACKING, ["cSHAKE"]);
 
 class Hmac extends Hashing {
   init(name, key) {

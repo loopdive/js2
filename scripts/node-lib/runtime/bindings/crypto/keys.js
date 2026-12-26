@@ -1,19 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 /** Secret keys (`src/crypto/crypto_keys.cc`), and the classes below Node's `KeyObject` and `CryptoKey`. */
-const { bytesOf, equalBytes } = requireBuiltin.library.internalBinding("crypto/bytes");
-const { fill } = requireBuiltin.library.internalBinding("crypto/random");
-const { Job } = requireBuiltin.library.internalBinding("crypto/jobs");
+const { library } = requireBuiltin;
+const { bytesOf, encoded, lacking } = library.internalBinding("crypto/bytes");
+const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
+const { fillRandomly } = library.internalBinding("cryptography/random");
+const { Job, kCryptoJobWebCrypto } = library.internalBinding("crypto/jobs");
 const [kKeyTypeSecret, kKeyTypePublic, kKeyTypePrivate] = [0, 1, 2];
-
-/** What js2 lacks of a key. */
-const LACKING = {};
-absent(LACKING, ["publicOrPrivateKeys"]);
 
 class KeyObjectHandle {
   secret;
   init(type, data) {
-    if (type !== kKeyTypeSecret) LACKING.publicOrPrivateKeys();
+    if (type !== kKeyTypeSecret) lacking("publicOrPrivateKeys");
     this.secret = bytesOf(data).slice();
   }
   getKeyType() {
@@ -23,23 +21,14 @@ class KeyObjectHandle {
     return this.secret.length;
   }
   export() {
-    return requireBuiltin("buffer").Buffer.from(this.secret);
+    // In memory of its own: Node hands its `buffer` out.
+    return encoded(this.secret.slice());
   }
   exportJwk(jwk) {
     return Object.assign(jwk, { kty: "oct", k: this.export().toString("base64url") });
   }
   equals(other) {
     return equalBytes(this.secret, other.secret);
-  }
-}
-
-class SecretKeyGenJob extends Job {
-  constructor(mode, bits) {
-    super(mode, () => {
-      const handle = new KeyObjectHandle();
-      handle.init(kKeyTypeSecret, fill(new Uint8Array(Math.floor(bits / 8))));
-      return handle;
-    });
   }
 }
 
@@ -65,6 +54,32 @@ const cryptoKeys = slotted((handle, algorithm, usages, isExtractable, second, se
   seed,
 ]);
 
+/** The class that Node made of `cryptoKeys.Native` for its own use. */
+let InternalCryptoKey;
+function createCryptoKeyClass(create) {
+  const classes = create(cryptoKeys.Native);
+  [, InternalCryptoKey] = classes;
+  return classes;
+}
+
+/** `bits` random bits, where WebCrypto may ask for less than whole bytes. */
+function randomSecret(bits) {
+  const secret = fillRandomly(new Uint8Array(Math.ceil(bits / 8)));
+  if (bits % 8 !== 0) secret[secret.length - 1] &= 0xff << (8 - (bits % 8));
+  return secret;
+}
+
+class SecretKeyGenJob extends Job {
+  constructor(mode, bits, algorithm, usages, isExtractable) {
+    super(mode, () => {
+      const isWebCrypto = mode === kCryptoJobWebCrypto;
+      const handle = new KeyObjectHandle();
+      handle.init(kKeyTypeSecret, randomSecret(isWebCrypto ? bits : bits - (bits % 8)));
+      return isWebCrypto ? new InternalCryptoKey(handle, algorithm, usages, isExtractable) : handle;
+    });
+  }
+}
+
 module.exports = {
   kKeyTypeSecret,
   kKeyTypePublic,
@@ -74,7 +89,7 @@ module.exports = {
   createNativeKeyObjectClass: (create) => create(keyObjects.Native),
   isKeyObject: keyObjects.isNative,
   getKeyObjectSlots: keyObjects.slots,
-  createCryptoKeyClass: (create) => create(cryptoKeys.Native),
+  createCryptoKeyClass,
   isCryptoKey: cryptoKeys.isNative,
   getCryptoKeySlots: cryptoKeys.slots,
 };

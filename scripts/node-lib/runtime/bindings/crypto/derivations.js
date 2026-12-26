@@ -4,7 +4,8 @@
 const { library } = requireBuiltin;
 const { requireDigest, digestNamed } = library.internalBinding("crypto/digests");
 const { bytesOf, failure } = library.internalBinding("crypto/bytes");
-const { Hmac } = library.internalBinding("digests/hmac");
+const { left } = library.internalBinding("cryptography/block-hasher");
+const { Hmac } = library.internalBinding("cryptography/hmac");
 const { Job } = library.internalBinding("crypto/jobs");
 
 const noBits = () => new Error("Deriving bits failed");
@@ -46,8 +47,6 @@ function hkdf(make, secret, salt, info, length) {
   }
   return key;
 }
-
-const left = (word, by) => (word << by) | (word >>> (32 - by));
 
 /** Salsa20/8 on the 16 words `x`; `before` holds what comes in. */
 function salsa(x, before) {

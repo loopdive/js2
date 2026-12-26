@@ -34,7 +34,7 @@ f416c16a19), 11 or 12 fail for this alone, and many npm packages take a hash or 
 - **Node's files stay the originals**: `lib/crypto.js` and `lib/internal/crypto/*.js`. js2 answers what they ask of
   OpenSSL through `internalBinding("crypto")`, in `scripts/node-lib/runtime/bindings/crypto.js` with one part per concern
   in `bindings/crypto/`.
-- **The hash functions are js2's own**, in TypeScript in `src/stdlib/digests/`: MD5, RIPEMD-160, SHA-1, SHA-2, SHA-3,
+- **The hash functions are js2's own**, in TypeScript in `src/stdlib/cryptography/`: MD5, RIPEMD-160, SHA-1, SHA-2, SHA-3,
   SHAKE and HMAC, all behind one interface `Hasher`. `scripts/node-lib/stdlib-bindings.mts` makes bindings of them.
 - **One implementation**: the global `crypto` of the web platform (#9351) had SHA-1, SHA-256 and HMAC of its own in
   `src/stdlib/web/digests.ts`. It takes the shared ones, and that file goes.
@@ -53,5 +53,14 @@ f416c16a19), 11 or 12 fail for this alone, and many npm packages take a hash or 
 - Ciphers (AES, ChaCha20), key pairs (RSA, EC, Ed25519), signatures, certificates, Diffie-Hellman and Argon2: the names
   are there and throw `js2 does not provide …`.
 - The jobs run on the one thread there is: `pbkdf2` with a callback answers later, but holds the program meanwhile.
+- `webcrypto` of the module is Node's, the global `crypto` is js2's: two objects, and a key of one is none to the other.
+- `crypto.constants.defaultCipherList` is `undefined`: js2 has no TLS.
 - `src/stdlib/web/crypto.ts` offers SHA-1 and SHA-256 only, although SHA-384 and SHA-512 now exist, to keep that library
   small.
+
+## Review
+
+A review with fresh context (2026-12-26) found four wrong answers, all fixed and in the tests: `exportKey` handed out the
+memory that small buffers share, `generateKey` for HMAC answered the inner handle, `checkPrime` with few `checks` let
+composites pass, and a safe prime of 4 or 5 bits was searched for ever. The random and the comparing function, which the
+global `crypto` had as copies, are shared too.

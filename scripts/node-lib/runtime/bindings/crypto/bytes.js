@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-/** What a caller gives as bytes, and the bytes as a caller wants them. */
+/** What the parts of `crypto` share: the bytes a caller gives, the bytes as a caller wants them, and refusals. */
 const known = (encoding) => requireBuiltin("internal/util").normalizeEncoding(encoding);
 
 /** `value` is a view, a buffer, a key, or a text in the encoding `encoding`. */
@@ -17,12 +17,13 @@ function encoded(bytes, encoding) {
   return wanted === undefined ? buffer : buffer.toString(wanted);
 }
 
-function equalBytes(first, second) {
-  let difference = first.length ^ second.length;
-  for (let index = 0; index < first.length; index++) difference |= first[index] ^ second[index];
-  return difference === 0;
-}
-
 const failure = (error, code) => Object.assign(error, { code });
 
-module.exports = { bytesOf, encoded, equalBytes, failure };
+/** Throws that js2 lacks `name`. */
+function lacking(name) {
+  const holder = {};
+  absent(holder, [name]);
+  holder[name]();
+}
+
+module.exports = { bytesOf, encoded, failure, lacking };

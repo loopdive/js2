@@ -4,14 +4,14 @@
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import type { MakeHasher } from "../src/stdlib/digests/block-hasher.js";
-import { hashOf, Hmac } from "../src/stdlib/digests/hmac.js";
-import { sha3, shake } from "../src/stdlib/digests/keccak.js";
-import { md5 } from "../src/stdlib/digests/md5.js";
-import { ripemd160 } from "../src/stdlib/digests/ripemd160.js";
-import { sha1 } from "../src/stdlib/digests/sha1.js";
-import { sha224, sha256 } from "../src/stdlib/digests/sha256.js";
-import { sha384, sha512, sha512Cut224, sha512Cut256 } from "../src/stdlib/digests/sha512.js";
+import type { MakeHasher } from "../src/stdlib/cryptography/block-hasher.js";
+import { hashOf, Hmac } from "../src/stdlib/cryptography/hmac.js";
+import { sha3, shake } from "../src/stdlib/cryptography/keccak.js";
+import { md5 } from "../src/stdlib/cryptography/md5.js";
+import { ripemd160 } from "../src/stdlib/cryptography/ripemd160.js";
+import { sha1 } from "../src/stdlib/cryptography/sha1.js";
+import { sha224, sha256 } from "../src/stdlib/cryptography/sha256.js";
+import { sha384, sha512, sha512Cut224, sha512Cut256 } from "../src/stdlib/cryptography/sha512.js";
 import { outlineOf } from "../src/node-library/outline.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
@@ -77,7 +77,7 @@ it("#9689 a cut file keeps the class that gives a variable its value", () => {
 
 const PROGRAM = `
 import {
-  checkPrimeSync, createHash, createHmac, createSecretKey, generateKeySync, getHashes, hash, hkdfSync, pbkdf2,
+  checkPrimeSync, createHash, createHmac, createSecretKey, generateKeySync, generatePrimeSync, getHashes, hash, hkdfSync, pbkdf2,
   pbkdf2Sync, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual, webcrypto,
 } from "node:crypto";
 const say = (...values) => process.stdout.write(values.join(" ") + "\\n");
@@ -100,12 +100,19 @@ say(failure(() => { const twice = createHash("sha1"); twice.digest(); twice.dige
 say(failure(() => timingSafeEqual(Buffer.from("a"), Buffer.from("ab"))));
 say(failure(() => scryptSync("a", "b", 10, { N: 3 })));
 say(failure(() => pbkdf2Sync("a", "b", 1, 10, "nope")));
+// No number that a caller's few rounds would let pass, and no search for a prime that does not exist.
+say([1891n, 2701n, 12403n, 49141n].some((n) => Array.from({ length: 20 }).some(() => checkPrimeSync(n, { checks: 1 }))));
+say(failure(() => generatePrimeSync(5, { safe: true })), generatePrimeSync(3, { safe: true, bigint: true }));
 
 const { subtle } = webcrypto;
 const algorithm = { name: "HMAC", hash: "SHA-256" };
 const key = await subtle.importKey("raw", Buffer.from("k"), algorithm, true, ["sign", "verify"]);
 const signature = await subtle.sign("HMAC", key, Buffer.from("data"));
 say(Buffer.from(signature).toString("hex"), await subtle.verify("HMAC", key, signature, Buffer.from("data")));
+// The key alone, and nothing of the memory that small buffers share.
+say(new Uint8Array(await subtle.exportKey("raw", key)), createSecretKey(Buffer.from("k")).export().buffer.byteLength);
+const made = await subtle.generateKey({ ...algorithm, length: 12 }, false, ["sign"]);
+say(made.constructor.name, made.type, made.extractable, (await subtle.sign("HMAC", made, signature)).byteLength);
 say(Buffer.from(await subtle.digest("SHA-512", Buffer.from("abc"))).toString("hex"));
 pbkdf2("a", "b", 2, 8, "sha1", (error, bytes) => say("later", error, bytes.toString("hex")));
 const stream = createHash("sha256");

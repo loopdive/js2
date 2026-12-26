@@ -40,3 +40,4 @@ the module, so all of them stopped there.
 ## Left open
 
 - A WASI host can say that a descriptor is a character device. js2 does not ask, as `process.stdout.isTTY` does not.
+- `new WriteStream(1)` on a pipe works in Node; here it throws as for a file.
