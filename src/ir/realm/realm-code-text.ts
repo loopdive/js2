@@ -34,8 +34,12 @@ const PARAMETERS = ["kind", REALM_CODE_COUNT, ...REALM_CODE_ARGUMENTS];
 /** The stop of a call whose code this function does not hold. */
 const STOP = `${UNKNOWN_REALM_CODE}()`;
 
-/** `text` parsed as sloppy code, if it is a Script without an early error (`frontend/eval/script.ts`). */
-type ParseSloppyScript = (text: string) => ts.SourceFile | undefined;
+/**
+ * `text` parsed as sloppy code, if it is a Script without an early error (`frontend/eval/script.ts`); "error" where it
+ * certainly has one, undefined where neither is proven.
+ */
+type ParseSloppyScript = (text: string) => ts.SourceFile | "error" | undefined;
+const THROW = `throw new SyntaxError("Invalid text of dynamic code");`;
 
 /** The Script `text` with the function of the texts it gives other realms; itself where it gives none. */
 export function withRealmCode(fileName: string, text: string, parse: ParseSloppyScript): string {
@@ -64,11 +68,11 @@ const EVAL_OF_VALUE = `if (kind === "%eval%" && typeof ${REALM_CODE_ARGUMENTS[0]
 export const realmCodeFunction = (arms: readonly string[]): string =>
   `\nfunction ${REALM_CODE}(${PARAMETERS.join(", ")}) {\n${[EVAL_OF_VALUE, ...arms].join("\n")}\nreturn ${STOP};\n}\n`;
 
-/** `if` the call is of `kind` with `pieces`, which `file` parses, `then`. */
+/** `if` the call is of `kind` with `pieces`, which `file` parses where they are a program, `then`. */
 export function arm(
   kind: FunctionKind | "%eval%",
   pieces: readonly string[],
-  file: ts.SourceFile,
+  file: ts.SourceFile | undefined,
   then: string,
 ): string {
   const test = [
@@ -77,7 +81,7 @@ export function arm(
     ...(kind === "%eval%" ? [] : [`${REALM_CODE_COUNT} === ${pieces.length}`]),
     ...pieces.map((piece, at) => `${REALM_CODE_ARGUMENTS[at]} === ${JSON.stringify(piece)}`),
   ].join(" && ");
-  return `if (${test}) { ${holdsTaggedTemplate(file) ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
+  return `if (${test}) { ${file && holdsTaggedTemplate(file) ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
 }
 
 /**
@@ -88,6 +92,10 @@ const onlyOnce = (text: string): string => {
   const ran = `${REALM_CODE}[${JSON.stringify(text)}]`;
   return `if (${ran}) ${STOP}; ${ran} = true; `;
 };
+
+/** The arm of `pieces` that are no program, whose SyntaxError is the realm's own unless the Script has the name. */
+const throwingArm = (bound: ScriptNames, kind: FunctionKind | "%eval%", pieces: readonly string[]) =>
+  bound.has("SyntaxError") ? undefined : arm(kind, pieces, undefined, THROW);
 
 const holdsTaggedTemplate = (node: ts.Node): boolean =>
   ts.isTaggedTemplateExpression(node) || ts.forEachChild(node, holdsTaggedTemplate) === true;
@@ -102,6 +110,7 @@ function functionArm(
   const parameters = pieces.slice(0, -1).join(",");
   const text = `${FUNCTION_HEADS[kind]} anonymous(${parameters}\n) {\n${pieces.at(-1) ?? ""}\n}`;
   const file = parse(text);
+  if (file === "error") return throwingArm(bound, kind, pieces);
   const made = file?.statements[0];
   if (!file || !made || !ts.isFunctionDeclaration(made) || !made.body) return undefined;
   // The check is written for a text that starts `function `.
@@ -127,6 +136,7 @@ function evalArm(
 ): string | undefined {
   const [text] = pieces;
   const file = text === undefined || pieces.length !== 1 ? undefined : parse(text);
+  if (file === "error") return throwingArm(bound, "%eval%", pieces);
   if (!file || hasUseStrictPrologue(file.statements)) return undefined;
   const statements = [...file.statements];
   const last = statements.at(-1);
@@ -141,9 +151,8 @@ function evalArm(
     ts.isVariableStatement(statement) ? (statement.declarationList.declarations as readonly PlainVar[]) : [],
   );
   const vars = new Set(declarations.map(({ name }) => name.text));
-  // A `var` may not meet a lexical binding of the Script, and `in` would find what the global object inherits.
-  if ([...vars].some((name) => bound.lexical.has(name) || bound.inherited.has(name) || name in Object.prototype))
-    return undefined;
+  // `in` would find what the global object inherits.
+  if ([...vars].some((name) => bound.inherited.has(name) || name in Object.prototype)) return undefined;
   const reads = freeNames(file).filter(({ text: name }) => vars.has(name) || bound.has(name));
   if (!reads.every(isPlainRead)) return undefined;
   const written = statements.flatMap((statement) =>
@@ -158,7 +167,15 @@ function evalArm(
     // It stays absent where the global object is not extensible.
     return `${isAbsent} { globalThis.${name} = void 0; ${isAbsent} ${STOP}; }`;
   });
-  return arm("%eval%", pieces, file, [...hoisted, ...written, ...(answers ? [] : ["return void 0;"])].join(" "));
+  // In the program's own realm, whose function this one is, a `var` may not meet a `let` of the Script.
+  const meetsLexical = [...vars].some((name) => bound.lexical.has(name));
+  const elsewhere = meetsLexical ? [`if (${REALM_CODE} instanceof Function) ${STOP};`] : [];
+  return arm(
+    "%eval%",
+    pieces,
+    file,
+    [...elsewhere, ...hoisted, ...written, ...(answers ? [] : ["return void 0;"])].join(" "),
+  );
 }
 
 type PlainVar = ts.VariableDeclaration & { readonly name: ts.Identifier };

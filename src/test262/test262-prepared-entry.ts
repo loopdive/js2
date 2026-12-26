@@ -29,7 +29,7 @@ import {
 import { ts } from "../ts-api.js";
 import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/deferred-modules.js";
 import { withDeferredModules } from "./deferred-modules.js";
-import { parseSloppyScript } from "../frontend/eval/script.js";
+import { sloppyScriptOrError } from "../frontend/eval/script.js";
 import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
@@ -725,7 +725,7 @@ const entryKeyOf = (files: Record<string, string>, entryFile: string): string =>
 /** (#9218) `files`, whose entry is a Script, with the function of the texts it gives other realms; itself without any. */
 function withRealmTexts(files: Record<string, string>, entryFile: string): Record<string, string> {
   const key = entryKeyOf(files, entryFile);
-  const text = withRealmCode(key, files[key]!, parseSloppyScript);
+  const text = withRealmCode(key, files[key]!, sloppyScriptOrError);
   return text === files[key] ? files : { ...files, [key]: text };
 }
 

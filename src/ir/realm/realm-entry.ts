@@ -28,14 +28,16 @@ const createsRealm = (node: ts.Node): boolean =>
 
 /**
  * The realms `file` makes, where it names the entry: each `$262.createRealm(…)` call site as often as the source calls
- * the function it stands in, up to the most realms a function can name. A call past the copies (also in a loop or by a
- * callback) stops, `realm-copies.ts`. None elsewhere.
+ * the function it stands in, and once per element of a list a `for`-`of` around it walks, up to the most realms a
+ * function can name. A call past the copies (also in another loop or by a callback) stops, `realm-copies.ts`. None
+ * elsewhere.
  */
 export function realmCopyCount(file: ts.SourceFile): number {
   let count = counts.get(file);
   if (count === undefined) {
     const sites: ts.Node[] = [];
     const calls = new Map<string, ts.Node[]>();
+    const lists = new Map<string, number>();
     let names = false;
     const visit = (node: ts.Node): void => {
       names ||= ts.isIdentifier(node) && node.text === CREATE_REALM_ENTRY;
@@ -43,28 +45,59 @@ export function realmCopyCount(file: ts.SourceFile): number {
       else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
         const { text } = node.expression;
         calls.set(text, [...(calls.get(text) ?? []), node]);
+      } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+        const length = listLength(node.initializer);
+        if (length !== undefined) lists.set(node.name.text, length);
       }
       ts.forEachChild(node, visit);
     };
     visit(file);
-    const runs = names ? sites.reduce((sum, site) => sum + timesRun(site, calls, new Set()), 0) : 0;
+    const runs = names ? sites.reduce((sum, site) => sum + timesRun(site, { calls, lists }, new Set()), 0) : 0;
     count = Math.min(runs, FUNCTION_REALM_MASK);
     counts.set(file, count);
   }
   return count;
 }
 
-/** How often `site` runs if each of the `calls`, by callee name, runs once; `within` are the functions being counted. */
-function timesRun(site: ts.Node, calls: ReadonlyMap<string, readonly ts.Node[]>, within: ReadonlySet<ts.Node>): number {
+/** What the count reads of the source, by name: the calls of each function, and the length of each list. */
+interface NamedRuns {
+  readonly calls: ReadonlyMap<string, readonly ts.Node[]>;
+  readonly lists: ReadonlyMap<string, number>;
+}
+
+/** The elements of the list that `node` writes out. */
+const listLength = (node: ts.Expression | undefined): number | undefined =>
+  node && ts.isArrayLiteralExpression(node) && !node.elements.some(ts.isSpreadElement)
+    ? node.elements.length
+    : undefined;
+
+/** How often `site` runs if each call of its function runs once; `within` are the functions being counted. */
+function timesRun(site: ts.Node, named: NamedRuns, within: ReadonlySet<ts.Node>): number {
   const fn = ts.findAncestor(site, ts.isFunctionLike);
-  if (!fn || within.has(fn)) return 1;
+  const rounds = roundsAround(site, fn, named.lists);
+  if (!fn || within.has(fn)) return rounds;
   const name = fn.name ?? (ts.isVariableDeclaration(fn.parent) ? fn.parent.name : undefined);
-  const callers = (name && ts.isIdentifier(name) && calls.get(name.text)) || [];
+  const callers = (name && ts.isIdentifier(name) && named.calls.get(name.text)) || [];
   const inside = new Set([...within, fn]);
-  return Math.max(
-    1,
-    callers.reduce((sum, call) => sum + timesRun(call, calls, inside), 0),
+  return (
+    rounds *
+    Math.max(
+      1,
+      callers.reduce((sum, call) => sum + timesRun(call, named, inside), 0),
+    )
   );
+}
+
+/** The rounds that the `for`-`of` loops around `site`, inside `fn`, make over lists of the source. */
+function roundsAround(site: ts.Node, fn: ts.Node | undefined, lists: NamedRuns["lists"]): number {
+  let rounds = 1;
+  for (let node = site; node.parent && node !== fn; node = node.parent) {
+    const loop = node.parent;
+    if (!ts.isForOfStatement(loop) || loop.statement !== node) continue;
+    const walked = loop.expression;
+    rounds *= Math.max(1, (ts.isIdentifier(walked) ? lists.get(walked.text) : listLength(walked)) ?? 1);
+  }
+  return rounds;
 }
 
 /**

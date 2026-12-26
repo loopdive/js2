@@ -14,7 +14,7 @@ import { type BuiltIn, UNKNOWN, type Value } from "./trial/values.js";
 /** More candidates than this at one site are a table of programs, which each would join the compiled one. */
 const MAX_TEXTS = 16;
 /** (#9264) The tables one file may have, in texts and in their characters. */
-const MAX_TEXTS_OF_FILE = 640;
+export const MAX_TEXTS_OF_FILE = 640;
 const MAX_CHARACTERS_OF_FILE = 24_000;
 
 /** What a site was seen to run, each list of texts once, in the order of the run. */
@@ -77,7 +77,7 @@ function reachedIn(file: ts.SourceFile): ReachedInFile {
   );
 }
 
-function convertedArguments(args: readonly Value[], caller: Caller): readonly string[] | undefined {
+export function convertedArguments(args: readonly Value[], caller: Caller): readonly string[] | undefined {
   const texts: string[] = [];
   for (const value of args) {
     const text = caller.text(value);

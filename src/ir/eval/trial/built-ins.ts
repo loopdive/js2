@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The built-in functions of a trial run: those that programs put texts together with. */
+import { TYPED_ARRAY_NAMES } from "../../../shared/contracts/value-bridge-abi.js";
+import { CREATE_REALM_ENTRY } from "../../program/host-realm-entry.js";
 import { MAX_ROUNDS, MAX_TEXT } from "./limits.js";
 import { computed } from "./operators.js";
 import {
@@ -28,12 +30,24 @@ export interface Caller {
 
 /** The globals whose functions are known, and those that make functions of texts. */
 const GLOBALS: ReadonlySet<string> = new Set(
-  "eval Function String Number Boolean Object Array JSON Math Reflect Symbol parseInt parseFloat escape unescape encodeURIComponent decodeURIComponent".split(
-    " ",
-  ),
+  "eval Function String Number Boolean Object Array JSON Math Reflect Symbol parseInt parseFloat escape unescape encodeURIComponent decodeURIComponent"
+    .split(" ")
+    .concat(TYPED_ARRAY_NAMES, CREATE_REALM_ENTRY),
 );
 
 export const builtInGlobal = (name: string): Value => (GLOBALS.has(name) ? new BuiltIn(name) : UNKNOWN);
+
+/** The global object of another realm that the test host makes, and what stands before the names of its members. */
+export const OTHER_REALM = "%realm%";
+
+/** The globals of {@link GLOBALS} that are no functions, and so have no name. */
+const NAMESPACES: ReadonlySet<string> = new Set(["JSON", "Math", "Reflect"]);
+
+/** The name of the function that `path` leads to; unknown where that may be no function. */
+export const builtInName = (path: string): Value => {
+  const name = path.slice(path.lastIndexOf(".") + 1);
+  return GLOBALS.has(name) && !NAMESPACES.has(name) ? name : UNKNOWN;
+};
 
 /** Methods of strings that only read primitives. */
 const STRING_METHODS: ReadonlySet<string> = new Set(
@@ -171,6 +185,7 @@ const membersOf = (value: Value, of: (key: string, value: Value) => Value): Valu
 };
 
 const READERS: Readonly<Record<string, Reader>> = {
+  [CREATE_REALM_ENTRY]: () => new BuiltIn(OTHER_REALM),
   String: (args, caller) => (args.length === 0 ? "" : caller.text(args[0])),
   Object: ([value]) => (value === undefined || value === null ? new Obj() : value),
   Array: (args) => {
@@ -189,8 +204,12 @@ const READERS: Readonly<Record<string, Reader>> = {
   },
   "Array.isArray": ([value]) => (value === UNKNOWN ? UNKNOWN : value instanceof List),
   "Array.of": (args) => new List([...args]),
-  "JSON.stringify": (args) =>
-    args.length === 1 && isPrimitive(args[0]) ? computed(() => JSON.stringify(args[0])) : UNKNOWN,
+  "JSON.stringify": ([value, ...rest]) => {
+    const isKnown = value instanceof List ? value.elements.every(isPrimitive) : isPrimitive(value);
+    return isKnown && rest.length === 0
+      ? computed(() => JSON.stringify(value instanceof List ? value.elements : value))
+      : UNKNOWN;
+  },
   "Object.assign": ([target, ...sources]) => {
     if (target instanceof Obj)
       for (const source of sources)

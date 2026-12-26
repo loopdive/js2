@@ -1,11 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9218) The texts a program that makes realms may give a built-in of another: the constant arguments of its calls of
- * `other.eval`, `new other.Function` and their like. They are found by name; a text that is missed has no code
- * (`realm-code-text.ts`), and its call stops the program.
+ * `other.eval`, `new other.Function` and their like, found by name, and what a trial run of the program
+ * (`eval/trial/trial-run.ts`) sees reach one. A text that is missed has no code (`realm-code-text.ts`), and its call
+ * stops the program.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
+import { convertedArguments, MAX_TEXTS_OF_FILE } from "../eval/reached-texts.js";
+import { OTHER_REALM } from "../eval/trial/built-ins.js";
+import { tryOut } from "../eval/trial/trial-run.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { REALM_CODE_ARGUMENTS } from "../program/dynamic-realm-code.js";
 import { ts } from "../../ts-api.js";
@@ -50,7 +54,20 @@ export function realmTexts(script: ts.SourceFile): readonly RealmText[] {
     texts.push(...kinds.map((kind) => ({ kind, pieces: pieces as string[] })));
   };
   visit(script);
-  return texts;
+  return [...texts, ...triedTexts(script)];
+}
+
+/** The texts that a trial run of `script` puts together for `eval` or `Function` of another realm. */
+function triedTexts(script: ts.SourceFile): readonly RealmText[] {
+  const texts = new Map<string, RealmText>();
+  tryOut(script, (_, { path }, args, caller) => {
+    const [realm, member, inner] = path.split(".");
+    const [kind] = (realm === OTHER_REALM && inner === undefined && KINDS_OF_MEMBER.get(member)) || [];
+    if (kind === undefined || args.length > REALM_CODE_ARGUMENTS.length || texts.size >= MAX_TEXTS_OF_FILE) return;
+    const pieces = convertedArguments(args, caller);
+    if (pieces) texts.set(JSON.stringify([kind, pieces]), { kind, pieces });
+  });
+  return [...texts.values()];
 }
 
 /** The target and the arguments of `Reflect.construct(target, [...])`. */
