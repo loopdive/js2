@@ -1,22 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9554) A program's checker without TypeScript's inference for JavaScript files. TypeScript still says which
- * declaration a name means, what an annotation says and what the library declares. What a value of a JavaScript file is,
- * js2's own flow says; where it finds no single type, the value is `any`. The call of a built-in's method keeps
- * TypeScript's signature.
+ * (#9554) A program's checker without TypeScript's inference for JavaScript files. The binder's tables say which
+ * declaration a name means (`binder-names.ts`), TypeScript what an annotation says and what the library declares. What a
+ * value of a JavaScript file is, js2's own flow says; where it finds no single type, the value is `any`. The call of a
+ * built-in's method keeps TypeScript's signature.
  */
 import type { FoundType, FoundTypes } from "../shared/found-types.js";
-import { JS_SOURCE_FILE_RE } from "../shared/js-source-file.js";
+import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import { ts } from "../ts-api.js";
+import { boundNames } from "./binder-names.js";
 
 /** The flow over a file of the program with this `entry`. It runs at the first question about the file. */
 export type FindTypes = (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile) => FoundTypes;
 
-/** `checker` for the program with this `entry`; the same one where nothing finds types. */
-export function flowChecker(checker: ts.TypeChecker, entry: ts.SourceFile, findTypes?: FindTypes): ts.TypeChecker {
-  if (!findTypes) return checker;
+/** The checker of the `program` with this `entry`; the same one where nothing finds types. */
+export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findTypes?: FindTypes): ts.TypeChecker {
+  if (!findTypes) return program;
+  const checker = boundNames(program);
   const any = checker.getAnyType();
   const typeOf: Readonly<Record<FoundType, ts.Type>> = {
     number: checker.getNumberType(),
@@ -60,28 +62,28 @@ export function flowChecker(checker: ts.TypeChecker, entry: ts.SourceFile, findT
     const callee = calleeOf(node);
     // The flow sees one file.
     if (callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() !== node.getSourceFile())
-      return isInferred(callee) ? resultOf(callee) : checker.getTypeAtLocation(node);
+      return isInJavaScriptFile(callee) ? resultOf(callee) : checker.getTypeAtLocation(node);
     return typed(inFile(node).ofValue(node));
   };
   return {
     ...checker,
     getTypeAtLocation(node) {
-      if (!isInferred(node) || ts.isTypeNode(node)) return checker.getTypeAtLocation(node);
+      if (!isInJavaScriptFile(node) || ts.isTypeNode(node)) return checker.getTypeAtLocation(node);
       if (isBinding(node)) return ofBinding(node);
       if (isBinding(node.parent) && node.parent.name === node) return ofBinding(node.parent);
       return ts.isExpression(node) ? ofExpression(node) : any;
     },
-    getTypeOfSymbol: (symbol) => (isInferred(symbol.valueDeclaration) ? any : checker.getTypeOfSymbol(symbol)),
+    getTypeOfSymbol: (symbol) => (isInJavaScriptFile(symbol.valueDeclaration) ? any : checker.getTypeOfSymbol(symbol)),
     getTypeOfSymbolAtLocation: (symbol, node) =>
-      isInferred(symbol.valueDeclaration) ? any : checker.getTypeOfSymbolAtLocation(symbol, node),
-    getContextualType: (node) => (isInferred(node) ? undefined : checker.getContextualType(node)),
+      isInJavaScriptFile(symbol.valueDeclaration) ? any : checker.getTypeOfSymbolAtLocation(symbol, node),
+    getContextualType: (node) => (isInJavaScriptFile(node) ? undefined : checker.getContextualType(node)),
     getReturnTypeOfSignature: (signature) =>
-      isInferred(signature.declaration)
+      isInJavaScriptFile(signature.declaration)
         ? resultOf(signature.declaration as ts.SignatureDeclaration)
         : checker.getReturnTypeOfSignature(signature),
     getResolvedSignature(call, ...rest) {
-      const callee = isInferred(call) ? calleeOf(call) : undefined;
-      if (!isInferred(callee)) return checker.getResolvedSignature(call, ...rest);
+      const callee = isInJavaScriptFile(call) ? calleeOf(call) : undefined;
+      if (!isInJavaScriptFile(callee)) return checker.getResolvedSignature(call, ...rest);
       const fn = ts.isVariableDeclaration(callee) ? callee.initializer : callee;
       return fn && ts.isFunctionLike(fn) ? checker.getSignatureFromDeclaration(fn) : undefined;
     },
@@ -90,7 +92,3 @@ export function flowChecker(checker: ts.TypeChecker, entry: ts.SourceFile, findT
 
 const isBinding = (node: ts.Node): node is ts.VariableDeclaration | ts.ParameterDeclaration =>
   ts.isVariableDeclaration(node) || ts.isParameter(node);
-
-/** The node is JavaScript's, so TypeScript would infer its type. */
-const isInferred = (node: ts.Node | undefined): node is ts.Node =>
-  node !== undefined && JS_SOURCE_FILE_RE.test(node.getSourceFile().fileName);

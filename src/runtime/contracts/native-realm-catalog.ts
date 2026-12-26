@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { METHOD_ALIASES } from "./method-aliases.js";
 import {
   ITERATOR_HELPERS,
   ITERATOR_ID,
@@ -23,7 +24,7 @@ import {
   type DisposableStackName,
 } from "../../shared/contracts/disposable-stacks.js";
 import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
-import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { CONSOLE_OBJECT as CONSOLE } from "../../shared/contracts/console-output.js";
 import { ARRAY_UNSCOPABLES } from "../../shared/contracts/array-unscopables.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../../shared/contracts/math-methods.js";
@@ -458,7 +459,7 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
-export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf", "toLocaleString"] as const;
 export const BIGINT_STATICS = ["asIntN", "asUintN"] as const;
 /** (#7934) §20.4: the Symbol constructor and its prototype's methods answered natively (thisSymbolValue). */
 export const SYMBOL_ID = "%Symbol%";
@@ -675,15 +676,6 @@ const MATH: PlainObject = {
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
-};
-/** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
-const CONSOLE: PlainObject = {
-  name: "console",
-  methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
-  // A host's console has more members (`table`, …): a read of one is the run-time abort, never a wrong `undefined`.
-  identityOnly: CONSOLE_METHODS,
-  enumerable: true,
-  tagged: true,
 };
 /**
  * (#7771) §25.5: the JSON object with every method as a function value. The realm answers `parse`
@@ -1104,6 +1096,8 @@ const KEYED_COMBINATOR_IDS: readonly string[] = KEYED_COMBINATORS.map((name) => 
 const dataViewMethodId = (name: DataViewMethod): string => realmMethodId("DataView.prototype", name);
 /** The DataView methods that came after the first selectors were fixed: they are appended, not inserted. */
 const isAppendedViewMethod = (name: DataViewMethod): boolean => name.endsWith("Float16") || accessesBigIntElement(name);
+/** (#9746) It came after the first selectors were fixed, too. */
+const BIGINT_LOCALE_STRING_ID = realmMethodId("BigInt.prototype", "toLocaleString");
 const originalValueIntrinsics: readonly string[] = [
   ...OBJECT_QUERY_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1141,12 +1135,15 @@ const originalValueIntrinsics: readonly string[] = [
   ...plainObjectIds(JSON_OBJECT),
   BIGINT_ID,
   BIGINT_PROTOTYPE_ID,
-  ...BIGINT_PROTOTYPE_METHODS.map((name) => realmMethodId("BigInt.prototype", name)),
+  ...BIGINT_PROTOTYPE_METHODS.map((name) => realmMethodId("BigInt.prototype", name)).filter(
+    (id) => id !== BIGINT_LOCALE_STRING_ID,
+  ),
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_TEST_ID,
   REGEXP_EXEC_ID,
-  ...plainObjectIds(CONSOLE),
+  intrinsicId(CONSOLE.name),
+  ...CONSOLE.nativeMethods.map((method) => realmMethodId(CONSOLE.name, method)),
   ...REGEXP_GETTER_IDS,
   ...KEYED_COLLECTIONS.flatMap((collection) =>
     collectionRows(collection).flatMap(({ id }) => (id === MAP_GROUP_BY_ID ? [] : [id])),
@@ -1181,11 +1178,11 @@ const STRING_ITERATOR = callable(
   false,
   "native",
 );
-/** (#7350 B3b-0) Annex B.2.2.15-16: `trimLeft` / `trimRight` are `trimStart` / `trimEnd` themselves. */
-const STRING_TRIM_ALIASES: readonly (readonly [name: string, target: string])[] = [
-  ["trimLeft", "trimStart"],
-  ["trimRight", "trimEnd"],
-];
+/** The rows of {@link METHOD_ALIASES}: each older name holds the other method itself. */
+const aliasProperties = (owner: keyof typeof METHOD_ALIASES) =>
+  METHOD_ALIASES[owner].map(([alias, target]) =>
+    legacyProperty(reference(alias, realmMethodId(`${owner}.prototype`, target))),
+  );
 const WRAPPER_REQUIRES: Readonly<Record<NativeWrapperConstructor, readonly string[]>> = {
   String: ["ToString", "SymbolDescriptiveString", "StringCreate", "GetPrototypeFromConstructor"],
   Number: ["ToNumeric", "OrdinaryCreateFromConstructor"],
@@ -1236,9 +1233,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
       reference("constructor", id),
       ...methodProperties(`${name}.prototype`, methods),
       ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
-      ...(name === "String" ? STRING_TRIM_ALIASES : []).map(([alias, target]) =>
-        legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
-      ),
+      ...(name === "String" ? aliasProperties(name) : []),
     ]),
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
@@ -1377,7 +1372,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     reference("constructor", DATE_ID),
     ...methodProperties("Date.prototype", [...time, ...other]),
     ...methodProperties("Date.prototype", legacy).map(legacyProperty),
-    legacyProperty(reference("toGMTString", realmMethodId("Date.prototype", "toUTCString"))),
+    ...aliasProperties("Date"),
   ]);
   const keys = prototype.properties.map(({ key }) => key.value);
   return [
@@ -2242,6 +2237,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8791) %IteratorPrototype%[Symbol.dispose] and its async sibling.
   ITERATOR_DISPOSE_ID,
   ASYNC_ITERATOR_DISPOSE_ID,
+  // (#9746) Appended, so no earlier selector moves.
+  BIGINT_LOCALE_STRING_ID,
+  realmMethodId(CONSOLE.name, "createTask"),
 ]);
 export const REGEXP_WITHOUT_STATICS_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(REGEXP_ID);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
