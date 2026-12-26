@@ -38,7 +38,7 @@ describe("#9264 texts from the members of object literals", () => {
       `var l = [{ s: "a" }, { s: "b", t: 1 }, { s: "a" }, { s: x }, { t: "c" }]; l.map((r) => Function("return " + r.s));`,
       true,
     );
-    expect(texts.map(({ pieces }) => pieces)).toEqual([["return a"], ["return b"]]);
+    expect(texts.map(({ pieces }) => pieces)).toEqual([["return a"], ["return b"], ["return undefined"]]);
   });
 });
 
@@ -99,7 +99,12 @@ describe("#9264 the library a program names", () => {
     const facts = { isBuiltin: () => true, observesGlobalObject: false, mayReplaceEval: false, isOnlyScript: true };
     const written = applyEdits(
       source,
-      inlinedEvalEdits(file, { ...facts, runsScript: () => false, isValidScript: () => true }),
+      inlinedEvalEdits(file, {
+        ...facts,
+        runsScript: () => false,
+        isHostsEval: () => false,
+        isValidScript: () => true,
+      }),
     );
     const rows = literalDynamicCodeTexts("test.js", written, true);
     expect(rows.map(({ text, isComposed }) => [text.includes("return a"), isComposed])).toEqual([

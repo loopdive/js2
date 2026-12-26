@@ -42,8 +42,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
-import { computedReadKey, memberWrites } from "../realm/realm-member-writes.js";
-import { holdsBuiltins } from "../realm-library/program-parts.js";
+import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
@@ -111,7 +110,7 @@ import {
 import { isSuperProperty } from "./super-syntax.js";
 import { ERROR_PREPARE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
-import { REGEXP_LEGACY_NAMES, REGEXP_LEGACY_SETTABLE } from "../../runtime/contracts/realm-regexp-legacy.js";
+import { regexpLegacySurvey } from "./regexp-legacy-survey.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
@@ -122,7 +121,6 @@ import {
   sourceLetsIntrinsicEscape,
 } from "../../shared/intrinsic-prototype-writes.js";
 import {
-  NATIVE_WRAPPER_CONSTRUCTORS,
   GLOBAL_FUNCTION_IDS,
   accessesBigIntElement,
   OBJECT_STATIC_NAMES,
@@ -221,23 +219,10 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   let rawJson = false;
   let recompilesRegExp = false;
   const ofRegExp = new Set<string>();
-  const regexpLegacyNames = new Set<string>();
-  let reachesRegExp = false;
-  let readsRegExpByKey = false;
-  let extendsRegExp = false;
+  const regexpLegacy = regexpLegacySurvey();
   return {
     ofPrototypes,
-    /**
-     * (#9545) The names of %RegExp%'s legacy statics, where the program can reach %RegExp% itself. A store of `input` runs
-     * its setter in the program's caller of built-ins.
-     */
-    holdRegExpLegacy(methodValues: Set<string>, computedRead: boolean): ReadonlySet<string> {
-      if (!reachesRegExp || !families.has("regexp")) return new Set();
-      const byKey = readsRegExpByKey || (extendsRegExp && computedRead);
-      const names = byKey ? REGEXP_LEGACY_NAMES : regexpLegacyNames;
-      for (const name of REGEXP_LEGACY_SETTABLE) if (names.has(name)) methodValues.add(name);
-      return names;
-    },
+    regexpLegacy,
     stringStatics,
     rawJson: () => rawJson,
     recompilesRegExp: () => recompilesRegExp,
@@ -246,11 +231,7 @@ function methodNameSurvey(families: Set<RealmFamily>) {
     /** {@link note} of a name in the source, whose place tells more. */
     noteNode(node: ts.Identifier | ts.StringLiteralLike) {
       this.note(node.text);
-      if (spellsRegExpLegacyName(node)) regexpLegacyNames.add(node.text);
-      reachesRegExp ||= mayReachRegExp(node);
-      if (node.text !== "RegExp") return;
-      readsRegExpByKey ||= mayComputeMemberOf(node);
-      extendsRegExp ||= ts.isExpressionWithTypeArguments(node.parent);
+      regexpLegacy.note(node);
     },
     note(name: string) {
       if (PROTOTYPE_METHOD_NAMES.has(name) || isNativeNumberDecimalFormatMethod(name)) ofPrototypes.add(name);
@@ -1053,7 +1034,7 @@ export function programObjects(
     functions: functions || functionValues.length > 0,
     namesSymbol,
     prototypeMethodNames: methodNames.ofPrototypes,
-    regexpLegacyNames: methodNames.holdRegExpLegacy(methodValues, computedRead),
+    regexpLegacyNames: methodNames.regexpLegacy.hold(realmFamilies, methodValues, computedRead),
     methodValues,
     lazyIteratorNames,
     globalObject,
@@ -1090,39 +1071,6 @@ const realmReader =
     if (folded && ctor?.family === "object" && member !== "prototype") notesFoldedStatic();
     return folded ? undefined : { ctor, object, member };
   };
-
-/** (#9545) Whether `node` spells a legacy static of %RegExp% as a member's name or as a text. */
-const spellsRegExpLegacyName = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
-  REGEXP_LEGACY_NAMES.has(node.text) &&
-  (!ts.isIdentifier(node) ||
-    (ts.isPropertyAccessExpression(node.parent) ? node.parent.name === node : takenKey(node.parent) === node.text));
-
-/**
- * (#9545) Whether a key the program computes may name a member of `node`: `node[key]` and
- * `Object.getOwnPropertyDescriptor(node, key)`.
- */
-const mayComputeMemberOf = (node: ts.Node): boolean => {
-  const user = node.parent;
-  const key = ts.isElementAccessExpression(user)
-    ? user.argumentExpression
-    : ts.isCallExpression(user) && user.arguments[0] === node && isDescriptorCall(user)
-      ? user.arguments[1]
-      : undefined;
-  return key !== undefined && key !== node && !ts.isStringLiteralLike(key);
-};
-const isDescriptorCall = ({ expression }: ts.CallExpression): boolean =>
-  ts.isPropertyAccessExpression(expression) && expression.name.text === "getOwnPropertyDescriptor";
-
-/** (#9545) Whether `node` can hand %RegExp% on: it names it but to construct or to test an instance, or `constructor`. */
-const mayReachRegExp = (node: ts.Identifier | ts.StringLiteralLike): boolean => {
-  if (node.text === "constructor") return true;
-  if (node.text !== "RegExp" || ts.isTypeReferenceNode(node.parent)) return false;
-  const constructs =
-    (ts.isNewExpression(node.parent) || ts.isCallExpression(node.parent)) && node.parent.expression === node;
-  const tests =
-    ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword;
-  return !constructs && !tests;
-};
 
 /** Whether `node` reads the global object: a script's top-level `this`, `globalThis` or a script's property. */
 const readsGlobalObject = (

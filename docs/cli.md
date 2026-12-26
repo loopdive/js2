@@ -584,6 +584,15 @@ which has a `schemaVersion` of its own.
 Leave out the performance report. By default every compile writes it to
 `<name>.performance.json`; the module is the same with and without it.
 
+Its field `types` counts the operations of the source that need to know a type
+(calculations, comparisons, conditions, calls, reading or writing a property):
+
+- `proven`: the compiler knows the type, nothing is checked.
+- `guessed`: a check at run time leads to code for one type, beside general code
+  or without it.
+- `dynamic`: each run finds out what the value is. This includes every property
+  that is looked up by its name.
+
 ### `--cpu-profile <file>`
 
 Order the performance report by the time of a real run:
