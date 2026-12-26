@@ -84,9 +84,18 @@ const rows: readonly Row[] = [
       "state.mjs": `export let last = null; export const SIZE = 4; export var late = SIZE * 2;
         export class Item { constructor(v) { this.v = v; last = this; } }`,
       "main.mjs": `import { last, Item, SIZE, late } from "./state.mjs"; const before = last;
-        export function test() { new Item(SIZE); var a = last.v; new Item("x"); return [before, a, last.v, SIZE + late].join(); }`,
+        export function test() { new Item(SIZE); var a = last.v; new Item("x"); return [before === null, a, last.v, SIZE + late].join(); }`,
     },
     ["Item"],
+  ],
+  [
+    "an import under another name, which is converted",
+    {
+      "state.mjs": `export class Item { constructor(v) { this.v = v; } toString() { return "item " + this.v; } } export const first = new Item(1);`,
+      "main.mjs": `import { first, Item } from "./state.mjs"; const same = first;
+        export function test() { return [same, new Item(2).v].join(); }`,
+    },
+    [],
   ],
   [
     "code at the top of the modules, one after the other",

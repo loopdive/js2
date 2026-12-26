@@ -17,6 +17,7 @@
  * another realm's global object may be asked for ({@link namesOfOtherRealms}).
  */
 import { namedValue, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
@@ -120,28 +121,38 @@ const ANSWERS_AN_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
 
 /**
  * (#9132) Whether an expression may be the global object: one that spells it, or a name `sources` give it
- * (`var root = freeSelf || Function("return this")()`, and from there `context = context == null ? root : …`). A name
- * is found by its binding, or by its text where the checker resolves none.
+ * (`var root = freeSelf || Function("return this")()`, and from there `context = context == null ? root : …`), or
+ * (#9575) the call of a function declaration that returns one. A name is found by its binding, or by its text where the
+ * checker resolves none.
  */
 function globalObjectTest(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
 ): (node: ts.Expression) => boolean {
-  const names = new Set<ts.Symbol | string>();
+  const holders = new Set<ts.Symbol | string>();
+  /** The functions that may answer the object. */
+  const makers = new Set<ts.Symbol | string>();
   // By scope: where a function and a `var` share a name, the checker gives the `var`'s own node another symbol.
   const bindingOf = (name: ts.Identifier): ts.Symbol | string =>
     checker.resolveName(name.text, name, ts.SymbolFlags.Value, false) ?? name.text;
-  const isNamed = (name: ts.Identifier): boolean => names.has(name.text) && names.has(bindingOf(name));
+  const add = (names: Set<ts.Symbol | string>, name: ts.Identifier) => names.add(name.text).add(bindingOf(name));
+  const isNamed = (names: ReadonlySet<ts.Symbol | string>, node: ts.Node): boolean =>
+    ts.isIdentifier(node) && names.has(node.text) && names.has(bindingOf(node));
   const mayBeGlobalObject = (value: ts.Expression): boolean => {
     const node = skipOuterExpressions(value);
     if (ts.isConditionalExpression(node)) return mayBeGlobalObject(node.whenTrue) || mayBeGlobalObject(node.whenFalse);
     if (ts.isBinaryExpression(node) && ANSWERS_AN_OPERAND.has(node.operatorToken.kind))
       return mayBeGlobalObject(node.left) || mayBeGlobalObject(node.right);
-    return (ts.isIdentifier(node) && isNamed(node)) || spellsGlobalObject(node) || callsReturnThis(node);
+    if (ts.isCallExpression(node) && isNamed(makers, skipOuterExpressions(node.expression))) return true;
+    return isNamed(holders, node) || spellsGlobalObject(node) || callsReturnThis(node);
   };
   const visit = (node: ts.Node): void => {
     const [name, value] = namedValue(node) ?? [];
-    if (name && value && mayBeGlobalObject(value)) names.add(name.text).add(bindingOf(name));
+    if (name && value && mayBeGlobalObject(value)) add(holders, name);
+    if (ts.isReturnStatement(node) && node.expression && mayBeGlobalObject(node.expression)) {
+      const maker = ts.findAncestor(node, opensVarScope);
+      if (maker && ts.isFunctionDeclaration(maker) && maker.name) add(makers, maker.name);
+    }
     ts.forEachChild(node, visit);
   };
   sources.forEach(visit);
