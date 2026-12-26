@@ -4,13 +4,7 @@
 // X's slots and newTarget's `prototype`, which is read at the step X's specification reads it (the log holds each read
 // and conversion), or X's own prototype where that is no object.
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  runPrepared,
-  runnerOptions,
-  yieldToRpc,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runPrepared, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterEach(yieldToRpc);
 
@@ -104,12 +98,10 @@ note("spelled", function () { return Reflect.construct(RegExp, ["a+", "g"]).exec
 note("explicit", function () { return Reflect.construct(RegExp, [/b/i], RegExp).flags; });
 note("read", function () { return construct(RegExp, ["a+"]).exec("caab"); });`));
 
-  it("a RegExp target with another newTarget stays the named abort", () =>
-    abortsAtRunTime(
-      `function N() {}\nReflect.construct(RegExp, ["a"], N);`,
-      runnerOptions(),
-      "[[Construct]] of a built-in target",
-    ));
+  it("RegExp (#9218)", () =>
+    agrees(`
+note("RegExp", function () { var o = Reflect.construct(RegExp, ["a", "g"], logs); return kin(o, RegExp) + RegExp.prototype.exec.call(o, "ba").index; });
+note("early error", function () { return Reflect.construct(RegExp, ["("], N); });`));
 
   // V8 reads newTarget's `prototype` before a TypedArray's length, so node is no reference for the first; the second
   // detaches through the Test262 host's entry, which node has not.

@@ -25,7 +25,8 @@ describe("#9511 what a program holds of Node's library", () => {
     expect(exported("fs", "readFileSync")).toContain("readFileSync");
     expect(exported("fs", "readFileSync")).not.toContain("writeFileSync");
     // `join` asks for `normalize`: `const posix = { … }; module.exports = posix;`
-    expect(exported("path", "join")).toEqual(["normalize", "join"]);
+    // `posix._makeLong = posix.toNamespacedPath` stays, as every member that only Node's other files know.
+    expect(exported("path", "join")).toEqual(["normalize", "join", "toNamespacedPath"]);
   });
 
   it("has `win32` where the program takes it", () => {
