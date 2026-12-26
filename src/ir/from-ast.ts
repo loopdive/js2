@@ -140,7 +140,6 @@ import {
   ownedByDescriptorLiteral,
   resolveOrdinaryObjectClosureSignature,
 } from "./objects/ordinary-object-closure-signatures.js";
-import { isDirectObjectCreateNullCall } from "../frontend/builtins/prepare-object-create.js";
 import {
   constantMemberRead,
   lowerRealmConversionCall,
@@ -1150,7 +1149,7 @@ export function lowerFunctionAstToIr(
   // One scope map for params and let/const locals (the selector forbids shadowing), led by `leadingEnvironment`'s.
   const derivedFrame = takesDerivedFrame(fn, options.constructorInitClassShape);
   const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options, builder, derivedFrame));
-  const functionObject = argumentObject.leadingFunctionObject(fn, builder);
+  const functionObject = argumentObject.leadingFunctionObject(fn, builder, preparedLane ? options.checker : undefined);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the first parameter so its SSA index matches the
   // legacy `local 0` slot the pre-allocated typeIdx expects (`class-bodies.ts`); `this` is bound in scope to it.
   if (options.selfParam) {
@@ -1687,10 +1686,6 @@ function lowerListedStatement(stmts: readonly ts.Statement[], i: number, cx: Low
   // as `class.set` or `object.set` based on the receiver's IrType.
   if (ts.isExpressionStatement(s)) {
     if (ts.isCallExpression(s.expression)) {
-      if (cx.resolver?.preparedObjectCreateCall?.(s.expression) === "null") {
-        void lowerCall(s.expression, cx, /* statementPosition */ true);
-        return false;
-      }
       // (#2856) Method-shaped statement calls go through lowerMethodCall
       // in STATEMENT position so void extern/console methods are legal
       // (`host.appendChild(box);`, `console.log("…");`). Expression
@@ -1917,10 +1912,6 @@ function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
   }
   if (lowerResolvedReferenceForm(expr, cx) !== undefined) return;
   if (ts.isCallExpression(expr)) {
-    if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") {
-      void lowerCall(expr, cx, /* statementPosition */ true);
-      return;
-    }
     const hostDateGetter = lowerHostDateGetterCall(expr, cx);
     if (hostDateGetter !== undefined) return;
     if (ts.isPropertyAccessExpression(expr.expression) && !expr.questionDotToken) {
@@ -6388,6 +6379,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
     sealedSites: cx.resolver?.sealedSites,
+    makesTemporary: (expr) => cx.resolver?.temporaryConstructions?.has(expr) === true,
   };
 }
 
@@ -6443,17 +6435,6 @@ function readsDynamicModuleCallee(
   );
 }
 
-/** `Object.create(null)` the selection prepared as one: the realm's null-prototype object. */
-function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): IrValueId {
-  if (!isDirectObjectCreateNullCall(expr))
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "build",
-      `ir/from-ast: Object.create(null) plan has unsupported call syntax (${cx.funcName})`,
-    );
-  return cx.builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }));
-}
-
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   const compilerCall = lowerCompilerCall(expr, cx, lowerExpr);
   if (compilerCall !== undefined) return compilerCall;
@@ -6466,7 +6447,6 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (sealed !== undefined) return sealed;
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
-  if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") return lowerPreparedObjectCreateNull(expr, cx);
   const promiseDelay = tryLowerPromiseDelayCall(expr, statementPosition, cx.promiseDelays, () =>
     makePromiseDelayLoweringHost(cx),
   );

@@ -1020,8 +1020,6 @@ export interface IrFromAstResolver
   preparedBooleanCall?(call: ts.CallExpression): boolean;
   /** (#7697, #8400) Exact source-bound `parseInt` / `parseFloat` / `escape` / `unescape` call: ToString, then it. */
   preparedStringFunctionCall?(call: ts.CallExpression): RealmStringFunctionName | undefined;
-  /** Exact current ambient Object.create(null) source call; symbolic provider only. */
-  preparedObjectCreateCall?(call: ts.CallExpression): "null" | undefined;
   /** Source-owned ordinary descriptor read; actual allocation provenance is revalidated downstream. */
   preparedOrdinaryPropertyRead?(
     expression: ts.PropertyAccessExpression,
@@ -1064,6 +1062,7 @@ export interface IrFromAstResolver
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
   readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
+  readonly temporaryConstructions?: ReadonlySet<ts.Node>; // (#9568) `SealedFacts` in `classes/sealed-facts.ts`
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

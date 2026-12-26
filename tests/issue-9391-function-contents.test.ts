@@ -42,6 +42,19 @@ describe("#9391 function contents", () => {
     expect(places(fn)).toEqual(["a block:0 2", "b block:0 4", "c block:1 0", "d state:7 1"]);
   });
 
+  it("keeps the editable position separate from the deep ordinal and from async states", () => {
+    const fn = holding([[branch([call("a")], [closure("b")]), call("c")], [call("d")]], { 0: [call("e")] });
+    const contents = functionContents(fn);
+    expect(contents.blockSize).toBe(5);
+    expect(contents.callables.map(({ blockIdx, instrIdx }) => [blockIdx, instrIdx])).toEqual([
+      [0, undefined],
+      [0, undefined],
+      [0, 1],
+      [1, 0],
+      [undefined, undefined],
+    ]);
+  });
+
   it("answers the instructions of one kind, nested ones and those of async states included", () => {
     const [first, second, third] = [constant(1), constant(2), constant(3)];
     const contents = functionContents(holding([[first, branch([second], [])]], { 0: [third] }));

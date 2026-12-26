@@ -157,6 +157,9 @@ export enum ReOp {
   CPCLASS = 15,
 }
 
+/** LOOKAROUND operand b, bit 2. The complete assertion body preserves capture and progress slots. */
+export const LOOKAROUND_READ_ONLY = 4;
+
 /** The bits of a BACKREF's operand b. */
 export const BACKREF_FOLDS = 1;
 export const BACKREF_CODE_POINTS = 2;
