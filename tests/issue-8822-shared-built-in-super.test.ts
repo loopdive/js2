@@ -21,7 +21,12 @@ async function emitted(source: string) {
   const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const wat = result.wat!;
-  return { names: watFunctionNames(wat), targets: (name: string) => watCallTargets(wat, watFunction(wat, name)) };
+  // Equal arms of several functions are one function too (#9564): its calls count for each caller.
+  const targets = (name: string): readonly string[] =>
+    watCallTargets(wat, watFunction(wat, name)).flatMap((each) =>
+      each.startsWith("__shared_arm_") ? targets(each) : each,
+    );
+  return { names: watFunctionNames(wat), targets };
 }
 
 it.each([
