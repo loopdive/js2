@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8948) The access of a member that instances of sealed constructors (`sealed-shapes.ts`) reach: it reads or writes
- * the slot, or finds what the prototypes have.
+ * the slot, runs the getter (#9512), or finds what the prototypes have.
  *
  * A receiver that is none of the site's constructors takes the generic operation, which is what throws the TypeError
  * for null and undefined. Where the facts exclude every other receiver, one that is there all the same ends the program
@@ -13,9 +13,11 @@ import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { throwIfNullish } from "./present-values.js";
+import { runBody, type SealedBodies } from "./sealed-calls.js";
+import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
-import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import { PROTOTYPE_SLOT, slotOf, type SealedShape, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -28,11 +30,14 @@ import {
   valueType,
 } from "./sealed-values.js";
 
-/** The slot for the access's key in the instances of one constructor, or in those of every receiver. */
+/** Where the instances of one constructor, or those of every receiver, have the access's key. */
 interface Slot {
   readonly shape: IrClassShape;
   readonly storage: SlotStorage;
 }
+
+/** (#9512) Or the getter that a read of the key runs instead. */
+type Place = Slot | { readonly shape: IrClassShape; readonly getter: SealedCallable };
 
 export const namedKey = (builder: IrFunctionBuilder, key: string): IrValueId =>
   builder.emitBox(builder.emitStringConst(key), irDynamic(JS_TAG_IDS.String));
@@ -80,6 +85,23 @@ export interface MemberSite {
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean, key?: IrValueId): void;
 }
 
+/** (#9530) A private name that nothing but null and undefined reaches, on which every access throws. */
+export class MissingMember implements MemberSite {
+  constructor(private readonly key: string) {}
+
+  read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
+    return builder.emitDynMemberGet(receiver, namedKey(builder, this.key));
+  }
+
+  readDynamic(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
+    return this.read(builder, receiver);
+  }
+
+  write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
+    builder.emitDynMemberSet(receiver, namedKey(builder, this.key), boxed(builder, value), sloppy);
+  }
+}
+
 /** A member access that instances of sealed constructors reach. */
 export class SealedMember implements MemberSite {
   /** How many classes the receivers have to be told apart as: one where all have the key in the same place. */
@@ -89,9 +111,13 @@ export class SealedMember implements MemberSite {
     private readonly access: SealedAccess,
     private readonly shapes: SealedShapes,
     private readonly homes: SealedHomes,
+    private readonly bodies: SealedBodies,
   ) {
-    const { receivers, key } = access;
-    this.count = shapes.commonOf(receivers).slots.has(key) ? 1 : receivers.length;
+    const { receivers, key, getters, hasOtherReceivers } = access;
+    // The class above all of them can be that of every struct, so it tells no other receiver apart.
+    const isOneGetter = !hasOtherReceivers && new Set(receivers.map((maker) => getters.get(maker))).size === 1;
+    const isOnePlace = shapes.commonOf(receivers).slots.has(key) || (getters.size > 0 && isOneGetter);
+    this.count = isOnePlace ? 1 : receivers.length;
   }
 
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
@@ -99,8 +125,8 @@ export class SealedMember implements MemberSite {
     const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
     if (this.seesNullish(builder, receiver))
       return this.present().read(builder, throwIfNullish(builder, receiver, get));
-    const slots = this.slots();
-    const found = slots.length > 0 ? this.fields(builder, receiver, slots) : this.inherited(builder, receiver);
+    const own = this.places().map((place, index) => this.alternativeAt(builder, receiver, place, index));
+    const found = own.length > 0 ? own : this.inherited(builder, receiver);
     const isComplete = found.length === this.count;
     const [first, ...others] = found.map(({ type }) => type);
     const isOneType = isComplete && !hasOtherReceivers && others.every((type) => irTypeEquals(type, first!));
@@ -121,12 +147,18 @@ export class SealedMember implements MemberSite {
     return from(0);
   }
 
-  private fields(builder: IrFunctionBuilder, receiver: IrValueId, slots: readonly Slot[]): Alternative[] {
-    return slots.map(({ shape, storage }, index) => ({
-      shape,
-      type: valueType(storage),
-      read: () => fromSlot(builder, this.instanceAt(builder, receiver, shape, index), this.access.key, storage),
-    }));
+  /** What a read finds in the place: the content of a slot, or what a getter gives. */
+  private alternativeAt(builder: IrFunctionBuilder, receiver: IrValueId, place: Place, index: number): Alternative {
+    const { shape } = place;
+    if ("getter" in place) {
+      const body = this.bodies.get(place.getter)!;
+      const { result } = body.signature;
+      const read = () => runBody(builder, body, receiver, []);
+      return { shape, type: result ? valueType(result) : irDynamic(), read };
+    }
+    const { storage } = place;
+    const read = () => fromSlot(builder, this.instanceAt(builder, receiver, shape, index), this.access.key, storage);
+    return { shape, type: valueType(storage), read };
   }
 
   /** What each receiver finds on its prototypes, or nothing where one needs a lookup. */
@@ -184,18 +216,24 @@ export class SealedMember implements MemberSite {
 
   /** The access of a receiver that is neither. */
   present(): SealedMember {
-    return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes);
+    return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes, this.bodies);
   }
 
   /** The slots of the receivers that have the key as a field. */
   private slots(): Slot[] {
-    const { receivers, key } = this.access;
-    const classes =
-      this.count === 1 ? [this.shapes.commonOf(receivers)] : receivers.map((maker) => this.shapes.of.get(maker)!);
-    return classes.flatMap(({ shape, slots }) => {
-      const slot = slots.get(key);
-      return slot ? [{ shape, storage: slot.storage }] : [];
-    });
+    return this.places().filter((place) => "storage" in place);
+  }
+
+  /** The receivers that have the key as a field or as a getter. */
+  private places(): Place[] {
+    const { receivers, key, getters } = this.access;
+    const placeIn = ({ shape, slots }: SealedShape, maker: SealedConstructor): Place[] => {
+      const [slot, getter] = [slots.get(key), getters.get(maker)];
+      if (slot) return [{ shape, storage: slot.storage }];
+      return getter ? [{ shape, getter }] : [];
+    };
+    if (this.count === 1) return placeIn(this.shapes.commonOf(receivers), receivers[0]!);
+    return receivers.flatMap((maker) => placeIn(this.shapes.of.get(maker)!, maker));
   }
 
   /** The receiver as an instance of alternative `index`, which a test has shown unless it is the last one. */

@@ -73,8 +73,8 @@ export function oneObject({ types, open }: Known): AbstractObject | undefined {
   return isOne ? object : undefined;
 }
 
-/** Whether a struct can keep a property of that name in a slot. */
-export const canNameSlot = (name: string): boolean => name !== "__proto__" && !isIndexName(name);
+/** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
+export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !key.startsWith("#");
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>
@@ -247,7 +247,7 @@ export class AbstractObject {
     this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
   }
 
-  /** The property is there from the start, so a read does not give undefined. */
+  /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
   always(name: string): void {
     if (this.#always.has(name)) return;
     this.#always.add(name);
@@ -443,6 +443,22 @@ export class AbstractObject {
   /** Whether each object of the chain has one known prototype for good, or none. */
   get hasOneChain(): boolean {
     return [...this.chain()].every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
+  }
+
+  /** The getter that is all the object ever has under `name`. */
+  onlyGetter(name: string): AbstractObject | undefined {
+    const { get, set } = this.#accessors;
+    const { types, open } = join(...this.#found(get, name));
+    const [getter, ...others] = types;
+    const stored = join(this.#properties.get(name) ?? NONE, this.#others);
+    const isStored = stored.types.size > 0 || stored.open !== undefined;
+    const isAlone = !open && others.length === 0 && this.#found(set, name).length === 0 && !isStored;
+    return isAlone && typeof getter === "object" ? getter : undefined;
+  }
+
+  /** The names it has accessors under, with "" for one that the file does not spell. */
+  accessorNames(): ReadonlySet<string> {
+    return new Set([...this.#accessors.get.keys(), ...this.#accessors.set.keys()]);
   }
 
   accessors(accessor: Accessor): Known {

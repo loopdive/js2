@@ -56,6 +56,7 @@ export function chainedResults(
     }
   };
   for (const [callable, { calls }] of facts.bodies) {
+    if (ts.isClassLike(callable.fn)) continue; // the code of its fields returns nothing
     for (const call of tailCallsOf(callable.fn, isStrict(callable.fn))) {
       const known = ts.isCallExpression(call) ? calls.get(call) : undefined;
       if (!known) chainOf(callable).isOpen = true;

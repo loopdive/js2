@@ -48,8 +48,10 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
       ...ofClasses!,
       ...ofFunctions!.map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }] as const),
     ]);
-    // `+` on a struct and `new` of a class have no other way than their direct calls.
+    // `+` on a struct, `new` of a class and the read of a getter have no other way than their direct calls.
+    const reading = [...real.accesses.values()].flatMap(({ getters }) => [...getters.values()]);
     const needed = new Set([
+      ...reading,
       ...[...real.addends.values()].flat().map(({ callable }) => callable),
       ...ofClasses!.map(([, { callable }]) => callable!),
     ]);
@@ -101,11 +103,11 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   return result;
 }
 
-export const compiled = (source: string, claims: Claims, emitWat = false): Promise<Compiled> =>
-  compiledWith(claims, () => compile(source + READER, { ...OPTIONS, emitWat } as never));
+export const compiled = (source: string, claims: Claims, options: object = {}): Promise<Compiled> =>
+  compiledWith(claims, () => compile(source + READER, { ...OPTIONS, ...options } as never));
 
-export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>
-  (await compiled(source, claims)).binary;
+export const binaryOf = async (source: string, claims: Claims, options?: object): Promise<Uint8Array> =>
+  (await compiled(source, claims, options)).binary;
 
 function functionIn(wat: string, name: string): string {
   const start = wat.indexOf(`(func $${name} `);
@@ -114,15 +116,16 @@ function functionIn(wat: string, name: string): string {
 
 /** The text of the program's function `name`. */
 export const textOf = async (source: string, name: string): Promise<string> =>
-  functionIn((await compiled(source, "real", true)).wat, name);
+  functionIn((await compiled(source, "real", { emitWat: true })).wat, name);
 
 /** What the compiled `test()` gives, and the text of the program's function `name`. */
 export async function answerAndTextOf(source: string, name: string): Promise<{ answer: string; text: string }> {
-  const { binary, wat } = await compiled(source, "real", true);
+  const { binary, wat } = await compiled(source, "real", { emitWat: true });
   return { answer: await answerIn(binary), text: functionIn(wat, name) };
 }
 
-const answerOf = async (source: string, claims: Claims): Promise<string> => answerIn(await binaryOf(source, claims));
+const answerOf = async (source: string, claims: Claims, options?: object): Promise<string> =>
+  answerIn(await binaryOf(source, claims, options));
 
 /** What the compiled `test()` gives. */
 async function answerIn(binary: Uint8Array): Promise<string> {
@@ -139,8 +142,12 @@ export const hadArrays = (): boolean => structs.hasArrays;
 export const directCalls = (): readonly string[] => structs.calls;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
-export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
-  return { answer: await answerOf(source, claims), sealed: structs.names };
+export async function run(
+  source: string,
+  claims: Claims = "real",
+  options?: object,
+): Promise<{ answer: string; sealed: string[] }> {
+  return { answer: await answerOf(source, claims, options), sealed: structs.names };
 }
 
 export const engineAnswerOf = (source: string): string => String(runInContext(`${source}\ntest()`, createContext({})));
