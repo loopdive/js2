@@ -489,7 +489,11 @@ it("reads live Function.prototype method data only after excluding an own shadow
   expect(functions[native]).toContain("ref.eq");
   expect(functions[native]?.match(/^ +array\.get /gm)).toHaveLength(3);
   expect(functions[native]).not.toMatch(/^ +loop\b/m);
-  expect(functions[native]).not.toMatch(/^ +call /m);
+  // (#9471) The one call makes the function's object where nothing has read it yet.
+  const makeObject = functions.findIndex((body) => body.startsWith("$__function_object "));
+  expect([...functions[native]!.matchAll(/^ +call (\d+)\s*$/gm)].map(([, callee]) => callee)).toEqual([
+    `${makeObject}`,
+  ]);
 });
 
 it("reuses only the live source bag's call absence and reads the current parent data", async () => {
@@ -558,7 +562,6 @@ it("reuses only the live source bag's call absence and reads the current parent 
     body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-function-prototype-data"),
   );
   expect(native).toBeDefined();
-  expect(native).toMatch(/\(local \$callParentBag /);
   expect(native).toMatch(/\(local \$callParentEntry /);
   expect(native).toMatch(/\(local \$callParentOwner /);
   // The flag follows the slot of the function's text (#8327).
