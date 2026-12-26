@@ -799,6 +799,7 @@ function operands(
         holdsNames: heldGlobalNames(pack.requests.requirements).length > 0,
       },
     }),
+    ...(pack.storedOwnKeys && { storedOwnKeys: pack.storedOwnKeys.handle }),
     state: tx.physicalIndex(pack.globals.state),
     undefinedGlobal: tx.physicalIndex(values.globals.undefined),
     initializer: pack.functions.initialize.handle,

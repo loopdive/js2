@@ -22,6 +22,8 @@ import {
   eachEnumerableGlobalKey,
   eachRealmGlobalKey,
   mayHaveUnstoredKey,
+  TABLE_WALK_LOCALS,
+  tableWalkFrom,
   type GlobalObjectOperands,
   type TableWalkLocals,
 } from "./global-key-bodies.js";
@@ -110,11 +112,6 @@ export function abortAtPartialReceivers(
 /** What the for-in snapshot reads beyond the walk: the kernel's carriers, chain and SameValue, and the string type. */
 export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, OwnKeyWalkOperands {
   readonly anyStrTypeIdx: number;
-  /**
-   * (#8045) Where the realm holds the global object or (#8150) a partially materialized prototype: the kernel's list
-   * of its stored keys.
-   */
-  readonly storedOwnKeys?: FuncHandle;
 }
 
 /**
@@ -385,6 +382,44 @@ export function eachGlobalObjectKey(
       ],
       storedGlobalKeys(d, object, keys),
     ),
+  ];
+}
+
+/** The locals {@link describedKeys} writes beyond the walk's: the table walk's, then the list. */
+export const DESCRIBED_KEYS_LOCALS: readonly LocalDef[] = [
+  ...TABLE_WALK_LOCALS,
+  { name: "listed", type: { kind: "externref" } },
+];
+
+/**
+ * (#9369) The own keys of the object `object` leaves, as a list for a caller that tests each key's attributes when it
+ * comes to it. The list of the global object leaves out the realm's globals, whose attributes the storage may lack.
+ * `first`: the first of the {@link DESCRIBED_KEYS_LOCALS}.
+ */
+export function describedKeys(
+  d: OwnKeyWalkOperands & GlobalObjectNameOperands & Pick<ForInKeysOperands, "newVector" | "push">,
+  object: readonly NeutralInstr[],
+  locals: Required<OwnKeyWalkLocals>,
+  first: number,
+): NeutralInstr[] {
+  const ownKeys: NeutralInstr[] = [...object, { op: "call", funcIdx: d.ownKeys }];
+  const { globalObject } = d;
+  if (!globalObject) return ownKeys;
+  const list: PlainInstr = { op: "local.get", index: first + TABLE_WALK_LOCALS.length };
+  const append = (): NeutralInstr[] => [list, { op: "local.get", index: locals.key }, { op: "call", funcIdx: d.push }];
+  return [
+    ...isHeldObject(object, [{ op: "global.get", index: globalObject.object }]),
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [
+        { op: "call", funcIdx: d.newVector },
+        { op: "local.set", index: list.index },
+        ...eachGlobalObjectKey({ ...d, globalObject }, object, { walk: tableWalkFrom(first), ...locals }, append),
+        list,
+      ],
+      else: ownKeys,
+    },
   ];
 }
 
