@@ -126,10 +126,11 @@ const ONE_BY_ONE: Record<string, string> = {
 
 const SEARCHES = { ...UP, ...DOWN, ...ONE_BY_ONE };
 
+/** Both calls get numbers from the array: a call with constants alone may be computed while compiling (#9585). */
 const irOf = (search: string, backend: "wasmgc" | "linear"): string =>
   annotateIr(
     "main.js",
-    `${MODULE}${FUNCTION(search)}\nexport function run() { fill(3, 5, 9); return find(DATA[1], DATA[2], DATA[3], DATA[4]) + find(60, 130, 4, 50); }`,
+    `${MODULE}${FUNCTION(search)}\nexport function run() { fill(3, 5, 9); return find(DATA[1], DATA[2], DATA[3], DATA[4]) + find(DATA[5] * 12, 130, 4, 50); }`,
     backend,
   );
 
