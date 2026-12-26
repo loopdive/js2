@@ -1,10 +1,11 @@
 ---
 id: 5150
 title: "ES2015 standalone: buffers conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-09-02
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -1563,3 +1564,7 @@ protocol result is claimed. Historical LOC/inventory, quoted-title instrument
 failure and pre-child restoration-format failure remain intact. This checkpoint
 is documentation-only after final semantic validation. Normal final commit and
 pre-push/public PR outcomes remain pending until their actual terminal receipts.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `30978acc95` (2026-09-02); 28 of the 28 test262 files it names pass in the standalone baseline of 2026-12-25.

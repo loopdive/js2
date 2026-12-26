@@ -1,10 +1,11 @@
 ---
 id: 7292
 title: "IR module-init: script-var array-literal storage (`var values = [2, 1, 3]`)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-06
-updated: 2026-11-07
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -371,3 +372,6 @@ seeded random 200 ES5 files (770 distinct, 1,686 compiles per side).
   (#7128 S5), `hasOwnProperty`, `forEach` / `filter` callbacks, passing the
   array to `assert.compareArray`.
 
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `70cc21f565` (2026-11-08); the test262 file it names passes in the standalone baseline of 2026-12-25.

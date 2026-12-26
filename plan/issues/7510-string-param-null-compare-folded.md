@@ -1,10 +1,11 @@
 ---
 id: 7510
 title: "`s === null` / `s !== null` on a `string` parameter folds to a constant; a JS caller passing null gets the wrong branch"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -46,3 +47,7 @@ and these two cases stay red until this issue is fixed.
 - `eq(null)` and `ne(null)` above return 1 and 0 through the JS value adapter; the WAT keeps a runtime null test.
 - `tests/issue-2713-ir-legacy-parity.test.ts` B2 is green.
 - No change to `string | null` or to non-null string inputs.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7510.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with PR 7467 (`28f36ca99f`, 2026-11-27).

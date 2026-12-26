@@ -1,10 +1,11 @@
 ---
 id: 3736
 title: "%TypedArray%.prototype.set(array, offset) traps out-of-bounds in standalone mode when offset is a non-primitive (array/object) that ToInteger-coerces to a small in-range integer"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-07-28
-updated: 2026-07-28
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -101,3 +102,7 @@ assuming this is also a compiler bug vs. a flaw in the repro harness.
 - [ ] If the JS-host wrong-value finding is confirmed as a real bug, either
       fix it here or split it into its own issue — do not leave it silently
       unaddressed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3736.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the test262 file it names passes in the standalone baseline of 2026-12-25.

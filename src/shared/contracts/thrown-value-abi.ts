@@ -6,6 +6,9 @@ export const THROWN_VALUE_EXPORTS = {
   unit: "__exn_render_char",
 } as const;
 
+/** (#9181) Whether the export `name` only serves to read what the module threw, so that one without a `throw` lacks it. */
+export const readsThrownValue = (name: string): boolean => Object.values<string>(THROWN_VALUE_EXPORTS).includes(name);
+
 /**
  * What `__exn_render_kind(payload, slot)` writes to the buffer that `__exn_render_char` reads; it answers the length,
  * or -1 where the slot has no string.

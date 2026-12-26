@@ -1,7 +1,8 @@
 ---
 id: 6949
 title: "standalone: a constructed fnctor that the escape gate does not APPROVE gets no prototype object — its `F.prototype.m = …` statements are dropped at module init and `__fnctor_proto_start` has no arm for `$__fnctor_F`, so any instance reaching a dynamic `inst.m()` throws `called value is not a function` (Octane richards, crypto)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 created: 2026-10-10
 priority: high
@@ -219,3 +220,7 @@ Measured (base = origin/main + plan, head = this fix, file-copy A/B):
 - `.tmp/db30a.js` (`function mk(p){ function Inheriter(){} Inheriter.prototype = p; return new Inheriter(); }`)
   still answers `undefined`: a function-scope fnctor whose prototype is
   reassigned per call. That is the #6945 standalone half, not this gate.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

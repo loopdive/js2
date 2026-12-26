@@ -1,10 +1,11 @@
 ---
 id: 6880
 title: "S3-j: the 62 ES5 rows the host lane passes and the native regime fails (per-row list, grouped by cause)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/opus-6880
 created: 2026-10-06
-updated: 2026-10-07
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -151,3 +152,7 @@ values without `eval` and wrong ones with it: `a[4294967295]`, `z["1.1"]`,
 the `length` truncation of index 4294967294, and holes in `toString`
 (printed as `null`). The eval-widened externref global routes every access
 through the dynamic `__extern_get`/`__extern_set` arms.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `095f8151c8` (2026-10-07); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

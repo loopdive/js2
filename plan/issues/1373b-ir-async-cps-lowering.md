@@ -1,9 +1,9 @@
 ---
 id: 1373b
 title: "IR async Phase C: CPS lowering for await + async-return + async-throw"
-status: in-progress
+status: ready
 created: 2026-05-09
-updated: 2026-08-03
+updated: 2026-12-25
 priority: top
 feasibility: hard
 reasoning_effort: max
@@ -1267,3 +1267,7 @@ Recommend: route through /architect-spec, keep #55 `ready`/deferred, do NOT sink
 sprint-65 forcing it. The async row payoff this sprint already came via
 #2612/#2613 (landed) and the #2614 combinator cluster (gated behind #86, now
 landed — re-measure #2614 next).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-03. The open points above are unchanged.
