@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
-import { specializePreparedKindTests, valueDefinitions } from "../src/ir/program/dynamic-value-chains.js";
+import { definitionsOf } from "../src/ir/analysis/value-definitions.js";
+import { specializePreparedKindTests } from "../src/ir/program/dynamic-value-chains.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -15,7 +16,7 @@ function rewrite(fn: IrFunction, native = true, callees: IrFunction[] = []) {
   expect(verifyIrFunction(fn)).toEqual([]);
   const [after] = specializePreparedKindTests([fn, ...callees], native);
   expect(verifyIrFunction(after!)).toEqual([]);
-  return valueDefinitions(after!);
+  return definitionsOf(after!);
 }
 
 it("keeps an effectful identity call and uses only the authenticated result inside the taken arm", () => {
