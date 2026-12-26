@@ -159,8 +159,8 @@ async function lacks(source: string, target?: "wasi"): Promise<string[]> {
 
 describe("#9287 what a command does not have", () => {
   it("refuses the program and names it", async () => {
-    const source = `import { crc32 } from "node:zlib"; crc32("");`;
-    expect(await lacks(source, "wasi")).toEqual([`the module "node:zlib"`]);
+    const source = `import { runInThisContext } from "node:vm"; runInThisContext("");`;
+    expect(await lacks(source, "wasi")).toEqual([`the module "node:vm"`]);
   });
 
   it("is nothing of what it uses here", async () => {

@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 
 import { LibraryFiles } from "../../src/node-library/library-file.ts";
 
+import { stdlibBinding, stdlibBindings } from "./stdlib-bindings.mts";
+
 export { COMPUTED_SPECIFIER, type LibraryFile, libraryFacts } from "../../src/node-library/library-file.ts";
 
 const RUNTIME = fileURLToPath(new URL("runtime/", import.meta.url));
@@ -37,11 +39,11 @@ export class NodeLibrary extends LibraryFiles {
   }
 
   runtime(name: string): string | undefined {
-    return read(join(RUNTIME, `${name}.js`));
+    return read(join(RUNTIME, `${name}.js`)) ?? stdlibBinding(name);
   }
 
   bindingNames(): string[] {
-    return scripts(join(RUNTIME, "bindings"));
+    return [...scripts(join(RUNTIME, "bindings")), ...stdlibBindings()];
   }
 
   /** The parts of js2 in the directory `path`. */

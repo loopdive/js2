@@ -7,6 +7,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "async_hooks",
   "buffer",
   "constants",
+  "crypto",
   "diagnostics_channel",
   "events",
   "fs",
@@ -30,9 +31,11 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "test",
   "timers",
   "timers/promises",
+  "tty",
   "url",
   "util",
   "util/types",
+  "zlib",
 ]);
 
 /** Those that only a program with a system can import: in any other, what it writes would be gone with the program. */

@@ -8,6 +8,9 @@ module.exports.isURL = (self) =>
   Boolean(self?.href && self.protocol && self.auth === undefined && self.path === undefined);
 /** For a path of `fs`, which may be a URL. */
 module.exports.toPathIfFileURL = (value) => (module.exports.isURL(value) ? module.exports.fileURLToPath(value) : value);
+// `crypto` takes them when it loads, for a key whose place a URL tells.
+module.exports.isURLInstance = module.exports.isURL;
+absent(module.exports, ["fileURLToPath", "getURLHref"]);
 // Values and functions alike, so that a module that takes one of them when it loads fails there.
 absentValues(module.exports, [
   "URLParse",
@@ -16,13 +19,10 @@ absentValues(module.exports, [
   "domainToASCII",
   "domainToUnicode",
   "encodeStr",
-  "fileURLToPath",
   "fileURLToPathBuffer",
-  "getURLHref",
   "getURLOrigin",
   "hostlessProtocol",
   "installObjectURLMethods",
-  "isURLInstance",
   "pathToFileURL",
   "slashedProtocol",
   "unsafeProtocol",
