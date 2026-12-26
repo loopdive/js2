@@ -4,7 +4,7 @@
 // Time is the program's own. Where nothing is left to run before the next timer, the clock jumps to it, so a test that
 // waits a second takes no second, and a timer never decides a race against work that is still going on.
 
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 
 import { EMBEDDER_RANDOM } from "../../src/shared/contracts/host-random.ts";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "../../src/shared/contracts/host-time.ts";
@@ -19,16 +19,19 @@ const SERVICES = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBED
 const NODE_WEB_GLOBALS =
   /^(?:AbortController|AbortSignal|Blob|File|FormData|Headers|Request|Response|fetch|URL|URLSearchParams|DOMException|Event|EventTarget|CustomEvent|MessageChannel|BroadcastChannel|TextDecoder|TextEncoder|atob|btoa|crypto|performance|navigator|(?:Readable|Writable|Transform|Compression|Decompression|TextDecoder|TextEncoder)Stream)$/;
 
-const nodeWebGlobals = () =>
+/** Those that the window of a suite's page has itself are left out. */
+const nodeWebGlobals = (window = {}) =>
   Object.fromEntries(
     Object.getOwnPropertyNames(globalThis)
-      .filter((name) => NODE_WEB_GLOBALS.test(name))
+      .filter((name) => NODE_WEB_GLOBALS.test(name) && !(name in window))
       .map((name) => [name, globalThis[name]]),
   );
 
 const MAX_ROUNDS = 10_000;
 /** Turns of Node's event loop that a promise of the web API may take before a timer of the program is due. */
 const PAGE_TURNS = 5;
+/** How long a test on a document may take, whose timers and frames come at their real time. */
+const DOCUMENT_LIMIT_MS = 5_000;
 
 export class UpstreamEmbedder {
   /** The import kinds this embedder answers, as `module.name:kind`. */
@@ -38,12 +41,18 @@ export class UpstreamEmbedder {
   #skippedMs = 0;
   #wakeAt = Infinity;
   #hasPage = false;
+  #document;
 
-  /** @param {WebAssembly.Module} module the program */
-  constructor(module) {
+  /**
+   * @param {WebAssembly.Module} module the program
+   * @param {Document} [document] the page it runs on
+   */
+  constructor(module, document) {
+    this.#document = document;
     this.#hasPage = WebAssembly.Module.imports(module).some(({ name }) => name === EMBEDDER_PAGE.name);
     const startedAt = Date.now() - performance.now();
-    const page = this.#hasPage ? new PageHost({ pageGlobals: nodeWebGlobals() }, () => this.#exports) : undefined;
+    const pageOptions = { domRoot: document, pageGlobals: nodeWebGlobals(document?.defaultView) };
+    const page = this.#hasPage ? new PageHost(pageOptions, () => this.#exports) : undefined;
     const answers = {
       [EMBEDDER_CLOCK.name]: () => Math.floor(startedAt + this.#now()),
       [EMBEDDER_MONOTONIC_CLOCK.name]: () => this.#now(),
@@ -75,10 +84,21 @@ export class UpstreamEmbedder {
   }
 
   /**
+   * Runs the queued jobs and what is due now. A program throws the reason of a promise that its jobs left rejected where
+   * it is entered again, and asks for that at once.
+   */
+  settle() {
+    this.drain();
+    for (let round = 0; round < MAX_ROUNDS && this.#wakeAt <= this.#now(); round++) this.#resume();
+  }
+
+  /**
    * Runs the program until `settled()`, or until it has nothing left to run within `limitMs` of its own time.
-   * @returns {Promise<"settled" | "idle" | "busy">} `busy`: its job queue never went quiet
+   * @returns {Promise<"settled" | "idle" | "late" | "busy">} `late`: a document's time is over, `busy`: its job queue
+   * never went quiet
    */
   async runUntil(settled, limitMs) {
+    if (this.#document) return this.#runOnDocument(settled);
     const end = this.#now() + limitMs;
     for (let round = 0; round < MAX_ROUNDS; round++) {
       if (!this.drain()) return "busy";
@@ -90,9 +110,25 @@ export class UpstreamEmbedder {
       }
       if (this.#wakeAt > end) return "idle";
       this.#skippedMs += Math.max(0, this.#wakeAt - this.#now());
-      this.#wakeAt = Infinity;
-      this.#exports[RESUME]();
+      this.#resume();
     }
     return "busy";
+  }
+
+  /** The same, but time passes: the page has timers and frames of its own. */
+  async #runOnDocument(settled) {
+    const end = this.#now() + DOCUMENT_LIMIT_MS;
+    while (this.drain()) {
+      if (settled()) return "settled";
+      if (this.#now() > end) return "late";
+      if (this.#wakeAt <= this.#now()) this.#resume();
+      else await sleep(1);
+    }
+    return "busy";
+  }
+
+  #resume() {
+    this.#wakeAt = Infinity;
+    this.#exports[RESUME]();
   }
 }

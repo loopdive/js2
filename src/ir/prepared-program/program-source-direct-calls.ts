@@ -37,6 +37,7 @@ import { newTargetContract } from "../functions/this-binding.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 
 export function sourceCallSignature(
+  checker: ts.TypeChecker,
   declaration: ts.FunctionDeclaration,
   params: readonly IrType[],
   bodyResult: IrType | null,
@@ -49,7 +50,10 @@ export function sourceCallSignature(
       ? irDynamic()
       : (preparedIrProgramCallableResults({ funcKind, resultTypes: bodyResult ? [bodyResult] : [] })[0] ?? null);
   const lane = onPreparedDynamicLane(resolver);
-  const leading = { ...newTargetContract(declaration, lane), ...(lane && functionObjectContract(declaration)) };
+  const leading = {
+    ...newTargetContract(declaration, lane),
+    ...(lane && functionObjectContract(declaration, checker)),
+  };
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&

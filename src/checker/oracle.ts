@@ -1270,9 +1270,10 @@ export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
     case "array":
     case "tuple":
     case "object":
-    case "builtin":
     case "class":
       return "object";
+    case "builtin":
+      return fact.name === "Function" ? "function" : "object";
     case "function":
       return "function";
     default:

@@ -88,27 +88,35 @@ export function asciiDispatchParent(
   }
   for (const op of root.body) checkNested(op);
   if (reassigned || mod.functions[id]!.body.slice(1).some((op) => writes(op, owner) || writes(op, parent))) return;
-  const reachable = new Set([id]);
-  const seen = new WeakSet<NeutralInstr[]>();
-  let safe = true;
-  for (const index of reachable) {
-    if (!safe) return;
-    if (index === slots.initialize) continue;
-    walkInstructionDag(
-      mod.functions[index]!.body,
-      (op) => {
-        if (op.op === "call" || op.op === "return_call") reachable.add(physicalFunctionIndex(mod, op.funcIdx));
-        if (
-          op.op === "call_indirect" ||
-          op.op === "function.call" ||
-          op.op === "function.tail_call" ||
-          (op.op === "global.set" && op.index === slots.state) ||
-          (op.op === "record.set" && objects.has(op.type) && (op.field === O.proto || op.field === O.flags))
-        )
-          safe = false;
-      },
-      seen,
-    );
+  // An immediate throw has no path back to a later probe unless a handler
+  // can resume execution. Defer those callees, even if a handler might be
+  // discovered later. A returning use of the same callee always queues it.
+  const pending = new Set([mod.functions[id]!.body]);
+  let exits: Set<NeutralInstr[]> | undefined = new Set();
+  for (const ops of pending) {
+    for (const [at, op] of ops.entries()) {
+      if (exits && op.op === "try_table") {
+        for (const body of exits) pending.add(body);
+        exits = undefined;
+      }
+      if (op.op === "call" || op.op === "return_call") {
+        const target = physicalFunctionIndex(mod, op.funcIdx);
+        if (target === slots.initialize) continue;
+        const body = mod.functions[target]!.body;
+        if (exits && op.op === "call" && ops[at + 1]?.op === "throw") exits.add(body);
+        else pending.add(body);
+      }
+      if (
+        op.op === "call_indirect" ||
+        op.op === "return_call_indirect" ||
+        op.op === "function.call" ||
+        op.op === "function.tail_call" ||
+        (op.op === "global.set" && op.index === slots.state) ||
+        (op.op === "record.set" && objects.has(op.type) && (op.field === O.proto || op.field === O.flags))
+      )
+        return;
+      walkChildren(op, (child) => pending.add(child));
+    }
   }
-  if (safe) return { owner, parent };
+  return { owner, parent };
 }
