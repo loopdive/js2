@@ -157,8 +157,10 @@ export function withWrittenForms(
   const inlined = withInlinedEvals({ files, ast, writtenOver: new Map() }, facts, rewrite);
   const { checker } = inlined.ast;
   const formEdits = (source: ts.SourceFile): readonly TextEdit[] => [
-    // A function's frame starts before a class that is its first statement.
-    ...(facts.isOnlyScript ? callerFrameEdits(source, checkerOracleOf(checker)) : []),
+    // A function's frame starts before a class that is its first statement. The functions of other texts get none.
+    ...(facts.isOnlyScript && literalFunctionTexts(source).length === 0
+      ? callerFrameEdits(source, checkerOracleOf(checker))
+ : []),
     ...autoAccessorEdits(source, checker),
     ...classDeclarationEdits(source, checker),
   ];

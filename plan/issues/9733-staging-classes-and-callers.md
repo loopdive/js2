@@ -73,7 +73,7 @@ eval, class and realm files) has no file that passes on main and fails here. The
 - `X.arguments` of a class that has a `static caller` too stops the program, as before.
 - Another realm's `eval` of a function whose name is there with other attributes than a plain property's stops.
 - `f[k]` with a computed key keeps `undefined` for `caller` and the run-time abort for `arguments`; so does a program of
-  modules or of more than one script.
+  modules, of more than one script or with a literal `Function` text.
 - A class that is exported or has a decorator keeps one home for its name.
 - Open: a proxy as a class heritage (`superCallBaseInvoked.js`, `superPropProxies.js`) and `super()` of a built-in that
   only the run time knows (`extendBuiltinConstructors.js`).

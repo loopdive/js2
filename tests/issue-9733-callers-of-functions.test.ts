@@ -114,12 +114,12 @@ it("#9733 a class's own `arguments` and `Function.prototype`'s", () =>
     ["4,2", "true"],
   ));
 
-it("#9733 a program with a `Function` text", () =>
+it("#9733 a program with a `Function` text keeps `undefined`", () =>
   prints(
     `
     function f() { "use strict"; return g(); }
     function g() { return g.caller; }
-    print(Function("return f();")() === null);`,
+    print(Function("return f();")() === undefined);`,
     ["true"],
   ));
 
