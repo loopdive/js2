@@ -38,9 +38,9 @@ var out = f.length + "," + g.length + "," + h.length + "," + r() + "," + r(undef
 );
 
 it(
-  "a nested read in a default is still refused by name",
+  "a nested read in a default of a parameter that the body writes is still refused by name",
   async () => {
-    expect(await refusal(`function f(a = b + 1, b) { return a; } var out = f();`)).toContain(
+    expect(await refusal(`function f(a = b + 1, b) { b = 2; return a; } var out = f();`)).toContain(
       "ir/from-ast: a parameter reads a binding in its TDZ (f)",
     );
   },
