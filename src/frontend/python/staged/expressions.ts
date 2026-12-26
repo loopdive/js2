@@ -73,6 +73,12 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     }
     return dict;
   },
+  named: (run, scope, { target, value }) => {
+    const given = evaluate(run, scope, value);
+    assign(run, scope.function, target, given);
+    return given;
+  },
+  yield: (_, __, at) => refuse("'yield' is not supported here", at),
   starred: (_, __, at) => refuse("'*' is not supported here", at),
   slice: (run, scope, { start, stop, step }) => {
     const bound = (value: Expression | undefined): Value => (value ? evaluate(run, scope, value) : NONE);

@@ -78,6 +78,12 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   global: (_, scope, { names }) => {
     for (const name of names) scope.globals.add(name);
   },
+  nonlocal: (_, scope, at) => {
+    for (const name of at.names) {
+      if (!scope.outer?.around(name)?.running) refuse(`no binding for nonlocal '${name}' found`, at);
+      scope.nonlocals.add(name);
+    }
+  },
   pass: () => {},
   future: () => {},
   declaration: () => {},

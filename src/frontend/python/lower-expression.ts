@@ -43,6 +43,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   set: unsupported("sets are"),
   dict: unsupported("dictionaries are"),
   ellipsis: unsupported("'...' is"),
+  named: unsupported("':=' is"),
+  yield: unsupported("'yield' is"),
   starred: unsupported("'*' in front of a value is"),
   slice: unsupported("slices are"),
   comprehension: unsupported("comprehensions are"),
