@@ -67,6 +67,8 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["events", ["internal/events/symbols"]],
   // A subscriber that throws does so behind the others.
   ["diagnostics_channel", ["internal/process/task_queues"]],
+  // `AsyncContextFrame.enabled`
+  ["internal/async_local_storage/async_context_frame", ["internal/options"]],
   ["net", ["cluster", "dns"]],
   ["dgram", ["cluster", "dns"]],
   ["internal/readline/interface", ["internal/readline/emitKeypressEvents"]],
@@ -92,6 +94,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
     "internal/streams/duplex",
     [{ name: "internal/streams/duplexify", members: ["Duplex", "PassThrough", "Transform", "compose"] }],
   ],
+  ["async_hooks", [{ name: "internal/async_local_storage/async_context_frame", members: ["AsyncLocalStorage"] }]],
   ["net", [{ name: "internal/blocklist", members: ["BlockList", "blockList"] }]],
   [
     "util",

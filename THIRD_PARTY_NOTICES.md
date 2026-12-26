@@ -102,7 +102,8 @@ SOFTWARE.
 Used by: `src/stdlib/intl/locale-data.ts` and `locale-info-data.ts` — the tag aliases, likely subtags and the customs of regions
 that `Intl.getCanonicalLocales` and `Intl.Locale` need. The tables hold part of
 the data in `assets/intl/pinned-input/` in a shorter form. Also `third_party/formatjs/data/`, the data of `Intl` for languages, currencies
-and sorting.
+and sorting. `src/stdlib/intl/break-data.ts`, where characters, words and sentences end, comes from the Unicode Character Database 17.0.0
+under the same license.
 
 ```
 UNICODE LICENSE V3

@@ -1,10 +1,11 @@
 ---
 id: 4667
 title: "ES5 standalone: arguments and arrays share $Vec, so Array.isArray(arguments) answers true and arr[\"length\"] answers arr[0] — and the first fix REGRESSES 10.6-6-2 unless the second lands with it"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-24
-updated: 2026-08-24
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -111,3 +112,7 @@ element-representation questions, which is this issue's subject:
 `S13_A2_T2` is the informative one: it shows the arguments object and the parameter share
 a representation closely enough that a *type* leaks across the alias. Take it with R-P/R2
 rather than separately.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4667.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the test262 file it names passes in the standalone baseline of 2026-12-25.

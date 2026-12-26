@@ -104,7 +104,11 @@ function normalizeTestPath(path) {
 // Keep quoted module specifiers intact while hiding comments and templates
 // from the small import recognizers below. Test262 frontmatter often contains
 // import examples which must not become real graph edges.
-function maskCommentsAndTemplates(source) {
+const maskCommentsAndTemplates = (source) => maskText(source, "'\"");
+const maskComments = (source) => maskText(source, "'\"`");
+
+/** `source` with blanks for its comments, and for each template unless "`" is one of the `quotes`. */
+function maskText(source, quotes) {
   const masked = source.split("");
   let quote;
   for (let index = 0; index < source.length; index++) {
@@ -119,7 +123,7 @@ function maskCommentsAndTemplates(source) {
       if (char === quote) quote = undefined;
       continue;
     }
-    if (char === "'" || char === '"') {
+    if (quotes.includes(char)) {
       quote = char;
       continue;
     }
@@ -191,12 +195,16 @@ export function typedFixtureRequests(source) {
 
 /**
  * (#8894) The fixtures a computed specifier (`import(a || b)`) may name: each one the source spells, and (#9203) those
- * of `siblings()`, the names in its directory, whose end it spells (`import(start + "_FIXTURE.js")`).
+ * of `siblings()`, the names in its directory, whose end it spells (`import(start + "_FIXTURE.js")`). A template
+ * without a substitution spells its text too (#9537).
  */
 export function computedFixtureSpecifiers(source, siblings = () => []) {
   const masked = maskCommentsAndTemplates(source);
   if (!new RegExp(`${IMPORT_CALL}[^'"\\s]`).test(masked)) return [];
-  const spelled = [...masked.matchAll(/(['"])([^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2]);
+  const spelled = [
+    ...[...masked.matchAll(/(['"])([^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2]),
+    ...[...maskComments(source).matchAll(/`([^`$\\]*_FIXTURE\.js)`/g)].map((match) => match[1]),
+  ];
   const [whole, ends] = [spelled.filter(isRelative), spelled.filter((text) => !isRelative(text))];
   const completed = ends.length === 0 ? [] : siblings().filter((name) => ends.some((end) => name.endsWith(end)));
   return [...new Set([...whole, ...completed.map((name) => `./${name}`)])];

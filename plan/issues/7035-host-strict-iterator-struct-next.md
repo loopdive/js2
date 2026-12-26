@@ -1,10 +1,11 @@
 ---
 id: 7035
 title: "JS host: array destructuring over a custom iterable whose iterator is a compiled object literal throws 'iterator.next is not a function' (issue-3023/3040 red)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -46,3 +47,7 @@ fixed (9657ceacfa / a81fd24a53, 2026-08-31/09-01 era).
 
 - [ ] 3023 and 3040 green
 - [ ] no gc test262 regression in the scoped dirs
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
