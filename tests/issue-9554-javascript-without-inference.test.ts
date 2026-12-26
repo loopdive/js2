@@ -88,6 +88,12 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
     `const [x] = new String("ab"); for (const c of new String("cd")) out.push(c);
      out.push(x, size(new String("abc")), Math.max(...new String("12")));`,
   ),
+  "what a function value answers": seen(
+    `function date() { const make = () => new Date(5); return make(); }
+     function none() { const make = () => null; return make(); }
+     function made() { const make = () => ({ a: 3 }); return make(); }`,
+    `out.push(date().getTime(), none(), made().a);`,
+  ),
   "results of several types": seen(
     `const pick = (n) => (n > 1 ? "x" : n); function maybe(n) { if (n) return 1; } function parsed() { return JSON.parse("[1]"); }`,
     `out.push(typeof pick(1), typeof pick(2), typeof maybe(0), typeof maybe(1), typeof parsed()[0], typeof (out.length && null));`,
