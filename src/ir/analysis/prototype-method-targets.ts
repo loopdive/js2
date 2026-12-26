@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { joinMethodCandidates } from "../../shared/contracts/method-candidates.js";
+import { joinMethodCandidates, methodIds } from "../../shared/contracts/method-candidates.js";
 import { ts } from "../../ts-api.js";
 
 /** A call tests its candidates one after the other. With more of them the dispatcher is as good. */
@@ -30,6 +30,7 @@ function collect(source: ts.SourceFile): WeakMap<ts.Node, string> {
   const expressions = new Map<ts.FunctionExpression, Method>();
   const byKey = new Map<string, Method[]>();
   const result = new WeakMap<ts.Node, string>();
+  const idOf = methodIds(source.fileName);
   function prototype(expr: ts.Expression): string | undefined {
     if (ts.isPropertyAccessExpression(expr) && expr.name.text === "prototype" && ts.isIdentifier(expr.expression))
       return expr.expression.text;
@@ -54,7 +55,7 @@ function collect(source: ts.SourceFile): WeakMap<ts.Node, string> {
     const owner = prototype(set.left.expression);
     if (!owner) continue;
     const key = set.left.name.text;
-    const method = { owner, id: source.fileName + ":" + set.right.getStart(source) };
+    const method = { owner, id: idOf(`${owner}.${key}`) };
     expressions.set(set.right, method);
     const list = byKey.get(key) ?? [];
     list.push(method);

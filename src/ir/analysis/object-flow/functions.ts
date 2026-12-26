@@ -25,7 +25,15 @@ import {
   STRING,
   type Type,
 } from "./known.js";
-import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.js";
+import {
+  type AbstractObject,
+  argument,
+  type Arguments,
+  argumentsFrom,
+  type Cell,
+  type Shape,
+  SYMBOL,
+} from "./objects.js";
 import { Walk } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { Context } from "./contexts.js";
@@ -92,10 +100,7 @@ export class Functions {
       parameters: parameters.map(this.flow.cell),
       all: this.flow.objectAt(fn, "arguments", {
         name: "IArguments",
-        inherent: (name) => {
-          if (name === "length") return NUMBER;
-          return name === "callee" ? only("Function", this.flow.madeAt(fn, "function") ?? "Function") : undefined;
-        },
+        inherent: (name) => this.#inherentInArguments(fn, name),
         prototype: this.flow.builtIns.prototype("Object"),
         isIterable: true,
       }),
@@ -105,6 +110,12 @@ export class Functions {
     };
     this.#activations.set(run, made);
     return made;
+  }
+
+  #inherentInArguments(fn: ts.Node, name: string): Known | undefined {
+    if (name === SYMBOL) return this.flow.builtIns.arrayValues;
+    if (name === "length") return NUMBER;
+    return name === "callee" ? only("Function", this.flow.madeAt(fn, "function") ?? "Function") : undefined;
   }
 
   /** Walks the body at the first moment that it runs, unless a statement at the top of the file has run it. */
