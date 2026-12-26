@@ -27,6 +27,7 @@ import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import { planSourceGoal } from "../functions/this-binding.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -135,7 +136,7 @@ export function sealedProgramFacts(
   const sources = ownSources(sourceFiles);
   const entry = entrySource ?? sources[0];
   if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, input))) return undefined;
-  const isScript = entrySourceGoal === "script";
+  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
   const suppliedGlobals = libraryGlobals(sourceFiles);
