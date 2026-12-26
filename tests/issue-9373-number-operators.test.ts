@@ -16,11 +16,10 @@ import {
   type IrFunction,
   type IrInstr,
 } from "../src/ir/index.js";
+import type { NumberKind as Scalar } from "../src/ir/core/machine-operators.js";
 import type { IrBinop, IrUnop } from "../src/ir/core/nodes.js";
 import { NUMBER_OPERATORS } from "../src/ir/core/number-operators.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-
-type Scalar = "i32" | "i64" | "f64";
 
 const identities = createTestIrFunctionIdentityFactory("issue-9373");
 
@@ -59,7 +58,7 @@ const problems = (...of: Parameters<typeof functionOf>): string[] =>
 const OPERATORS = Object.entries(NUMBER_OPERATORS).map(([op, row]) => ({ op: op as IrBinop | IrUnop, ...row }));
 
 const UNARY =
-  /^(f64\.(neg|abs|sqrt|floor|ceil|trunc|convert_.*|reinterpret_.*)|i32\.(eqz|trunc_.*|wrap_.*)|i64\.(reinterpret|trunc|extend)_.*|ref\.is_null)$/;
+  /^(f(32|64)\.(neg|abs|sqrt|floor|ceil|trunc|convert_.*|reinterpret_.*|demote_.*|promote_.*)|i32\.(eqz|trunc_.*|wrap_.*)|i64\.(reinterpret|trunc|extend)_.*|ref\.is_null)$/;
 const arity = (op: string): 1 | 2 => (UNARY.test(op) ? 1 : 2);
 
 /** Whether Wasm takes the operator with these types. */

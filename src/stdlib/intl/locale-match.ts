@@ -3,9 +3,8 @@
 // #8843 — which of the locales a type has data for a program gets (ECMA-402, "Locale and Parameter Negotiation"). "best fit"
 // is "lookup" here, as the specification allows.
 import type { PropertyBag } from "../shared/get-option.js";
-import { sliceText } from "../shared/intrinsics.js";
+import { append, sliceText } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
-import { append } from "./intrinsics.js";
 import { type LocaleId, canonicalKeywordValue, localeIdToString, parseLocaleId } from "./locale-id.js";
 import { type Field, fieldValue, insertField } from "./subtags.js";
 

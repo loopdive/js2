@@ -94,7 +94,7 @@ import {
 import { installAmbientCompatibility } from "./runtime/compatibility-adapter.js";
 import { resolveCompatibilitySemanticImport } from "./runtime/compatibility-semantic-adapter.js";
 import { callResolvedClassPrimitive, createClassMemberResolver } from "./runtime/class-method-host-bridge.js";
-import { scheduleNativeMicrotaskCheckpoint } from "./runtime/native-microtask-checkpoint.js"; // (#6982)
+import { type PrintOptions, printConsoleOutput } from "./runtime/console-output.js"; // (#9396)
 import { _makeLegacyRegExpState, type LegacyRegExpState } from "./runtime/legacy-regexp.js";
 import { readEnv } from "./env.js";
 import { getNodeRequire } from "./runtime/node-require.js";
@@ -4325,7 +4325,7 @@ function marshalTypedArrayArgs(
  * as `options.signatures`; without it the wrapper is a passthrough. Returns a
  * new exports object; the original is left untouched.
  */
-export interface WrapExportsOptions {
+export interface WrapExportsOptions extends PrintOptions {
   /**
    * Result-object boundary policy:
    * - `"copy"` (compatibility default) materializes a detached JS value;
@@ -4452,7 +4452,7 @@ export function wrapExports(
     return closureVerdictKnown ? true : hasVecLen;
   };
 
-  const { wrapped, remaining, afterCall } = splitValueBridge(rawExports, marshal === "copy");
+  const { wrapped, remaining, afterCall } = splitValueBridge(rawExports, marshal === "copy", options);
   for (const key of remaining) {
     const val = (rawExports as Record<string, any>)[key];
     // Pass non-callable exports (Globals, Memory, Tag) through unchanged.
@@ -4521,9 +4521,9 @@ export function wrapExports(
       let result: any;
       try {
         result = (val as Function).apply(this, marshalled);
-        scheduleNativeMicrotaskCheckpoint(exportsForMarshal); // (#6982)
         afterCall();
       } catch (error) {
+        printConsoleOutput(rawExports);
         throw moduleExceptionToHost(error, exportsForMarshal);
       }
       if (sig?.result === "boolean") {
