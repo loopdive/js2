@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8884) The texts of a valid time value, compiled by the compiler itself: `Date.prototype.toString`'s (ECMA-262
- * §21.4.4.41.4), its parts and `toUTCString`'s (#9406), and `toISOString`'s (§21.4.1.32). Local time is UTC, as for
+ * §21.4.4.41.4), its parts and `toUTCString`'s (#9406), those of `toLocaleString`
+ * without Intl (#9605), and `toISOString`'s (§21.4.1.32). Local time is UTC, as for
  * every native Date.
  */
-import { DATE_MONTH_ABBR, DATE_PART_TEXTS, DATE_WEEKDAY_ABBR } from "../../shared/contracts/date-components.js";
+import {
+  DATE_LOCALE_TEXTS,
+  DATE_MONTH_ABBR,
+  DATE_PART_TEXTS,
+  DATE_WEEKDAY_ABBR,
+} from "../../shared/contracts/date-components.js";
 import { F64, I32, INT32, TEXT, TEXT_BUFFER, type LibraryEntry, type LibraryFunction } from "../library-function.js";
 import {
   code,
@@ -166,6 +172,73 @@ export function Date_partText(time: number, part) {
       return Text_of(rest + ${UTC_YEAR}, 0, utc);
     }
   }
+}
+`,
+};
+
+/** Stores the digits of `value` without a leading zero from `start` on, and then `unit`; answers where they end. */
+const NUMBER: LibraryFunction = {
+  name: "Date_number",
+  params: [TEXT_BUFFER, INT32, INT32, INT32],
+  result: INT32,
+  callees: [TEXT_DIGITS, TEXT_SET],
+  source: `
+export function Date_number(text: unknown, start: number, value: number, unit: number): number {
+  let count = 1;
+  let rest = (value / 10) | 0;
+  while (rest > 0) {
+    count = (count + 1) | 0;
+    rest = (rest / 10) | 0;
+  }
+  const end = Text_digits(text, start, value, count) | 0;
+  Text_set(text, end, unit);
+  return end + 1;
+}
+`,
+};
+
+const LOCALE_LONGEST = "MM/DD/YYYYYY, HH:mm:ss AM".length;
+
+/**
+ * (#9605) The text of the method at position `part` of {@link DATE_LOCALE_TEXTS}: `M/D/YYYY`, `h:mm:ss AM` or both with a
+ * comma between. A year before 1 counts back from the year 1 BC, as in Intl, which shows no era unless asked.
+ */
+export const DATE_LOCALE_TEXT: LibraryFunction = {
+  name: "Date_localeText",
+  params: [F64, I32],
+  result: TEXT,
+  callees: [CIVIL_DATE, NUMBER, PAIR, TEXT_NEW, TEXT_OF, TEXT_SET],
+  source: `
+export function Date_localeText(time: number, part) {
+  const text = Text_new(${LOCALE_LONGEST});
+  const days = Math.floor(time / 86400000);
+  let hasDate = 1;
+  let hasTime = 1;
+  switch (part) {
+    case ${DATE_LOCALE_TEXTS.indexOf("toLocaleDateString")}: hasTime = 0; break;
+    case ${DATE_LOCALE_TEXTS.indexOf("toLocaleTimeString")}: hasDate = 0; break;
+  }
+  let at = 0;
+  if (hasDate === 1) {
+    const civil = Date_civilDate(days) | 0;
+    const year = civil >> 9;
+    at = Date_number(text, 0, (civil >> 5) & 15, ${code("/")}) | 0;
+    at = Date_number(text, at, civil & 31, ${code("/")}) | 0;
+    at = Date_number(text, at, year > 0 ? year : 1 - year, ${code(",")}) | 0;
+    if (hasTime === 0) return Text_of(at - 1, 0, text);
+    Text_set(text, at, ${code(" ")});
+    at = (at + 1) | 0;
+  }
+  const seconds = (((time - days * 86400000) | 0) / 1000) | 0;
+  const minutes = (seconds / 60) | 0;
+  const hours = (minutes / 60) | 0;
+  const half = hours < 12 ? hours : (hours - 12) | 0;
+  at = Date_number(text, at, half === 0 ? 12 : half, ${code(":")}) | 0;
+  Date_pair(text, at, minutes - hours * 60, ${code(":")});
+  Date_pair(text, at + 3, seconds - minutes * 60, ${code(" ")});
+  Text_set(text, at + 6, hours < 12 ? ${code("A")} : ${code("P")});
+  Text_set(text, at + 7, ${code("M")});
+  return Text_of(at + 8, 0, text);
 }
 `,
 };

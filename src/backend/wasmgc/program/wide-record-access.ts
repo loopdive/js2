@@ -53,7 +53,7 @@ export type WideAccess =
 const [OBJECT, KEY, VALUE, LAST] = [0, 1, 2, 3];
 
 /** The locals of an access: the record, the key as a hashed text and its hash, the place of its value, the next shape. */
-function accessLocals(d: WideLayout, first: number) {
+export function accessLocals(d: WideLayout, first: number) {
   return localSlotTable(first, {
     owner: { name: "wide", type: nullableRef(d.record) },
     key: { name: "wideKey", type: nullableRef(d.hashedString) },
@@ -68,7 +68,7 @@ type Locals = ReturnType<typeof accessLocals>["at"];
 const findSlot = (
   d: WideLayout,
   at: Locals,
-  calls: WideCalls,
+  calls: Pick<WideCalls, "slot">,
   hit: NeutralInstr[],
   uncertain: number,
 ): NeutralInstr[] => [
@@ -86,15 +86,17 @@ const findSlot = (
   { op: "br_if", depth: uncertain },
 ];
 
-function readBody(
+/** `found` runs before the value of an own key is read. */
+export function readBody(
   d: WideLayout,
   at: Locals,
-  calls: WideCalls,
+  calls: Pick<WideCalls, "slot">,
   access: Extract<WideAccess, { kind: "get" | "probe" }>,
+  found: readonly NeutralInstr[] = [],
 ): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
   return [
-    ...findSlot(d, at, calls, loadWideValue(d, at.owner, at.slot), 0),
+    ...findSlot(d, at, calls, [...found, ...loadWideValue(d, at.owner, at.slot)], 0),
     ...(access.kind === "probe"
       ? [objectNull(ANY_OBJECT)]
       : [...proto, isNull, miss, ...proto, get(KEY), get(access.receiver), call(access.get)]),
@@ -163,6 +165,21 @@ const LAST_OPERAND = {
   define: () => [get(LAST), { op: "f64.const", value: FULL_DATA_DESCRIPTOR }, { op: "f64.ne" }, miss],
 } satisfies Record<WideAccess["kind"], (d: WideLayout) => NeutralInstr[]>;
 
+/** Leaves for a key that is not hashed yet. */
+export const hashedKey = (d: WideLayout, at: Locals): NeutralInstr[] => [
+  get(KEY),
+  objectIs(d.hashedString),
+  eqz,
+  miss,
+  get(KEY),
+  objectAs(d.hashedString),
+  tee(at.key),
+  hashOf(d),
+  tee(at.hash),
+  eqz,
+  miss,
+];
+
 /** The access in one block in front of `fn`: leaving the block takes the general operation. */
 export function wideAccess(
   fn: WasmFunction<NeutralInstr>,
@@ -172,26 +189,13 @@ export function wideAccess(
   access: WideAccess,
 ): WasmFunction<NeutralInstr> {
   const { at, locals } = accessLocals(d, arity + fn.locals.length);
-  const hashedKey: NeutralInstr[] = [
-    get(KEY),
-    objectIs(d.hashedString),
-    eqz,
-    miss,
-    get(KEY),
-    objectAs(d.hashedString),
-    tee(at.key),
-    hashOf(d),
-    tee(at.hash),
-    eqz,
-    miss,
-  ];
   const body =
     access.kind === "get" || access.kind === "probe" ? readBody(d, at, calls, access) : writeBody(d, at, calls, access);
   return {
     ...fn,
     locals: [...fn.locals, ...locals],
     body: [
-      block([...guardLiveRecord(d, OBJECT, at.owner), ...LAST_OPERAND[access.kind](d), ...hashedKey, ...body]),
+      block([...guardLiveRecord(d, OBJECT, at.owner), ...LAST_OPERAND[access.kind](d), ...hashedKey(d, at), ...body]),
       ...fn.body,
     ],
   };
