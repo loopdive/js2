@@ -92,8 +92,8 @@ describe("#3451 P3 — linked-harness shadow lane is opt-in", () => {
   });
 
   it("a fallback row is stamped separately and never counted as linked", () => {
-    const shared = read("tests/test262-shared.ts");
-    expect(shared).toContain('? "linked-harness-fallback"');
+    const recorder = read("tests/test262-recorder.ts");
+    expect(recorder).toContain('? "linked-harness-fallback"');
     const worker = read("scripts/test262-worker.mjs");
     // Stamped in the ONE result funnel, so a row exiting through any of the
     // dozen `sendResult` paths still reports its fallback.

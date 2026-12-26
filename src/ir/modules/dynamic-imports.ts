@@ -23,7 +23,7 @@ import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { type AsyncModuleGraph, asyncModuleGraph, evaluatedRequests, type GraphRequest } from "./async-module-graph.js";
-import { evaluationOrder } from "./module-evaluation-order.js";
+import { evaluationOrder, isMadeAtLoad } from "./module-evaluation-order.js";
 import { importedModule, type ModuleOf, programModuleOf } from "./module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 
@@ -153,6 +153,9 @@ export function programDynamicImports({
     sitesOf.set(source, phases);
   }
 
+  // A module that `import defer` names runs at the first use of its namespace, whatever it is.
+  const usedLater = new Set(evaluated.values());
+  const atLoad = new Set(modules.filter((module) => isMadeAtLoad(module) && !usedLater.has(module)));
   const requests = moduleRequests(checker);
   const deferredByName = new Map(
     [...evaluated.values()].map((module, index) => [deferredNamespaceName(index), module]),
@@ -160,15 +163,24 @@ export function programDynamicImports({
   const requestsOf = (source: ts.SourceFile): readonly GraphRequest<ts.SourceFile>[] =>
     source.statements.flatMap((statement) => {
       const module = importedModule(moduleOf, requests, statement);
-      if (!module) return [];
+      if (!module || atLoad.has(module)) return [];
       const deferred = module === evaluator ? importedNames(statement).map((name) => deferredByName.get(name)!) : [];
       return [{ module, deferred: false }, ...deferred.map((other) => ({ module: other, deferred: true }))];
     });
   const requested = (source: ts.SourceFile): readonly ts.SourceFile[] =>
     evaluatedRequests(source, requestsOf, suspendsAtAwait);
   const roots = new Set([...modules.filter((source) => source === entrySource), ...imported]);
-  const asyncGraph = ordersAtRunTime ? asyncModuleGraph(roots, requestsOf, suspendsAtAwait) : undefined;
-  const startup = new Set(ordersAtRunTime ? [entrySource] : evaluationOrder([entrySource], requested));
+  const asyncGraph = ordersAtRunTime
+    ? asyncModuleGraph(
+        [...roots].filter((root) => !atLoad.has(root)),
+        requestsOf,
+        suspendsAtAwait,
+      )
+    : undefined;
+  const startup = new Set([
+    ...atLoad,
+    ...(ordersAtRunTime ? [entrySource] : evaluationOrder([entrySource], requested)),
+  ]);
   const deferred = new Set(modules.filter((source) => !startup.has(source)));
   const importable = new Set(
     evaluationOrder(roots, requested).filter((source) => imported.has(source) || deferred.has(source)),

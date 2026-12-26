@@ -21,9 +21,16 @@ import {
 } from "../../runtime/contracts/primitive-object-constructors.js";
 import { functionPrototypeSurvey } from "./function-prototypes.js";
 import { hasArgumentsFrame, materializesStableArguments, resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import {
+  disposes,
+  reserveIteratorDisposers,
+  symbolKeyFacts,
+  symbolMember,
+  wellKnownSymbolRead,
+  wellKnownSymbolsRead,
+} from "./well-known-symbol-reads.js";
 import { isIteratorKeyOrTypeof } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import {
   delegatingFunction,
   isAsyncFunction,
@@ -93,6 +100,7 @@ import {
   type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
+  IMMUTABLE_BUFFER_METHODS,
   MAX_BYTE_LENGTH_KEY,
   holdsWaiters,
 } from "../program/builtin-prototype-keys.js";
@@ -111,7 +119,7 @@ import { ERROR_PREPARE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/
 import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import { regexpLegacySurvey } from "./regexp-legacy-survey.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
-import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
+import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
   DESCRIPTOR_READ,
   DESCRIPTORS_READ,
@@ -573,15 +581,6 @@ function writtenFamily(
   return makesArray ? "array" : undefined;
 }
 
-/** The well-known symbol `node` reads off the name `Symbol`. */
-const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefined => {
-  const member = symbolMember(node);
-  return member === undefined ? undefined : wellKnownSymbolNamed(member);
-};
-
-/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by a well-known symbol. */
-const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
-
 /** Whether evaluating `node` makes a function value. */
 const makesFunction = (node: ts.Node): boolean =>
   mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
@@ -649,6 +648,10 @@ const entryFacts = (
     carriesAsyncContext: identifiers.has(ASYNC_CONTEXT_ENTRY),
     yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
   });
+
+/** A literal key calls a String method that takes a pattern too (`s["match"](…)`). */
+const namesPatternMethod = (memberNames: ReadonlySet<string>): boolean =>
+  [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
 
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
@@ -754,7 +757,6 @@ export function programObjects(
     newTargets.note(node, ctor, use === "value");
     for (const name of COLLECTION_ITERATOR_KINDS) if (name === ctor?.name) iterableCollections.add(name);
     withEnvironment ||= ts.isWithStatement(node);
-    if (ts.isWithStatement(node)) symbolKeys.add("unscopables");
     iterates ||= iteratesValue(node);
     functions ||= disposes(node);
     iteratesString ||= iteratesStringAt(node, lane.iteratesAsString);
@@ -815,9 +817,8 @@ export function programObjects(
     setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
-    const symbolKey = wellKnownSymbolRead(node);
-    if (symbolKey !== undefined) symbolKeys.add(symbolKey);
-    iteratorKey ||= spreadCall || symbolKey === "iterator";
+    for (const name of wellKnownSymbolsRead(node)) symbolKeys.add(name);
+    iteratorKey ||= spreadCall || symbolKeys.has("iterator");
     namesSymbol ||= namesSymbolValue(node, isolatedSymbolBinding);
     globalObject ||= readsGlobalObject(node, globals, topLevelThis, readsScriptProperty);
     const taken = takenStringMethod(node, lane.stringTyped);
@@ -886,6 +887,7 @@ export function programObjects(
   present ||= parsesJson;
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
   functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
+  reserveIteratorDisposers(realmFamilies, symbolKeys, methodValues);
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
@@ -903,9 +905,7 @@ export function programObjects(
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
   const symbolMethods = regexpSymbolMethods(sourceFiles, namesSymbol, realmFamilies.has("proxy"));
-  // A literal key calls a String method too (`s["match"](…)`).
-  const readsPatternMethod = [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
-  const mayCallOnString = callsStringMethods || readsPatternMethod || wrappers.has("String");
+  const mayCallOnString = callsStringMethods || namesPatternMethod(memberNames) || wrappers.has("String");
   reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbolMethods);
   // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
   // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
@@ -940,6 +940,7 @@ export function programObjects(
       delegatesYield,
       ...iterators,
       resizableBuffers,
+      immutableBuffers: IMMUTABLE_BUFFER_METHODS.some((name) => identifiers.has(name) || methodValues.has(name)),
       derivedClasses,
       readsDescriptors,
       globalNames: globalNames === "all",
@@ -1149,28 +1150,6 @@ const SYMBOL_KEY_STATICS: ReadonlySet<string> = new Set([
   "getOwnPropertyDescriptors",
   "ownKeys",
 ]);
-
-/** The name a member access spells: the `m` of `x.m` or `x["m"]`. */
-const memberName = (access: MemberAccess): string | undefined => {
-  if (ts.isPropertyAccessExpression(access)) return access.name.text;
-  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
-};
-
-/** `ProgramObjects.symbolKeys`: (#8323) the conversion of an object reads @@toPrimitive (§7.1.1), which a Date has. */
-function symbolKeyFacts(
-  spelled: ReadonlySet<WellKnownSymbolName>,
-  convertsDates: boolean,
-): Pick<ProgramObjects, "symbolKeys"> {
-  const symbolKeys = convertsDates ? new Set([...spelled, "toPrimitive" as const]) : spelled;
-  return symbolKeys.size > 0 ? { symbolKeys } : {};
-}
-
-/** The member of the identifier `Symbol` that `node` reads by its name. */
-const symbolMember = (node: ts.Node): string | undefined => {
-  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
-  const owner = skipOuterExpressions(node.expression);
-  return ts.isIdentifier(owner) && owner.text === "Symbol" ? memberName(node) : undefined;
-};
 
 /**
  * (#8389) `ProgramObjects.regexpSymbolMethods`. A proxy's traps are handed every symbol a built-in reads. Else the program
