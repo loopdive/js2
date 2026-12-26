@@ -215,7 +215,10 @@ export function buildHintedDataGet(
         { op: "value.to_object" },
         set(base),
         ...branchOnBuiltinWhere(d, base, [
-          ...isHeldObject([get(0), call(d.getPrototypeOf)], [{ op: "global.get", index: parent.singleton }]),
+          ...isHeldObject(
+            [get(0), call(d.getPrototypeOf)],
+            [{ op: "global.get", index: parent.singleton }, { op: "value.from_object" }],
+          ),
           { op: "i32.eqz" },
         ]),
         ...requireAbsent(),

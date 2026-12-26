@@ -54,6 +54,8 @@ turns, median of the summed best times. The base is main of that day with the op
 
 - `pnpm run check:speed` against the branch before both issues: the six Octane programs between 1.03 times as long and 1.01
   times as fast, Acorn in three runs between 1.05 times as long and 1.03 times as fast (noise).
+- Modules whose values are external references were invalid at first: the comparison with %Function.prototype% lacked a
+  conversion. The tests of #9263 and #9482 found it, before the merge.
 - A reviewer with fresh context compared about 200 cases with node and found no wrong answer. Its findings on the code (a type
   table built per function, a repeated test, a field index written three times, two names) are fixed.
 
