@@ -74,4 +74,5 @@ Left for later, by cause: seven `Set/*` files need a `Proxy` as prototype of an 
 
 `tests/issue-9730-global-object-in-parameters.test.ts` (15 programs, each against Node). One row of
 `tests/issue-8679-prepared-global-names-by-key.test.ts` expected a stop where the program now gets the right answer; it
-now composes the name from parts.
+now composes the name from parts. Rows of the tests of #7608, #8551, #8572 and #8875 that expected a stop at such a
+program compare its answer with Node now; two rows of #8551 and one of #8875 were out of date on main.

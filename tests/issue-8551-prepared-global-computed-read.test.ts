@@ -29,6 +29,7 @@ const MODELLED = [
   ...["Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"],
   ...["BigInt64Array", "BigUint64Array", "WeakRef", "FinalizationRegistry"],
   ...["SharedArrayBuffer", "Math", "JSON", "Reflect", "Intl", "Atomics", "Iterator", "globalThis", "parseInt", "eval"],
+  "console",
 ];
 
 /**
@@ -65,14 +66,13 @@ const inNode = (body: string, name: string): number =>
 
 describe("#8551 a computed read of the global object", () => {
   it(
-    "answers each modelled built-in, starts the program, misses only what is no global, aborts by name for the rest",
+    "answers each modelled built-in, starts the program, misses only what is no global",
     async () => {
       const misses = ["map", "Mapp", " Map", "", "0", "foo"];
       const inherited = ["constructor", "hasOwnProperty", "toString"];
-      const unmodelled = ["console"];
       // What a bare read of the name finds in a realm without a host, or of an earlier edition.
-      const lacking = ["Temporal", "Float16Array", "queueMicrotask", "process", "window"];
-      const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, ...lacking];
+      const lacking = ["Temporal", "Float16Array", "process", "window"];
+      const names = [...MODELLED, ...misses, ...inherited, ...lacking];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];
 const names = ${JSON.stringify(names)};
@@ -89,7 +89,7 @@ function answer(index) {
         const node = NEWER_THAN_NODE_22.includes(name)
           ? 1
           : inNode("return globalThis[k] === undefined ? 0 : 1;", name);
-        expect(run(index), name).toBe(unmodelled.includes(name) ? ABORT : lacking.includes(name) ? 0 : node);
+        expect(run(index), name).toBe(lacking.includes(name) ? 0 : node);
       }
     },
     SLOW,
@@ -142,7 +142,7 @@ out += read("own"); own = 8; out += read("own"); out += read("owner"); out += re
     async () => {
       await agreesWithNode(
         `var out = ""; var list = [0]; list.push(1); function read(k) { return globalThis[k]; }
-if (typeof structuredClone === "function") structuredClone(1); else out += "none";
+if (typeof alert === "function") alert(1); else out += "none";
 out += read("S" + "et") === Set;`,
         true,
         runnerOptions(),
