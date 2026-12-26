@@ -4,6 +4,7 @@ import { globalEvalCallee } from "../../eval-call-shape.js";
 import { opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
 import { collectPatternBindingNames, namesBeforeScript } from "../analysis/ast-scope.js";
+import { suspends } from "../analysis/loop-counter.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import type { EvalTextSite } from "./literal-eval-site.js";
 import { textMayName } from "./run-texts.js";
@@ -26,9 +27,7 @@ const suspendsAround = (call: ts.CallExpression): boolean =>
     call,
     (node) =>
       ts.isClassStaticBlockDeclaration(node) ||
-      (ts.isFunctionLike(node) &&
-        (("asteriskToken" in node && node.asteriskToken !== undefined) ||
-          (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async) !== 0)),
+      (ts.isFunctionLike(node) && suspends(node as ts.FunctionLikeDeclaration)),
   ) !== undefined;
 
 /** Whether code of `node` suspends the function around it, which it cannot do from a function in between. */

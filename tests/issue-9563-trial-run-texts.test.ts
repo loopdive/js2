@@ -4,6 +4,7 @@
 // they run in place of the call: on the strict Prepared entry against Node.
 import { describe, expect, it } from "vitest";
 import { reachedTexts } from "../src/ir/eval/reached-texts.js";
+import { tryOut } from "../src/ir/eval/trial/trial-run.js";
 import { ts } from "../src/ts-api.js";
 import { preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
@@ -68,6 +69,14 @@ it.each([
   expect(performance.now() - start).toBeLessThan(10_000);
 });
 
+it("#9563 the trial run stops where a built-in calls back without end", () => {
+  const source = `var a = Array(50000); for (;;) a.forEach(function () {}); eval(a);`;
+  const file = ts.createSourceFile("t.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const start = performance.now();
+  tryOut(file, () => {});
+  expect(performance.now() - start).toBeLessThan(5_000);
+});
+
 describe("#9563 a name that a text declares means what it did", () => {
   agree({
     "for each of two texts that declare it late": `
@@ -129,6 +138,14 @@ describe("#9563 the texts run", () => {
     "with await and yield as names": `
       function run(code) { return eval(code); }
       print([run("var await = 3; await + 1"), run("(function (yield) { return yield; })(7)")].join());`,
+    "after a built-in that throws, a labelled loop and a list inside itself": `
+      function run(code) { return eval(code); }
+      try { [1].slice(1n); } catch (e) { print(e.name); }
+      outer: for (var i = 0; i < 3; i++) { for (;;) { print(eval("1+" + i)); continue outer; } }
+      var list = [1]; list.push(list); print(String(list)); print(run("1+1"));`,
+    "with functions that answer the text they had": `
+      print(eval("(class C { m = function () { return eval('1'); }; })").toString());
+      print(eval("(function(){return 010})")()); print(eval("(function(){return 010})").toString());`,
     "with a class in a regular expression": `
       function test(body) { return eval("/" + body + "/").source; }
       print([test("[/]"), test("a[\\\\]/]b")].join());`,

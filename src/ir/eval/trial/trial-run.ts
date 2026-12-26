@@ -36,7 +36,7 @@ export function tryOut(file: ts.SourceFile, reach: Reach): void {
     new TrialRun(reach).runFile(file);
   } catch (error) {
     // What was reached until then is worth as much.
-    if (!(error instanceof Exhausted) && !(error instanceof RangeError)) throw error;
+    if (!(error instanceof Exhausted)) throw error;
   }
 }
 
@@ -55,9 +55,20 @@ class TrialRun implements Run {
     this.declareVars(file, scope);
     this.hoist(file.statements, scope);
     // The run goes on after a statement of the script that ends it.
-    for (const statement of file.statements) this.statement(statement, scope);
+    for (const statement of file.statements) this.apart(() => this.statement(statement, scope));
     // A Map takes what is added while it is walked: the functions that these make.
-    for (const fn of this.uncalled.values()) this.runFunction(fn, [], UNKNOWN);
+    for (const fn of this.uncalled.values()) this.apart(() => this.runFunction(fn, [], UNKNOWN));
+  }
+
+  /** What nests too deep for the stack ends `run` alone. */
+  private apart(run: () => unknown): void {
+    try {
+      run();
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      this.depth = 0;
+      this.expressions.joining.clear();
+    }
   }
 
   step(count = 1): void {
@@ -72,6 +83,7 @@ class TrialRun implements Run {
 
   runFunction(fn: Fn, args: readonly Value[], receiver: Value): Value {
     const { node } = fn;
+    this.step();
     this.called.add(node);
     this.uncalled.delete(node);
     if (this.depth >= MAX_DEPTH || !node.body) return UNKNOWN;
@@ -128,7 +140,8 @@ class TrialRun implements Run {
     return undefined;
   }
 
-  private statement(node: ts.Statement, scope: Scope): Ending | undefined {
+  /** `labels`: those that `node` has. */
+  private statement(node: ts.Statement, scope: Scope, labels: readonly string[] = []): Ending | undefined {
     this.step();
     if (ts.isExpressionStatement(node)) return void this.expressions.value(node.expression, scope);
     if (ts.isVariableStatement(node)) return this.declarations(node.declarationList, scope);
@@ -146,12 +159,12 @@ class TrialRun implements Run {
     if (ts.isBreakStatement(node)) return { kind: "break", label: node.label?.text };
     if (ts.isContinueStatement(node)) return { kind: "continue", label: node.label?.text };
     if (ts.isLabeledStatement(node)) {
-      const ending = this.statement(node.statement, scope);
+      const ending = this.statement(node.statement, scope, [...labels, node.label.text]);
       return ending?.label === node.label.text ? undefined : ending;
     }
     if (ts.isTryStatement(node)) return this.tried(node, scope);
     if (ts.isSwitchStatement(node)) return this.switched(node, scope);
-    if (ts.isIterationStatement(node, false)) return this.loop(node, new Scope(scope));
+    if (ts.isIterationStatement(node, false)) return this.loop(node, new Scope(scope), labels);
     if (ts.isWithStatement(node)) {
       this.expressions.value(node.expression, scope);
       return this.statement(node.statement, scope);
@@ -221,8 +234,8 @@ class TrialRun implements Run {
     return undefined;
   }
 
-  private loop(node: ts.IterationStatement, scope: Scope): Ending | undefined {
-    if (ts.isForOfStatement(node) || ts.isForInStatement(node)) return this.loopOverValues(node, scope);
+  private loop(node: ts.IterationStatement, scope: Scope, labels: readonly string[]): Ending | undefined {
+    if (ts.isForOfStatement(node) || ts.isForInStatement(node)) return this.loopOverValues(node, scope, labels);
     const { value } = this.expressions;
     const evaluate = (expression: ts.Expression) => value.call(this.expressions, expression, scope);
     if (ts.isForStatement(node) && node.initializer) {
@@ -236,14 +249,18 @@ class TrialRun implements Run {
       const holds = !condition || (ts.isDoStatement(node) && round === 0) ? true : truth(evaluate(condition));
       if (holds === false) return undefined;
       const ending = this.statement(node.statement, scope);
-      if (leavesLoop(ending)) return ending.kind === "break" && !ending.label ? undefined : ending;
+      if (leavesLoop(ending, labels)) return ending.kind === "break" && !ending.label ? undefined : ending;
       if (holds === undefined) return undefined;
       if (ts.isForStatement(node) && node.incrementor) evaluate(node.incrementor);
     }
     return undefined;
   }
 
-  private loopOverValues(node: ts.ForOfStatement | ts.ForInStatement, scope: Scope): Ending | undefined {
+  private loopOverValues(
+    node: ts.ForOfStatement | ts.ForInStatement,
+    scope: Scope,
+    labels: readonly string[],
+  ): Ending | undefined {
     const over = this.expressions.value(node.expression, scope);
     const list = ts.isForOfStatement(node) ? iterated(over) : keysOf(over);
     const elements: readonly Value[] = list === UNKNOWN ? [UNKNOWN] : list.elements.slice(0, MAX_ROUNDS);
@@ -254,14 +271,15 @@ class TrialRun implements Run {
         this.bind(initializer.declarations[0]!.name, element, inner, !(initializer.flags & ts.NodeFlags.BlockScoped));
       else this.expressions.store(initializer, element, inner);
       const ending = this.statement(node.statement, inner);
-      if (leavesLoop(ending)) return ending.kind === "break" && !ending.label ? undefined : ending;
+      if (leavesLoop(ending, labels)) return ending.kind === "break" && !ending.label ? undefined : ending;
     }
     return undefined;
   }
 }
 
-const leavesLoop = (ending: Ending | undefined): ending is Ending =>
-  ending !== undefined && (ending.kind !== "continue" || ending.label !== undefined);
+const leavesLoop = (ending: Ending | undefined, labels: readonly string[]): ending is Ending =>
+  ending !== undefined &&
+  (ending.kind !== "continue" || (ending.label !== undefined && !labels.includes(ending.label)));
 
 function keysOf(value: Value): List | Unknown {
   if (value instanceof List) return new List(value.elements.map((_, index) => String(index)));

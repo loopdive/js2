@@ -2,8 +2,7 @@
 /** The expressions of a trial run (`trial-run.ts`). */
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts } from "../../../ts-api.js";
-import { hasAsyncModifier } from "../../async/promise-delay.js";
-import { CONSTRUCTOR_NAMES, type FunctionKeyword } from "../function-kinds.js";
+import { CONSTRUCTOR_NAMES, keywordOf } from "../function-kinds.js";
 import { builtInGlobal, callBuiltIn, type Caller, callMethod, callUnknown, iterated, joined } from "./built-ins.js";
 import { MAX_TEXT } from "./limits.js";
 import { binary, computed, unary } from "./operators.js";
@@ -37,7 +36,13 @@ export interface Run {
 const GLOBAL_OBJECT = new BuiltIn("globalThis");
 
 export class Expressions implements Caller {
+  readonly joining = new Set<List>();
+
   constructor(private readonly run: Run) {}
+
+  step(count: number): void {
+    this.run.step(count);
+  }
 
   value(expression: ts.Expression, scope: Scope): Value {
     this.run.step();
@@ -179,8 +184,7 @@ export class Expressions implements Caller {
   private memberOfFunction({ node }: Fn, name: string): Value {
     if (name === "name") return node.name && ts.isIdentifier(node.name) ? node.name.text : UNKNOWN;
     if (name !== "constructor") return UNKNOWN;
-    const keyword: FunctionKeyword = `${hasAsyncModifier(node) ? "async " : ""}function${node.asteriskToken ? "*" : ""}`;
-    return new BuiltIn(CONSTRUCTOR_NAMES[keyword]);
+    return new BuiltIn(CONSTRUCTOR_NAMES[keywordOf(node)]);
   }
 
   private called(node: ts.CallExpression, scope: Scope): Value {

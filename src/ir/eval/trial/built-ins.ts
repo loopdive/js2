@@ -20,6 +20,10 @@ export interface Caller {
   call(callee: Value, args: readonly Value[], receiver?: Value): Value;
   /** ToString; it may run code of the program. */
   text(value: Value): string | Unknown;
+  /** Counts work that no statement or expression of the program stands for. */
+  step(count: number): void;
+  /** The lists that are being joined. */
+  readonly joining: Set<List>;
 }
 
 /** The globals whose functions are known, and those that make functions of texts. */
@@ -80,14 +84,25 @@ const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
   },
   shift: ({ elements }) => elements.shift(),
   slice: ({ elements }, args) =>
-    args.every(isPrimitive) ? new List(elements.slice(...(args as readonly number[]))) : UNKNOWN,
+    args.every(isPrimitive)
+      ? (computed(() => new List(elements.slice(...(args as readonly number[])))) as Value)
+      : UNKNOWN,
   toString: (list: List, _: readonly Value[], caller: Caller) => joined(list, ",", caller),
   unshift: ({ elements }, args) => elements.unshift(...args),
   values: ({ elements }) => new List([...elements]),
 };
 
-/** `list.join(separator)`. */
+/** `list.join(separator)`; a list inside itself is empty there, as in the engines. */
 export function joined(list: List, separator: string | Unknown, caller: Caller): string | Unknown {
+  if (caller.joining.has(list)) return "";
+  caller.joining.add(list);
+  const text = joinedElements(list, separator, caller);
+  caller.joining.delete(list);
+  return text;
+}
+
+function joinedElements(list: List, separator: string | Unknown, caller: Caller): string | Unknown {
+  caller.step(list.elements.length);
   if (separator === UNKNOWN || separator.length * list.elements.length > MAX_TEXT) return UNKNOWN;
   const texts: string[] = [];
   for (const element of list.elements) {
@@ -100,7 +115,10 @@ export function joined(list: List, separator: string | Unknown, caller: Caller):
 
 /** The call of the method `name` of `receiver`; unknown where no rule says what it does. */
 export function callMethod(receiver: Value, name: string, args: readonly Value[], caller: Caller): Value {
-  if (receiver instanceof List && Object.hasOwn(LIST_METHODS, name)) return LIST_METHODS[name]!(receiver, args, caller);
+  if (receiver instanceof List && Object.hasOwn(LIST_METHODS, name)) {
+    caller.step(receiver.elements.length);
+    return LIST_METHODS[name]!(receiver, args, caller);
+  }
   if (receiver instanceof Fn && name === "toString") return caller.text(receiver);
   if (receiver instanceof Obj && name === "hasOwnProperty" && typeof args[0] === "string")
     return receiver.members.has(args[0]);
@@ -112,6 +130,7 @@ export function callMethod(receiver: Value, name: string, args: readonly Value[]
 }
 
 function callOfString(receiver: string, name: string, args: readonly Value[], caller: Caller): Value {
+  caller.step(receiver.length >> 6);
   if (name === "repeat" && Number(args[0]) * receiver.length > MAX_TEXT) return UNKNOWN;
   const [pattern, replacer] = args;
   if (name.startsWith("replace") && replacer instanceof Fn && typeof pattern === "string") {

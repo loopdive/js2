@@ -6,7 +6,6 @@
  */
 import { globalEvalCallee } from "../../eval-call-shape.js";
 import { constantTexts } from "../../shared/literal-string-value.js";
-import { isStrictContext } from "../../shared/is-strict-function.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
@@ -44,7 +43,6 @@ import {
   textWithOwnNames,
 } from "./parameter-eval-vars.js";
 import { partlyKnownRun } from "./partly-known-text.js";
-import { hidesGlobal } from "./sloppy-function-call.js";
 import { suspendsCaller } from "./text-at-call.js";
 import { reachedTexts } from "./reached-texts.js";
 import { heldTextOf } from "./run-texts.js";

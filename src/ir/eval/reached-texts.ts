@@ -5,7 +5,7 @@
  * the argument with it when it runs, and any other text ends where dynamic code without a source does.
  */
 import type { ts } from "../../ts-api.js";
-import { CONSTRUCTOR_NAMES, type FunctionKeyword } from "./function-kinds.js";
+import { type FunctionKeyword, keywordOfName } from "./function-kinds.js";
 import type { FunctionSite } from "./function-site-texts.js";
 import type { Caller } from "./trial/built-ins.js";
 import { tryOut } from "./trial/trial-run.js";
@@ -29,9 +29,6 @@ interface Row {
   readonly keywords: Set<FunctionKeyword>;
 }
 
-const KEYWORDS = new Map(
-  Object.entries(CONSTRUCTOR_NAMES).map(([keyword, name]) => [name, keyword as FunctionKeyword]),
-);
 const NONE: ReachedTexts = { texts: [], keywords: new Set() };
 const byFile = new WeakMap<ts.SourceFile, ReadonlyMap<ts.Node, ReachedTexts>>();
 
@@ -45,7 +42,7 @@ export function reachedTexts(site: FunctionSite): ReachedTexts {
 function reachedIn(file: ts.SourceFile): ReadonlyMap<ts.Node, ReachedTexts> {
   const rows = new Map<ts.Node, Row>();
   tryOut(file, (site, { path }, args, caller) => {
-    const keyword = KEYWORDS.get(path);
+    const keyword = keywordOfName(path);
     if (path !== "eval" && !keyword) return;
     let row = rows.get(site);
     if (!row) rows.set(site, (row = { texts: new Map(), keywords: new Set() }));

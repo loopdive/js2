@@ -159,8 +159,9 @@ const OCTAL_CODES: ReadonlySet<number> = new Set([1121, 1487, 1488, 1489]);
 const hasErrorBesideOctals = (sourceFile: ts.SourceFile): boolean =>
   parseDiagnostics(sourceFile).some(({ code }) => !OCTAL_CODES.has(code));
 
-/** (#9563) The Script, free of static errors, holds such a literal, which TypeScript reports wherever it stands. */
-export const hasOctalLiteral = hasParseDiagnostics;
+/** (#9563) The Script holds such a literal, which TypeScript reports wherever it stands. */
+export const hasOctalLiteral = (sourceFile: ts.SourceFile): boolean =>
+  parseDiagnostics(sourceFile).some(({ code }) => OCTAL_CODES.has(code));
 
 /** (#9279) A `#!` after the start of the file, where no token starts with it: the text is invalid whatever follows. */
 const MISPLACED_HASHBANG = 18026;

@@ -61,6 +61,11 @@ against that branch alone:
   `552b9ba5a3` without either: 77). None is lost.
 - The other 6,788 test262 files that name `eval` or a function constructor: the rewritten source of 459 of them differs.
   All of these ran: 449 pass, and the other 10 fail on main too.
+- The files whose harness code names `eval` or a constructor (3,525 more), compared with main: 257 differ, and with the
+  rest of the folders below 433 ran. 424 pass, the other 9 fail on main too.
+- The queue stopped the branch of issue 9378 for `{AsyncFunction,AsyncGeneratorFunction,GeneratorFunction}/is-a-constructor.js`
+  and `harness/wellKnownIntrinsicObjects.js`: `new Function("return " + wkio.source)` in a loop over a list that code
+  before it filled. The trial run sees these texts, and all four pass.
 - The trial run takes 0.2 to 1 s on the largest test programs and stops at 2 million steps. A file that calls neither
   `eval` nor a function constructor has none.
 

@@ -4,18 +4,17 @@
  * `AsyncGeneratorFunction` (§27.3, §27.7, §27.4), which a program reaches as the `constructor` of a function's
  * prototype, and `Function` where it is reached in that way.
  *
- * Which constructor a callee holds is what the trial run sees (`reached-texts.ts`), and where that did not get to the call,
- * or for a class's heritage, a guess from the first value its variable gets or from its name. The written code compares it with the realm's constructor of
- * that kind, so a wrong one costs nothing.
+ * Which constructor a callee holds is what the trial run sees (`reached-texts.ts`), and where that did not get to the
+ * call, or for a class's heritage, a guess from the first value its variable gets or from its name. The written code
+ * compares it with the realm's constructor of that kind, so a wrong one costs nothing.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { hasAsyncModifier } from "../async/promise-delay.js";
 import { withConvertedArguments } from "./converted-function-call.js";
 import { type EvalRewrite, heldAtScriptStart } from "./eval-rewrite.js";
 import { firstValue } from "./first-values.js";
 import { functionOfKeyword } from "./function-at-script-start.js";
-import { CONSTRUCTOR_NAMES, type FunctionKeyword } from "./function-kinds.js";
+import { CONSTRUCTOR_NAMES, type FunctionKeyword, keywordOf, keywordOfName } from "./function-kinds.js";
 import { argumentTexts, type FunctionSite } from "./function-site-texts.js";
 import { CALLEE, guardedCall } from "./guarded-eval-call.js";
 import { thrownSyntaxError } from "./invalid-text.js";
@@ -87,17 +86,13 @@ export const functionConstructor = (keyword: FunctionKeyword, file: ts.SourceFil
     keyword === "function" && !hidesGlobal(file, "Function") ? "Function" : `(${keyword}() {}).constructor`,
   );
 
-const KEYWORDS = Object.keys(CONSTRUCTOR_NAMES) as readonly FunctionKeyword[];
-
 /** The keyword of the functions that the constructor in `value` makes. */
 export const keywordOfConstructor = (value: ts.Expression): FunctionKeyword | undefined =>
   keywordByFunction(value) ?? keywordByName(value);
 
 /** (#9264) By the constructor's own name, which a program gives the variable that holds it. */
 const keywordByName = (value: ts.Expression): FunctionKeyword | undefined =>
-  KEYWORDS.find(
-    (keyword) => keyword !== "function" && ts.isIdentifier(value) && value.text === CONSTRUCTOR_NAMES[keyword],
-  );
+  ts.isIdentifier(value) && !namesFunction(value) ? keywordOfName(value.text) : undefined;
 
 /** By the function whose `constructor` it is. */
 function keywordByFunction(value: ts.Expression): FunctionKeyword | undefined {
@@ -108,7 +103,7 @@ function keywordByFunction(value: ts.Expression): FunctionKeyword | undefined {
   const made = fn && (ts.isExpression(fn) ? firstValue(fn) : fn);
   if (!made || !(ts.isFunctionExpression(made) || ts.isFunctionDeclaration(made) || ts.isArrowFunction(made)))
     return undefined;
-  return `${hasAsyncModifier(made) ? "async " : ""}function${made.asteriskToken ? "*" : ""}`;
+  return keywordOf(made);
 }
 
 const isGetPrototypeOf = ({ expression }: ts.CallExpression): boolean =>

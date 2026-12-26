@@ -17,6 +17,14 @@ import { reachedTexts } from "./reached-texts.js";
  * those made of the strings in it. Any other string ends the program (`checkedArgument`).
  */
 export function runTexts(call: ts.CallExpression): readonly string[] {
+  let texts = byCall.get(call);
+  if (!texts) byCall.set(call, (texts = textsOf(call)));
+  return texts;
+}
+
+const byCall = new WeakMap<ts.CallExpression, readonly string[]>();
+
+function textsOf(call: ts.CallExpression): readonly string[] {
   const [source] = call.arguments;
   if (!source) return [];
   const constant = constantTexts(call.arguments)?.[0] ?? heldTextOf(source, call);
@@ -36,12 +44,32 @@ function heldText(name: ts.Identifier, call: ts.CallExpression): string | undefi
   return declaration.initializer && constantStringValue(declaration.initializer);
 }
 
-/** Whether code under `node`, a string it may run as code included, may store into a variable `name`. */
-function mayStoreInto(node: ts.Node, name: string): boolean {
-  const text = heldString(node);
-  if (text !== undefined) return textMayName(text, name);
-  if (identifierWritesOf(node).some(({ target }) => target.text === name)) return true;
-  return ts.forEachChild(node, (child) => mayStoreInto(child, name)) === true;
+/** Whether code of `file`, a string it may run as code included, may store into a variable `name`. */
+function mayStoreInto(file: ts.SourceFile, name: string): boolean {
+  let stores = byFile.get(file);
+  if (!stores) byFile.set(file, (stores = storesIn(file)));
+  return stores.names.has(name) || stores.strings.some((text) => textMayName(text, name));
+}
+
+/** The names that code of a file stores into, and its strings. */
+interface Stores {
+  readonly names: ReadonlySet<string>;
+  readonly strings: readonly string[];
+}
+
+const byFile = new WeakMap<ts.SourceFile, Stores>();
+
+function storesIn(file: ts.SourceFile): Stores {
+  const names = new Set<string>();
+  const strings = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    const text = heldString(node);
+    if (text !== undefined) return void strings.add(text);
+    for (const { target } of identifierWritesOf(node)) names.add(target.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return { names, strings: [...strings] };
 }
 
 /** A global `var` is a property of the receiver a global text reads. */
@@ -106,7 +134,10 @@ export function textNames(call: ts.CallExpression, text: string, name: string): 
   return !rejectsEvalSite(call, site) && findUse(sourceFile, sourceFile, name, () => false) !== undefined;
 }
 
-/** The string may be the text, or a part of it, of a call of `eval`, `Function` or the test host's `evalScript`: in one, or held by a variable. */
+/**
+ * The string may be the text, or a part of it, of a call of `eval`, `Function` or the test host's `evalScript`: in one,
+ * or held by a variable.
+ */
 const runsAsCode = (node: ts.Node): boolean =>
   ts.findAncestor(
     node,
