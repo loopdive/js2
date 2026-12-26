@@ -473,6 +473,7 @@
         "src/backend/wasmgc/resources/native-regexp-shared-literals.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
+        "src/backend/wasmgc/resources/native-realm-regexp-legacy.ts",
         "src/backend/wasmgc/resources/native-realm-symbols.ts",
         "src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts",
         "src/backend/wasmgc/resources/native-symbol-carrier.ts",
@@ -500,6 +501,7 @@
         "src/backend/wasmgc/program/native-realm-literals.ts",
         "src/backend/wasmgc/program/native-exception-kind.ts",
         "src/backend/wasmgc/program/native-realm.ts",
+        "src/backend/wasmgc/program/native-realm-regexps.ts",
         "src/backend/wasmgc/resources/native-realm-object-layouts.ts",
         "src/backend/wasmgc/resources/native-object-realm.ts",
         "src/backend/wasmgc/lowering/dynamic-scratch.ts",
@@ -578,6 +580,7 @@
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
         "src/runtime/wasmgc/values/string-normalized-below-body.ts",
         "src/stdlib/number/exact-decimal.ts",
+        "src/runtime/wasmgc/values/number-locale-text-body.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -706,7 +709,8 @@
         "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts",
-        "src/runtime/wasmgc/values/regexp-accessor-bodies.ts"
+        "src/runtime/wasmgc/values/regexp-accessor-bodies.ts",
+        "src/runtime/wasmgc/values/regexp-legacy-bodies.ts"
       ],
       "minModules": 110
     },
@@ -7048,6 +7052,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/number-locale-text-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -7178,6 +7187,14 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Resolver-time source fold (#6725); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+    },
+    {
+      "path": "src/cjs-created-require.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Resolver-time module graph (#9551); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
       "path": "src/cjs-export-names.ts",
@@ -7850,12 +7867,12 @@
       "layer": "runtime-contracts"
     },
     {
-      "path": "src/runtime/contracts/realm-regexp-legacy.ts",
+      "path": "src/runtime/contracts/realm-own-misses.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
     {
-      "path": "src/runtime/contracts/realm-own-misses.ts",
+      "path": "src/runtime/contracts/realm-regexp-legacy.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },

@@ -6,9 +6,10 @@
  *
  * The Prepared path refuses `optimize` (no complete presentation contract for it yet) and `runtimeEvalProvider:
  * false`, so wasm-opt runs here on the emitted binary, and the eval provider stays at its default. The import check
- * runs on the final binary: a benchmark module needs no JS host.
+ * runs on the final binary: a benchmark module needs no JS host, except for its page (`usesPage`).
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { compileMulti as compileProject } from "../index.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import {
   optimizeBinaryAsync,
@@ -25,6 +26,7 @@ import {
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import type { LaneWidth } from "../shared/contracts/build-preference.js";
+import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts } from "../ts-api.js";
 
 /** Recorded on every row a benchmark publishes, so a reader can tell where a series switched paths. */
@@ -48,6 +50,11 @@ export interface TypedEntryExport {
 
 export interface PreparedBenchmarkOptions {
   readonly target: PreparedBenchmarkTarget;
+  /**
+   * (#9449) The program uses `document`. What joins its page to it is in the package's own compile, which takes the
+   * same path. The module then has one import, the exchange with the page.
+   */
+  readonly usesPage?: boolean;
   /** wasm-opt level; omitted, the binary ships as emitted. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
@@ -133,10 +140,11 @@ function firstError(errors: readonly { severity?: string; message: string }[]): 
   return (errors.find((e) => e.severity === "error") ?? errors[0])?.message ?? "compile returned no binary";
 }
 
-/** Imports a host-free module may keep: none, except the WASI system interface on the `wasi` target. */
-function hostImports(binary: Uint8Array, target: PreparedBenchmarkTarget): string[] {
+/** Imports beyond those a benchmark may keep: the WASI system interface on the `wasi` target, and its page. */
+function hostImports(binary: Uint8Array, { target, usesPage }: PreparedBenchmarkOptions): string[] {
   return WebAssembly.Module.imports(new WebAssembly.Module(binary as BufferSource))
     .filter((i) => !(target === "wasi" && i.module === "wasi_snapshot_preview1"))
+    .filter((i) => !(usesPage && i.name === EMBEDDER_PAGE.name))
     .map((i) => `${i.module}.${i.name}:${i.kind}`);
 }
 
@@ -173,22 +181,29 @@ export async function compilePreparedBenchmark(
   }
 }
 
-async function buildPrepared(
-  program: PreparedBenchmarkProgram,
-  options: PreparedBenchmarkOptions,
-  started: number,
-): Promise<PreparedBenchmarkBuild> {
-  const { target, prefer, laneWidth, optimizeLevel: level } = options;
-  const result = await compileMulti({ ...program.files }, program.entry, {
+function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenchmarkOptions) {
+  const { target, prefer, laneWidth, forcedMisses, performanceReport } = options;
+  const common = {
     allowJs: true,
     target,
     prefer,
     laneWidth,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
-    ...(options.forcedMisses ? { forcedMisses: options.forcedMisses } : {}),
-    ...(options.performanceReport ? { performanceReport: true } : {}),
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-  });
+    ...(forcedMisses ? { forcedMisses } : {}),
+    ...(performanceReport ? { performanceReport } : {}),
+  };
+  if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
+  const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
+  return compileMulti({ ...program.files }, program.entry, { ...common, wholeProgram });
+}
+
+async function buildPrepared(
+  program: PreparedBenchmarkProgram,
+  options: PreparedBenchmarkOptions,
+  started: number,
+): Promise<PreparedBenchmarkBuild> {
+  const { target, prefer, optimizeLevel: level } = options;
+  const result = await compileProgram(program, options);
   const base = {
     compilerPath: PREPARED_COMPILER_PATH,
     target,
@@ -230,7 +245,7 @@ async function buildPrepared(
         : undefined);
   const warning = [optimized.warning, profileWarning].filter(Boolean).join("\n");
   const optimizeMs = performance.now() - optimizeStarted;
-  const leaked = hostImports(optimized.binary, target);
+  const leaked = hostImports(optimized.binary, options);
   if (leaked.length > 0)
     return {
       ...base,
