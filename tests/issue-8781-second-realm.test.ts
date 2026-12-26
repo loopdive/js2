@@ -227,14 +227,7 @@ out += ";" + [other.last, Object.isExtensible(other), Object.isExtensible(global
     async () => {
       const stops: readonly (readonly [string, string])[] = [
         ["out = Object.keys(Object.assign({}, other)).length;", OTHER_GLOBAL_OBJECT],
-        [
-          "out = Object.getOwnPropertyNames(other.Object.prototype).length;",
-          "realm-copies:partial-receiver-of-another-realm",
-        ],
-        [
-          "out = other.Object.getOwnPropertyNames(Object.prototype).length;",
-          "realm-copies:partial-receiver-of-another-realm",
-        ],
+        ["out = Object.getOwnPropertyNames(other.Math).length;", "native-realm:builtins:unmodelled:%Math%:realm-1"],
         // (#8781) Names the source reads in a way the survey of member names misses are not stored.
         ["out = typeof other['Ma' + 'p'];", OTHER_GLOBAL_OBJECT],
         ["with (other) out = typeof Map;", OTHER_GLOBAL_OBJECT],

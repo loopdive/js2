@@ -115,7 +115,9 @@ other.eval("function twice(x) { return x * 2; }");
 out += ";" + [other.twice(4), other.eval("twice(5)"), typeof twice].join();
 var g = other.eval("var held = 3; (function () { return held; })");
 other.held = 4;
-out += ";" + g();`));
+out += ";" + g();
+out += ";" + Object.getOwnPropertyNames(other.Object.prototype).sort();
+out += ";" + other.Object.getOwnPropertyNames(Object.prototype).length;`));
 
   const RECURSIVE = `other.eval("function f(n) { return n < 2 ? 1 : n * f(n - 1); }"); var f = other.f;`;
   const READER = `var held = 1; other.held = 4; var read = other.eval("(function () { return held; })");`;
