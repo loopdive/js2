@@ -9,7 +9,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { guardExistingRecord } from "./compact-record-access.js";
 import { lastInline, storeValue, type RecordLayout } from "./compact-record-storage.js";
-import { inspectReceiverSites, literalLocals } from "./receiver-helper-sites.js";
+import { inspectReceiverSites, literalOperands } from "./receiver-helper-sites.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
 type Children = (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -73,7 +73,7 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
   const extra: WasmFunction<NeutralInstr>[] = [];
   const functions = mod.functions.map((fn, index) => {
     if (index === setter) return fn;
-    let locals: ReturnType<typeof literalLocals> | undefined;
+    const literalOf = literalOperands(fn);
     const sites = new Map<NeutralInstr[], Map<number, number>>();
     inspectReceiverSites(fn, (ops, i, op) => {
       if (!matches(op, setter) || i < 4) return;
@@ -85,12 +85,7 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
         (value?.op !== "local.get" && value?.op !== "global.get" && value?.op !== "object.null")
       )
         return;
-      const literal =
-        key?.op === "global.get"
-          ? key.index
-          : key?.op === "local.get"
-            ? (locals ??= literalLocals(fn)).get(key.index)
-            : undefined;
+      const literal = literalOf(key);
       if (literal === undefined || !literalPropertyKey(mod.globals[literal], d.hashedString)) return;
       const position = initialPosition(literal);
       if (position === undefined || position >= lastInline || forcesMiss()) return;

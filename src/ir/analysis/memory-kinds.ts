@@ -31,7 +31,8 @@ export const NO_MEMORY: IrMemory = new Set();
 
 export const globalMemory = ({ binding }: IrGlobalRef): IrMemoryKind => `global ${irGlobalBindingKey(binding)}`;
 export const fieldMemory = (name: string): IrMemoryKind => `field ${name}`;
-export const bufferMemory = ({ id }: IrNumberBuffer): IrMemoryKind => `buffer ${id}`;
+export const bufferMemory = ({ id, isValue }: IrNumberBuffer): IrMemoryKind =>
+  isValue ? "vector elements" : `buffer ${id}`;
 
 const ADDRESSED = new Set(Object.values(MEMORY_ACCESSES).map(({ store }): IrMemoryKind => `addressed ${store}`));
 

@@ -15,7 +15,7 @@ import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY, type TimeUnit, nanosecondsPerUnit
 export type EpochNanoseconds = TimeDuration;
 
 /** The last second of the 10^8 days on each side of the epoch. */
-const MAXIMUM_EPOCH_SECONDS = 8.64e12;
+export const MAXIMUM_EPOCH_SECONDS = 8.64e12;
 
 /** IsValidEpochNanoseconds. */
 function isValidEpochNanoseconds(epoch: EpochNanoseconds): boolean {
