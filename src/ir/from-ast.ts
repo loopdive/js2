@@ -29,6 +29,7 @@ import {
   scriptProperty,
 } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
+import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
 import { counterPlansOf, i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
 import { emitScannerLookahead, readScannerLookahead } from "./strings/scanner-lookahead-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
@@ -4140,7 +4141,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         return lowerResolvedModuleBindingRead(expr.text, binding, cx);
       }
       case "realm-intrinsic":
-        return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);
+        return lowerRealmIntrinsicRead(read.id, cx.builder);
       case "global-object":
         return cx.builder.emitDynGlobalObject();
       case "global-undefined":
@@ -4151,12 +4152,9 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       case "host-global": {
         // The `global_<name>` handle import, typed as the global's extern class so member access dispatches
         // through the extern arms; the capability gate keeps host-free modes from claiming it.
-        const { global } = read;
+        const { importName, className } = read.global;
         assertNotDeferred(domSurfaceCapability(read.certifiedDom), `host global "${expr.text}"`, cx);
-        return cx.builder.emitCall(irImportFuncRef("env", global.importName), [], {
-          kind: "extern",
-          className: global.className,
-        });
+        return cx.builder.emitCall(irImportFuncRef("env", importName), [], { kind: "extern", className });
       }
       case "global-object-property":
         return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead, read.inherited);

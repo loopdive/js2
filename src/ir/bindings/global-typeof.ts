@@ -7,7 +7,7 @@
  */
 import ts from "typescript";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { realmIntrinsicTypeof } from "../functions/function-object-lowering.js";
+import { realmIntrinsicTypeof } from "../realm/realm-intrinsics.js";
 import type { IrType } from "../nodes.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "../realm/ambient-typeof.js";
 import { createRealmEntryTypeof } from "../realm/realm-entry.js";

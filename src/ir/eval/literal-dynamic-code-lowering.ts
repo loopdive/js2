@@ -25,10 +25,9 @@ import {
   callFunctionObject,
   functionObjectDynamicValue,
   type FunctionObjectLoweringHost,
-  lowerRealmIntrinsicRead,
   lowerUnresolvableRead,
-  throwRealmError,
 } from "../functions/function-object-lowering.js";
+import { lowerRealmIntrinsicRead, throwRealmError } from "../realm/realm-intrinsics.js";
 
 /** A `Function` site whose texts the program holds (`literal-dynamic-code.ts`). */
 export interface LiteralFunctionSite {

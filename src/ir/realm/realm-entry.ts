@@ -88,6 +88,9 @@ function timesRun(site: ts.Node, named: NamedRuns, within: ReadonlySet<ts.Node>)
   );
 }
 
+/** More copies than this for one site would make a large module of a loop that may well skip the site. */
+const MAX_ROUNDS = 16;
+
 /** The rounds that the `for`-`of` loops around `site`, inside `fn`, make over lists of the source. */
 function roundsAround(site: ts.Node, fn: ts.Node | undefined, lists: NamedRuns["lists"]): number {
   let rounds = 1;
@@ -97,7 +100,7 @@ function roundsAround(site: ts.Node, fn: ts.Node | undefined, lists: NamedRuns["
     const walked = loop.expression;
     rounds *= Math.max(1, (ts.isIdentifier(walked) ? lists.get(walked.text) : listLength(walked)) ?? 1);
   }
-  return rounds;
+  return Math.min(rounds, MAX_ROUNDS);
 }
 
 /**

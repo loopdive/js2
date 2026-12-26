@@ -8,7 +8,8 @@ import { ts } from "../../ts-api.js";
 import { isImportExpression } from "../../shared/import-calls.js";
 import { stripParens } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { type LaneResolver, onPreparedDynamicLane, throwRealmError } from "../functions/function-object-lowering.js";
+import { type LaneResolver, onPreparedDynamicLane } from "../functions/function-object-lowering.js";
+import { throwRealmError } from "../realm/realm-intrinsics.js";
 import type { IrValueId } from "../nodes.js";
 
 /** What the rule reads of from-ast's lowering context: the lane and the code's strictness. */

@@ -74,6 +74,7 @@ import {
 } from "./prepared-lane.js";
 import { functionSourceTextOf } from "./function-source-text.js";
 import { privateEntry } from "./private-entries.js";
+import { lowerRealmIntrinsicRead, throwRealmError } from "../realm/realm-intrinsics.js";
 import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -817,22 +818,6 @@ export const callsGlobalValue = (read: IdentifierRead<unknown>, resolver: IrFrom
   ((read.kind === "global-object-property" || read.kind === "global-undefined") &&
     resolver?.createsFunctionValues?.() === true);
 
-const REALM_CALLABLES: ReadonlySet<string> = new Set(
-  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
-);
-/** The typeof result of a realm intrinsic admitted as an identifier read: its catalog row's, callable or not. */
-export const realmIntrinsicTypeof = (id: string): "object" | "function" =>
-  REALM_CALLABLES.has(id) ? "function" : "object";
-
-/**
- * (#7354 G1) A read of the realm's built-in object `id` (`identifier-read.ts`): one front-end helper, which the
- * dynamic-value legalization writes as `js.object.intrinsic`.
- */
-export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder): IrValueId {
-  const tag = realmIntrinsicTypeof(id) === "object" ? JS_TAG_IDS.Object : JS_TAG_IDS.Function;
-  return builder.emitCall(irRuntimeFuncRef(realmIntrinsicHelper(id)), [], irDynamic(tag))!;
-}
-
 /** (#9345) The built-in `id` that `member` reads off the global object; (#8754) as a condition it is true, like every built-in. */
 export function lowerGlobalMember(member: ts.Expression, id: string, builder: IrFunctionBuilder): IrValueId {
   return asksOnlyTruth(member)
@@ -843,16 +828,6 @@ export function lowerGlobalMember(member: ts.Expression, id: string, builder: Ir
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
 export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
   return throwRealmError("%ReferenceError%", name + " is not defined", builder);
-}
-
-/** Throws a fresh error of the realm's intrinsic constructor `id`, whatever the source binds its name to. */
-export function throwRealmError(id: string, message: string, builder: IrFunctionBuilder): IrValueId {
-  const ctor = lowerRealmIntrinsicRead(id, builder);
-  const error = builder.emitDynConstruct(ctor, [
-    builder.emitBox(builder.emitStringConst(message), irDynamic(JS_TAG_IDS.String)),
-  ]);
-  builder.emitThrow(builder.emitCoerceToExternref(error));
-  return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }
 
 /**

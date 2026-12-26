@@ -28,7 +28,7 @@ export interface Caller {
   readonly joining: Set<List>;
 }
 
-/** The globals whose functions are known, and those that make functions of texts. */
+/** The globals whose functions or names are known, those that make functions of texts, and the one that makes a realm. */
 const GLOBALS: ReadonlySet<string> = new Set(
   "eval Function String Number Boolean Object Array JSON Math Reflect Symbol parseInt parseFloat escape unescape encodeURIComponent decodeURIComponent"
     .split(" ")

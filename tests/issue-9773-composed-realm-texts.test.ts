@@ -36,6 +36,9 @@ function thrown(run) {
 for (var text of ["'use strict'; var yield = 3;", "return (", "a b"]) {
   out += thrown(function () { other.Function(text); }) + ";" + thrown(function () { other.eval(text); }) + ";";
 }`,
+  "the realm's own SyntaxError where a text replaces the global": `
+other.eval("SyntaxError = function F() { this.name = 'mine'; }");
+try { other.eval("a b"); } catch (error) { out = error.name; }`,
   "a realm for each round of a loop over a list": `
 var list = [1, 2, 3], globals = [];
 for (var at of list) globals.push($262.createRealm().global);
@@ -46,6 +49,10 @@ out = [globals[0] === globals[1], globals[2].Array === globals[1].Array, globals
 const STOPS: Readonly<Record<string, string>> = {
   "a text no trial run knows": `other.eval("1 + " + Date.now());`,
   "that var in the program's own realm": `
+var mine = globalThis;
+for (var realm of [other, mine]) realm.eval("var mod = 1;");`,
+  "it where Function answers for its instances": `
+Object.defineProperty(Function, Symbol.hasInstance, { value: () => false });
 var mine = globalThis;
 for (var realm of [other, mine]) realm.eval("var mod = 1;");`,
 };

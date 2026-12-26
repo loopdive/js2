@@ -35,7 +35,7 @@ export class Scope {
     (this.binder(name) ?? this.global()).declare(name, value);
   }
 
-  /** The outermost scope, whose names are members of the global object. */
+  /** The outermost scope, which stands for the global object too: a guess for a `let`, which is no member of it. */
   global(): Scope {
     return this.outer?.global() ?? this;
   }

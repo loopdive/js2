@@ -23,6 +23,10 @@ export const REALM_CODE_COUNT = "count";
 export const REALM_CODE_ARGUMENTS = ["a", "b", "c"] as const;
 /** The private entry that it calls for arguments that are none of its texts', a stop. */
 export const UNKNOWN_REALM_CODE = "__js2wasm_unknown_realm_code";
+/** The private entry that throws the SyntaxError of a text that is no program, of the realm it runs in. */
+export const INVALID_REALM_CODE = "__js2wasm_invalid_realm_code";
+/** The private entry that answers the [[Prototype]] of a function, which a function made in another realm has not. */
+export const FUNCTION_PARENT = "__js2wasm_function_parent";
 
 const FUNCTION_ID = realmConstructorId("Function")!.id;
 

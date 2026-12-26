@@ -7,7 +7,7 @@
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
-import { convertedArguments, MAX_TEXTS_OF_FILE } from "../eval/reached-texts.js";
+import { convertedArguments, fitsNoFile } from "../eval/reached-texts.js";
 import { OTHER_REALM } from "../eval/trial/built-ins.js";
 import { tryOut } from "../eval/trial/trial-run.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
@@ -60,12 +60,14 @@ export function realmTexts(script: ts.SourceFile): readonly RealmText[] {
 /** The texts that a trial run of `script` puts together for `eval` or `Function` of another realm. */
 function triedTexts(script: ts.SourceFile): readonly RealmText[] {
   const texts = new Map<string, RealmText>();
+  let characters = 0;
   tryOut(script, (_, { path }, args, caller) => {
     const [realm, member, inner] = path.split(".");
-    const [kind] = (realm === OTHER_REALM && inner === undefined && KINDS_OF_MEMBER.get(member)) || [];
-    if (kind === undefined || args.length > REALM_CODE_ARGUMENTS.length || texts.size >= MAX_TEXTS_OF_FILE) return;
-    const pieces = convertedArguments(args, caller);
-    if (pieces) texts.set(JSON.stringify([kind, pieces]), { kind, pieces });
+    if (realm !== OTHER_REALM || inner !== undefined || args.length > REALM_CODE_ARGUMENTS.length) return;
+    const kinds = KINDS_OF_MEMBER.get(member) ?? [];
+    const pieces = kinds.length === 0 ? undefined : convertedArguments(args, caller);
+    if (!pieces || fitsNoFile(texts.size, (characters += pieces.join("").length))) return;
+    for (const kind of kinds) texts.set(JSON.stringify([kind, pieces]), { kind, pieces });
   });
   return [...texts.values()];
 }

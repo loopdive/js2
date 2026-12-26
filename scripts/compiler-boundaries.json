@@ -6063,6 +6063,14 @@
       "nextBoundary": "JavaScript producer helper for `if (cond) throw new TypeError(msg)` (native-in, open-object carrier): emits the canonical runtime callable binding; separate runtime-provider preparation from pure IR contracts."
     },
     {
+      "path": "src/ir/realm/realm-intrinsics.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9773",
+      "nextBoundary": "Builds the read of a realm intrinsic and the throw of its error over the shared builder; moves with throw-type-error.ts."
+    },
+    {
       "path": "src/ir/passes/branch-on-operands.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
