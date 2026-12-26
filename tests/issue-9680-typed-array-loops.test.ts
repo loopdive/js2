@@ -59,7 +59,7 @@ out += sum(new Uint8Array(3)); out += sum(${other}); out += sum("ab");`;
       const read = watCallTargets(wat!, watFunctionVersions(wat!, "sum")).find((name) => name.includes("dense-number"));
       expect(watFunctionNames(wat!)).toContain(read);
       const targets = watCallTargets(wat!, watFunction(wat!, read!));
-      expect(targets).toEqual([expect.stringContaining("typed-array-held-element")]);
+      expect(targets).toEqual([expect.stringContaining("typed-array-held-read")]);
     },
     SLOW,
   );

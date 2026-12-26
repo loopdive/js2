@@ -1430,9 +1430,12 @@ function legalizeOwnDynamicValues(
   { isNumberFunction }: Pick<SourceDynamicProvenance, "isNumberFunction">,
 ): IrFunction {
   return ownedGap(fn, owners, () => {
-    const guarded = guardNumberLoops(copyInBlocks(fn, allocations, program), allocations, (unit, count) => {
-      const declaration = owners.declarationOf(unit);
-      return declaration !== undefined && isNumberFunction(declaration, count);
+    const guarded = guardNumberLoops(copyInBlocks(fn, allocations, program), allocations, {
+      holdsTypedArrays: holdsFamily(program, "typedArray"),
+      isNumberFunction: (unit, count) => {
+        const declaration = owners.declarationOf(unit);
+        return declaration !== undefined && isNumberFunction(declaration, count);
+      },
     });
     return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
       owners.abortSite(fn, reason, shared),

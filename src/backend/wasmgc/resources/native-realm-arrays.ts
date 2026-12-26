@@ -377,8 +377,8 @@ const arrayOperation = (
 const loopArrays = (arrays: NativeRealmArrays | undefined, buffers: NativeRealmBuffers | undefined): LoopArrays => ({
   dense: arrays?.dense.types,
   typed: buffers?.typedArrays && {
-    length: buffers.contracts["js.object.typed-array-read-length"]!.handle,
-    element: buffers.typedArrays.heldElement.handle,
+    length: buffers.contracts["js.object.typed-array-held-length"]!.handle,
+    element: buffers.contracts["js.object.typed-array-held-read"]!.handle,
   },
 });
 const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));

@@ -8,13 +8,22 @@
  * made. Each carries the guard mark until a write changes it. The first one is not compared: whatever else has the mark
  * and links to %TypedArray.prototype% has no `length` of its own either.
  */
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
-import { f64Const as f64, ifEmpty, localGet as get, localSet as set, recordGet } from "./emit-idioms.js";
+import {
+  f64Const as f64,
+  i32Const as i32,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+  recordGet,
+} from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, hasGuardMark } from "./ordinary-object-descriptor-common.js";
 import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
-import { liveElementCount } from "./realm-typed-array-bodies.js";
+import { liveElementCount, type RealmTypedArrayOperands, whereBigInts } from "./realm-typed-array-bodies.js";
 
 export interface TypedArrayLengthOperands extends CarrierOperands {
   readonly objectTypeIdx: number;
@@ -51,6 +60,34 @@ export function buildTypedArrayReadLengthDefinition(d: TypedArrayLengthOperands)
       ...unless(hasGuardMark(d.objectTypeIdx, [shared])),
       ...liveElementCount(d, carrierOf(d, object)),
       { op: "f64.convert_i32_s" },
+    ],
+  };
+}
+
+export interface HeldLengthOperands extends RealmTypedArrayOperands {
+  /** {@link buildTypedArrayReadLengthDefinition}. */
+  readonly readLength: FuncHandle;
+}
+
+/**
+ * `js.object.typed-array-held-length(object) -> length: i32`: the same where the elements are Numbers, else -1. A loop
+ * that calls nothing keeps such an array: its buffer, its window and its length stay as they are.
+ */
+export function buildHeldLengthDefinition(d: HeldLengthOperands): Definition {
+  const length = 1;
+  const leave = ifEmpty([i32(-1), { op: "return" }]);
+  return {
+    locals: [{ name: "length", type: { kind: "f64" } }],
+    body: [
+      get(0),
+      { op: "call", funcIdx: d.readLength },
+      tee(length),
+      get(length),
+      { op: "f64.ne" },
+      leave,
+      ...whereBigInts(d, 0, [leave]),
+      get(length),
+      { op: "i32.trunc_sat_f64_s" },
     ],
   };
 }

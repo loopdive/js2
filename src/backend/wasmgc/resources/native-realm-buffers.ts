@@ -95,11 +95,14 @@ import {
   recordTypedArrayLink,
 } from "../../../runtime/wasmgc/values/realm-typed-array-chain.js";
 import {
+  buildHeldLengthDefinition,
   buildTypedArrayReadLengthDefinition,
+  type HeldLengthOperands,
   type TypedArrayLengthOperands,
 } from "../../../runtime/wasmgc/values/typed-array-length-read.js";
 import {
-  buildHeldElementDefinition,
+  buildHeldReadDefinition,
+  buildHeldWriteDefinition,
   buildTypedArrayBufferDefinition,
   buildTypedArrayByteOffsetDefinition,
   buildTypedArrayCountDefinition,
@@ -187,10 +190,7 @@ const BIGINT_BODIES: Readonly<
   "js.object.data-view-get-bigint": buildDataViewGetBigIntDefinition,
   "js.object.data-view-set-bigint": buildDataViewSetBigIntDefinition,
 };
-type TypedArrayOperands = RealmTypedArrayOperands &
-  TypedArrayKeyOperands &
-  NumberElementOperands &
-  TypedArrayLengthOperands;
+type TypedArrayOperands = HeldLengthOperands & TypedArrayKeyOperands & NumberElementOperands & TypedArrayLengthOperands;
 const TYPED_ARRAY_BODIES: Readonly<
   Record<TypedArrayContract, (d: TypedArrayOperands) => ReturnType<typeof buildToIndexDefinition>>
 > = {
@@ -209,6 +209,9 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-read-number": buildReadNumberContract,
   "js.object.typed-array-write-number": buildWriteNumberContract,
   "js.object.typed-array-read-length": buildTypedArrayReadLengthDefinition,
+  "js.object.typed-array-held-length": buildHeldLengthDefinition,
+  "js.object.typed-array-held-read": buildHeldReadDefinition,
+  "js.object.typed-array-held-write": buildHeldWriteDefinition,
   "js.object.uint8-array-decoded-length": buildUint8ArrayDecodedLengthDefinition,
   "js.object.uint8-array-decode": buildUint8ArrayDecodeDefinition,
   "js.object.uint8-array-encode": buildUint8ArrayEncodeDefinition,
@@ -265,7 +268,6 @@ interface TypedArrayFunctions {
   /** (#9058) The Number elements' accesses behind their contracts. */
   readonly numberElements: { readonly read: FunctionReservation; readonly write: FunctionReservation };
   /** (#9680) The element read of a loop that has found the TypedArray in front of it. */
-  readonly heldElement: FunctionReservation;
   readonly ownElements: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
   readonly define: FunctionReservation;
   readonly delete: FunctionReservation;
@@ -375,7 +377,6 @@ export function reserveNativeRealmBuffers(
           read: reserve("typed-array-number-read", [EXT, F64], [F64]),
           write: reserve("typed-array-number-write", [EXT, F64, F64], [I32]),
         }),
-        heldElement: reserve("typed-array-held-element", [EXT, I32], [F64]),
         ownElements: Object.freeze({
           descriptor: reserve("typed-array-own-element", [EXT, EXT], [I32, EXT]),
           count: reserve("typed-array-own-element-count", [EXT], [I32]),
@@ -498,6 +499,7 @@ export function fillNativeRealmBuffers(
     },
     undecidedKey: typed.undecidedKey.handle,
     typedArrayPrototype: prototype("TypedArray"),
+    readLength: buffers.contracts["js.object.typed-array-read-length"]!.handle,
     denseArrayTypeIdx: arrays?.dense.types.arrayTypeIdx,
     numberElements: { read: typed.numberElements.read.handle, write: typed.numberElements.write.handle },
   };
@@ -509,7 +511,6 @@ export function fillNativeRealmBuffers(
   );
   fill(typed.numberElements.read, buildTypedArrayReadNumberDefinition(typedOperands));
   fill(typed.numberElements.write, buildTypedArrayWriteNumberDefinition(typedOperands));
-  fill(typed.heldElement, buildHeldElementDefinition(typedOperands));
   const numberGet = buildTypedArrayGetDefinition(typedOperands);
   const bigIntArrays = buffers.bigints && bigIntArrayOperands(buffers, buffers.bigints, values, typedOperands);
   fill(typed.elementGet, bigIntArrays ? buildElementGetDefinition(bigIntArrays, numberGet) : numberGet);

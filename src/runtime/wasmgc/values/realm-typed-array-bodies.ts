@@ -359,8 +359,8 @@ const readElement =
   ({ size, decode }: ElementLayout): NeutralInstr[] => [...decode(readBits(d, view, start, size, LITTLE_ENDIAN))];
 
 /** The access of a write, which takes the Number behind the index and holds its bits in one more local. */
-const elementWrite = (d: RealmTypedArrayOperands) => {
-  const access = elementAccess(d, 3);
+const elementWrite = (d: RealmTypedArrayOperands, place?: NeutralInstr[]) => {
+  const access = elementAccess(d, 3, place);
   return { ...access, locals: [...access.locals, { name: "bits", type: { kind: "i64" } }] satisfies LocalDef[] };
 };
 
@@ -401,25 +401,31 @@ const unlessNumbersAt = (
   ];
 };
 /** `leave`, an `if` on the i32 in front of it, where the realm has BigInt arrays and `typedArray` is one. */
-const whereBigInts = (d: RealmTypedArrayOperands, typedArray: number, leave: NeutralInstr[]): NeutralInstr[] =>
+export const whereBigInts = (
+  d: RealmTypedArrayOperands,
+  typedArray: number,
+  leave: readonly NeutralInstr[],
+): NeutralInstr[] =>
   d.typedArrayPrototypes.size > TYPED_ARRAY_ELEMENTS.length
     ? [...holdsBigInts(d, carrierOf(d, typedArray)), ...leave]
     : [];
 
 /**
- * (#9680) `(typedArray, index: i32) -> number`: the Number element of what is known to be a TypedArray, NaN where it has
- * none at the index.
+ * (#9680) `js.object.typed-array-held-read(typedArray, index: i32) -> number`: the element of what is known to be a
+ * TypedArray of Numbers, NaN where it has none at the index.
  */
-export function buildHeldElementDefinition(d: RealmTypedArrayOperands): Definition {
+export function buildHeldReadDefinition(d: RealmTypedArrayOperands): Definition {
   const access = elementAccess(d, 2, [get(1)]);
-  const none = f64(NaN);
   return {
     locals: access.locals,
-    body: [
-      ...whereBigInts(d, access.typedArray, [{ op: "if", blockType: empty, then: [none, { op: "return" }] }]),
-      ...atElement(d, access, value({ kind: "f64" }), [none], readElement(d, access)),
-    ],
+    body: atElement(d, access, value({ kind: "f64" }), [f64(NaN)], readElement(d, access)),
   };
+}
+
+/** `js.object.typed-array-held-write(typedArray, index: i32, number)`: the write of that element, if there is one. */
+export function buildHeldWriteDefinition(d: RealmTypedArrayOperands): Definition {
+  const access = elementWrite(d, [get(1)]);
+  return { locals: access.locals, body: atElement(d, access, empty, [], writeElement(d, access)) };
 }
 
 /**

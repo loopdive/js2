@@ -212,8 +212,9 @@ export const TYPED_ARRAY_COPY_END = {
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
  * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#8168) IsTypedArrayOutOfBounds,
- * and (#8332) a Uint8Array's text forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}). Three take any value and tell whether it was
- * a TypedArray: the read and the write of a Number element, and (#9672) the read of `length`.
+ * and (#8332) a Uint8Array's text forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}). Four take any value and tell whether it was
+ * a TypedArray: the read and the write of a Number element, (#9672) the read of `length`, and for a loop that holds its
+ * arrays the length of one with Number elements, which two more then read and write.
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -231,6 +232,9 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-read-number",
   "js.object.typed-array-write-number",
   "js.object.typed-array-read-length",
+  "js.object.typed-array-held-length",
+  "js.object.typed-array-held-read",
+  "js.object.typed-array-held-write",
   ...UINT8_ARRAY_TEXT_CONTRACTS,
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];

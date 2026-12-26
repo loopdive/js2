@@ -245,6 +245,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   // (#9672) The `length` of a value that may be a TypedArray, NaN where the general read has to answer.
   "js.object.typed-array-read-length": declaration("js.object.typed-array-read-length", [EXTERNAL], [FLAGS]),
+  // What a loop holds in front of it: the length of a TypedArray of Numbers, -1 for any other value. Then the Number at
+  // an i32 place of it, NaN where it has none, and the write of one, which does nothing there.
+  "js.object.typed-array-held-length": declaration("js.object.typed-array-held-length", [EXTERNAL], [I32]),
+  "js.object.typed-array-held-read": declaration("js.object.typed-array-held-read", [EXTERNAL, I32], [FLAGS]),
+  "js.object.typed-array-held-write": declaration("js.object.typed-array-held-write", [EXTERNAL, I32, FLAGS], []),
   // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
   "js.object.typed-array-set-converted": declaration(
     "js.object.typed-array-set-converted",

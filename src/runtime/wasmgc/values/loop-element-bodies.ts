@@ -18,7 +18,7 @@ export interface LoopArrays {
 }
 
 export interface TypedArrayReads {
-  /** `(value) -> f64`: the length of a value that may be a typed array, else NaN. */
+  /** `(value) -> i32`: the length of a typed array of Numbers, -1 for anything else. */
   readonly length: FuncHandle;
   /** `(typedArray, index: i32) -> f64`: the Number at an index, NaN where there is none. */
   readonly element: FuncHandle;
@@ -41,28 +41,11 @@ export function buildDenseElements({ dense, typed }: LoopArrays): Definition {
 
 /** `(value) -> length: i32`: the length of a dense array or a typed array, -1 for anything else. */
 export function buildDenseLength({ dense, typed }: LoopArrays): Definition {
-  const array = dense && denseLocals(dense, 1);
-  const locals: LocalDef[] = array?.locals ?? [];
-  const length = 1 + locals.length;
-  const otherwise: NeutralInstr[] = typed
-    ? [
-        get(0),
-        { op: "call", funcIdx: typed.length },
-        tee(length),
-        { op: "i32.trunc_sat_f64_s" },
-        i32Const(-1),
-        get(length),
-        get(length),
-        { op: "f64.eq" },
-        { op: "select" },
-      ]
-    : [i32Const(-1)];
-  return {
-    locals: typed ? [...locals, { name: "length", type: { kind: "f64" } }] : locals,
-    body: array
-      ? orElse([...requireDense(dense, receiver, array.at), get(array.at.array), ...denseLength(dense)], otherwise)
-      : otherwise,
-  };
+  const otherwise: NeutralInstr[] = typed ? [get(0), { op: "call", funcIdx: typed.length }] : [i32Const(-1)];
+  if (!dense) return { locals: [], body: otherwise };
+  const { at, locals } = denseLocals(dense, 1);
+  const length: NeutralInstr[] = [...requireDense(dense, receiver, at), get(at.array), ...denseLength(dense)];
+  return { locals, body: orElse(length, otherwise) };
 }
 
 /** `(elements, index: i32) -> f64`: the Number at an index of what {@link buildDenseElements} answers, else NaN. */
