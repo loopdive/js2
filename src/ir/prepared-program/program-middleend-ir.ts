@@ -11,6 +11,7 @@ import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
+import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
@@ -68,7 +69,7 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const { optimizes, jamsLoops, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
+  const { optimizes, groupsIterations, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const {
     hygiene,
@@ -86,7 +87,8 @@ export function optimizePreparedIrProgramIr(
       nativeNumbers,
       nativeBoolean,
       gvnMode,
-      jamsLoops,
+      groupsIterations,
+      widensLoops: groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
       searchesInRuns: backend === "linear",
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
@@ -104,7 +106,7 @@ export function optimizePreparedIrProgramIr(
       allocations,
       controls,
     );
-  const hygienic = input.ir.functions.map(beforeInlining);
+  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), allocations, hygiene);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {

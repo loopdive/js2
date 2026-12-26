@@ -120,6 +120,13 @@ export interface PreparedProfileOptions {
    * its own questions let time pass, and there is no page.
    */
   hostServices?: boolean;
+  /**
+   * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
+   * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes
+   * attacks such as Spectre harder and does not prevent them: whoever sees from outside how long the program runs can
+   * still measure. Keep secrets in another process. See docs/untrusted-code.md.
+   */
+  hideTime?: boolean;
 }
 
 export function preparedBackendOptions(

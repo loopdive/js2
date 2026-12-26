@@ -3,9 +3,9 @@
 // #7354 slice T, cause 2 — a call whose callee is no Reference on the Prepared path: an IIFE, `function(){}()`,
 // `f()()`, `(0, o.m)()`, `(c ? o.m : g)()`, `(a || o.m)()`, `(o.m = g)()`. Such a callee was refused ("only direct
 // calls supported"); it is now F2's call through a value with `this` undefined (§13.3.6.1). A parenthesized member
-// access is still a Reference whose receiver is `this`; it keeps its refusal.
+// access is still a Reference whose receiver is `this` (#9692).
 import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 describe("#7354 T — a call through a callee that is no Reference", () => {
   it("calls every non-Reference callee form at top level", async () => {
@@ -33,9 +33,10 @@ describe("#7354 T — a call through a callee that is no Reference", () => {
     );
   });
 
-  it("keeps sloppy `this` (the global object) from reading as undefined: the abort", async () => {
-    await abortsAtRunTime("var r = (function () { return this === undefined; })();\nif (r) throw 1;");
-    await abortsAtRunTime('var r = (function () { return typeof this; })();\nif (r !== "object") throw 1;');
+  it("gives `this` the global object in sloppy code", async () => {
+    await agreesWithNode(
+      `var out = (function () { return this === undefined ? "u" : typeof this; })() + (function () { return typeof this; })();`,
+    );
   });
 
   it("throws a catchable error for a callee that is not callable", async () => {
@@ -65,10 +66,7 @@ describe("#7354 T — a call through a callee that is no Reference", () => {
     );
   });
 
-  it("refuses a parenthesized member callee, which keeps its receiver", async () => {
-    for (const call of ["(o.m)()", '(o["m"])()'])
-      expect(await refusal(`var o = { m: function () { return 1; } };\nvar r = ${call};\n`)).toContain(
-        "only direct calls supported in Phase 2 (<module-init>)",
-      );
+  it("keeps the receiver of a parenthesized member callee", async () => {
+    await agreesWithNode(`var o = { v: 1, m: function () { return this.v; } };\nvar out = "" + (o.m)() + (o["m"])();`);
   });
 });

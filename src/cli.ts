@@ -106,6 +106,11 @@ Options:
                     with the engine's own wasm:js-string functions (#9314).
                     Faster for long strings, but the module then runs only in
                     an engine that has them. Off by default.
+  --hide-time       For code you do not trust: the program cannot measure how
+                    long its own code runs. Its clocks stand still while it
+                    runs, and it cannot use a web page. This makes Spectre
+                    attacks harder, it does not prevent them: keep secrets in
+                    another process.
   --native          Write a program for this machine in place of the .wasm file:
                     the IR path, linear memory, LLVM. Building needs clang 15 or
                     newer (CC names another one); running needs nothing. Linux
@@ -265,6 +270,7 @@ let ir: boolean | undefined;
 let guardKeys = false;
 let freezeBuiltIns = false;
 let jsStringBuiltins = false;
+let hideTime = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeCpu: string | undefined;
@@ -376,6 +382,8 @@ for (let i = 0; i < args.length; i++) {
     freezeBuiltIns = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
+  } else if (arg === "--hide-time") {
+    hideTime = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -559,8 +567,9 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
-if (jsStringBuiltins && ir === false) {
-  console.error("--js-string-builtins works on the IR path only, without --no-ir");
+const irOnly = jsStringBuiltins ? "--js-string-builtins" : hideTime ? "--hide-time" : undefined;
+if (irOnly && ir === false) {
+  console.error(`${irOnly} works on the IR path only, without --no-ir`);
   process.exit(1);
 }
 
@@ -568,7 +577,7 @@ const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
-  ...(native ? { target: "linear" as const, environment: "wasi" as const } : {}),
+  ...(native ? { target: "linear" as const, environment: "wasi" as const, laneWidth: "open" as const } : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
@@ -576,6 +585,7 @@ const compileOptions = {
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
+  ...(hideTime ? { hideTime } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),

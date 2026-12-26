@@ -35,8 +35,8 @@ export const SEND = NaN;
 /** The highest number that starts a request. */
 export const START = -2;
 
-/** More than there are tags or operations. */
-export const TAGS = 32;
+/** More than there are tags, or operations times the states of {@link REPLY}. */
+export const TAGS = 64;
 
 export const TAG = {
   undefined: 0,
@@ -122,6 +122,11 @@ export const OPERATIONS = [
   "arguments",
   "answer",
   "throw",
+  "has",
+  "takes",
+  "keys",
+  "owns",
+  "delete",
 ] as const;
 
 /** What became of the reply before a request: there was none, the program read it, or it stopped before the end. */
@@ -143,7 +148,14 @@ export type PageRequest =
   /** What that function answered. */
   | readonly [operation: "answer", object: number, member: string, value: Wire]
   /** What it threw. */
-  | readonly [operation: "throw", object: number, member: string, value: Wire];
+  | readonly [operation: "throw", object: number, member: string, value: Wire]
+  /**
+   * What a program with names that it only knows at run time asks about one: whether the object has the member, whether
+   * it takes a value for it, whether it lists the member as its own, and to delete it.
+   */
+  | readonly [operation: "has" | "takes" | "owns" | "delete", object: number, member: string]
+  /** The names of the members that the object lists as its own. */
+  | readonly [operation: "keys", object: number, member: string];
 
 /** What the request answers or throws. `written` has the bytes after a call, for each argument that has any. */
 export type PageReply =

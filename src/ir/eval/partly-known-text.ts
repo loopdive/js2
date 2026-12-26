@@ -40,8 +40,9 @@ const operandsOf = (source: ts.Expression): readonly ts.Expression[] => {
 
 const PIECE = `${WRITTEN_NAME_PREFIX}piece`;
 const LINE_END = "\\n\\r\\u2028\\u2029";
-/** A RegularExpressionBody (§12.9.5) without a class. */
-const PATTERN = `/^(?!\\*)(?:[^/\\\\[${LINE_END}]|\\\\[^${LINE_END}])+$/`;
+const ESCAPED = `\\\\[^${LINE_END}]`;
+/** A RegularExpressionBody (§12.9.5). */
+const PATTERN = `/^(?!\\*)(?:[^/\\\\[${LINE_END}]|${ESCAPED}|\\[(?:[^\\]\\\\${LINE_END}]|${ESCAPED})*\\])+$/`;
 
 /**
  * The run of the partly known text `source`: `run` gives that of a constant text, and any value that the place does not
@@ -54,8 +55,8 @@ export function partlyKnownRun(
 ): string | undefined {
   const text = partlyKnown(source);
   if (!text || !readsBuiltins(source)) return undefined;
-  const cases = isRegExpBody(text) ? [[`${PATTERN}.test(${PIECE})`, `new RegExp(${PIECE})`]] : commentCases(text, run);
-  if (!cases) return undefined;
+  const cases = isRegExpBody(text) ? [[`${PATTERN}.test(${PIECE})`, `new RegExp(${PIECE})`]] : commentRuns(text, run);
+  if (!cases.length) return undefined;
   const whole = `${JSON.stringify(text.before)} + ${PIECE} + ${JSON.stringify(text.after)}`;
   const chain = cases.map(([test, result]) => `${test} ? ${result} : `).join("");
   return `((${PIECE}) => ${chain}${otherwise(whole)})("" + (${text.value.getText()}))`;
@@ -67,21 +68,30 @@ const readsBuiltins = (source: ts.Expression): boolean =>
   !bindsNameAt(source, "RegExp") &&
   !["RegExp", "exec", "test", "indexOf"].some((name) => sourceWritesMemberNamed(source.getSourceFile(), name));
 
+/** The texts that {@link partlyKnownRun} may run for `source`; a regular expression names nothing. */
+export function partlyKnownTexts(source: ts.Expression): readonly string[] {
+  const text = partlyKnown(source);
+  return text ? commentCases(text).map(([, constant]) => constant) : [];
+}
+
 const isRegExpBody = ({ before, after }: PartlyKnownText): boolean => before === "/" && after === "/";
 
-function commentCases(
-  { before, after }: PartlyKnownText,
-  run: (text: string) => string | undefined,
-): readonly (readonly [string, string])[] | undefined {
-  const inside = run(`${before} ${after}`);
-  if (inside === undefined) return undefined;
+/** What the value may be in the comment at the start of `text`, each with a constant text that runs the same; none elsewhere. */
+function commentCases({ before, after }: PartlyKnownText): readonly (readonly [test: string, text: string])[] {
+  const inside = `${before} ${after}`;
   if (/^\s*\/\*(?!.*\*\/)/s.test(before))
-    return /\/\*.*\*$/s.test(before) || after.startsWith("/") ? undefined : [[`${PIECE}.indexOf("*/") < 0`, inside]];
-  if (!/^\s*\/\/.*$/.test(before)) return undefined;
-  const ended = run(`${before}\n${after}`);
-  if (ended === undefined) return undefined;
+    return /\/\*.*\*$/s.test(before) || after.startsWith("/") ? [] : [[`${PIECE}.indexOf("*/") < 0`, inside]];
+  if (!/^\s*\/\/.*$/.test(before)) return [];
   return [
     [`!/[${LINE_END}]/.test(${PIECE})`, inside],
-    [`${PIECE}.length === 1`, ended],
+    [`${PIECE}.length === 1`, `${before}\n${after}`],
   ];
+}
+
+function commentRuns(
+  text: PartlyKnownText,
+  run: (text: string) => string | undefined,
+): readonly (readonly [string, string])[] {
+  const runs = commentCases(text).map(([test, constant]) => [test, run(constant)] as const);
+  return runs.every((made): made is readonly [string, string] => made[1] !== undefined) ? runs : [];
 }

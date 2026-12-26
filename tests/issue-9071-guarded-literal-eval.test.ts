@@ -28,14 +28,16 @@ describe("#9071 the call asks the global eval where it runs", () => {
       var o = Function("return this;")(); o["x" + 1] = 5;
       eval("var made = 7; function mf() { return made; }");
       print([o.made, mf(), delete o.made, typeof made].join()); print("end");`,
+    "whose text has a form that only a function around it allows (#9563)": `
+      var name = (f) => { try { f(); return "none"; } catch (e) { return e.name; } };
+      print(name(() => (function* () { eval("yield 1"); })().next()));
+      print(name(function () { eval("yield 1"); }));
+      (async function () { eval("for await (var q of [1]);"); })().catch((e) => print(e.name));`,
     "as a statement of its own in a loop": `
       var g = this; g["ev" + "il"] = 1; var i = 0;
       do { eval("i++") } while (i < 3)
       eval("i += 10")
       print([i, evil].join()); print("end");`,
-    "whose text is a SyntaxError": `
-      function named(run) { try { run(); return "no error"; } catch (e) { return e.name; } }
-      print(named(function () { eval("yield 1"); })); print(named(() => (function* () { eval("yield 1"); })().next()));`,
   });
 });
 
@@ -51,7 +53,6 @@ it.each([
     "a var of the caller, where the program replaced eval",
     `var g = this, x = 5; g["ev" + "al"] = function () {}; (function () { eval("var x = 1"); return x; })();`,
   ],
-  ["a for await in an async function", `(async function () { eval("for await (var q of [1]);"); })();`],
 ])("%s", async (_title, source) => {
   await expect(runPreparedScript(source, "test.js", TEST262_SCRIPT)).rejects.toThrow("RuntimeError");
 });

@@ -17,11 +17,14 @@ import type { IrBinop, IrUnop } from "./nodes.js";
 type ExperimentalBackend = "bytecode" | "porffor";
 export type WordOperation = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" | "i32.shr_s" | "i32.shr_u" | "i32.mul";
 
+/** A number, or as many of them as a vector holds. */
+type OperandKind = NumberKind | "v128";
+
 interface NumberOperator {
   /** The Wasm type of every operand; absent if the operator takes more than one. */
-  readonly operand?: NumberKind;
+  readonly operand?: OperandKind;
   /** The Wasm type of the result; absent if the instruction chooses between two. */
-  readonly result?: NumberKind;
+  readonly result?: OperandKind;
   /** The i32 operation that a JS bitwise operator or `Math.imul` does between ToInt32 of its operands. */
   readonly word?: WordOperation;
   /** WasmGC and linear memory have every operator. */
@@ -33,8 +36,8 @@ const PORFFOR = ["porffor"] as const;
 const NEITHER = [] as const;
 
 const operator = (
-  operand: NumberKind | undefined,
-  result: NumberKind,
+  operand: OperandKind | undefined,
+  result: OperandKind,
   experimental: readonly ExperimentalBackend[],
 ): NumberOperator => ({ operand, result, experimental });
 
@@ -51,6 +54,7 @@ const i32InPorffor = operator("i32", "i32", PORFFOR);
 const i64Comparison = operator("i64", "i32", NEITHER);
 const referenceTest = operator(undefined, "i32", NEITHER);
 const f64InPorffor = operator("f64", "f64", PORFFOR);
+const lanes = operator("v128", "v128", NEITHER);
 
 const machineOperators = Object.fromEntries(
   Object.entries<MachineOperator>({ ...MACHINE_BINARY, ...MACHINE_UNARY }).map(([op, { operands, result }]) => [
@@ -119,6 +123,11 @@ export const NUMBER_OPERATORS: Readonly<Record<IrBinop | IrUnop, NumberOperator>
   "i32.wrap_i64": operator("i64", "i32", NEITHER),
   "i64.extend_i32_s": operator("i32", "i64", NEITHER),
   "i64.extend_i32_u": operator("i32", "i64", NEITHER),
+  "f64x2.add": lanes,
+  "f64x2.sub": lanes,
+  "f64x2.mul": lanes,
+  "f64x2.div": lanes,
+  "f64x2.splat": operator("f64", "v128", NEITHER),
   // Any reference, which is no number type.
   "ref.is_null": referenceTest,
   "ref.eq": referenceTest,

@@ -11,7 +11,7 @@ import { WASI } from "node:wasi";
 import { afterAll, describe, expect, it } from "vitest";
 import { compileC } from "../src/compiler/c-program.js";
 import { MACHINE_BINARY } from "../src/ir/core/machine-operators.js";
-import { foldMachineBinary } from "../src/ir/passes/fold-machine-operators.js";
+import { foldMachineBinary } from "../src/ir/analysis/fold-machine-operators.js";
 import { buildExecutable } from "../src/native/build-executable.js";
 
 const directory = mkdtempSync(join(tmpdir(), "c-frontend-"));
