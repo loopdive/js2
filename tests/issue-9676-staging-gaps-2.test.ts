@@ -37,6 +37,13 @@ describe("#9676 more gaps of the staging tests", { timeout: 240_000 }, () => {
       ["\\uD834\\uDC00\\uDC00x", "\\uDC00\\uDC00x"].forEach((t) => rows.push(/(?<=\\1(\\uDC00))x/u.test(t)));
       var out = rows.join();`));
 
+  it("a back reference to an empty group matches inside a surrogate pair, where lastIndex may start", () =>
+    agrees(`
+      var out = [/()\\1/uy, new RegExp("()\\\\1", "uy"), /(?=(x?))\\1\\uDC00?/uy].map((re) => {
+        re.lastIndex = 1;
+        return re.test("\\uD835\\uDC00");
+      }).join();`));
+
   it("Object.defineProperties of a proxy runs its defineProperty trap", () =>
     agrees(`
       var log = [], t = {}, rows = [];
@@ -101,6 +108,13 @@ describe("#9676 more gaps of the staging tests", { timeout: 240_000 }, () => {
       rows.push(o.list, o.target === plain, o instanceof A, again.list, new T(3).k, Reflect.construct(T, [4], A).k);
       try { new (new Proxy(() => 1, {}).bind(null))(); } catch (e) { rows.push(e.name); }
       var out = rows.concat(log).join("|");`));
+
+  it("Array.from and a species construct a bound proxy in a program that reads no built-in as a value", () =>
+    agrees(`
+      class A { constructor(...list) { this.list = list.join(); } }
+      var a = [1, 2];
+      a.constructor = { [Symbol.species]: new Proxy(class extends Array {}, {}).bind(null) };
+      var out = [Array.from.call(new Proxy(A, {}).bind(null, 8), [1, 2]).list, a.map((x) => x).length].join();`));
 
   it("a proxy's get trap hands on the methods of the iterated object", () =>
     agrees(`

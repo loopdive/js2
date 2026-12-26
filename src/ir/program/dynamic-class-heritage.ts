@@ -35,7 +35,8 @@ import {
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { unlessRevoked } from "./dynamic-proxy.js";
-import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { mayBindProxies, whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { byProxy } from "./proxy-dispatch.js";
 import { sharedCall } from "./shared-function-family.js";
 import { SUPER_BUILTIN_HELPER } from "./to-primitive-variants.js";
 
@@ -178,7 +179,18 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
         ...superOfBuiltin(b, { instr, parent: fn, prototype, list: vector })(r),
       ];
     };
-    return whereSourceClosure(f, fn, constructOn(f, instr, fn, made, call.invoke, target), builtin);
+    const refused: Arm = (r) => f.abort(instr, "super() of a class that extends a bound proxy", r);
+    const other = mayBindProxies(b)
+      ? byProxy(
+          b,
+          instr,
+          fn,
+          () => refused,
+          () => builtin,
+          CARRIER,
+        )
+      : builtin;
+    return whereSourceClosure(f, fn, constructOn(f, instr, fn, made, call.invoke, target), other);
   };
   const constructed: Arm = (r) => {
     if (!bindsFunctions(b.program)) return construct(parent, newTarget, object, { invoke, list })(r);

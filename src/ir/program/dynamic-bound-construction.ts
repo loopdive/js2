@@ -19,6 +19,13 @@ const isBound =
     ];
   };
 
+/** The function that the bound function `fn` binds, and the `record` of its bind. */
+function boundTarget(b: FunctionOperationBuilders, fn: IrValueId) {
+  const record = b.fresh();
+  const target = argumentOf(b, record, 0);
+  return { record, target: target.value, instrs: [closureCall(IR_CLOSURE_BOUND, [fn], record), ...target.instrs] };
+}
+
 /** The loop that runs `body` while `more` answers true. */
 const loopWhile = (more: IrValueId, cond: IrInstr[], body: IrInstr[]): IrInstr => ({
   kind: "while.loop",
@@ -39,9 +46,8 @@ export function constructorBase(b: FunctionOperationBuilders, instr: IrInstr, fn
   const [probe, isProxy, more, wrapper, proxied, next, base] = Array.from({ length: 7 }, b.fresh);
   const ofProxy: Arm = (r) => [realmCall("js.object.proxy-target", [wrapper], r)];
   const ofBound: Arm = (r) => {
-    const record = b.fresh();
-    const target = argumentOf(b, record, 0);
-    return [closureCall(IR_CLOSURE_BOUND, [wrapper], record), ...target.instrs, carried(target.value, r)];
+    const { instrs, target } = boundTarget(b, wrapper);
+    return [...instrs, carried(target, r)];
   };
   const wraps = [
     readSlot(slot, probe, CARRIER),
@@ -81,14 +87,10 @@ export function unwrapBound(
     return { slot, current, final };
   }
   const target = state("bound target", fn);
-  const [probe, bound, record] = Array.from({ length: 3 }, b.fresh);
+  const [probe, bound] = [b.fresh(), b.fresh()];
   const more = unwraps ? b.fresh() : bound;
-  const next = argumentOf(b, record, 0);
-  body.push(
-    closureCall(IR_CLOSURE_BOUND, [target.current], record),
-    ...next.instrs,
-    writeSlot(target.slot, next.value),
-  );
+  const next = boundTarget(b, target.current);
+  body.push(...next.instrs, writeSlot(target.slot, next.target));
   let args;
   if (call) {
     const list = state("bound arguments", call.list);
@@ -96,12 +98,12 @@ export function unwrapBound(
     const [start, combined, same, updated] = Array.from({ length: 4 }, b.fresh);
     body.push(
       numberConst(2, start),
-      closureCall(IR_CLOSURE_ARGUMENTS, [record, start, list.current], combined),
+      closureCall(IR_CLOSURE_ARGUMENTS, [next.record, start, list.current], combined),
       writeSlot(list.slot, combined),
       b.intrinsic(instr, "js.value.strict_eq", [nt.current, target.current], same),
       b.branch(
         same,
-        (r) => [carried(next.value, r)],
+        (r) => [carried(next.target, r)],
         (r) => [carried(nt.current, r)],
         updated,
         CARRIER,

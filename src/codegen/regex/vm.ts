@@ -207,7 +207,7 @@ export function runAt(
           }
         }
         const end = sp + dir * blen;
-        if (b & BACKREF_CODE_POINTS && end < len && forwardCodePoint(input, end) < 0) ok = false;
+        if (b & BACKREF_CODE_POINTS && blen > 0 && end < len && forwardCodePoint(input, end) < 0) ok = false;
         if (ok) {
           sp = end;
           pc++;

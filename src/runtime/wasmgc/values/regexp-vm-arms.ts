@@ -726,7 +726,7 @@ const backrefBit = (bit: number): NeutralInstr[] => [
 
 /**
  * (#9676) FAILED where a BACKREF of `u` mode, its `blen` units matched at `sp`, ends between the halves of a surrogate
- * pair: the matcher compares code points (§22.2.2.9), and half of one equals none.
+ * pair: the matcher compares code points (§22.2.2.9), and half of one equals none. Of no units it stays where it is.
  */
 function splitPairFails({ strDataTypeIdx }: Operands): NeutralInstr[] {
   const unitAtEnd = (before: 0 | 1): NeutralInstr[] => [
@@ -749,6 +749,10 @@ function splitPairFails({ strDataTypeIdx }: Operands): NeutralInstr[] {
     ...backrefBit(BACKREF_CODE_POINTS),
     { op: "i32.const", value: 0 },
     { op: "i32.ne" },
+    { op: "local.get", index: BLEN },
+    { op: "i32.const", value: 0 },
+    { op: "i32.ne" },
+    { op: "i32.and" },
     { op: "local.get", index: JJ },
     { op: "i32.const", value: 0 },
     { op: "i32.gt_s" },

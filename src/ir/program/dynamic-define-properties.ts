@@ -81,9 +81,14 @@ export function defineProperties(
   const ordinary =
     (properties: IrValueId): Arm =>
     (r) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(r)];
+  const onProxy: DefineStep | undefined =
+    proxies && ((key, attributes) => defineOnProxy(b, instr, proxies, object, key, attributes));
+  // An element of a TypedArray converts its value.
+  const define: DefineStep =
+    onProxy ?? ((key, attributes) => definePropertyOrThrow(b, instr, object, key, attributes, unchanged));
   /** `each` where the IR runs the defines, else `other`. */
   const byTarget = (each: Arm, other: Arm): Arm => {
-    if (proxies !== undefined) return each;
+    if (onProxy !== undefined) return each;
     return name === "defineProperties" && holdsFamily(b.program, "typedArray")
       ? whereBranded(b, instr, object, REALM_BRAND.typedArray, each, other)
       : other;
@@ -95,11 +100,6 @@ export function defineProperties(
       const described = b.fresh();
       return [...describeProperties(b, instr, source, described), ...define(described)(r)];
     };
-  const define: DefineStep = (key, attributes) =>
-    proxies === undefined
-      ? // An element converts its value.
-        definePropertyOrThrow(b, instr, object, key, attributes, unchanged)
-      : defineOnProxy(b, instr, proxies, object, key, attributes);
   const each = (described: IrValueId) => defineEach(b, instr, object, described, define);
   const ofObject = (properties: IrValueId): Arm => {
     const defined = byTarget(describing(properties, each), ordinary(properties));

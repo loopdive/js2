@@ -89,7 +89,7 @@ const prototypeReader =
   };
 
 /** (#9676) Whether a function of the program may be a bound proxy, in one that shares its constructions. */
-const mayBindProxies = (b: ObjectStaticBuilders): boolean =>
+export const mayBindProxies = (b: ObjectStaticBuilders): boolean =>
   sharesConverting(b.program) && bindsFunctions(b.program) && b.functionOperations.admitted.includes("proxy");
 
 /**
@@ -255,7 +255,7 @@ export const constructInCalleesRealm = (
  * Construct(`callee`, `args`), a callee that is no proxy by `construct`; a proxy's by the program's shared construction
  * (`CONSTRUCT_HELPER`) where it has one, else in place ({@link constructThroughProxies}). `otherwise` answers a proxy of
  * no constructor, the TypeError where left out. (#8781) Where the program makes realms, any callee is constructed by the
- * shared construction, in its own realm.
+ * shared construction, in its own realm, (#9676) and where it may bind a proxy too.
  */
 function constructSharing(
   b: ObjectStaticBuilders,
@@ -265,7 +265,8 @@ function constructSharing(
   construct: (callee: IrValueId) => Arm,
   otherwise?: Arm,
 ): Arm {
-  if (crossesRealms(b.program)) return constructShared(b, instr, callee, args, otherwise ?? notConstructor(b, instr));
+  if (crossesRealms(b.program) || mayBindProxies(b))
+    return constructShared(b, instr, callee, args, otherwise ?? notConstructor(b, instr));
   if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
     return constructThroughProxies(b, instr, callee, args, construct, otherwise);
   const shared = (proxy: IrValueId): Arm => {

@@ -423,6 +423,12 @@ const constructorBit =
     return [realmCall("js.object.is-constructor", [value], test), b.branch(test, then, otherwise, r, CARRIER)];
   };
 
+/** {@link constructorBit} of `value`, which no bind made and (#9676) which may be a proxy. */
+const whereUnboundConstructs = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  b.admitted.includes("proxy")
+    ? whereConstructs(b, instr, value, then, otherwise)
+    : constructorBit(b, value, then, otherwise);
+
 /** Construct(target, list, newTarget) over operands that passed their checks. */
 export type ListConstruct = (target: IrValueId, list: IrValueId, newTarget: IrValueId) => Arm;
 
@@ -451,7 +457,7 @@ export function constructList(
     const args = walk?.args?.list ?? list;
     const construct = ordinaryConstruct(b, instr, fn, callWithVector(args), nt, readPrototype?.(nt));
     const invoke = whereSourceClosure(b, fn, construct, builtin(fn, args, nt));
-    const valid = nonConstructor ? whereConstructs(b, instr, fn, invoke, nonConstructor) : invoke;
+    const valid = nonConstructor ? whereUnboundConstructs(b, instr, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
 }

@@ -71,6 +71,11 @@ Still open:
 
 - An ordinary object, a class or a function whose [[Prototype]] is a proxy (#9428): Proxy/global-receiver,
   Proxy/proxy-proto-lazy-props, Proxy/regress-bug1062349, class/superCallBaseInvoked.
+- A class that extends a bound proxy: `super()` is a run-time abort, `class X extends C` was one before.
+- `Reflect.construct(A, [], bound)` where `bound` binds a revoked proxy makes an object; GetFunctionRealm (§7.3.24) throws a
+  TypeError. It was a run-time abort before.
+- `/()/uy` with a `lastIndex` inside a surrogate pair does not step back to the pair's start, as before.
+- `Function` as the `this` of Array.from, and `Date` or `Object` as an Array's species, are run-time aborts, as before.
 - `{ function arguments() {} }` (Annex B) leaves `arguments` the arguments object: a wrong answer.
 - `Array.from.call(Uint8Array, list)` stops at a value that is no number; the specification converts it, then throws the
   TypeError for `length`.
