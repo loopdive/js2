@@ -149,7 +149,8 @@ export class AbstractObject {
   /** The first moment at which it can exist. */
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
-  /** Stands for every object that code outside the file has, once this is one of them. */
+  isHandedOut = false;
+  /** Stands for every other object that code outside the file has, once this is one of them. */
   #anyHandedOut?: AbstractObject;
 
   constructor(
@@ -320,11 +321,8 @@ export class AbstractObject {
 
   /** Code outside the file has it, so what happens to `anyHandedOut` can happen to it. */
   release(anyHandedOut: AbstractObject): void {
-    this.#anyHandedOut = anyHandedOut;
-  }
-
-  get isHandedOut(): boolean {
-    return this.#anyHandedOut !== undefined;
+    this.isHandedOut = true;
+    if (anyHandedOut !== this) this.#anyHandedOut = anyHandedOut;
   }
 
   isAlways(name: string): boolean {

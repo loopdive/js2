@@ -32,6 +32,7 @@ import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitIn
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { BuildPreference } from "../../shared/contracts/build-preference.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
+import { declarationListKind } from "../../shared/var-declaration-lists.js";
 import type {
   IrUnitInventory,
   IrPreparedSourceMap,
@@ -54,6 +55,7 @@ import { sourcesWithoutCode, startupPrologues, type StartupInventoryOptions } fr
 import { createModuleExports } from "../modules/module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
+import { realmCodeOf } from "../realm/realm-code.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
 import {
@@ -282,12 +284,7 @@ function sourceMapStartupOccurrences(
       const statement = declaration.parent.parent;
       if (!ts.isVariableStatement(statement) || !population.has(statement))
         sourceMapCaptureInvalid("startup binding is not an actual module-init population declaration");
-      const kind =
-        (declaration.parent.flags & ts.NodeFlags.Const) !== 0
-          ? "const"
-          : (declaration.parent.flags & ts.NodeFlags.Let) !== 0
-            ? "let"
-            : "var";
+      const kind = declarationListKind(statement.declarationList);
       const identifier = ts.isIdentifier(declaration.name);
       const names = sourceMapCaptureArray(binding.names);
       const expectedNames: string[] = [];
@@ -1390,7 +1387,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
+    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input, moduleExports) : undefined;
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
@@ -1401,10 +1398,11 @@ function prepareInitializedSources(
       ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
       propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
+      realmCode: realmCodeOf(identity, input.entrySource),
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
-    const prologues = startupPrologues(dynamicContracts, startupSources, input.entrySource, inventoryOptions);
+    const prologues = startupPrologues(dynamicContracts, startupSources, input, inventoryOptions);
     if (prologues.idle.length > 0) return { kind: "idle-initializers", sources: prologues.idle };
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.

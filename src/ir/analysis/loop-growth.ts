@@ -45,10 +45,13 @@ const NO_MOVEMENT: Movement = { by: NONE, reach: NONE };
  */
 const MAX_DEPTH = 300;
 
+/** No loop runs more passes (#9163): at one per nanosecond, they take three days. */
+const MAX_PASSES = 2 ** 48;
+
 /** Asked while ranges get narrower. What it found with the ranges of that time stays true. */
 export class LoopGrowth {
   private readonly inPass = new Map<SlotMerge, Movement | undefined>();
-  private readonly passes = new Map<IrLoop, IntegerRange | undefined>();
+  private readonly passes = new Map<IrLoop, IntegerRange>();
   private depth = 0;
 
   constructor(private readonly known: KnownRanges) {}
@@ -83,7 +86,7 @@ export class LoopGrowth {
   }
 
   /** A slot that every pass moves on by at least `step` starts no more passes than its range has room for. */
-  private passesOf(loop: IrLoop): IntegerRange | undefined {
+  private passesOf(loop: IrLoop): IntegerRange {
     const limits = this.known.headers.get(loop)!.flatMap((header) => {
       const range = this.known.rangeOfDef(header);
       const pass = range && this.movementInPass(header);
@@ -91,7 +94,7 @@ export class LoopGrowth {
       const step = Math.max(pass.by.min, -pass.by.max);
       return step > 0 ? Math.floor((range.max - range.min) / step) : [];
     });
-    return limits.length > 0 ? { min: 0, max: Math.min(...limits) } : undefined;
+    return { min: 0, max: Math.min(MAX_PASSES, ...limits) };
   }
 }
 

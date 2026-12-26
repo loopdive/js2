@@ -2,8 +2,8 @@
 //
 // #8843 — the first part of a tag, `unicode_language_id` of UTS 35: language, script, region and variants.
 import { isDigit } from "../shared/ascii.js";
-import { sliceText } from "../shared/intrinsics.js";
-import { positionOf, toUppercase } from "./intrinsics.js";
+import { positionOf, sliceText } from "../shared/intrinsics.js";
+import { toUppercase } from "./intrinsics.js";
 import { LANGUAGE_ALIASES, SUBTAG_ALIASES } from "./locale-data.js";
 import { likelySubtags } from "./likely-subtags.js";
 import {
@@ -19,7 +19,7 @@ import {
   withFields,
   withoutField,
 } from "./subtags.js";
-import { lookup } from "./table.js";
+import { lookup } from "../shared/table.js";
 
 /** The subtags of a language in canonical case. An absent script or region is the empty text. */
 export interface BaseSubtags {

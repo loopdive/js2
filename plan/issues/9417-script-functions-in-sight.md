@@ -100,7 +100,8 @@ Measured on 2026-12-25, x64 cloud machine, Node 25.9.0, `-O4`.
 - Every fourth of the 1,446 files again on the state after the second review: none lost.
 - `f.call(…)` in strict code: since #9367 a guarded read of `Function.prototype.call` no longer had the form that
   `source-closure-call-proof.ts` recognises, so it lost its shortcut (two tests of #7756 were red on main). The probe
-  now tests for a built-in function first, as before, and the shortcut expects the shorter read of the parent.
+  now tests for a built-in function first, as before, and the shortcut expects the shorter read of the parent. Since
+  #9593 a built-in function may find `call` there too, where its parent is `Function.prototype`: the first test asks that.
 - A script with a syntax error: `var const = 1` leaves a `var` without a declaration, and `listBindsModuleInitGlobals`
   read its first one. The compiler crashed where it should report the error. The question is now asked of the list
   (`isTopLevelStatementList`). The merge queue found it in four test262 files; the 4,456 test262 files with a syntax

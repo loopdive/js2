@@ -489,10 +489,13 @@ it("reads live Function.prototype method data only after excluding an own shadow
   expect(functions[native]).toContain("ref.eq");
   expect(functions[native]?.match(/^ +array\.get /gm)).toHaveLength(3);
   expect(functions[native]).not.toMatch(/^ +loop\b/m);
-  // (#9471) The one call makes the function's object where nothing has read it yet.
-  const makeObject = functions.findIndex((body) => body.startsWith("$__function_object "));
-  expect([...functions[native]!.matchAll(/^ +call (\d+)\s*$/gm)].map(([, callee]) => callee)).toEqual([
-    `${makeObject}`,
+  // (#9471) One call makes the function's object where nothing has read it yet. (#9593) The others look at a built-in's.
+  const nameOf = (index: string): string => functions[Number(index)]!.split(" ", 1)[0]!;
+  const calls = [...functions[native]!.matchAll(/^ +call (\d+)\s*$/gm)].map(([, callee]) => nameOf(callee!));
+  expect([...new Set(calls)]).toEqual([
+    "$native-realm:builtins:match",
+    "$native-realm:builtins:getPrototypeOf",
+    "$__function_object",
   ]);
 });
 
