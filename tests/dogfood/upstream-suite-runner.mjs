@@ -1153,10 +1153,10 @@ async function runNative(generatedPath, source) {
 /** The parent's own limit, a test runner's above all, is too small for a package and its tests in one program. */
 const WORKER_HEAP = "--max-old-space-size=6144";
 
-function runIsolatedCompile(generatedPath, timeoutMs, mode = "project", workerEnv = {}) {
+function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
   return new Promise((resolve) => {
     const workerPath = new URL("./upstream-suite-compile-worker.mjs", import.meta.url);
-    const args = [...process.execArgv, WORKER_HEAP, fileURLToPath(workerPath), generatedPath, mode];
+    const args = [...process.execArgv, WORKER_HEAP, fileURLToPath(workerPath), generatedPath];
     const child = spawn(process.execPath, args, {
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, ...workerEnv },
@@ -1268,7 +1268,7 @@ export async function compileAndRunUpstreamModule({
     return { native: { fatal: errorText(error), count: 0, names: [], statuses: [] }, compile: null, wasm: null };
   }
 
-  const isolated = await runIsolatedCompile(generatedPath, timeoutMs, "project", workerEnv);
+  const isolated = await runIsolatedCompile(generatedPath, timeoutMs, workerEnv);
   return { native, ...isolated };
 }
 
@@ -1347,18 +1347,6 @@ export function unmeasuredFilesLine(report) {
 }
 
 /**
- * Compile a generated source file in an isolated worker without executing its
- * exports. Large package implementations (notably ReactDOM) must pass this
- * gate before per-test batches are attempted; the child gives the caller a
- * real deadline even while synchronous code generation is running.
- */
-export async function compileSourceInWorker({ generatedPath, source, timeoutMs = 300_000, workerEnv }) {
-  mkdirSync(dirname(generatedPath), { recursive: true });
-  writeFileSync(generatedPath, source);
-  return runIsolatedCompile(generatedPath, timeoutMs, "source", workerEnv);
-}
-
-/**
  * Compile a generated multi-file upstream project in an isolated worker.
  * Keeping the package implementation in imported files means a test entry
  * does not have to concatenate/recompile the same large CJS body once per
@@ -1378,7 +1366,7 @@ export async function compileProjectInWorker({
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, source);
   }
-  return runIsolatedCompile(join(generatedRoot, entryFile), timeoutMs, "project", workerEnv);
+  return runIsolatedCompile(join(generatedRoot, entryFile), timeoutMs, workerEnv);
 }
 
 export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, runs }) {

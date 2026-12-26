@@ -6,36 +6,45 @@ import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
 import { bothFields, type Fields, type Start } from "./constructor-fields.js";
+import { Fact, Growth } from "./facts.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED, wider } from "./known.js";
 
 import { type Certainty, PropertyValues } from "./property-values.js";
-
-/** Counts every value that arrives at a place it had not reached: the analysis is done when a round adds none. */
-export class Growth {
-  count = 0;
-  /** Which walk over the code this is. */
-  round = 0;
-}
 
 /** An open value can be any object that code outside the file has, so it does not list them. */
 const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut;
 
 /** A place that holds values. What it can hold only grows. */
-export class Cell implements Known {
-  readonly types = new Set<Type>();
-  open?: Open;
-  constructor(private readonly growth = new Growth()) {}
+export class Cell extends Fact implements Known {
+  readonly #types = new Set<Type>();
+  #open?: Open;
+
+  constructor(growth = new Growth()) {
+    super(growth);
+  }
+
+  get types(): ReadonlySet<Type> {
+    this.read();
+    return this.#types;
+  }
+
+  get open(): Open | undefined {
+    this.read();
+    return this.#open;
+  }
 
   add(value: Known): void {
-    const widest = wider(this.open, value.open);
-    if (widest !== this.open) {
-      this.open = widest;
-      this.growth.count++;
-      for (const type of this.types) if (!isListed(type)) this.types.delete(type);
+    const widest = wider(this.#open, value.open);
+    if (widest !== this.#open) {
+      this.#open = widest;
+      this.changed();
+      for (const type of this.#types) if (!isListed(type)) this.#types.delete(type);
     }
-    const before = this.types.size;
-    for (const type of value.types) if (!this.open || isListed(type)) this.types.add(type);
-    this.growth.count += this.types.size - before;
+    const before = this.#types.size;
+    for (const type of value.types) if (!widest || isListed(type)) this.#types.add(type);
+    if (this.#types.size === before) return;
+    this.growth.values += this.#types.size - before;
+    this.changed();
   }
 }
 
@@ -128,6 +137,8 @@ export interface Origin {
 }
 
 export class AbstractObject {
+  /** All that it is besides the values in its cells. */
+  readonly #state: Fact;
   readonly #properties: PropertyValues;
   readonly #accessors: Record<Accessor, Map<string, Cell>> = { get: new Map(), set: new Map() };
   /** Values stored under an index, and under a key the file does not spell. */
@@ -158,7 +169,8 @@ export class AbstractObject {
     private readonly progress: Progress,
   ) {
     const { growth } = progress;
-    this.#properties = new PropertyValues(progress.clock, () => new Cell(growth));
+    this.#state = new Fact(growth);
+    this.#properties = new PropertyValues(progress.clock, growth, () => new Cell(growth));
     this.elements = new Cell(growth);
     this.#others = new Cell(growth);
     this.prototypes = new Cell(growth);
@@ -188,6 +200,7 @@ export class AbstractObject {
 
   /** What iterating it gives besides its elements. */
   get iterated(): Known {
+    this.#state.read();
     return this.#anyHandedOut ? join(this.#iterated, this.#anyHandedOut.iterated) : this.#iterated;
   }
 
@@ -210,11 +223,12 @@ export class AbstractObject {
     if (more) this.elements.add(more);
     if (this.#shortest <= listed.length) return;
     this.#shortest = listed.length;
-    this.progress.growth.count++;
+    this.#state.changed();
   }
 
   /** How many arguments every call passed at least, where it is an `arguments`. */
   get shortest(): number | undefined {
+    this.#state.read();
     return this.#shortest === Number.POSITIVE_INFINITY ? undefined : this.#shortest;
   }
 
@@ -225,7 +239,9 @@ export class AbstractObject {
 
   /** The property is there from the start, so a read does not give undefined. */
   always(name: string): void {
+    if (this.#always.has(name)) return;
     this.#always.add(name);
+    this.#state.changed();
   }
 
   /** The language gives the object the property when it creates it. */
@@ -241,20 +257,21 @@ export class AbstractObject {
   startWith(names: Fields): void {
     const before = this.#start ?? "all";
     const start = bothFields(before, names);
-    if (start !== "all" && (before === "all" || start.size < before.size)) this.progress.growth.count++;
+    if (this.#start && (start === "all" || (before !== "all" && start.size === before.size))) return;
     this.#start = start;
+    this.#state.changed();
   }
 
   /** What the statement that runs now makes certain of the property: nothing where it may store in another object. */
   settle(name: string, certainty: Certainty | false): void {
-    if (this.#properties.settle(name, certainty)) this.progress.growth.count++;
+    this.#properties.settle(name, certainty);
   }
 
   remove(key: Key): void {
     if (this.#removed.has(key)) return;
     this.#removed.add(key);
     if (this.isIterable && isIndex(key)) this.#iterated.add(UNDEFINED);
-    this.progress.growth.count++;
+    this.#state.changed();
   }
 
   /** `at` needs the list of its properties, or one whose name the file does not spell there. */
@@ -262,25 +279,26 @@ export class AbstractObject {
     this.enumerated ||= reason !== UNSPELLED.read && reason !== UNSPELLED.store;
     if (this.listed) return;
     this.listed = { reason, at };
-    this.progress.growth.count++;
+    this.#state.changed();
   }
 
   /** A property that a store does not change, or not in the usual way. */
   fix(name: string): void {
     if (this.#fixed.has(name)) return;
     this.#fixed.add(name);
-    this.progress.growth.count++;
+    this.#state.changed();
   }
 
   /** The same for all of its properties, and none can be added. */
   freeze(): void {
     if (this.#isFrozen) return;
     this.#isFrozen = true;
-    this.progress.growth.count++;
+    this.#state.changed();
   }
 
   /** Can keep a store from creating or changing the property, here or in an object that inherits from it. */
   isFixed(name: string): boolean {
+    this.#state.read();
     return this.#isFrozen || this.#fixed.has(name) || this.#hasAccessor(name);
   }
 
@@ -316,11 +334,14 @@ export class AbstractObject {
 
   /** Code outside the file has it, so what happens to `anyHandedOut` can happen to it. */
   release(anyHandedOut: AbstractObject): void {
+    if (this.isHandedOut) return;
     this.isHandedOut = true;
     if (anyHandedOut !== this) this.#anyHandedOut = anyHandedOut;
+    this.#state.changed();
   }
 
   isAlways(name: string): boolean {
+    this.#state.read();
     // What only later statements store is not there yet, also where the constructor seems never to come to its end.
     const isStarted = this.#start === "all" ? this.#properties.current(name, false).length > 0 : this.#start?.has(name);
     if (
@@ -344,6 +365,7 @@ export class AbstractObject {
   }
 
   isRemoved(name: string): boolean {
+    this.#state.read();
     return [...this.#removed].some((key) => spells(key, name));
   }
 
@@ -361,6 +383,7 @@ export class AbstractObject {
   read(key: Key, run: Run, found: Cell, absent = UNDEFINED, seen = new Set<AbstractObject>()): void {
     if (seen.has(this)) return;
     seen.add(this);
+    this.#state.read();
     for (const cell of this.#held(key)) found.add(cell);
     const [getters, setters] = [this.#found(this.#accessors.get, key), this.#found(this.#accessors.set, key)];
     for (const getter of getters) found.add(run(getter));
@@ -393,17 +416,20 @@ export class AbstractObject {
   chain(found = new Set<AbstractObject>()): ReadonlySet<AbstractObject> {
     if (found.has(this)) return found;
     found.add(this);
+    this.#state.read();
     this.#anyHandedOut?.chain(found);
     for (const prototype of objectsOf(this.prototypes)) prototype.chain(found);
     return found;
   }
 
   accessors(accessor: Accessor): Known {
+    this.#state.read();
     return join(...this.#accessors[accessor].values());
   }
 
   /** All that is stored in its properties. */
   held(): Known {
+    this.#state.read();
     return join(...this.#properties.all(), ...this.#accessors.get.values(), this.#others, this.elements);
   }
 
@@ -414,6 +440,7 @@ export class AbstractObject {
 
   /** The same with the key that each is stored under. */
   *entries(): Iterable<[Key, Known]> {
+    this.#state.read();
     for (const name of this.#properties.names()) yield [name, this.#properties.get(name)!];
     yield [ANY, join(this.#others, ...this.#accessors.get.values())];
     yield [INDEX, this.elements];
@@ -421,6 +448,7 @@ export class AbstractObject {
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
   names(): string[] | undefined {
+    this.#state.read();
     const isSpelled = [this.#others, this.elements].every(({ types, open }) => types.size === 0 && !open);
     const names = [...this.#properties.names(), ...this.#accessors.get.keys()];
     const others = this.#anyHandedOut ? this.#anyHandedOut.names() : [];
@@ -436,11 +464,15 @@ export class AbstractObject {
   }
 
   #cellIn(cells: Map<string, Cell>, name: string): Cell {
-    if (!cells.has(name)) cells.set(name, new Cell(this.progress.growth));
+    if (!cells.has(name)) {
+      cells.set(name, new Cell(this.progress.growth));
+      this.#state.changed();
+    }
     return cells.get(name)!;
   }
 
   #found(cells: ReadonlyMap<string, Cell>, key: Key): Cell[] {
+    this.#state.read();
     if (typeof key === "string") {
       return [cells.get(key), cells.get("")].filter((cell) => cell !== undefined);
     }

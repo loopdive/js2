@@ -64,6 +64,7 @@ const SLOW_OPERATORS: ReadonlySet<string> = new Set([
   "f64.div",
   "f64.sqrt",
   "i32.trunc_sat_f64_s",
+  "f64x2.splat",
 ]);
 
 /** It takes about as long as a read of a local, so it is only copied, for something else that moves. */

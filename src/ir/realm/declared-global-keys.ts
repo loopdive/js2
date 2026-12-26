@@ -41,8 +41,7 @@ export function leavesRealmGlobals(source: ts.SourceFile): boolean {
 
 /**
  * What the plan of one of the `startupSources` says of the global object's keys; `vars`: the program's stored ones,
- * `names`: (#8679) the built-ins the object stores; `enumerated`: (#9603) whether the program lists the object's
- * enumerable keys.
+ * `names`: (#8679) the built-ins the object stores.
  */
 export const globalKeyPlans =
   (
@@ -50,31 +49,28 @@ export const globalKeyPlans =
     goalOf: SourceGoalPlan,
     vars: ReturnType<typeof scriptVarProperties> | undefined,
     { stored, live, unseeded, pinned }: GlobalNamesByKey & DetachedGlobalFunctions,
-    enumerated: boolean,
   ) =>
   (
     source: ts.SourceFile,
     receiverMayEscape: boolean,
   ):
-    | (Pick<IrModuleInitPlan, "globalKeys" | "globalNames" | "enumeratesGlobalObject"> & {
+    | (Pick<IrModuleInitPlan, "globalKeys" | "globalNames"> & {
         readonly readsUnstoredGlobalKey: boolean;
       })
-    | undefined => {
-    if (!startupSources.includes(source)) return undefined;
-    const first = source === ownSources(startupSources)[0];
-    return {
-      globalKeys: declaredGlobalKeys(source, goalOf(source), vars?.names, libraryGlobals(startupSources)),
-      readsUnstoredGlobalKey: isLibrarySource(source) || vars?.readsUnstoredKey(receiverMayEscape) === true,
-      ...(stored.size + unseeded.length + pinned.length > 0 && first
-        ? {
-            globalNames: Object.freeze({
-              stored: Object.freeze([...stored]),
-              live: Object.freeze([...live]),
-              unseeded: Object.freeze([...unseeded]),
-              pinned: Object.freeze([...pinned]),
-            }),
-          }
-        : {}),
-      ...(enumerated && first ? { enumeratesGlobalObject: true as const } : {}),
-    };
-  };
+    | undefined =>
+    startupSources.includes(source)
+      ? {
+          globalKeys: declaredGlobalKeys(source, goalOf(source), vars?.names, libraryGlobals(startupSources)),
+          readsUnstoredGlobalKey: isLibrarySource(source) || vars?.readsUnstoredKey(receiverMayEscape) === true,
+          ...(stored.size + unseeded.length + pinned.length > 0 && source === ownSources(startupSources)[0]
+            ? {
+                globalNames: Object.freeze({
+                  stored: Object.freeze([...stored]),
+                  live: Object.freeze([...live]),
+                  unseeded: Object.freeze([...unseeded]),
+                  pinned: Object.freeze([...pinned]),
+                }),
+              }
+            : {}),
+        }
+      : undefined;

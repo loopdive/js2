@@ -5,7 +5,7 @@
  * primitive, the run-time abort for a kind the kernel does not serve) and taken ToPropertyKey, in the specification's
  * order; these bodies continue from there over the Property Descriptor record (`descriptor-record-bodies.ts`).
  */
-import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { argumentVectorEach, argumentVectorElement } from "./argument-vector-bodies.js";
 import {
@@ -17,15 +17,14 @@ import {
   storeDescriptorRecord,
   type DescriptorRecordOperands,
 } from "./descriptor-record-bodies.js";
-import { TABLE_WALK_LOCALS } from "./global-key-bodies.js";
 import { CREATE_DATA_PROPERTY, type SourceObjectDefinition } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import {
   abortAtPartialReceivers,
+  DESCRIBED_KEYS_LOCALS,
+  describedKeys,
   eachOwnKey,
-  eachOwnOrGlobalKey,
-  type GlobalObjectKeyOperands,
-  type OwnKeyBody,
+  type GlobalObjectNameOperands,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
@@ -91,12 +90,11 @@ export const buildDefineElementDataDefinition = (d: ObjectStaticOperands): Sourc
 /**
  * `js.object.descriptors-define(object, properties)`: ObjectDefineProperties (§20.1.2.3.1). Every own enumerable
  * property of `properties` is read and converted (in own-key order) before the first define, so a TypeError in a later
- * descriptor defines nothing; (#7377) the keys come from the realm's own-key walk (`eachOwnKey`), Symbols included, and
- * (#9603) a global object's from its key table. The records wait in an argument vector, five entries each (key, value,
- * getter, setter, the word as an i31).
+ * descriptor defines nothing; (#7377) the keys come from the realm's own-key walk (`eachOwnKey`), Symbols included. The
+ * records wait in an argument vector, five entries each (key, value, getter, setter, the word as an i31).
  */
 export function buildDescriptorsDefineDefinition(
-  d: ObjectStaticOperands & GlobalObjectKeyOperands,
+  d: ObjectStaticOperands & GlobalObjectNameOperands,
   toPropertyDescriptor: FuncHandle,
 ): SourceObjectDefinition {
   const [keys, list, index, key, field] = [2, 3, 4, 5, 6];
@@ -105,27 +103,27 @@ export function buildDescriptorsDefineDefinition(
   const element = (offset: number): NeutralInstr[] =>
     argumentVectorElement(d, [get(list)], offset ? [get(index), n(offset), { op: "i32.add" }] : [get(index)]);
   const push = (value: NeutralInstr[]): NeutralInstr[] => [get(list), ...value, call(d.push)];
-  const collected = (): NeutralInstr[] => [
-    ...getField(d, 1, [get(key)], field),
-    get(field),
-    call(toPropertyDescriptor),
-    ...storeDescriptorRecord(record.slots),
-    ...push([get(key)]),
-    ...push([get(value)]),
-    ...push([get(getter)]),
-    ...push([get(setter)]),
-    ...push([get(word), { op: "integer.box" }, { op: "value.from_object" }]),
-  ];
   // Only the attribute word of [[GetOwnProperty]] decides: an absent key's word is 0, not enumerable.
-  const collect: OwnKeyBody = (known) =>
-    known
-      ? collected()
-      : [
-          get(word),
-          n(flags.enumerable),
-          { op: "i32.and" },
-          { op: "if", blockType: { kind: "empty" }, then: collected() },
-        ];
+  const collect: NeutralInstr[] = [
+    get(word),
+    n(flags.enumerable),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        ...getField(d, 1, [get(key)], field),
+        get(field),
+        call(toPropertyDescriptor),
+        ...storeDescriptorRecord(record.slots),
+        ...push([get(key)]),
+        ...push([get(value)]),
+        ...push([get(getter)]),
+        ...push([get(setter)]),
+        ...push([get(word), { op: "integer.box" }, { op: "value.from_object" }]),
+      ],
+    },
+  ];
   const apply: NeutralInstr[] = [
     ...element(0),
     set(key),
@@ -142,18 +140,19 @@ export function buildDescriptorsDefineDefinition(
     set(word),
     ...definePropertyOrThrow(d, [get(0)], [get(key)], record.slots),
   ];
+  const own: LocalDef[] = [
+    ...["keys", "list"].map((name) => ({ name, type: EXTERNREF })),
+    { name: "index", type: { kind: "i32" } },
+    ...["key", "field"].map((name) => ({ name, type: EXTERNREF })),
+    ...record.locals,
+  ];
+  const walk = { keys, index, key, word };
   return {
-    locals: [
-      ...["keys", "list"].map((name) => ({ name, type: EXTERNREF })),
-      { name: "index", type: { kind: "i32" } },
-      ...["key", "field"].map((name) => ({ name, type: EXTERNREF })),
-      ...record.locals,
-      ...(d.globalObject ? TABLE_WALK_LOCALS : []),
-    ],
+    locals: [...own, ...(d.globalObject ? DESCRIBED_KEYS_LOCALS : [])],
     body: [
       call(d.newVector),
       set(list),
-      ...eachOwnOrGlobalKey(d, [get(1)], { keys, index, key, word, walk: setter + 1 }, collect),
+      ...eachOwnKey(d, [get(1)], walk, collect, describedKeys(d, [get(1)], walk, 2 + own.length)),
       ...argumentVectorEach(d, [get(list)], index, 5, apply),
     ],
   };

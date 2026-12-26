@@ -28,13 +28,13 @@ import {
   setDenseLength,
 } from "./dense-array-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { TABLE_WALK_LOCALS } from "./global-key-bodies.js";
+import { TABLE_WALK_LOCALS, tableWalkFrom } from "./global-key-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
-  eachOwnOrGlobalKey,
-  type GlobalObjectKeyOperands,
-  type OwnKeyBody,
+  eachGlobalObjectKey,
+  eachOwnKey,
+  type GlobalObjectNameOperands,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
@@ -157,38 +157,41 @@ export function createArrayDataProperty(
  * GetOwnPropertyKeys with type string, returning a fresh realm array (`keys: "strings"`); (#7710) only the keys whose
  * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8644)
  * GetOwnPropertyKeys with type symbol (`"symbols"`); (#8005) every own key, Symbols included ([[OwnPropertyKeys]],
- * `"all"`). Each reads the keys by the realm's own-key walk, but the string keys (#9011, #9603 the enumerable ones) of
- * the global object, whose table knows those its storage lacks, where the operands give it (a list with Symbols has
- * them walked as any other's).
+ * `"all"`). Each reads the keys by the realm's own-key walk, but (#9011) the names of the global object, whose table
+ * knows those its storage lacks.
  */
 export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
     readonly createArray: FuncHandle;
     readonly arrays: FreshArrayAppend;
     readonly anyStrTypeIdx: number;
+    readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
-  } & GlobalObjectKeyOperands,
+  } & GlobalObjectNameOperands,
 ): Definition {
   const [keys, array, index, key, word] = [1, 2, 3, 4, 5];
   const enumerableOnly = d.keys === "enumerable-strings";
-  const append = (): NeutralInstr[] => appendToFreshArray(d.arrays, [get(array)], [get(key)]);
+  const append = () => appendToFreshArray(d.arrays, [get(array)], [get(key)]);
+  const enumerable = (): NeutralInstr[] => [
+    get(word),
+    i32(flags.enumerable),
+    { op: "i32.and" },
+    { op: "if", blockType: empty, then: append() },
+  ];
   const listed = (): NeutralInstr[] =>
-    enumerableOnly
-      ? [get(word), i32(flags.enumerable), { op: "i32.and" }, { op: "if", blockType: empty, then: append() }]
-      : append();
-  const visit: OwnKeyBody = (known) =>
-    known || d.keys === "all"
+    d.keys === "all"
       ? append()
       : [
           get(key),
           { op: "value.to_object" },
           { op: "object.is", type: d.anyStrTypeIdx },
           ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
-          { op: "if", blockType: empty, then: listed() },
+          { op: "if", blockType: empty, then: enumerableOnly ? enumerable() : append() },
         ];
-  const walk = enumerableOnly ? word + 1 : key + 1;
+  const globalObject = d.keys === "symbols" ? undefined : d.globalObject;
+  const walked = { keys, key, ...(enumerableOnly ? { word } : {}) };
   return {
     locals: [
       { name: "keys", type: { kind: "externref" } },
@@ -196,14 +199,31 @@ export function buildOwnKeyListDefinition(
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
       ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
-      ...(d.globalObject ? TABLE_WALK_LOCALS : []),
+      ...(globalObject ? TABLE_WALK_LOCALS : []),
     ],
     body: [
       ...abortAtPartialReceivers(d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),
-      ...eachOwnOrGlobalKey(d, [get(0)], { keys, index, key, ...(enumerableOnly ? { word } : {}), walk }, visit),
+      ...(globalObject
+        ? [
+            get(0),
+            { op: "global.get", index: globalObject.object } as const,
+            call(d.sameValue),
+            ifEmpty([
+              ...eachGlobalObjectKey(
+                { ...d, globalObject },
+                [get(0)],
+                { walk: tableWalkFrom(enumerableOnly ? word + 1 : word), ...walked },
+                listed,
+              ),
+              get(array),
+              { op: "return" },
+            ]),
+          ]
+        : []),
+      ...eachOwnKey(d, [get(0)], { index, ...walked }, listed()),
       get(array),
     ],
   };

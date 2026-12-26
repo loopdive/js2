@@ -56,8 +56,9 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
-import { programPerformanceReport } from "../compiler/program-performance-report.js";
+import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
+import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
@@ -359,7 +360,7 @@ function unchanged(rows: readonly DataRow[]): boolean {
 }
 
 type Artifacts = Extract<PreparedIrPipelinePresentationResult, { kind: "artifacts" }>;
-interface ResultRecord {
+interface ResultRecord extends Partial<ProgramSpeed> {
   readonly rows: readonly DataRow[];
   readonly outcome?: RequiredPreparedFailure;
   readonly frontendFailure?: RequiredPreparedFrontendFailure;
@@ -371,7 +372,6 @@ interface ResultRecord {
   readonly abortBodies?: readonly AbortBodyRow[];
   readonly abortSites?: readonly AbortSiteRow[];
   readonly unsupportedCode?: readonly UnsupportedCode[];
-  readonly performanceReport?: PerformanceReport;
 }
 const results = new WeakMap<CompileResult, ResultRecord>();
 function current(result: CompileResult): ResultRecord | undefined {
@@ -433,6 +433,10 @@ export function requiredPreparedUnsupportedCode(result: CompileResult): readonly
 /** (#9476) The report of a program compiled with `performanceReport: true`. */
 export function requiredPreparedPerformanceReport(result: CompileResult): PerformanceReport | undefined {
   return current(result)?.performanceReport;
+}
+/** (#9513) The operations that the report counts by what is known of their types. */
+export function requiredPreparedTypedOperations(result: CompileResult): readonly ProvenOperation[] | undefined {
+  return current(result)?.typedOperations;
 }
 /** Only the shared compiler's real syntax/early branch can supply this observation. */
 export function requiredPreparedFrontendFailure(result: CompileResult): RequiredPreparedFrontendFailure | undefined {
@@ -750,13 +754,7 @@ function presentWithTexts(
   };
   // The libraries are JavaScript.
   const dynamicCode = parsedDynamicCode(codeTexts);
-  const given = options.realmLibraries ?? [];
-  // (#9390) A library that the caller brings takes the place of the compiler's own with the same globals.
-  const isReplaced = ({ library }: RealmLibrarySupply): boolean =>
-    given.some((supply) => supply.library.globals.some((name) => library.globals.includes(name)));
-  // (#9549) Intl is the last: it writes methods of Temporal.
-  const all = [...GLOBAL_LIBRARIES, ...given, intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code))];
-  const supplies = options.allowJs ? all.filter((supply) => given.includes(supply) || !isReplaced(supply)) : [];
+  const supplies = options.allowJs ? suppliesOf(options, analyzedAst, dynamicCode.map(({ code }) => code)) : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
   // source library joins a program on a compiled one, (#9338) which then needs that one's text.
@@ -773,6 +771,27 @@ function presentWithTexts(
   }
   const inspecting = compileWith({ sources: [...beside, inspection] });
   return inspecting.success ? inspecting : compileWith(demanded);
+}
+/**
+ * The libraries that the program of `ast` may name. (#9390) One that the caller brings takes the place of the compiler's
+ * own with the same globals, (#9594) also for a program that names only a member of that one.
+ */
+function suppliesOf(
+  { realmLibraries: given = [] }: Test262CompileOptions,
+  ast: MultiTypedAST,
+  dynamicCode: readonly ts.SourceFile[],
+): readonly RealmLibrarySupply[] {
+  const intl = intlLibrary(ast, dynamicCode);
+  const own = [...GLOBAL_LIBRARIES, intl];
+  const hasGlobalOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
+    one.library.globals.some((name) => library.globals.includes(name));
+  const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => hasGlobalOf(one, supply));
+  const brought = given.map((supply) => {
+    const members = own.filter((one) => hasGlobalOf(one, supply)).flatMap(({ library }) => library.members);
+    return { ...supply, library: { ...supply.library, members: [...supply.library.members, ...members] } };
+  });
+  // (#9549) Intl is the last: it writes methods of Temporal.
+  return [...GLOBAL_LIBRARIES.filter(isOwn), ...brought, ...[intl].filter(isOwn)];
 }
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
@@ -974,12 +993,11 @@ function presentAnalyzed(
           abortSites: freezePreparedIrValue(abortBodies.sites()) as readonly AbortSiteRow[],
         }
       : {}),
-    ...(outcome.program.sourceFunctions && {
-      performanceReport: programPerformanceReport(outcome.program.sourceFunctions, exactFiles, located, {
+    ...(outcome.program.reported &&
+      programSpeed(outcome.program.reported, exactFiles, located, {
         emission: outcome.emission,
         binary: result.binary,
-      }),
-    }),
+      })),
     ...(throws && {
       unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
     }),

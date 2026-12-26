@@ -28,6 +28,9 @@ const probes = {
   // A host-only name is no property of the standalone global object; a realm global like `console` is a hidden one.
   hostNames:
     'var out=""; var print; Object.prototype.window=1; Object.prototype.console=1; for(var k in this)out+=k+",";',
+  // (#9394) Node lists the realm's global before the declared names, this realm after them.
+  reconfigured:
+    'var names=[]; Object.defineProperty(this,"parseInt",{enumerable:true}); for(var k in this)names.push(k); var out=names.sort().join();',
   hasAndRead:
     'var out=""; Object.prototype.p=1; var r=("parseInt" in this)+","+("out" in this)+","+("zz" in this)+","+this.p; for(var k in this)out+=k+","; out+=r;',
 };
@@ -78,8 +81,8 @@ describe("enumerating the standalone Script global object", () => {
   }, 120_000);
 
   const unproved = {
-    // (#9011) The names are listed; the symbols are not.
-    allOwnKeys: "for(var k in this) {} Reflect.ownKeys(this);",
+    // (#9011, #9394) The keys are listed; the symbols alone are not.
+    ownSymbols: "for(var k in this) {} Object.getOwnPropertySymbols(this);",
     derivedFromGlobal: "var obj=Object.create(this); for(var k in obj) {}",
     // An array index would precede the declared keys, and a global object reached as a prototype is not walked.
     indexOnGlobal: "this[0]=1; for(var k in this) {}",

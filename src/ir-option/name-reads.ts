@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9168, #9177, #9298) What a name in the source stands for, for names whose value the host may have. */
+import { isModuleObject } from "../cjs-module-loader.js";
+import { foldAmbientTypeofComparison } from "../ir/realm/ambient-typeof.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 
@@ -34,6 +36,27 @@ const asksFor = (node: ts.Node, name: string): boolean =>
   (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) ||
   ts.forEachChild(node, (child) => asksFor(child, name)) === true;
 
+/** The answer of `typeof name` that every run has: `name` is the global object or what a CommonJS module gets. */
+const typeofInEveryRun = (name: ts.Identifier, checker: ts.TypeChecker): string | undefined =>
+  (name.text === "globalThis" && !checker.getSymbolAtLocation(name)?.declarations?.length) ||
+  isModuleObject(name, checker)
+    ? "object"
+    : undefined;
+
+/** Whether a question such as `typeof exports === "object"` has the answer yes in every run. */
+function alwaysHolds(question: ts.Expression, checker: ts.TypeChecker): boolean {
+  const asked = skipOuterExpressions(question);
+  return ts.isBinaryExpression(asked) && asked.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+    ? alwaysHolds(asked.left, checker) && alwaysHolds(asked.right, checker)
+    : foldAmbientTypeofComparison(asked, (name) => typeofInEveryRun(name, checker)) === true;
+}
+
+/** Whether no run gets to `node`: the last part of a bundle's `typeof exports === "object" ? … : factory(self)`. */
+const isNeverReached = (node: ts.Node, checker: ts.TypeChecker): boolean =>
+  ts.isConditionalExpression(node.parent) &&
+  node.parent.whenFalse === node &&
+  alwaysHolds(node.parent.condition, checker);
+
 /** Whether an `if` in front of the statement asks for `name` and leaves. */
 function followsGuard(statement: ts.Node, name: string): boolean {
   const { parent } = statement;
@@ -47,9 +70,19 @@ function followsGuard(statement: ts.Node, name: string): boolean {
     .some((before) => ts.isIfStatement(before) && leaves(before.thenStatement) && asksFor(before.expression, name));
 }
 
-/** Whether `name` is only asked for by `typeof`, or read where such a question decided: the program runs without it. */
-export function isGuarded(name: ts.Identifier): boolean {
-  if (ts.isTypeOfExpression(name.parent)) return true;
+/**
+ * (#9699) `try { return localStorage; } catch …` asks for the global as `typeof` does: the program has an answer for the
+ * case that there is none, and nothing in the `try` uses it.
+ */
+const isTried = ({ parent: statement }: ts.Identifier): boolean =>
+  ts.isReturnStatement(statement) &&
+  ts.isTryStatement(statement.parent.parent) &&
+  statement.parent.parent.tryBlock === statement.parent &&
+  statement.parent.parent.catchClause !== undefined;
+
+/** Whether `name` is only asked for, read where a `typeof` decided, or never read: the program runs without it. */
+export function isGuarded(name: ts.Identifier, checker: ts.TypeChecker): boolean {
+  if (ts.isTypeOfExpression(name.parent) || isTried(name)) return true;
   for (let node: ts.Node = name; node.parent; node = node.parent) {
     const { parent } = node;
     const question = ts.isIfStatement(parent)
@@ -60,7 +93,7 @@ export function isGuarded(name: ts.Identifier): boolean {
           ? parent.left
           : node;
     if (question !== node && asksFor(question, name.text)) return true;
-    if (followsGuard(node, name.text)) return true;
+    if (isNeverReached(node, checker) || followsGuard(node, name.text)) return true;
   }
   return false;
 }

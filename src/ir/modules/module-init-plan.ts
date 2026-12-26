@@ -110,8 +110,6 @@ export interface BuildIrModuleInitPlanInput {
   readonly prologue?: boolean;
   /** (#8679) `IrModuleInitPlan.globalNames`; absent: none. */
   readonly globalNames?: IrModuleInitPlan["globalNames"];
-  /** (#9603) `IrModuleInitPlan.enumeratesGlobalObject`. */
-  readonly enumeratesGlobalObject?: true;
   /** (#8862) `IrModuleInitPlan.storesUndefined`. */
   readonly storesUndefined?: boolean;
   /** (#8894) `IrModuleInitPlan.importable`. */
@@ -627,7 +625,6 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ...(input.globalKeys?.length ? { globalKeys: Object.freeze(input.globalKeys.map(frozen)) } : {}),
     ...(input.readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true as const } : {}),
     ...(input.globalNames ? { globalNames: input.globalNames } : {}),
-    ...(input.enumeratesGlobalObject ? { enumeratesGlobalObject: true as const } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile);
   return plan;

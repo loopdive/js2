@@ -9,11 +9,7 @@ import { buildClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hi
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
 import { buildSymbolMethodRead } from "../../../runtime/wasmgc/values/symbol-method-read.js";
 import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
-import {
-  nativeBuiltinFunctionOperands,
-  nativeBuiltinFunctionSingletonBinding,
-  nativeOwnKeyWalkOperands,
-} from "./native-builtin-functions.js";
+import { nativeBuiltinFunctionOperands, nativeBuiltinFunctionSingletonBinding } from "./native-builtin-functions.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
@@ -77,15 +73,7 @@ export function descriptorReaders(
       literals: DESCRIPTOR_RECORD_LITERALS,
       body: (dependencies, tx, helpers) =>
         buildDescriptorsDefineDefinition(
-          {
-            // (#9603) A global object's properties are walked by its key table where the program enumerates it.
-            ...nativeOwnKeyWalkOperands(
-              tx,
-              dependencies.kernel,
-              dependencies.kernel.requests.requirements.enumeratesGlobalObject === true,
-            ),
-            ...objectStaticOperands(dependencies, tx),
-          },
+          { ...nativeBuiltinFunctionOperands(tx, dependencies.kernel), ...objectStaticOperands(dependencies, tx) },
           helpers!.toPropertyDescriptor,
         ),
     },

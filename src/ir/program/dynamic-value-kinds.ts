@@ -235,7 +235,8 @@ export const isKernelObject = (kind: CarrierKind): boolean =>
  * (#7354 C2) Whether a kind's values are ordinary objects of the realm's layout: the kind whose member access is the
  * realm's ordinary [[Get]] / [[Set]] (`MEMBER_ACCESS_ARM` "object"). Their [[Prototype]] links are ordinary objects too
  * (`create-default`, `create-with-prototype`) up to the realm's Object.prototype, so only such an object can be linked
- * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`.
+ * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`. (#9401) One whose links come to a proxy
+ * is of the proxy kind (`madeObjectKinds`).
  */
 export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "object";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
@@ -608,6 +609,13 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
       (kind !== "proxy" || holdsFamily(program, "proxy")),
   );
 }
+
+/**
+ * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy as its
+ * prototype, that makes it a value of the proxy kind, at any time after.
+ */
+export const madeObjectKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
+  program.objects.setsPrototypeOf && holdsFamily(program, "proxy") ? ["proxy", "object"] : ["object"];
 
 /**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in

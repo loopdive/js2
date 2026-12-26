@@ -132,6 +132,8 @@ export type ObjectOperation =
   | { op: "sequence.new_default"; type: TypeHandle }
   | { op: "sequence.new_fixed"; type: TypeHandle; length: number }
   | ElementAccess
+  // (#8495) As many elements side by side as a `v128` holds. The program has made sure that the sequence has them.
+  | { op: "sequence.get_lanes" | "sequence.set_lanes"; type: TypeHandle }
   | { op: "sequence.length" }
   | { op: "sequence.copy"; to: TypeHandle; from: TypeHandle }
   | { op: "sequence.fill"; type: TypeHandle }

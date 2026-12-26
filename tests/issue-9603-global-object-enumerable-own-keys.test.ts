@@ -31,6 +31,12 @@ const probes = {
   recreatedBuiltin: "delete this.JSON; this.JSON=1; var out=Object.keys(this).join();",
   // JSON.stringify reads every value, a declared function's too.
   stringify: 'function f(){} var a=1; var out=""; out=JSON.stringify(this);',
+  values: 'function f(){return 1} var a=1; var v=Object.values(this); var out=v[0]()+"|"+v[1];',
+  entries:
+    'function f(){} var a=1; var out="";' +
+    "out=Object.entries(this).map(function(e){return e[0]+typeof e[1]}).join();",
+  assign: 'function f(){return 1} var a=1; var o=Object.assign({}, this); var out=o.f()+"|"+o.a;',
+  spread: 'function f(){return 1} var a=1; var o={...this}; var out=o.f()+"|"+o.a;',
 };
 
 describe("#9603 the enumerable own keys of the standalone Script global object", () => {

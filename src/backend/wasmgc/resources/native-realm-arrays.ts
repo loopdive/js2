@@ -44,7 +44,7 @@ import {
   OBJECT_PROTOTYPE_ID,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
-import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
+import { OWN_KEY_LISTS, STRING_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
@@ -56,7 +56,6 @@ import type { RealmCopySlots } from "../../../wasm/model/module-records.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
-  nativeOwnKeyWalkOperands,
   rowsWithoutAttributes,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
@@ -286,19 +285,20 @@ type Requests = NativeBuiltinFunctionReservations["requests"];
 type PartialReceiverRow = OwnKeyListContract | "js.object.set-integrity" | "js.object.test-integrity";
 /**
  * The rows that refuse a partial receiver, their parameter 0, before they walk its own keys, each with the held
- * receivers whose own keys of the row's kind (`OWN_KEY_LISTS`) the realm does not hold all of. Omitted catalog keys
- * are non-enumerable: an enumerable list refuses none.
+ * receivers whose own keys of the row's kind (`OWN_KEY_LISTS`) it needs and the realm does not hold all of. Omitted
+ * catalog keys are non-enumerable: an enumerable list refuses none.
  */
 const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requests) => readonly string[]>> = {
   "js.object.own-names": (requests) => requests.partialOwnNames,
   "js.object.own-enumerable-names": () => [],
   "js.object.own-symbols": (requests) => requests.partialOwnKeys,
-  "js.object.own-keys": (requests) => requests.partialOwnKeys,
-  // (#9249) A key the realm leaves out is one no access of the program reaches, so only a row whose stored keys do not
-  // carry their attributes is refused.
-  "js.object.set-integrity": ({ partialOwnKeys, requirements }) => {
-    const fixed = new Set(rowsWithoutAttributes(requirements).map(({ id }) => id));
-    return partialOwnKeys.filter((id) => fixed.has(id));
+  // (#9394) The table of the global object knows its names.
+  "js.object.own-keys": (requests) => requests.partialOwnKeys.filter((id) => id !== GLOBAL_OBJECT_ID),
+  // (#9249) A key the realm leaves out has a named stop at every access (`js.object.unheld`), a write past a frozen
+  // object too, so only a row whose stored keys do not carry their attributes is refused.
+  "js.object.set-integrity": ({ requirements, partialOwnKeys }) => {
+    const refused = new Set(rowsWithoutAttributes(requirements).map(({ id }) => id));
+    return partialOwnKeys.filter((id) => refused.has(id));
   },
   "js.object.test-integrity": (requests) => requests.partialOwnKeys,
 };
@@ -316,16 +316,15 @@ const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow
  */
 const FRONT_END_PARTIALS: readonly string[] = [OBJECT_PROTOTYPE_ID, FUNCTION_PROTOTYPE_ID];
 
-/**
- * (#8781) Whether a version of the own-key list `contract` answers its own realm's global object from that realm's key
- * table (#9011, `buildOwnKeyListDefinition`), which no other realm's version reads: those refuse the object.
- */
-const readsGlobalKeyTable = (contract: OwnKeyListContract): boolean => OWN_KEY_LISTS[contract].keys === "strings";
+export { STRING_KEY_LISTS };
+/** (#9011) Whether the operation `feature` lists the string keys of an object. */
+const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(feature);
 
 /**
  * (#8781) The receivers each of `rows` that refuses a partial receiver must refuse where they are another realm's: its
- * own, the front end's for a list that is not of the enumerable keys, and the global object for a list of the names
- * ({@link readsGlobalKeyTable}). A receiver without a row of its own has no `abort`.
+ * own, and for a list of more than the enumerable keys the front end's, and the global object where the list has the
+ * names: each realm answers those from its own key table (#9011, `buildOwnKeyListDefinition`), which no other realm's
+ * version reads. None of them is enumerable. A receiver without a row of its own has no `abort`.
  */
 export function nativePartialReceiverRefusals(
   tx: PhysicalModuleReservations,
@@ -341,7 +340,7 @@ export function nativePartialReceiverRefusals(
     const ids = [
       ...PARTIAL_RECEIVER_ROWS[feature](kernel.requests),
       ...(listed ? FRONT_END_PARTIALS : []),
-      ...(list !== undefined && readsGlobalKeyTable(list) ? [GLOBAL_OBJECT_ID] : []),
+      ...(listed && listsStringKeys(feature) ? [GLOBAL_OBJECT_ID] : []),
     ];
     const receivers = held.flatMap(({ id, receiver, abort }) =>
       ids.includes(id) ? [{ receiver, ...(abort !== undefined && { abort }) }] : [],
@@ -361,16 +360,13 @@ export function nativeRealmOwnKeyListDefinition(
   contract: OwnKeyListContract,
 ): ReturnType<typeof buildOwnKeyListDefinition> {
   if (!arrays) throw new Error("native realm arrays: an own-key list requires the realm's arrays");
-  const { keys } = OWN_KEY_LISTS[contract];
-  // (#9011) The key table lists string keys only; (#9603) the enumerable ones where the program enumerates the object.
-  const walksGlobalObject =
-    keys === "strings" ||
-    (keys === "enumerable-strings" && kernel.requests.requirements.enumeratesGlobalObject === true);
-  const d = nativeOwnKeyWalkOperands(tx, kernel, walksGlobalObject);
+  const d = nativeBuiltinFunctionOperands(tx, kernel);
   return buildOwnKeyListDefinition({
     ...d,
     partialReceivers: nativeRowPartialReceivers(d, kernel, contract),
-    keys,
+    ownKeys: kernel.functions.ownKeys.handle,
+    ownDescriptor: kernel.functions.ownDescriptor.handle,
+    keys: OWN_KEY_LISTS[contract].keys,
     createArray: arrays.create.handle,
     arrays: denseArrayOperations(arrays.dense),
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
@@ -494,7 +490,9 @@ export const KEY_LIST_ROWS: Record<
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
       buildForInKeysDefinition({
-        ...nativeOwnKeyWalkOperands(tx, kernel, true),
+        ...nativeBuiltinFunctionOperands(tx, kernel),
+        ownKeys: kernel.functions.ownKeys.handle,
+        ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
       }),
   },

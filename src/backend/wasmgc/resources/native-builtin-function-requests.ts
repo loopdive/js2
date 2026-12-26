@@ -110,17 +110,14 @@ export interface NativeBuiltinFunctionRequirements {
    * (`freeze`, `seal`, `isFrozen`, `isSealed`) and (#8005) for Reflect.ownKeys.
    */
   readonly completeOwnKeys?: true;
+  /** (#9011) The program lists the string keys of any object, the global object's too. */
+  readonly listsStringKeys?: true;
   /** (#9218) The program makes further realms, whose functions this realm's lookups can meet. */
   readonly makesRealms?: true;
   /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
   readonly forInKeys?: true;
-  /**
-   * (#9603) The program lists the enumerable own keys (`Object.keys`, `Object.defineProperties`) of a value that may be
-   * the global object.
-   */
-  readonly enumeratesGlobalObject?: true;
   /** (#9190) The program asks which objects the realm made. */
   readonly brandsBuiltIns?: true;
   /** (#9262) The program freezes the built-ins when it starts. */
@@ -221,9 +218,9 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     "makesRealms",
     "completeOwnNames",
     "completeOwnKeys",
+    "listsStringKeys",
     "nonExtensibleObjects",
     "forInKeys",
-    "enumeratesGlobalObject",
     "brandsBuiltIns",
     "freezesBuiltIns",
   ] as const;

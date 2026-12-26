@@ -120,7 +120,6 @@ out += t() + (Object.getOwnPropertyDescriptor(this, "Map").value === Map);`,
 
 describe("#8897 what still aborts", () => {
   it.each([
-    // (#9603) `Object.keys(globalThis)` lists the object's keys (`issue-9603-global-object-enumerable-own-keys.test.ts`).
     // (#9419) Test262's `$262.createRealm` returns such a table of most built-ins, in every program.
     [
       "a table of built-ins beside a store under any key",
