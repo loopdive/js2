@@ -10,7 +10,7 @@ import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
 import type { Annotation, Definition, Expression, ImportedNames } from "../syntax.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
-import { Entries, type Entry } from "./entries.js";
+import { type BorderType, Entries, type Entry } from "./entries.js";
 import type { Exit } from "./exits.js";
 
 /** Throws a Python exception as an `Error` with its name and message. */
@@ -67,7 +67,7 @@ const elementOf = (annotation: Annotation): Annotation | undefined =>
       ? annotation.element
       : undefined;
 
-/** Calls every exit, for the analyses of the JavaScript: any entry can run Python code that does. */
+/** Calls all that Python calls, for the analyses of the JavaScript: any entry can run Python code that does. */
 const EXITS = "$exits";
 
 /** `code` is translated, and `exits` are what it uses of `files`. */
@@ -114,7 +114,6 @@ class FacadeText {
       this.exports.push(name);
     }
     const stubs = [{ name: START, parameters: [], returns: "None" as const }, ...this.entries.all];
-    const usesExits = this.exits.length > 0;
     const names = this.exports.map((name) => `$_${name} as ${name}`);
     return [
       ...files.map(importText),
@@ -122,8 +121,8 @@ class FacadeText {
       THROW,
       ADOPTED,
       UNKNOWNS,
-      ...stubs.map((entry) => stub(entry, usesExits)),
-      ...(usesExits ? [exitsText(this.exits)] : []),
+      ...stubs.map((entry) => stub(entry)),
+      exitsText(this.exits),
       ...this.parts,
       `${START}();`,
       ...variables,
@@ -329,7 +328,8 @@ const ANSWERS: Readonly<Record<ScalarType | "None" | "pointer", string>> = {
   pointer: "$some++ === 0 ? null : Error.prototype",
 };
 
-const someOf = (type: ResultType): string => ANSWERS[typeof type === "string" ? type : "pointer"];
+const someOf = (type: BorderType | "None"): string =>
+  ANSWERS[typeof type === "string" && type !== "js" ? type : "pointer"];
 
 const argumentNames = (parameters: readonly unknown[]): string =>
   parameters.map((_, index) => `a${index}: any`).join(", ");
@@ -338,21 +338,18 @@ const argumentNames = (parameters: readonly unknown[]): string =>
 const importText = ({ specifier, names }: ImportedFile): string =>
   `import { ${names.map(({ name, local }) => `${name} as $_${local}`).join(", ")} } from ${JSON.stringify(specifier)};\nimport ${JSON.stringify(specifier)};`;
 
-/** Python can use the exits at any time and with any values. */
+/** Python can use the exits at any time and with any values, and raise an exception. */
 function exitsText(exits: readonly Exit[]): string {
-  const calls = exits.map(({ name, parameters }) => `${name}(${parameters.map(someOf).join(", ")});`);
+  const raise = { name: RAISE, parameters: ["js", "js"] as const };
+  const calls = [raise, ...exits].map(({ name, parameters }) => `${name}(${parameters.map(someOf).join(", ")});`);
   return `function ${EXITS}(): void {\n  if ($some++ !== 7) return;\n  ${calls.join("\n  ")}\n}`;
 }
 
 /** The place of an entry, whose body `join.ts` replaces. */
-function stub(
-  { name, parameters, returns }: Pick<Entry, "name" | "parameters" | "returns">,
-  usesExits: boolean,
-): string {
+function stub({ name, parameters, returns }: Pick<Entry, "name" | "parameters" | "returns">): string {
   const answer = returns === "js" ? "$held" : someOf(returns);
   const kept = parameters.includes("js") ? `$held = a${parameters.indexOf("js")};\n  ` : "";
-  const used = usesExits ? `${EXITS}();\n  ` : "";
-  return `function ${name}(${argumentNames(parameters)}): any {\n  ${kept}${used}return ${answer};\n}`;
+  return `function ${name}(${argumentNames(parameters)}): any {\n  ${kept}${EXITS}();\n  return ${answer};\n}`;
 }
 
 /** A default, which the parser takes only as a constant. */
