@@ -549,7 +549,7 @@ export function verifyEmissionSchedule(
 /**
  * Whether an instruction runs even if nothing reads its result, and so keeps its operands. Its effects say so
  * (`effectsOf`, the nested buffers included); a read may go, also one that would trap. A statement that runs nested
- * buffers stays whatever they hold, because the values they use are found through it.
+ * buffers stays whatever they hold.
  */
 export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new Map()): boolean {
   const fx = effectsOf(i, cache);
