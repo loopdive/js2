@@ -623,12 +623,13 @@ test("IR merge keeps the site-facing reports to the full scope and gates the edi
     const next = merge.indexOf("\n      - ", start + 1);
     return merge.slice(start, next < 0 ? undefined : next);
   };
-  for (const name of [
-    "Build requested IR report including compiler failures",
-    "Classify the IR results by ES edition",
-    "Record separate status and run history",
-  ])
+  for (const name of ["Classify the IR results by ES edition", "Record separate status and run history"])
     assert.match(step(name), /if: env\.SCOPE == 'full'/);
+  // (#9625) An edition run builds the report too, so that the queue sees rows it refuses, but never publishes it.
+  const build = step("Build requested IR report including compiler failures");
+  assert.doesNotMatch(build, /^ {8}if:/m);
+  assert.match(build, /output=\$RUNNER_TEMP\s[^]*if \[ "\$SCOPE" = full \]; then\s+output=ir-measurement\s/);
+  assert.match(build, /--output "\$output\/test262-standalone-ir-report\.json"/);
   const fetch = step("Download the nearest earlier IR measurement (#7551)");
   assert.match(fetch, /fetch-baseline \\\s+--from "\$FROM" --meta ir-measurement\/scope\.json --dest ir-baseline/);
   // The queue diffs against the commit its group was built on; a push against its parent.

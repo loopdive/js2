@@ -22,8 +22,8 @@
 //   host calls the compiler-emitted `__drain_microtasks` export, which runs the
 //   Wasm-owned jobs, and enters the program again when its next timer is due.
 // - The compiled package code gets the capabilities an embedder provides and a
-//   program declares: the clocks, the alarm for timers and the web API (#9195,
-//   #9257, #9168). A binary that declares any other import is recorded as a
+//   program declares: the clocks, the alarm for timers, the web API and random
+//   bits (#9195, #9257, #9168, #9387). A binary that declares any other import is recorded as a
 //   `host-import` compile failure with the import names, never instantiated
 //   with stubs.
 

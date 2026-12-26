@@ -103,6 +103,55 @@ describe("#9193 a further Script", () => {
     ],
   ])("%s", { timeout: 60_000 }, (_title, source, lines) => prints(HOST + source, lines));
 
+  it.each<[string, string, string[]]>([
+    [
+      "a `var`",
+      `eval("var a;"); $262.evalScript("let a = 1;"); print(a); print(this.a); print(delete this.a);`,
+      ["1", "undefined", "true"],
+    ],
+    [
+      "a function",
+      `eval("function f() { return 7; }"); $262.evalScript("const f = 2;"); print(f); print(this.f()); print(this.f.name);`,
+      ["2", "7", "f"],
+    ],
+    [
+      "a function in a block",
+      `eval("if (true) { function f() { return 7; } }"); $262.evalScript("let f = 2;"); print(f); print(this.f());`,
+      ["2", "7"],
+    ],
+    [
+      "a function of an indirect eval",
+      `(0, eval)("function f() { return 7; }"); $262.evalScript("class f {}"); print(typeof f); print(this.f());`,
+      ["function", "7"],
+    ],
+  ])("hides %s that an eval declared before (#9573)", { timeout: 60_000 }, (_title, source, lines) =>
+    prints(HOST + source, lines),
+  );
+
+  it(
+    "a Script that does not run changes nothing of an eval that stores into the name (#9573)",
+    { timeout: 60_000 },
+    () =>
+      prints(
+        `${HOST} eval("function f() {} f = 3; print(f);"); if (false) $262.evalScript("let f = 2;"); print(this.f);`,
+        ["3", "3"],
+      ),
+  );
+
+  // Node makes no `var` of them (B.3.2.3).
+  it.each([
+    `{ let f = 1; eval("{ function f() {} }"); print(f); } print(typeof f);`,
+    `for (let f of [1, 2]) { eval("{ function f() {} }"); print(f); } print(typeof this.f);`,
+    `try { throw 1; } catch (f) { { let f = 2; eval("{ function f() {} }"); print(f); } } print(typeof this.f);`,
+    `let f = 1; eval("{ function f() {} }"); print(f);`,
+  ])("refuses a block function of an eval under a lexical binding: %s (#9573)", { timeout: 60_000 }, async (source) => {
+    await expect(preparedLines(source)).rejects.toThrow();
+  });
+
+  it("a function that an eval declares in a block hides behind a catch parameter (#9573)", { timeout: 60_000 }, () =>
+    printsAsNode(`try { throw 1; } catch (f) { eval("{ function f() { return 3; } }"); print(f); } print(f());`),
+  );
+
   it.each([
     ["code before it names the binding", `print(typeof a); $262.evalScript("let a;");`],
     ["a hoisted function names it", `$262.evalScript("let a;"); function f() { return typeof a; } print(f());`],
@@ -110,6 +159,8 @@ describe("#9193 a further Script", () => {
     ["another Script declares the name", `$262.evalScript("var a;"); print(1); $262.evalScript("let a;");`],
     ["an earlier Script names it", `$262.evalScript("print(typeof a);"); $262.evalScript("let a;");`],
     ["an eval of another text may name it", `var t = ["a"][0]; $262.evalScript("let a;"); print(eval(t));`],
+    ["an eval before it gives the name a value", `eval("var a = 5;"); $262.evalScript("let a = 1;"); print(a);`],
+    ["an eval after it declares the name", `$262.evalScript("let a = 1;"); eval("var a;"); print(a);`],
     ["a block function has the name of a binding", `let f = 1; $262.evalScript("{ function f() {} }");`],
   ])("ends the program where %s", { timeout: 60_000 }, async (_title, source) => {
     await expect(preparedLines(HOST + source)).rejects.toThrow();
@@ -142,6 +193,12 @@ describe("#9193 a further Script", () => {
     ["`arguments` of a function", "function f(a) { arguments[0] = 2; return a; }", "f(1)", "2"],
     ["a function in a block", "function f() { { function b() {} } return typeof b; }", "f()", "function"],
     ["the own `caller` of a function", "function f() {}", `f.hasOwnProperty("caller")`, "true"],
+    [
+      "a class",
+      "class C { m() { arguments[0] = 2; return this === undefined; } }",
+      "[typeof C, (0, new C().m)(1)]",
+      "function,true",
+    ],
     ["a refused store", "var o = Object.freeze({ x: 1 }); o.x = 2;", "o.x", "1"],
   ])(
     "runs as sloppy code in a strict program: %s (#9532)",

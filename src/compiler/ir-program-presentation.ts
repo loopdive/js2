@@ -86,8 +86,7 @@ import {
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
-import type { SourceFunction } from "../ir/text/slow-spots.js";
-import { reportedFunctions } from "./program-performance-report.js";
+import { type ReportedProgram, reportedProgram } from "./program-performance-report.js";
 import { loweringTrace } from "../ir/lowering/lowering-trace.js";
 import { buildLinearOptions } from "./linear-options.js";
 import {
@@ -121,6 +120,13 @@ export interface PreparedProfileOptions {
    * its own questions let time pass, and there is no page.
    */
   hostServices?: boolean;
+  /**
+   * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
+   * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes
+   * attacks such as Spectre harder and does not prevent them: whoever sees from outside how long the program runs can
+   * still measure. Keep secrets in another process. See docs/untrusted-code.md.
+   */
+  hideTime?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -181,7 +187,7 @@ export type IrProgramPresentationStartup =
  */
 export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi"> & {
   /** (#9476) What the performance report needs of the bodies, for a compile that asks for one. */
-  readonly sourceFunctions?: readonly SourceFunction[];
+  readonly reported?: ReportedProgram;
 };
 export type IrProgramPresentationResult =
   | {
@@ -1014,7 +1020,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
   const isReported = capture.context.options.performanceReport === true;
   const isTraced = capture.backend.sourceMap || isReported;
-  const result = isTraced ? loweringTrace.record(run) : run();
+  const result = isTraced ? loweringTrace.record(run, { placesCode: capture.backend.sourceMap }) : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1150,7 +1156,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       units,
       derivedUnits,
       abi,
-      ...(isReported && { sourceFunctions: reportedFunctions(program, capture.context.sourcesContent) }),
+      ...(isReported && { reported: reportedProgram(program, capture.input.sourceFiles) }),
     }),
     emission,
     output: Object.freeze({ ...capture.context, preparedStartup: startup }),

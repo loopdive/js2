@@ -7,13 +7,17 @@ import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { FrameScope } from "../classes/derived-constructors.js";
 import { privateMember } from "../classes/private-elements.js";
+import { irRuntimeFuncRef } from "../callable-bindings.js";
+import type { IrFunctionBuilder } from "../builder.js";
 import {
   dynamicMemberRead,
+  dynamicMemberKey,
   functionObjectDynamicValue,
   nativeClosureCall,
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
-import { irDynamic, type IrInstr, type IrValueId } from "../nodes.js";
+import { irDynamic, type IrInstr, type IrType, type IrValueId } from "../nodes.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { demoteToLegacy } from "../outcomes.js";
 import type { CallableReference } from "../lowering/reference-forms.js";
 import { emitNullishTest } from "./logical-select.js";
@@ -72,8 +76,22 @@ function readMember(link: MemberLink, value: IrValueId, cx: OptionalChainHost): 
   );
 }
 
-/** Told the object the last link of a chain reads its member from, where the chain gets to it. */
-type ReceiverSink = (receiver: IrValueId, cx: OptionalChainHost) => void;
+/** What a chain does with the member its last link names, and what it answers where a `?.` skips that. */
+interface ChainEnd {
+  readonly type: IrType;
+  readonly skipped: (builder: IrFunctionBuilder) => IrValueId;
+  readonly member: (link: MemberLink, object: IrValueId, cx: OptionalChainHost) => IrValueId;
+}
+
+const READ: ChainEnd = { type: irDynamic(), skipped: (builder) => builder.emitDynUndefined(), member: readMember };
+
+/** `delete` of a chain (§13.5.1.2): the [[Delete]] `symbol` of the member, or `true` where there is no Reference. */
+const deletesMember = (symbol: string): ChainEnd => ({
+  type: irBool(),
+  skipped: (builder) => builder.emitConst({ kind: "bool", value: true }, irBool()),
+  member: (link, object, cx) =>
+    cx.builder.emitCall(irRuntimeFuncRef(symbol), [object, dynamicMemberKey(link, cx)], irBool())!,
+});
 
 /** The value of `links` applied to `value`; `receiver` is the object `value` was read from, for a call. */
 function lowerLinks(
@@ -81,16 +99,16 @@ function lowerLinks(
   value: IrValueId,
   receiver: IrValueId | undefined,
   cx: OptionalChainHost,
-  onReceiver?: ReceiverSink,
+  end: ChainEnd,
 ): IrValueId {
   if (link === undefined) return value;
   const apply = (host: OptionalChainHost): IrValueId => {
     if (ts.isCallExpression(link)) {
       const called = nativeClosureCall(value, receiver ?? host.builder.emitDynUndefined(), link.arguments, host);
-      return lowerLinks(rest, called, undefined, host, onReceiver);
+      return lowerLinks(rest, called, undefined, host, end);
     }
-    if (rest.length === 0) onReceiver?.(value, host);
-    return lowerLinks(rest, readMember(link, value, host), value, host, onReceiver);
+    if (rest.length === 0) return end.member(link, value, host);
+    return lowerLinks(rest, readMember(link, value, host), value, host, end);
   };
   if (link.questionDotToken === undefined) return apply(cx);
   const { builder } = cx;
@@ -98,33 +116,43 @@ function lowerLinks(
   let thenValue!: IrValueId;
   let elseValue!: IrValueId;
   const skipped = builder.collectBodyInstrs(() => {
-    thenValue = builder.emitDynUndefined();
+    thenValue = end.skipped(builder);
   });
   const taken = cx.lowerSkippableBody((host) => {
     elseValue = apply(host);
   });
-  return builder.emitIfElse({ cond, then: skipped, thenValue, else: taken, elseValue, resultType: irDynamic() });
+  return builder.emitIfElse({ cond, then: skipped, thenValue, else: taken, elseValue, resultType: end.type });
 }
 
 /**
  * `a?.b`, `a?.[k]`, `a?.()`, `o.m?.()` and every longer chain, on operands of any type; (#9032) and the call of a
  * parenthesized one, whose `this` is the object the inner chain read its last member from (§13.3.6.1), `undefined`
- * where a `?.` skipped that.
+ * where a `?.` skipped that. With `deletes`, the symbol of a [[Delete]], the `delete` of the chain ({@link deletesMember}).
  */
 export function lowerOptionalChain(
   chain: ts.OptionalChain | ts.CallExpression,
   cx: OptionalChainHost,
-  onReceiver?: ReceiverSink,
+  deletes?: string,
 ): IrValueId {
+  return lowerChain(chain, cx, deletes === undefined ? READ : deletesMember(deletes));
+}
+
+function lowerChain(chain: ts.OptionalChain | ts.CallExpression, cx: OptionalChainHost, end: ChainEnd): IrValueId {
   const links = chainLinks(chain);
   const inner = calledChain(links[0]!);
   if (inner) {
     const receiver = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(), irDynamic());
-    const callee = lowerOptionalChain(inner, cx, (value, host) => host.builder.emitRefCellSet(receiver, value));
-    return lowerLinks(links, callee, cx.builder.emitRefCellGet(receiver, irDynamic()), cx, onReceiver);
+    const callee = lowerChain(inner, cx, {
+      ...READ,
+      member: (link, object, host) => {
+        host.builder.emitRefCellSet(receiver, object);
+        return readMember(link, object, host);
+      },
+    });
+    return lowerLinks(links, callee, cx.builder.emitRefCellGet(receiver, irDynamic()), cx, end);
   }
   const callee = isMemberLink(links[0]!) ? cx.superReference(links[0]) : undefined;
-  if (callee) return lowerLinks(links.slice(1), callee.read(), callee.base, cx, onReceiver);
+  if (callee) return lowerLinks(links.slice(1), callee.read(), callee.base, cx, end);
   const base = links[0]!.expression;
-  return lowerLinks(links, functionObjectDynamicValue(cx.lowerExpression(base), base, cx), undefined, cx, onReceiver);
+  return lowerLinks(links, functionObjectDynamicValue(cx.lowerExpression(base), base, cx), undefined, cx, end);
 }

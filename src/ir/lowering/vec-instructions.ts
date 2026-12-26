@@ -29,6 +29,10 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
       emitValue(instr.vec, out);
       emitter.emitVecDataPtr(vec, out);
       emitValue(instr.index, out);
+      if (isVector(instr.resultType)) {
+        required(emitter.emitLanesGet).call(emitter, vec, out);
+        return;
+      }
       emitter.emitElemGet(vec, out, instr.inBounds);
       if (isFloat32Number(vec, instr.resultType)) emitter.emitNumericConversion("f64.promote_f32", out);
       return;
@@ -40,6 +44,10 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
       emitter.emitVecDataPtr(vec, out);
       emitValue(instr.index, out);
       emitValue(instr.newValue, out);
+      if (isVector(typeOf(instr.newValue))) {
+        required(emitter.emitLanesSet).call(emitter, vec, out);
+        return;
+      }
       if (isFloat32Number(vec, typeOf(instr.newValue))) emitter.emitNumericConversion("f32.demote_f64", out);
       emitter.emitElemSet(
         vec,
@@ -83,4 +91,13 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
 /** (#9091) The element of a Float32Array is a JavaScript number outside of it. */
 function isFloat32Number({ elementValType }: IrVecLowering, value: IrType | null): boolean {
   return elementValType.kind === "f32" && value !== null && asVal(value)?.kind === "f64";
+}
+
+/** (#8495) Several elements side by side. */
+const isVector = (type: IrType | null): boolean => type !== null && asVal(type)?.kind === "v128";
+
+/** A pass writes such an access only for a backend that has it. */
+function required<Method>(method: Method | undefined): Method {
+  if (!method) throw new Error("ir/lower: this backend reads and stores one element at a time");
+  return method;
 }
