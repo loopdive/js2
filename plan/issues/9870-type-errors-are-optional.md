@@ -52,7 +52,19 @@ type errors become an extra to ask for. A declared type that is wrong behaves as
 - An unknown name (`return nope`) gives no compile error by default any more. Reading it throws a `ReferenceError`, as in
   JavaScript. `--check-types` reports it.
 
+- Review with fresh context: about 115 programs with wrong types against Node on both backends. Inside a program nearly
+  all behave as in JavaScript. Errors that say nothing about a value's type (`e.message` of an unknown `e`) first made
+  the exports 100 KB larger; they no longer count.
+
 ## What stays
+
+What crosses an export still follows the annotation, as before this change:
+
+- A wrong result that TypeScript does not report gives `NaN`: `return "abc" as any` as `number`, `@ts-ignore`, a value of an
+  unknown type, a wrong overload.
+- An argument from the host is converted to the declared type: `f("5")` passes `5`.
+- `export const run: number = () => 5` is not exported.
+
 
 TypeScript's checker still runs to find out whether a type is wrong, because the types of an export's result still come
 from it. Once js2's own flow describes the exports, `wrongTypes` goes and nothing asks for type errors by default.

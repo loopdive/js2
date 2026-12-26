@@ -618,8 +618,12 @@ Useful for stripping development-only branches at compile time.
 
 Report the type errors of the TypeScript files, as `tsc` does; most of them then
 fail the compile. Without it an annotation is a hint: a wrong one does not stop
-the compile, and the program behaves as its JavaScript would. Syntax errors
+the compile, and the program computes what its JavaScript would. Syntax errors
 always fail the compile.
+
+What JavaScript passes to an exported function, and gets from it, still follows
+the annotations: `f("5")` on `export function f(n: number)` passes `5`, and a cast
+such as `return text as any` in a function declared `number` gives `NaN`.
 
 ```bash
 js2wasm app.ts --check-types
@@ -631,7 +635,8 @@ The legacy compiler (`--no-ir`) always checks types.
 
 Skip TypeScript's **semantic** checking. Syntax errors still fail the compile;
 only the type-diagnostic gate is skipped, and type *queries* keep working, so
-codegen is unaffected.
+codegen is unaffected. It wins over `--check-types`. Without that flag type
+errors are not reported anyway, so only `--no-ir` builds need this one.
 
 A single JavaScript file does not need it for a variable that holds numbers,
 strings, booleans, `null` and `undefined` in turn (`var x = 1; x = "one";`), if

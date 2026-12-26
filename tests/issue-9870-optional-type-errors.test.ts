@@ -67,8 +67,12 @@ describe("#9870 type errors", () => {
     }
   });
 
-  it("leave a correct function of numbers a plain export", async () => {
-    const { binary } = await compile("export function five(): number { return 5; }", { ir: true });
-    expect(binary.length).toBeLessThan(200);
-  });
+  // The second one has an error that says nothing about the type of a value.
+  it.each(["", "switch (3 as 3) { case 4: return 1; } "])(
+    "leave a correct function a plain export: %s",
+    async (body) => {
+      const { binary } = await compile(`export function five(): number { ${body}return 5; }`, { ir: true });
+      expect(binary.length).toBeLessThan(200);
+    },
+  );
 });

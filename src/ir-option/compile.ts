@@ -140,9 +140,12 @@ function sourceErrors(
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
-/** "Cannot find name", "… module" and a type nobody wrote: these make a value `any`, not of a wrong type. */
-const isUnknownType = ({ code }: ts.Diagnostic): boolean =>
-  code === 2304 || code === 2307 || code === 2580 || (code >= 7000 && code < 8000);
+/**
+ * Errors that say nothing about the type of a value: an unknown name or module, a value used where it may be missing,
+ * a case that cannot match, a type used as a value.
+ */
+const NO_WRONG_TYPE = new Set([2304, 2307, 2531, 2532, 2533, 2571, 2580, 2678, 2693, 18046, 18047, 18048, 18049]);
+const isNoWrongType = ({ code }: ts.Diagnostic): boolean => NO_WRONG_TYPE.has(code) || (code >= 7000 && code < 8000);
 
 /** (#9870) Whether TypeScript finds a value of another type than a source declares: then a declared result is a guess. */
 const wrongTypes = ({ diagnostics }: MultiTypedAST): boolean =>
@@ -151,7 +154,7 @@ const wrongTypes = ({ diagnostics }: MultiTypedAST): boolean =>
       found.category === ts.DiagnosticCategory.Error &&
       found.file !== undefined &&
       isTypeScriptSource(found.file) &&
-      !isUnknownType(found),
+      !isNoWrongType(found),
   );
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
