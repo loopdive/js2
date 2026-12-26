@@ -66,6 +66,7 @@ const LIBRARIES = {
     WEB_HEADERS: ["headers"],
     WEB_EXCEPTION: ["dom-exception"],
     WEB_BASE64: ["base64"],
+    WEB_CLONE: ["structured-clone"],
     WEB_EVENTS: ["events"],
     WEB_ABORT: ["abort"],
     WEB_STREAMS: ["streams"],
