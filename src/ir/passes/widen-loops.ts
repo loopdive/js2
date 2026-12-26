@@ -75,5 +75,10 @@ function widen(
     lanes.set(instr.result, result);
     return [...splats, { ...next, result, resultType: V128 }];
   };
-  return groupLoop(loop, new IterationCopy(counter, count - 1, fresh), () => loop.body.flatMap(widened));
+  const last = new IterationCopy(counter, count - 1, fresh);
+  return groupLoop(loop, last, () => {
+    // What the body reads from the test is the same in all iterations.
+    for (const [value, copy] of last.values) first.values.set(value, copy);
+    return loop.body.flatMap(widened);
+  });
 }

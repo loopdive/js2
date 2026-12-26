@@ -66,6 +66,11 @@ const WIDENED: Record<string, string> = {
   "neighbours in another array": over("c[i] = (a[i - 1] + a[i + 1]) * 0.5;", "let i = 1; i < 39; i++"),
   "an element two places behind": over("c[i] = c[i - 2] + a[i];", "let i = 2; i < 40; i++"),
   "an array's own length": over("c[i] = a[i] + b[i];", "let i = 0; i < c.length; i++"),
+  "a number and a length that the bound names too": over(
+    "{ c[i] = a[i] * 39; b[i] = b[i] - c.length; }",
+    "let i = 0; i < 39; i++",
+  ),
+  "a body that reads its own bound": over("c[i] = a[i] / c.length;", "let i = 0; i < c.length; i++"),
   "a length only the run knows":
     "const n = a[9] > 0 ? 7 : 5; const d = new Float64Array(n); for (let i = 0; i < d.length; i++) d[i] = d[i] * 2 + 1; c[0] = d[n - 1];",
   "an array of numbers":
