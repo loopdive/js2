@@ -20,7 +20,7 @@ vi.mock("../src/checker/program-type-checker.js", async (original) => {
 });
 
 function withoutInference(checker: ts.TypeChecker): ts.TypeChecker {
-  /** `question`, refused for what `asked` finds to be in a JavaScript file. */
+  /** `question`, refused for what `asked` finds in a JavaScript file without a type that the compiler declared. */
   const refusing =
     <Args extends unknown[], Answer>(
       question: (...args: Args) => Answer,
@@ -28,7 +28,12 @@ function withoutInference(checker: ts.TypeChecker): ts.TypeChecker {
     ) =>
     (...args: Args): Answer => {
       const node = asked(...args);
-      if (node && !ts.isTypeNode(node) && JS_SOURCE_FILE_RE.test(node.getSourceFile().fileName))
+      if (
+        node &&
+        !ts.isTypeNode(node) &&
+        !(node as { type?: ts.TypeNode }).type &&
+        JS_SOURCE_FILE_RE.test(node.getSourceFile().fileName)
+      )
         throw new Error(`asked TypeScript for the type of ${node.getText()}`);
       return question(...args);
     };
@@ -90,6 +95,12 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
      let either = out.length ? () => 3 : one; const clear = () => { either = null; }; out.push(either()); clear(); out.push(either);
      let own2 = function () { return 4; }; out.push(own2()); own2 = undefined; out.push(typeof own2);`,
   ),
+  "what a function value answers": seen(
+    `function date() { const make = () => new Date(5); return make(); }
+     function none() { const make = () => null; return make(); }
+     function made() { const make = () => ({ a: 3 }); return make(); }`,
+    `out.push(date().getTime(), none(), made().a);`,
+  ),
   "results of several types": seen(
     `const pick = (n) => (n > 1 ? "x" : n); function maybe(n) { if (n) return 1; } function parsed() { return JSON.parse("[1]"); }`,
     `out.push(typeof pick(1), typeof pick(2), typeof maybe(0), typeof maybe(1), typeof parsed()[0], typeof (out.length && null));`,
@@ -101,6 +112,19 @@ describe.each(["wasmgc", "linear"] as const)("the answers on %s", (backend) => {
     const source = numberProgramSource(program);
     expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
   });
+
+  // A call of a function that the program only holds as a value answers a value of any type.
+  it.each(["[1]", "new Date(0)", "null", "{ a: 1 }", "/a/", "1n", "(x) => x", "true"])(
+    "a function that returns %s from an inner one",
+    async (value) => {
+      const module = `const i = () => (${value}); function o() { var i = function () { return ${value}; }; return i(); }
+        function p() { return (function () { return ${value}; })(); } function q() { return i(); } function r() { return (0, i)(); }
+        function maker() { return function () { return ${value}; }; } function s() { return maker()(); }`;
+      const same = ["o", "p", "q", "r", "s"].map((name) => `typeof ${name}() === typeof (${value})`).join(" && ");
+      const source = numberProgramSource([module, `return ${same} ? 1 : 0;`]);
+      expect((await buildNumberProgram(source, backend)).value).toBe(1);
+    },
+  );
 
   it("a recursive text from another module", async () => {
     const files = {

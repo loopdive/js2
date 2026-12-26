@@ -110,6 +110,19 @@ Measured again on 2026-12-26 with main c1943e2d2f as the base (the 529 programs 
   both fixed with tests: iterating `new String("ab")` trapped, and a recursive function of another module that answers a
   text was refused.
 
+### Correction (2026-12-26)
+
+On main, a function that returns what a function value answers (`function o() { const i = () => new Date(); return i(); }`)
+was refused. Two causes in `flow-checker.ts`:
+
+- A call of a function whose every call is known hands its result over as a number or as a value of any type
+  (`known-closures.ts`), but got the flow's narrower type.
+- For a type that the compiler declared itself, it asked the checker about the type's node, which has no text. The checker
+  answers that with its error type.
+
+Tests: eight kinds of values through five kinds of such calls on both backends. Outside the tests, 21 ways to return a value
+with 17 values each, and 12 with 14 values each, do the same as before this issue (c1943e2d2f).
+
 ## Not done
 
 - The signature of a call of a built-in's method (`list.map(f)`) still comes from TypeScript, and so does what a TypeScript
