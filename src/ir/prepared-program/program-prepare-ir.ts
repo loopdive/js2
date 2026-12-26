@@ -150,7 +150,7 @@ export function prepareTypedIrProgram(
       demands,
     });
     if (projection.kind !== "prepared") return projection;
-    freezePreparedIrRuntimeValue(projection.runtime);
+    freezePreparedIrRuntimeValue(projection.runtime, semantic.ir);
     runtime.push(Object.freeze({ backend: policy.backend, target: policy.target, prepared: projection.runtime }));
   }
   const program: PreparedIrProgram = Object.freeze({

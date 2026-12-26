@@ -7,10 +7,15 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFunctionStore } from "../src/cli-function-store.js";
 import { compile } from "../src/index.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
 import type { IrFunction } from "../src/ir/core/nodes.js";
+import type { IrType } from "../src/ir/core/types.js";
 import { type FunctionStore, useFunctionStore } from "../src/ir/function-objects/function-stage.js";
 import { FunctionSymbols, relocatableBytes, relocated } from "../src/ir/function-objects/relocatable-function.js";
+import { batchStringConcat } from "../src/ir/passes/batch-string-concat.js";
+import { constantFold } from "../src/ir/passes/constant-fold.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
+import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const checksItself = preparedValidationEnabled();
 
@@ -135,10 +140,48 @@ describe("#9188 the bytes of a function", () => {
     expect(roundTrip(value).back).toStrictEqual(value);
   });
 
+  it("is the same whatever an error of the compiler says, and no other string is (#9555)", () => {
+    const constant = (value: string, message?: true) =>
+      roundTrip({ body: [{ kind: "string.const", value, ...(message && { message }) }] });
+    expect(constant("line 3", true).bytes).toStrictEqual(constant("line 4", true).bytes);
+    expect(constant("line 4", true).back).toMatchObject({ body: [{ value: "line 4" }] });
+    expect(constant("line 3").bytes).not.toStrictEqual(constant("line 4").bytes);
+  });
+
   it("is refused for what it cannot say", () => {
     expect(roundTrip(JSON.parse('{ "__proto__": 1 }')).bytes).toBeUndefined();
     expect(roundTrip({ a: new Map() }).bytes).toBeUndefined();
     expect(roundTrip({ a: { [Symbol("s")]: 1 } }).bytes).toBeUndefined();
+  });
+});
+
+/** The IR of `((input + "a") + "b") + ("c" + "d")`. */
+function joined(message?: true): IrFunction {
+  const text: IrType = { kind: "string" };
+  const builder = new IrFunctionBuilder(createTestIrFunctionIdentityFactory("issue-9555").next("joined"), [text]);
+  const input = builder.addParam("input", text);
+  builder.openBlock();
+  const constant = (value: string) => builder.emitStringConst(value, message);
+  const start = builder.emitStringConcat(builder.emitStringConcat(input, constant("a")), constant("b"));
+  const end = builder.emitStringConcat(constant("c"), constant("d"));
+  builder.terminate({ kind: "return", values: [builder.emitStringConcat(start, end)] });
+  return builder.finish();
+}
+
+describe("#9555 a pass that is a stage does not read an error's message", () => {
+  const textsAfter = (pass: (fn: IrFunction) => IrFunction, message?: true) =>
+    pass(joined(message)).blocks.flatMap(({ instrs }) =>
+      instrs.flatMap((instr) => (instr.kind === "string.const" ? [instr.value] : [])),
+    );
+  it.each([
+    ["constant folding", (fn: IrFunction) => constantFold(fn)],
+    ["batching of concatenations", (fn: IrFunction) => batchStringConcat(fn, undefined, 5)],
+  ])("%s", (_, pass) => {
+    expect(
+      textsAfter(pass).some((text) => text.length > 1),
+      "other texts are joined",
+    ).toBe(true);
+    expect(textsAfter(pass, true)).toStrictEqual(["a", "b", "c", "d"]);
   });
 });
 
@@ -174,6 +217,23 @@ describe("#9188 a program built from stored functions", { timeout: 120_000 }, ()
     expect(await build(program(added))).toStrictEqual(plain);
     // The added method, and the start-up code that stores it.
     expect(asked.misses - misses).toBeLessThanOrEqual(MOST_STAGES * 2);
+  });
+
+  it("finds a function again whose unsupported code moved to another line (#9555)", async () => {
+    const program = (first: string) => `${first}
+      function refused(a) { if (a) return /a{10001}/; return 1; }
+      function sometimes(a) { return new RegExp(a + "{10001}"); }
+      export function run(a) { return refused(a) || sometimes(a); }`;
+    const moved = await build(program("\n\n"));
+    const { store, asked } = memoryStore();
+    useFunctionStore(store);
+    setPreparedValidation(false);
+    const first = await build(program(""));
+    const { misses } = asked;
+    const again = await build(program("\n\n"));
+    expect(again).toStrictEqual(moved);
+    expect(again, "the message names the line").not.toStrictEqual(first);
+    expect(asked.misses).toBe(misses);
   });
 
   it("tells apart two functions that differ in a string that looks like an identity", async () => {

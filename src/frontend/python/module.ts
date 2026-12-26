@@ -16,6 +16,7 @@ import type {
   Node,
   Statement,
 } from "./syntax.js";
+import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
 import { isScalar, listOf, type ResultType, type ValueType } from "./types.js";
 
 /** What a function is before it has a place in the program. */
@@ -90,6 +91,8 @@ export class PythonModule {
   private define(definition: Definition, name = definition.name): void {
     if (this.definitions.has(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
+    if (definition.kind === "function") requireTypedFunction(definition);
+    else requireTypedClass(definition);
     if (definition.kind === "class")
       for (const method of definition.methods) this.define(method, methodName(name, method.name));
   }
@@ -112,7 +115,7 @@ export class PythonModule {
     const key = element ? `${name}[${element}]` : name;
     let found = this.functions.get(key);
     if (!found) {
-      const parameters = definition.parameters.map(({ annotation }) => this.typeOf(annotation, element));
+      const parameters = definition.parameters.map((each) => this.typeOf(typeOfParameter(each), element));
       const returns = definition.returns ? this.resultOf(definition.returns, element) : "None";
       const [first] = parameters;
       const receiver = name !== definition.name && first && isInstance(first) ? first : undefined;

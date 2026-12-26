@@ -45,6 +45,8 @@ export interface CodeHome {
 }
 
 export interface ForeignCode {
+  /** What the foreign functions need before the first call. */
+  begin?(builder: IrFunctionBuilder): void;
   readonly definitionsOf: ModuleStorage["definitionsOf"];
   /** The function `id` for a definition that is `foreign`, called like one in Python. */
   lower(signature: FunctionSignature, id: UnitName): IrFunction;
@@ -204,6 +206,7 @@ export class PythonCode implements ModuleStorage {
     const { home, statements } = this;
     const builder = new IrFunctionBuilder(home.start, [], false, home.allocations);
     builder.openBlock();
+    home.foreign?.begin?.(builder);
     const body = this.moduleBody(builder);
     lowerStatements(body, statements, false);
     this.bound = body.bound ?? this.bound;

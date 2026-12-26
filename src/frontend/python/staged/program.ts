@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * The program that is left of a Python program when all is done that can be done at compile time: classes, dictionaries,
+ * the configuration and the calls between modules. It is Python in the types that `code.ts` translates.
+ */
+import { parsePython } from "../parser.js";
+import { refuse } from "../diagnostics.js";
+import type { Node, Statement } from "../syntax.js";
+import { builtins, mathModule } from "./builtins.js";
+import { Raised } from "./errors.js";
+import { Evaluator, positional } from "./evaluator.js";
+import { kernelModule, stagedModule } from "./support.js";
+import { FileScope } from "./scope.js";
+import { runStatements } from "./statements.js";
+import { TORCH } from "./torch/library.js";
+import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
+
+export interface SourceFile {
+  readonly name: string;
+  readonly text: string;
+}
+
+/** The file of the program that `import name` means. */
+export type FindModule = (name: string) => SourceFile | undefined;
+
+export function residualProgram(main: SourceFile, find: FindModule): readonly Statement[] {
+  const modules = new Cells();
+  const start = { position: { line: 1, column: 1 } };
+
+  const load = (name: string, file: SourceFile, isLibrary: boolean, at: Node): ModuleObject => {
+    const cells: Cells = new Cells([["__name__", str(name)]]);
+    const module = new ModuleObject(name, cells, isLibrary ? "library" : "program");
+    // Before it runs, because another module that it imports can ask for it.
+    run.heap.set(modules, name, module);
+    const scope = new FileScope(cells, file.name, isLibrary);
+    run.inFile(scope, at, () => runStatements(run, scope, parsePython(file.text)));
+    return module;
+  };
+
+  const importModule = (name: string, at: Node): ModuleObject => {
+    const known = modules.get(name) as ModuleObject | undefined;
+    if (known) return known;
+    const parent = name.includes(".") ? importModule(name.slice(0, name.lastIndexOf(".")), at) : undefined;
+    const library = TORCH.get(name);
+    const own = library === undefined ? find(name) : { name, text: library };
+    if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
+    run.heap.set(modules, name, module);
+    if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
+    if (module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
+    return module;
+  };
+
+  const run: Evaluator = new Evaluator(
+    builtins(() => run),
+    importModule,
+    ({ name }, part, at) => (TORCH.has(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
+  );
+  modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
+  modules.set(
+    "_kernels",
+    kernelModule(() => run),
+  );
+  modules.set(
+    "_staged",
+    stagedModule(() => run),
+  );
+  try {
+    load("__main__", main, false, start);
+  } catch (error) {
+    if (!(error instanceof Raised)) throw error;
+    run.raiseLater(error);
+  }
+  return run.residual.program();
+}
+
+function loopMemory(run: Evaluator, { cells }: ModuleObject): Evaluator["memory"] {
+  return {
+    begin: (at) => run.call(cells.get("_begin_loop")!, positional(), at),
+    storageOf: (tensor) => tensor.cells.get("_storage") as Dynamic,
+    settle: (start: Value, kept: readonly Instance[], at) =>
+      run.iterate(run.call(cells.get("_settle")!, positional(start, tuple(kept)), at), at) as readonly Instance[],
+  };
+}
