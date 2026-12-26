@@ -139,8 +139,9 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
+import { exchangeAsyncContext } from "./dynamic-async-context.js";
 import { trackRejections } from "./dynamic-host-callbacks.js";
-import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -391,6 +392,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [ASYNC_CONTEXT_ENTRY, exchangeAsyncContext],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
   [REALM_RESUME_HELPER, resumeAgent],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
@@ -554,6 +556,8 @@ export function legalizeDynamicValues(
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
     sharesComputedAccess: sharesConverting(program),
+    guardsKeys: program.guardsKeys === true,
+    freezesBuiltIns: program.freezesBuiltIns === true,
     sharedPropertyErrors: program.sharedToPrimitive === true,
     errors,
     objects: program.objects,
@@ -631,10 +635,11 @@ export function legalizeDynamicValues(
       case "string.eq": {
         const comparison = typeofs.comparisons.get(instr.result!);
         if (comparison === undefined) return [instr];
-        const held = kinds.kindsOf(comparison.operand);
-        const tested = KINDS_OF_TYPEOF.get(comparison.literal) ?? [];
-        const possible = held.filter((kind) => tested.includes(kind));
-        if (!held.includes("proxy") && (possible.length === 0 || possible.length === held.length))
+        // (#9635) `typeof` of a proxy asks what the proxy stands for, which can be of every other admitted kind.
+        const operandKinds = kinds.kindsOf(comparison.operand);
+        const held = operandKinds.includes("proxy") ? admitted.filter((kind) => kind !== "proxy") : operandKinds;
+        const possible = held.filter((kind) => KINDS_OF_TYPEOF.get(comparison.literal)?.includes(kind));
+        if (possible.length === 0 || possible.length === held.length)
           return [
             {
               kind: "const",
@@ -646,9 +651,7 @@ export function legalizeDynamicValues(
         const checked = throughProxies(objectStatics, instr, comparison.operand);
         return [
           ...checked.instrs,
-          ...withSense(fresh, instr, comparison.negate, (result) =>
-            anyKind(instr, held.includes("proxy") ? tested : possible, checked.base, result),
-          ),
+          ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, possible, checked.base, result)),
         ];
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.

@@ -104,9 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
-  | { type: "page_exchange" }
-  | { type: "monotonic_now" }
-  | { type: "wake_after" }
+  | { type: "page_exchange" | "random_bits" | "monotonic_now" | "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -855,6 +853,16 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  conversion to a string then answer `function () { [native code] }` for every function (§20.2.3.5 allows it).
    *  Default false: a module keeps the texts wherever it holds code that can read one. Prepared programs only. */
   omitFunctionSource?: boolean;
+  /** (#9190) `object[key]` finds only what the program stored: with a key that the source does not spell, never
+   *  `__proto__`, `constructor`, `prototype` or a member of a built-in, but `undefined`. A store under such a key makes
+   *  an ordinary property, `"__proto__"` included. So data cannot reach what all code of the program shares. A program
+   *  that picks a built-in by name (`Math[name]`, `list[method]()`) stops working. IR path only. Default false. */
+  guardKeys?: boolean;
+  /** (#9262) Freeze the built-ins before the program's own code runs: no code can change what all code shares, such as
+   *  `Array.prototype`, `Object.prototype`, `Math` or `Promise`. A write fails as on any frozen object, but an object may
+   *  still have its own `toString`. A program that extends a built-in (a polyfill) stops working. New globals can be
+   *  added. IR path only. Default false. */
+  freezeBuiltIns?: boolean;
   /** Test-only: emit `__test_str_from_externref` and `__test_str_to_externref`
    *  exports so test code can pass JS strings to/from native-string params (#1187).
    *  Has no effect unless `nativeStrings` is also true. Production builds should
@@ -1238,10 +1246,11 @@ import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { failResult } from "./compiler/output.js";
 import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
+import { printConsoleOutput } from "./runtime/console-output.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
 import { refusedOnDirectPath } from "./compiler/python-modules.js";
-import { usesIrPath } from "./ir-option/default-path.js";
+import { guardOf, usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1303,7 +1312,9 @@ function buildHostImportObject(result: CompileResult): WebAssembly.Imports {
     !result.success ||
     (result.imports.length === 0 && result.stringPool.length === 0 && (result.linkedModules?.length ?? 0) === 0)
   ) {
-    return {};
+    const imports: WebAssembly.Imports = {};
+    defineHook(imports, "__setInstance", (instance: WebAssembly.Instance) => printConsoleOutput(instance.exports));
+    return imports;
   }
   const built = buildCompiledImportsRuntime(result);
   const imports = {
@@ -1312,36 +1323,22 @@ function buildHostImportObject(result: CompileResult): WebAssembly.Imports {
     string_constants: built.string_constants,
     string_constants16: built.string_constants16,
   } as unknown as WebAssembly.Imports;
-  // (#1712) Expose the runtime's exports hook. Without it, the host runtime's
-  // callback state is never wired on this convenience path. Non-enumerable so
-  // WebAssembly.instantiate never treats these helpers as import namespaces.
-  if (built.setExports) {
-    Object.defineProperty(imports, "__setExports", {
-      value: built.setExports,
-      enumerable: false,
-      configurable: true,
-    });
-  }
-  if (built.setInstance) {
-    Object.defineProperty(imports, "__setInstance", {
-      value: built.setInstance,
-      enumerable: false,
-      configurable: true,
-    });
-  }
+  // (#1712) Without the exports hooks the host runtime's callback state is never wired on this convenience path.
+  if (built.setExports) defineHook(imports, "__setExports", built.setExports);
+  defineHook(imports, "__setInstance", (instance: WebAssembly.Instance) => {
+    built.setInstance?.(instance);
+    printConsoleOutput(instance.exports);
+  });
   if (built.startImportCounting && built.takeImportCounts) {
-    Object.defineProperty(imports, "__startImportCounting", {
-      value: built.startImportCounting,
-      enumerable: false,
-      configurable: true,
-    });
-    Object.defineProperty(imports, "__takeImportCounts", {
-      value: built.takeImportCounts,
-      enumerable: false,
-      configurable: true,
-    });
+    defineHook(imports, "__startImportCounting", built.startImportCounting);
+    defineHook(imports, "__takeImportCounts", built.takeImportCounts);
   }
   return imports;
+}
+
+/** Non-enumerable, so that `WebAssembly.instantiate` never takes a hook for an import namespace. */
+function defineHook(imports: WebAssembly.Imports, name: string, value: Function): void {
+  Object.defineProperty(imports, name, { value, enumerable: false, configurable: true });
 }
 
 function withImportObject(result: CompileResult): CompileResult {
@@ -1429,6 +1426,8 @@ export async function compileToWat(source: string): Promise<string> {
  * suitable for use with a Wasm linker.
  */
 export function compileToObject(source: string, options?: CompileOptions) {
+  const guard = guardOf(options);
+  if (guard) throw new Error(`compileToObject does not support the option '${guard}'`);
   return compileToObjectSource(source, options);
 }
 
@@ -1530,8 +1529,10 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 } {
   const service = new IncrementalLanguageService();
   let projectService: IncrementalProjectLanguageService | undefined;
+  const isGuarded = (options?: CompileOptions) => guardOf({ ...defaultOptions, ...options }) !== undefined;
   return {
     compile(source: string, options?: CompileOptions): Promise<CompileResult> {
+      if (isGuarded(options)) return compile(source, { ...defaultOptions, ...options });
       return compileSource(
         source,
         withIrCompileRoute({ ...defaultOptions, ...options }, "incremental.compile"),
@@ -1543,6 +1544,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
       entryFile: string,
       options?: CompileOptions,
     ): Promise<CompileResult> {
+      if (isGuarded(options)) return compileMulti(files, entryFile, { ...defaultOptions, ...options });
       projectService ??= new IncrementalProjectLanguageService();
       return withImportObject(
         await compileMultiSource(

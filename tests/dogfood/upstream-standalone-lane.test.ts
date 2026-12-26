@@ -1,10 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 
 // @ts-expect-error — .mjs dogfood runner has no declaration file
-import { UPSTREAM_TEST_EXPORTS, UPSTREAM_TEST_SHIM, compileAndRunUpstreamModule } from "./upstream-suite-runner.mjs";
+import { UPSTREAM_TEST_EXPORTS, UPSTREAM_TEST_SHIM } from "./upstream-suite-runner.mjs";
+import { runUpstreamLane } from "../helpers/upstream-lane.ts";
 import { compile } from "../../src/index.ts";
 // @ts-expect-error — .mjs renderer has no declaration file
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
@@ -53,35 +51,26 @@ test("node:assert resolves to the compiled-in shim", () => {
 test("node:assert failure still fails", () => {
   assert.strictEqual(1, 2);
 });
+test("a timer fires and the clock has moved", async () => {
+  const before = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  assert.ok(Date.now() - before >= 1990);
+});
+test("an interval fires until it is cleared", async () => {
+  let ticks = 0;
+  await new Promise<void>((resolve) => {
+    const id = setInterval(() => {
+      if (++ticks === 3) { clearInterval(id); resolve(); }
+    }, 5);
+  });
+  assert.strictEqual(ticks, 3);
+});
 ${UPSTREAM_TEST_EXPORTS}`;
-const EXPECTED = [...CORE_EXPECTED, true, false];
+const EXPECTED = [...CORE_EXPECTED, true, false, true, true];
 
 // A worker timeout or crash leaves compile/wasm partial; name it in the failure.
 function describeResult(result: unknown): string {
   return JSON.stringify(result).slice(0, 1500);
-}
-
-async function runLane(source: string) {
-  const root = mkdtempSync(join(tmpdir(), "js2-upstream-standalone-"));
-  const generatedPath = join(root, "suite.ts");
-  const previousNodeOptions = process.env.NODE_OPTIONS;
-  const previousTarget = process.env[UPSTREAM_TARGET_ENV];
-  process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
-  // No opt-in: standalone is the default lane.
-  // biome-ignore lint/performance/noDelete: `process.env.X = undefined` stores the string "undefined"
-  delete process.env[UPSTREAM_TARGET_ENV];
-  try {
-    const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 400_000 });
-    return { result, written: readFileSync(generatedPath, "utf8") };
-  } finally {
-    // biome-ignore lint/performance/noDelete: `process.env.X = undefined` stores the string "undefined"
-    if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
-    else process.env.NODE_OPTIONS = previousNodeOptions;
-    // biome-ignore lint/performance/noDelete: see above
-    if (previousTarget === undefined) delete process.env[UPSTREAM_TARGET_ENV];
-    else process.env[UPSTREAM_TARGET_ENV] = previousTarget;
-    rmSync(root, { recursive: true, force: true });
-  }
 }
 
 describe("#7013 standalone upstream unit lane", () => {
@@ -94,8 +83,8 @@ describe("#7013 standalone upstream unit lane", () => {
     expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
   });
 
-  it("runs the suite in a standalone binary with the harness compiled in, and no host but the clock", async () => {
-    const { result, written } = await runLane(SUITE);
+  it("runs the suite in a standalone binary with the harness, a clock and timers", async () => {
+    const { result, written } = await runUpstreamLane(SUITE);
     expect(written.endsWith(UPSTREAM_TEST_STANDALONE_EXPORTS)).toBe(true);
     expect(written).toContain("standalone-node-assert.js");
     expect(written).not.toContain('"node:assert"');

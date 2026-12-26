@@ -2,8 +2,8 @@
 //
 // #8843 — Intl.supportedValuesOf. A value is supported if a constructor of Intl can use it.
 import { rangeError } from "../shared/intrinsics.js";
+import { splitList } from "../shared/table.js";
 import { CURRENCIES, TIME_ZONES } from "./supported-lists.js";
-import { splitList } from "./table.js";
 
 /** AvailableNumberingSystems: the ones with a digit for a digit (ECMA-402, table 4). */
 const NUMBERING_SYSTEMS =

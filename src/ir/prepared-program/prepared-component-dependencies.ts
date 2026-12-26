@@ -680,6 +680,7 @@ function implicitSupportRequirement(
     case "call":
     case "global.get":
     case "global.set":
+    case "buffer.value":
     case "buffer.get":
     case "buffer.set":
     case "memory.load":

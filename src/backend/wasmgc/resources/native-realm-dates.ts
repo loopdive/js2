@@ -15,7 +15,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import type { DateContract } from "../../../shared/contracts/date-components.js";
 import { DATE_COMPONENT, DATE_UTC } from "../../../stdlib/date/calendar.js";
-import { DATE_ISO_TEXT, DATE_PART_TEXT, DATE_TEXT } from "../../../stdlib/date/text.js";
+import { DATE_ISO_TEXT, DATE_LOCALE_TEXT, DATE_PART_TEXT, DATE_TEXT } from "../../../stdlib/date/text.js";
 import { I32, type LibraryFunction } from "../../../stdlib/library-function.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { stringLayout } from "./native-builtin-function-requests.js";
@@ -87,6 +87,7 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
   "js.object.date-component": libraryRow(DATE_COMPONENT),
   "js.object.date-to-string": textRow(DATE_TEXT),
   "js.object.date-part-text": textRow(DATE_PART_TEXT),
+  "js.object.date-locale-text": textRow(DATE_LOCALE_TEXT),
   "js.object.date-iso-string": libraryRow(DATE_ISO_TEXT),
   "js.object.date-parse": {
     signature: { params: [EXT], results: [F64] },

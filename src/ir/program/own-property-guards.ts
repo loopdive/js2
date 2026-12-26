@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7486, #7561, #7574, #7557) The run-time aborts of an own-property query the realm could answer "absent" for a
- * property it lacks: of the root, of Function.prototype, and of a String object's virtual index properties; (#7710)
- * and the query itself, HasOwnProperty of a value of each kind, which `hasOwnProperty`, `propertyIsEnumerable` and
+ * property it lacks: a list of the root's keys, any query of Function.prototype or of a String object's virtual index
+ * properties; (#7710) and the query itself, HasOwnProperty of a value of each kind, which `hasOwnProperty`, `propertyIsEnumerable` and
  * `Object.hasOwn` share.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -10,7 +10,6 @@ import {
   FUNCTION_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_UNHELD_KEYS,
   OBJECT_PROTOTYPE_ID,
-  OBJECT_PROTOTYPE_UNHELD_KEYS,
   UNHELD_ACCESS,
   isArrayIndexKey,
 } from "./builtin-prototype-keys.js";
@@ -30,7 +29,7 @@ import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 
 /** (#7486) The reasons of the run-time aborts below. */
-const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
+const ROOT_OWN = "an operation that lists the keys of Object.prototype, of which the realm's root may lack some";
 const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
 const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
 
@@ -91,12 +90,12 @@ export const ownPropertyOfKind =
   };
 
 /**
- * The built-ins every realm holds, but without some of their own keys (`unheld`): (#7574) the root, (#7557)
- * Function.prototype. A program obtains one only where it holds one of `families`: (#8523) what reads a prototype off a
- * value holds the Object family.
+ * The built-ins a realm may hold without some of their own keys, `unheld` those it lacks even where the program asks for
+ * one: (#7574) the root, short only in a list (#9574), and (#7557) Function.prototype. A program obtains one only where
+ * it holds one of `families`: (#8523) what reads a prototype off a value holds the Object family.
  */
 const PARTIAL_PROTOTYPES = [
-  { id: OBJECT_PROTOTYPE_ID, families: ["object"], unheld: OBJECT_PROTOTYPE_UNHELD_KEYS, reason: ROOT_OWN },
+  { id: OBJECT_PROTOTYPE_ID, families: ["object"], unheld: new Set<string>(), reason: ROOT_OWN },
   {
     id: FUNCTION_PROTOTYPE_ID,
     families: ["function", "object"],
@@ -108,33 +107,35 @@ const PARTIAL_PROTOTYPES = [
 /**
  * An own-property operation on `object` that the realm could answer "absent" for a property it lacks is the run-time
  * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property `property`
- * (`js.object.unheld`, the realm's own answer), or where the operation lists every key (no `property`). A constant key
- * the realm holds needs no test. (#8547) A program that lists own keys may hold a well-known symbol's property too: there
- * only one `object` does not store aborts. (#8589) A computed key that may be a Symbol names the values the source's
- * read of their key holds (`readSpelledValues`).
+ * (`js.object.unheld`, the realm's own answer), or where the operation lists `"every"` key or defines `"any"` of them.
+ * A constant key the realm holds needs no test. (#8547) A program that lists own keys may hold a well-known symbol's
+ * property too: there only one `object` does not store aborts. (#8589) A computed key that may be a Symbol names the
+ * values the source's read of their key holds (`readSpelledValues`).
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
   instr: IrInstr,
   program: LegalizationProgram,
   object: IrValueId,
-  property: OwnPropertyKey | undefined,
+  property: OwnPropertyKey | "every" | "any",
   then: Arm,
 ): Arm {
-  const known = property?.known;
+  const one = typeof property === "string" ? undefined : property;
+  const known = one?.known;
   const partial = PARTIAL_PROTOTYPES.filter(
     ({ families, unheld }) =>
-      families.some((family) => holdsFamily(program, family)) && (known === undefined || unheld.has(known)),
+      families.some((family) => holdsFamily(program, family)) &&
+      (property === "every" || (known === undefined ? unheld.size > 0 : unheld.has(known))),
   ).map(({ id, reason }) => () => {
     const owner = identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r));
-    return property === undefined ? owner : whereUnheld(b, owner, object, property.key);
+    return one === undefined ? owner : whereUnheld(b, owner, object, one.key);
   });
-  const computed = property !== undefined && known === undefined ? property.key : undefined;
+  const computed = known === undefined ? one?.key : undefined;
   const symbols = computed === undefined ? [] : unheldSymbolKeyTests(b, instr, program, object, computed);
   const supported =
-    property === undefined || symbols.length === 0 || !program.objects.listsOwnKeys
+    one === undefined || symbols.length === 0 || !program.objects.listsOwnKeys
       ? builtinMethodChain(b, symbols, then, CARRIER)
-      : unlessStored(b, object, property.key, symbols, then);
+      : unlessStored(b, object, one.key, symbols, then);
   const guarded = builtinMethodChain(b, partial, supported, CARRIER);
   return computed !== undefined && b.kinds.kindsOf(computed).includes("symbol")
     ? (r) => [...readSpelledValues(b, heldSpelledValues(program, b.admitted), program.objects), ...guarded(r)]
@@ -256,5 +257,5 @@ export function ownKeyList(
   const { keys } = OWN_KEY_LISTS[contract];
   return keys === "enumerable-strings" || (keys === "all" && program.objects.listsOwnKeys)
     ? list
-    : unlessUnheldOwnKey(b, instr, program, object, undefined, list);
+    : unlessUnheldOwnKey(b, instr, program, object, "every", list);
 }

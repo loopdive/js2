@@ -24,6 +24,12 @@ export function isPropertyKeyName(node: ts.Identifier): boolean {
   );
 }
 
+/** Whether `root` or any node under it, nested functions and classes included, is one `test` accepts. */
+export function anyNode(root: ts.Node, test: (node: ts.Node) => boolean): boolean {
+  const visit = (child: ts.Node): boolean => test(child) || (ts.forEachChild(child, visit) ?? false);
+  return visit(root);
+}
+
 /** Whether `node` is a label (`x:`, `break x`). */
 export const isLabelName = ({ parent }: ts.Identifier): boolean =>
   parent !== undefined && (ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent));

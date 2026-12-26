@@ -1,9 +1,10 @@
 ---
 id: 9550
 title: "Run nanoGPT's PyTorch model through the shared IR"
-status: in-progress
+status: done
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: medium
 horizon: l
 feasibility: hard
