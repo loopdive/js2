@@ -23,6 +23,7 @@ const FIXTURES = [
   "texts",
   "formats",
   "list-methods",
+  "library-arguments",
   "known-values",
   "library",
   "numbers",

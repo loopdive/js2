@@ -1,0 +1,63 @@
+1 ['a', 'a', '']
+False
+bbbb
+aba
+ababbbb abab
+'str' object cannot be interpreted as an integer
+slice indices must be integers or None or have an __index__ method
+b b
+find() argument 1 must be str, not int
+startswith first arg must be str or a tuple of str, not int
+replace() argument 2 must be str, not int
+strip arg must be None or str
+The fill character must be a unicode character, not int
+0abab
+-1
+can only join an iterable
+find() argument 1 must be str, not None
+startswith first arg must be str or a tuple of str, not NoneType
+replace() argument 2 must be str, not None
+abab
+The fill character must be a unicode character, not NoneType
+'NoneType' object cannot be interpreted as an integer
+1
+can only join an iterable
+find() argument 1 must be str, not bool
+startswith first arg must be str or a tuple of str, not bool
+replace() argument 2 must be str, not bool
+strip arg must be None or str
+The fill character must be a unicode character, not bool
+abab
+1
+can only join an iterable
+find() argument 1 must be str, not float
+startswith first arg must be str or a tuple of str, not float
+replace() argument 2 must be str, not float
+strip arg must be None or str
+The fill character must be a unicode character, not float
+'float' object cannot be interpreted as an integer
+slice indices must be integers or None or have an __index__ method
+can only join an iterable
+find() argument 1 must be str, not list
+startswith first arg must be str or a tuple of str, not list
+replace() argument 2 must be str, not list
+strip arg must be None or str
+The fill character must be a unicode character, not list
+'list' object cannot be interpreted as an integer
+slice indices must be integers or None or have an __index__ method
+sequence item 0: expected str instance, int found
+None     3
+Cannot specify ',' with ','.
+Cannot specify both ',' and '_'.
+Cannot specify '_' with '_'.
+Unknown format code '\xe9' for object of type 'int'
+Cannot specify ',' with '\x20'.
+Cannot specify '_' with '\xe9'.
+Too many decimal digits in format string
+precision too big
+Format specifier missing precision
+Invalid format specifier ',,d' for object of type 'int'
+'00001'
+[1, 2, 2, 3, 4, 5, 6, 7, 7, 1, 2, 2, 3, 4, 5, 6, 7, 7] 16 3
+[1, 1, 1, 1, 'x', 'y'] [1, 1, 1, 1, 'x', 'y', 1, 1, 1, 1, 'x', 'y']
+7 [7] {1: 2}

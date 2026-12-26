@@ -9,6 +9,10 @@ it("refuses what it would not run as Python does", () => {
     'print(f"{1!a}")': /the conversion '!a' is not supported/,
     'print("{0.x}".format(1))': /the field '\{0\.x\}' is not supported/,
     'print("{} {}".format(1))': /format\(\) has no argument for the field '\{\}'/,
+    'print("{} {0}".format(1))': /'\{\}' beside '\{0\}' is not supported/,
+    'print("{:{:{}}}".format(1, 5, 5))': /a format inside of the format of a format is not supported/,
+    'def f(x: tuple[int, int] | None) -> str:\n    return "%s" % x\nprint(f((1, 2)))':
+      /a value that can be a tuple or another one is not supported/,
     'print("%s %s" % 1)': /'%' needs one value for each conversion/,
     'print("%(a)s" % 1)': /the conversion '%\(' is not supported/,
     'print("%.3d" % 1)': /a precision for '%d' is not supported/,

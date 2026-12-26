@@ -5,13 +5,17 @@
  */
 export const LISTS = `
 def extend(items, more) -> None:
-    # A list first, since more can be items.
-    for each in list(more):
-        items.append(each)
+    if isinstance(more, list):
+        # The elements that it has now, since it can be items.
+        for place in range(len(more)):
+            items.append(more[place])
+    else:
+        for each in more:
+            items.append(each)
 
 def insert(items, place, value) -> None:
     last = len(items)
-    place = max(0, place + last) if place < 0 else place
+    place = _bound(place, last)
     items.append(value)
     while last > place:
         items[last] = items[last - 1]
@@ -19,10 +23,10 @@ def insert(items, place, value) -> None:
     items[last] = value
 
 def index(items, value, start=0, stop=9007199254740991) -> int:
-    place = max(0, start + len(items)) if start < 0 else start
-    if stop < 0:
-        stop += len(items)
-    while place < stop and place < len(items):
+    place = _bound(start, len(items))
+    end = _bound(stop, len(items))
+    # The comparison can run code that changes the list.
+    while place < end and place < len(items):
         if items[place] == value:
             return place
         place += 1
@@ -62,25 +66,25 @@ def _drop(items, start, stop) -> None:
 def _pop(items, place):
     if len(items) == 0:
         raise IndexError("pop from empty list")
-    if place < 0:
-        place += len(items)
-    if place < 0 or place >= len(items):
-        raise IndexError("pop index out of range")
+    place = _within(items, place, "pop index out of range")
     item = items[place]
     _drop(items, place, place + 1)
     return item
 
-def _delete(items, place) -> None:
+def _within(items, place, failure) -> int:
     if place < 0:
         place += len(items)
     if place < 0 or place >= len(items):
-        raise IndexError("list assignment index out of range")
+        raise IndexError(failure)
+    return place
+
+def _delete(items, place) -> None:
+    place = _within(items, place, "list assignment index out of range")
     _drop(items, place, place + 1)
 
 def _delete_part(items, start, stop) -> None:
-    size = len(items)
-    first = max(0, start + size) if start < 0 else min(start, size)
-    last = max(0, stop + size) if stop < 0 else min(stop, size)
+    first = _bound(start, len(items))
+    last = _bound(stop, len(items))
     if first < last:
         _drop(items, first, last)
 `;

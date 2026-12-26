@@ -95,16 +95,18 @@ type for all of them (`literals.ts`). None or an empty literal without another v
 
 The methods of `str` ([#9678](../../../plan/issues/9678-python-texts.md)) are Python code (`text-code.ts`): all but `casefold`, `encode`, `format_map`, `isidentifier`,
 `maketrans` and `translate`. `str.lower` and the others can be a `key` or the function of `map`. `title` and `capitalize` end the program for `ŉ`, `ǆ` and the Greek letters
-from U+1F80 on, whose title case is no capital letter.
+from U+1F80 on, whose title case is no capital letter. An argument whose type only the run knows gets Python's `TypeError` if the type is wrong
+(`text-arguments.ts`); one of a type that is known and wrong is refused. `int` and `float` of a text with digits other than 0 to 9, such as `"١٢"`, end the program.
 
 `textwrap` is our own code (`textwrap-code.ts`), since CPython's needs regular expressions: `wrap`, `fill`, `shorten`, `dedent` and `indent` with all their
-options, but not the class `TextWrapper`.
+options, but not the class `TextWrapper`. An `Any` of a wrong type raises `TypeError` or `AttributeError` with another text than in Python.
 
 ## Formats
 
 `f"{x:>8.2f}"`, `format`, `"{} {name}".format(…)`, `"%5.1f" % x` and `round` ([#9688](../../../plan/issues/9688-python-formats.md)) write a number from the digits of its exact value (`format-code.ts`), so
 they round as CPython does. The text in front of `.format` and `%` has to be a literal. Fields such as `{0.x}` and `{0[1]}`, `!a`, `%(name)s`, `%*d` and `%.3d` are not supported. `round` of a
-number beyond 2**53 - 1 without a second argument ends the program.
+number beyond 2**53 - 1 without a second argument ends the program. `{}` beside `{0}`, a format inside of the format of a format, and `%` with a value that can be a tuple
+or another one are refused.
 
 ## Any and json
 
@@ -112,7 +114,8 @@ number beyond 2**53 - 1 without a second argument ends the program.
 contains itself. What a program does with such a value without having asked for its type is Python code (`any-code.ts`), which asks while the program runs and raises
 what CPython raises. A method that lists and dictionaries both have, such as `pop`, needs `isinstance` in front. Known differences, all of which end the program with a report
 that no `except` takes: a value of another type where the program declares one (`name: str = data["name"]`), which Python lets pass; a slice of a
-dictionary, a key that is no `str`, `*=` for a list, and `%` behind a text. The text of a list that contains itself has no end here.
+dictionary, a key that is no `str`, a place or key in a list or dictionary with declared types, a slice from or to an `Any` that is no `int`, `sum` of an `Any` with other
+values than `int`, `*=` for a list, and `%` behind a text. The text of a list that contains itself has no end here.
 
 `json` is our own Python code (`json-code.ts`), since CPython's uses closures and regular expressions: `dumps` with `ensure_ascii`, `allow_nan`, `indent`, `separators` and `sort_keys`,
 `loads`, and `JSONDecodeError` with the messages of CPython 3.13. An `int` beyond 2**53 - 1, a character beyond U+FFFF and more than 1000 levels
@@ -141,6 +144,7 @@ leaves the statements as they are: a call that goes on runs through those around
 Refused: `yield` as a value or under `finally`, `except` or `else`; `Iterator[…]` as the type of a parameter, a variable
 or the result of another function; the text of an iterator. Known differences:
 
+- `StopIteration` out of a generator expression stays one, where Python raises `RuntimeError`.
 - `sum` of no `float` is `0.0`, where Python gives the `int` 0.
 - The order that `sorted` gives to values without a consistent order, such as `nan`, is another one.
 - `sorted` and `sort` ask `__lt__` for other pairs than CPython, and after an exception in `__lt__` the list is as before,

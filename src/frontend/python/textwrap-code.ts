@@ -53,44 +53,58 @@ def _wrapped(text, width, max_lines, ${PASSED}) -> list[str]:
     # The next chunk is the last one.
     chunks.reverse()
     while len(chunks) > 0:
-        line: list[str] = []
-        length = 0
         indent = subsequent_indent if len(lines) > 0 else initial_indent
         free = width - len(indent)
         if drop_whitespace and len(lines) > 0 and _is_blank(chunks[-1]):
             chunks.pop()
-        while len(chunks) > 0 and length + len(chunks[-1]) <= free:
-            length += len(chunks[-1])
-            line.append(chunks.pop())
-        if len(chunks) > 0 and len(chunks[-1]) > free:
-            space = 1 if free < 1 else free - length
-            if break_long_words and space > 0:
-                end = _break(chunks[-1], space, break_on_hyphens)
-                long = chunks.pop()
-                line.append(long[:end])
-                chunks.append(long[end:])
-                length += len(line[-1])
-            elif len(line) == 0:
-                line.append(chunks.pop())
-                length = len(line[-1])
+        line = _line(chunks, free, break_long_words, break_on_hyphens)
         if drop_whitespace and len(line) > 0 and _is_blank(line[-1]):
-            length -= len(line.pop())
+            line.pop()
         if len(line) == 0:
             continue
         is_last = len(chunks) == 0 or drop_whitespace and len(chunks) == 1 and _is_blank(chunks[0])
-        if len(lines) + 1 < most or is_last and length <= free:
+        if len(lines) + 1 < most or is_last and _length(line) <= free:
             lines.append(indent + "".join(line))
             continue
-        while len(line) > 0 and (_is_blank(line[-1]) or length + len(placeholder) > free):
-            length -= len(line.pop())
-        if len(line) > 0:
-            lines.append(indent + "".join(line) + placeholder)
-        elif len(lines) > 0 and len(lines[-1].rstrip()) + len(placeholder) <= width:
-            lines[-1] = lines[-1].rstrip() + placeholder
-        else:
-            lines.append(indent + placeholder.lstrip())
+        _end(lines, line, indent, width, placeholder)
         break
     return lines
+
+def _length(line) -> int:
+    length = 0
+    for chunk in line:
+        length += len(chunk)
+    return length
+
+def _line(chunks, free, break_long_words, break_on_hyphens) -> list[str]:
+    # Take the chunks for the next line, whose last one can be a part of a chunk.
+    line: list[str] = []
+    length = 0
+    while len(chunks) > 0 and length + len(chunks[-1]) <= free:
+        length += len(chunks[-1])
+        line.append(chunks.pop())
+    if len(chunks) > 0 and len(chunks[-1]) > free:
+        space = 1 if free < 1 else free - length
+        if break_long_words and space > 0:
+            end = _break(chunks[-1], space, break_on_hyphens)
+            long = chunks.pop()
+            line.append(long[:end])
+            chunks.append(long[end:])
+        elif len(line) == 0:
+            line.append(chunks.pop())
+    return line
+
+def _end(lines, line, indent, width, placeholder) -> None:
+    # The last line that there can be, with the placeholder for what does not fit.
+    length = _length(line)
+    while len(line) > 0 and (_is_blank(line[-1]) or len(indent) + length + len(placeholder) > width):
+        length -= len(line.pop())
+    if len(line) > 0:
+        lines.append(indent + "".join(line) + placeholder)
+    elif len(lines) > 0 and len(lines[-1].rstrip()) + len(placeholder) <= width:
+        lines[-1] = lines[-1].rstrip() + placeholder
+    else:
+        lines.append(indent + placeholder.lstrip())
 
 def _is_blank(text) -> bool:
     return text.strip() == ""

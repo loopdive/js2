@@ -96,7 +96,7 @@ def _float_sum(iterable, total):
         next_total = total + each
         lost += (total - next_total) + each if abs(total) >= abs(each) else (each - next_total) + total
         total = next_total
-    return total + lost if lost != 0.0 and abs(lost) <= 1.7976931348623157e308 else total
+    return total + lost if lost != 0.0 and not _is_infinite(abs(lost)) else total
 
 def _least(iterable, key=None, default=...):
     return _best(iterable, _is_less, "min() iterable argument is empty", key, default)

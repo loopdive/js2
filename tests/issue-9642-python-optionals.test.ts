@@ -36,6 +36,8 @@ it.each(["wasmgc", "linear"] as const)("knows where a value is not None on %s", 
     [`${F}while not (x is None or x > 3):\n        print(x + 1)\n        x = x + 1 if y else None\nf(2, 1)\nf(2, 0)`]:
       "3\n4\n3\n",
     [`${G}if x is not None:\n    g()\n    print(x)`]: "None\n",
+    // No box is ever made.
+    "x: int | None = None\nprint(x is None)": "True\n",
   };
   for (const [source, output] of Object.entries(programs))
     expect(await runPython(compilePython(source, { backend })), source).toMatchObject({ output, error: undefined });

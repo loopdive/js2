@@ -35,6 +35,20 @@ export function typeWithin(expression: Expression, type: ValueType): ValueType |
 export const typeBy = ({ builder }: PythonBody, lower: () => PythonValue): ValueType =>
   builder.dryRun(() => lower().type);
 
+/** The type for two values, one of which is None or empty, so that the other one says which it is; undefined for others. */
+export function typeOfOther(
+  body: PythonBody,
+  first: Expression,
+  second: Expression,
+  lower: (value: Expression) => PythonValue,
+): ValueType | undefined {
+  const isOpen = (value: Expression): boolean => value.kind === "none" || isEmpty(value);
+  const [open, other] = isOpen(first) ? [first, second] : [second, first];
+  if (!isOpen(open) || other.kind === "none") return undefined;
+  const type = typeBy(body, () => lower(other));
+  return open.kind !== "none" || isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
+}
+
 /** The type that holds each value of `types`, and None if `hasNone`; undefined if nothing says which one. */
 export function commonType(
   { module }: PythonBody,

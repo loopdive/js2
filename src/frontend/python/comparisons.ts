@@ -193,7 +193,7 @@ function orderedElements(
 ): IrValueId {
   const hasNoOrder = isInstanceValue(left) && left.type === right.type && !orderOf(left.type, operator);
   if (!hasNoOrder && !areUnlike(left.type, right.type)) return inOrder(body, operator, left, right, at);
-  raiseNoOrder(body, operator, left, right);
+  raiseNoOrder(body, operator, left, right, at);
   return truthConstant(body, false).id;
 }
 
@@ -227,11 +227,11 @@ function ordered(
   // Without `__gt__`, Python asks the right one whether it is less.
   const [asked, other] = operator === "<" ? [left, right] : [right, left];
   if (!isPresent(body, asked))
-    body.rarely(body.builder.emitRefIsNull(asked.id), () => raiseNoOrder(body, operator, left, right));
+    body.rarely(body.builder.emitRefIsNull(asked.id), () => raiseNoOrder(body, operator, left, right, at));
   return body.call(method, [present(body, asked), other], at)!.id;
 }
 
 /** Raise what Python raises for `left operator right` between values without an order. */
-function raiseNoOrder(body: PythonBody, operator: string, left: PythonValue, right: PythonValue): void {
-  body.runPrelude("_no_order", textConstant(body, operator), nameOfType(body, left), nameOfType(body, right));
+function raiseNoOrder(body: PythonBody, operator: string, left: PythonValue, right: PythonValue, at: Node): void {
+  body.runPrelude("_no_order", textConstant(body, operator), nameOfType(body, left, at), nameOfType(body, right, at));
 }

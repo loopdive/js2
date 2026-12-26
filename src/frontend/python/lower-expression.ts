@@ -13,7 +13,7 @@ import { comprehension, isGenerator } from "./comprehensions.js";
 import { indexed, indexType, joined, sliced, truth } from "./containers.js";
 import { textConstant, truthConstant } from "./constants.js";
 import { isListValue, newList } from "./lists.js";
-import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeBy, typeWithin } from "./literals.js";
+import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeOfOther, typeWithin } from "./literals.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided } from "./generic.js";
@@ -136,16 +136,14 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     if (known !== undefined) return lowerExpression(body, known ? whenTrue : whenFalse, expected);
     const arm = (value: Expression, outcome: boolean, type: ValueType | undefined) =>
       body.where(factsWhere(body, condition, outcome), () => lowerExpression(body, value, type));
-    let wanted = expected ?? withNone(body, [whenTrue, whenFalse], (each) => arm(each, each === whenTrue, undefined));
-    // An empty list has the type of the other value.
-    if (!wanted && whenTrue.kind === "list" && !whenTrue.elements.length)
-      wanted = typeBy(body, () => arm(whenFalse, false, undefined));
+    const wanted =
+      expected ?? typeOfOther(body, whenTrue, whenFalse, (each) => arm(each, each === whenTrue, undefined));
     return chosen(
       body,
       at,
       lowerCondition(body, condition),
       () => arm(whenTrue, true, wanted),
-      (type) => arm(whenFalse, false, expected ?? (isLiteral(whenFalse) ? type : undefined)),
+      (type) => arm(whenFalse, false, wanted ?? (isLiteral(whenFalse) ? type : undefined)),
     );
   },
   attribute: (body, at) => {
@@ -179,18 +177,6 @@ export function lowerExpression(body: PythonBody, expression: Expression, expect
   if (missing === NONE && isInstance(expected)) return none(body, expected);
   if (isOptional(expected) && missing === expected.nothing) return nothing(body, expected);
   return adapted(body, lower(body, expression, typeWithin(expression, expected)), expected);
-}
-
-/** The type that holds each of `values` if one of them is None and another one is not. */
-function withNone(
-  body: PythonBody,
-  values: readonly Expression[],
-  lower: (value: Expression) => PythonValue,
-): ValueType | undefined {
-  const other = values.find(({ kind }) => kind !== "none");
-  if (!other || values.every(({ kind }) => kind !== "none")) return undefined;
-  const type = typeBy(body, () => lower(other));
-  return isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
 }
 
 /** `value is None`, or the same for another nothing; undefined for a comparison of two values. */
@@ -343,7 +329,7 @@ function callNamed(
   const generic = module.generic(name);
   if (generic) {
     body.useOfCallee({ module, name }, at);
-    return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg));
+    return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
   }
   const own = module.function(name);
   if (own) return body.call(own, argumentsOf(body, at, name, own), at);
@@ -374,11 +360,13 @@ function callNamed(
   }
   const call = builtin(name);
   if (call) return call(body, args, at);
-  const inside = runtimeCall(body, name, args);
+  const inside = runtimeCall(body, name, args, at);
   if (inside) return inside;
   if (isOwnCode(module.name)) {
-    if (name === "_type_name") return nameOfType(body, args[0]!);
+    if (name === "_type_name") return nameOfType(body, args[0]!, at);
     const support = body.prelude.function(name);
+    const wrong = support?.parameters.findIndex((type, index) => type !== args[index]?.type) ?? -1;
+    if (wrong >= 0) refuse(`${name}() with a value of type ${args[wrong]?.type} is not supported`, at);
     if (support) return body.call(support, args, at);
   }
   return refuse(`the function '${name}' is not defined or not supported`, at);
@@ -408,7 +396,7 @@ function lowerAttributeCall(
   if (object.kind === "name" && body.module.imports.has(object.name) && !body.isOwnName(object.name)) {
     body.useOfModule(object.name, object);
     const generic = body.module.library(object.name)?.offered(name);
-    if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg));
+    if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
     refuseKeywords(at);
     const library = LIBRARY[object.name] ?? {};
     if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);

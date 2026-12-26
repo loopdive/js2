@@ -2,7 +2,7 @@
 /** `items.append(value)` and the other methods of lists, and `del items[place]`. */
 import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
-import { comprehension, isGenerator } from "./comprehensions.js";
+import { appendAll, isGenerator } from "./comprehensions.js";
 import { append, elementAt } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { callInstance } from "./generic.js";
@@ -33,6 +33,12 @@ export function callListMethod(
     append(body, list, body.value(value, type.element), at);
     return undefined;
   }
+  if (name === "extend") {
+    const [more, another] = at.args;
+    if (!more || another) return refuse("extend() takes one value", at);
+    extend(body, list, more);
+    return undefined;
+  }
   if (name === "pop" && !at.args.length) return popLast(body, list);
   const lists = body.module.library(LISTS_MODULE)!;
   const generic = name === "pop" ? lists.generic("_pop") : lists.offered(name);
@@ -40,17 +46,10 @@ export function callListMethod(
   // None is a value here, and none that decides which code a call gets.
   const args = boundArguments(name, generic.definition.parameters, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return list;
-    if (name === "extend") return valuesFor(body, list, arg);
     const isElement = arg.kind === "none" || (name === "insert" && arg === at.args[1]);
     return body.value(arg, isElement ? type.element : undefined);
   });
   return callInstance(body, generic, args, at);
-}
-
-/** The values of `more` for `list += more`. */
-export function valuesFor(body: PythonBody, list: ListValue, more: Expression): PythonValue {
-  if (isGenerator(more)) return comprehension(body, more);
-  return isLiteral(more) ? body.value(more, list.type) : lowerIterable(body, more);
 }
 
 function popLast(body: PythonBody, list: ListValue): PythonValue {
@@ -68,7 +67,13 @@ const runLists = (body: PythonBody, name: string, args: readonly PythonValue[], 
 
 /** `list += more` */
 export function extend(body: PythonBody, list: ListValue, more: Expression): void {
-  runLists(body, "extend", [list, valuesFor(body, list, more)], more);
+  // As in Python, the list grows with each value, which the code for the next one can see.
+  if (isGenerator(more)) {
+    appendAll(body, list, more);
+    return;
+  }
+  const values = isLiteral(more) ? body.value(more, list.type) : lowerIterable(body, more);
+  runLists(body, "extend", [list, values], more);
 }
 
 /** `del list[index]` */

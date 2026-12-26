@@ -59,6 +59,15 @@ Acceptance: programs, among them random ones and damaged JSON, print what CPytho
 - Where the frontend translates code only to learn its type, `IrFunctionBuilder.dryRun` leaves no allocation sites behind.
 - The programs `algorithms`, `classes` and `numbers` keep the same bytes on both backends.
 
+## Review (2026-12-26)
+
+Found by the review described in [#9678](9678-python-texts.md) and fixed:
+
+- `json.dumps(range(3))` wrote a list. A range is refused for our own modules.
+- A program that has a type like `int | None` and never a value of it stopped the compiler: the struct of the type had no place in the module (`program-sealed-classes.ts`).
+- A chain of `None if … else None if …` took twice as long to compile with each link. `typeOfOther` in `literals.ts` asks for the type once.
+- Limits that stay are in the README: an `Any` as a place, a key, a bound of a slice or in `sum` where the type of the value does not fit.
+
 ## Not in this issue
 
 - `Any` at the border to TypeScript, `del` for lists, format strings, `json.load` and `dump`, which need files.

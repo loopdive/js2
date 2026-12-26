@@ -10,7 +10,8 @@ it("refuses what it would not run as Python does", () => {
     'print("a"._next("a", 0, 1))': /the method '_next' of str is not supported/,
     'print("a".find(part="a"))': /find\(\) takes no argument by the name 'part'/,
     'print("a".strip("a", "b"))': /strip\(\) takes 2 arguments, not 3/,
-    'print("a".find(1))': /has no length/,
+    'print("a".find(1))': /a value of type int where a method of str takes a value of type str is not supported/,
+    'print("a".ljust(1.5))': /a value of type float where a method of str takes a value of type int is not supported/,
     "import textwrap\ntextwrap.TextWrapper()": /textwrap\.TextWrapper is not supported/,
     'import textwrap\ntextwrap.shorten("a", 3, max_lines=2)': /has no parameter 'max_lines'/,
   };
@@ -26,6 +27,7 @@ it.each(["wasmgc", "linear"] as const)("reports what ends a program with texts o
     'import json\njson.loads("1").upper()': "AttributeError: 'int' object has no attribute 'upper'",
     'import textwrap\ntextwrap.wrap("a", 0)': "ValueError: invalid width 0 (must be > 0)",
     'import textwrap\ntextwrap.wrap("a", 3, max_lines=1)': "ValueError: placeholder too large for max width",
+    'print(int("١٢"))': "TypeError: a number in digits other than 0 to 9 is not supported",
     'print("ǆ".title())': "TypeError: the title case of this letter is not supported",
   };
   for (const [source, error] of Object.entries(reports))

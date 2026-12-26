@@ -8,18 +8,18 @@ const LIMB = 10_000_000;
  */
 export const FORMATS = `
 def format(value, spec) -> str:
+    if spec == "":
+        return str(value)
     if value is None:
         raise TypeError("unsupported format string passed to NoneType.__format__")
     if isinstance(value, str):
         return _format_text(value, spec)
     if isinstance(value, bool):
-        return str(value) if spec == "" else _format_int(1 if value else 0, spec, "bool")
+        return _format_int(1 if value else 0, spec, "bool")
     if isinstance(value, int):
         return _format_int(value, spec, "int")
     if isinstance(value, float):
         return _format_float(value, spec, "float")
-    if spec == "":
-        return str(value)
     raise TypeError("unsupported format string passed to " + _type_name(value) + ".__format__")
 
 def _is_align(char) -> bool:
@@ -33,21 +33,48 @@ def _digits_from(spec, place) -> int:
 def _has(spec, place, char) -> bool:
     return place < len(spec) and spec[place] == char
 
+def _count(digits) -> int:
+    # The number, or -1 for none.
+    size = digits.lstrip("0")
+    if len(size) > 19 or len(size) == 19 and size > "9223372036854775807":
+        raise ValueError("Too many decimal digits in format string")
+    return int(digits) if digits != "" else -1
+
+def _shown(code) -> str:
+    number = ord(code)
+    return code if 32 < number < 128 else "\\\\x" + _in_base(number, 16)
+
+def _alignment(spec, align) -> tuple[str, str, bool, int]:
+    # [[fill]align], and the place behind it.
+    if len(spec) > 1 and _is_align(spec[1]):
+        return spec[0], spec[1], True, 2
+    if len(spec) > 0 and _is_align(spec[0]):
+        return "", spec[0], True, 1
+    return "", align, False, 0
+
+def _counts(spec, place) -> tuple[int, str, int, int]:
+    # [width][,_][.precision], and the place behind it.
+    end = _digits_from(spec, place)
+    width = _count(spec[place:end])
+    group = ""
+    if _has(spec, end, ",") or _has(spec, end, "_"):
+        group = spec[end]
+        end += 1
+        if _has(spec, end, "_" if group == "," else ","):
+            raise ValueError("Cannot specify both ',' and '_'.")
+    if not _has(spec, end, "."):
+        return width, group, -1, end
+    place = end + 1
+    end = _digits_from(spec, place)
+    precision = _count(spec[place:end])
+    if precision < 0:
+        raise ValueError("Format specifier missing precision")
+    return width, group, precision, end
+
 def _parts(spec, align, code, type) -> tuple[str, str, str, bool, bool, int, str, int, str]:
     # [[fill]align][sign][z][#][0][width][,_][.precision][code]; align and code are what stands for none.
-    place = 0
-    fill = ""
     is_number = align == ">"
-    has_align = True
-    if len(spec) > 1 and _is_align(spec[1]):
-        fill = spec[0]
-        align = spec[1]
-        place = 2
-    elif len(spec) > 0 and _is_align(spec[0]):
-        align = spec[0]
-        place = 1
-    else:
-        has_align = False
+    fill, align, has_align, place = _alignment(spec, align)
     sign = ""
     if place < len(spec) and spec[place] in "+- ":
         sign = spec[place]
@@ -63,32 +90,17 @@ def _parts(spec, align, code, type) -> tuple[str, str, str, bool, bool, int, str
         if is_number and not has_align:
             align = "="
         place += 1
-    end = _digits_from(spec, place)
-    width = int(spec[place:end]) if end > place else -1
-    place = end
-    group = ""
-    if _has(spec, place, ",") or _has(spec, place, "_"):
-        group = spec[place]
-        place += 1
-        if _has(spec, place, "_") or group == "_" and _has(spec, place, ","):
-            raise ValueError("Cannot specify both ',' and '_'.")
-    precision = -1
-    if _has(spec, place, "."):
-        end = _digits_from(spec, place + 1)
-        if end == place + 1:
-            raise ValueError("Format specifier missing precision")
-        precision = int(spec[place + 1:end])
-        place = end
+    width, group, precision, place = _counts(spec, place)
     if place + 1 < len(spec):
         raise ValueError("Invalid format specifier '" + spec + "' for object of type '" + type + "'")
     if place < len(spec):
         code = spec[place]
     if group != "" and code not in "deEfFgG%" and not (group == "_" and code in "boxX"):
-        raise ValueError(f"Cannot specify '{group}' with '{code}'.")
+        raise ValueError(f"Cannot specify '{group}' with '{_shown(code)}'.")
     return " " if fill == "" else fill, align, sign, drops_sign, is_alternate, width, group, precision, code
 
 def _unknown_code(code, type) -> None:
-    raise ValueError(f"Unknown format code '{code}' for object of type '{type}'")
+    raise ValueError(f"Unknown format code '{_shown(code)}' for object of type '{type}'")
 
 def _placed(text, fill, align, width) -> str:
     free = max(0, width - len(text))
@@ -96,8 +108,6 @@ def _placed(text, fill, align, width) -> str:
     return _repeated_text(fill, left) + text + _repeated_text(fill, free - left)
 
 def _format_text(text, spec) -> str:
-    if spec == "":
-        return text
     fill, align, sign, drops_sign, is_alternate, width, group, precision, code = _parts(spec, "<", "s", "str")
     if code != "s":
         _unknown_code(code, "str")
@@ -127,7 +137,7 @@ def _grouped(digits, group, size, width) -> str:
         place -= 1
     return text
 
-def _number(front, digits, rest, fill, align, width, group, size) -> str:
+def _aligned(front, digits, rest, fill, align, width, group, size) -> str:
     # front: the sign and the prefix; digits: those in front of the point, if the number has any.
     if align == "=":
         free = width - len(front) - len(rest)
@@ -140,8 +150,6 @@ def _signed(is_negative, sign) -> str:
     return "-" if is_negative else "" if sign == "-" else sign
 
 def _format_int(value, spec, type) -> str:
-    if spec == "":
-        return str(value)
     fill, align, sign, drops_sign, is_alternate, width, group, precision, code = _parts(spec, ">", "d", type)
     if code in "eEfFgG%":
         return _format_float(float(value), spec, type)
@@ -156,17 +164,20 @@ def _format_int(value, spec, type) -> str:
             raise ValueError("Sign not allowed with integer format specifier 'c'")
         if is_alternate:
             raise ValueError("Alternate form (#) not allowed with integer format specifier 'c'")
-        if value < 0 or value > 1114111:
-            raise OverflowError("%c arg not in range(0x110000)")
-        return _number("", "", chr(value), fill, align, width, group, 3)
+        return _aligned("", "", _character_of(value), fill, align, width, group, 3)
     size = abs(value)
     front = _signed(value < 0, sign)
     if code == "d" or code == "n":
-        return _number(front, str(size), "", fill, align, width, group, 3)
+        return _aligned(front, str(size), "", fill, align, width, group, 3)
     digits = _in_base(size, 2 if code == "b" else 8 if code == "o" else 16)
     if code == "X":
         digits = digits.upper()
-    return _number(front + ("0" + code if is_alternate else ""), digits, "", fill, align, width, group, 4)
+    return _aligned(front + ("0" + code if is_alternate else ""), digits, "", fill, align, width, group, 4)
+
+def _character_of(code) -> str:
+    if code < 0 or code > 1114111:
+        raise OverflowError("%c arg not in range(0x110000)")
+    return chr(code)
 
 def _in_base(value, base) -> str:
     digits = ""
@@ -176,11 +187,11 @@ def _in_base(value, base) -> str:
     return _hex(value) + digits
 
 def _format_float(value, spec, type) -> str:
-    if spec == "":
-        return str(value)
     fill, align, sign, drops_sign, is_alternate, width, group, precision, code = _parts(spec, ">", "", type)
     if code not in "eEfFgG%n":
         _unknown_code(code, type)
+    if precision > 2147483647:
+        raise ValueError("precision too big")
     size = _size(value) * (100.0 if code == "%" else 1.0)
     text = _text_of_size(size, code.lower(), precision, is_alternate)
     is_negative = value == value and _with_sign(1.0, value) < 0.0
@@ -192,12 +203,12 @@ def _format_float(value, spec, type) -> str:
     elif "E" <= code <= "G":
         text = text.upper()
     end = _digits_from(text, 0)
-    return _number(_signed(is_negative, sign), text[:end], text[end:], fill, align, width, group, 3)
+    return _aligned(_signed(is_negative, sign), text[:end], text[end:], fill, align, width, group, 3)
 
 def _text_of_size(size, code, precision, is_alternate) -> str:
     if size != size:
         return "nan"
-    if size > 1.7976931348623157e308:
+    if _is_infinite(size):
         return "inf"
     if code == "" and precision < 0:
         text = str(size)
@@ -321,17 +332,17 @@ def _round_int(value, places) -> int:
 
 def _round_float(value, places) -> float:
     size = _size(value)
-    if value != value or size > 1.7976931348623157e308 or places > 323:
+    if value != value or _is_infinite(size) or places > 323:
         return value
     digits, behind = _exact(size)
     digits = digits.rjust(behind + 1, "0")
     digits = _rounded(digits, len(digits) - behind + places)
     result = _number_of(digits + "e" + str(-places)) if digits != "" else 0.0
-    if result > 1.7976931348623157e308:
+    if _is_infinite(result):
         raise OverflowError("rounded value too large to represent")
     return _with_sign(result, value)
 
-def _to_int(value, code) -> int:
+def _int_for(value, code) -> int:
     # What %d and its like take.
     if isinstance(value, bool):
         return 1 if value else 0
@@ -343,7 +354,7 @@ def _to_int(value, code) -> int:
         raise TypeError("%" + code + " format: a real number is required, not " + _type_name(value))
     raise TypeError("%" + code + " format: an integer is required, not " + _type_name(value))
 
-def _to_float(value) -> float:
+def _float_for(value) -> float:
     # What %f and its like take.
     if isinstance(value, float):
         return value
@@ -353,16 +364,13 @@ def _to_float(value) -> float:
         return float(value)
     raise TypeError("must be real number, not " + _type_name(value))
 
-def _to_character(value) -> str:
+def _character_for(value) -> str:
     if isinstance(value, str):
-        if len(value) != 1:
-            raise TypeError("%c requires an int or a unicode character, not a string of length " + str(len(value)))
-        return value
-    if isinstance(value, bool):
-        return chr(1) if value else chr(0)
-    if isinstance(value, int):
-        if value < 0 or value > 1114111:
-            raise OverflowError("%c arg not in range(0x110000)")
-        return chr(value)
-    raise TypeError("%c requires an int or a unicode character, not " + _type_name(value))
+        if len(value) == 1:
+            return value
+    elif isinstance(value, bool):
+        return _character_of(1 if value else 0)
+    elif isinstance(value, int):
+        return _character_of(value)
+    raise TypeError("%c requires int or char")
 `;

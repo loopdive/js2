@@ -45,6 +45,15 @@ Acceptance: random programs print what CPython 3.13 prints on both backends or a
 
 - The evaluator's own reading of `%` templates moved to `percent.ts`, which typed programs use too.
 
+## Review (2026-12-26)
+
+Found by the review described in [#9678](9678-python-texts.md) and fixed:
+
+- `{}` beside `{0}`, a format inside of the format of a format, and `%` with a value that can be a tuple were accepted. They are refused.
+- None with a format that is empty when the program runs raised an exception.
+- The messages for characters outside of ASCII, `__`, `%c`, and sizes with too many digits are CPython's now.
+- The function that reads a format is three functions, and the nested choice of what `%` makes of a value is a table.
+
 ## Not in this issue
 
 - Fields with attributes or indexes, `%(name)s`, `__format__` of classes, `string.Template`.

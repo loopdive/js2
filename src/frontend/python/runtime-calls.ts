@@ -7,6 +7,8 @@ import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { BORDERS } from "./characters.js";
 import { isOwnCode } from "./library.js";
+import { refuse } from "./diagnostics.js";
+import type { Node } from "./syntax.js";
 import { EXTERNREF, F64, I32, irTypeOf, STRING, type ValueType } from "./types.js";
 
 /** The shortest text that reads back as the number, as JavaScript writes it. */
@@ -145,9 +147,32 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
   }),
 };
 
-/** What the call of `name` in the frontend's own Python stands for; undefined for any other code and any other name. */
-export function runtimeCall(body: PythonBody, name: string, args: readonly PythonValue[]): PythonValue | undefined {
+/** How many texts a call takes, in front of its numbers. */
+const TEXTS: Readonly<Record<string, number>> = {
+  _code: 1,
+  _code_at: 1,
+  _number_of: 1,
+  _index_of: 2,
+  _last_index_of: 2,
+  _repeat: 1,
+  _starts_with: 2,
+  _part_of: 1,
+  _lower: 1,
+  _upper: 1,
+};
+
+/** What the call `at` of `name` in the frontend's own Python stands for; undefined for any other code and any other name. */
+export function runtimeCall(
+  body: PythonBody,
+  name: string,
+  args: readonly PythonValue[],
+  at: Node,
+): PythonValue | undefined {
   if (!(body.module.isPrelude || isOwnCode(body.module.name)) || !Object.hasOwn(RUNTIME_CALLS, name)) return undefined;
+  args.forEach(({ type }, index) => {
+    const isWanted = index < (TEXTS[name] ?? 0) ? type === "str" : type === "int" || type === "float";
+    if (!isWanted) refuse(`${name}() with a value of type ${type} is not supported`, at);
+  });
   return RUNTIME_CALLS[name]!(
     body,
     args.map(({ id }) => id),

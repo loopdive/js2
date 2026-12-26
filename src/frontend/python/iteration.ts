@@ -9,9 +9,10 @@ import { callGeneric, callInstance } from "./generic.js";
 import { advance, current, elementOf, isIteratorValue, type IteratorValue } from "./iterators.js";
 import { isInstance } from "./classes.js";
 import { boxed, isOptional } from "./optionals.js";
-import { ITERABLES_MODULE } from "./library.js";
+import { isOwnCode, ITERABLES_MODULE } from "./library.js";
 import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
 import { isEmpty } from "./literals.js";
+import type { PythonModule } from "./module.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { irTypeOf, isList, listOf } from "./types.js";
 
@@ -27,7 +28,7 @@ export function iteratorOf(body: PythonBody, value: PythonValue, at: Node): Iter
 }
 
 /** The value of `expression` for code that takes its values once: a range is an iterator here. */
-function lowerOnce(body: PythonBody, expression: Expression): PythonValue {
+export function lowerOnce(body: PythonBody, expression: Expression): PythonValue {
   const range = callOf(body, expression, "range");
   return range ? iteratorOfRange(body, range, "_range") : body.value(iterated(expression));
 }
@@ -41,9 +42,12 @@ export function lowerIterable(body: PythonBody, expression: Expression): PythonV
 const iteratorOfRange = (body: PythonBody, range: ExpressionOf<"call">, name: string): PythonValue =>
   callInstance(body, iterables(body).generic(name)!, rangeArguments(body, range), range)!;
 
-/** The value of `expression` for the code of a module of the library: a range, which no code can change, is a list there. */
-export function lowerForLibrary(body: PythonBody, expression: Expression): PythonValue {
-  const range = callOf(body, expression, "range");
+/**
+ * The value of `expression` for the code of a module of the library. A range, which no code can change, is a list there,
+ * except for our own code, which would show what it is.
+ */
+export function lowerForLibrary(body: PythonBody, expression: Expression, module: PythonModule): PythonValue {
+  const range = isOwnCode(module.name) ? undefined : callOf(body, expression, "range");
   if (!range) return body.value(expression, isEmpty(expression) ? body.module.any : undefined);
   return callInstance(body, iterables(body).generic("list")!, [iteratorOfRange(body, range, "_range")], range)!;
 }

@@ -45,6 +45,15 @@ export function sealedClasses(
   return [...found.values()];
 }
 
+/** Whether a body has a reference to an instance, which can also be of a class that no body names. */
+function hasReferences(functions: readonly PreparedIrFunction[]): boolean {
+  let isFound = false;
+  forEachInstr(functions, ({ resultType: type }) => {
+    isFound ||= type?.kind === "val" && type.typeRef?.binding.kind === "class";
+  });
+  return isFound;
+}
+
 /** The places that make an instance of a constructor. One without a prototype is undefined (`sealed-values.ts`). */
 export function sealedAllocations(functions: readonly PreparedIrFunction[]): number {
   let count = 0;
@@ -93,24 +102,33 @@ export function reserveSealedClasses(
   tx: PhysicalModuleReservations,
   types: readonly TypeDef[],
   classes: readonly PhysicalSealedClass[],
+  functions: readonly PreparedIrFunction[],
   stringType: ValType | undefined,
   vectorType: (type: IrType) => ValType | undefined,
-): SealedClassTypes | undefined {
-  if (!classes.length) return undefined;
+): SealedClassTypes {
   const shapes = classes.map((row) => row.shape);
   const depthOf = twinDepths(shapes);
   const copiesOf = new Map<IrClassId | undefined, number>();
   for (const { classId, parent } of shapes)
     copiesOf.set(parent?.classId, Math.max(copiesOf.get(parent?.classId) ?? 0, depthOf.get(classId)!));
-  const root = indexPhysicalTypes(types).entries.length;
+  const nextIndex = (): number => indexPhysicalTypes(types).entries.length;
+  const root = nextIndex();
   const indexOf = new Map<IrClassId, number>();
   let next = root;
   for (const { classId } of shapes) {
     indexOf.set(classId, next);
     next += 1 + (copiesOf.get(classId) ?? 0);
   }
-  /** That of a class no body names is the header's: it has no instance, so a slot of it only ever holds null. */
-  const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? root;
+  /** The struct for a class no body names, which has no instance: a slot of it only ever holds null. */
+  let empty = shapes.length ? root : undefined;
+  const reserveEmpty = (): number => {
+    const index = nextIndex();
+    tx.reserveType("physical:sealed-class:none", { kind: "struct", name: "none", fields: [] });
+    return index;
+  };
+  const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? (empty ??= reserveEmpty());
+  // Signatures ask before the bodies are filled, which is too late for a new type.
+  if (!shapes.length && hasReferences(functions)) empty = reserveEmpty();
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;
     const vector = vectorType(type);

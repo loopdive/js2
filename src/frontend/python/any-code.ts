@@ -38,13 +38,13 @@ def ${name}(left, right) -> bool:
 /** What `+` and the others do for texts and lists, before the message for what they do not do. */
 const OF_SEQUENCES: Readonly<Record<string, string>> = {
   "+": `
+    if isinstance(left, str) and isinstance(right, str):
+        return left + right
+    if isinstance(left, list) and isinstance(right, list):
+        return _joined(left, right)
     if isinstance(left, str):
-        if isinstance(right, str):
-            return left + right
         raise TypeError('can only concatenate str (not "' + _type_name(right) + '") to str')
     if isinstance(left, list):
-        if isinstance(right, list):
-            return _joined(left, right)
         raise TypeError('can only concatenate list (not "' + _type_name(right) + '") to list')`,
   "*": `
     if isinstance(left, (str, list)) and isinstance(right, int):
@@ -67,6 +67,20 @@ def ${name}(left, right) -> Any:
     if isinstance(left, (int, float)) and isinstance(right, (int, float)):
         return _number(left) ${operator} _number(right)${OF_SEQUENCES[operator] ?? ""}
     raise TypeError("unsupported operand type(s) for ${operator}: '" + _type_name(left) + "' and '" + _type_name(right) + "'")
+`;
+
+/** `value` as one of the type that has the method, by the names of the functions. */
+const WITH_METHODS: Readonly<Record<string, readonly [test: string, type: string]>> = {
+  _dict_with: ["dict", "dict[str, Any]"],
+  _list_with: ["list", "list[Any]"],
+  _text_with: ["str", "str"],
+};
+
+const withMethods = ([name, [test, type]]: readonly [string, readonly [string, string]]): string => `
+def ${name}(value, method) -> ${type}:
+    if isinstance(value, ${test}):
+        return value
+    raise AttributeError("'" + _type_name(value) + "' object has no attribute '" + method + "'")
 `;
 
 export const ANY = `
@@ -199,7 +213,9 @@ def _add_to(value, more) -> Any:
     # value += more
     if not isinstance(value, list):
         return _sum(value, more)
-    if isinstance(more, (list, dict, str)):
+    if isinstance(more, list):
+        value.extend(more)
+    elif isinstance(more, (dict, str)):
         value.extend(_each(more))
     elif more is None or isinstance(more, (int, float)):
         raise TypeError("'" + _type_name(more) + "' object is not iterable")
@@ -212,20 +228,33 @@ def _multiply_by(value, count) -> Any:
         _unsupported("'*=' on a list, which changes it in place,")
     return _product(value, count)
 
-def _dict_with(value, method) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
-    raise AttributeError("'" + _type_name(value) + "' object has no attribute '" + method + "'")
-
-def _list_with(value, method) -> list[Any]:
-    if isinstance(value, list):
-        return value
-    raise AttributeError("'" + _type_name(value) + "' object has no attribute '" + method + "'")
-
-def _text_with(value, method) -> str:
+def _text_for(value, message, none) -> str:
+    # The argument of a method of texts; message has "?" for its type, and none is the name of None there.
     if isinstance(value, str):
         return value
-    raise AttributeError("'" + _type_name(value) + "' object has no attribute '" + method + "'")
+    raise TypeError(message.replace("?", none if value is None else _type_name(value)))
+
+def _text_or_none_for(value, message, none) -> str | None:
+    if value is None:
+        return None
+    return _text_for(value, message, none)
+
+def _int_for(value) -> int:
+    if isinstance(value, int):
+        return _whole(value)
+    raise TypeError("'" + _type_name(value) + "' object cannot be interpreted as an integer")
+
+def _place_or_none_for(value) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return _whole(value)
+    raise TypeError("slice indices must be integers or None or have an __index__ method")
+
+def _iterate_to_join(value):
+    if not isinstance(value, (list, dict, str)):
+        raise TypeError("can only join an iterable")
+    return _each(value)
 
 def _iterate(value):
     if not isinstance(value, (list, dict, str)):
@@ -248,17 +277,14 @@ def _listed(value) -> list[Any]:
     return list(_each(value))
 
 def _joined(left, right) -> list[Any]:
+    # One of them can have elements of another type.
     items: list[Any] = []
-    for each in left:
-        items.append(each)
-    for each in right:
-        items.append(each)
+    items.extend(left)
+    items.extend(right)
     return items
 
 def _repeated(value, count) -> Any:
     if isinstance(value, list):
         return value * count
-    if isinstance(value, str):
-        return value * count
-    return None
-${[...Object.entries(ORDERS).map(inOrder), ...Object.entries(SUMS).map(calculated)].join("")}`;
+    return _text(value) * count
+${[...Object.entries(ORDERS).map(inOrder), ...Object.entries(SUMS).map(calculated), ...Object.entries(WITH_METHODS).map(withMethods)].join("")}`;

@@ -108,11 +108,14 @@ def _float_modulo(left: float, right: float) -> float:
         return _with_sign(0.0, right)
     return rest + right if (right < 0.0) != (rest < 0.0) else rest
 
+def _is_infinite(size: float) -> bool:
+    return size > 1.7976931348623157e308
+
 def _int_of_float(value: float) -> int:
     if value != value:
         raise ValueError("cannot convert float NaN to integer")
     if _size(value) > 9007199254740991.0:
-        if _size(value) > 1.7976931348623157e308:
+        if _is_infinite(_size(value)):
             raise OverflowError("cannot convert float infinity to integer")
         _overflow()
     return _whole(value) + 0
@@ -132,7 +135,7 @@ def _float_text(value: float) -> str:
         return "nan"
     sign = "-" if _with_sign(1.0, value) < 0.0 else ""
     size = _size(value)
-    if size > 1.7976931348623157e308:
+    if _is_infinite(size):
         return sign + "inf"
     text = _number_text(size)
     if size == 0.0 or 1e-4 <= size < 1e16:
@@ -311,10 +314,16 @@ def _digits_end(text: str, start: int) -> int:
 def _after_sign(text: str, start: int) -> int:
     return start + 1 if start < len(text) and (text[start] == "-" or text[start] == "+") else start
 
+def _require_ascii_digits(text: str) -> None:
+    for place in range(len(text)):
+        if _code_at(text, place) > 127 and _has_property(_code_at(text, place), _decimal()):
+            _unsupported("a number in digits other than 0 to 9")
+
 def _int_of_text(text: str) -> int:
     digits = _strip(text)
     start = _after_sign(digits, 0)
     if start == len(digits) or _digits_end(digits, start) != len(digits):
+        _require_ascii_digits(digits)
         raise ValueError("invalid literal for int() with base 10: " + repr(text))
     number = 0
     for place in range(start, len(digits)):
@@ -343,6 +352,7 @@ def _float_of_text(text: str) -> float:
         if place == exponent:
             count = 0
     if count == 0 or place != size:
+        _require_ascii_digits(digits)
         raise ValueError("could not convert string to float: " + repr(text))
     return _number_of(_without_underscores(digits))
 

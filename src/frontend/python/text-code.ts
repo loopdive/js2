@@ -30,9 +30,7 @@ def _from(start, size) -> int:
     return max(0, start + size) if start < 0 else start
 
 def _to(stop, size) -> int:
-    if stop is None:
-        return size
-    return max(0, stop + size) if stop < 0 else min(stop, size)
+    return size if stop is None else _bound(stop, size)
 
 def _next(text, part, start, stop) -> int:
     # The first place of part from start on that ends before stop, or -1.
@@ -250,7 +248,7 @@ def rstrip(text, characters=None) -> str:
     return _part_of(text, 0, stop)
 
 def strip(text, characters=None) -> str:
-    return lstrip(rstrip(text, characters), characters)
+    return _strip(text) if characters is None else lstrip(rstrip(text, characters), characters)
 
 def _padding(count, fill) -> str:
     if len(fill) != 1:

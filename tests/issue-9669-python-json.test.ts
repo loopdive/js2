@@ -13,6 +13,7 @@ it("refuses what it would not run as Python does", () => {
     [`${J}json.dump(1, 2)`]: /json\.dump is not supported/,
     [`${J}json._write(1)`]: /json\._write is not supported/,
     "from json import _write": /json\._write is not supported/,
+    [`${J}json.dumps(range(3))`]: /the function 'range' is not defined or not supported/,
     [`${J}json.dumps(1, default=str)`]: /has no parameter 'default'/,
     [`${J}raise json.JSONDecodeError("a", "b", 0)`]: /json\.JSONDecodeError is not supported/,
     [`${X}x.pop("a")`]: /'pop' of an Any needs a question for the type/,

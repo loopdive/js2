@@ -38,6 +38,13 @@ Acceptance: random programs print what CPython 3.13 prints on both backends or a
 
 - The table of list methods in `containers.ts` and the special cases in `lowerAttributeCall` are gone, as are `_insert` and `_reverse` in the prelude.
 
+## Review (2026-12-26)
+
+Found by the review described in [#9678](9678-python-texts.md) and fixed:
+
+- `extend` and `+=` took all values before the first one was appended. A generator that looks at the list sees it grow now, as in CPython, and a list is appended without a copy.
+- One function bounds all places (`_bound` of the prelude), and `pop` and `del` share their check.
+
 ## Not in this issue
 
 - `*=` on lists, slices with a step, assignment to a slice.

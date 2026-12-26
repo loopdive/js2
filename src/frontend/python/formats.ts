@@ -8,8 +8,11 @@ import { formatParts } from "./expressions.js";
 import { FORMATS_MODULE } from "./library.js";
 import { type Conversion, percentParts } from "./percent.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
+import { isOptional } from "./optionals.js";
 import { reprOf, textOf } from "./texts.js";
-import { elementsOf, isTupleValue } from "./tuples.js";
+import { elementsOf, isTuple, isTupleValue } from "./tuples.js";
+import type { ValueType } from "./types.js";
+import { isUnion } from "./unions.js";
 
 /** Call the function `name` of `format-code.ts`. */
 export const askFormats = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue =>
@@ -27,17 +30,21 @@ export function formattedText(
     body,
     parts.map((part) => {
       if (part.kind !== "formatted") return textOf(body, lower(part), part);
-      const { conversion, spec } = part;
+      const { conversion } = part;
       const given = lower(part.value);
       if (conversion && conversion !== "r" && conversion !== "s")
         refuse(`the conversion '!${conversion}' is not supported`, part);
       const value = conversion ? text((conversion === "r" ? reprOf : textOf)(body, given, part)) : given;
-      const inside = (spec as ExpressionOf<"format">).parts;
+      const inside = insideOf(part);
       if (!inside.length) return textOf(body, value, part);
       return askFormats(body, "format", [value, formattedText(body, inside, lower)], part).id;
     }),
   );
 }
+
+/** The values that the format of `part` has inside. */
+const insideOf = (part: Expression): readonly Expression[] =>
+  part.kind === "formatted" ? (part.spec as ExpressionOf<"format">).parts : [];
 
 /** The call `at` of the method `format` of the text `template`. */
 export function callFormat(body: PythonBody, template: string, at: ExpressionOf<"call">): PythonValue {
@@ -45,19 +52,30 @@ export function callFormat(body: PythonBody, template: string, at: ExpressionOf<
   const values = new Map<Expression, PythonValue>();
   for (const arg of [...at.args, ...at.keywords.map(({ value }) => value)]) values.set(arg, body.value(arg));
   let next = 0;
+  let hasNumbers = false;
   const argument = (field: string): Expression => {
     if (field && !/^\w+$/.test(field)) refuse(`the field '{${field}}' is not supported`, at);
     const named = at.keywords.find(({ name }) => name === field)?.value;
-    const found = named ?? at.args[field ? Number(field) : next++];
+    if (named) return named;
+    hasNumbers ||= !!field;
+    const found = at.args[field ? Number(field) : next++];
+    if (hasNumbers && next) refuse("a format with '{}' beside '{0}' is not supported", at);
     return found ?? refuse(`format() has no argument for the field '{${field}}'`, at);
   };
   const parts = formatParts(template, true, at.position, argument);
+  if (parts.some((part) => insideOf(part).some((each) => insideOf(each).length)))
+    refuse("a format inside of the format of a format is not supported", at);
   return formattedText(body, parts, (value) => values.get(value) ?? body.value(value));
 }
+
+/** Whether only the run knows if a value of `type` is a tuple. */
+const canBeTuple = (type: ValueType): boolean =>
+  isOptional(type) ? isTuple(type.element) || canBeTuple(type.element) : isUnion(type) && type.arms.some(isTuple);
 
 /** `template % value` */
 export function percentFormatted(body: PythonBody, template: string, value: PythonValue, at: Node): PythonValue {
   const parts = percentParts(template, at);
+  if (canBeTuple(value.type)) refuse("'%' with a value that can be a tuple or another one is not supported", at);
   const values = isTupleValue(value) ? value.type.elements.map((_, index) => elementsOf(body, value)(index)) : [value];
   if (parts.filter((part) => typeof part !== "string").length !== values.length)
     refuse("'%' needs one value for each conversion in the text", at);
@@ -69,17 +87,20 @@ export function percentFormatted(body: PythonBody, template: string, value: Pyth
   );
 }
 
+type Given = (body: PythonBody, value: PythonValue, code: string, at: Node) => PythonValue;
+const intFor: Given = (body, value, code, at) => askFormats(body, "_int_for", [value, textConstant(body, code)], at);
+const floatFor: Given = (body, value, _, at) => askFormats(body, "_float_for", [value], at);
+
+/** What the conversion with this letter makes of a value first; the others take a `float`. */
+const GIVEN: Readonly<Record<string, Given>> = {
+  s: (body, value, _, at) => text(textOf(body, value, at)),
+  r: (body, value, _, at) => text(reprOf(body, value, at)),
+  c: (body, value, _, at) => askFormats(body, "_character_for", [value], at),
+  ...Object.fromEntries([..."diuoxX"].map((code) => [code, intFor])),
+};
+
 function converted(body: PythonBody, { code, spec }: Conversion, value: PythonValue, at: Node): PythonValue["id"] {
   if (code === "a") refuse("the conversion '%a' is not supported", at);
-  const given =
-    code === "s"
-      ? text(textOf(body, value, at))
-      : code === "r"
-        ? text(reprOf(body, value, at))
-        : code === "c"
-          ? askFormats(body, "_to_character", [value], at)
-          : "diuoxX".includes(code)
-            ? askFormats(body, "_to_int", [value, textConstant(body, code)], at)
-            : askFormats(body, "_to_float", [value], at);
+  const given = (GIVEN[code] ?? floatFor)(body, value, code, at);
   return spec ? askFormats(body, "format", [given, textConstant(body, spec)], at).id : given.id;
 }

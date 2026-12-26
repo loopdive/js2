@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `[element for target in iterable if condition]`, a loop that fills a new list. */
-import type { PythonBody, PythonValue } from "./body.js";
+import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { append } from "./containers.js";
 import { type DictType, isDict, newDict, setItem } from "./dictionaries.js";
 import { newList } from "./lists.js";
@@ -35,6 +35,15 @@ export function quantified(body: PythonBody, { element, clauses }: Comprehension
   );
   builder.emitLabeledBlock({ label, body: loops });
   return { type: "bool", id: builder.emitSlotReadAs(slot, irTypeOf("bool")) };
+}
+
+/** Append each value of a generator to `list` as soon as it is there. */
+export function appendAll(body: PythonBody, list: ListValue, { element, clauses }: Comprehension): void {
+  const { builder } = body;
+  const loops = builder.collectBodyInstrs(() =>
+    forClauses(body, clauses, () => append(body, list, body.value(element, list.type.element), element)),
+  );
+  builder.emitLabeledBlock({ label: builder.freshLoopLabel(), body: loops });
 }
 
 /** The list or the dictionary that `at` makes; a list also for what takes all values of a generator before any other code runs. */
