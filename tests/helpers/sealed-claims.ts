@@ -155,7 +155,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const keep = (maker: SealedConstructor, what: string, value: unknown): void => {
     if (!kept.has(maker)) kept.set(maker, new Map());
     const own = kept.get(maker)!;
-    if (own.has(what) && !Object.is(own.get(what), value)) wrong.add(`${maker.layout.name}.${what} changes`);
+    const before = own.get(what);
+    // (#9454) What is not there yet can come later, where the facts say so.
+    const isStored = before === undefined && maker.kept.get(what.slice("prototype.".length))?.types.has("undefined");
+    if (own.has(what) && !isStored && !Object.is(before, value)) wrong.add(`${maker.layout.name}.${what} changes`);
     own.set(what, value);
   };
   /** Whether `value` is the function: the first check that its text holds is its own. */
@@ -167,7 +170,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     called++;
     const maker = call.access && made.get(receivers.get(call.access) as object);
     const target = call.targets.find((each) => !call.access || each.receivers.includes(maker!));
-    const isRight = target ? isFunction(method, target.callable) : call.mayLackMethod && method == null;
+    const mayLack = call.lacksMethod === "until stored" || (call.lacksMethod === "on others" && !target);
+    const isRight = method == null ? mayLack : target !== undefined && isFunction(method, target.callable);
     if (!isRight) wrong.add(`${place(node)}: another function`);
   };
   const valueAt = (value: unknown, key: string, read: ReadPrivate): unknown =>
@@ -207,7 +211,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     if (field && isStoreOnly(node)) return;
     const content = valueAt(value, key, read);
     if (field && !holds(field.type, content)) wrong.add(`${place(node)}: a field of another type`);
-    if (!field && maker.keptKeys.has(key)) keep(maker, `prototype.${key}`, content);
+    if (!field && maker.kept.has(key)) keep(maker, `prototype.${key}`, content);
   };
   const runtime = {
     calling(index: number): void {
@@ -261,6 +265,18 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       }
       return value;
     },
+    /** (#9433) What an object literal makes. */
+    literal(index: number, value: object, context?: Context): object {
+      for (const { literals } of viewsAt(nodes[index]!, context)) {
+        const maker = literals.get(nodes[index]!);
+        if (!maker) continue;
+        made.set(value, maker);
+        isDone.add(value);
+        checkFields(value, maker, true);
+        if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(value));
+      }
+      return value;
+    },
     constructing(index: number): void {
       running.push(nodes[index]!);
     },
@@ -273,7 +289,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (maker) {
         isDone.add(value);
         checkFields(value, maker, true);
-        for (const key of maker.keptKeys)
+        for (const key of maker.kept.keys())
           if (!isPrivate(key)) keep(maker, `prototype.${key}`, (value as Record<string, unknown>)[key]);
       }
       return value;
@@ -307,6 +323,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) mark(node, node.expression, "receiver", { last });
     } else if (ts.isNewExpression(node))
       mark(node, node, "constructed", { first: `__check.constructing(${nodes.length}),${callingAt(node)}` });
+    else if (ts.isObjectLiteralExpression(node) && views.some(({ literals }) => literals.has(node)))
+      mark(node, node, "literal");
     else if (
       ts.isCallExpression(node) &&
       !isSuperCall(node) &&
@@ -356,10 +374,11 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     thrown = error;
   }
   for (const [object, maker] of made) checkFields(object, maker, isDone.has(object));
-  const keptKeys = facts.constructors.reduce((sum, maker) => sum + maker.keptKeys.size, 0);
+  const keptKeys = facts.constructors.reduce((sum, maker) => sum + maker.kept.size, 0);
   const direct = [
     ...new Set(views.flatMap(({ calls }) => [...calls.keys()]).map(({ expression }) => expression.getText())),
   ].sort();
-  const structs = facts.constructors.map(({ layout }) => layout.name).sort();
+  const structs = facts.constructors.flatMap(({ isLiteral, layout: { name } }) => (isLiteral ? [] : [name]));
+  structs.sort();
   return { structs, objects: made.size, accesses: met, keptKeys, direct, calls: called, wrong: [...wrong], thrown };
 }
