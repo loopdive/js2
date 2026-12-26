@@ -1304,6 +1304,7 @@ export function requireCompletedNativeRuntimeSlots(
               define,
               fields: firstSlot(k.layouts.object),
               element: batchElement,
+              boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
               undefinedValue: dynamic?.undefinedValue && tx.physicalIndex(dynamic.undefinedValue),
               stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
             },

@@ -201,3 +201,47 @@ describe("#8530 programs agree with JavaScript", () => {
     }
   });
 });
+
+describe("#9775 grouped literal definitions", () => {
+  it.each(["break", "throw"])("preserves the partial object after a nested %s", (exit) => {
+    const b = new IrFunctionBuilder(identities.next("escape"), [EXTERNREF], false, new AllocSiteRegistry());
+    const v = b.addParam("v", EXTERNREF);
+    b.openBlock();
+    const label = b.freshLoopLabel();
+    let object!: IrValueId;
+    const body = b.collectBodyInstrs(() => {
+      object = call(b, "js.object.create-default", []);
+      emitDefineDataProperty(b, object, text(b, "x"), v, FULL_DATA_DESCRIPTOR);
+      const cond = b.emitRefIsNull(v);
+      const then = b.collectBodyInstrs(() => {
+        if (exit === "break") b.emitBrLabel(label, "break");
+        else b.emitThrow(v);
+      });
+      b.emitIfStmt({ cond, then, else: [] });
+      emitDefineDataProperty(b, object, text(b, "y"), v, FULL_DATA_DESCRIPTOR);
+    });
+    if (exit === "break") b.emitLabeledBlock({ label, body });
+    else b.emitTry({ body, catchClause: { payloadSlot: -1, body: [] } });
+    b.terminate({ kind: "return", values: [object] });
+    const fn = b.finish();
+    expect(verifyIrFunction(fn)).toEqual([]);
+    expect(scalarizeRecords(fn, true)).toBe(fn);
+  });
+  it("does not move the allocation across the first occurrence of a shared write", () => {
+    const b = new IrFunctionBuilder(identities.next("shared"), [EXTERNREF], false, new AllocSiteRegistry());
+    const v = b.addParam("v", EXTERNREF);
+    b.openBlock();
+    const object = call(b, "js.object.create-default", []);
+    emitDefineDataProperty(b, object, text(b, "x"), v, FULL_DATA_DESCRIPTOR);
+    b.emitSlotWrite(b.declareSlot("saved", { kind: "externref" }), object);
+    emitDefineDataProperty(b, object, text(b, "y"), v, FULL_DATA_DESCRIPTOR);
+    b.terminate({ kind: "return", values: [object] });
+    const fn = b.finish(),
+      block = fn.blocks[0]!;
+    const shared = block.instrs.find((i) => i.kind === "slot.write")!;
+    expect(shared).toBeDefined();
+    const repeated = { ...fn, blocks: [{ ...block, instrs: [...block.instrs, shared] }] };
+    expect(verifyIrFunction(repeated)).toEqual([]);
+    expect(scalarizeRecords(repeated, true)).toBe(repeated);
+  });
+});
