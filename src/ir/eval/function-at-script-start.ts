@@ -17,7 +17,7 @@ import { leavesOwnScope, propertiesBeside } from "./function-text-scope.js";
 import { ABORT } from "./guarded-eval-call.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import { sloppyFunctionCall } from "./sloppy-function-call.js";
-import { hasOtherMeaningInCaller } from "./text-at-call.js";
+import { holdsDirectEval } from "./text-at-call.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /** The function that `Function(…texts)` makes. */
@@ -113,7 +113,7 @@ function textsWithOwnEvals(
   return [...texts.slice(0, -1), textMark(sourceTextOfTexts(texts, "function")) + code.slice(head.length, -2)];
 }
 
-const hasDirectEval = (text: string): boolean => hasOtherMeaningInCaller(parsedText(text));
+const hasDirectEval = (text: string): boolean => holdsDirectEval(parsedText(text));
 
 const parsedText = (text: string): ts.SourceFile =>
   ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);

@@ -7,16 +7,18 @@
  */
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import type { TextEdit } from "../../shared/written-over-source.js";
+import { insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import { UNKNOWN_REALM_CODE } from "../program/dynamic-realm-code.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
-const BUILT_IN = `${WRITTEN_NAME_PREFIX}eval`;
+/** The name that holds the realm's `eval`. */
+export const BUILT_IN_EVAL = `${WRITTEN_NAME_PREFIX}eval`;
 /** The name that a guarded call reads its callee into. */
 export const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
 
-/** The end of the program, as at every string that reaches the realm's `eval` as a value. */
-export const ABORT = `${BUILT_IN}("")`;
+/** The end of the program, at a text without code. */
+export const ABORT = `${UNKNOWN_REALM_CODE}()`;
 
 /**
  * `inlined`, or the call of what the callee is instead. Where the text `declaresInCaller`, the caller has the `var`s of
@@ -24,7 +26,11 @@ export const ABORT = `${BUILT_IN}("")`;
  * the object of a `with` may hold the callee, which its call then gets as `this`.
  */
 export const guardedEvalCall = (call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string =>
-  guardedCall(call, [{ builtIn: BUILT_IN, inlined }], declaresInCaller || isInWithBody(call, true) ? ABORT : undefined);
+  guardedCall(
+    call,
+    [{ builtIn: BUILT_IN_EVAL, inlined }],
+    declaresInCaller || isInWithBody(call, true) ? ABORT : undefined,
+  );
 
 /** The code `inlined` that a call runs where its callee is the realm's function that the name `builtIn` holds. */
 interface GuardedArm {
@@ -44,6 +50,16 @@ export function guardedCall(
   return `((${CALLEE}) => ${guarded}${other ?? ownCall})(${call.expression.getText()})`;
 }
 
+/** The edits that make `call`, whose arguments stay, abort where its callee is the realm's `eval`. */
+export const abortsAtBuiltIn = ({ expression, arguments: args, end }: ts.CallExpression): TextEdit[] => [
+  {
+    pos: expression.getStart(),
+    end: args.pos,
+    text: inPlaceOfName(expression, `((${CALLEE}) => ${CALLEE} === ${BUILT_IN_EVAL} ? ${ABORT} : ${CALLEE}(`),
+  },
+  insertion(end, `)(${expression.getText()})`),
+];
+
 /** Whether `name` is the callee that {@link guardedEvalCall} reads: it evaluates nothing, for its text is written. */
 export function isGuardedCallee(name: ts.Identifier): boolean {
   const call = name.parent;
@@ -53,10 +69,10 @@ export function isGuardedCallee(name: ts.Identifier): boolean {
 }
 
 /** Whether the written `code` compares a callee with the realm's `eval`. */
-export const asksForBuiltInEval = (code: string): boolean => code.includes(BUILT_IN);
+export const asksForBuiltInEval = (code: string): boolean => code.includes(BUILT_IN_EVAL);
 
 /** What gives the first script to run the realm's `eval`. */
-export const BUILT_IN_EVAL_CAPTURE = `const ${BUILT_IN} = eval; `;
+export const BUILT_IN_EVAL_CAPTURE = `const ${BUILT_IN_EVAL} = eval; `;
 
 /** `text`, a call expression, in place of `call`. */
 export function callReplacement(call: ts.CallExpression | ts.NewExpression, text: string): TextEdit {
