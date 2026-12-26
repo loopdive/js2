@@ -151,3 +151,25 @@ A reviewer with fresh context found five programs with wrong results and one tha
 passes known when compiling stay whole, the lanes have one table and one walk with `widen-loops.ts`, the decision about
 lanes is in `analysis/`, the functions of a loop are made in a file of their own, and the limit 2^30 exists once.
 Not taken over: one table for the operators on words and on numbers, since each table maps to something else.
+
+## Result (2026-12-26)
+
+Best time in ms on the cloud box (4 cores, Node), option `shareLoops`, linear memory. "Before" is js2 without the option.
+Every result is the same number V8 gives.
+
+| Program           | Before | 1 thread | 2 threads | 4 threads |   V8 |
+| ----------------- | -----: | -------: | --------: | --------: | ---: |
+| matrix 200        |   34.2 |      2.1 |       1.7 |       1.3 | 10.2 |
+| stencil 400       |  160.6 |     10.4 |       6.2 |       4.1 | 36.7 |
+| n-body 1500       |    7.4 |      3.3 |       1.7 |       1.0 |  6.5 |
+| axpy 1M, 20 times |   26.2 |     12.9 |       7.0 |       4.8 | 28.5 |
+| mandelbrot 400    |   21.7 |     21.6 |      11.2 |       6.1 | 22.5 |
+
+- 324 random functions against V8, 256 of them divided: no difference.
+- Without the option the modules of the comparison programs keep their bytes, on WasmGC and linear memory, except
+  n-body: a store by a number key no longer makes `Math.sqrt` replaceable (linear 155 -> 26 KB, WasmGC 106 -> 16 KB).
+- `tests/issue-8832-math-write-of-another-key.test.ts` expected `Math.sinh` to have no exact direct form; it has one
+  since #8996, on main too. The row says so now.
+- 14 cases of four `tests/issue-7106-*` files fail here and on the base alike.
+- Left: sums over all passes stay on one thread, SIMD covers f64 only, nested loops get lanes only with the option.
+  test262 was not run for this branch. Before a PR: merge main once #8495 and the C frontend have landed.
