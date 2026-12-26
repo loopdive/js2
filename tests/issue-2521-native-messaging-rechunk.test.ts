@@ -14,7 +14,7 @@
 // original (the documented contract). A receiver that reassembles to the expected
 // size round-trips the whole sequence with no desync — demonstrating the stream
 // is correct and the #389 failure is the harness's 1:1 assumption, not the host.
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { compileProject } from "../src/index.js";
@@ -122,37 +122,27 @@ function parseFrames(bytes: Uint8Array): string[] {
   return frames;
 }
 
+let binary: Uint8Array;
+beforeAll(async () => {
+  // The host imports the shared core (#2778), so it compiles through the multi-file bundler, as the CLI does (#2771).
+  const result = await compileProject(hostPath, { target: "wasi", link: ["node:fs"], skipSemanticDiagnostics: true });
+  expect(result.success).toBe(true);
+  binary = result.binary;
+}, 120_000);
+
 describe("#2521 Native Messaging host — >1 MiB re-chunking + multi-message sequence", () => {
   it("echoes a <=1 MiB message verbatim in a single frame", async () => {
-    // nm_js2wasm_node_fs now imports the shared `./nm_js2wasm_sync_framing` core (#2778), so it
-    // must compile through the multi-file bundler (mirrors the CLI's #2771
-    // routing); single-source `compile()` would strip the relative import.
-    const result = await compileProject(hostPath, {
-      target: "wasi",
-      link: ["node:fs"],
-      skipSemanticDiagnostics: true,
-    });
-    expect(result.success).toBe(true);
-    const frames = parseFrames(runWasiRaw(result.binary, frame(JSON.stringify([1, 2, 3]))));
+    const frames = parseFrames(runWasiRaw(binary, frame(JSON.stringify([1, 2, 3]))));
     expect(frames).toEqual(["[1,2,3]"]);
   });
 
   it("re-chunks a >1 MiB array into multiple <=1 MiB JSON-array frames that reassemble to the original", async () => {
-    // nm_js2wasm_node_fs now imports the shared `./nm_js2wasm_sync_framing` core (#2778), so it
-    // must compile through the multi-file bundler (mirrors the CLI's #2771
-    // routing); single-source `compile()` would strip the relative import.
-    const result = await compileProject(hostPath, {
-      target: "wasi",
-      link: ["node:fs"],
-      skipSemanticDiagnostics: true,
-    });
-    expect(result.success).toBe(true);
     const N = 209715 * 2; // ~2 MiB JSON body — strictly above the 1 MiB cap
     const big = Array(N); // sparse → JSON renders as [null, null, …]
     const body = JSON.stringify(big);
     expect(body.length).toBeGreaterThan(FRAME_CHUNK);
 
-    const frames = parseFrames(runWasiRaw(result.binary, frame(body)));
+    const frames = parseFrames(runWasiRaw(binary, frame(body)));
     // The host MUST split it (Chrome caps a host→extension message at 1 MiB).
     expect(frames.length).toBeGreaterThan(1);
     for (const f of frames) {
@@ -166,15 +156,6 @@ describe("#2521 Native Messaging host — >1 MiB re-chunking + multi-message seq
   });
 
   it("processes the reporter's multi-message sequence (big then small) with no desync", async () => {
-    // nm_js2wasm_node_fs now imports the shared `./nm_js2wasm_sync_framing` core (#2778), so it
-    // must compile through the multi-file bundler (mirrors the CLI's #2771
-    // routing); single-source `compile()` would strip the relative import.
-    const result = await compileProject(hostPath, {
-      target: "wasi",
-      link: ["node:fs"],
-      skipSemanticDiagnostics: true,
-    });
-    expect(result.success).toBe(true);
     const N = 209715 * 2; // ~2 MiB
     const big = Array(N);
     // The reporter's sequence: a large message followed by small ones.
@@ -186,7 +167,7 @@ describe("#2521 Native Messaging host — >1 MiB re-chunking + multi-message seq
       frame(JSON.stringify(1)),
       frame(JSON.stringify({ "0": 97 })),
     ]);
-    const frames = parseFrames(runWasiRaw(result.binary, stdin));
+    const frames = parseFrames(runWasiRaw(binary, stdin));
 
     // Reassemble per the documented contract: for an echo the receiver knows the
     // expected size, so it concatenates the big message's chunk frames until the
@@ -205,5 +186,25 @@ describe("#2521 Native Messaging host — >1 MiB re-chunking + multi-message seq
     expect(frames[i++]).toBe("1");
     expect(frames[i++]).toBe('{"0":97}');
     expect(i).toBe(frames.length); // every frame accounted for — no desync
+  });
+
+  // (#9485) An array of two bytes more than the cap lost its last elements: the read that ended it filled the buffer.
+  it.each([1, 2, 3, 4, FRAME_CHUNK, FRAME_CHUNK + 1])("loses nothing of a body %i bytes above the cap", (more) => {
+    const size = FRAME_CHUNK + more - 2;
+    const array = "12345678,".repeat(size / 9 + 1).slice(0, size - 1) + "9";
+    const framed = [`[${array}]`, `"${"x".repeat(size)}"`].map(frame);
+    const frames = parseFrames(runWasiRaw(binary, concatBytes(framed)));
+    expect(frames.every((f) => f.length <= FRAME_CHUNK)).toBe(true);
+    const inside = (open: string) => frames.filter((f) => f[0] === open).map((f) => f.slice(1, -1));
+    expect(inside("[").join(",") === array).toBe(true);
+    expect(inside('"').join("") === "x".repeat(size)).toBe(true);
+  });
+
+  it("splits the array inside a large object into valid JSON arrays", () => {
+    const array = "12345678,".repeat(FRAME_CHUNK / 4) + "9";
+    const frames = parseFrames(runWasiRaw(binary, frame(`{"a":[${array}]}`)));
+    expect(frames.length).toBeGreaterThan(2);
+    for (const middle of frames.slice(1, -1)) expect(Array.isArray(JSON.parse(middle))).toBe(true);
+    expect(frames.map((f) => f.slice(1, -1)).join(",") === `"a":[${array}]`).toBe(true);
   });
 });

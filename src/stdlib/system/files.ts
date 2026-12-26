@@ -6,13 +6,13 @@ import {
   ERROR,
   WORDS,
   __js2b_load,
+  __js2b_store_bytes,
   check,
   loadBytes,
   __js2b_load_word,
   refusal,
-  storeBytes,
 } from "./memory.js";
-import { readBytes, writeBytes } from "./streams.js";
+import { bytesOf, readBytes, readInto, writeBytes } from "./streams.js";
 import { type Buffer, type Encoding, decode, encode, joined } from "./text-coding.js";
 
 function __js2b_fd_close(descriptor: number): number {
@@ -125,7 +125,7 @@ function locate(path: string, syscall: string): Place {
   const end = path.endsWith("/") ? "/" : "";
   const bytes = encode((parts.slice(best.parts.length).join("/") || ".") + end);
   if (bytes.length > BYTES_SIZE) throw new RangeError(`the path is too long: ${path.slice(0, 40)}...`);
-  storeBytes(BYTES, bytes, 0, bytes.length);
+  __js2b_store_bytes(bytes, 0, BYTES, bytes.length);
   return { directory: best.descriptor, length: bytes.length };
 }
 
@@ -161,13 +161,6 @@ export function existsSync(path: string): boolean {
 
 const isDirectory = (path: string): boolean => statusOf(path, "open") === 0 && __js2b_load(WORDS + 16) === DIRECTORY;
 
-/** The bytes that a view shows, whatever its elements are. */
-function bytesOf(view: ArrayBufferView): Uint8Array {
-  if (!ArrayBuffer.isView(view))
-    throw refusal('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView.');
-  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-}
-
 function refusePosition(position: number | null | undefined): void {
   if (typeof position === "number" && position >= 0)
     throw new Error("node:fs under WASI reads and writes a file from where it is: the position must be null");
@@ -192,7 +185,7 @@ function rangeOf(view: ArrayBufferView, first: number | Range | null | undefined
       `The value of "length" is out of range. It must be <= ${bytes.length - from}. Received ${count}`,
       RangeError,
     );
-  return bytes.subarray(from, from + count);
+  return new Uint8Array(bytes.buffer, bytes.byteOffset + from, count);
 }
 
 export function readSync(
@@ -202,10 +195,7 @@ export function readSync(
   length?: number,
   position?: number | null,
 ): number {
-  const into = rangeOf(view, offsetOrOptions, length, position);
-  const bytes = readBytes(descriptor, into.length);
-  into.set(bytes);
-  return bytes.length;
+  return readInto(descriptor, rangeOf(view, offsetOrOptions, length, position));
 }
 
 export function writeSync(
