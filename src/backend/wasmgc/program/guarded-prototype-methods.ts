@@ -58,7 +58,7 @@ function typedEntry(plan: MethodPlan, consume: boolean, input: boolean): TypedEn
   return shape && entry !== undefined ? { ...shape, entry, consume, input } : undefined;
 }
 
-/** Reserve wrappers per target, arity and actual consumer. A shared instruction
+/** Reserve wrappers per target, fallback function and actual consumer. A shared instruction
  * can feed a branch at one occurrence and an escaping value at another. */
 function methodEntries(
   functions: WasmFunction<NeutralInstr>[],
@@ -76,7 +76,8 @@ function methodEntries(
     const input = shapedInput ?? shape?.boxedInput(arity, before) ?? false;
     const consume = shape?.consumes(next) ?? false;
     const mode = Number(consume) + 2 * Number(input);
-    const key = 4 * arity + mode;
+    // Two calls of equal arity may need different built-ins on a miss.
+    const key = 4 * call.dispatcher + mode;
     const old = variants.get(key);
     if (old !== undefined) return { funcIdx: old, input, consume };
     let typeIdx = call.typeIdx;
@@ -137,8 +138,11 @@ function methodEntries(
   return {
     resolve,
     resolveSeveral,
-    finish() {
-      for (const [index, emit] of pending) functions[index] = emit();
+    finish(names: Set<string>) {
+      for (const [index, emit] of pending) {
+        const wrapper = emit();
+        functions[index] = { ...wrapper, name: freeName(names, wrapper.name) };
+      }
       return [...pending.keys()];
     },
   };
@@ -193,7 +197,7 @@ export function guardSourceEntries<
 ): M {
   if ((!allocations.size || (!uses.size && !scopeTargets.size)) && !profiledTargets.size) return mod;
   const targets = new Map(resources.targets.map((t) => [physicalFunctionIndex(mod, t.handle), t]));
-  const dispatchers = new Map(resources.dispatchers.map((t) => [physicalFunctionIndex(mod, t.handle), t]));
+  const dispatchers = new Map(resources.dispatchers.map((t) => [physicalFunctionIndex(mod, t.handle), t.arity]));
   const entries = indexPhysicalTypes(mod.types).entries;
   const types = [...mod.types],
     functions = [...mod.functions];
@@ -268,14 +272,14 @@ export function guardSourceEntries<
     let selected = scopeProof ? reserveCarrier(target.allocation, base) : undefined;
     for (const site of sites ?? []) {
       const position = physicalFunctionIndex(mod, site.funcIdx);
-      const dispatcher = dispatchers.get(position);
-      if (!dispatcher || dispatcher.arity > target.arity) continue;
+      const arity = dispatchers.get(position) ?? site.sharedMethodArity;
+      if (arity === undefined || arity > target.arity) continue;
       const typeIdx = mod.functions[position]!.typeIdx;
       const fallback = entries[typeIdx]!.definition;
       const abi = fallback.kind === "sub" ? fallback.type : fallback;
       if (
         abi.kind !== "func" ||
-        abi.params.length !== dispatcher.arity + 2 ||
+        abi.params.length !== arity + 2 ||
         abi.params.some((p) => p.kind !== "anyref") ||
         abi.results.length !== 1 ||
         abi.results[0]!.kind !== "anyref" ||
@@ -289,7 +293,7 @@ export function guardSourceEntries<
         index,
         mask,
         carrier,
-        arity: dispatcher.arity,
+        arity,
         dispatcher: site.funcIdx,
         typeIdx,
         abi,
@@ -424,7 +428,7 @@ export function guardSourceEntries<
   }
   const context = mod.invocationContext!;
   // (#8731) A guard ends in its target's call or in its dispatcher's: a tail call enters it as it enters that one.
-  const invocationContext = { ...context, adapters: [...context.adapters, ...methods.finish()] };
+  const invocationContext = { ...context, adapters: [...context.adapters, ...methods.finish(names)] };
   return { ...mod, types, functions, invocationContext };
 }
 

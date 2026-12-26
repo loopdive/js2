@@ -449,9 +449,24 @@ export const bindsBelow = (identifier: ts.Identifier, boundary: ts.Node): boolea
 
 /** {@link bindsBelow} of a name that code at `node` would use. */
 export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node): boolean {
-  for (let scope = node.parent; scope !== boundary; scope = scope.parent) if (scopeNames(scope).has(name)) return true;
+  for (let child = node, scope = child.parent; scope !== boundary; child = scope, scope = child.parent)
+    if (ts.isParameter(child) ? headBinds(child.parent, name) : scopeNames(scope).has(name)) return true;
   return false;
 }
+
+/**
+ * Whether code at `node` reaches no `name` of the variable environment of `owner` past a scope in between. The block of
+ * a function's body is none for the functions at its top: they are of that environment (§10.2.11).
+ */
+export function isHiddenBelow(node: ts.Node, name: string, owner: ts.Node): boolean {
+  const body = opensVarScope(owner) && owner.body && ts.isBlock(owner.body) ? owner.body : undefined;
+  return nameBoundBelow(node, name, body && ts.findAncestor(node, (around) => around === body) ? body : owner);
+}
+
+/** Whether `name` in a parameter of `fn` is one of its parameters or its own name: a default sees no body (§10.2.11). */
+const headBinds = (fn: ts.SignatureDeclaration, name: string): boolean =>
+  (ts.isFunctionExpression(fn) && fn.name?.text === name) ||
+  fn.parameters.some((parameter) => [...collectPatternBindingNames(parameter.name)].includes(name));
 
 /** Names that could bind a reference between this call site and the shared script environment. */
 export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {

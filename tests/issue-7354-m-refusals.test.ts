@@ -15,7 +15,7 @@ import {
   OBJECT_PROTOTYPE_KEYS,
   objectPrototypeConversion,
 } from "../src/ir/program/builtin-prototype-keys.js";
-import { abortsAtRunTime, agreesWithNode, gapText, refusal, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, throwsAsNode } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -156,21 +156,18 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   );
 });
 
-describe("#7354 M1 — refusals that stay", () => {
-  it.each([
-    // C5 (a computed key) left this table: #7579 lowers the key as the dynamic value and legalizes it
-    // (tests/issue-7579-array-literals.test.ts).
-    // (#7354 F2) A method call is a Get and a call through its value; without a function value it is always the
-    // TypeError (tests/issue-7354-f2-calls-through-values).
-    [
-      "G45: a method call",
-      "function f(v){ return v.m(); } f({});",
-      gapText("js.closure.call:0 in a program that creates no function value"),
-    ],
-  ])("refuses %s", async (_label, source, reason) => {
-    expect(await refusal(source)).toContain(reason);
-  });
-});
+// (#7354 F2) A method call is a Get and a call through its value; without a function value it is always the
+// TypeError (tests/issue-7354-f2-calls-through-values).
+it(
+  "ends G45: a method call in a program without a function value at the run-time abort by name",
+  () =>
+    abortsAtRunTime(
+      "function f(v){ return v.m(); } try { f({}); } catch (e) {}",
+      runnerOptions(),
+      "js.closure.call:0 in a program that creates no function value",
+    ),
+  180_000,
+);
 
 it(
   "answers G45: in through ordinary property lookup",

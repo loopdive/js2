@@ -31,6 +31,33 @@ export function applyEdits(source: string, edits: readonly TextEdit[]): string {
   return result + source.slice(at);
 }
 
+/**
+ * The edits of a source that give what `further` ones make of the text that `edits` gave. Each of those stays inside
+ * what one of `edits` brought in, or outside of them all.
+ */
+export function overWritten(edits: readonly TextEdit[], further: readonly TextEdit[]): readonly TextEdit[] {
+  const rest = inOrder(further);
+  let shift = 0;
+  const inSource: TextEdit[] = [];
+  /** Takes the edits before the first one that is not `isWanted` from the front of `rest`. */
+  const takeWhile = (isWanted: (edit: TextEdit) => boolean): TextEdit[] => {
+    const end = rest.findIndex((edit) => !isWanted(edit));
+    return rest.splice(0, end < 0 ? rest.length : end);
+  };
+  const moved = (by: number) => (edit: TextEdit) => ({ ...edit, pos: edit.pos - by, end: edit.end - by });
+  for (const { pos, end, text } of inOrder(edits)) {
+    const start = pos + shift;
+    // An insertion at the start of a text stands before it.
+    inSource.push(
+      ...takeWhile((edit) => edit.pos < start || (edit.pos === start && edit.end === start)).map(moved(shift)),
+    );
+    const inText = takeWhile((edit) => edit.pos < start + text.length).map(moved(start));
+    inSource.push({ pos, end, text: inText.length > 0 ? applyEdits(text, inText) : text });
+    shift += text.length - (end - pos);
+  }
+  return [...inSource, ...rest.map(moved(shift))];
+}
+
 /** What a file's text was made from. */
 export interface WrittenOver {
   readonly source: string;
@@ -64,15 +91,20 @@ const MARKED_TEXT = new RegExp(
     .join("|")}) |function [^]*?\\{\\n)/\\*${TEXT_MARK}([^*]*)\\*/`,
 );
 
-/** The edit that lets `node` answer the text it has now; undefined where its start is unlike the heads known. */
-export function ownTextMark(node: ts.Node): TextEdit | undefined {
+/**
+ * The edit that lets `node` answer the text it has now, or that `textAt` says it had; undefined where its start is
+ * unlike the heads known.
+ */
+export function ownTextMark(node: ts.Node, textAt?: (start: number, end: number) => string): TextEdit | undefined {
   const isStatic =
     ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword);
   const outside = isStatic ? /^static\s+/.exec(node.getText())?.[0].length : 0;
   const text = node.getText().slice(outside);
   const head = headOf(node)?.exec(text);
   if (outside === undefined || !head) return undefined;
-  return insertion(node.getStart() + outside + head[0].length, ` ${textMark(markedText(text) ?? text)}`);
+  const start = node.getStart() + outside;
+  const answered = textAt?.(start, node.end) ?? markedText(text) ?? text;
+  return insertion(start + head[0].length, ` ${textMark(answered)}`);
 }
 
 function headOf(node: ts.Node): RegExp | undefined {
