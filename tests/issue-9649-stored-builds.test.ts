@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { type BuildRequest, buildProgram, type RunRequest, runProgram } from "../src/run/run-program.js";
+import { openProgramCache } from "../src/run/program-cache.js";
 import { withStoredBuilds } from "../src/run/stored-builds.js";
 
 const directory = mkdtempSync(join(tmpdir(), "js2-cache-"));
@@ -15,16 +16,17 @@ let folders = 0;
 function cached(beforeCompile = (): void => {}) {
   const folder = join(directory, `cache-${folders++}`);
   const asked: string[] = [];
-  const build = withStoredBuilds((request: RunRequest) => {
+  const compile = (request: RunRequest) => {
     asked.push(request.file);
     beforeCompile();
     return buildProgram(request);
-  }, folder);
+  };
   const run = async (file: string, options: Partial<BuildRequest> = {}) => {
     let out = "";
     let err = "";
     const request: RunRequest = { file, module: false, libraries: [], prefer: "quick-build", ...options };
-    const code = await runProgram(request, { out: (text) => (out += text), err: (text) => (err += text) }, build);
+    const output = { out: (text: string) => (out += text), err: (text: string) => (err += text) };
+    const code = await runProgram(request, output, { build: withStoredBuilds(compile, openProgramCache(folder)) });
     return { out, err, code };
   };
   return { folder, run, compiles: () => asked.length };

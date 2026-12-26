@@ -32,7 +32,7 @@ async function run(text: string, build: Parameters<typeof runProgram>[2]) {
   const request: RunRequest = { file, module: false, libraries: [], prefer: "quick-build" };
   let out = "";
   let err = "";
-  const code = await runProgram(request, { out: (part) => (out += part), err: (part) => (err += part) }, build);
+  const code = await runProgram(request, { out: (part) => (out += part), err: (part) => (err += part) }, { build });
   return { out, err: err.replaceAll(basename(file), "FILE"), code };
 }
 const warm = (text: string) => run(text, (request) => buildOnWarmCompiler(request, SERVE));

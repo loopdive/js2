@@ -3,18 +3,11 @@
  * (#9649) Keeps what was compiled, under a key made from the texts of all files of the program, so that a program that
  * did not change is not compiled again.
  */
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
-import { answersIn } from "../cli-cache-directory.js";
-import { executableKey, privateFolder } from "./private-folder.js";
+import { executableKey } from "./private-folder.js";
+import type { ProgramCache } from "./program-cache.js";
 import { readProgramFiles } from "./program-files.js";
 import type { Build, BuildRequest } from "./run-program.js";
-
-const DAY = 24 * 60 * 60 * 1000;
-const KEPT_UNREAD = 30 * DAY;
-
-const cacheFolder = (): string => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "js2");
 
 const keyOf = ({ file, module, prefer }: BuildRequest): string =>
   executableKey("program", module, prefer ?? null, readProgramFiles(file));
@@ -31,20 +24,16 @@ function decoded(stored: Buffer): Build | undefined {
 /** `build`, asked only for programs that are not stored yet. */
 export function withStoredBuilds<Request extends BuildRequest>(
   build: (request: Request) => Promise<Build>,
-  folder = cacheFolder(),
+  cache: ProgramCache,
 ): (request: Request) => Promise<Build> {
   return async (request) => {
-    const store = answersIn(privateFolder(folder));
     const key = keyOf(request);
-    const stored = store.read(key);
+    const stored = cache.read(key);
     const known = stored && decoded(stored);
     if (known) return known;
     const made = await build(request);
     // `build` reads the files itself, and they may have changed since.
-    if (!("failure" in made) && key === keyOf(request)) {
-      store.write(key, serialize(made));
-      store.forget(KEPT_UNREAD);
-    }
+    if (!("failure" in made) && key === keyOf(request)) cache.write(key, serialize(made));
     return made;
   };
 }

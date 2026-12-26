@@ -10,7 +10,9 @@ import { preloadLibFiles } from "../src/checker/index.ts";
 import { HOST_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
 import { buildProgram, compileProgram, runProgram } from "../src/run/run-program.ts";
+import { cacheFolder, openProgramCache } from "../src/run/program-cache.ts";
 import { withStoredBuilds } from "../src/run/stored-builds.ts";
+import { loadMachineCode, withStoredMachineCode } from "../src/run/stored-machine-code.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
 import { isBuildPreference } from "../src/shared/contracts/build-preference.ts";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
@@ -25,7 +27,8 @@ Compiles a JavaScript file to WebAssembly and runs it.
   --keep-warm <s>
                  Compile in a process that stays in the background until it had nothing to do for s seconds, so that
                  the next call with this option finds a warm compiler; the program itself runs in a new process
-  --cache        Keep compiled programs in ~/.cache/js2, and compile only a program whose files have changed
+  --cache        Keep compiled programs and their machine code in ~/.cache/js2, and compile only a program whose files
+                 have changed
   --times        Print at the end, on stderr, how long compiling and running took
   --version      Print the version
   -h, --help     Show this help`;
@@ -51,8 +54,18 @@ function readArguments(args) {
   if (keepWarm !== undefined && !(Number(keepWarm) > 0)) throw new Error("--keep-warm needs a number of seconds");
   if (!version && !help && positionals.length !== 1) throw new Error("one file is needed");
   const compile = keepWarm === undefined ? buildProgram : (request) => buildOnWarmCompiler(request, [SERVE, keepWarm]);
-  const build = cache ? withStoredBuilds(compile) : compile;
-  return { version, help, build, request: { file: positionals[0], module, prefer, times, ...supplies } };
+  const steps = cache ? stored(compile) : { build: compile };
+  return { version, help, steps, request: { file: positionals[0], module, prefer, times, ...supplies } };
+}
+
+/** The steps of a run that keeps what they make. */
+function stored(compile) {
+  // Imported at the top, Node would warn that its snapshot may not hold this module.
+  const { getRawAsset } = process.getBuiltinModule("node:sea");
+  const folder = cacheFolder();
+  const cache = openProgramCache(folder);
+  const machineCode = loadMachineCode(new Uint8Array(getRawAsset("machine-code.node")), folder);
+  return { build: withStoredBuilds(compile, cache), load: withStoredMachineCode(machineCode, cache) };
 }
 
 async function main(args) {
@@ -69,7 +82,7 @@ async function main(args) {
   if (asked.help) return writeSync(1, `${USAGE}\n`);
   const output = { out: (text) => writeSync(1, text), err: (text) => writeSync(2, text) };
   try {
-    process.exitCode = await runProgram(asked.request, output, asked.build);
+    process.exitCode = await runProgram(asked.request, output, asked.steps);
   } catch (error) {
     writeSync(2, `js2: ${error instanceof Error ? error.message : error}\n`);
     process.exitCode = 1;

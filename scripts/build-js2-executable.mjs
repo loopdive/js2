@@ -37,6 +37,14 @@ const withoutOldPath = {
   },
 };
 
+/** With the headers that every download of Node has beside it. */
+function buildAddon(source, addon) {
+  const headers = resolve(process.execPath, "../../include/node");
+  const platform = process.platform === "darwin" ? ["-undefined", "dynamic_lookup"] : [];
+  const options = ["-std=c++20", "-O2", "-fPIC", "-shared", ...platform, `-I${headers}`];
+  execFileSync(process.env.CXX ?? "c++", [...options, source, "-o", addon], { stdio: "inherit" });
+}
+
 const libraryFolder = join(ROOT, "node_modules", "typescript", "lib");
 const typescriptLibrary = Object.fromEntries(
   readdirSync(libraryFolder)
@@ -66,17 +74,26 @@ try {
     banner: { js: 'const __fileUrl = require("node:url").pathToFileURL(__filename).href;' },
     logLevel: "warning",
   });
+  const machineCode = join(work, "machine-code.node");
+  buildAddon(join(ROOT, "src/run/machine-code.cc"), machineCode);
   mkdirSync(dirname(output), { recursive: true });
   const config = join(work, "sea.json");
-  writeFileSync(config, JSON.stringify({ main, output, useSnapshot: true, disableExperimentalSEAWarning: true }));
+  const assets = { "machine-code.node": machineCode };
+  writeFileSync(
+    config,
+    JSON.stringify({ main, output, assets, useSnapshot: true, disableExperimentalSEAWarning: true }),
+  );
   execFileSync(process.execPath, ["--build-sea", config], { stdio: "inherit" });
   // macOS runs no executable whose signature does not match its content.
   if (process.platform === "darwin") execFileSync("codesign", ["--force", "--sign", "-", output], { stdio: "inherit" });
   // Away from this checkout and its environment, as on another machine.
   const program = join(work, "check.js");
   writeFileSync(program, "console.log(typeof Symbol.iterator + new Map([[1, 2]]).size);");
-  const printed = execFileSync(output, [program], { cwd: work, env: {}, encoding: "utf8" });
-  if (printed !== "symbol1\n") throw new Error(`the executable does not run a program: ${printed}`);
+  const env = { XDG_CACHE_HOME: work };
+  for (const options of [[], ["--cache"], ["--cache"]]) {
+    const printed = execFileSync(output, [...options, program], { cwd: work, env, encoding: "utf8" });
+    if (printed !== "symbol1\n") throw new Error(`the executable does not run a program: ${printed}`);
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

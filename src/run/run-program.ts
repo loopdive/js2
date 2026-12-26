@@ -134,11 +134,27 @@ export async function buildProgram(request: RunRequest): Promise<Build> {
   };
 }
 
-/** Runs the program and answers the exit code. `build` may leave the compiling to another process. */
+export interface LoadedProgram {
+  readonly module: WebAssembly.Module;
+  /** Called after the run. */
+  readonly finished?: () => void;
+}
+
+export interface RunSteps {
+  /** May leave the compiling to another process. */
+  readonly build?: (request: RunRequest) => Promise<Build>;
+  readonly load?: (binary: Uint8Array) => Promise<LoadedProgram>;
+}
+
+const loadProgram = async (binary: Uint8Array): Promise<LoadedProgram> => ({
+  module: new WebAssembly.Module(binary as BufferSource),
+});
+
+/** Runs the program and answers the exit code. */
 export async function runProgram(
   request: RunRequest,
   { out, err }: RunOutput,
-  build: (request: RunRequest) => Promise<Build> = buildProgram,
+  { build = buildProgram, load = loadProgram }: RunSteps = {},
 ): Promise<number> {
   const start = performance.now();
   const program = await build(request);
@@ -146,7 +162,7 @@ export async function runProgram(
     err(`${program.failure}\n`);
     return 1;
   }
-  const module = new WebAssembly.Module(program.binary as BufferSource);
+  const { module, finished } = await load(program.binary);
   const compiled = performance.now();
   const { exports } = new WebAssembly.Instance(module, {});
   let exitCode = 0;
@@ -165,5 +181,6 @@ export async function runProgram(
     const [compiling, running] = [compiled - start, performance.now() - compiled].map((ms) => ms.toFixed(1));
     err(`js2: compiled in ${compiling} ms, ran in ${running} ms\n`);
   }
+  finished?.();
   return exitCode;
 }
