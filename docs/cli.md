@@ -265,7 +265,8 @@ exports of the instance hold only functions that take and return numbers.
 
 A program that names `Temporal` or `Intl` gets it, compiled from js2's own library, on every
 target of the IR path. No option is needed, and a program that names neither stays as small
-as it was. It adds 1 to 3 MB before the optimizer and 10 to 30 seconds to the build. A program
+as it was. It adds 1 to 3 MB before the optimizer and 10 to 30 seconds to the build, on
+`linear` about a minute. A program
 that reads the time gets the clock from its host: `buildCompiledImports(result, { dateNow: Date.now })`.
 
 `Intl` has all its constructors, with English and the languages whose tags are strings of the
