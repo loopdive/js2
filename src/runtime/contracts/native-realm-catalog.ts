@@ -1821,6 +1821,7 @@ function bufferRows(
       ...familyPrototype(owner, {}, prototype),
       identityOnly: keys,
       initialStringKeys: keys,
+      ...(owner === "TypedArray" ? { guarded: ["length"] } : {}),
     },
     ...[...BUFFER_ACCESSORS[owner], ...NAMED_BUFFER_ACCESSORS[owner]].map((accessorName) =>
       accessorFunction(
@@ -1885,6 +1886,8 @@ function elementArrayRows(element: keyof typeof ELEMENT_SIZE): NativeRealmIntrin
         ...methodProperties(`${name}.prototype`, methods),
       ]),
       prototype: TYPED_ARRAY_PROTOTYPE_ID,
+      // (#9672) The key that every realm holds: the mark tells that no write has put a `length` before the getter.
+      guarded: ["BYTES_PER_ELEMENT"],
     },
     ...members(`${name}.prototype`, methods),
     ...members(name, statics),

@@ -8,6 +8,7 @@ import {
   isNumberedBrand,
   type RealmBrand,
 } from "../../../shared/contracts/realm-brands.js";
+import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
 /**
@@ -83,6 +84,14 @@ export function objectFlags(objectTypeIdx: number, object: readonly NeutralInstr
     { op: "record.get", type: objectTypeIdx, field: OBJECT_FIELD.flags },
   ];
 }
+/** (#8150) Whether (an i32) no write has changed the guarded object whose externref `object` pushes. */
+export const hasGuardMark = (objectTypeIdx: number, object: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...objectFlags(objectTypeIdx, object),
+  { op: "i32.const", value: BUILTIN_GUARDED_FLAG },
+  { op: "i32.and" },
+  { op: "i32.const", value: 0 },
+  { op: "i32.ne" },
+];
 /** (#8634) Whether (an i32, not 0) an object whose flags word `flags` pushes has the realm brand `brand`. */
 export function testBrand(flags: readonly NeutralInstr[], brand: RealmBrand): NeutralInstr[] {
   return isNumberedBrand(brand)

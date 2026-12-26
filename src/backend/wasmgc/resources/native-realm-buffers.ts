@@ -95,6 +95,10 @@ import {
   recordTypedArrayLink,
 } from "../../../runtime/wasmgc/values/realm-typed-array-chain.js";
 import {
+  buildTypedArrayReadLengthDefinition,
+  type TypedArrayLengthOperands,
+} from "../../../runtime/wasmgc/values/typed-array-length-read.js";
+import {
   buildTypedArrayBufferDefinition,
   buildTypedArrayByteOffsetDefinition,
   buildTypedArrayCountDefinition,
@@ -182,7 +186,10 @@ const BIGINT_BODIES: Readonly<
   "js.object.data-view-get-bigint": buildDataViewGetBigIntDefinition,
   "js.object.data-view-set-bigint": buildDataViewSetBigIntDefinition,
 };
-type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands & NumberElementOperands;
+type TypedArrayOperands = RealmTypedArrayOperands &
+  TypedArrayKeyOperands &
+  NumberElementOperands &
+  TypedArrayLengthOperands;
 const TYPED_ARRAY_BODIES: Readonly<
   Record<TypedArrayContract, (d: TypedArrayOperands) => ReturnType<typeof buildToIndexDefinition>>
 > = {
@@ -200,6 +207,7 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-out-of-bounds": buildTypedArrayOutOfBoundsDefinition,
   "js.object.typed-array-read-number": buildReadNumberContract,
   "js.object.typed-array-write-number": buildWriteNumberContract,
+  "js.object.typed-array-read-length": buildTypedArrayReadLengthDefinition,
   "js.object.uint8-array-decoded-length": buildUint8ArrayDecodedLengthDefinition,
   "js.object.uint8-array-decode": buildUint8ArrayDecodeDefinition,
   "js.object.uint8-array-encode": buildUint8ArrayEncodeDefinition,
@@ -485,6 +493,7 @@ export function fillNativeRealmBuffers(
       flatten: flatten.flatten.handle,
     },
     undecidedKey: typed.undecidedKey.handle,
+    guardedPrototype: d.objects.find(({ id, guarded }) => id === TYPED_ARRAY_PROTOTYPE_ID && guarded)?.global,
     denseArrayTypeIdx: arrays?.dense.types.arrayTypeIdx,
     numberElements: { read: typed.numberElements.read.handle, write: typed.numberElements.write.handle },
   };

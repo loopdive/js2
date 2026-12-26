@@ -243,6 +243,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, FLAGS, FLAGS],
     [BOOLEAN],
   ),
+  // (#9672) The `length` of a value that may be a TypedArray, NaN where the general read has to answer.
+  "js.object.typed-array-read-length": declaration("js.object.typed-array-read-length", [EXTERNAL], [FLAGS]),
   // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
   "js.object.typed-array-set-converted": declaration(
     "js.object.typed-array-set-converted",

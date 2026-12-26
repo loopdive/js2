@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9058) The Number element of a TypedArray, read or written at the site of the access: one call that takes and gives
- * plain numbers, in front of the access as it is for every other object, key and value. Only a program that holds
- * TypedArrays has it.
+ * (#9058) The Number element of a TypedArray, read or written at the site of the access, and (#9672) its `length`, read
+ * there: one call that takes and gives plain numbers, in front of the access as it is for every other object, key and
+ * value. Only a program that holds TypedArrays has it.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { numberOrNaN, whereNumber } from "./dynamic-index-operations.js";
@@ -21,22 +21,37 @@ function mayBeElement(b: MemberAccessBuilders, { recv, key, mode }: MemberSite):
   return b.kindsOf(recv).includes("object") && b.kindsOf(key).includes("number");
 }
 
+/** The Number that `read` gives, into `result`, or `other` where it is NaN: what the reads below answer for "not here". */
+function numberOr(b: MemberAccessBuilders, instr: IrInstr, read: Arm, other: Arm, result: IrValueId): IrInstr[] {
+  const [number, found] = [b.fresh(), b.fresh()];
+  return [
+    ...read(number),
+    booleanOf("f64.eq", number, number, found),
+    b.branch(found, (r) => [b.intrinsic(instr, "js.number.box", [number], r)], other, result, b.carrier),
+  ];
+}
+
+/** Whether a read of `name` may be the `length` of a TypedArray. */
+export const mayBeTypedLength = (b: MemberAccessBuilders, name: string): boolean =>
+  b.typedArrayWrite !== undefined && name === "length";
+
+/** The read of the `length` of the object `recv`: of a TypedArray where it is one, else `other`. */
+export const typedLengthOr =
+  (b: MemberAccessBuilders, instr: IrInstr, recv: IrValueId, other: Arm): Arm =>
+  (result) =>
+    numberOr(b, instr, (r) => [realmCall("js.object.typed-array-read-length", [recv], r)], other, result);
+
 /** `site` into `result`: the Number element of a TypedArray where it is one, else `other`. */
 export function typedElementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result: IrValueId): IrInstr[] {
   const { instr, recv, key, mode } = site;
   if (mode.kind === "delete" || !mayBeElement(b, site)) return other(result);
-  const [index, found] = [b.fresh(), b.fresh()];
+  const index = b.fresh();
   const toIndex = numberOrNaN(b, instr, key, index);
   if (mode.kind === "read") {
-    const element = b.fresh();
-    return [
-      ...toIndex,
-      realmCall("js.object.typed-array-read-number", [recv, index], element),
-      // NaN is what no element gives.
-      booleanOf("f64.eq", element, element, found),
-      b.branch(found, (r) => [b.intrinsic(instr, "js.number.box", [element], r)], other, result, b.carrier),
-    ];
+    const element: Arm = (r) => [realmCall("js.object.typed-array-read-number", [recv, index], r)];
+    return [...toIndex, ...numberOr(b, instr, element, other, result)];
   }
+  const found = b.fresh();
   const write: Arm = (r) => {
     const number = b.fresh();
     return [

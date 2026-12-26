@@ -26,8 +26,7 @@ import {
   isHeldObject,
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
-import { objectFlags } from "./ordinary-object-descriptor-common.js";
-import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
+import { hasGuardMark } from "./ordinary-object-descriptor-common.js";
 import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
 import { advanceStringIndexInstrs, regExpFlagSet } from "./regexp-shared-instrs.js";
@@ -375,13 +374,7 @@ export function regExpGlobalBody(d: {
 }): { locals: LocalDef[]; body: NeutralInstr[] } {
   const [object, matcher] = [1, 2];
   const intact: NeutralInstr[] = d.guard
-    ? [
-        ...objectFlags(d.guard.objectTypeIdx, [{ op: "global.get", index: d.guard.prototype }]),
-        int(BUILTIN_GUARDED_FLAG),
-        { op: "i32.and" },
-        int(0),
-        { op: "i32.ne" },
-      ]
+    ? hasGuardMark(d.guard.objectTypeIdx, [{ op: "global.get", index: d.guard.prototype }])
     : [];
   const prototype: NeutralInstr[] = d.guard
     ? [
