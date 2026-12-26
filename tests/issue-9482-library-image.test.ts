@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9482) Quick builds put a program on libraries that are compiled once. */
+/** (#9482, #9643) Quick builds put a program on libraries that are compiled once. */
 import { setImmediate } from "node:timers/promises";
 import { beforeAll, describe, expect, it } from "vitest";
-import { HOST_IMAGE, type LibraryImage } from "../src/compiler/library-image.js";
+import { HOST_IMAGE, type LibraryImage, WEB_IMAGE } from "../src/compiler/library-image.js";
 import { decodeLibrary } from "../src/compiler/program-library.js";
 import { compileProgram } from "../src/run/run-program.js";
 import type { BuildPreference } from "../src/shared/contracts/build-preference.js";
@@ -13,22 +13,29 @@ import { storedLibrary } from "./helpers/stored-library.js";
 
 describe("a build of a program that prints objects", { timeout: 120_000 }, () => {
   let image: ReturnType<typeof decodeLibrary>;
+  let webImage: typeof image;
   beforeAll(async () => {
-    image = decodeLibrary(await storedLibrary(HOST_IMAGE.text, "mjs"));
+    const compiled = await Promise.all([HOST_IMAGE, WEB_IMAGE].map(({ text }) => storedLibrary(text, "mjs")));
+    [image, webImage] = compiled.map(decodeLibrary) as [typeof image, typeof image];
   }, 300_000);
 
   const missing = (): never => {
     throw new Error("no image");
   };
 
-  async function build(text: string, prefer?: BuildPreference, answer: LibraryImage["load"] = missing) {
+  async function build(
+    text: string,
+    prefer?: BuildPreference,
+    answer: LibraryImage["load"] = missing,
+    source = HOST_IMAGE,
+  ) {
     let questions = 0;
     const load = () => {
       questions++;
       return answer();
     };
     const files = { entry: "a.js", linked: { "a.js": text }, importable: {}, linksModules: false };
-    const images = [{ source: HOST_IMAGE, load }];
+    const images = [{ source, load }];
     const result = await compileProgram(files, { module: false, libraries: [], images, prefer });
     expect(result.success).toBe(true);
     await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
@@ -53,6 +60,25 @@ describe("a build of a program that prints objects", { timeout: 120_000 }, () =>
     const onImage = await build(text, "quick-build", () => image);
     expect(onImage).toEqual({ questions: 1, printed, messages: [] });
     expect((await build(text)).printed).toBe(printed);
+  });
+
+  it.each([
+    [
+      `const u = new URL("http://a.b/d?x=1"); u.searchParams.append("z", "2 3"); console.log(u.href);`,
+      "http://a.b/d?x=1&z=2+3\n",
+    ],
+    [`const h = new Headers({ A: "1" }); h.append("a", "2"); console.log([...h]);`, "[ [ 'a', '1, 2' ] ]\n"],
+    [`new Response(new Blob(["a", "b"])).text().then((text) => console.log({ text }));`, "{ text: 'ab' }\n"],
+    [`try { new URL("ab"); } catch (e) { console.log(e instanceof TypeError); }`, "true\n"],
+  ])("has the classes of the web from an image: %s", async (text, printed) => {
+    // What they print without one, tests/issue-9351-web-classes.test.ts checks. That takes a minute per program.
+    const onImage = await build(text, "quick-build", () => webImage, WEB_IMAGE);
+    expect(onImage).toEqual({ questions: 1, printed, messages: [] });
+  });
+
+  it("does not go on an image without the classes of the web when it names one", async () => {
+    const { questions, printed } = await build(`console.log([btoa("a")]);`, "quick-build", () => image);
+    expect({ questions, printed }).toEqual({ questions: 0, printed: "[ 'YQ==' ]\n" });
   });
 
   it("does not go on an image whose global the program declares as a function", async () => {

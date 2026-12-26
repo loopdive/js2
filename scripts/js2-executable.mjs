@@ -7,7 +7,7 @@ import { writeSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { startupSnapshot } from "node:v8";
 import { preloadLibFiles } from "../src/checker/index.ts";
-import { HOST_IMAGE } from "../src/compiler/library-image.ts";
+import { HOST_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
 import { compileProgram, runProgram } from "../src/run/run-program.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
@@ -78,8 +78,11 @@ preloadLibFiles(TYPESCRIPT_LIBRARY);
 // Compiled here once, instead of from its text for every program that names it.
 const supplies = { libraries: [], images: [] };
 async function prepare() {
-  const host = decodeLibrary(await compileRealmLibrary(HOST_IMAGE.text));
-  supplies.images.push({ source: HOST_IMAGE, load: () => host });
+  // A program goes on the first that holds what it needs, so the small one stands first.
+  for (const source of [HOST_IMAGE, WEB_IMAGE]) {
+    const compiled = decodeLibrary(await compileRealmLibrary(source.text));
+    supplies.images.push({ source, load: () => compiled });
+  }
   for (const { library, text } of TEST262_REALM_LIBRARIES) {
     const compiled = decodeLibrary(await compileRealmLibrary(text));
     supplies.libraries.push({ library, kind: "compiled", load: () => compiled, text });

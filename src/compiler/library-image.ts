@@ -10,6 +10,7 @@ import { globalConflict } from "../ir/realm-library/demand.js";
 import type { CompiledLibrary } from "./program-library.js";
 import type { SourceSupply } from "./realm-library-supply.js";
 import { namesBuiltinsAtRunTime } from "./run-time-names.js";
+import { joinWebLibrary, WEB_LIBRARY_PARTS } from "./web-library.js";
 
 /** What an image is compiled from. */
 export interface LibraryImageSource {
@@ -27,17 +28,27 @@ export interface LibraryImage {
 }
 
 /** The text of a Module in a scope of its own: two libraries may share functions, and each has them. */
-const inBlock = ({ text }: SourceSupply): string => `{\n${text.replace("export {};\n", "")}}\n`;
+const inBlock = ({ text }: SourceSupply): string => `{\n${text.replaceAll("export {};\n", "")}}\n`;
 
 /** How a program prints objects. */
 export const CONSOLE_IMAGE: LibraryImageSource = { text: WHOLE_CONSOLE, holds: [CONSOLE_LIBRARY.name], globals: [] };
 
+/** `base` with the libraries of `supplies`. */
+const withLibraries = (
+  base: LibraryImageSource,
+  supplies: readonly SourceSupply[],
+  texts: readonly SourceSupply[] = supplies,
+): LibraryImageSource => ({
+  text: base.text + texts.map(inBlock).join(""),
+  holds: [...base.holds, ...supplies.map(({ library }) => library.name)],
+  globals: [...base.globals, ...supplies.flatMap(({ library }) => library.globals)],
+});
+
 /** The same, and what every host has beyond the language. Its clock and timers cannot ask the host for the time. */
-export const HOST_IMAGE: LibraryImageSource = {
-  text: [WHOLE_CONSOLE, ...HOST_LIBRARIES.map(inBlock)].join(""),
-  holds: [CONSOLE_LIBRARY, ...HOST_LIBRARIES.map(({ library }) => library)].map(({ name }) => name),
-  globals: HOST_LIBRARIES.flatMap(({ library }) => library.globals),
-};
+export const HOST_IMAGE = withLibraries(CONSOLE_IMAGE, HOST_LIBRARIES);
+
+/** (#9643) The same, and the classes of the web platform. */
+export const WEB_IMAGE = withLibraries(HOST_IMAGE, WEB_LIBRARY_PARTS, joinWebLibrary(WEB_LIBRARY_PARTS));
 
 /**
  * The image a program that needs `sources` can be on: the first that holds them all. It brings all its globals, also those
