@@ -17,6 +17,7 @@ import {
   SHARED_MEMORY_COPIES,
   SYSTEM_CONTRACTS,
   type SharedMemoryCopy,
+  hostModule,
   systemContract,
 } from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
@@ -222,7 +223,7 @@ class CommandModule {
     const calls = (Object.keys(HOST_CALLS) as HostCall[]).filter((name) => needed[name] || asked.has(name));
     importHostFunctions(
       this.#module,
-      calls.map((name) => ({ module: WASI, name, ...HOST_CALLS[name] })),
+      calls.map((name) => ({ module: hostModule(name), name, ...HOST_CALLS[name] })),
     );
     return (name) => calls.indexOf(name);
   }
