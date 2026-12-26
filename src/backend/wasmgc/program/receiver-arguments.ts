@@ -5,7 +5,7 @@ import {
   isTailCall,
   type AnyInstr,
   isLocalAccess,
-  rewriteChildren,
+  replaceChildren,
   walkChildren,
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
@@ -384,7 +384,8 @@ export function rewriteReceiverBody<I extends AnyInstr>(
     if (replace(op, frame.input, at, frame.output)) continue;
     const depth = stack.length;
     frame.output.push(
-      rewriteChildren(op, (input) => {
+      // The lists are filled later, so nothing can be compared yet.
+      replaceChildren(op, (input) => {
         const known = memo.get(input);
         if (known) return known;
         const output: I[] = [];
