@@ -72,7 +72,7 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
   }),
   prettier: SPEC({
     sampleOp: "prettier.version.length + source.length",
-    importPath: "package/index.js",
+    importPath: "package/standalone.mjs",
     staticInput: "const answer=42",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
@@ -275,14 +275,19 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => new namespace.Vector3(Number(input), 2, 3).length(),
   }),
   lit: SPEC({
-    sampleOp: "when(condition, truthy, falsy)",
-    importPath: "package/index.js",
+    sampleOp: "when(condition, truthy, falsy).length",
+    importPath: "package/directives/when.js",
     staticInput: "yes",
-    dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
-    dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
+    dynamicInput: (staticInput, seed, index) => ((seed + index) & 1 ? staticInput : ""),
+    dynamicSource: '((seed + index) & 1) ? __npmCompatStaticInput : ""',
     importClause: "{ when }",
-    operation: 'String(when(input.length > 0, "yes", "no")).length',
-    nativeOperation: (namespace, input) => String(namespace.when(input.length > 0, "yes", "no")).length,
+    operation: 'when(input.length > 0, () => "yes", () => "no").length',
+    nativeOperation: (namespace, input) =>
+      namespace.when(
+        input.length > 0,
+        () => "yes",
+        () => "no",
+      ).length,
   }),
   tailwindcss: SPEC({
     sampleOp: "exportCount + source.length",
