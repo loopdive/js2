@@ -21,10 +21,12 @@ import {
   get,
   if_,
   inc,
+  lt,
   mul,
   or,
   sel,
   set,
+  shl,
   xor,
 } from "./regexp-pattern-compiler/dsl.js";
 import {
@@ -32,6 +34,7 @@ import {
   BACKREF_FOLDS,
   INSTR_WIDTH,
   LOOKAROUND_READ_ONLY,
+  LOOKAROUND_STARTS,
   ReOp,
 } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
@@ -1064,7 +1067,15 @@ export function lookaroundArm(operands: Operands): NeutralInstr[] {
     ...set(TMPI, eq(unit, word(1))),
     ...or(eqz(get(TMPI)), eq(word(INSTR_WIDTH), c(ReOp.MATCH))),
   ]);
-  return if_(decided, if_(xor(get(TMPI), negatedAssertion()), inc(PC), set(FAILED, c(1))), fallback);
+  // A mask miss decides only a forward assertion strictly inside the subject.
+  // At the end an anchor could match. Colliding bits always take the full path.
+  const mask = and(get(B), c(LOOKAROUND_STARTS));
+  const possible = or(get(B), c(~LOOKAROUND_STARTS));
+  const bit = shl(c(1), neighbourUnit(operands, true));
+  const miss = and(lt(get(SP), get(SLEN)), eqz(and(possible, bit)));
+  // A nonempty mask proves the first opcode is SPLIT, so the CHAR test cannot apply.
+  const known = sel(I32, mask, [...set(TMPI, c(0)), ...miss], decided);
+  return if_(known, if_(xor(get(TMPI), negatedAssertion()), inc(PC), set(FAILED, c(1))), fallback);
 }
 
 // Grow STACK if TOP == CAP_USED: double capacity, array.copy old -> new.

@@ -5,6 +5,7 @@
  * only rules whose answer is fully syntactic. Unsupported node kinds remain
  * the responsibility of eval-inline's conservative dynamic-eval fallback.
  */
+import { callerOfText } from "../../shared/eval-text-callers.js";
 import { ts } from "../typescript.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isImportMeta, isNewTargetMeta } from "../../shared/new-target-reads.js";
@@ -229,10 +230,11 @@ function isMetaOpaqueFunctionForm(node: ts.Node): boolean {
  */
 export function evalCallerCapabilities(callSite: ts.Node, directEval: boolean): EvalCallerCapabilities {
   if (!directEval) return NO_CAPABILITIES;
-  const globalCode: EvalCallerCapabilities = {
-    ...NO_CAPABILITIES,
-    declaresPrivateName: (name) => privateNameDeclaration(name, callSite) !== undefined,
-  };
+  const caller = callerOfText(callSite.getSourceFile());
+  const around = caller ? evalCallerCapabilities(caller, true) : NO_CAPABILITIES;
+  const declaresPrivateName = (name: ts.PrivateIdentifier) =>
+    privateNameDeclaration(name, callSite) !== undefined || around.declaresPrivateName(name);
+  const globalCode: EvalCallerCapabilities = { ...NO_CAPABILITIES, declaresPrivateName };
   for (let cur: ts.Node | undefined = callSite; cur && !ts.isSourceFile(cur); cur = cur.parent) {
     if (ts.isArrowFunction(cur)) continue;
     // The code around a class or an object literal evaluates the computed key of a member.
@@ -245,8 +247,8 @@ export function evalCallerCapabilities(callSite: ts.Node, directEval: boolean): 
       return { ...globalCode, newTarget: true, superProperty: true, superCall: constructorIsDerived(cur) };
     else if (ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)) return { ...globalCode, newTarget: true };
   }
-  // Reached Script/Module top level: global code licenses neither `new.target` nor `super`.
-  return globalCode;
+  // Global code licenses neither `new.target` nor `super`, the text of a direct eval what its caller does.
+  return { ...around, declaresPrivateName };
 }
 
 function constructorIsDerived(ctor: ts.ConstructorDeclaration): boolean {

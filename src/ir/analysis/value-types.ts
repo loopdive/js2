@@ -12,16 +12,30 @@ export function forEachInstr(fn: IrFunction, visit: (instr: IrInstr) => void): v
  * The type each SSA value of `fn` is defined with: parameters, async-plan
  * values, block arguments and instruction results, nested buffers included.
  */
-export function irValueTypes(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
+export function irValueTypes(fn: IrFunction, definitions?: Map<IrValueId, IrInstr>): ReadonlyMap<IrValueId, IrType> {
   const types = new Map<IrValueId, IrType>();
   for (const param of fn.params) types.set(param.value, param.type);
   for (const value of fn.asyncPlan?.values ?? []) types.set(value.value, value.type);
   for (const { blockArgs, blockArgTypes } of fn.blocks)
     blockArgs.forEach((value, index) => types.set(value, blockArgTypes[index]!));
-  forEachInstr(fn, ({ result, resultType }) => {
-    if (result !== null && resultType) types.set(result, resultType);
-  });
+  indexResults(fn, types, definitions);
   return types;
+}
+
+export function valueDefinitions(fn: IrFunction) {
+  const definitions = new Map<IrValueId, IrInstr>();
+  indexResults(fn, undefined, definitions);
+  return definitions;
+}
+
+/** Collect both indexes in one walk when a consumer needs both. */
+function indexResults(fn: IrFunction, types?: Map<IrValueId, IrType>, definitions?: Map<IrValueId, IrInstr>) {
+  forEachInstr(fn, (instr) => {
+    const { result, resultType } = instr;
+    if (result === null) return;
+    definitions?.set(result, instr);
+    if (resultType) types?.set(result, resultType);
+  });
 }
 
 /** The `f64` that `value` is the box of, if it is one. */

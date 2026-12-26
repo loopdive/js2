@@ -3,24 +3,24 @@
 // The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. What js2
 // lacks of Node 24's `process` is declared below. A CommonJS program (`commonjs.js`) gets this object as its `process`.
 let nextTick;
-// Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`). This one becomes one
-// when its first listener or event comes, so that a program without any does not load `events`.
+// Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`), and so are its outputs.
+// Here each becomes one when its first listener or event comes, so that a program without any does not load `events`.
 const firstCalls = {};
-let isEmitter = false;
-function becomeEmitter() {
-  if (isEmitter) return;
-  isEmitter = true;
+const emitters = new Set();
+function becomeEmitter(object) {
+  if (emitters.has(object)) return;
+  emitters.add(object);
   // A program can have put its own function in the place of one, which calls that one.
-  for (const name of Object.keys(firstCalls)) if (process[name] === firstCalls[name]) delete process[name];
+  for (const name of Object.keys(firstCalls)) if (object[name] === firstCalls[name]) delete object[name];
   const EventEmitter = requireBuiltin("events");
-  Object.setPrototypeOf(process, EventEmitter.prototype);
-  EventEmitter.call(process);
-  process.on("warning", requireBuiltin("internal/process/warning").onWarning);
+  Object.setPrototypeOf(object, EventEmitter.prototype);
+  EventEmitter.call(object);
+  if (object === process) process.on("warning", requireBuiltin("internal/process/warning").onWarning);
 }
 function firstCall(name) {
-  return (firstCalls[name] = (...args) => {
-    becomeEmitter();
-    return Reflect.apply(requireBuiltin("events").prototype[name], process, args);
+  return (firstCalls[name] = function (...args) {
+    becomeEmitter(this);
+    return Reflect.apply(requireBuiltin("events").prototype[name], this, args);
   });
 }
 
@@ -87,9 +87,6 @@ module.exports = {
   getgid: () => 0,
   getegid: () => 0,
   getgroups: () => [0],
-  // Only a WASI command has such streams (`wasi/process/output.js`); Node's modules ask whether one is a terminal, to color their messages.
-  stderr: { isTTY: false, columns: undefined },
-  stdout: { isTTY: false, columns: undefined },
   get hrtime() {
     const { hrtime, hrtimeBigInt } = requireBuiltin("internal/process/per_thread");
     hrtime.bigint = hrtimeBigInt;
@@ -118,6 +115,10 @@ module.exports = {
   removeAllListeners: firstCall("removeAllListeners"),
   removeListener: firstCall("removeListener"),
   setMaxListeners: firstCall("setMaxListeners"),
+  // Only a WASI command has streams behind these (`wasi/process/output.js`); Node's modules ask whether one is a terminal,
+  // to color their messages. They have those of the methods above that the program holds (`module-files.ts`).
+  stderr: { isTTY: false, columns: undefined, ...firstCalls },
+  stdout: { isTTY: false, columns: undefined, ...firstCalls },
 };
 const process = module.exports;
 

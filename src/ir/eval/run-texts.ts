@@ -1,8 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The texts that a call of `eval` may run, and the names that they, and the code around them, may mean. */
 import { globalEvalCallee } from "../../eval-call-shape.js";
-import { identifierWritesOf, isDeclaredLocalName, isNonReferenceName } from "../../shared/binding-writes.js";
-import { DYNAMIC_CODE_NAMES } from "../../shared/intrinsic-prototype-writes.js";
+import {
+  identifierWritesOf,
+  isBindingSiteName,
+  isDeclaredLocalName,
+  isNonReferenceName,
+  isStoredInto,
+} from "../../shared/binding-writes.js";
+import { DYNAMIC_CODE_NAMES, sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { isInitializedAt, lexicalVariableDeclarationOf, nameBoundBelow } from "../analysis/ast-scope.js";
@@ -151,3 +157,19 @@ const runsAsCode = (node: ts.Node): boolean =>
 export const namesDynamicCode = (node: ts.Node): boolean =>
   (ts.isIdentifier(node) && (DYNAMIC_CODE_NAMES.has(node.text) || node.text === "evalScript")) ||
   ts.forEachChild(node, namesDynamicCode) === true;
+
+/** Whether code of `file`, or of a text that its evals may run, gives the global `name` another meaning somewhere. */
+export function codeMayRebind(file: ts.SourceFile, name: string): boolean {
+  const seen = new Set<string>();
+  const inText = (text: string): boolean => {
+    if (seen.has(text) || !textMayName(text, name)) return false;
+    seen.add(text);
+    return rebinds(ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS));
+  };
+  const rebinds = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === name && isBindingSiteName(node)) ||
+    inText(heldString(node) ?? "") ||
+    (ts.isCallExpression(node) && globalEvalCallee(node) && runTexts(node).some(inText)) ||
+    ts.forEachChild(node, rebinds) === true;
+  return isStoredInto(file, name) || sourceWritesMemberNamed(file, name) || rebinds(file);
+}
