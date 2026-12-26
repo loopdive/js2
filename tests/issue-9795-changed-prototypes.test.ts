@@ -4,6 +4,7 @@
 // a `var` of a block is the property of the global object that a write through another name reaches.
 import { afterAll, describe, expect, it } from "vitest";
 import {
+  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   runnerOptions,
@@ -51,6 +52,12 @@ t(() => [heir.get(1), Map.prototype.get.call(heir, 1), heir.size]);
 function local(x) { var y = x; return Set.prototype.has.call(y, 2) && y.has(9); }
 t(() => local(s));`));
 
+  it("the iteration of such a collection, whose method the program does not name", () =>
+    agrees(`
+var s = link(new Set([1, 2])), m = link(new Map([[1, 2]]));
+t(() => { var n = 0; for (var x of s) n += x; return [n, ...s, Array.from(s).length, new Set(s).size]; });
+t(() => [new Map(m).get(1), [...m].join()]);`));
+
   it("no other value has the entries", () =>
     agrees(`
 var s = link(new Set([1]));
@@ -81,6 +88,13 @@ var f = Object.setPrototypeOf(function named(q) { return 5; }, proxy);
 t(() => [f(1), f.length, f.name, Object.getPrototypeOf(f) === proxy]);
 t(() => { delete f.length; delete f.name; var keys = []; for (var k in f) keys.push(k); return keys; });
 t(() => { f = Object.setPrototypeOf(f, Function.prototype); return f.call(null, 1); });`));
+
+  // Reading `value` would have to ask the proxy: the program stops, where an ordinary object would answer `undefined`.
+  it("a function below a proxy is no property descriptor", () =>
+    abortsAtRunTime(
+      `function f() {} Object.setPrototypeOf(f, new Proxy({ value: 3 }, {})); Object.defineProperty({}, "x", f);`,
+      runnerOptions(),
+    ));
 
   it("a function as the new prototype of an object", () =>
     agrees(`

@@ -51,9 +51,9 @@ function unlessTagSource(b: ObjectStaticBuilders, instr: IrInstr, target: IrValu
 }
 
 /**
- * `unsupported`, but `false` where `target` is the global object: the names of a program that resolve to it would have to
- * ask the proxy. §9.3.3 leaves the kind of the global object to the host, and one whose [[Prototype]] is immutable
- * (§10.4.7), as a browser's is, refuses the change.
+ * `unsupported`, but `false` where `target` is the global object, which refuses a proxy: the names of a program that
+ * resolve to it would have to ask the proxy. §9.3.3 leaves the kind of the global object and so its [[SetPrototypeOf]] to
+ * the host; a browser's refuses every change (§10.4.7), this one takes an ordinary object.
  */
 function unlessGlobal(b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, unsupported: Arm): Arm {
   if (!b.program.objects.globalObject) return unsupported;
@@ -103,6 +103,7 @@ export function ordinarySetPrototype(
     (r) => [booleanConst(value, r)];
   const denied = answer(false);
   const unsupported = unsupportedChange(b, instr);
+  const linksFunctions = madeObjectKinds(b.program).includes("proxy");
   const guard =
     (
       condition:
@@ -138,32 +139,26 @@ export function ordinarySetPrototype(
       guard("js.object.same-value", [target, proto], denied, guard(search, [proto, target], denied, change));
     const acyclic = unlessCycle(inherits, write);
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
-    if (holdsFunction)
-      return withProxies(
-        b,
-        instr,
-        proto,
-        () => unlessCycle("js.object.closes-cycle", write),
-        () => whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object)),
-        BOOLEAN,
-      );
-    const linksFunctions = madeObjectKinds(b.program).includes("proxy");
     // (#9401) An object whose prototypes end at a proxy is a record that the link holds, or none (`link-proxy`).
-    const linkProxy = unlessCycle(
-      "js.object.closes-cycle",
-      guard(
-        "js.object.is-ordinary-carrier",
-        [proto],
-        write,
-        guard("js.object.link-proxy", [target, proto], answer(true), unlessGlobal(b, instr, target, unsupported)),
-      ),
-    );
+    const linkProxy = (unlinked: Arm): Arm =>
+      unlessCycle(
+        "js.object.closes-cycle",
+        holdsFunction
+          ? write
+          : guard(
+              "js.object.is-ordinary-carrier",
+              [proto],
+              write,
+              guard("js.object.link-proxy", [target, proto], answer(true), unlinked),
+            ),
+      );
+    const toFunction = holdsFunction ? acyclic : linksFunctions ? linkProxy(unsupported) : unsupported;
     return withProxies(
       b,
       instr,
       proto,
-      () => linkProxy,
-      () => whereKind(proto, "null", write, linksFunctions ? whereKind(proto, "function", linkProxy, object) : object),
+      () => linkProxy(unlessGlobal(b, instr, target, unsupported)),
+      () => whereKind(proto, "null", write, whereKind(proto, "function", toFunction, object)),
       BOOLEAN,
     );
   };

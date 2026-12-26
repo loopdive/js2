@@ -43,14 +43,19 @@ Eleven staging files of test262 end at a run-time abort on the IR path (standalo
    (`link-constructor-heritage`). The realm's own walks stop there; `function-inherits` did not and does now.
 3. **A function above an ordinary object** takes the way of a proxy (`link-proxy`), which issue 9722 built for
    literals and classes. The survey of `function-prototypes.ts` sees `setPrototypeOf(target, f)` and
-   `target.__proto__ = f`, unless the target is a function.
+   `target.__proto__ = f` where the target is certainly no function: a literal, a `new`, a `prototype`, or a name for one
+   of these that is no parameter's. Any other target, as in the helpers that compiled classes bring, keeps its size and
+   stops.
 4. **The global object** refuses a proxy as its prototype. §9.3.3 leaves the object to the host; a browser's has an
    immutable prototype (§10.4.7) and throws the same TypeError. Node accepts the change.
-5. **`var` of a block.** Where the global object escapes, such a `var` is a property if the program spells its name as a
-   member's (`script-var-properties.ts`); any other stays a binding, since loop counters must be fast.
+5. **`var` of a block.** Where the global object escapes, such a `var` is a property if the program writes a member of
+   its name (`script-var-properties.ts`); any other, and one in the head of a `for`, stays a binding, since loop counters
+   must be fast.
+6. **A function as a property descriptor** whose prototype is a proxy stops the program: the kernel's HasProperty has no
+   answer there, which `descriptor-record-bodies.ts` took for "absent".
 
-Code quality: one brand test for both kinds of carrier, no second list of the sites that read a slot. The guard of
-`otherMemberUses` and the double branches of `proxyTag` go away.
+Code quality: one brand test for both kinds of carrier, no second list of the sites that read a slot, one list of the
+prototypes that a program gives, one arm for every link of a proxy. The guard of `otherMemberUses` and the double branches of `proxyTag` go away.
 
 ## Acceptance criteria
 
@@ -65,5 +70,19 @@ Code quality: one brand test for both kinds of carrier, no second list of the si
 - 202 files of test262 outside of staging name `setPrototypeOf` or `__proto__`: 195 pass, 1 is skipped as negative, 6
   fail: 4 of ShadowRealm and 2 with a proxy above a TypedArray (issue 9757), which fail on main too.
 - What still stops: a Date, Error, RegExp, Promise, buffer or TypedArray below a proxy; a read, write or `instanceof` that
-  passes from a function to the proxy above it; `new` of a class whose collection parent was reached through a proxy;
-  the global object of another realm below a proxy.
+  passes from a function to the proxy above it; `new` of a class whose collection parent was reached through a proxy; a
+  collection below a proxy that gets an ordinary prototype back; the global object of another realm below a proxy; a
+  function above the global object or above an object that only a parameter names.
+
+## Review
+
+A review with fresh context ran about 300 programs. It found no program that worked before and fails now, and:
+
+| Finding | Outcome |
+| --- | --- |
+| `Object.defineProperty(o, "x", f)`, `f` below a proxy, gave `undefined` | stops (plan, step 6) |
+| Binaries grew where a class helper calls `setPrototypeOf(e, r)` | only certain targets count; sizes are back within 20 bytes |
+| A block's `var` that shares its name with a member read became a slow property | only written members count, no `for` heads |
+| Iterating a collection below a proxy stopped unless the source names `values` or `entries` | fixed, with a test |
+| The global object refused a function as its prototype, which Node accepts | stops instead of refusing |
+| Two survey lists, coupled flags in the inherits walk, a doubled `withProxies`, a number range of brands | folded into one each |

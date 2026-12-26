@@ -13,7 +13,7 @@ import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutra
 import { BRAND_NUMBER_BITS, REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, brandNumber } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, brandNumber, testBrand } from "./ordinary-object-descriptor-common.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
@@ -97,8 +97,8 @@ export interface SlottedTypes {
   readonly promises: readonly number[];
 }
 
-/** The keyed collections' brands, whose numbers follow each other: `requireBrand` finds them on a value of the proxy kind. */
-const COLLECTIONS = { first: REALM_BRAND.Map, last: REALM_BRAND.WeakSet };
+/** The numbered brands that a value of the proxy kind may have: only `requireBrand`, which finds them on it, reads their slots. */
+const COLLECTIONS = [REALM_BRAND.Map, REALM_BRAND.Set, REALM_BRAND.WeakMap, REALM_BRAND.WeakSet];
 
 /**
  * An i32: whether the ordinary object that `object` pushes has internal slots: a brand but the array's, the arguments
@@ -112,23 +112,16 @@ const hasSlots = (
   object: readonly NeutralInstr[],
 ): NeutralInstr[] => {
   const { nonExtensible, sealed, frozen, nullPrototype, arrayExotic } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
-  const harmless =
-    nonExtensible | sealed | frozen | nullPrototype | arrayExotic | REALM_BRAND.arguments | BRAND_NUMBER_BITS;
+  const bits = nonExtensible | sealed | frozen | nullPrototype | arrayExotic | REALM_BRAND.arguments;
   const flags: NeutralInstr[] = [...object, { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags }];
   return [
-    ...flags,
-    { op: "i32.const", value: ~harmless },
-    { op: "i32.and" },
-    // A numbered brand, and none of the collections'.
-    { op: "i32.const", value: 0 },
-    ...brandNumber(flags),
-    { op: "i32.const", value: COLLECTIONS.first },
-    { op: "i32.sub" },
-    { op: "i32.const", value: COLLECTIONS.last - COLLECTIONS.first },
-    { op: "i32.gt_u" },
     ...brandNumber(flags),
     { op: "i32.eqz" },
-    { op: "select" },
+    ...COLLECTIONS.flatMap((brand): NeutralInstr[] => [...testBrand(flags, brand), { op: "i32.or" }]),
+    { op: "i32.eqz" },
+    ...flags,
+    { op: "i32.const", value: ~(bits | BRAND_NUMBER_BITS) },
+    { op: "i32.and" },
     { op: "i32.or" },
     ...slotted.flatMap((type): NeutralInstr[] => [...object, { op: "object.is", type }, { op: "i32.or" }]),
   ];

@@ -170,7 +170,7 @@ export function buildFunctionPrototypeLinkDefinition(objectTypeIdx: TypeHandle):
  */
 export function buildSourceObjectInheritsDefinition(
   d: BuiltinFunctionPrototypeOperands,
-  { fromFunction = false, endsAtProxy = false } = {},
+  walk: "objects" | "any" | "to-proxy" = "objects",
 ): SourceObjectDefinition {
   const cursor = 2;
   const ordinaryLink: NeutralInstr[] = [
@@ -181,7 +181,7 @@ export function buildSourceObjectInheritsDefinition(
     { op: "value.from_object" },
   ];
   const link: NeutralInstr[] =
-    !linksEntries(d) && !fromFunction
+    !linksEntries(d) && walk === "objects"
       ? ordinaryLink
       : [
           { op: "local.get", index: cursor },
@@ -207,8 +207,8 @@ export function buildSourceObjectInheritsDefinition(
         blockType: { kind: "empty" },
         body: [
           // A function's prototype may be a proxy, whose own only a trap knows.
-          ...(fromFunction && !endsAtProxy && d.proxyLink ? abortOnProxy(d.proxyLink, cursor) : []),
-          ...(endsAtProxy ? carrierLink(d.proxyLink!, cursor, link) : link),
+          ...(walk === "any" && d.proxyLink ? abortOnProxy(d.proxyLink, cursor) : []),
+          ...(walk === "to-proxy" ? carrierLink(d.proxyLink!, cursor, link) : link),
           { op: "local.tee", index: cursor },
           { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
@@ -611,6 +611,18 @@ export function buildPrimitiveSetDefinition(d: SourceObjectSetOperands): SourceO
 }
 
 /**
+ * Keeps the status of the kernel's HasProperty on the stack, `local` as scratch: the run-time abort where the kernel has
+ * no answer, as at a proxy.
+ */
+export const stopUnlessKnown = (local: number): NeutralInstr[] => [
+  { op: "local.tee", index: local },
+  { op: "i32.const", value: status.needsImplicitPrototype },
+  { op: "i32.gt_u" },
+  { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+  { op: "local.get", index: local },
+];
+
+/**
  * Read the kernel's HasProperty status. An incomplete root answers `false`, so the caller can supply a fallback; an
  * unavailable receiver traps.
  */
@@ -621,11 +633,7 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.has },
-      { op: "local.tee", index: 2 },
-      { op: "i32.const", value: status.needsImplicitPrototype },
-      { op: "i32.gt_u" },
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-      { op: "local.get", index: 2 },
+      ...stopUnlessKnown(2),
       { op: "i32.const", value: status.present },
       { op: "i32.eq" },
     ],
