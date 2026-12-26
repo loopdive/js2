@@ -224,12 +224,10 @@ What it does not do yet:
 - It refuses some programs, with an error that names the place.
 - Code it cannot compile is a warning. The program still builds, and that code
   throws an `Error` when it is reached, which `catch` sees: `Not supported by
-  js2: RegExp literal has no provider (main.ts:3:10)`. Some operations, such as
-  `JSON.stringify` of a `Date`, throw without a warning because it depends on the
-  value. A few gaps in the built-in functions still stop the program.
-- An error that leaves a function which takes and returns only numbers, or the
-  top level of the module, reaches JavaScript as a `WebAssembly.Exception`
-  without a message.
+  js2: RegExp literal has no provider (main.ts:3:10)`. Some operations throw
+  without a warning because it depends on the value. A few gaps in the built-in functions still stop the program.
+- An error that leaves the top level of the module reaches JavaScript as a
+  `WebAssembly.Exception` without a message.
 - It lacks `--wit`, `--link`, `--utf8-storage` and `.cts` files. `--target linear`
   has no input or output.
 - It also lacks `--allocator` other than `bump`, `--package-linking`
@@ -241,18 +239,19 @@ What it does not do yet:
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
-- The module is larger and takes longer to compile: about 3 times the size and 2.4
-  times the time on nine playground examples.
-- TypeScript types do not speed it up: a loop over a `Float64Array` took 18 times as
-  long as on the direct path in our test, a recursive number function 4 times. Use
-  `--no-ir` for such code. Code without types tends to be faster than on the direct
-  path.
+- The module is larger and takes longer to compile: six playground examples with
+  `-O3` have 64 to 363 KB instead of 3 to 247 KB, and take 1 to 10 seconds instead of
+  0.3 to 2.7.
 - `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
   direct path.
-- `eval` and `new Function` throw, also with a literal text.
+- `eval` and `new Function` work with a text that is known when compiling. With a text
+  made at run time they throw.
+- It refuses `Temporal` and `Intl`. With `--ir` part of `Intl` works, in English only.
 - `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
   other encodings with a `RangeError`, as the standard does for unknown ones.
-- `Date.now()` and `new Date()` answer 0 without `--target wasi`, as on the direct path.
+- Outside `--target wasi`, a program that uses `Date.now()` or `new Date()` starts only
+  with a clock from its host: `instantiateBytes(bytes, { dateNow: Date.now })`, or
+  `buildCompiledImports(result, { dateNow: Date.now })`.
 - With `--target wasi` it has the part of `process` and `node:fs` that commands use for
   input and output ([list](standalone-io.md#process-and-nodefs)) and no other module of
   Node. A program with timers or input is larger there: 300 to 850 KB.
