@@ -35,7 +35,7 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
-import { compileOnConsole } from "./on-compiled-console.js";
+import { compileOnStoredImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, systemModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -371,7 +371,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     : javaScript.entry;
   if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
     javaScript.files[entry] += JOBS_EXPORTS;
-  const compileWith = (more: Partial<Test262CompileOptions>) =>
+  const compileWith = (libraryImages: Test262CompileOptions["libraryImages"]) =>
     compileMulti(
       javaScript.files,
       entry,
@@ -386,15 +386,15 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
         hostServices: true,
-        ...more,
+        libraryImages,
+        realmLibraries: library && [library],
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // The compiled console library holds neither frozen built-ins nor guarded keys, and has no library beside it.
-  const { result, warnings: libraryWarnings } =
-    library || options.freezeBuiltIns || options.guardKeys
-      ? { result: await compileWith(library ? { realmLibraries: [library] } : {}), warnings: [] }
-      : await compileOnConsole(ast, compileWith);
+  // An image holds neither frozen built-ins nor guarded keys, and has no library beside it.
+  const isOther = library !== undefined || options.freezeBuiltIns === true || options.guardKeys === true;
+  const usesHost = isCommand || page !== undefined || options.target === "linear";
+  const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   const compiled: CompileResult = {
