@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The exports by which JavaScript reads what a module threw. It has to do so before it calls the module again: on linear
- * memory the next call can move the value or give its memory back.
+ * The exports by which JavaScript reads what a module threw. It has to do so before it calls the module again, also
+ * before it prints: on linear memory the next call can move the value or give its memory back.
  */
 export const THROWN_VALUE_EXPORTS = {
   tag: "__exn_tag",

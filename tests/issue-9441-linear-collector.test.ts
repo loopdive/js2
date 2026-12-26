@@ -2,7 +2,7 @@
 //
 // (#9441) Linear memory frees what a program no longer keeps from one call to the next, and has no collector for a
 // program that keeps nothing.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -465,5 +465,35 @@ export function failAt(n: number): void { last = { text: "x".repeat(100000) }; t
       expect(() => api.failAt!(n)).toThrow(new TypeError(`at ${n}`));
     }
     expect(bytes()).toBeLessThan(100 * MEGABYTE);
+  });
+
+  /** No value crosses such exports, so the collector runs before every call. What the calls leave behind makes it run. */
+  it("leave what a call threw in place while the program prints, and in a timer", { timeout: 60_000 }, async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const print = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { api } = (
+        await linearProgramOnPage(`let last;
+function fail(n) {
+  let waste = null;
+  for (let i = 0; i < 400_000; i++) waste = { before: waste, i };
+  last = { n };
+  if (n > 1) console.log("before " + n);
+  throw new RangeError("the reason is " + waste.i);
+}
+export function failNow(n: number): void { fail(n); }
+export function failLater(n: number): void { setTimeout(() => fail(n), 1); }`)
+      )();
+      const error = new RangeError("the reason is 399999");
+      expect(() => api.failNow!(2)).toThrow(error);
+      for (const n of [1, 3]) {
+        api.failLater!(n);
+        expect(() => vi.advanceTimersByTime(1)).toThrow(error);
+      }
+      expect(print.mock.calls).toEqual([["before 2"], ["before 3"]]);
+    } finally {
+      print.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
