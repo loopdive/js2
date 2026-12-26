@@ -5241,6 +5241,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
 function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerObjectLiteral(expr, cx, hint));
+  const sealed = cx.resolver?.sealedSites?.literal(expr, cx.builder, (value) => lowerDynamicStoreOperand(value, cx));
+  if (sealed !== undefined) return sealed;
   // A referenced empty literal can have an open carrier home. An inert empty literal that no
   // specialized lowering owns falls through to the zero-field struct below.
   const openCarrierHome = admittedOpenCarrierHome(expr);
@@ -15381,7 +15383,7 @@ function bindSealedParameters(
   });
 }
 
-/** (#9410) The unit of a declaration that direct calls reach is an entry too: its body, a function of its own, runs. */
+/** (#9410) The unit of a declaration or a class member that direct calls reach is an entry too: its own body runs. */
 function lowerSealedDeclaration(
   fn: SealedFunction,
   { identity, signature }: SealedBody,

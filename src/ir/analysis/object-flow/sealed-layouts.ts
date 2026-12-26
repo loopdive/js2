@@ -3,13 +3,14 @@
 // (#8944) Which constructors make objects with fixed fields, and of which types: the facts for typed structs and direct
 // calls, before anything is lowered. An object qualifies where the file names every use of its properties and no code
 // outside the file gets it, so nothing can tell its fields from the properties of an ordinary object.
-import type ts from "typescript";
+import type { ts } from "../../../ts-api.js";
+import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import type { AbstractObject, OnlyAccessors } from "./objects.js";
+import { type AbstractObject, canNameSlot, type OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import type { ElementKind, ProvenArrays } from "./proven-arrays.js";
+import type { ArrayKind, ProvenArrays } from "./proven-arrays.js";
 
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";
@@ -17,7 +18,7 @@ type Nullable = "never" | "null" | "undefined" | "both";
 /** `array`: one of `proven-arrays.ts`. */
 export type FieldType = { readonly nullable: Nullable } & (
   | { readonly kind: "int32" | "number" | "boolean" | "string" | "dynamic" }
-  | { readonly kind: "array"; readonly elements: ElementKind }
+  | ({ readonly kind: "array" } & ArrayKind)
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
 
@@ -30,7 +31,7 @@ export interface Field {
 }
 
 export interface SealedLayout {
-  /** The constructor function or the class. */
+  /** The constructor function, the class or the object literal. */
   readonly declaration: ts.Node;
   readonly name: string;
   /** In the order of the stores. */
@@ -44,15 +45,15 @@ export interface Refusal {
 }
 
 export interface SealedLayouts {
-  /** One for each kind of object; a function that a helper makes once per call can have several. */
+  /** One for each kind of instance, without literals; a function that a helper makes once per call can have several. */
   readonly all: readonly (SealedLayout | Refusal)[];
-  /** The same, by what stands for the instances of a constructor. */
+  /** The same, by what stands for the instances of a constructor, and that of each plain object literal. */
   readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
   /** What stands for the instances that have a layout. */
   readonly sealed: readonly AbstractObject[];
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
-  /** The one function of the file that `value` is. */
+  /** The one function of the file that a call of `value` runs: no class, which only throws. */
   functionOf(value: Known): AbstractObject | undefined;
   typeOf(expression: ts.Expression): FieldType;
   typeOfValue(value: Known): FieldType;
@@ -84,9 +85,8 @@ export function accessorsAbove(
 /** What every instance inherits from, the closest first, where it is the same for all and only the file's code changes it. */
 export function settledPrototypes(instance: AbstractObject): readonly AbstractObject[] | undefined {
   const chain = [...instance.chain()];
-  const isOneChain = chain.every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
   const above = chain.filter((object) => object !== instance);
-  return isOneChain && above.every(({ isHandedOut, listed }) => !isHandedOut && !listed) ? above : undefined;
+  return instance.hasOneChain && above.every(({ isHandedOut, listed }) => !isHandedOut && !listed) ? above : undefined;
 }
 
 /** Why the fields of `object` are not fixed. */
@@ -106,17 +106,21 @@ function refusalOf(object: AbstractObject): string | undefined {
 const inheritedFrom = (object: AbstractObject, name: string): AbstractObject[] =>
   [...object.chain()].filter((above) => above !== object && above.offers(name));
 
-/** An object can tell a field that it has from the start from one that only its prototype has. */
+/**
+ * An object can tell a field that it has from the start from one that only its prototype has. The latter starts with what
+ * it inherits, so that has to stay as it was when the object was made.
+ */
 const canChange = (above: AbstractObject, name: string, object: AbstractObject): boolean =>
   above.isFixed(name) ||
   above.listed !== undefined ||
   above.isHandedOut ||
-  (!object.isAlways(name) && above.lastStore(name) >= object.born);
+  (!object.isAlways(name) && (above.lastStore(name) >= object.born || above.isRemoved(name) || !object.hasOneChain));
 
 export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "kindOf">): SealedLayouts {
   const { flow } = known;
   const layouts = new Map<AbstractObject, SealedLayout | Refusal>();
   const instances = instancesOf(flow);
+  const literals = literalsOf(flow);
 
   const layout = (object: AbstractObject): SealedLayout | undefined => {
     const found = layouts.get(object);
@@ -132,8 +136,8 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     if (present.every(isNumber)) return { kind: "number", nullable };
     const [first, ...others] = present;
     if (others.length === 0 && (first === "boolean" || first === "string")) return { kind: first, nullable };
-    const elements = arrays?.kindOf(value);
-    if (elements) return { kind: "array", elements, nullable };
+    const array = arrays?.kindOf(value);
+    if (array) return { kind: "array", ...array, nullable };
     const held = objectsOf({ types: new Set(present) }).map(layout);
     const isSealed = held.length === present.length && held.every((each) => each !== undefined);
     return isSealed ? { kind: "instance", nullable, layouts: held } : dynamic;
@@ -141,7 +145,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
 
   // The types refer to each other's layouts, so each layout exists before its fields.
   const pending: (() => void)[] = [];
-  for (const object of instances) {
+  for (const object of [...instances, ...literals]) {
     const { name } = object;
     const declaration = object.origin.at as ts.Node;
     const refused = refusalOf(object);
@@ -164,11 +168,11 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   const functionOf = (callee: Known): AbstractObject | undefined => {
     const fn = callee.open || callee.types.size !== 1 ? undefined : objectsOf(callee)[0];
     // The iterator of a generator function comes from there too, with methods of its own.
-    const isDeclared = fn !== undefined && !fn.isBuiltIn && flow.madeWith(fn, "function") === fn;
+    const isDeclared = fn && !fn.isBuiltIn && !fn.code?.isClass && flow.madeWith(fn, "function") === fn;
     return isDeclared ? fn : undefined;
   };
   return {
-    all: [...layouts.values()],
+    all: instances.map((instance) => layouts.get(instance)!),
     ofInstance: layouts,
     sealed: instances.filter((instance) => layout(instance) !== undefined),
     target: ({ expression }) => functionOf(known.expression(expression))?.origin.at as ts.Node | undefined,
@@ -201,6 +205,21 @@ export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside
 
 const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter((object) => flow.madeWith(object, "instance") === object);
+
+/** The objects of literals that name their properties and give each a value, once. */
+const literalsOf = (flow: ProgramFlow): AbstractObject[] =>
+  [...flow.objects()].filter(({ origin: { at } }) => typeof at !== "string" && isPlainLiteral(at));
+
+/** Whether the literal only gives values to properties that it names, each once. */
+export function isPlainLiteral(node: ts.Node): node is ts.ObjectLiteralExpression {
+  if (!api.isObjectLiteralExpression(node)) return false;
+  const names = node.properties.map((property) => {
+    const isValue = api.isPropertyAssignment(property) || api.isShorthandPropertyAssignment(property);
+    const { name } = property;
+    return isValue && name && (api.isIdentifier(name) || api.isStringLiteral(name)) ? name.text : undefined;
+  });
+  return names.every((name) => name !== undefined && canNameSlot(name)) && new Set(names).size === names.length;
+}
 
 function nullableOf({ types, open }: Known): Nullable {
   if (open) return "both";

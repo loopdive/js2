@@ -269,7 +269,10 @@ export class Functions {
   }
 
   #generatorPrototype(fn: FunctionNode, isAsync: boolean): AbstractObject {
-    return this.#plainPrototype(fn, this.flow.builtIns.prototype(isAsync ? "AsyncIterator" : "Iterator"));
+    return this.#plainPrototype(
+      fn,
+      this.flow.builtIns.prototype(`${isAsync ? "Async" : ""}GeneratorFunction.prototype`),
+    );
   }
 
   #plainPrototype(node: ts.Node, above = this.flow.builtIns.prototype("Object")): AbstractObject {

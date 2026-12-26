@@ -817,7 +817,7 @@ export function programDynamicContracts(
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
-    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "bodies">;
+    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "bodies">;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -899,7 +899,7 @@ export function programDynamicContracts(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, holdsScalar: sealedFacts?.holdsScalar },
+      { ...input, sealedFacts },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },

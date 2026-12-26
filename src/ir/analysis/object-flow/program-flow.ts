@@ -85,6 +85,10 @@ export class ProgramFlow implements Machine {
   /** (#9383) What the language itself reads properties of, or gives some: no expression of the program shows that. */
   readonly takenApart = new Cell(this.growth);
   readonly conversions = new Conversions(this);
+  /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
+  readonly iterators = new Cell(this.growth);
+  /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
+  readonly thenables = new Cell(this.growth);
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -297,9 +301,11 @@ export class ProgramFlow implements Machine {
         this.takenApart.add(join(iterator, step));
         // What ends the generator of a `yield*` from outside gets to its iterator too.
         const ended = { listed: delegate ? [this.outside.anything] : [] };
-        for (const method of delegate ? ["return", "throw"] : ["return"])
-          this.outside.touch(awaited(this.callMethod(iterator, method, ended, at)));
-        this.outside.touch(step);
+        const ends = (delegate ? ["return", "throw"] : ["return"]).map((method) =>
+          awaited(this.callMethod(iterator, method, ended, at)),
+        );
+        for (const result of [...ends, step]) this.outside.touch(result);
+        this.iterators.add(join(iterator, step, ...ends));
         values.push(this.read(step, "value", at));
       }
     }
@@ -367,7 +373,9 @@ export class ProgramFlow implements Machine {
       const then = this.read(only(type), "then", at);
       const isOwn = then.open !== undefined || ownObjects(then).length > 0;
       const held = type.name === PROMISE ? type.elements : NONE;
-      return isOwn ? join(held, this.#settledBy(then, only(type), at)) : held === NONE ? only(type) : held;
+      if (!isOwn) return held === NONE ? only(type) : held;
+      this.thenables.add(only(type));
+      return join(held, this.#settledBy(then, only(type), at));
     });
     return join(openPart(value), ...values);
   }

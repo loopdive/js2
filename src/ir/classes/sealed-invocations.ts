@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9045) The calls that run one of a few known functions for certain: a method that every receiver finds on its
- * prototypes, where it was before the first instance and stays. (#9117) Also a function that the program keeps at one
+ * prototypes, where it stays for good, from before the first instance or (#9454) once the program stores it. (#9117) Also a function that the program keeps at one
  * place for good (`Vector.prototype.add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, objectsOf } from "../analysis/object-flow/known.js";
+import { objectsOf, present } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
@@ -24,11 +24,16 @@ export interface SealedTarget {
   readonly callable: SealedCallable;
 }
 
+/**
+ * When the call finds no method and throws: never, or on the receivers that are in none of the targets, or (#9454) also
+ * on the others, until the program has stored the method. Only the value that the access finds tells the last.
+ */
+export type MethodAbsence = "never" | "on others" | "until stored";
+
 export interface SealedCall {
   /** At least one, but for a `super(…)` whose parents have no code. Each receiver is in one of them, or finds undefined or null under the key. */
   readonly targets: readonly SealedTarget[];
-  /** Whether there are receivers without the method, on which the call throws. */
-  readonly mayLackMethod: boolean;
+  readonly lacksMethod: MethodAbsence;
   /** The access of the method on its receiver, or undefined where the one target is there without looking. */
   readonly access: Access | undefined;
   readonly mayBeNullish: boolean;
@@ -92,22 +97,26 @@ export function sealedInvocations(
     receivers,
     hasOtherReceivers,
   }: Pick<SealedAccess, "key" | "receivers" | "hasOtherReceivers">):
-    | Pick<SealedCall, "targets" | "mayLackMethod">
+    | Pick<SealedCall, "targets" | "lacksMethod">
     | undefined => {
-    if (hasOtherReceivers || !receivers.every(({ keptKeys }) => keptKeys.has(key))) return undefined;
+    if (hasOtherReceivers || !receivers.every(({ kept }) => kept.has(key))) return undefined;
     const byFunction = new Map<AbstractObject | "none" | undefined, SealedConstructor[]>();
+    let isStoredLater = false;
     for (const maker of receivers) {
-      const kept = constructors.keptValue(maker, key);
-      const isNone = !kept.open && kept.types.size > 0 && [...kept.types].every(isNullish);
-      const fn = isNone ? "none" : functionOf(kept);
+      const kept = maker.kept.get(key)!;
+      const method = present(kept);
+      const isNone = !kept.open && kept.types.size > 0 && method.types.size === 0;
+      isStoredLater ||= !isNone && method.types.size < kept.types.size;
+      const fn = isNone ? "none" : functionOf(method);
       byFunction.set(fn, [...(byFunction.get(fn) ?? []), maker]);
     }
-    const mayLackMethod = byFunction.delete("none");
+    const hasOthers = byFunction.delete("none");
+    const lacksMethod = isStoredLater ? "until stored" : hasOthers ? "on others" : "never";
     const targets = [...byFunction].flatMap(([fn, makers]) => {
       const callable = fn && fn !== "none" && callables.of(fn);
       return callable ? [{ receivers: makers, callable }] : [];
     });
-    return targets.length > 0 && targets.length === byFunction.size ? { targets, mayLackMethod } : undefined;
+    return targets.length > 0 && targets.length === byFunction.size ? { targets, lacksMethod } : undefined;
   };
 
   /** (#9150) `super(…)`, whose class keeps its parent. (#9530) Its fields have slots only where an instance is a struct. */
@@ -120,7 +129,7 @@ export function sealedInvocations(
     if (!callable) return undefined;
     return {
       targets: callable === "none" ? [] : [{ receivers: [], callable }],
-      mayLackMethod: false,
+      lacksMethod: "never",
       access: undefined,
       mayBeNullish: false,
       self: "own",
@@ -137,7 +146,7 @@ export function sealedInvocations(
     const isNeeded = !isPlain || callable.self !== undefined;
     return {
       targets: [{ receivers: [], callable }],
-      mayLackMethod: false,
+      lacksMethod: "never",
       access: undefined,
       mayBeNullish: false,
       self: isNeeded ? self : undefined,
@@ -158,7 +167,7 @@ export function sealedInvocations(
     const run = access && targetsOf(access);
     if (!run) return steadyCall(form);
     // `undefined.call(…)` throws before it evaluates its arguments.
-    if (!isPlain && run.mayLackMethod) return undefined;
+    if (!isPlain && run.lacksMethod !== "never") return undefined;
     return { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
   };
   const addend = (operand: ts.Expression): readonly SealedTarget[] | undefined => {

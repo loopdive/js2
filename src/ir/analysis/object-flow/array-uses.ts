@@ -39,6 +39,8 @@ export class ArrayUses {
   readonly receivers: Known[] = [];
   /** Objects whose `length` some code sets, or that lose their last element. */
   readonly shortened = new Set<AbstractObject>();
+  /** (#9480) What a store or a method can change. */
+  readonly changed = new Set<AbstractObject>();
   /** A value is used whose expression the file does not spell. */
   areAll = false;
 
@@ -119,7 +121,12 @@ export class ArrayUses {
 
   #answered(access: Access, receiver: Known): void {
     this.receivers.push(receiver);
-    if (this.#mayShorten(access)) for (const object of objectsOf(receiver)) this.shortened.add(object);
+    if (!isChange(access)) return;
+    const mayShorten = this.#mayShorten(access);
+    for (const object of objectsOf(receiver)) {
+      this.changed.add(object);
+      if (mayShorten) this.shortened.add(object);
+    }
   }
 
   /** Whether the access, which such an array answers, can leave fewer elements in it. */
@@ -216,6 +223,12 @@ export const isNumberOrHole = (type: Type): boolean => isNumber(type) || type ==
 
 /** A primitive that `==` compares with what an object converts to. */
 const isConverted = (type: Type): boolean => isPrimitive(type) && !isNullish(type);
+
+/** Whether the access, which such an array answers, is a store or finds a method. */
+function isChange(access: Access): boolean {
+  const { parent } = outermostParenthesized(access);
+  return isStoreTarget(access) || (api.isCallExpression(parent) && skipsTo(parent.expression, access));
+}
 
 const skipsTo = (outer: ts.Expression, node: ts.Expression): boolean => outer === outermostParenthesized(node);
 

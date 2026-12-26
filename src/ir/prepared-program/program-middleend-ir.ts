@@ -27,6 +27,7 @@ import { narrowIntegers } from "../passes/narrow-integers.js";
 import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
+import { separateUsualTurns } from "../passes/usual-turns.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
@@ -142,7 +143,10 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.functions;
   const reentryOf = reentryIn(planned);
-  const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
+  const folded = planned.map((fn) =>
+    // The tests of a copy bound its variables too, so it is made before the tested values are split.
+    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
+  );
   const foldedRanges = new ProgramRanges(folded);
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;

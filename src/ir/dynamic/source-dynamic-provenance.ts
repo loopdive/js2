@@ -141,15 +141,17 @@ type RealmCalls = RealmGlobals & {
   readonly preparedTypedConversionCall: (call: ts.CallExpression) => boolean;
 };
 
+interface ProgramKnowledge {
+  readonly checker: ts.TypeChecker;
+  readonly oracle?: TypeOracle;
+  readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
+}
+
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  {
-    checker,
-    oracle,
-    holdsScalar,
-  }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle } & Partial<Pick<SealedFacts, "holdsScalar">>,
+  { checker, oracle, sealedFacts }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -208,7 +210,7 @@ function provenanceWith(
     startupSources,
     moduleExports,
     dynamicCarrier ? storesCarry : undefined,
-    holdsScalar,
+    sealedFacts?.holdsScalar,
   );
   const solved = leastFixpointOfQuestions();
   const locals = sourceDynamicLocals(
@@ -428,6 +430,7 @@ function provenanceWith(
     needsDynamicCarrier: localNeedsDynamicCarrier,
     realmOwnsLiterals: dynamicCarrier,
     isNumberVector: numberVectors.isVector,
+    isStruct: (literal) => sealedFacts?.literals.has(literal) === true,
   });
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },

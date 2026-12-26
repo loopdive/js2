@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8948) The constructors whose instances can be structs. (#9117) A constructor is a function object of the analysis
- * and not its text: a helper such as `function () { return function () { … }; }` makes one with each call.
+ * and not its text: a helper such as `function () { return function () { … }; }` makes one with each call. (#9433) An
+ * object literal stands beside them as the maker of its object.
  */
 import type { ts } from "../../ts-api.js";
 import {
@@ -13,7 +14,7 @@ import {
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
+import { isNullish, join, type Known, only, UNDEFINED } from "../analysis/object-flow/known.js";
 import type { AbstractObject, OnlyAccessors } from "../analysis/object-flow/objects.js";
 import {
   accessorsAbove,
@@ -25,17 +26,21 @@ import {
 import { elementOf } from "./sealed-private-names.js";
 import { type CodeFacts, codeOf, hasNoCode, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
 
-/** A constructor function whose instances are structs. */
+/** A constructor function or a class whose instances are structs, or (#9433) an object literal whose objects are. */
 export interface SealedConstructor {
+  readonly isLiteral: boolean;
   readonly layout: SealedLayout;
   /** The call of a helper that made the function, where it is told apart from the others with its text. */
   readonly context: Context | undefined;
-  /** The same as a number. */
+  /** Tells apart the constructors of one text, and the literals of the program. */
   readonly ordinal: number;
   /** Whether every instance inherits from the same object. */
   readonly hasOnePrototype: boolean;
-  /** Keys of its accesses that every instance finds on its prototypes, always with the same value. */
-  readonly keptKeys: ReadonlySet<string>;
+  /**
+   * What every instance finds on its prototypes under keys of its accesses, always with the same value. (#9454) Or first
+   * with nothing, and with the same function or other object from some moment on: the value then is that or undefined.
+   */
+  readonly kept: ReadonlyMap<string, Known>;
   /** (#9512) What reading and storing a key run, for each key under which the instances find accessors: functions with bodies. */
   readonly accessors: ReadonlyMap<string, OnlyAccessors>;
   /** (#9530) The private elements that every instance has, from its class and the parents of that. */
@@ -44,8 +49,7 @@ export interface SealedConstructor {
 
 /** The constructors by what stands for their instances in the analysis. */
 export class SealedConstructors {
-  readonly #byInstance = new Map<AbstractObject, SealedConstructor & { readonly keptKeys: Set<string> }>();
-  readonly #instances = new Map<SealedConstructor, AbstractObject>();
+  readonly #byInstance = new Map<AbstractObject, SealedConstructor & { readonly kept: Map<string, Known> }>();
 
   constructor(
     private readonly known: KnownTypes,
@@ -54,25 +58,29 @@ export class SealedConstructors {
     canBeStruct: (instance: AbstractObject) => boolean,
   ) {
     const { flow } = known;
-    const ordinals = new Map<unknown, number>();
+    const ordinals = new Map<ts.Node | undefined, number>();
     for (const [instance, layout] of layouts.ofInstance) {
-      if (!("fields" in layout) || !canBeStruct(instance) || !isPlainConstructor(instance, known, code)) continue;
-      const accessors = accessorsOf(instance, known, code);
+      if (!("fields" in layout) || !canBeStruct(instance)) continue;
+      const isLiteral = api.isObjectLiteralExpression(layout.declaration);
+      if (isLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known, code)) continue;
+      const accessors = isLiteral ? NO_ACCESSORS : accessorsOf(instance, known, code);
       if (!accessors) continue;
-      const ordinal = ordinals.get(layout.declaration) ?? 0;
-      ordinals.set(layout.declaration, ordinal + 1);
-      const fn = flow.madeWith(instance, "function")!;
+      const text = isLiteral ? undefined : layout.declaration; // the literals are counted together
+      const ordinal = ordinals.get(text) ?? 0;
+      ordinals.set(text, ordinal + 1);
+      const fn = flow.madeWith(instance, "function");
+      const classes = fn && !hasGenericCall(instance) ? classesOf(fn)! : [];
       const maker = {
+        isLiteral,
         layout,
-        context: fn.origin.context,
+        context: (fn ?? instance).origin.context,
         ordinal,
         hasOnePrototype: hasOnePrototype(instance, known),
-        keptKeys: new Set<string>(),
+        kept: new Map<string, Known>(),
         accessors,
-        privateElements: new Set(hasGenericCall(instance) ? [] : classesOf(fn)!.flatMap(privateElementsOf)),
+        privateElements: new Set(classes.flatMap(privateElementsOf)),
       };
       this.#byInstance.set(instance, maker);
-      this.#instances.set(maker, instance);
     }
   }
 
@@ -86,12 +94,9 @@ export class SealedConstructors {
 
   /** Notes that an access reaches `key` on the instances. */
   reach(instance: AbstractObject, key: string): void {
-    if (keepsInherited(instance, key)) this.#byInstance.get(instance)!.keptKeys.add(key);
-  }
-
-  /** What every instance finds under one of the `keptKeys`, which is there when the first one is made. */
-  keptValue(maker: SealedConstructor, key: string): Known {
-    return valueWhenBorn(this.#instances.get(maker)!, key, this.known);
+    const { kept } = this.#byInstance.get(instance)!;
+    const value = kept.has(key) ? undefined : inheritedValue(instance, key, this.known);
+    if (value) kept.set(key, value);
   }
 }
 
@@ -143,6 +148,11 @@ function accessorsOf(
 function isMemberOf(prototype: AbstractObject, { origin: { at } }: AbstractObject, { flow }: KnownTypes): boolean {
   return typeof at !== "string" && api.isAccessor(at) && flow.madeAt(at.parent, "prototype") === prototype;
 }
+/** Whether the object or one of its prototypes has an accessor. */
+const inheritsCode = (instance: AbstractObject): boolean =>
+  [...instance.chain()].some((above) => above.accessorNames().size > 0);
+
+const NO_ACCESSORS: ReadonlyMap<string, OnlyAccessors> = new Map();
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
 
@@ -180,17 +190,35 @@ const privateElementsOf = ({ origin }: AbstractObject): readonly PrivateElementD
 /** Whether every object of the constructor inherits from the same one. */
 function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolean {
   const [above, ...others] = instance.prototypes.types;
+  const maker = flow.madeWith(instance, "function");
   return (
     typeof above === "object" &&
     others.length === 0 &&
     above.origin.isOnlyOne() &&
-    flow.madeWith(instance, "function")!.origin.isOnlyOne()
+    (maker === undefined || maker.origin.isOnlyOne())
   );
 }
 
+/** The prototypes on which every instance looks for `key`, always the same ones, where none has its own and nothing deletes it. */
+function prototypesWith(instance: AbstractObject, key: string): readonly AbstractObject[] | undefined {
+  if (instance.names()!.includes(key) || instance.runsCode(key)) return undefined;
+  const above = settledPrototypes(instance);
+  return above?.every((each) => !each.isRemoved(key)) ? above : undefined;
+}
+
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */
-export function keepsInherited(instance: AbstractObject, key: string): boolean {
-  if (instance.names()!.includes(key) || instance.runsCode(key)) return false;
-  const isThere = (above: AbstractObject): boolean => !above.offers(key) || above.lastStore(key) < instance.born;
-  return settledPrototypes(instance)?.every(isThere) === true;
+export const keepsInherited = (instance: AbstractObject, key: string): boolean =>
+  prototypesWith(instance, key)?.every((each) => !each.offers(key) || each.lastStore(key) < instance.born) === true;
+
+/** What every instance finds under a key that is kept, or undefined where it is not. */
+function inheritedValue(instance: AbstractObject, key: string, known: KnownTypes): Known | undefined {
+  if (keepsInherited(instance, key)) return valueWhenBorn(instance, key, known);
+  const later = valueFromLater(instance, key);
+  return later && join(only(later), UNDEFINED);
+}
+
+/** (#9454) The one object that instances find under `key` on their prototypes once it is stored, and undefined before. */
+function valueFromLater(instance: AbstractObject, key: string): AbstractObject | undefined {
+  const [holder, ...others] = prototypesWith(instance, key)?.filter((each) => each.offers(key)) ?? [];
+  return others.length === 0 ? holder?.onlyStoredObject(key) : undefined;
 }
