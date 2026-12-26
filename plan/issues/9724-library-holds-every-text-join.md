@@ -34,11 +34,11 @@ texts that the code of Temporal and Intl happens not to join any more.
 - `calculate` in `src/ir/program/native-string-output-requirements.ts`: a program that holds the whole runtime (`wholeRuntime`)
   selects every arity of `STRING_CONCAT_MANY_NATIVE_ARITY`, as the vector and boundary helpers do already, and the binary one
   also where its own code joins nothing.
-- Test: the library of `tests/issue-8635-program-on-compiled-library.test.ts` joins two texts at most; programs on it join three to
-  eight.
+- Test: the library of `tests/issue-8635-program-on-compiled-library.test.ts` joins at most five texts; programs on it join three
+  to eight.
 
-Quality: one condition at the place that selects the helpers, no list beside the one of the runtime's contract. Programs that
-are no library keep their bytes.
+Quality: one condition at the place that selects the helpers, and one list of the arities in the runtime's contract, which the
+declarations of the helpers now read too. Programs that are no library keep their bytes.
 
 ## Result
 
