@@ -973,14 +973,11 @@ on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
 // ── 'let' as binding name in lexical declarations ──────────────
 // ES spec: It is a SyntaxError if BoundNames of LetOrConst contains "let".
 on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
-  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "let") {
-    const declList = node.parent;
-    if (ts.isVariableDeclarationList(declList)) {
-      if (!isVarDeclarationList(declList)) {
-        ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
-      }
-    }
-  }
+  if (!ts.isVariableDeclaration(node) || !ts.isVariableDeclarationList(node.parent)) return;
+  if (isVarDeclarationList(node.parent)) return;
+  const names = new Set<string>();
+  collectBindingNames(node.name, names);
+  if (names.has("let")) ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
 });
 
 // ── for loop head lexical var conflict ─────────────────────────
@@ -1743,34 +1740,13 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
 });
 
 // ── Escaped 'let' keyword ─────────────────────────────────────
-// \u006Cet is not valid as a keyword
+// \u006Cet is not valid as a keyword. Sloppy code may read or bind the name `let` in any spelling (§13.1.1), and so may
+// a property name (#5139), which is an IdentifierName: `class C { l\u0065t() {} }` defines the key "let".
 on([ts.SyntaxKind.Identifier], (ctx, node) => {
-  if (ts.isIdentifier(node) && node.text === "let") {
-    // (#5139) A PROPERTY NAME is an IdentifierName, not an Identifier, and
-    // IdentifierName explicitly permits UnicodeEscapeSequence — `class C {
-    // let() {} }` is legal and defines the key "let". Only a keyword-position
-    // `let` may not be escaped.
-    const parent = node.parent;
-    const isPropertyName =
-      parent !== undefined &&
-      ((ts.isMethodDeclaration(parent) && parent.name === node) ||
-        (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-        (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-        (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isShorthandPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isMethodSignature(parent) && parent.name === node) ||
-        (ts.isPropertySignature(parent) && parent.name === node) ||
-        (ts.isEnumMember(parent) && parent.name === node) ||
-        (ts.isBindingElement(parent) && parent.propertyName === node));
-    if (isPropertyName) return;
-    const start = node.getStart(ctx.sourceFile);
-    const rawText = ctx.sourceFile.text.substring(start, start + 10);
-    if (rawText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
-  }
+  if (!ts.isIdentifier(node) || node.text !== "let" || !isStrictMode(node) || isPropertyKeyName(node)) return;
+  const start = node.getStart(ctx.sourceFile);
+  if (ctx.sourceFile.text.substring(start, start + 10).includes("\\u"))
+    ctx.addError(node, "Keyword must not contain escaped characters");
 });
 
 // ── private name escape sequences ─────────────────────────────
