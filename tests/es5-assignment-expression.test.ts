@@ -18,6 +18,8 @@ for (const strict of [false, true]) {
     ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', 1],
     ["any", "let x: any = 0; return (x = 7) + 1;", 8],
     ["loop assignment result", "let sum = 0; for (let i = 0; i < 3;) sum = sum + (i = i + 1); return sum;", 6],
+    ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', 1],
+    ["any", "let x: any = 0; return (x = 7) + 1;", 8],
   ] as const) {
     it(`prepared assignment ${name} (${strict ? "explicit strict directive" : "module strictness"})`, async () => {
       const result = await compile(`${strict ? '"use strict";' : ""} export function run(): number { ${body} }`, {

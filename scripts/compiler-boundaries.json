@@ -199,8 +199,13 @@
         "src/ir/analysis/number-places.ts",
         "src/ir/analysis/integer-divisions.ts",
         "src/ir/analysis/affine-index.ts",
+        "src/ir/analysis/evaluate-function.ts",
+        "src/ir/analysis/fold-machine-operators.ts",
+        "src/ir/analysis/operator-results.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
+        "src/ir/analysis/element-dependence.ts",
+        "src/ir/analysis/side-by-side-loop.ts",
         "src/ir/analysis/number-loops.ts",
         "src/ir/analysis/steady-array-reads.ts",
         "src/ir/analysis/copy-loops.ts",
@@ -2246,6 +2251,10 @@
       "reason": "Folder documentation; not implementation or type code."
     },
     {
+      "path": "src/frontend/rust/README.md",
+      "reason": "Folder documentation; not implementation or type code."
+    },
+    {
       "path": "src/experimental/README.md",
       "reason": "Folder documentation; not implementation or type code."
     },
@@ -2547,6 +2556,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "C source to typed IR (#9535) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
+    },
+    {
+      "path": "src/frontend/rust",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "rustc's MIR to typed IR (#9561) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
     },
     {
       "path": "src/interp",
@@ -3741,6 +3758,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "New #9200 leaf of src/checker/parse-user-source.ts (valid syntax that TypeScript's parser misreads); it depends only on the TS wrapper and the strictness of a node and moves with its parent."
+    },
+    {
+      "path": "src/checker/parenthesized-callees.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9692 leaf of src/checker/parse-user-source.ts (calls without parentheses around the callee); it depends only on the TS wrapper and moves with its parent."
     },
     {
       "path": "src/checker/parse-user-source.ts",
@@ -5247,28 +5272,12 @@
       "nextBoundary": "Move the TypeScript proof of statement and global descriptor safety into the frontend with literal eval admission."
     },
     {
-      "path": "src/ir/eval/choices.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "9378",
-      "nextBoundary": "Move the ways through the choices of a guess to the frontend with literal eval admission."
-    },
-    {
       "path": "src/ir/eval/expected-texts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9378",
       "nextBoundary": "Move the comparisons with expected texts to the frontend with literal eval admission."
-    },
-    {
-      "path": "src/ir/eval/file-values.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "9378",
-      "nextBoundary": "Move what a file shows of its values to the frontend with literal eval admission."
     },
     {
       "path": "src/ir/eval/fresh-with-store.ts",
@@ -6423,6 +6432,14 @@
       "nextBoundary": "A Script's read of its var of a realm global before the var holds a value, a named refusal (#8718); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/var-of-realm-global.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8781",
+      "nextBoundary": "The named refusal of a Script var that binds a global of the realm (#7354, #8373, #8679, #8718, #8781); moves with early-global-var-read.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/global-names-by-key.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6671,6 +6688,14 @@
       "nextBoundary": "Frontend source-shape certifier for the uncurried Object.prototype predicate aliases; move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/legacy/ir-bridge/scalar-local-proof.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "legacy-ir-bridge",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Goes with the legacy pipeline, the only one that coerces an any to a scalar (#9382)."
+    },
+    {
       "path": "src/legacy/ir-bridge/stored-static-alias-providers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6808,6 +6833,14 @@
     },
     {
       "path": "src/native/wasi-c.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/native/webgpu-c.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -7470,6 +7503,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/page-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
       "path": "src/ir-option/page-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7495,6 +7536,14 @@
     },
     {
       "path": "src/ir-option/system-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/webgpu-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -8368,12 +8417,20 @@
       "nextBoundary": "Names that stand for the expression they were declared with, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
     },
     {
-      "path": "src/shared/filled-arrays.ts",
+      "path": "src/ir/dynamic/sized-vectors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9393",
+      "nextBoundary": "When `new Array(n)` may be a vector (#9393); pure AST analysis, moves with the proof of number vectors."
+    },
+    {
+      "path": "src/shared/sized-arrays.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9377",
-      "nextBoundary": "The shape `new Array(n).fill(value)` (#9377); pure AST analysis that the checker and the IR ask, moves with the frontend."
+      "nextBoundary": "The shapes `new Array(n)` and `new Array(n).fill(value)` (#9377, #9393); pure AST analysis that the checker and the IR ask, moves with the frontend."
     },
     {
       "path": "src/ir/analysis/index-bounds/tables.ts",
@@ -8873,6 +8930,11 @@
     },
     {
       "path": "src/runtime/platform/host-functions.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/still-time.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -10085,6 +10147,30 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "The program input of every source that is not TypeScript (#9535); it follows src/ir/abi-bindings.ts."
+    },
+    {
+      "path": "src/frontend/addressed-module.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The functions of a program in C or Rust (#9561); it follows src/ir/builder.ts."
+    },
+    {
+      "path": "src/frontend/machine-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The arithmetic of a program in C or Rust (#9561); it follows src/ir/builder.ts."
+    },
+    {
+      "path": "src/frontend/flow.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Blocks and jumps as nested code (#9561); it follows src/ir/builder.ts."
     },
     {
       "path": "src/ir/passes/rewriting.ts",

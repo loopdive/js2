@@ -19,12 +19,14 @@ import { WASI } from "./system-calls.js";
 export interface AddressedProgram {
   readonly hosts: readonly { readonly name: string; readonly host: string }[];
   readonly segments: readonly { readonly offset: number; readonly bytes: Uint8Array }[];
+  /** The program's functions that the host can call besides `_start`. */
+  readonly exports?: readonly string[];
 }
 
 /** `program` belongs to its command afterwards. */
 export function toAddressedCommand<M extends PhysicalModuleStorage>(
   program: M,
-  { hosts, segments }: AddressedProgram,
+  { hosts, segments, exports = [] }: AddressedProgram,
 ): M {
   const module = openModule(program);
   if (module.imports.length) throw new Error("addressed command: the program must be closed");
@@ -32,8 +34,13 @@ export function toAddressedCommand<M extends PhysicalModuleStorage>(
   if (!start) throw new Error("addressed command: the program has no start-up");
   module.dataSegments = [...module.dataSegments, ...segments];
   module.exports = [
-    { name: "memory", desc: { kind: "memory", index: 0 } },
+    // A library that only calculates has none.
+    ...module.memories.map((_, index) => ({ name: "memory", desc: { kind: "memory" as const, index } })),
     { name: "_start", desc: start.desc },
+    ...exports.map((exported) => ({
+      name: exported,
+      desc: module.exports.find(({ name }) => name === exported)!.desc,
+    })),
   ];
   const stubs = hosts.map(({ name }) => position(module.functions, name));
   const calls = hosts.map(({ host }, index): HostFunction => {

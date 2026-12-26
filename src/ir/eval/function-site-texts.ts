@@ -7,6 +7,7 @@
  */
 import {
   breaksScriptRules,
+  hasOctalLiteral,
   hasScriptOnlyEarlyError,
   htmlCommentsAsLineComments,
   parseEvalSource,
@@ -18,9 +19,10 @@ import { fitsFunctionSourceText, functionSourceText } from "../../shared/contrac
 import { primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
+import type { FunctionKeyword } from "./function-kinds.js";
 import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
-import { fewGuessedTexts } from "./guessed-texts.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
+import { reachedTexts } from "./reached-texts.js";
 import { suspendsCaller } from "./text-at-call.js";
 
 export type FunctionSite = ts.CallExpression | ts.NewExpression;
@@ -29,7 +31,7 @@ export type FunctionSite = ts.CallExpression | ts.NewExpression;
 export interface FunctionSiteText {
   readonly site: FunctionSite;
   readonly text: string;
-  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`fewGuessedTexts`). */
+  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`reachedTexts`). */
   readonly pieces?: readonly string[];
 }
 
@@ -66,7 +68,12 @@ export function isSeparateScript(
   reachesOut: boolean,
   own?: ts.FunctionDeclaration,
 ): boolean {
-  return !reachesOut && !hasScriptOnlyEarlyError(sourceFile) && !reservedPrefixIdentifier(sourceFile, own?.name);
+  return (
+    !reachesOut &&
+    !hasOctalLiteral(sourceFile) &&
+    !hasScriptOnlyEarlyError(sourceFile) &&
+    !reservedPrefixIdentifier(sourceFile, own?.name)
+  );
 }
 
 /**
@@ -81,9 +88,6 @@ function functionTextIsValid(text: string, name: string, parameters: string, sto
   const own = literalFunctionDeclaration(sourceFile);
   return isSeparateScript(sourceFile, leavesOwnScope(own, storesProperty), own);
 }
-
-/** The keyword of the functions that a constructor makes: `function` for `Function`, `function*` for `GeneratorFunction`. */
-export type FunctionKeyword = `${"" | "async "}function${"" | "*"}`;
 
 /**
  * The declaration of the function that `texts` make (§20.2.1.1.1); "error" where they certainly make none, and
@@ -106,11 +110,14 @@ export function declarationOfTexts(
 
 /**
  * The declaration of the function that `texts` make where it may not run as a separate script of the program, because
- * it reads `eval` or stores into a global.
+ * it reads `eval`, stores into a global or has a literal of sloppy code alone.
  */
 export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDeclaration | undefined {
   const declaration = declarationOfTexts(texts, "function");
-  return typeof declaration === "object" && leavesOwnScope(declaration, storesNone) ? declaration : undefined;
+  if (typeof declaration !== "object") return undefined;
+  return hasOctalLiteral(declaration.getSourceFile()) || leavesOwnScope(declaration, storesNone)
+    ? declaration
+    : undefined;
 }
 
 /** The declaration of the function that `texts` certainly make. */
@@ -224,11 +231,15 @@ export function rejectsLiteralFunctionText(site: FunctionSite, allowStringBindin
   return pieces !== undefined && rejectsFunctionPieces(pieces);
 }
 
-/** The same of a site whose arguments are `texts`, by the early errors too that `isValidScript` knows. */
-export function rejectsFunctionTexts(texts: readonly string[], isValidScript: (text: string) => boolean): boolean {
+/** Whether `texts` certainly make no function of `keyword`, by the early errors too that `isValidScript` knows. */
+export function rejectsFunctionTexts(
+  texts: readonly string[],
+  keyword: FunctionKeyword,
+  isValidScript: (text: string) => boolean,
+): boolean {
+  if (declarationOfTexts(texts, keyword) === "error") return true;
   const pieces = functionPieces(texts);
-  if (!pieces) return false;
-  return rejectsFunctionPieces(pieces) || breaksScriptRules(parsedPieces(pieces, "function"), isValidScript);
+  return pieces !== undefined && breaksScriptRules(parsedPieces(pieces, keyword), isValidScript);
 }
 
 /** Whether a `Function` site with the constant arguments `texts` is one the program can hold. */
@@ -263,7 +274,7 @@ export function functionSiteTexts(
 ): readonly FunctionSiteText[] {
   const literal = literalFunctionPieces(site, allowStringBindings);
   const mayBeKnown = !literal && allowStringBindings && calleeIsUnshadowedGlobal(site, "Function");
-  const candidates = mayBeKnown ? fewGuessedTexts(site) : [];
+  const candidates = mayBeKnown ? reachedTexts(site).texts : [];
   const texts: FunctionSiteText[] = [];
   const add = (made: LiteralFunctionPieces | undefined, pieces?: readonly string[]) => {
     const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`, storesProperty);
