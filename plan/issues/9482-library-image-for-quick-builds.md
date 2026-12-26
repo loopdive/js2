@@ -64,6 +64,11 @@ where it needs only timers. The executable has 252 MB instead of 243 MB and take
 30 programs with objects, timers, encoders, changed built-ins and dynamic code print the same with and without the image.
 398 other programs (161 proving programs, 237 test262 files) have the same bytes as before.
 
+**Temporal (2026-12-26).** On main `4e2d6133c` the executable could not be built: `append` of the Temporal library got its
+type from the calls that can run, and `splitList`, which only the Intl library uses, passes a text. The joined library
+now leaves out the functions that nothing in it names (two of them), and `tests/issue-9482-temporal-library.test.ts`
+compiles it.
+
 ## Left
 
 The program still fills the runtime again to compare it, now about 0.45 of 0.9 s (issue 8374, step 5). Most bodies cannot
