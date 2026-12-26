@@ -91,7 +91,7 @@ describe("#9568 ordinary objects that nothing keeps", { timeout: 120_000 }, () =
         function same(x) { return x; }
         function make(n) {
           var d = new D(n, 1); button.click(); var K = function () { this.n = 7; };
-          K.prototype.x = [n, n + 1, n + 2]; if (d.a < 0) K = null; return K;
+          K.prototype.x = [n, n + 1, n + 2]; if (d.a < 0) return null; return K;
         }
         export function run(n: number): number {
           var K = make(n); keep = new K(); var e = new D(1, 2); return same(e.a);
