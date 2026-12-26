@@ -21,6 +21,7 @@ import {
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
   type NativeStringValueBuffer,
+  type NativeStringValueBufferPath,
   type NativeStringValueDemands,
   type NativeStringValueOwnerIndex,
 } from "./native-string-value-demands.js";
@@ -193,9 +194,27 @@ function operationRows(
   });
 }
 
-/** Where a buffer's operations are, with an async runtime body named as the plan it projects. */
-function bufferRegion({ root, path }: NativeStringValueBuffer) {
-  return { root: root.kind === "async-runtime" ? { ...root, kind: "async-plan" } : root, path };
+/** The root of a buffer, with an async runtime body named as the plan it projects. */
+const regionRoot = ({ root }: NativeStringValueBuffer) =>
+  root.kind === "async-runtime" ? { ...root, kind: "async-plan" } : root;
+
+/**
+ * Whether two buffers stand at the same place below their roots. `equal` holds the pairs already found equal: buffers
+ * share the path of what they are nested in, and a long `else if` chain nests as deep as it is long.
+ */
+function samePath(
+  left: NativeStringValueBufferPath | undefined,
+  right: NativeStringValueBufferPath | undefined,
+  equal: Map<NativeStringValueBufferPath, NativeStringValueBufferPath>,
+): boolean {
+  while (left && right && equal.get(left) !== right) {
+    if (left.instructionIndex !== right.instructionIndex || left.childBufferIndex !== right.childBufferIndex)
+      return false;
+    equal.set(left, right);
+    left = left.within;
+    right = right.within;
+  }
+  return (left === undefined) === (right === undefined);
 }
 
 function pairOperations(
@@ -207,16 +226,15 @@ function pairOperations(
 ): readonly (readonly [number, number])[] {
   if (semantic.length !== projected.length) fail("semantic/projection property operation population differs");
   const compared = new Map<NativeStringValueBuffer, NativeStringValueBuffer>();
+  const equalPaths = new Map<NativeStringValueBufferPath, NativeStringValueBufferPath>();
   return projected.map((row, index) => {
     const original = semantic[index]!;
     if (row.feature !== original.feature) fail("semantic/projection property operation order differs");
     // All operations of a buffer share its region, so only a new pair of buffers needs the comparison.
     if (compared.get(row.buffer) !== original.buffer) {
-      same(
-        bufferRegion(row.buffer),
-        bufferRegion(original.buffer),
-        "property operation region changed across projection",
-      );
+      const changed = "property operation region changed across projection";
+      same(regionRoot(row.buffer), regionRoot(original.buffer), changed);
+      if (!samePath(row.buffer.path, original.buffer.path, equalPaths)) fail(changed);
       compared.set(row.buffer, original.buffer);
     }
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
