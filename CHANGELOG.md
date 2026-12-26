@@ -28,6 +28,12 @@
   - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
     arrays and objects.
 
+### Changed: no `.wat` file unless you ask for it
+
+- **The command line no longer writes `<name>.wat`.** Pass `--emit-wat` to get it. `--wat`
+  still prints the text and writes no files, and `--no-wat` is still accepted. `compile()`
+  still returns the text unless you pass `emitWat: false`.
+
 ### Added
 
 - `--target wasi` on the IR path. The command starts with the exported `main`, writes
