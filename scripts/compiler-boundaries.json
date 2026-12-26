@@ -9849,6 +9849,14 @@
       "nextBoundary": "The timer libraries' supplies (#9351), taken out of global-libraries.ts; moves with it."
     },
     {
+      "path": "src/unreached-declarations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9577",
+      "nextBoundary": "A source-text pass over the parsed modules (#9577); moves with deadcode-elide.ts, whose isPureInitializer it shares."
+    },
+    {
       "path": "src/compiler/web-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
