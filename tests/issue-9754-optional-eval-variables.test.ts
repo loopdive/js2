@@ -197,3 +197,42 @@ describe("#9754 evals in the text of an eval", () => {
       print(String(test));`,
   });
 });
+
+describe("#9754 scopes around a reference", () => {
+  agree({
+    "a function that the caller declares itself": `
+      function f(s) { eval(s); return h(); function h() { return "own"; } }
+      print(f("function h() { return 'n'; }")); print(f(""));`,
+    "the same for one text": `
+      function f() { eval("function h() { return 'n'; }"); return h(); function h() { return "own"; } }
+      print(f());`,
+    "the same in the body of `Function`": `
+      print(new Function("s", "eval('function h() { return 1; }'); return h(); function h() { return 2; }")());`,
+    "a value whose code deletes the name": `
+      var x = 1; function f(s) { eval(s); x = (delete x, 5); return typeof x === "undefined" ? "none" : x; }
+      print(f("var x = 3")); print(f(""));`,
+    "assignments in assignments, with a function's name": `
+      var x = 0, y = 0; function f(s) { eval(s); x = y = function () {}; return x.name; }
+      print(f("")); print(f("var x, y"));`,
+    "an assignment in a function that is assigned": `
+      var x = 0, y = 0; function f(s) { eval(s); x = () => y += 1; return x() + y; }
+      print(f("")); print(f("var x, y = 5"));`,
+    "a default of a parameter beside the eval": `
+      var x = "G"; function f(s, g = () => x) { eval(s); return g() + x; }
+      print(f("")); print(f("var x = 'l'"));`,
+    "a default of a method's parameter": `
+      var x = "G"; function f(s) { eval(s); return { m(t, a = x) { eval(t); return a + x; } }; }
+      print(f("").m("")); print(f("var x = 'l'").m("var x = 'm'"));`,
+    "a default beside a `var` of its name": `
+      var x = 1; function f(s) { eval(s); return x + ":" + (function (a = x) { var x = 5; return a + x; })(); }
+      print(f("var x = 10")); print(f(""));`,
+    "a default that names a parameter, and one that names its function": `
+      function f(s) { eval(s); return (function (x, a = x) { return a + x; })(2) + x + (function x(b = typeof x) { return b; })(); } var x = 1;
+      print(f("var x = 10")); print(f(""));`,
+    "a `with` whose object inherits the name": `
+      function f(s) { eval(s); Object.prototype.x = "P"; with ({}) { var r = x; } delete Object.prototype.x; return r; }
+      print(f(""));`,
+    "a parameter of the function": `
+      function f(x, s) { eval(s); return x; } print(f(1, "var x = 2")); print(f(1, "")); print(f(1, "function x() {}").name);`,
+  });
+});

@@ -40,7 +40,8 @@ that nothing else in it means. For any other name the call had no code and the p
 - **The trial run** (`eval/trial/`) puts the variables of a text into the scope of the function, or of a strict text.
 - Where a reference has no form (inside a `with` whose object may hold the name), the file is written without optional
   names, as before.
-- Quality criterion: no writer of texts knows the forms of references; `placeNames` stays the one place that decides.
+- Quality criterion: no writer of texts knows the forms of references; `eval-name-places.ts` alone decides where a name
+  lives, for the evals of the file and for those in texts by the same guards (`namesGivenTo`).
 
 ## Result
 
@@ -53,7 +54,9 @@ Measured on 2026-12-26 on #9734's branch (main 21ceba4b19 merged) with the runne
   `strict/eval-variable-environment` (all `staging/sm/`), and the two `var-env-*-init-local-new-delete.js`.
 - Of 3,948 test262 files that name `eval` or `Function`, the written program differs for 31. None of those that passed
   before fails.
-- `tests/issue-9754-optional-eval-variables.test.ts` compares 43 programs with Node.
+- `tests/issue-9754-optional-eval-variables.test.ts` compares 55 programs with Node.
+
+Also corrected (`analysis/ast-scope.ts`): a parameter's default does not see the declarations of the body.
 
 Left open: a parameter or `var` of the function that an inner eval declares again
 (`function f(x) { eval("eval('var x')"); }`), an arrow function in a text that holds an eval, and `with` around the eval

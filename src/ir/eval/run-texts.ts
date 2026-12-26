@@ -5,7 +5,7 @@ import { identifierWritesOf, isDeclaredLocalName, isNonReferenceName } from "../
 import { DYNAMIC_CODE_NAMES } from "../../shared/intrinsic-prototype-writes.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
-import { bindsBelow, isInitializedAt, lexicalVariableDeclarationOf } from "../analysis/ast-scope.js";
+import { isHiddenBelow, isInitializedAt, lexicalVariableDeclarationOf } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import { evalTextSite, rejectsEvalSite } from "./literal-eval-site.js";
@@ -98,7 +98,7 @@ export function findUse(
 ): ts.Node | undefined {
   const isUse = (): boolean => {
     if (ts.isIdentifier(node) && node.text === name) {
-      if (isDeclaredLocalName(node) || !isNonReferenceName(node)) return !bindsBelow(node, owner);
+      if (isDeclaredLocalName(node) || !isNonReferenceName(node)) return !isHiddenBelow(node, name, owner);
       return ts.isPropertyAccessExpression(node.parent) && readsReceiver(node.parent.expression);
     }
     if (codeMayName(node, name, owner)) return true;

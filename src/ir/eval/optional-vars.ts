@@ -13,6 +13,7 @@ import {
   isStoreTarget,
   outermostParenthesized,
 } from "../../shared/binding-writes.js";
+import { definesOnObjectPrototype } from "../../shared/intrinsic-prototype-writes.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import {
   applyEdits,
@@ -29,7 +30,7 @@ import { ts } from "../../ts-api.js";
 import { bindsBelow } from "../analysis/ast-scope.js";
 import { inPlaceOfName } from "./guarded-eval-call.js";
 import { placeOfMark } from "./place-of-mark.js";
-import { isPrivateName, WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
+import { isPrivateName, namedAs, WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 /** The names that hold one optional `var` of a function. */
 export interface OptionalVar {
@@ -43,6 +44,11 @@ const OWN = `${WRITTEN_NAME_PREFIX}own_`;
 /** What stands for the number of a body in a text whose caller is not seen yet. */
 const CALLERS = "of_caller";
 const callersPairs = new RegExp(`(${THERE}|${OWN})${CALLERS}_([\\w$\\u0080-\\uffff]+)`, "g");
+
+const pairOf = (number: number | string, name: string): OptionalVar => ({
+  there: `${THERE}${number}_${name}`,
+  own: `${OWN}${number}_${name}`,
+});
 
 /** The names that `text` may give the function around its eval. */
 export const givenToCaller = (text: string): ReadonlySet<string> =>
@@ -62,33 +68,29 @@ export class OptionalVars {
 
   namesOf = (body: ts.Node): ReadonlySet<string> | undefined => this.bodies.get(body)?.names;
 
-  add(body: ts.Node, name: string): void {
+  /** Gives the function with `body` the `name`; for the text itself it is one of the function around its eval. */
+  add(body: ts.Node, name: string): OptionalVar {
+    if (ts.isSourceFile(body)) return pairOf(CALLERS, name);
     let made = this.bodies.get(body);
     if (!made) this.bodies.set(body, (made = { number: this.counter.next++, names: new Set() }));
     this.grew ||= !made.names.has(name);
     made.names.add(name);
+    return pairOf(made.number, name);
   }
 
-  /** `body`: that of a function that has `name`, or the text itself for the function around its eval. */
-  of(body: ts.Node, name: string): OptionalVar {
-    const suffix = `${this.numberOf(body)}_${name}`;
-    return { there: THERE + suffix, own: OWN + suffix };
-  }
-
-  /** `text` in the function with `body`, which has every name that the text gives it. */
+  /** `text` in the function with `body`, which gets the names that the text gives it. */
   inBody = (body: ts.Node, text: string): string =>
-    text.replace(callersPairs, (_, half: string, name: string) => `${half}${this.numberOf(body)}_${name}`);
-
-  private numberOf = (body: ts.Node): number | string => this.bodies.get(body)?.number ?? CALLERS;
+    text.replace(callersPairs, (_, half: string, name: string) => {
+      const { there, own } = this.add(body, name);
+      return half === THERE ? there : own;
+    });
 
   /** The declarations, at the end of each body: they hold nothing until an eval runs. */
   declarations(): readonly TextEdit[] {
-    return [...this.bodies].map(([body, { names }]) =>
-      insertion(
-        body.end - 1,
-        `\nvar ${[...names].flatMap((name) => Object.values(this.of(body, name) as object)).join(", ")};`,
-      ),
-    );
+    return [...this.bodies].map(([body, { number, names }]) => {
+      const pairs = [...names].map((name) => pairOf(number, name));
+      return insertion(body.end - 1, `\nvar ${pairs.map(({ there, own }) => `${there}, ${own}`).join(", ")};`);
+    });
   }
 }
 
@@ -127,6 +129,10 @@ function referenceEdits(file: ts.SourceFile): readonly TextEdit[] | undefined {
     const own = ownerOf(node);
     const around = own ? [own, ...owners] : owners;
     const before = edits.length;
+    // The last child first: where two assignments end at one place, the inner one ends before the outer one.
+    const children: ts.Node[] = [];
+    ts.forEachChild(node, (child) => void children.unshift(child));
+    if (!children.every((child) => visit(child, around))) return false;
     const pairs = ts.isIdentifier(node) ? pairsOf(node, around) : [];
     if (pairs.length > 0) {
       const written = editsOfReference(node as ts.Identifier, pairs);
@@ -138,7 +144,6 @@ function referenceEdits(file: ts.SourceFile): readonly TextEdit[] | undefined {
       if (text === undefined) return false;
       edits.push({ pos: node.getStart(), end: node.end, text: JSON.stringify(text) });
     }
-    if (ts.forEachChild(node, (child) => !visit(child, around)) === true) return false;
     if (edits.length === before || !ts.isFunctionLike(node) || !answersItsText(node, file)) return true;
     const place = placeOfMark(node);
     if (place !== undefined)
@@ -164,33 +169,32 @@ function answersItsText(fn: ts.SignatureDeclaration, file: ts.SourceFile): boole
   return !(ts.isCallExpression(parent) || (ts.isVariableDeclaration(parent) && isPrivateName(parent.name.getText())));
 }
 
-/** A function with optional `var`s. */
+/** The body of a function with optional `var`s: a default of a parameter sees none of them. */
 interface Owner {
-  readonly node: ts.Node;
+  readonly body: ts.Node;
   readonly pairs: ReadonlyMap<string, OptionalVar>;
 }
 
-function ownerOf(node: ts.Node): Owner | undefined {
-  const body = ts.isFunctionLike(node) ? (node as ts.FunctionLikeDeclaration).body : undefined;
-  if (!body || !ts.isBlock(body)) return undefined;
+function ownerOf(body: ts.Node): Owner | undefined {
+  if (!ts.isBlock(body) || !ts.isFunctionLike(body.parent)) return undefined;
   const pairs = new Map<string, OptionalVar>();
   for (const statement of body.statements)
     if (ts.isVariableStatement(statement))
       for (const { name } of statement.declarationList.declarations) {
-        const [, suffix, held] = (ts.isIdentifier(name) && DECLARED.exec(name.text)) || [];
-        if (held !== undefined) pairs.set(held, { there: THERE + suffix, own: OWN + suffix });
+        const [, number, held] = (ts.isIdentifier(name) && DECLARED.exec(name.text)) || [];
+        if (held !== undefined) pairs.set(held, pairOf(number!, held));
       }
-  return pairs.size > 0 ? { node, pairs } : undefined;
+  return pairs.size > 0 ? { body, pairs } : undefined;
 }
 
-const DECLARED = new RegExp(`^${THERE}(\\d+_(.+))$`);
+const DECLARED = new RegExp(`^${THERE}(\\d+)_(.+)$`);
 
 /** The `var`s that `name` may mean, in the order of the scopes around it. */
 function pairsOf(name: ts.Identifier, owners: readonly Owner[]): readonly OptionalVar[] {
   const pairs: OptionalVar[] = [];
   if (isNonReferenceName(name) || (ts.isBindingElement(name.parent) && name.parent.propertyName === name)) return pairs;
   for (const owner of owners) {
-    if (bindsBelow(name, owner.node)) break;
+    if (bindsBelow(name, owner.body)) break;
     const pair = owner.pairs.get(name.text);
     if (pair) pairs.push(pair);
   }
@@ -211,7 +215,12 @@ function editsOfReference(name: ts.Identifier, pairs: readonly OptionalVar[]): r
     { pos: node.getStart(), end: node.end, text: inPlaceOfName(node, text) },
   ];
   const read = chosen((each) => each);
-  const store = chosen((each) => `(${WRITTEN_VALUE}) => ${each} = ${WRITTEN_VALUE}`);
+  // The value may be of code that deletes the name, which the store makes again.
+  const store = chosen((each, pair) =>
+    pair
+      ? `(${WRITTEN_VALUE}) => (${pair.there} = true, ${each} = ${WRITTEN_VALUE})`
+      : `(${WRITTEN_VALUE}) => ${each} = ${WRITTEN_VALUE}`,
+  );
   if (ts.isTypeOfExpression(parent))
     return inPlace(
       parent,
@@ -248,7 +257,7 @@ function editsOfAssignment(
   const operator = operatorToken.getText().slice(0, -1);
   const isLogical = /^(?:&&|\|\||\?\?)$/.test(operator);
   const isNamed = (operator === "" || isLogical) && isAnonymousFunctionDefinition(right);
-  const [open, close] = isNamed ? [`({ ${name}: `, ` }).${name}`] : ["(", ")"];
+  const [open, close] = isNamed ? namedAs(name) : ["(", ")"];
   const before = isLogical ? `(${read} ${operator} ${store}(` : `${store}(${operator && `${read} ${operator} `}`;
   return [
     { pos: left.getStart(), end: right.getStart(), text: inPlaceOfName(left, before + open) },
@@ -277,6 +286,7 @@ const isInHoldingWith = (name: ts.Identifier): boolean =>
       !(
         ts.isObjectLiteralExpression(node.expression) &&
         node.expression.properties.length === 0 &&
-        !(name.text in Object.prototype)
+        !(name.text in Object.prototype) &&
+        !definesOnObjectPrototype(name.getSourceFile(), name.text)
       ),
   ) !== undefined;

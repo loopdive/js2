@@ -68,14 +68,13 @@ export function inlinedText(
       !atScript && callerBody(call) ? "globalThis" : "this",
       held,
       facts.observesGlobalObject,
-      (name) => rewrite.optional!.of(body!, name),
     );
   if (!declarations) return undefined;
   const namesAt = (wanted: NamePlace) => [...places].filter(([, place]) => place === wanted).map(([name]) => name);
   const [freshNames, lateNames] = [namesAt("fresh"), namesAt("late")];
   const givesOwnEval = namesAt("own-eval").length > 0;
   if (freshNames.length + lateNames.length > 0 || givesOwnEval) {
-    // The caller has its `var`s whichever of the texts runs.
+    // The caller would have its own `eval` whichever of the texts runs.
     if (kind === "guess" && givesOwnEval) return undefined;
     declaring.add(call);
   }

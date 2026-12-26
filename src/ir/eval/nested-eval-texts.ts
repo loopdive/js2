@@ -26,7 +26,7 @@ import {
 import { mayHaveOctalLiteral, respelledOctal } from "./octal-literals.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
 import { givenToCaller, type OptionalVars } from "./optional-vars.js";
-import { callerBody, hasOtherMeaningInCaller } from "./text-at-call.js";
+import { hasOtherMeaningInCaller } from "./text-at-call.js";
 
 const STRICT = '"use strict";';
 
@@ -86,8 +86,7 @@ function directRun(
   if (!literal?.direct) return undefined;
   return runOf(call, literal.text, true, rewrite, (site) => {
     const places = declaresNames(site) ? optional && placesInFunction(call, site, optional) : new Map();
-    const pairOf = (name: string) => optional!.of(callerBody(call) ?? call.getSourceFile(), name);
-    const declarations = places && declarationEdits(site.script, places, "globalThis", undefined, false, pairOf);
+    const declarations = places && declarationEdits(site.script, places, "globalThis");
     const written = declarations && runInPlace(site.script, true, declarations);
     return written && withGivenNames(call, written, optional);
   });
