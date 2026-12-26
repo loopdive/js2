@@ -20,7 +20,7 @@ vi.mock("../src/checker/program-type-checker.js", async (original) => {
 });
 
 function withoutInference(checker: ts.TypeChecker): ts.TypeChecker {
-  /** `question`, refused for what `asked` finds to be in a JavaScript file. */
+  /** `question`, refused for what `asked` finds in a JavaScript file without a type that the compiler declared. */
   const refusing =
     <Args extends unknown[], Answer>(
       question: (...args: Args) => Answer,
@@ -28,7 +28,12 @@ function withoutInference(checker: ts.TypeChecker): ts.TypeChecker {
     ) =>
     (...args: Args): Answer => {
       const node = asked(...args);
-      if (node && !ts.isTypeNode(node) && JS_SOURCE_FILE_RE.test(node.getSourceFile().fileName))
+      if (
+        node &&
+        !ts.isTypeNode(node) &&
+        !(node as { type?: ts.TypeNode }).type &&
+        JS_SOURCE_FILE_RE.test(node.getSourceFile().fileName)
+      )
         throw new Error(`asked TypeScript for the type of ${node.getText()}`);
       return question(...args);
     };
@@ -94,6 +99,19 @@ describe.each(["wasmgc", "linear"] as const)("the answers on %s", (backend) => {
     const source = numberProgramSource(program);
     expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
   });
+
+  // A call of a function that the program only holds as a value answers a value of any type.
+  it.each(["[1]", "new Date(0)", "null", "{ a: 1 }", "/a/", "1n", "(x) => x", "true"])(
+    "a function that returns %s from an inner one",
+    async (value) => {
+      const module = `const i = () => (${value}); function o() { var i = function () { return ${value}; }; return i(); }
+        function p() { return (function () { return ${value}; })(); } function q() { return i(); } function r() { return (0, i)(); }
+        function maker() { return function () { return ${value}; }; } function s() { return maker()(); }`;
+      const same = ["o", "p", "q", "r", "s"].map((name) => `typeof ${name}() === typeof (${value})`).join(" && ");
+      const source = numberProgramSource([module, `return ${same} ? 1 : 0;`]);
+      expect((await buildNumberProgram(source, backend)).value).toBe(1);
+    },
+  );
 
   it("a recursive text from another module", async () => {
     const files = {
