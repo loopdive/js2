@@ -440,6 +440,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#9545) Makes a string what `RegExp.input` answers until the next match.
+  "js.object.set-regexp-input": declaration("js.object.set-regexp-input", [EXTERNAL], [EXTERNAL]),
   // (#7727) IsExtensible and PreventExtensions of an ordinary or function object; SetIntegrityLevel and
   // TestIntegrityLevel, frozen when the i32 is 1, sealed when 0 (`object-static-bodies.ts`).
   "js.object.is-extensible": declaration("js.object.is-extensible", [EXTERNAL], [BOOLEAN]),
@@ -476,6 +478,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, FLAGS, FLAGS], [EXTERNAL]),
   // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
   "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
+  // (#9242) ToString of a Number and the Number itself, in the default format of the locale `en-US`.
+  "js.object.number-locale-text": declaration("js.object.number-locale-text", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
     "js.object.scan-ascii-word",
     [

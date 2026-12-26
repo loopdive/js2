@@ -36,15 +36,7 @@ import {
 import { differenceISODateWithRounding } from "./duration-relative.js";
 import { getOptionsObject, isObject } from "../shared/get-option.js";
 import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
-import {
-  type ISODate,
-  compareISODate,
-  isLeapYear,
-  isValidISODate,
-  isoDaysInMonth,
-  isoDaysInYear,
-  isoYearMonthWithinLimits,
-} from "./iso-calendar.js";
+import { type ISODate, compareISODate, isValidISODate, isoYearMonthWithinLimits } from "./iso-calendar.js";
 import { temporalYearMonthToString } from "./iso-format.js";
 import { parseTemporalYearMonthString } from "./iso-parse.js";
 import { monthCodeToString } from "./month-code.js";

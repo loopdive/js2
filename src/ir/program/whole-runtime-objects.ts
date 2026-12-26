@@ -7,6 +7,7 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
+import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
@@ -106,6 +107,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   ]),
   newTargetConstructors: new Set(VALUE_CONSTRUCTORS.filter(isNamedConstructor)),
   lazyIteratorNames: LAZY_ITERATOR_NAMES,
+  regexpLegacyNames: REGEXP_LEGACY_NAMES,
   deletes: true,
   createsFromPrototype: true,
   moduleNamespaces: true,
