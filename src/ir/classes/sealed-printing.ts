@@ -1,0 +1,155 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9664) `console.error("…", object)` with structs. The console lists the properties of what it prints, which a struct
+ * cannot answer. So the call hands over a function that makes an ordinary object with the same fields, or tells the
+ * elements of an array (`stdlib/console/structs.ts`). The console calls it for each object that it comes to, and an
+ * object that nothing prints costs nothing.
+ */
+import type { ts } from "../../ts-api.js";
+import { ts as api } from "../../ts-api.js";
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { STRUCT_VIEW } from "../../shared/contracts/console-output.js";
+import type { KnownTypes } from "../analysis/object-flow/known-types.js";
+import { type Known, join, only } from "../analysis/object-flow/known.js";
+import { isPrintCall, type PrintedFields, printedFields, printedWith } from "../analysis/object-flow/printing.js";
+import { type ArrayKind, isSameArrayKind, type ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import { irIntrinsicFuncRef } from "../callable-bindings.js";
+import { emitNullishTest } from "../control-flow/logical-select.js";
+import type { IrValueId } from "../core/nodes.js";
+import { type IrClassShape, type IrClosureSignature, irDynamic } from "../core/types.js";
+import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+import { emitDefineDataProperty } from "../objects/define-data-property.js";
+import { provenArray, when } from "./proven-array-forms.js";
+import { elementKey, number } from "./proven-array-keys.js";
+import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { namedKey } from "./sealed-members.js";
+import { CARRIER, F64, I32, PROTOTYPE_SLOT, type SealedShape, type SealedShapes, slotOf } from "./sealed-shapes.js";
+import { boxed, fromContent, instanceOf, isInstance, numberOf } from "./sealed-values.js";
+
+/** The structs that a call can print. */
+export interface SealedPrint {
+  readonly objects: ReadonlyMap<SealedConstructor, PrintedFields>;
+  readonly arrays: readonly ArrayKind[];
+}
+
+/** What is known of a call that prints structs. */
+export function sealedPrintAt(
+  call: ts.CallExpression,
+  known: KnownTypes,
+  constructors: Pick<SealedConstructors, "of">,
+  arrays: Pick<ProvenArrays, "kindOf">,
+): SealedPrint | undefined {
+  if (!isPrintCall(call, known.flow)) return undefined;
+  const given = call.arguments.map(
+    (argument): Known => known.expression(api.isSpreadElement(argument) ? argument.expression : argument),
+  );
+  const objects = new Map<SealedConstructor, PrintedFields>();
+  const kinds: ArrayKind[] = [];
+  for (const object of printedWith(join(...given))) {
+    const maker = constructors.of(object);
+    if (maker) objects.set(maker, printedFields(object)!);
+    const kind = arrays.kindOf(only(object));
+    if (kind && !kinds.some((other) => isSameArrayKind(kind, other))) kinds.push(kind);
+  }
+  return objects.size > 0 || kinds.length > 0 ? { objects, arrays: kinds } : undefined;
+}
+
+const DYNAMIC = irDynamic();
+const VIEW: IrClosureSignature = Object.freeze({ params: [DYNAMIC, DYNAMIC], returnType: DYNAMIC });
+
+/** The `this` of the call: an object with the function. */
+export function lowerStructView(
+  { objects, arrays }: SealedPrint,
+  host: LiftedFunctionHost & { readonly builder: IrFunctionBuilder },
+  shapes: SealedShapes,
+): IrValueId {
+  const views = [
+    ...arrays.map((kind) => arrayView(kind, shapes)),
+    ...[...objects].map(([maker, fields]) => objectView(shapes.of.get(maker)!, fields)),
+  ];
+  const fill = (builder: IrFunctionBuilder, [value, index]: readonly IrValueId[]): readonly IrValueId[] => {
+    const from = (at: number): IrValueId => {
+      const view = views[at];
+      if (!view) return value!;
+      const isOne = isInstance(builder, value!, view.shape);
+      return builder.emitIfElseValue(
+        isOne,
+        () => view.show(builder, value!, index!),
+        () => from(at + 1),
+        DYNAMIC,
+      );
+    };
+    return [from(0)];
+  };
+  const { builder } = host;
+  const parameters = [["value", DYNAMIC] as const, ["index", DYNAMIC] as const];
+  const lifted = liftFunction(host, "__shown_struct", parameters, [DYNAMIC], fill, VIEW);
+  const closure = builder.emitCallablePack(builder.emitClosureNew(lifted, VIEW, [], []), VIEW);
+  const self = builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], DYNAMIC)!;
+  define(builder, self, STRUCT_VIEW, closure);
+  return self;
+}
+
+/** How the function shows the structs of one class. */
+interface View {
+  readonly shape: IrClassShape;
+  show(builder: IrFunctionBuilder, value: IrValueId, index: IrValueId): IrValueId;
+}
+
+const define = (builder: IrFunctionBuilder, object: IrValueId, key: string, value: IrValueId): void =>
+  emitDefineDataProperty(
+    builder,
+    builder.emitCoerceToExternref(object),
+    builder.emitCoerceToExternref(builder.emitStringConst(key)),
+    builder.emitCoerceToExternref(value),
+    FULL_DATA_DESCRIPTOR,
+  );
+
+const objectView = ({ shape, slots }: SealedShape, { always, late }: PrintedFields): View => ({
+  shape,
+  show(builder, value) {
+    const instance = instanceOf(builder, value, shape);
+    const prototype = builder.emitClassGet(instance, PROTOTYPE_SLOT, CARRIER);
+    const object = builder.emitCall(irIntrinsicFuncRef("js.object.create-with-prototype"), [prototype], DYNAMIC)!;
+    const read = (key: string): IrValueId => {
+      const { storage } = slots.get(key)!;
+      return boxed(builder, fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage));
+    };
+    for (const key of always) define(builder, object, key, read(key));
+    if (late !== undefined) {
+      const content = read(late);
+      const inherited = builder.emitDynMemberGet(object, namedKey(builder, late));
+      const isAbsent = builder.emitDynEq(content, inherited, { loose: false, negate: false });
+      when(
+        builder,
+        isAbsent,
+        () => {},
+        () => define(builder, object, late, content),
+      );
+    }
+    return object;
+  },
+});
+
+/**
+ * Reads any array of the kind, whatever its elements are. Without an index it tells how many elements the vector has, as
+ * -1 less that number where undefined is an element and no hole. Index -1 asks for the array with everything else.
+ */
+const arrayView = (kind: ArrayKind, shapes: SealedShapes): View => ({
+  shape: shapes.arrayOf(kind).shape,
+  show(builder, value, index) {
+    const element = { kind: "dynamic", nullable: "both" } as const;
+    const array = provenArray(builder, value, { ...kind, element, leastLength: 0, mayBeNullish: false }, shapes);
+    const count = (): IrValueId => {
+      const length = array.vectorLength();
+      return kind.form === "growing" ? length : builder.emitBinary("f64.sub", number(builder, -1), length, F64);
+    };
+    const present = (): IrValueId => {
+      const isRest = builder.emitBinary("f64.lt", numberOf(builder, index, false), number(builder, 0), I32);
+      const own = () => boxed(builder, array.elements.from(array.read(elementKey(builder, index))));
+      return builder.emitIfElseValue(isRest, () => array.others(), own, DYNAMIC);
+    };
+    return builder.emitIfElseValue(emitNullishTest(builder, index), () => boxed(builder, count()), present, DYNAMIC);
+  },
+});

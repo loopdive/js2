@@ -12,7 +12,7 @@ import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
-import { type CodeFacts, hasPlainBody } from "./sealed-callables.js";
+import { type CodeFacts, hasPlainBody, type SealedCallable } from "./sealed-callables.js";
 import { isOneOf, runBody, type SealedBodies } from "./sealed-calls.js";
 import { keepsInherited, valueWhenBorn } from "./sealed-constructors.js";
 import type { SealedTarget } from "./sealed-invocations.js";
@@ -20,8 +20,21 @@ import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed } from "./sealed-values.js";
 
 const VALUE_OF = "Object.prototype.valueOf";
+const TO_STRING = "Object.prototype.toString";
+/** What that gives where no `Symbol.toStringTag` says otherwise. */
+const PLAIN_TEXT = "[object Object]";
 
-/** Whether `+` on the instance runs one known function, which has a body for direct calls and gives a primitive. */
+/** The function that `+` runs for some of the instances that reach an operand, or none for {@link PLAIN_TEXT}. */
+export type SealedAddend = Pick<SealedTarget, "receivers"> & Partial<Pick<SealedTarget, "callable">>;
+
+const isOnlyAt = ({ types, open }: Known, path: string): boolean =>
+  !open && [...types].every((type) => typeof type === "object" && type.origin.at === path);
+
+/** Whether the instance finds the `toString` of every object. */
+export const hasPlainText = (instance: AbstractObject, { flow }: KnownTypes): boolean =>
+  isOnlyAt(flow.read(only(instance), "toString", instance.origin.at as ts.Node), TO_STRING);
+
+/** Whether the text of the instance for `+` is known, or the one function that gives it: with a body for direct calls. */
 export function hasDirectText(
   instance: AbstractObject,
   known: KnownTypes,
@@ -31,9 +44,8 @@ export function hasDirectText(
   const { flow } = known;
   const converter = flow.read(only(instance), "valueOf", instance.origin.at as ts.Node);
   const isPlain =
-    !converter.open &&
-    [...converter.types].every((type) => typeof type === "object" && type.origin.at === VALUE_OF) &&
-    [...instance.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+    isOnlyAt(converter, VALUE_OF) && [...instance.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+  if (isPlain && hasPlainText(instance, known)) return true;
   const text =
     isPlain && keepsInherited(instance, "toString") && functionOf(valueWhenBorn(instance, "toString", known));
   if (!text) return false;
@@ -47,10 +59,12 @@ export function hasDirectText(
 export type SealedAddendLowering = (operand: ts.Expression, builder: IrFunctionBuilder, value: IrValueId) => IrValueId;
 
 export function sealedAddendLowering(
-  addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>,
+  addends: ReadonlyMap<ts.Expression, readonly SealedAddend[]>,
   shapes: SealedShapes,
   bodies: SealedBodies,
 ): SealedAddendLowering {
+  const textOf = (callable: SealedCallable | undefined, builder: IrFunctionBuilder, value: IrValueId): IrValueId =>
+    callable ? runBody(builder, bodies.get(callable)!, value, []) : builder.emitStringConst(PLAIN_TEXT);
   return (operand, builder, value) => {
     const targets = addends.get(operand) ?? [];
     const from = (index: number): IrValueId => {
@@ -58,7 +72,7 @@ export function sealedAddendLowering(
       if (!target) return value;
       return builder.emitIfElseValue(
         isOneOf(builder, value, target.receivers, shapes),
-        () => boxed(builder, runBody(builder, bodies.get(target.callable)!, value, [])),
+        () => boxed(builder, textOf(target.callable, builder, value)),
         () => from(index + 1),
         irDynamic(),
       );

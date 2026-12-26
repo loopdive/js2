@@ -6405,6 +6405,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
     sealedSites: cx.resolver?.sealedSites,
+    lifting: cx,
   };
 }
 
@@ -9291,6 +9292,10 @@ const provenNumber = (source: ts.Expression, value: IrValueId, cx: LowerCtx): Ir
   return numeric ? numberOf(cx.builder, value, numeric === "optional") : value;
 };
 
+/** (#9117) What `+` adds for `value`, which `operand` gave: the text of an instance, and any other value as it is. */
+const addendText = (operand: ts.Expression, value: IrValueId, cx: LowerCtx): IrValueId =>
+  cx.resolver?.sealedSites?.addend(operand, cx.builder, value) ?? value;
+
 /** The sum of two proven numbers, of which `left` has given `old`. */
 function emitProvenSum(left: ts.Expression, old: IrValueId, right: ts.Expression, cx: LowerCtx): IrValueId {
   const asNumber = (source: ts.Expression, value: IrValueId): IrValueId => {
@@ -9317,8 +9322,9 @@ function dynamicCompoundStep(
     const updated = emitProvenSum(left, old, rhs, cx);
     return { updated, stored: dynamicBinaryOnCarrier(updated, cx) };
   }
-  const rhsValue = lowerExpr(rhs, cx, irDynamic());
-  const operands = { lhs: old, rhs: rhsValue, left, right: rhs };
+  const given = lowerExpr(rhs, cx, irDynamic());
+  const [oldValue, rhsValue] = [addendText(left, old, cx), addendText(rhs, given, cx)];
+  const operands = { lhs: oldValue, rhs: rhsValue, left, right: rhs };
   const carried = lowerBigIntCarryingBinary(cx, compoundStepOperator(token), operands, functionObjectLoweringHost(cx));
   if (carried !== null) return { updated: carried, stored: carried };
   const rhsType = cx.builder.typeOf(rhsValue);
@@ -9331,7 +9337,7 @@ function dynamicCompoundStep(
   }
   // (#7375) An admitted boolean or string RHS enters the step as its ToNumber, an f64 the step reads.
   const operand = compoundRhsReadsToNumber(token, rhsFamily) ? admittedCompoundRhsToF64(rhsValue, rhs, cx) : rhsValue;
-  const updated = lowerDynamicBinaryValues(compoundStepOperator(token), old, operand, left, rhs, cx);
+  const updated = lowerDynamicBinaryValues(compoundStepOperator(token), oldValue, operand, left, rhs, cx);
   // invariant (producer-promise): `compoundWriteAdmissible` admits only operands the producer carries — #7144.
   if (updated === null) throw new Error(`ir/from-ast: admitted dynamic compound has no lowering (${cx.funcName})`);
   return { updated, stored: dynamicBinaryOnCarrier(updated, cx) };
@@ -14078,10 +14084,8 @@ function lowerBinaryOperands(
     const isRead = isNumericReaderOperator(op) || cx.resolver?.sealedSites?.numericOf(operand) === "number";
     return isRead ? provenNumber(operand, value, cx) : value;
   };
-  const added = (operand: ts.Expression, value: IrValueId): IrValueId =>
-    cx.resolver?.sealedSites?.addend(operand, cx.builder, value) ?? value;
   const operands = [lower(expr.left, additiveProofs?.[1]), lower(expr.right, additiveProofs?.[0])] as const;
-  const [lhs, rhs] = [added(expr.left, operands[0]), added(expr.right, operands[1])];
+  const [lhs, rhs] = [addendText(expr.left, operands[0], cx), addendText(expr.right, operands[1], cx)];
   const leftWrapper = primitiveWrapperConstruction(expr.left, cx) !== undefined;
   const rightWrapper = primitiveWrapperConstruction(expr.right, cx) !== undefined;
   if (!leftWrapper && !rightWrapper)
@@ -14708,7 +14712,8 @@ function allocateLoweredLiftedFunctionArtifact(
   // against those derived identities when the plan is consumed. They are
   // compiler-owned artifacts even though their syntax is a source closure;
   // do not replace their planned target with the source node's unit ID.
-  if (preserveDerivedIdentity) return allocateLiftedFunctionArtifact(cx, displayNameForOrdinal);
+  if (preserveDerivedIdentity || cx.resolver?.isFurtherBody)
+    return allocateLiftedFunctionArtifact(cx, displayNameForOrdinal);
 
   // Mutable-capture/usage transforms may retain the terminal declaration but
   // clone a nested function-like. TypeScript preserves the exact pre-transform
@@ -15405,9 +15410,9 @@ function liftBodiesApart(
   exact?: ExactClosureLoweringOptions,
   initializer?: ClassInitializer,
 ): void {
-  if (initializer?.placement === "static") return;
+  if (initializer?.placement === "static" || cx.resolver?.isFurtherBody) return;
   for (const body of cx.resolver?.sealedBodiesOf?.(initializer?.node ?? fn)?.apart ?? []) {
-    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites } };
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites, isFurtherBody: true as const } };
     addSealedBody(body, fn as SealedFunction, inner, exact);
   }
 }

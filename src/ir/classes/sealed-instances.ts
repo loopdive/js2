@@ -13,6 +13,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
@@ -26,9 +27,18 @@ import {
 } from "./sealed-calls.js";
 import { lowerDefinitions } from "./sealed-definitions.js";
 import type { SealedView } from "./sealed-facts.js";
+import { lowerStructView } from "./sealed-printing.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
-import { kept, type MemberSite, MissingMember, namedKey, type SealedHomes, SealedMember } from "./sealed-members.js";
+import {
+  type BoundMethod,
+  kept,
+  type MemberSite,
+  MissingMember,
+  namedKey,
+  type SealedHomes,
+  SealedMember,
+} from "./sealed-members.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
 import { slotOf, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
@@ -139,6 +149,13 @@ export interface SealedSites {
   readonly call: SealedCallLowering;
   readonly addend: SealedAddendLowering;
   member(access: ts.Node): MemberSite | undefined;
+  /** (#9664) The method that a call of `access` finds, where the receiver can be a struct but no struct has the method. */
+  missingMethod(access: ts.Node, builder: IrFunctionBuilder, receiver: IrValueId): BoundMethod | undefined;
+  /** (#9664) The `this` of a call of the console that prints structs. */
+  structView(
+    call: ts.CallExpression,
+    host: LiftedFunctionHost & { readonly builder: IrFunctionBuilder },
+  ): IrValueId | undefined;
   /** (#9115) The array that `expr` makes, where it is a proven one. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
   /** (#9433) The object that the literal makes, where it is a struct. `lower` gives the value of a property. */
@@ -189,6 +206,8 @@ export function sealedSites(
   shapes: SealedShapes,
   homes: SealedHomes,
   bodies: SealedBodies,
+  /** Whether the console asks for a view of the structs that it prints. */
+  showsStructs: boolean,
 ): SealedSites {
   const { accesses, constructions, arrays } = facts;
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
@@ -209,6 +228,14 @@ export function sealedSites(
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
     member,
+    missingMethod(node, builder, receiver) {
+      const access = accesses.get(node);
+      return access && new SealedMember(access, shapes, homes, bodies).missingMethod(builder, receiver);
+    },
+    structView(call, host) {
+      const print = showsStructs ? facts.prints.get(call) : undefined;
+      return print && lowerStructView(print, host, shapes);
+    },
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
       return array && makeProvenArray(builder, expr, array, shapes, source);

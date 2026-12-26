@@ -61,7 +61,7 @@ export interface SealedLayouts {
 }
 
 /** Objects that the language makes with more than a prototype and properties. */
-const isPlainBelow = (object: AbstractObject): boolean =>
+export const isPlainBelow = (object: AbstractObject): boolean =>
   [...object.chain()].every(
     (above) => !above.code && !above.isIterable && (!above.isBuiltIn || isObjectPrototype(above)),
   );

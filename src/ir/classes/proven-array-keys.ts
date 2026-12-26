@@ -27,9 +27,9 @@ export function indexBelow(builder: IrFunctionBuilder, key: IrValueId, end: (ind
   return { index, isBelow: builder.emitBinary("i32.and", emitIsExactIndex(index, key, builder), end(index), I32) };
 }
 
-/** `length` as a word, and a test whether that is the length it names and the vector may get so long. */
-export const lengthInVector = (builder: IrFunctionBuilder, length: IrValueId) =>
-  indexBelow(builder, length, (at) => builder.emitBinary("i32.le_u", at, word(builder, VECTOR_LIMIT), I32));
+/** `length` as a word, and a test whether that is the length it names and the vector, up to `longest`, may get so long. */
+export const lengthInVector = (builder: IrFunctionBuilder, length: IrValueId, longest: IrValueId) =>
+  indexBelow(builder, length, (at) => builder.emitBinary("i32.le_u", at, longest, I32));
 
 /** The key of an access: as a number, which a hole stands for undefined in, and as a value for the generic operations. */
 export interface ElementKey {

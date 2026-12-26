@@ -11,14 +11,18 @@ import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { AbstractObject } from "./objects.js";
+import { keepsHolesApart } from "./printing.js";
 
 /** `number`: the elements are numbers, and undefined. (#9480) `int32`: they are nothing else, in a fixed array. */
 export type ElementKind = "int32" | "number" | "value";
 
-/** (#9480) `fixed`: a literal makes the array, and nothing changes it after that. */
+/**
+ * (#9480) `fixed`: a literal without holes makes the array, and nothing changes it after that. (#9664) `dense`: the
+ * console prints it, which tells undefined from a hole, and undefined is stored in it.
+ */
 export type ArrayKind =
   | { readonly form: "fixed"; readonly elements: ElementKind }
-  | { readonly form: "growing"; readonly elements: Exclude<ElementKind, "int32"> };
+  | { readonly form: "growing" | "dense"; readonly elements: Exclude<ElementKind, "int32"> };
 
 export interface ProvenArrays {
   /** Whether the file makes such an array. */
@@ -56,7 +60,8 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     if (!object.isIterable || object.isBuiltIn || !isMaker(at) || !isOnly(known.expression(at), object)) continue;
     madeAt.set(at, [...(madeAt.get(at) ?? []), object]);
     const elements = kindHeldBy(object);
-    if (elements) accepted.set(object, { elements, form: "growing" });
+    const form = flow.conversions.printed().has(object) && !keepsHolesApart(object) ? "dense" : "growing";
+    if (elements && !(form === "dense" && hasOmission(object))) accepted.set(object, { elements, form });
   }
   const uses = new ArrayUses(known);
   const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => methodOf(call, known);
@@ -71,8 +76,8 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   if (uses.areAll || inheritsIndexes()) accepted.clear();
   uses.others.forEach(refuse);
   for (const [array, { elements }] of accepted)
-    if (api.isArrayLiteralExpression(array.origin.at as ts.Node) && !uses.changed.has(array))
-      accepted.set(array, { elements: isPacked(array) ? "int32" : elements, form: "fixed" });
+    if (api.isArrayLiteralExpression(array.origin.at as ts.Node) && !uses.changed.has(array) && !hasOmission(array))
+      accepted.set(array, { elements: isOnlyInt32(array.indexed()) ? "int32" : elements, form: "fixed" });
   const kindOf = ({ types, open }: Known): ArrayKind | undefined => {
     const present = [...types].filter((type) => !isNullish(type));
     const [kind, ...others] = present.map((type) => (typeof type === "string" ? undefined : accepted.get(type)));
@@ -89,7 +94,7 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
         !value.open && [...value.types].every((type) => isNullish(type) || arrays.includes(type as AbstractObject));
       const kind = isOnlyArrays ? commonKind(arrays.map((array) => accepted.get(array)!)) : undefined;
       for (const array of arrays) {
-        if (kind) accepted.set(array, kind);
+        if (kind && !(kind.form === "dense" && arrays.some(hasOmission))) accepted.set(array, kind);
         else refuse(array);
       }
     };
@@ -140,13 +145,12 @@ export const isSameArrayKind = (one: ArrayKind, other: ArrayKind): boolean =>
 
 /** What can stand for arrays of all the kinds. */
 function commonKind(kinds: readonly ArrayKind[]): ArrayKind | undefined {
-  const form = kinds.some((kind) => kind.form === "growing") ? "growing" : "fixed";
+  const form = (["dense", "growing"] as const).find((each) => kinds.some((kind) => kind.form === each)) ?? "fixed";
   const held = new Set(kinds.map(({ elements }) => elements));
   if (held.has("value")) return held.size === 1 ? { elements: "value", form } : undefined;
   return form === "fixed" && held.size === 1 ? kinds[0] : { elements: "number", form };
 }
 
-/** Whether every element of the literal's array is there, and an int32. */
-const isPacked = (array: AbstractObject): boolean =>
-  !(array.origin.at as ts.ArrayLiteralExpression).elements.some(api.isOmittedExpression) &&
-  isOnlyInt32(array.indexed());
+/** Whether a literal with a hole, as `[1, , 3]`, makes the array. */
+const hasOmission = ({ origin: { at } }: AbstractObject): boolean =>
+  typeof at !== "string" && api.isArrayLiteralExpression(at) && at.elements.some(api.isOmittedExpression);

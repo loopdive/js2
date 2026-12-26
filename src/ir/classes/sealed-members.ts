@@ -91,6 +91,12 @@ export interface MemberSite {
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean, key?: IrValueId): void;
 }
 
+/** A method that was looked up, with its `this`. */
+export interface BoundMethod {
+  readonly receiver: IrValueId;
+  readonly callee: IrValueId;
+}
+
 /** (#9530) A private name that nothing but null and undefined reaches, on which every access throws. */
 export class MissingMember implements MemberSite {
   constructor(private readonly key: string) {}
@@ -220,6 +226,17 @@ export class SealedMember implements MemberSite {
   /** The access of a receiver that is neither. */
   present(): SealedMember {
     return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes, this.bodies);
+  }
+
+  /**
+   * (#9664) For the call of a method that no struct has, as `x.startsWith(…)` where `x` can be a struct: its receiver is
+   * another value as it is, and for a struct the prototype, where the call finds as little.
+   */
+  missingMethod(builder: IrFunctionBuilder, value: IrValueId): BoundMethod | undefined {
+    const { isMissing, hasOtherReceivers, key } = this.access;
+    if (!isMissing || !hasOtherReceivers) return undefined;
+    const receiver = builder.made(this.prototypeOf(builder, value));
+    return { receiver, callee: builder.emitDynMemberGet(receiver, namedKey(builder, key)) };
   }
 
   /** The receivers that have the key as a field or among the `accessors`. */

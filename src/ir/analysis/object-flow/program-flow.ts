@@ -84,7 +84,7 @@ export class ProgramFlow implements Machine {
   readonly thrown = new Cell(this.growth);
   /** (#9383) What the language itself reads properties of, or gives some: no expression of the program shows that. */
   readonly takenApart = new Cell(this.growth);
-  readonly conversions = new Conversions(this);
+  readonly conversions: Conversions;
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
@@ -102,6 +102,7 @@ export class ProgramFlow implements Machine {
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(sources);
+    this.conversions = new Conversions(this, sources);
     this.at = source;
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);
@@ -268,6 +269,10 @@ export class ProgramFlow implements Machine {
   convert(values: Known, reason: string, at: ts.Node): void {
     this.list(values, reason, at);
     this.conversions.add(values);
+  }
+
+  print(values: Known): void {
+    this.conversions.addPrinted(values);
   }
 
   remove(from: Known, key: Key): void {

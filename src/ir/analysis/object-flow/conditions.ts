@@ -29,20 +29,35 @@ function common(known: Known, test: (type: Type) => boolean | undefined): boolea
 const truthOf = (type: Type): boolean | undefined =>
   typeof type !== "string" ? true : isNullish(type) ? false : undefined;
 
+const { ExclamationEqualsToken: LOOSELY_UNEQUAL, ExclamationEqualsEqualsToken: UNEQUAL } = SyntaxKind;
+
 /**
  * (#9664) Whether the condition can hold, going by the values found so far: `typeof X !== "undefined"` cannot while X
- * has no other value, as a name that only another environment declares never has. A value found later only makes more
- * conditions possible, so an unfinished analysis can leave out what runs behind the others.
+ * has no other value, as a name that only another environment declares never has, nor can `x` or `x !== undefined` for a
+ * parameter that no call passes. A value found later only makes more conditions possible, so an unfinished analysis can
+ * leave out what runs behind the others.
  */
 export function mayHold(condition: ts.Expression, valueAt: (node: ts.Expression) => Known): boolean {
   const node = skipOuterExpressions(condition);
-  if (api.isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken)
-    return mayHold(node.left, valueAt) && mayHold(node.right, valueAt);
+  const areOnly = (operands: readonly ts.Expression[], isSuch: (type: Type) => boolean): boolean =>
+    operands.map(valueAt).every(({ types, open }) => !open && [...types].every(isSuch));
   const test = typeofComparison(node);
-  if (!test?.isNegated || test.tag !== "undefined") return true;
-  const { types, open } = valueAt(test.operand);
-  return open !== undefined || [...types].some((type) => type !== "undefined");
+  if (test) return !(test.isNegated && test.tag === "undefined" && areOnly([test.operand], isUndefined));
+  if (!api.isBinaryExpression(node)) return !areOnly([node], isNullish);
+  const { left, right, operatorToken } = node;
+  switch (operatorToken.kind) {
+    case SyntaxKind.AmpersandAmpersandToken:
+      return mayHold(left, valueAt) && mayHold(right, valueAt);
+    case LOOSELY_UNEQUAL:
+      return !areOnly([left, right], isNullish);
+    case UNEQUAL:
+      return !areOnly([left, right], isUndefined) && !areOnly([left, right], (type) => type === "null");
+    default:
+      return true;
+  }
 }
+
+const isUndefined = (type: Type): boolean => type === "undefined";
 
 /** Whether the condition holds each time that it is asked, or never does, going by what `valueAt` gives so far. */
 export function decided(condition: ts.Expression, valueAt: (node: ts.Expression) => Known): boolean | undefined {

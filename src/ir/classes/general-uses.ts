@@ -12,6 +12,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
 import { canNameSlot } from "../analysis/object-flow/slot-names.js";
+import { printedFields } from "../analysis/object-flow/printing.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
 import type { PrivateNames } from "./sealed-private-names.js";
@@ -114,6 +115,8 @@ class Uses {
     }
     this.#add(join(flow.iterators, flow.thenables));
     this.#add(only(...flow.conversions.reached((object) => canBeSealed(object, flow))));
+    const printed = [...flow.conversions.printed()].filter((object) => canBeSealed(object, flow));
+    this.#add(only(...printed.filter((object) => !printedFields(object))));
   }
 
   readonly visit = (node: ts.Node): void => {
@@ -184,9 +187,11 @@ class Uses {
     const called = this.known.expression(callee);
     const paths = pathsOf(called);
     if (paths.length === 0 && !called.open) return;
-    const self = api.isPropertyAccessExpression(callee) || api.isElementAccessExpression(callee);
-    const receiver = self ? this.known.expression(callee.expression) : only();
-    this.#add(receiver);
+    const access = api.isPropertyAccessExpression(callee) || api.isElementAccessExpression(callee) ? callee : undefined;
+    const receiver = access ? this.known.expression(access.expression) : only();
+    // An object without the property has no part in the call, as in `typeof x === "string" && x.startsWith("a")`.
+    const key = access && spelledKey(access);
+    this.#add(key === undefined ? receiver : only(...objectsOf(receiver).filter((object) => object.canHave(key))));
     // What a built-in calls back gets values that no expression has.
     this.areAll ||= args.some(looksInto) || (paths.includes("Function.prototype.bind") && looksInto(receiver));
     const isPassedOn = paths.some((path) => CALL_OR_APPLY.test(path)) && pathsOf(receiver).length > 0;

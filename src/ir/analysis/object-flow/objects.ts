@@ -5,7 +5,7 @@ import type ts from "typescript";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
-import { bothFields, type Fields, type Start } from "./constructor-fields.js";
+import { bothFields, type Fields, type Start, type StartOrder } from "./constructor-fields.js";
 import { isIndexName } from "./slot-names.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED, wider } from "./known.js";
 
@@ -149,6 +149,8 @@ export class AbstractObject {
   /** (#9664) The one define that gives each such object the property, or "several" where other code stores it too. */
   readonly #definitions = new Map<string, ts.Node | "several">();
   #start?: Fields;
+  /** (#9664) What each constructor stores first, to be asked once the analysis is at its end. */
+  readonly starts = new Map<AbstractObject, () => StartOrder | undefined>();
   readonly #removed = new Set<Key>();
   readonly #fixed = new Set<string>();
   #isFrozen = false;
@@ -329,6 +331,16 @@ export class AbstractObject {
     return join(this.#properties.get(name) ?? NONE, this.isAlways(name) ? NONE : UNDEFINED);
   }
 
+  /** What stores give the object under `name`. */
+  stored(name: string): Known {
+    return this.#properties.get(name) ?? NONE;
+  }
+
+  /** What they give it under some index. */
+  storedElements(): Known {
+    return join(...this.#held(INDEX), this.elements, this.#others);
+  }
+
   /** The last moment at which the object can get another value for `name`. */
   lastStore(name: string): number {
     return this.origin.isOnlyOne() ? this.#properties.lastStore(name) : AFTER_THE_FILE;
@@ -356,12 +368,21 @@ export class AbstractObject {
     return isAbove || this.prototypes.open !== undefined || this.shape.inherent?.(name) !== undefined;
   }
 
+  /** Whether a read of `name` can find something, in the object or above it. */
+  canHave(name: string): boolean {
+    return this.isHandedOut || this.stores(name) || this.#isGiven(name);
+  }
+
   /** Whether an object that inherits from this one can find something here under `name`. */
   offers(name: string): boolean {
-    const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);
+    return this.stores(name) || this.isFixed(name) || this.shape.inherent?.(name) !== undefined;
+  }
+
+  /** Whether the file can have given the object something under `name`. */
+  stores(name: string): boolean {
     const unspelled = isIndexName(name) ? [this.#others, this.elements] : [this.#others];
     const others = unspelled.some(({ types, open }) => types.size > 0 || open !== undefined);
-    return isStored || others || this.shape.inherent?.(name) !== undefined;
+    return others || this.#properties.get(name) !== undefined || this.#hasAccessor(name);
   }
 
   /** Code outside the file has it, so what happens to `anyHandedOut` can happen to it. */
@@ -489,7 +510,7 @@ export class AbstractObject {
 
   /** What the object itself can hold under some index. */
   indexed(): Known {
-    return join(...this.#held(INDEX), this.elements, this.#others, this.iterated);
+    return join(this.storedElements(), this.iterated);
   }
 
   /** All that is stored, with the key of each. */

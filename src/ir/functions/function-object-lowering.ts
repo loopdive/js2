@@ -74,6 +74,7 @@ import {
 } from "./prepared-lane.js";
 import { functionSourceTextOf } from "./function-source-text.js";
 import { privateEntry } from "./private-entries.js";
+import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -128,6 +129,8 @@ export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
   /** (#8948) Where instances of sealed constructors are made and reached, if the program has any. */
   readonly sealedSites: SealedSites | undefined;
+  /** (#9664) Where the functions go that a call needs besides the program's own. */
+  readonly lifting: LiftedFunctionHost & { readonly builder: IrFunctionBuilder };
 }
 
 /**
@@ -722,10 +725,14 @@ export function lowerDynamicMemberCall(
         ),
     });
   }
-  const receiver = evaluateReceiver();
-  const callee = dynamicMemberRead(access, receiver, cx);
+  const value = evaluateReceiver();
+  const { receiver, callee } = cx.sealedSites?.missingMethod(access, cx.builder, value) ?? {
+    receiver: value,
+    callee: dynamicMemberRead(access, value, cx),
+  };
+  const self = cx.sealedSites?.structView(expr, cx.lifting) ?? receiver;
   const ordinary = (method: IrValueId) =>
-    nativeClosureCall(method, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
+    nativeClosureCall(method, self, expr.arguments, cx, prototypeMethodCandidate(access));
   if (ts.isPropertyAccessExpression(access) && access.name.text === "replace") {
     const fast = lowerRegExpLiteralReplaceNoMatch(cx.builder, expr.arguments, receiver, callee, () => ordinary(callee));
     if (fast !== undefined) return fast;

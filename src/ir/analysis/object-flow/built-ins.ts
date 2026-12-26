@@ -50,6 +50,7 @@ import { STRINGS } from "./built-ins/strings.js";
 import { convertedBy } from "./conversions.js";
 import { engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import type { Machine } from "./machine.js";
+import { isPrintCall } from "./printing.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
@@ -374,7 +375,8 @@ export class BuiltIns {
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
     this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
-    this.#convert(path, self, args, at);
+    if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
+    else this.#convert(path, self, args, at);
     if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
     // The callbacks of a promise run later.
     const { clock } = this.machine;

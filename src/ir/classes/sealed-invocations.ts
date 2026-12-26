@@ -13,6 +13,7 @@ import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { functionAround } from "./general-uses.js";
+import { hasPlainText, type SealedAddend } from "./sealed-addends.js";
 import type { Callables, SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
@@ -53,7 +54,7 @@ type Form = Pick<SealedCall, "self" | "args"> & { readonly callee: ts.Expression
 export interface SealedInvocations {
   call(node: ts.CallExpression): SealedCall | undefined;
   /** What `+` runs for the operand where it is an instance (`sealed-addends.ts`). */
-  addend(operand: ts.Expression): readonly SealedTarget[] | undefined;
+  addend(operand: ts.Expression): readonly SealedAddend[] | undefined;
 }
 
 /** `accessAt`: what is known of a member access in the current context. */
@@ -170,11 +171,15 @@ export function sealedInvocations(
     if (!isPlain && run.lacksMethod !== "never") return undefined;
     return { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
   };
-  const addend = (operand: ts.Expression): readonly SealedTarget[] | undefined => {
+  const addend = (operand: ts.Expression): readonly SealedAddend[] | undefined => {
     const instances = objectsOf(known.expression(operand)).filter((object) => constructors.of(object));
-    for (const instance of instances) constructors.reach(instance, "toString");
-    const receivers = instances.map((instance) => constructors.of(instance)!);
-    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false })?.targets;
+    const makersOf = (some: readonly AbstractObject[]) => some.map((instance) => constructors.of(instance)!);
+    const plain = instances.filter((instance) => hasPlainText(instance, known));
+    const others = instances.filter((instance) => !plain.includes(instance));
+    for (const instance of others) constructors.reach(instance, "toString");
+    const targets =
+      targetsOf({ key: "toString", receivers: makersOf(others), hasOtherReceivers: false })?.targets ?? [];
+    return plain.length > 0 ? [...targets, { receivers: makersOf(plain) }] : targets;
   };
   return { call: callAt, addend };
 }

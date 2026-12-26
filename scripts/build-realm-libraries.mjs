@@ -30,6 +30,7 @@ const LIBRARIES = {
         "built-ins",
         "class-name",
         "class-prefix",
+        "structs",
         "printer",
         "primitive",
         "function-text",
@@ -45,7 +46,16 @@ const LIBRARIES = {
     CONSOLE_OUTPUT: ["writes-itself", "format", "index"],
     // The ordinary pipeline has the modules of `ordinary/` in place of those that need more reflection than it has.
     ORDINARY_CONSOLE: [
-      ...["text", "layout", "ordinary/built-ins", "ordinary/class-name", "class-prefix", "printer", "primitive"],
+      ...[
+        "text",
+        "layout",
+        "ordinary/built-ins",
+        "ordinary/class-name",
+        "ordinary/structs",
+        "class-prefix",
+        "printer",
+        "primitive",
+      ],
       ...["ordinary/function-text", "inspect", "error-kind", "ordinary/kinds", "ordinary/writes-itself", "format"],
     ],
   },

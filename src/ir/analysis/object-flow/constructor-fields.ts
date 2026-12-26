@@ -3,7 +3,7 @@
 // (#8869, #8944) Which fields a constructor always gives its object before anything can read them.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { definedName, type OwnDefinition } from "./own-definitions.js";
+import { definedName, isEnumerable, type OwnDefinition } from "./own-definitions.js";
 
 /** What runs on a new object, in order: that of a parent with `super(…)`, or first where there is no body. */
 export interface Start {
@@ -31,6 +31,13 @@ export interface NewObject {
 /** Fields that are stored: all of them where no code arrives. */
 export type Fields = ReadonlySet<string> | "all";
 
+/** (#9664) What a constructor stores first, in the order in which every run of it does. */
+export interface StartOrder {
+  readonly order: readonly string[];
+  /** Those of them that are not enumerable. */
+  readonly hidden: ReadonlySet<string>;
+}
+
 /** The fields that are stored whichever of two ways the code went. */
 export const bothFields = (a: Fields, b: Fields): Fields =>
   a === "all" ? b : b === "all" ? a : new Set([...a].filter((name) => b.has(name)));
@@ -47,6 +54,9 @@ class Walk {
   #stored: Fields = new Set();
   /** Fields that code reads before it has stored them. */
   readonly #early = new Set<string>();
+  readonly #hidden = new Set<string>();
+  /** Two ways through the code store different fields, or the same ones in another order. */
+  #isAnyOrder = false;
   /** Something can see the object from here on, so later stores come too late. */
   #isSeen = false;
   /** A function that is walked may have returned already. */
@@ -59,6 +69,11 @@ class Walk {
 
   get stored(): Fields {
     return this.#stored === "all" ? "all" : new Set([...this.#stored].filter((name) => !this.#early.has(name)));
+  }
+
+  /** Undefined where the order can differ. */
+  get order(): StartOrder | undefined {
+    return this.#isAnyOrder || this.#stored === "all" ? undefined : { order: [...this.#stored], hidden: this.#hidden };
   }
 
   start(start: Start): void {
@@ -149,11 +164,14 @@ class Walk {
   #ways(ways: readonly (() => void)[]): void {
     const before = this.#stored;
     let after: Fields = "all";
+    const orders = new Set<string>();
     for (const way of ways) {
       this.#stored = before;
       way();
       after = bothFields(after, this.#stored);
+      if (this.#stored !== "all") orders.add([...this.#stored].join());
     }
+    this.#isAnyOrder ||= orders.size > 1;
     this.#stored = after;
   }
 
@@ -167,7 +185,10 @@ class Walk {
     const definitions = this.object.definitions(node);
     if (definitions) {
       definitions.forEach(({ initializer }) => this.#read(initializer));
-      definitions.forEach((each) => this.#store(definedName(each)));
+      for (const each of definitions) {
+        this.#store(definedName(each));
+        if (!isEnumerable(each)) this.#hidden.add(definedName(each));
+      }
       return;
     }
     const { callee, args } = this.#calledOnThis(node) ?? {};
@@ -192,10 +213,15 @@ class Walk {
 }
 
 /** The fields that are stored before anything else can see the new object, and before the constructor can leave. */
-export function fieldsFromTheStart(start: Start, object: NewObject): Fields {
+export const fieldsFromTheStart = (start: Start, object: NewObject): Fields => walked(start, object).stored;
+
+export const orderFromTheStart = (start: Start, object: NewObject): StartOrder | undefined =>
+  walked(start, object).order;
+
+function walked(start: Start, object: NewObject): Walk {
   const walk = new Walk(object);
   walk.start(start);
-  return walk.stored;
+  return walk;
 }
 
 const isThis = (node: ts.Node | undefined): boolean => node?.kind === api.SyntaxKind.ThisKeyword;

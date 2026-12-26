@@ -3,6 +3,7 @@
 import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
+import { takesAddends } from "../analysis/object-flow/operators.js";
 import { functionAround } from "./general-uses.js";
 
 export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -39,8 +40,7 @@ export function placesIn(...codes: readonly ts.Node[]): Places {
     else if (api.isNewExpression(node)) constructions.push(node);
     else if (api.isObjectLiteralExpression(node)) literals.push(node);
     else if (api.isCallExpression(node)) calls.push(node);
-    else if (api.isBinaryExpression(node) && node.operatorToken.kind === api.SyntaxKind.PlusToken)
-      addends.push(node.left, node.right);
+    else if (api.isBinaryExpression(node) && takesAddends(node)) addends.push(node.left, node.right);
     else if (api.isBinaryExpression(node) && node.operatorToken.kind === api.SyntaxKind.InstanceOfKeyword)
       instanceTests.push(node);
     else if (api.isMetaProperty(node) && node.keywordToken === api.SyntaxKind.NewKeyword)

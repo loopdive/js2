@@ -31,6 +31,7 @@ import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
+import { libraryBrings } from "../realm-library/program-parts.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
@@ -174,7 +175,9 @@ export function prepareSealedProgram(
   };
   const shapes = sealedShapes(facts, unitOf);
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator);
-  const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
+  // The realm's own console ends at an object, and the program is then compiled again with the library.
+  const showsStructs = libraryBrings(identity.moduleInitUnitIdBySourceFile.keys(), "log");
+  const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies, showsStructs);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
   for (const [callable, body] of bodies) {

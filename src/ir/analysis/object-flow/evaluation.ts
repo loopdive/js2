@@ -41,7 +41,7 @@ import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
 import { keysOfType, spelledKeys } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
-import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
+import { convertsOperands, isPlus, isTruth, shortCircuitOperator, takesAddends } from "./operators.js";
 import type { Audit } from "./audit.js";
 import type { Names } from "./names.js";
 import { type ProgramModules } from "./program-modules.js";
@@ -365,7 +365,7 @@ export class Evaluation {
     const b = this.expression(right);
     if (holds !== undefined) return b;
     if (kind === api.SyntaxKind.CommaToken) return b;
-    if (kind === api.SyntaxKind.PlusToken) this.flow.conversions.addAddends(join(a, b));
+    if (takesAddends(node)) this.flow.conversions.addAddends(join(a, b));
     else if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
     if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
     if (kind === api.SyntaxKind.InstanceOfKeyword) {
@@ -375,10 +375,9 @@ export class Evaluation {
     }
     if (isTruth(node)) return BOOLEAN;
     const shortCircuit = shortCircuitOperator(node);
-    const isPlus = kind === api.SyntaxKind.PlusToken || kind === api.SyntaxKind.PlusEqualsToken;
     const value = shortCircuit
       ? logical(shortCircuit, a, b)
-      : isPlus
+      : isPlus(node)
         ? add(a, b)
         : isBitOperation(node)
           ? toInt32(arithmetic(a, b))

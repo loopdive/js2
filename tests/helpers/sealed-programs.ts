@@ -87,6 +87,13 @@ const OPTIONS = {
   wholeProgram: { kind: "prepared-program-required", version: 1 },
 } as const;
 
+/** (#9664) What `compiling` gives, and the constructors that the compiler made structs for in it. */
+export async function structsIn<T>(compiling: () => Promise<T>): Promise<{ result: T; names: readonly string[] }> {
+  structs.claims = "real";
+  structs.names = [];
+  return { result: await compiling(), names: structs.names };
+}
+
 /** The program's `test()` gives a string; the module answers it one unit at a time. */
 const READER = `
 var __text;

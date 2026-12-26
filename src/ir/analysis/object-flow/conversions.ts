@@ -2,10 +2,13 @@
 //
 // (#8944) Which objects can be turned into text or a number: only those run a `toString` or `valueOf` that no call in
 // the file spells.
+import type { ts } from "../../../ts-api.js";
 import { join, type Known, NONE, objectsOf } from "./known.js";
 import { type AbstractObject, argument, type Arguments, argumentsFrom, Cell, type Key } from "./objects.js";
+import { printedWith } from "./printing.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
+import { hasNoText, textMethodsIn, writesItself } from "./text-methods.js";
 
 /** Methods that only a conversion calls without the file spelling it. */
 export const CONVERSIONS: ReadonlySet<Key> = new Set(["toString", "toLocaleString", "valueOf"]);
@@ -51,10 +54,18 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
 export class Conversions {
   readonly #roots: Cell;
   readonly #addends: Cell;
+  readonly #printed: Cell;
 
-  constructor(private readonly flow: ProgramFlow) {
+  /** What the console may call on what it prints; asked for only once it prints something. */
+  #textMethods: Set<string> | undefined;
+
+  constructor(
+    private readonly flow: ProgramFlow,
+    private readonly sources: Iterable<ts.SourceFile>,
+  ) {
     this.#roots = new Cell(flow.growth);
     this.#addends = new Cell(flow.growth);
+    this.#printed = new Cell(flow.growth);
   }
 
   add(values: Known): void {
@@ -66,6 +77,18 @@ export class Conversions {
     this.#addends.add(values);
   }
 
+  /** (#9664) What the console prints, which only reads the fields where no code of the file says otherwise. */
+  addPrinted(values: Known): void {
+    this.#printed.add(values);
+    this.#textMethods ??= textMethodsIn(this.sources);
+    // An unknown value can be a format with `%j`.
+    if (values.open) this.#textMethods.add("toJSON");
+  }
+
+  printed(): ReadonlySet<AbstractObject> {
+    return printedWith(this.#printed);
+  }
+
   get addends(): ReadonlySet<AbstractObject> {
     return new Set(objectsOf(this.#addends));
   }
@@ -74,9 +97,10 @@ export class Conversions {
    * What is converted, with all that a built-in could take out of it: what it holds, and what its functions give.
    * `isApart`: leaves out such an object as long as only `+` converts it.
    */
-  reached(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
+  reached(isApart: (object: AbstractObject) => boolean = hasNoText): ReadonlySet<AbstractObject> {
     const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));
     for (const object of this.addends) if (!isApart(object)) found.add(object);
+    for (const object of this.printed()) if (writesItself(object, this.#textMethods!)) found.add(object);
     for (const object of found)
       if (!object.isBuiltIn)
         for (const held of objectsOf(join(object.held(), this.#resultsOf(object)))) found.add(held);

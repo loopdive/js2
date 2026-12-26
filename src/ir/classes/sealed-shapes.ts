@@ -188,17 +188,21 @@ export function sealedShapes(
     HEADER,
   ]);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
-  const growingArrays = {
-    number: growingArrayShape(arrayId(0), ELEMENT_TYPES.number, header),
-    value: growingArrayShape(arrayId(1), ELEMENT_TYPES.value, header),
-  };
-  const fixedArrays = {
-    number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
-    value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
-    int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
+  const growing = (first: number) => ({
+    number: growingArrayShape(arrayId(first), ELEMENT_TYPES.number, header),
+    value: growingArrayShape(arrayId(first + 1), ELEMENT_TYPES.value, header),
+  });
+  const arrays = {
+    growing: growing(0),
+    fixed: {
+      number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
+      value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
+      int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
+    },
+    dense: growing(5),
   };
   const arrayOf = (kind: ArrayKind): StructShape =>
-    kind.form === "fixed" ? fixedArrays[kind.elements] : growingArrays[kind.elements];
+    kind.form === "fixed" ? arrays.fixed[kind.elements] : arrays[kind.form][kind.elements];
 
   const families = sealedFamilies(facts);
   const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([

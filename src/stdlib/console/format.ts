@@ -4,31 +4,32 @@ import { enumerableKeys } from "./built-ins.js";
 import { inspect, inspectValue } from "./inspect.js";
 import { numberText, primitiveText } from "./primitive.js";
 import { newPrinter } from "./printer.js";
+import { forJson, viewed, withoutStructs } from "./structs.js";
 import { writesItself } from "./writes-itself.js";
 
 /** What `%d` writes. */
 function numberDirective(value: unknown): string {
   if (typeof value === "bigint") return `${value}n`;
-  return typeof value === "symbol" ? "NaN" : numberText(Number(value));
+  return typeof value === "symbol" ? "NaN" : numberText(Number(withoutStructs(value)));
 }
 
 /** What `%i` writes. A name called directly would keep the function off the global object of a compiled library (#9263). */
 function integerDirective(value: unknown): string {
   if (typeof value === "bigint") return `${value}n`;
-  return typeof value === "symbol" ? "NaN" : numberText(globalThis.parseInt(value as string));
+  return typeof value === "symbol" ? "NaN" : numberText(globalThis.parseInt(withoutStructs(value) as string));
 }
 
 /** What `%f` writes. */
 function floatDirective(value: unknown): string {
-  return typeof value === "symbol" ? "NaN" : numberText(globalThis.parseFloat(value as string));
+  return typeof value === "symbol" ? "NaN" : numberText(globalThis.parseFloat(withoutStructs(value) as string));
 }
 
 /** What `%j` writes. */
 function jsonDirective(value: unknown): string {
   try {
-    return String(JSON.stringify(value));
+    return String(JSON.stringify(forJson(value)));
   } catch (error) {
-    if (isCircular(value, [])) return "[Circular]";
+    if (isCircular(withoutStructs(value), [])) return "[Circular]";
     throw error;
   }
 }
@@ -43,7 +44,7 @@ function isCircular(value: unknown, around: readonly unknown[]): boolean {
 function textDirective(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "bigint" || typeof value === "number") return primitiveText(value);
-  if (typeof value !== "object" || value === null || writesItself(value)) return String(value);
+  if (typeof value !== "object" || value === null || writesItself(viewed(value))) return String(value);
   return inspectValue(newPrinter(0), value, 0);
 }
 

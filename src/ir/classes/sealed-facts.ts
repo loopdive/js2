@@ -19,12 +19,13 @@ import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
-import { hasDirectText } from "./sealed-addends.js";
+import { hasDirectText, type SealedAddend } from "./sealed-addends.js";
 import { codeOf, fieldKey, type SealedCallable, sealedCallables, type SealedFunction } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
+import { type SealedPrint, sealedPrintAt } from "./sealed-printing.js";
 import { PrivateNames } from "./sealed-private-names.js";
 
 export type Running = ReadonlyMap<SealedConstructor, SealedCallable>;
@@ -37,6 +38,8 @@ export interface SealedAccess {
   /** Whether a value that is no instance of `receivers`, null and undefined aside, can reach it too. */
   readonly hasOtherReceivers: boolean;
   readonly mayBeNullish: boolean;
+  /** (#9664) Whether no instance of `receivers` ever has the key, nor a prototype of one. */
+  readonly isMissing: boolean;
   /** (#9512) The getters that the read runs, by the receivers that have one. */
   readonly getters: Running;
   /** The setters that the store runs, by the receivers that have one. */
@@ -90,11 +93,13 @@ export interface SealedView {
   readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
   /** The functions that `+` runs to turn an operand into text, where instances reach it. */
-  readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
+  readonly addends: ReadonlyMap<ts.Expression, readonly SealedAddend[]>;
   /** (#9508) The `instanceof` that the class of a struct answers, or that has one answer. */
   readonly instanceTests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>;
   readonly arrays: SealedArrays;
   readonly definitions: ReadonlyMap<ts.CallExpression, SealedDefinitions>;
+  /** (#9664) The calls of the console that print structs. */
+  readonly prints: ReadonlyMap<ts.CallExpression, SealedPrint>;
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
@@ -217,6 +222,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       setters: isStoreTarget(node) ? running("set") : NONE_RUNS,
       hasOtherReceivers: open !== undefined || [...types].filter((type) => !isNullish(type)).length > instances.length,
       mayBeNullish: open !== undefined || [...types].some(isNullish),
+      isMissing: !instances.some((instance) => instance.canHave(key)),
     };
   };
   const makersOf = (self: Known): SealedConstructor[] =>
@@ -229,6 +235,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     setters: NONE_RUNS,
     hasOtherReceivers: false,
     mayBeNullish: false,
+    isMissing: false,
   });
   /** (#9530) */
   const fieldAt = (node: ts.PropertyDeclaration): SealedAccess | undefined => {
@@ -315,6 +322,10 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
         ...defined,
       ]),
       definitions,
+      prints: found(
+        calls,
+        here((call) => sealedPrintAt(call, known, constructors, arrays)),
+      ),
       isFixed: privateNames.isFixed,
       constructions: found(constructions, here(constructionAt)),
       literals: found(literals, here(makerAt)),
@@ -348,7 +359,10 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   };
   const addBodies = ({ accesses, calls, constructions, addends }: SealedView): void => {
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
-    const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
+    const called = [
+      ...run.flatMap(({ callable }) => callable ?? []),
+      ...[...calls.values()].flatMap(({ after }) => after ?? []),
+    ];
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
     const running = [...accesses.values()].flatMap(({ getters, setters }) => [
       ...getters.values(),

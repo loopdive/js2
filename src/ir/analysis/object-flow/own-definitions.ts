@@ -47,6 +47,15 @@ export function definedName({ parent: { parent } }: OwnDefinition): string {
   return (key as ts.StringLiteralLike | ts.Identifier).text;
 }
 
+/** Whether the descriptor says so, which has no other flags than those that are spelled out. */
+export const isEnumerable = ({ parent }: OwnDefinition): boolean =>
+  parent.properties.some(
+    (property) =>
+      api.isPropertyAssignment(property) &&
+      (property.name as ts.Identifier).text === "enumerable" &&
+      property.initializer.kind === api.SyntaxKind.TrueKeyword,
+  );
+
 /** Whether it is a statement of a constructor's own body, whose every run is that of another object. */
 const isInConstructor = ({ parent }: ts.CallExpression): boolean =>
   api.isExpressionStatement(parent) && api.isBlock(parent.parent) && api.isConstructorDeclaration(parent.parent.parent);

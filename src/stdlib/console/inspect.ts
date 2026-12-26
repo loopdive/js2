@@ -14,6 +14,7 @@ import { functionText } from "./function-text.js";
 import { MAX_ENTRIES, bracketed, inColumns } from "./layout.js";
 import { primitiveText } from "./primitive.js";
 import { type Inspected, KINDS, type Printer, nested, newPrinter, newShape, standsAlone } from "./printer.js";
+import { viewed } from "./structs.js";
 import { escapeText, isPlainName, more, quoteText } from "./text.js";
 
 const isIndex = (key: string): boolean => String(Number(key) >>> 0) === key && key !== "4294967295";
@@ -29,13 +30,14 @@ export function shownKeys(value: object, withoutIndices: boolean): PropertyKey[]
 export function inspectValue(printer: Printer, value: unknown, level: number): string {
   if (value === null || (typeof value !== "object" && typeof value !== "function"))
     return primitiveText(value, printer.indentation);
-  const custom = (value as Record<symbol, unknown>)[Symbol.for("nodejs.util.inspect.custom")];
+  const shown = viewed(value);
+  const custom = (shown as Record<symbol, unknown>)[Symbol.for("nodejs.util.inspect.custom")];
   if (typeof custom === "function") {
-    const shown: unknown = custom.call(value, printer.depth - level, {}, inspect);
-    if (typeof shown === "string") return shown.replaceAll("\n", `\n${" ".repeat(printer.indentation)}`);
-    if (shown !== value) return inspectValue(printer, shown, level);
+    const given: unknown = custom.call(value, printer.depth - level, {}, inspect);
+    if (typeof given === "string") return given.replaceAll("\n", `\n${" ".repeat(printer.indentation)}`);
+    if (given !== value) return inspectValue(printer, given, level);
   }
-  if (!printer.open.includes(value)) return inspectObject(printer, value, level);
+  if (!printer.open.includes(value)) return inspectObject(printer, value, shown, level);
   if (!printer.circular.includes(value)) printer.circular.push(value);
   return `[Circular *${printer.circular.indexOf(value) + 1}]`;
 }
@@ -114,30 +116,31 @@ function holdsNumbers(list: ArrayLike<unknown>, count: number): boolean {
   return true;
 }
 
-function inspectObject(printer: Printer, value: object, level: number): string {
-  const name = className(value);
-  const ownTag: unknown = (value as Record<symbol, unknown>)[Symbol.toStringTag];
-  const tag = typeof ownTag !== "string" || isEnumerable(value, Symbol.toStringTag) ? "" : ownTag;
+/** `value` as it is `shown`. */
+function inspectObject(printer: Printer, value: object, shown: object, level: number): string {
+  const name = className(shown);
+  const ownTag: unknown = (shown as Record<symbol, unknown>)[Symbol.toStringTag];
+  const tag = typeof ownTag !== "string" || isEnumerable(shown, Symbol.toStringTag) ? "" : ownTag;
   const shape = newShape();
-  describe({ printer, value, name, tag, shape });
-  const keys = shape.keys ?? shownKeys(value, shape.isList);
+  describe({ printer, value: shown, name, tag, shape });
+  const keys = shape.keys ?? shownKeys(shown, shape.isList);
   if (keys.length === 0 && shape.entries === undefined)
     return shape.standsAlone ? shape.base : `${shape.open}${shape.close}`;
   if (level > printer.depth) {
-    const prefix = classPrefix(name, tag, Array.isArray(value) ? "Array" : "Object").slice(0, -1);
+    const prefix = classPrefix(name, tag, Array.isArray(shown) ? "Array" : "Object").slice(0, -1);
     return name === null ? prefix : `[${prefix}]`;
   }
   const inner = level + 1;
   printer.open.push(value);
   printer.innermost = inner;
   const entries = shape.entries === undefined ? [] : shape.entries(inner);
-  for (const key of keys) entries.push(propertyText(printer, value, key, inner));
+  for (const key of keys) entries.push(propertyText(printer, shown, key, inner));
   printer.open.pop();
   const reference = printer.circular.indexOf(value);
   if (reference >= 0) shape.base = `<ref *${reference + 1}>${shape.base === "" ? "" : ` ${shape.base}`}`;
   const lines =
     shape.isList && entries.length > 6
-      ? inColumns(entries, printer.indentation, holdsNumbers(value as ArrayLike<unknown>, entries.length))
+      ? inColumns(entries, printer.indentation, holdsNumbers(shown as ArrayLike<unknown>, entries.length))
       : entries;
   return bracketed(lines, entries.length, shape, printer.indentation, printer.innermost - inner);
 }

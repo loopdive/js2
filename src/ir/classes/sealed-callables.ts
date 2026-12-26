@@ -203,7 +203,7 @@ export function hasPlainBody(made: AbstractObject, known: KnownTypes, code: Code
 export const isNothing = ({ types, open }: Known): boolean => !open && [...types].every((type) => type === "undefined");
 
 const canRunDirectly = (fn: SealedFunction, isApart: boolean, code: CodeFacts): boolean =>
-  (!readsThis(fn) || code.receivesObject(fn)) && !(isApart && makesFunctions(fn.body));
+  (!readsThis(fn) || code.receivesObject(fn)) && !(isApart && nodesOf(fn.body, hasOneUnit).length > 0);
 
 /** Whether the body for direct calls is never the function object's. */
 const isAlwaysApart = (fn: SealedFunction, context: Context | undefined): boolean =>
@@ -216,7 +216,19 @@ const readsThis = (fn: SealedFunction): boolean =>
 const startsWithFields = (fn: SealedFunction): boolean =>
   api.isConstructorDeclaration(fn) && !classHeritage(fn.parent) && classFields(fn.parent, "instance").length > 0;
 
-/** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
+/**
+ * (#9664) Whether the function or class cannot be made by several bodies with its text around it. A plain function is
+ * lowered once for each.
+ */
+const hasOneUnit = (node: ts.Node): boolean =>
+  api.isClassLike(node) ||
+  (api.isFunctionLike(node) &&
+    !(
+      (api.isFunctionDeclaration(node) || api.isFunctionExpression(node) || api.isArrowFunction(node)) &&
+      !node.asteriskToken &&
+      !node.modifiers?.length
+    ));
+
 const makesFunctions = (code: ts.Node): boolean => nodesOf(code, isFunctionOrClass).length > 0;
 
 const isFunctionOrClass = (node: ts.Node): boolean => api.isFunctionLike(node) || api.isClassLike(node);

@@ -8,7 +8,13 @@ import { suspends } from "../loop-counter.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { ownDefinitions } from "./own-definitions.js";
-import { fieldsFromTheStart, isFieldOfThis, type NewObject, type Start } from "./constructor-fields.js";
+import {
+  fieldsFromTheStart,
+  isFieldOfThis,
+  type NewObject,
+  orderFromTheStart,
+  type Start,
+} from "./constructor-fields.js";
 import {
   From,
   isNullish,
@@ -324,6 +330,9 @@ export class Functions {
       hasAccessor: (name) => instance.runsCode(name),
     };
     instance.startWith(fieldsFromTheStart(start, callable));
+    const { contexts } = this.flow;
+    const { current } = contexts;
+    instance.starts.set(maker, () => contexts.within(current, () => orderFromTheStart(start, callable)));
     return instance;
   }
 
