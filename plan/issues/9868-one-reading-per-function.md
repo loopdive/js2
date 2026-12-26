@@ -59,13 +59,13 @@ conversion they remove.
 - 805 of 805 programs give the same output, and Acorn has the same bytes.
 - 11,000 random functions, each through every pass of the clean-up and compared with the passes before 9853: the same
   functions, and the remembered columns are those of a new reading, for the answer and for the function given.
-- Acorn, builds 2 to 4 of a process on 4 cores, medians:
+- Acorn, builds 2 to 4 of a process, two processes of each version taken in turns on 4 cores, medians:
 
 | What             | Before | After  |
 | ---------------- | ------ | ------ |
-| Clean-up rounds  | 0.69 s | 0.38 s |
-| Whole middle end | 3.8 s  | 3.5 s  |
-| Whole build      | 19.3 s | 18.7 s |
+| Clean-up rounds  | 0.71 s | 0.40 s |
+| Whole middle end | 3.9 s  | 3.7 s  |
+| Whole build      | 19.8 s | 19.5 s |
 
 - The whole build scatters by 1 to 2 s in both versions, so its difference is not proven by these runs.
 
