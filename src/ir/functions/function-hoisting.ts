@@ -15,7 +15,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { definitionParts, isInitializerCode } from "../../shared/class-syntax.js";
-import { isDescendantOf } from "../../shared/identifier-positions.js";
+import { isDescendantOf, isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
   isInWithBody,
@@ -257,12 +257,14 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     else list.push(value);
   };
   const visit = (node: ts.Node, inFunction: boolean): void => {
-    const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
-    if (symbol !== undefined) {
-      add(references, symbol, node as ts.Identifier);
-      if (inFunction) readByFunction.add(symbol);
+    if (isNonPropertyIdentifier(node)) {
+      const symbol = identifierValueSymbol(checker, node);
+      if (symbol !== undefined) {
+        add(references, symbol, node);
+        if (inFunction) readByFunction.add(symbol);
+      }
+      if (inFunction && !isOwnName(node)) add(namedInFunction, node.text, node);
     }
-    if (ts.isIdentifier(node) && inFunction && !isOwnName(node)) add(namedInFunction, node.text, node);
     for (const name of bodyVarNames(node, body)) {
       // A suffix initializer never runs, but FunctionDeclarationInstantiation still creates its binding.
       const block = node.parent.parent.parent;

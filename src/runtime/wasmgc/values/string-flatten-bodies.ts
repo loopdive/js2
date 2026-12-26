@@ -248,10 +248,10 @@ export function buildStringCopyTreeDefinition(
     ],
   };
 }
-/** The flat string of param 0, a primitive string carried as `externref`: what a realm string adapter reads. */
-export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle): NeutralInstr[] {
+/** The flat string of param `index`, a primitive string carried as `externref`: what a realm string adapter reads. */
+export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle, index = 0): NeutralInstr[] {
   return [
-    { op: "local.get", index: 0 },
+    { op: "local.get", index },
     { op: "value.to_object" },
     { op: "object.as", type: anyStrTypeIdx },
     { op: "call", funcIdx: flatten },

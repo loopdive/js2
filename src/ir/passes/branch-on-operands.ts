@@ -20,6 +20,7 @@ import {
 } from "../core/nodes.js";
 import { labelRangeOf } from "../core/labels.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
+import { NOTHING, labeledBlock, leave } from "../core/statements.js";
 import { irVal } from "../core/types.js";
 import { rewriteBlocks } from "./rewriting.js";
 
@@ -44,8 +45,6 @@ interface Split {
   /** Computes the condition where `operand` does not decide it. */
   readonly open: Arm;
 }
-
-const NOTHING = { result: null, resultType: null } as const;
 
 export function branchOnOperands(fn: IrFunction): IrFunction {
   return fn.asyncPlan ? fn : new OperandBranches(fn).apply();
@@ -114,7 +113,7 @@ class OperandBranches {
     // Written once, `shared` runs behind both arms, and `own` jumps over it.
     const label = asLabelId(this.labelCount++);
     testBoth([], own.some(isJump) ? own : [...own, leave(label)]);
-    out.push({ kind: "labeled.block", label, body: [out.pop()!, ...shared], ...NOTHING });
+    out.push(labeledBlock(label, [out.pop()!, ...shared]));
   }
 
   /** How `condition`, which `buffer` computes for one use behind it, follows from its first operand. */
@@ -140,5 +139,3 @@ const armsOf = (isThen: boolean, one: readonly IrInstr[], other: readonly IrInst
   isThen ? { then: one, else: other } : { then: other, else: one };
 
 const isJump = ({ kind }: IrInstr): boolean => kind === "br.label";
-
-const leave = (label: IrLabelId): IrInstr => ({ kind: "br.label", label, mode: "break", ...NOTHING });

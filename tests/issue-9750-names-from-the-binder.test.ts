@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9750) A variable's name in a JavaScript file means what TypeScript's checker says, without a question to it.
+import { describe, expect, it } from "vitest";
+import { boundNames } from "../src/checker/binder-names.js";
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { standaloneSourceAnalysis } from "../src/compiler/prepared-source-analysis.js";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
+import { ts } from "../src/ts-api.js";
+import { laneOptions } from "./helpers/backend-parity.js";
+
+const PROGRAMS: Readonly<Record<string, string>> = {
+  "blocks, loops and catch": `let x = 1; { const x = 2; use(x); } for (let x = 0; x < 1; x++) use(x);
+    try { use(x); } catch (x) { use(x); } switch (x) { case 1: let x = 3; use(x); }
+    function use(value) { return value; } export { x as y };`,
+  "parameters do not see the body": `const x = 1; export function f(a = x, b = () => x, { c = a } = {}) { var x = 2; return a + b() + c + x; }`,
+  "a computed name does not see the parameters": `const k = "a"; export const o = { [k](k) { return k; } }; export class C { [k](k) { return k; } }`,
+  "names of function and class expressions": `const f = function g(n) { return n ? g(n - 1) : 0; }; const g = class D { static make() { return new D(); } }; export const out = [f, g];`,
+  exports: `export var a = 1; export default function named() { return a + named.length; } export class B {} use(B, a); function use() { return arguments.length; }`,
+  "leading underscores": `var __proto = 1; function __f() { return __proto; } export const r = __f();`,
+  "a global script": `var shared = 1, name = 2; function read() { return shared + name; } function escape() { return read(); } escape();`,
+};
+
+/** A property of `exports` or `this` is no variable: these names stay globals. */
+const EXPORTED_PROPERTIES = `function never() { exports.Set = 1; module.exports.Map = 2; } this.Math = 3; const all = [Set, Map, Math]; all.pop();`;
+
+describe("names of variables", () => {
+  it.each([
+    ...Object.entries(PROGRAMS).map(([name, source]) => [name, "./m.js", source] as const),
+    ["exports of an .mjs file", "./m.mjs", EXPORTED_PROPERTIES],
+    ["exports of a .cjs file", "./m.cjs", EXPORTED_PROPERTIES],
+  ])("%s", (_name, file, source) => {
+    const { entryFile, checker } = analyzeMultiSource({ [file]: source }, file, undefined, {
+      ...standaloneSourceAnalysis(),
+      findTypes: undefined,
+      provenTypes: undefined,
+      allowJs: true,
+    });
+    const asked = new Set<string>();
+    const names = boundNames({
+      ...checker,
+      resolveName(name, ...rest) {
+        asked.add(name);
+        return checker.resolveName(name, ...rest);
+      },
+    });
+    const wrong: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
+        const { Value } = ts.SymbolFlags;
+        const where = `${node.text} in ${node.parent.getText()}`;
+        if (names.getSymbolAtLocation(node) !== checker.getSymbolAtLocation(node)) wrong.push(where);
+        const declares = (node.parent as { readonly name?: ts.Node }).name === node;
+        if (!declares && !ts.isExportSpecifier(node.parent)) {
+          // The checker resolves a name to one of the symbols it later merges.
+          const [own, theirs] = [names, checker].map((each) => each.resolveName(node.text, node, Value, false));
+          if (own?.valueDeclaration !== theirs?.valueDeclaration) wrong.push(`resolved ${where}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(entryFile);
+    expect(wrong).toEqual([]);
+    if (ts.isExternalModule(entryFile) && file === "./m.js")
+      expect([...asked].filter((name) => name !== "arguments")).toEqual([]);
+  });
+});
+
+describe.each(["wasmgc", "linear"] as const)("a script's own declaration instead of a built-in's on %s", (backend) => {
+  it.each([
+    `function Array() { return { a: 1 }; } if (Array().a !== 1) throw 1;`,
+    `function Set() { this.a = 1; } if (new Set().a !== 1) throw 1;`,
+    `class Map { get() { return 9; } } if (new Map().get() !== 9) throw 1;`,
+  ])("%s", async (source) => {
+    const result = await compileMulti({ "main.js": source }, "main.js", {
+      ...laneOptions(backend),
+      allowJs: true,
+      skipSemanticDiagnostics: true,
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+    });
+    expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
+    expect(() => (exports.__module_init as (() => void) | undefined)?.()).not.toThrow();
+  });
+});

@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9115) Runs a program and compares its arrays with what `proven-arrays.ts` states: an expression that is said to
-// give such an array gives one, no other expression does, and an array of numbers holds nothing else.
+// give such an array gives one, no other expression does, and an array of numbers holds nothing else. (#9480) One that is
+// said to be fixed has at the end what it had at first, and one of int32 has that and no hole.
 import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
-import { provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
-import type { ElementKind } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
+import { type ArrayKind, isSameArrayKind, provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
 import { ts } from "../../src/ts-api.ts";
 import { insert, type Mark } from "./sealed-claims.ts";
 
@@ -14,6 +14,8 @@ export interface CheckedArrays {
   /** The code that makes them, and which of it makes arrays of numbers. */
   readonly makers: readonly string[];
   readonly ofNumbers: readonly string[];
+  readonly fixed: readonly string[];
+  readonly ofInt32: readonly string[];
   /** How many accesses the file has, and how many of them reach nothing but these arrays. */
   readonly accesses: readonly [typed: number, all: number];
   /** How many of the arrays the run made, and how often it met them. */
@@ -50,12 +52,18 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
   const wrong = new Set<string>();
   const makers: string[] = [];
   const ofNumbers: string[] = [];
+  const fixed: string[] = [];
+  const ofInt32: string[] = [];
   const accesses: [number, number] = [0, 0];
-  const nodes: { readonly node: ts.Expression; readonly kind: ElementKind | undefined }[] = [];
+  const nodes: { readonly node: ts.Expression; readonly kind: ArrayKind | undefined; readonly kinds: ArrayKind[] }[] =
+    [];
   const marks: Mark[] = [];
   const mark = (node: ts.Expression, method: string): void => {
     marks.push({ from: node.getStart(), to: node.end, open: `__check.${method}(${nodes.length},(`, close: "))" });
-    nodes.push({ node, kind: arrays.kindOf(known.expression(node)) });
+    const value = known.expression(node);
+    // Only a place that no access asks can hold arrays of several kinds.
+    const kinds = [...value.types].flatMap((type) => arrays.kindOf({ types: new Set([type]) }) ?? []);
+    nodes.push({ node, kind: arrays.kindOf(value), kinds });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isElementAccessExpression(node)) {
@@ -66,7 +74,9 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
       const kind = arrays.kindMadeAt(node);
       if (kind) {
         makers.push(node.getText());
-        if (kind === "number") ofNumbers.push(node.getText());
+        if (kind.elements !== "value") ofNumbers.push(node.getText());
+        if (kind.elements === "int32") ofInt32.push(node.getText());
+        if (kind.form === "fixed") fixed.push(node.getText());
         mark(node, "made");
       } else if (isUsed(node) && node.kind !== ts.SyntaxKind.SuperKeyword) mark(node, "used");
     }
@@ -74,19 +84,26 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
   };
   visit(entryFile);
 
-  const made = new Map<unknown, ElementKind | undefined>();
+  const made = new Map<unknown, ArrayKind | undefined>();
+  const contents = new Map<unknown[], unknown[]>();
   let met = 0;
   const place = (node: ts.Node): string =>
     `${entryFile.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${node.getText().slice(0, 60)}`;
   const runtime = {
     made(index: number, value: unknown): unknown {
-      made.set(value, nodes[index]!.kind);
+      const { kind } = nodes[index]!;
+      made.set(value, kind);
+      if (kind?.form === "fixed") contents.set(value as unknown[], [...(value as unknown[])]);
       return value;
     },
     used(index: number, value: unknown): unknown {
-      const { node, kind } = nodes[index]!;
+      const { node, kind, kinds } = nodes[index]!;
       if (made.has(value)) met++;
-      if (kind !== made.get(value) && !(value === null || value === undefined)) wrong.add(place(node));
+      const own = made.get(value);
+      const isReceiver = ts.isAccessExpression(node.parent);
+      const said = kind || isReceiver ? [kind] : kinds;
+      const isAsSaid = own ? said.some((each) => each && isSameArrayKind(each, own)) : !kind;
+      if (!isAsSaid && !(value === null || value === undefined)) wrong.add(place(node));
       return value;
     },
   };
@@ -101,10 +118,17 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
   for (const [array, kind] of made)
     for (const key of Reflect.ownKeys(array as object))
       if (
-        kind === "number" &&
+        kind &&
+        kind.elements !== "value" &&
         typeof (array as Record<PropertyKey, unknown>)[key] !== "number" &&
         (array as [])[key as never] !== undefined
       )
         wrong.add(`${String(key)} holds ${typeof (array as [])[key as never]}`);
-  return { makers, ofNumbers, accesses, made: made.size, met, wrong: [...wrong], thrown };
+  for (const [array, before] of contents) {
+    const isInt32 = (value: unknown): boolean => Object.is((value as number) | 0, value);
+    if (array.length !== before.length || !before.every((value, index) => Object.is(array[index], value)))
+      wrong.add(`a fixed array changed: ${before}`);
+    if (made.get(array)!.elements === "int32" && !before.every(isInt32)) wrong.add(`no int32: ${before}`);
+  }
+  return { makers, ofNumbers, fixed, ofInt32, accesses, made: made.size, met, wrong: [...wrong], thrown };
 }

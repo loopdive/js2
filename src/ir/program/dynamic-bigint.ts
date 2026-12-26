@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7732) The BigInt family on the dynamic-value legalization: `BigInt(v)` (§21.2.1.1), thisBigIntValue's two methods
- * (§21.2.3.3, §21.2.3.4) and a BigInt's ToString. A BigInt's carrier is the realm's canonical narrow or wide one
+ * (#7732) The BigInt family on the dynamic-value legalization: `BigInt(v)` (§21.2.1.1), thisBigIntValue's three methods
+ * (§21.2.3.2 to §21.2.3.4) and a BigInt's ToString. A BigInt's carrier is the realm's canonical narrow or wide one
  * (`native-bigint.ts`); its parse and format are the realm's exact rows (`js.object.bigint-from-string`,
  * `js.object.bigint-from-number`, `js.object.bigint-to-string`).
  *
@@ -11,7 +11,8 @@
  * (`namesUnheldSymbol`) the run-time abort. `new BigInt(v)` is the TypeError (step 1).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { Call } from "./builtin-method-algorithms.js";
+import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
+import { localeText } from "./dynamic-number-format-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall, syntaxErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
@@ -193,5 +194,22 @@ export function bigintMethodAnswer(
   return (r) => [
     ...thisFamilyValue(b, instr, "bigint", name, receiver, kinds, bigint),
     ...(name === "valueOf" ? [carried(bigint, r)] : text(r)),
+  ];
+}
+
+/** (#9746) BigInt.prototype.toLocaleString of a program without the library of Intl, as Number.prototype's. */
+export function bigintToLocaleString(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  kinds: readonly CarrierKind[],
+  result: IrValueId,
+): IrInstr[] {
+  const { instr, receiver } = call;
+  const [bigint, zero, sign] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    ...thisFamilyValue(b, instr, "bigint", "toLocaleString", receiver, kinds, bigint),
+    numberConst(0, zero),
+    realmCall("js.object.bigint-compare-number", [bigint, zero], sign),
+    ...localeText(b, call, "BigInt", sign, (r) => bigintDigits(b, bigint, r), result),
   ];
 }

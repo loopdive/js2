@@ -9,6 +9,7 @@ import { ts as api } from "../../ts-api.js";
 import { asVal } from "../core/types.js";
 import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import type { SealedView } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, fromContent, intoContent, valueType } from "./sealed-values.js";
@@ -106,7 +107,7 @@ export function parameterStorage(
 
 /**
  * (#9115) What the storage of a `var` that the entry of `body` binds holds: undefined until its first store. A cell has
- * no reference to a struct.
+ * no reference to a struct. `name` can be a function of `body` that hides a `var` around it.
  */
 export function hoistedVarStorage(
   name: string,
@@ -118,7 +119,10 @@ export function hoistedVarStorage(
 ): SlotStorage | undefined {
   const declarations = checker.resolveName(name, body, api.SymbolFlags.Variable, false)?.declarations ?? [];
   const isVar = (each: ts.Declaration): each is ts.VariableDeclaration =>
-    api.isVariableDeclaration(each) && api.isIdentifier(each.name) && !each.type;
+    api.isVariableDeclaration(each) &&
+    api.isIdentifier(each.name) &&
+    !each.type &&
+    enclosingFunctionBody(each) === body;
   if (declarations.length === 0 || !declarations.every(isVar) || hasOwnFrame(body.parent as ts.SignatureDeclaration))
     return undefined;
   const type = typeOfLocal(declarations[0]!);

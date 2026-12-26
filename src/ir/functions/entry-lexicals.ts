@@ -6,6 +6,7 @@
  * new at each entry, which the declaration initializes. Any other binding is made where its declaration stands
  * (`shared-bindings.ts`).
  */
+import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
 import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -84,9 +85,11 @@ function madeAtEntry(
       mayComeFirst.add(declaration);
   };
   const visit = (node: ts.Node, fn: ts.Node | undefined): void => {
-    const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
-    const declaration = symbol && declared.get(symbol);
-    if (declaration !== undefined && !namesItself(node, declaration)) refer(declaration, node as ts.Identifier, fn);
+    if (isNonPropertyIdentifier(node)) {
+      const symbol = identifierValueSymbol(checker, node);
+      const declaration = symbol && declared.get(symbol);
+      if (declaration !== undefined && !namesItself(node, declaration)) refer(declaration, node, fn);
+    }
     ts.forEachChild(node, (part) => visit(part, fn ?? (runsLater(part, node) ? node : undefined)));
   };
   visit(list, undefined);
@@ -157,7 +160,7 @@ function earliestCalls(list: LexicalList, checker: ts.TypeChecker): ReadonlyMap<
   const fromCode: { readonly fn: ts.Node; readonly at: number }[] = [];
   const fromFunction = new Map<ts.Node, ts.Node[]>();
   const visit = (node: ts.Node, caller: ts.Node | undefined): void => {
-    if (ts.isIdentifier(node) && !isDeclaredName(node))
+    if (isNonPropertyIdentifier(node) && !isDeclaredName(node))
       for (const fn of named.get(node.text) ?? []) {
         if (!mayName(node, fn, checker)) continue;
         if (caller !== undefined) append(fromFunction, caller, fn);

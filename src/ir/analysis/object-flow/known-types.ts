@@ -18,7 +18,9 @@ import { indexSources, isBinding, isFunction, type Solved } from "./source-index
 
 export interface KnownTypes {
   readonly flow: ProgramFlow;
-  readonly sources: Iterable<ts.SourceFile>;
+  readonly sources: ReadonlySet<ts.SourceFile>;
+  /** Whether the analysis has seen the code at `node`: not in a library that the compiler adds to the program (#8635). */
+  covers(node: ts.Node): boolean;
   /** What an expression, a name or a function has over all contexts; inside `flow.contexts.within`, in that one. */
   expression(node: ts.Expression): Known;
   declared(node: Solved): Known;
@@ -158,6 +160,7 @@ export function knownTypesWhile(
   return {
     flow,
     sources: modules.sources,
+    covers: (node) => modules.sources.has(node.getSourceFile()),
     expression: (node) => evaluation.valueHere(node),
     declared: (node) => {
       const declared = (): Known | undefined => {

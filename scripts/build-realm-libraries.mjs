@@ -38,6 +38,7 @@ function linkedPart(library, modules) {
 /** Each library: its modules by the constant that holds their text, a module after those it uses while it starts. */
 const LIBRARIES = {
   console: {
+    CONSOLE_TASKS: ["tasks"],
     CONSOLE_INSPECTION: [
       ...[
         "text",
