@@ -51,6 +51,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly functionHeirs?: true;
   /** (#9401) The program links an ordinary object to a proxy (`js.object.link-proxy`). */
   readonly proxyLink?: ProxyLinkOperands;
+  /** (#9262) The program freezes the built-ins when it starts (`frozen-built-ins-body.ts`). */
+  readonly freezesBuiltIns?: true;
 }
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const set = (index: number): PlainInstr => ({ op: "local.set", index });
