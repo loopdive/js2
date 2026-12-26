@@ -283,6 +283,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCSeconds%",
       "%Date.prototype.toDateString%",
       "%Date.prototype.toISOString%",
+      "%Date.prototype.toLocaleDateString%",
+      "%Date.prototype.toLocaleString%",
+      "%Date.prototype.toLocaleTimeString%",
       // (#8297) ToDateString's method, which ToPrimitive of a Date calls
       "%Date.prototype.toString%",
       "%Date.prototype.toTimeString%",
