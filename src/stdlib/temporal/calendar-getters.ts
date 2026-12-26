@@ -5,7 +5,6 @@ import {
   type CalendarDay,
   type CalendarYear,
   daysInYear,
-  firstDayOfMonth,
   fromEpochDays,
   hasLeapMonths,
   monthCodeAt,
