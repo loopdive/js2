@@ -71,4 +71,4 @@ What still stops, never with a wrong answer:
 
 - a read of a primitive through a proxy, a wrapper object with a proxy above it, and `Number.prototype` itself after the
   change (`sm/strict/primitive-this-getter.js` needs the read, and a second proxy for one object);
-- `eval` of a string through a value in a program without realm texts.
+- `eval` through a value of a string that only the run knows (#9734 gives the others their code).
