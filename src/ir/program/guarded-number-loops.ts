@@ -16,7 +16,8 @@
  * (#9691) A loop that writes elements too cannot begin again. Its one copy runs where every array is a typed array.
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { dynamicOperationOf, numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
+import { numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
+import { dynamicOperationOf } from "../analysis/dynamic-operations.js";
 import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
 import type { ArrayWrite, SteadySource } from "../analysis/steady-array-reads.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
@@ -81,9 +82,10 @@ export function guardNumberLoops(
       if (!plan || size > budget || loopsIn(instr).some((inner) => gainOf(planOf(inner)) > gainOf(plan)))
         return mapNestedBuffers(instr, (nested) => rewrite(nested, planOf));
       budget -= size;
-      if (!plan.arrays || plan.arrays.writes.size > 0) return copies.guarded(plan);
+      if (!plan.arrays) return copies.guarded(plan, () => [plan.loop]);
       // Where an element is no Number, the variables may still be.
-      return copies.startingOver(plan, () => rewrite([plan.loop], withoutElements));
+      const general = () => rewrite([plan.loop], withoutElements);
+      return plan.arrays.writes.size > 0 ? copies.guarded(plan, general) : copies.startingOver(plan, general);
     });
   const blocks = mapArray(fn.blocks, (block) => {
     const instrs = rewrite(block.instrs, withElements);
@@ -139,8 +141,8 @@ class LoopCopies {
     this.labelRange = labelRangeOf(fn) + 1;
   }
 
-  /** `plan`'s loop, on Numbers where its test holds. */
-  guarded(plan: NumberLoop): IrInstr[] {
+  /** `plan`'s loop, on Numbers where its test holds, else `general`. */
+  guarded(plan: NumberLoop, general: () => readonly IrInstr[]): readonly IrInstr[] {
     const tests = new NumberLoopTests(this, plan);
     const onNumbers = new NumberCopy(this, plan, tests.arrays()).instrs();
     if (tests.isEmpty) {
@@ -148,10 +150,10 @@ class LoopCopies {
       return onNumbers;
     }
     const all = tests.all();
-    return [...tests.instrs, statementIf(all, onNumbers, [plan.loop])];
+    return [...tests.instrs, statementIf(all, onNumbers, [...general()])];
   }
 
-  /** `plan`'s loop on the elements of `arrays` as Numbers, and where that is left on the way, `general` from the start. */
+  /** `plan`'s loop on the elements of its arrays as Numbers, and where that is left on the way, `general` from the start. */
   startingOver(plan: NumberLoop, general: () => readonly IrInstr[]): IrInstr[] {
     const done = this.newSlot("loop#done", { kind: "i32" });
     const [no, yes, isDone] = [this.fresh(), this.fresh(), this.fresh()];
@@ -230,13 +232,19 @@ interface ArrayContracts {
   /** What `read` takes for the array, if not the array itself. */
   readonly elements?: OrdinaryObjectRuntimeFeature;
   readonly read: OrdinaryObjectRuntimeFeature;
+  /** For a loop that writes, whose copy cannot be left. */
+  readonly write?: OrdinaryObjectRuntimeFeature;
 }
 const DENSE_OR_TYPED: ArrayContracts = {
   length: "js.object.dense-length",
   elements: "js.object.dense-elements",
   read: "js.object.dense-number",
 };
-const TYPED: ArrayContracts = { length: "js.object.typed-array-held-length", read: "js.object.typed-array-held-read" };
+const TYPED: ArrayContracts = {
+  length: "js.object.typed-array-held-length",
+  read: "js.object.typed-array-held-read",
+  write: "js.object.typed-array-held-write",
+};
 const contractsOf = ({ arrays }: NumberLoop): ArrayContracts => (arrays?.writes.size ? TYPED : DENSE_OR_TYPED);
 
 /** The tests in front of a loop on Numbers. */
@@ -362,7 +370,7 @@ class NumberCopy {
       ...realmCall(this.contracts.read, [this.elements.get(array)!, place], number),
       site: instr.site,
     });
-    if (this.plan.arrays!.writes.size > 0) {
+    if (this.contracts.write) {
       const { instrs, place } = this.placeOrNone(index);
       return [...instrs, read(place), ...this.named(instr, number)];
     }
@@ -389,7 +397,7 @@ class NumberCopy {
   private write({ array, index, value }: ArrayWrite, { site }: IrInstr): IrInstr[] {
     const { instrs, place } = this.placeOrNone(index);
     const operands = [this.elements.get(array)!, place, this.numbers.get(value)!];
-    return [...instrs, { ...realmCall("js.object.typed-array-held-write", operands), site }];
+    return [...instrs, { ...realmCall(this.contracts.write!, operands), site }];
   }
 
   private copied(instr: IrInstr): IrInstr[] {

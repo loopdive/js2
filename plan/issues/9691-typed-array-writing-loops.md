@@ -25,10 +25,10 @@ of a `Uint8Array` that comes from outside takes 18.4 µs, V8 0.8.
 ## Implementation Plan
 
 - A write of a Number to a typed array cannot fail: at an index it lacks it does nothing, and it calls no code of the
-  program. So with typed arrays alone the copy on numbers never has to be left, and the loop needs no third copy.
+  program. So with typed arrays alone the copy on numbers never has to be left. Where the test fails, the loop
+  is what it was before: general, or on numbers without the elements (#9050).
 - A read cannot fail either, if nothing tells the undefined of an element that is lacking from a NaN: every operator
-  that calculates makes a NaN of it. `lacksUnseen` in `analysis/number-loops.ts` proves that; a loop that compares two
-  elements for equality, or keeps one for the code behind it, stays general.
+  that calculates makes a NaN of it. `analysis/lacking-elements.ts` proves that; a loop that compares an element with what may be undefined too, or keeps one for the code behind it, stays general.
 - `steadyArraysOf` collects the writes beside the reads. The test in front asks `typed-array-held-length`, which is -1
   for everything but a typed array of Numbers with the realm's `length`; reads and writes then take an i32 place.
 - The reading loops of #9680 use the same three contracts, so the element read no longer tests for BigInt arrays, and the

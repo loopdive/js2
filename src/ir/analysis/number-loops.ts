@@ -21,12 +21,9 @@ import {
 import { labelOf } from "../core/labels.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrType } from "../core/types.js";
-import {
-  IR_DYN_ADD_FN,
-  NUMERIC_OPERATORS,
-  RELATIONAL_OPERATORS,
-} from "../../shared/contracts/dynamic-operator-helpers.js";
 import { stateSlotsOf } from "./effects.js";
+import { lacksUnseen } from "./lacking-elements.js";
+import { dynamicOperationOf, isOnNumbers } from "./dynamic-operations.js";
 import { runsUnseen, steadyArraysOf, type SteadyArrays } from "./steady-array-reads.js";
 import { unguarded, type IrLoop, type SlotDef, type SlotSsa, type SlotValue } from "./slot-ssa.js";
 import { isF64, numberInBox } from "./value-types.js";
@@ -62,28 +59,6 @@ export interface NumberLoop {
   readonly boxed: ReadonlySet<IrValueId>;
   /** The arrays whose elements are taken as Numbers. If it writes none, it may be left and begun again at any point. */
   readonly arrays?: SteadyArrays;
-}
-
-/** An operation of two operands of any kind, and what it is on two Numbers. */
-export interface DynamicOperation {
-  readonly number: IrBinop;
-  readonly operands: readonly [IrValueId, IrValueId];
-}
-
-const NUMBER_OPERATIONS: ReadonlyMap<string, IrBinop> = new Map<string, IrBinop>([
-  [IR_DYN_ADD_FN, "f64.add"],
-  ...Object.values(RELATIONAL_OPERATORS).map(({ helper, number }) => [helper, number] as const),
-  // The remainder and the power of two Numbers are calls.
-  ...Object.values(NUMERIC_OPERATORS).flatMap(({ helper, number }) =>
-    number === "remainder" || number === "power" ? [] : [[helper, number] as const],
-  ),
-]);
-
-export function dynamicOperationOf(instr: IrInstr): DynamicOperation | undefined {
-  if (instr.kind === "dyn.eq") return { number: instr.negate ? "f64.ne" : "f64.eq", operands: [instr.lhs, instr.rhs] };
-  if (instr.kind !== "call" || instr.target.binding.kind !== "runtime") return undefined;
-  const number = NUMBER_OPERATIONS.get(instr.target.binding.symbol);
-  return number && { number, operands: [instr.args[0]!, instr.args[1]!] };
 }
 
 /**
@@ -265,13 +240,9 @@ function numbersOf(body: LoopBody, { slots, values, arrays }: Taken): ReadonlySe
  * Whether the loop calculates with each element it reads, and does nothing that anyone could see but write Numbers to
  * elements. If it does, no one may tell an element that a typed array lacks from a NaN.
  */
-function runsOnArrays(
-  body: LoopBody,
-  taken: Taken,
-  numbers: ReadonlySet<IrValueId>,
-  { reads, writes }: SteadyArrays,
-): boolean {
-  if (writes.size > 0 && !lacksUnseen(body, taken)) return false;
+function runsOnArrays(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrValueId>, arrays: SteadyArrays): boolean {
+  const { reads, writes } = arrays;
+  if (writes.size > 0 && !lacksUnseen(body.instrs, arrays, taken.slots, numbers)) return false;
   const wanted = calculatedWith(body, taken, numbers).values;
   return body.instrs.every(
     (instr) =>
@@ -283,42 +254,6 @@ function runsOnArrays(
       runsUnseen(instr),
   );
 }
-
-/** Whether everything that takes an element, which may be undefined, makes a Number of it, as it does of a NaN. */
-function lacksUnseen(body: LoopBody, { slots, arrays }: Taken): boolean {
-  const lacking = new Set<IrValueId>();
-  const variables = new Set<number>();
-  for (let size = -1; size !== lacking.size + variables.size; ) {
-    size = lacking.size + variables.size;
-    for (const instr of body.instrs) {
-      const { result } = instr;
-      if (instr.kind === "slot.write" && lacking.has(instr.value)) variables.add(instr.slotIndex);
-      const lacks =
-        (result !== null && arrays!.reads.get(result)?.index !== undefined) ||
-        (instr.kind === "slot.read" && variables.has(instr.slotIndex)) ||
-        (instr.kind === "if" && (lacking.has(instr.thenValue) || lacking.has(instr.elseValue)));
-      if (lacks) lacking.add(result!);
-    }
-  }
-  // The code behind the loop would read a NaN.
-  if ([...variables].some((slot) => slots.get(slot) !== "unread")) return false;
-  return body.instrs.every((instr) => {
-    if (!directUses(instr).some((use) => lacking.has(use))) return true;
-    const operation = dynamicOperationOf(instr);
-    if (operation) return instr.kind !== "dyn.eq" || !operation.operands.every((operand) => lacking.has(operand));
-    const { kind } = instr;
-    return (
-      kind === "slot.write" ||
-      kind === "if" ||
-      kind === "dyn.to_number" ||
-      kind === "dyn.truthy" ||
-      arrays!.writes.has(instr)
-    );
-  });
-}
-
-const isOnNumbers = (operation: DynamicOperation | undefined, numbers: ReadonlySet<IrValueId>): boolean =>
-  operation !== undefined && operation.operands.every((operand) => numbers.has(operand));
 
 /** The slots and values that a Number is calculated from. `s + ""` alone says nothing about `s`. */
 function calculatedWith(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrValueId>) {

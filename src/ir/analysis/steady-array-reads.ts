@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9074, ADR-0023 decision B) The loops that only read:
+ * (#9074, ADR-0023 decision B) The arrays that a loop holds:
  *
  *     for (let i = 0; i < a.length; i++) s += a[i] * b[i];
  *
  * As long as nothing in the loop writes to an object or calls code that might, a dense array stays the same dense array,
  * and a typed array keeps its buffer, its window and its length (#9680). So one test in front of the loop decides about
- * all its reads. And the loop may be left and begun again at any point: no one
- * has seen what it did. A loop that writes too cannot begin again, so every array of it has to be a typed array: that
- * takes any Number at any index, and `analysis/number-loops.ts` makes sure that nothing tells an element it lacks,
- * undefined, from a NaN.
+ * all its reads. And the loop may be left and begun again at any point: no one has seen what it did.
+ *
+ * (#9691) A loop that writes elements too cannot begin again. So each of its arrays has to be a typed array, which takes
+ * any Number at any index, and reads must do with a NaN for an element it lacks (`lacking-elements.ts`).
  */
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import type { IrInstr, IrInstrGlobalGet, IrInstrSlotRead, IrValueId } from "../core/nodes.js";

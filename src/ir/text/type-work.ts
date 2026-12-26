@@ -16,7 +16,7 @@ const QUESTION = names(
   String.raw`js\.value\.is_|js\.object\.(?:is-|has-brand$|has-source-closure-layout$|key-path-unresolved$)`,
 );
 const DIRECT = names(
-  String.raw`(?:math|string|async|js\.number)\.|js\.value\.(?:as_string|string_compare|try_i31_difference)$|js\.object\.(?:string-(?!primitive-index)|typed-array-(?:read|write)-number$|try-|own-regexp-method$|regexp-|dense-number$|parse-|date-|math-random$|clock-now$|encode-|unescape$)|__fmod$`,
+  String.raw`(?:math|string|async|js\.number)\.|js\.value\.(?:as_string|string_compare|try_i31_difference)$|js\.object\.(?:string-(?!primitive-index)|typed-array-(?:read-number|write-number|held-read|held-write)$|try-|own-regexp-method$|regexp-|dense-number$|parse-|date-|math-random$|clock-now$|encode-|unescape$)|__fmod$`,
 );
 const SILENT = names(
   String.raw`js\.(?:number|boolean)\.box$|js\.extern\.is_undefined$|js\.value\.(?:undefined$|unsupported)|js\.object\.(?:create-|init-|define-data$|intrinsic$|well-known-symbol$|unheld$)|js\.closure\.(?:publish-construct|bound|argument)|__property_error:|__cjs_|__fill_`,

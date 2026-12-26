@@ -38,6 +38,7 @@ every(function (a) { for (var i = 1; i < 5; i++) { var v = a[i], j = i - 1; whil
     `every(function (a) { var last; for (var i = 0; i < 7; i++) { last = a[i]; a[i] = last + 1; } return last; });
 every(function (a) { var n = 0; for (var i = 0; i < 7; i++) { if (a[i] === a[i + 1]) n++; a[i] = n; } return n; });
 every(function (a) { var n = 0; for (var i = 0; i < 7; i++) { if (a[i] === 1) n++; if (a[i] !== 2) n += 10; if (a[i]) n += 100; a[i] = n; } return n; });
+every(function (a) { var n = 0; for (var i = 0; i < 6; i++) { var v = a[i], m = i > 3 ? undefined : null; if (v === m) n++; if (v !== m) n += 10; a[i] = v + 1; } return n; });
 every(function (a) { var s = ""; for (var i = 0; i < 7; i++) { s += a[i]; a[i] = 1; } return s; });
 every(function (a) { var s = 0; for (var i = 0; i < 7; i++) { s += typeof a[i] === "undefined" ? 1 : 0; a[i] = 1; } return s; });
 every(function (a) { var s = 0, m; for (var i = 0; i < 7; i++) { m = i > 2 ? a[i] : 5; if (!(m < 3)) s++; a[i] = m; } return s; });`,

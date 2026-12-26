@@ -267,7 +267,6 @@ interface TypedArrayFunctions {
   readonly elementGet: FunctionReservation;
   /** (#9058) The Number elements' accesses behind their contracts. */
   readonly numberElements: { readonly read: FunctionReservation; readonly write: FunctionReservation };
-  /** (#9680) The element read of a loop that has found the TypedArray in front of it. */
   readonly ownElements: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
   readonly define: FunctionReservation;
   readonly delete: FunctionReservation;
