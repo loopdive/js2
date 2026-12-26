@@ -263,6 +263,7 @@ export interface ProgramObjects {
   /**
    * (#8389) The methods of RegExp.prototype under a well-known symbol a value may be, by the symbol's name: the source
    * reads `Symbol.match` or, for `split`, `Symbol.species`, hands `Symbol` on, or asks for an object's symbol keys.
+   * (#9774) Also @@replace and @@split where a RegExp may have an `exec` or flags of the program's, which only their steps read.
    * Under any other symbol only the realm's own method can be ({@link mayReplaceSymbolMethod}).
    */
   readonly regexpSymbolMethods?: ReadonlySet<string>;
@@ -545,7 +546,7 @@ export const holdsOtherFunctionPrototypes = (program: LegalizationProgram): bool
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsIteratorFamily(program.objects.realmFamilies);
-/** (#8395) Whether the program can reach the symbol `name`, and so give an object a method of its own under it. */
+/** (#8395) Whether a method under the symbol `name` is looked up (`regexpSymbolMethods`), not taken as the realm's. */
 export const mayReplaceSymbolMethod = (
   objects: Pick<ProgramObjects, "regexpSymbolMethods">,
   name: RegExpSymbolMethod["name"],

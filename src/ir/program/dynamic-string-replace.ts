@@ -45,12 +45,12 @@ export function replaceAll(b: ObjectStaticBuilders, call: BuiltinCall, result: I
 }
 
 /**
- * What replaces in `call` to `method`, a string search being `searchString`. A program that cannot reach
- * Symbol.replace has the realm's @@replace alone: a realm RegExp's ({@link regexpReplace}); %RegExp.prototype% as the
- * search and an heir of it are the abort; any other search value is a string search. (#8395) One that can reads the
- * method off the search value ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs
- * no lookup. A RegExp with another prototype runs the steps of the realm's @@replace in the first, where it inherits
- * them, and looks the method up in the second.
+ * What replaces in `call` to `method`, a string search being `searchString`. A program without a lookup of
+ * Symbol.replace ({@link mayReplaceSymbolMethod}) has the realm's @@replace alone: a realm RegExp's ({@link
+ * regexpReplace}); %RegExp.prototype% as the search and an heir of it are the abort; any other search value is a
+ * string search. (#8395) One with it reads the method off the search value ({@link bySymbolMethod}), but for a RegExp
+ * whose protocol is the realm's, which needs no lookup. A RegExp with another prototype runs the steps of the realm's
+ * @@replace in the first, where it inherits them, and looks the method up in the second.
  */
 function bySearchValue(
   b: ObjectStaticBuilders,
