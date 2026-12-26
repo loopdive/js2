@@ -1,10 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) Finds what a WASI command uses of `process` and `node:fs`, and joins their library to it. */
 import type { MultiTypedAST } from "../checker/index.js";
+import type { ProvidedModule } from "../node-library/provided-modules.js";
 import { ts } from "../ts-api.js";
 import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import type { ProgramNeed } from "./program-needs.js";
-import { PROCESS, SYSTEM_MODULES, type SystemModule, systemFile, systemTexts } from "./system-library.js";
+import {
+  PROCESS,
+  STREAM_MEMBERS,
+  SYSTEM_MODULES,
+  type SystemModule,
+  systemFile,
+  systemTexts,
+} from "./system-library.js";
 
 export interface SystemUse {
   /** The members of each module that the program names; all of them where it hands the module on. */
@@ -21,6 +29,14 @@ export interface SystemUse {
 export function systemModule(specifier: string): SystemModule | undefined {
   const name = specifier.replace(/^node:/, "");
   return Object.hasOwn(SYSTEM_MODULES, name) ? (name as SystemModule) : undefined;
+}
+
+/** What a command has of the module `specifier` by itself, undefined for a module of Node that it has not. */
+export function providedModule(specifier: string): ProvidedModule | undefined {
+  const module = systemModule(specifier);
+  return (
+    module && { members: new Set(SYSTEM_MODULES[module]), objects: module === "process" ? STREAM_MEMBERS : undefined }
+  );
 }
 
 /** The name that `node` takes out of the object it reads, or undefined where it does something else with it. */
