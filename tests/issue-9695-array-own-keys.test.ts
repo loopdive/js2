@@ -32,6 +32,12 @@ class List extends Array {} var l = new List(); l.pos = 1; ask(l); (function () 
 put(owns(p, "pos")); put(owns(p, "end")); put(owns(p, "length")); put(seen.join()); put(owns(new Proxy(t, {}), "pos"));`,
   ],
   [
+    "built-ins called through a value, whose answer needs what their test computed",
+    `function pick(i) { return [Number.prototype.toString, Object.prototype.hasOwnProperty, Boolean.prototype.toString, String.prototype.toString, Array.prototype.toString, Object.prototype.toString][i]; }
+[255, true, "ab", [1, 2], {}].forEach(function (v) { for (var i = 0; i < 6; i++) put(attempt(function () { return pick(i).call(v, 16); })); });
+var o = { toString: Number.prototype.toString }; put(attempt(function () { return o.toString(); })); Number.prototype.show = pick(0); put((255).show(16)); put((255).show());`,
+  ],
+  [
     "symbols, objects as keys and other ways to call it",
     `var s = Symbol("s"), a = [1]; put(owns(a, s)); a[s] = 1; put(owns(a, s)); put(owns(a, Symbol.iterator)); put(owns(a, { toString: function () { return "length"; } }));
 put(a.hasOwnProperty("length")); put(a.hasOwnProperty()); put(has.apply(a, ["0"])); put(["pos", "length"].map(has, a)); put(a.propertyIsEnumerable("length")); put(has.bind(a)("length"));

@@ -47,11 +47,8 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
   ...heldStringStaticIds(program),
 ];
 
-/** The call a caller's operands describe, and what reads each of its arguments. */
-function callerCall(
-  b: FunctionMethodBuilders,
-  instr: Call,
-): { readonly call: CallerCall; readonly reads: IrInstr[][] } {
+/** The call a caller's operands describe, and the reads that define its arguments. */
+function callerCall(b: FunctionMethodBuilders, instr: Call): { readonly call: CallerCall; readonly reads: IrInstr[] } {
   const [callee, receiver, vector] = instr.args as [IrValueId, IrValueId, IrValueId];
   const reads = Array.from({ length: builtinArguments(b.program) }, (_, index) => argumentOf(b, vector, index));
   const args = reads.map((read) => read.value);
@@ -64,21 +61,32 @@ function callerCall(
     detached: true,
     argumentVector: vector,
   };
-  return { call, reads: reads.map((read) => read.instrs) };
+  return { call, reads: reads.flatMap((read) => read.instrs) };
 }
 
 /** The key of a rung's shared function, the same in every program that holds the rung. */
 const rungKey = (rung: BuiltinRung): string => rung.key ?? rung.ids[0]!;
 
+/** (#9695) `steps`, reads and tests, without those whose results `body` does not need. */
+function stepsFor(steps: readonly IrInstr[], body: readonly IrInstr[]): IrInstr[] {
+  const used = new Set(body.flatMap((step) => collectUses(step, { deep: true })));
+  const kept: IrInstr[] = [];
+  for (const step of [...steps].reverse()) {
+    if (step.result !== null && !used.has(step.result)) continue;
+    for (const value of collectUses(step, { deep: true })) used.add(value);
+    kept.push(step);
+  }
+  return kept.reverse();
+}
+
 /** (#8455) The legalized body of the shared function of a built-in: its algorithm, for a callee the ladder tested. */
 export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, key: string): IrInstr[] {
   const { call, reads } = callerCall(b, instr);
-  const { answer } = valueRungs(b.program)
+  const { instrs, answer } = valueRungs(b.program)
     .find((rung) => rungKey(rung) === key)!
     .test(b, call);
   const algorithm = answer(instr.result!);
-  const used = new Set(algorithm.flatMap((step) => collectUses(step, { deep: true })));
-  return [...call.args.flatMap((value, index) => (used.has(value) ? reads[index]! : [])), ...algorithm];
+  return [...stepsFor([...reads, ...instrs], algorithm), ...algorithm];
 }
 
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
@@ -92,7 +100,7 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
     ];
   const fixed = (r: IrValueId): IrInstr[] => [
     // Only a function method's answer reads them here: a value rung's test reads the callee alone.
-    ...(methods.length === 0 ? [] : reads.flat()),
+    ...(methods.length === 0 ? [] : reads),
     ...builtinMethodChain(
       b,
       [

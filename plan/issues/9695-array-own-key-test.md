@@ -31,8 +31,8 @@ bind (build of 2026-12-26 with all open speed changes).
 - It reuses `searchByIdentity`. The comparison of two hashes moves out of `proveHashedOwnAbsence` into `unequalKeyHash`, which
   `wide-record-array-keys.ts` uses, too, in place of its own copy.
 - `ownProperty` asks it only for `hasOwnProperty` with a key that is not known at compile time.
-- `dynamicBuiltinFunction` reads only the arguments that its algorithm uses, and leaves out the ladder's test, which its caller
-  has made already.
+- `dynamicBuiltinFunction` keeps of the argument reads and of the ladder's test only what its algorithm uses (`stepsFor`): its
+  caller has made the test already.
 
 Acceptance: `tests/issue-9695-array-own-keys.test.ts` agrees with node on elements, holes, deleted keys, accessors, `length`,
 symbols, subclasses and proxies. Code quality: one comparison of hashes, one search by identity.
