@@ -18,6 +18,20 @@ export function isRecord(value: Holder): boolean {
 
 export const tagOf = (value: Holder): string => Object.prototype.toString.call(value).slice(8, -1);
 
+/** Objects that keep a value under any name. */
+const STORES = new Set(["Storage", "DOMStringMap"]);
+
+/** Whether `holder` has the method `member`, and no property such as `onclick` that holds a function. */
+function hasMethod(holder: Holder, member: string): boolean {
+  let at = holder;
+  while (!Object.hasOwn(at, member)) at = Object.getPrototypeOf(at);
+  return typeof Object.getOwnPropertyDescriptor(at, member)!.value === "function";
+}
+
+/** Whether a value written to `member` is the page's. Under a new name or a method's only the program sees it. */
+export const takesValue = (holder: Holder, member: string): boolean =>
+  STORES.has(tagOf(holder)) || (member in holder && !hasMethod(holder, member));
+
 const ERRORS = new Set(["Error", "DOMException"]);
 const BYTES = new Set(["ArrayBuffer", "Uint8Array"]);
 

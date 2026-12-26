@@ -12,7 +12,8 @@ import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 const BUILT_IN = `${WRITTEN_NAME_PREFIX}eval`;
-const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
+/** The name that a guarded call reads its callee into. */
+export const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
 
 /** The end of the program, as at every string that reaches the realm's `eval` as a value. */
 export const ABORT = `${BUILT_IN}("")`;

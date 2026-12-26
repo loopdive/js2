@@ -6,6 +6,7 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { suspends } from "../loop-counter.js";
 import { isInside } from "../loop-shape.js";
+import { Fact, type Growth } from "./facts.js";
 import type { FunctionNode } from "./source-index.js";
 import { runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
@@ -28,6 +29,11 @@ type Call = ts.CallExpression | ts.NewExpression;
 export class Contexts {
   #current?: Context;
   readonly #ofFunction = new Map<ts.Node, Context[]>();
+  readonly #known: Fact;
+
+  constructor(growth: Growth) {
+    this.#known = new Fact(growth);
+  }
 
   get current(): Context | undefined {
     return this.#current;
@@ -67,11 +73,13 @@ export class Contexts {
     const statement = statementAtTop(at);
     const context = { fn, outer, copies: new Map(), call: at, statement, turn: turnOf(at, statement ?? at) };
     contexts.push(context);
+    this.#known.changed();
     return context;
   }
 
   /** The contexts of the calls that `statement`, at the top of the file, makes itself. */
   startedBy(statement: ts.Node): Context[] {
+    this.#known.read();
     return [...this.#ofFunction.values()].flat().filter((context) => context.statement === statement);
   }
 
@@ -92,6 +100,7 @@ export class Contexts {
   /** What `get` gives for `node` in each context it can run in: within one that has it, only there. */
   each<T>(node: ts.Node, get: () => T): T[] {
     if (this.at(node) || (this.#current && this.#current.fn === node)) return [get()];
+    this.#known.read();
     const contexts: (Context | undefined)[] = [undefined];
     if (this.#ofFunction.size > 0)
       for (let outer = node; outer; outer = outer.parent) contexts.push(...(this.#ofFunction.get(outer) ?? []));

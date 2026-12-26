@@ -79,6 +79,11 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly vectorArrayTypeIdx: number;
   /** (#8718) Where the realm holds the global object. */
   readonly globalObject?: GlobalObjectOperands;
+  /**
+   * (#8045) Where the realm holds the global object or (#8150) a partially materialized prototype: the kernel's list
+   * of its stored keys.
+   */
+  readonly storedOwnKeys?: FuncHandle;
   readonly realm: number;
   readonly objectPrototype: number;
   readonly state: number;

@@ -11,6 +11,8 @@
 // Variables of the functions that called this one were filled before the region began, and so were the operands below a
 // loop: a loop takes none, so none is pushed between two of its passes.
 //
+// Whatever a write needs noted is noted before it: the stack may end in between, and what the write reached must stay.
+//
 // (#9205) The block of a record that is no longer in use can hold a new one. The lists of these blocks are emptied when a
 // start moves up and when memory is given back, so such a block lies behind the innermost start like any other new one.
 //
@@ -133,12 +135,11 @@ export class MemoryRegions {
   cached(target: number, type: number): Instr[] {
     return [this.#read("innermost"), when([get(target), this.#caches.written(type)])];
   }
-  /** `[] -> []`: a value of `type` went into the global that `read` reads. */
-  wroteGlobal(global: Root): Instr[] {
-    if (!this.#types.isReference(global.type)) return [];
+  /** `[] -> []`: the reference `value` goes into a global. */
+  writtenToGlobal(value: Root): Instr[] {
     const newest = this.#read("newestInGlobal");
     const body = (): Instr[] => [get(0), newest, op("i32.gt_u"), when([get(0), this.#write("newestInGlobal")])];
-    return [...this.#address(global), call(this.#sink.helper("__note_global", [I32], [], [], body))];
+    return [...this.#address(value), call(this.#sink.helper("__note_global", [I32], [], [], body))];
   }
 
   /** `[] -> []`: no region is open any more, and what they hold stays. */

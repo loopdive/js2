@@ -5,7 +5,7 @@ import { setFlagsFromString } from "node:v8";
 import type { PreparedBenchmarkBinary } from "../../src/benchmarks/prepared-compile.ts";
 import { withMeasuredTime } from "../../src/ir/text/measured-time.ts";
 import { type PerformanceReport, roundedShare } from "../../src/ir/text/performance-report.ts";
-import { callModule, ENTRY, type ModuleExports, type PackageModule } from "./program.mts";
+import { callModule, ENTRY, exampleRequests, type ModuleExports, type PackageModule } from "./program.mts";
 
 const WARM_UP_MS = 2000;
 const MEASURED_MS = 5000;
@@ -26,9 +26,7 @@ export async function measuredReport(
   for (const flag of NO_INLINING) setFlagsFromString(flag);
   const module = new WebAssembly.Module(binary as BufferSource);
   const exports = new WebAssembly.Instance(module).exports as unknown as ModuleExports;
-  const requests = Object.entries(pkg.functions)
-    .filter(([, { host }]) => !host)
-    .map(([name, { example }]) => JSON.stringify([name, example]));
+  const requests = exampleRequests(pkg);
   const runAll = (): void => {
     for (const request of requests) callModule(exports, request);
   };

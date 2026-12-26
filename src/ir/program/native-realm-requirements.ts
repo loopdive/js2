@@ -156,6 +156,7 @@ import {
   ORDINARY_OBJECT_RUNTIME_FEATURES,
   OWN_KEY_LIST_CONTRACTS,
   WHOLE_KEY_LIST_CONTRACTS,
+  STRING_KEY_LISTS,
 } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
@@ -899,6 +900,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.proxy-handler",
       "js.object.create-linked",
       "js.object.proxy-link",
+      "js.object.link-proxy",
       "js.object.proxy-callable",
       "js.object.proxy-revoke",
     ]),
@@ -1226,8 +1228,8 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
-/** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
-const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
+/** The operations that walk the keys of any object: (#8045) a for-in and (#9011) the lists of string keys. */
+const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", ...STRING_KEY_LISTS]);
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
@@ -1267,7 +1269,9 @@ function globalObjectKeys(
     // (#9218) Another realm's global object is read like any object, by keys no plan of the Script knows.
     uses.some(({ feature }) => feature === "js.object.create-realm") ||
     startup.some((plan) => plan.readsUnstoredGlobalKey);
-  if (stored.length || readsUnstored || bindingKeys.length) held.add(GLOBAL_OBJECT_ID);
+  // (#8781) Another realm's entry answers its copy of the global object.
+  const makesRealms = uses.some(({ feature }) => feature === "js.object.create-realm");
+  if (stored.length || readsUnstored || bindingKeys.length || makesRealms) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
