@@ -12,7 +12,7 @@ import type {
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
-import { knownTypesWhile, takeTypesOfProgram } from "../analysis/object-flow/known-types.js";
+import { knownTypesWhile, MOST_CALLS, takeTypesOfProgram } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
 import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
@@ -93,12 +93,6 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
   !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
 
 /**
- * (#9445) Octane's programs take up to 6,000 calls and Acorn 31,000; a package that keeps every built-in in a table takes
- * millions, as each of them may be the setter that a store runs.
- */
-const MOST_CALLS = 200_000;
-
-/**
  * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. `sources` stand in
  * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
  * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
@@ -122,9 +116,8 @@ export function sealedProgramFacts(
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
   const assumptions = { isCompiled: true, isScript, modules, mostCalls: MOST_CALLS };
-  const known =
-    takeTypesOfProgram(modules, entry, isScript) ??
-    knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
+  const taken = takeTypesOfProgram(modules, entry, isScript);
+  const known = taken ? taken.types : knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
   const facts = known && sealedFacts(known);
   return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
 }

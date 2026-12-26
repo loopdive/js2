@@ -91,6 +91,7 @@ export function provenTypes(
     isWhole || source === entry
       ? typesOfProgram(entry, checker, { proven: numberOf, isScript, modules })
       : knownTypes(source, checker, { proven: numberOf, isScript });
+  if (!types) return proven;
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (modules.sources.has(fn.getSourceFile()))
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));

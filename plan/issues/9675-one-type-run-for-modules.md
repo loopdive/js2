@@ -58,3 +58,9 @@ because the types are of use without the layouts.
 A Python file that calls a TypeScript function took what it answers as any value. With the types of all modules known, a
 function can answer a text or a number of its own type, so `fromJavaScript` (`src/frontend/python/imported/join.ts`) first
 brings the answer into the form for any value (tests/issue-9520-python-uses-typescript.test.ts found it).
+
+### Large packages (2026-12-26)
+
+The step limit of #9445 (200,000 followed calls) now also holds for the run before the final checker when a program has
+several modules. A run that gave up is remembered, so the sealed classes do not start the same analysis again. A program
+of one file is still analysed to the end, as before.
