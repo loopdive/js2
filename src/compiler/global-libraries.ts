@@ -4,6 +4,7 @@
  * time, (#9339) to turn text into bytes and back (`src/stdlib/encoding`), (#9351) and the classes of the web platform.
  * Each is for a program that names one of its keys; one that uses another is after it.
  */
+import { CONSOLE_TASKS } from "../stdlib/generated/console-library.js";
 import { TEXT_DECODER, TEXT_ENCODER } from "../stdlib/generated/encoding-library.js";
 import { JOINT_ITERATION } from "../stdlib/generated/iterator-library.js";
 import { INTL } from "./intl-library.js";
@@ -34,6 +35,11 @@ const LANGUAGE_LIBRARIES: readonly SourceSupply[] = [
 export const GLOBAL_LIBRARIES: readonly SourceSupply[] = [
   ...LANGUAGE_LIBRARIES,
   ...HOST_LIBRARIES,
+  librarySupply("console-tasks", CONSOLE_TASKS, [], {
+    members: ["createTask"],
+    holder: "console",
+    inner: ["console.createTask"],
+  }),
   ...WEB_LIBRARY_PARTS,
 ];
 
