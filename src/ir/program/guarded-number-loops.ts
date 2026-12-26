@@ -14,7 +14,13 @@
  *     if (a is dense) { copy, with `a[i]` as f64; done = 1 }  if (!done) { the variables as they were; the loop }
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { dynamicOperationOf, numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
+import {
+  dynamicOperationOf,
+  numberLoopOf,
+  type IsNumberFunction,
+  type NumberLoop,
+  type NumberLoopFacts,
+} from "../analysis/number-loops.js";
 import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
 import type { SteadyArrays, SteadySource } from "../analysis/steady-array-reads.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
@@ -44,14 +50,18 @@ import { boxedNumber, EntryTests, unboxedNumber } from "./entry-tests.js";
 /** Instructions of the loops that one function may have twice. */
 const MAX_COPIED = 400;
 
-export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry): IrFunction {
+export function guardNumberLoops(
+  fn: IrFunction,
+  allocations: AllocSiteRegistry,
+  isNumberFunction: IsNumberFunction,
+): IrFunction {
   const ssa = holdsDynamicLoop(fn) ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
   const slotReads = new Map<number, number>();
   forEachInstr(fn, (instr) => {
     if (instr.kind === "slot.read") slotReads.set(instr.slotIndex, (slotReads.get(instr.slotIndex) ?? 0) + 1);
   });
-  const facts: NumberLoopFacts = { defs: definitionsOf(fn), types: irValueTypes(fn), ssa, slotReads };
+  const facts: NumberLoopFacts = { defs: definitionsOf(fn), types: irValueTypes(fn), ssa, slotReads, isNumberFunction };
   const planner = (takesElements: boolean): PlanOf => {
     const plans = new Map<IrLoop, NumberLoop | undefined>();
     return (loop) => {
@@ -379,6 +389,7 @@ class NumberCopy {
         ];
       }
       default: {
+        if (this.plan.calls.has(instr)) return this.answeredCall(instr);
         const operation = dynamicOperationOf(instr);
         const [lhs, rhs] = operation?.operands.map((operand) => this.numbers.get(operand)) ?? [];
         if (!operation || lhs === undefined || rhs === undefined) return undefined;
@@ -388,6 +399,13 @@ class NumberCopy {
           : [{ ...calculation, result: this.define(instr), resultType: instr.resultType }];
       }
     }
+  }
+
+  /** The call of a function that answers a Number in its box, and what is in it. */
+  private answeredCall(instr: IrInstr): IrInstr[] {
+    const [call, number] = [this.renamed(instr), this.copies.fresh()];
+    this.numbers.set(instr.result!, number);
+    return [call, unboxedNumber(call.result!, number)];
   }
 
   private numberIf(instr: IrInstrIf, result: IrValueId): IrInstr {

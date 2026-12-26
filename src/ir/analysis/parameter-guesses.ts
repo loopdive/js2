@@ -23,7 +23,14 @@ export type ParameterGuesses = ReadonlyMap<number, GuessedKind>;
 /** By function and position: whether a call inside the program may pass a value of the kind. Without calls all may be. */
 export type PassedKinds = ReadonlyMap<IrUnitId, ReadonlyMap<number, ReadonlySet<string>>>;
 
-/** A loop counts as this many passes, and a function that calls itself as this many calls. */
+/** What the calls inside the program show. */
+export interface CallsInside {
+  readonly passed: PassedKinds;
+  /** The functions that a loop or they themselves call. */
+  readonly repeated: ReadonlySet<IrUnitId>;
+}
+
+/** A loop counts as this many passes, and a function that a loop or itself calls as this many calls. */
 const REPEATED = 8;
 /** The tests, weighted like that, that one at the entry has to replace to be worth a second version. */
 const MIN_TESTS = 8;
@@ -36,9 +43,9 @@ const TESTS: ReadonlyMap<string, GuessedKind> = new Map([
 /** Those of `functions` that are worth a version of their own, with their guesses. */
 export function parameterGuesses(
   functions: readonly IrFunction[],
-  passed: PassedKinds,
+  { passed, repeated }: CallsInside,
 ): ReadonlyMap<IrFunction, ParameterGuesses> {
-  const uses = new Map(functions.map((fn) => [fn, new ParameterUses(fn)]));
+  const uses = new Map(functions.map((fn) => [fn, new ParameterUses(fn, repeated.has(fn.unitId))]));
   const guesses = new Map<IrFunction, ParameterGuesses>();
   const known = new Map<IrUnitId, ParameterGuesses>();
   // A function that only hands a parameter on wants what the function that gets it wants.
@@ -111,17 +118,15 @@ class ParameterUses {
   private readonly asArray = new Set<number>();
   private weight: number;
 
-  constructor(fn: IrFunction) {
+  constructor(fn: IrFunction, isRepeated: boolean) {
     fn.params.forEach(({ value, type }, position) => {
       if (isPlainCarrier(type)) this.origins.set(value, position);
     });
-    let callsItself = false;
     forEachBodyInstruction(fn, (instr) => {
       if (instr.kind === "slot.write" && this.origins.has(instr.value))
         this.slots.set(instr.slotIndex, this.origins.get(instr.value)!);
-      callsItself ||= calledUnit(instr) === fn.unitId;
     });
-    this.weight = callsItself ? REPEATED : 1;
+    this.weight = isRepeated ? REPEATED : 1;
     for (const { instrs } of fn.blocks) instrs.forEach(this.visit);
     this.noteDivisions(fn);
   }

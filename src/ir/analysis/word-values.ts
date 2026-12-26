@@ -19,13 +19,14 @@ import {
   type IrType,
   type IrValueId,
 } from "../core/nodes.js";
-import { asVal, irTypeIsBoolean } from "../core/types.js";
+import { irTypeIsBoolean } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { IntegerRanges } from "./value-ranges.js";
 import type { WordCalls, WordSignature } from "./word-calls.js";
 import { isMagnitude } from "./truth-tests.js";
+import { isF64 } from "./value-types.js";
 import { WordOperations } from "./word-operations.js";
 
 const WORD_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
@@ -63,7 +64,7 @@ export class WordValues {
   }
 
   isF64(value: IrValueId): boolean {
-    return isF64Type(this.typeOf(value));
+    return isF64(this.typeOf(value));
   }
 
   /** (#8934) An i32 whose type says that it is a truth value: a callable that takes a position does not take it. */
@@ -212,8 +213,6 @@ export class WordValues {
     return this.uses.users.get(value) ?? [];
   }
 }
-
-const isF64Type = (type: IrType | null): boolean => type !== null && asVal(type)?.kind === "f64";
 
 function parameterTypesOf({ params, blocks }: IrFunction): ReadonlyMap<IrValueId, IrType> {
   const passed = blocks.flatMap(({ blockArgs, blockArgTypes }) =>

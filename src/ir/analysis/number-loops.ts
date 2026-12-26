@@ -10,8 +10,16 @@
  * stores another value in. What is left is a claim about the loop's entry alone: a test of the values that come in
  * decides it for the whole run of the loop. `program/guarded-number-loops.ts` builds the test and the copy behind it.
  */
-import { directUses, forEachInstrDeep, type IrBinop, type IrInstr, type IrValueId } from "../core/nodes.js";
+import {
+  directUses,
+  forEachInstrDeep,
+  type IrBinop,
+  type IrInstr,
+  type IrInstrCall,
+  type IrValueId,
+} from "../core/nodes.js";
 import { labelOf } from "../core/labels.js";
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrType } from "../core/types.js";
 import {
   IR_DYN_ADD_FN,
@@ -21,7 +29,7 @@ import {
 import { stateSlotsOf } from "./effects.js";
 import { runsUnseen, steadyArraysOf, type SteadyArrays } from "./steady-array-reads.js";
 import { unguarded, type IrLoop, type SlotDef, type SlotSsa, type SlotValue } from "./slot-ssa.js";
-import { numberInBox } from "./value-types.js";
+import { isF64, numberInBox } from "./value-types.js";
 
 /** What a function says about its values and slots. */
 export interface NumberLoopFacts {
@@ -30,7 +38,11 @@ export interface NumberLoopFacts {
   readonly ssa: SlotSsa;
   /** How often the function reads each slot. */
   readonly slotReads: ReadonlyMap<number, number>;
+  readonly isNumberFunction: IsNumberFunction;
 }
+
+/** Of a function called with `count` Numbers: it answers a Number, and no one can tell that it ran. */
+export type IsNumberFunction = (unit: IrUnitId, count: number) => boolean;
 
 /** What comes into the loop: `unread` is a value that no pass reads, because each one stores its own first. */
 export type Incoming = "number" | "unknown" | "unread";
@@ -42,6 +54,8 @@ export interface NumberLoop {
   readonly values: ReadonlyMap<IrValueId, Exclude<Incoming, "unread">>;
   /** Of a value the loop defines or takes: it is a Number. */
   readonly isNumber: (value: IrValueId) => boolean;
+  /** The calls that answer one in its box. */
+  readonly calls: ReadonlySet<IrInstr>;
   /** The Numbers that some instruction of the loop needs as a dynamic value. */
   readonly boxed: ReadonlySet<IrValueId>;
   /** The arrays whose elements are taken as Numbers. With them, the loop may be left and begun again at any point. */
@@ -96,6 +110,7 @@ function numbersIn(body: LoopBody, arrays?: SteadyArrays): NumberLoop | undefine
     slots: taken.slots,
     values: new Map([...taken.values].map((value) => [value, body.isBoxedNumber(value) ? "number" : "unknown"])),
     isNumber: (value) => numbers.has(value),
+    calls: new Set(body.instrs.filter((instr) => numbers.has(instr.result!) && body.isCallOnNumbers(instr, numbers))),
     boxed,
   };
 }
@@ -128,6 +143,12 @@ class LoopBody {
 
   isBoxedNumber(value: IrValueId): boolean {
     return numberInBox(value, this.facts.types, this.facts.defs) !== undefined;
+  }
+
+  isCallOnNumbers(instr: IrInstr, numbers: ReadonlySet<IrValueId>): instr is IrInstrCall {
+    if (instr.kind !== "call" || instr.target.binding.kind !== "unit") return false;
+    const isNumber = (value: IrValueId): boolean => numbers.has(value) || isF64(this.facts.types.get(value));
+    return instr.args.every(isNumber) && this.facts.isNumberFunction(instr.target.binding.unitId, instr.args.length);
   }
 
   /** A box of a string, a Boolean or `null`. */
@@ -229,7 +250,8 @@ function numbersOf(body: LoopBody, { slots, values, reads }: Taken): ReadonlySet
         (instr.kind === "slot.read" && slots.has(instr.slotIndex)) ||
         reads?.has(instr.result) ||
         (instr.kind === "if" && numbers.has(instr.thenValue) && numbers.has(instr.elseValue)) ||
-        isOnNumbers(dynamicOperationOf(instr), numbers);
+        isOnNumbers(dynamicOperationOf(instr), numbers) ||
+        body.isCallOnNumbers(instr, numbers);
       if (isNumber) numbers.add(instr.result);
     }
   }
@@ -244,6 +266,7 @@ function onlyReads(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrValueId>
       (taken.reads?.has(instr.result!) && wanted.has(instr.result!)) ||
       (instr.kind === "dyn.to_number" && numbers.has(instr.value)) ||
       isOnNumbers(dynamicOperationOf(instr), numbers) ||
+      body.isCallOnNumbers(instr, numbers) ||
       runsUnseen(instr),
   );
 }
@@ -271,6 +294,8 @@ function calculatedWith(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrVal
       else if (instr.kind === "slot.read" && isWanted) slots.add(instr.slotIndex);
       else if (instr.kind === "slot.write" && slots.has(instr.slotIndex)) values.add(instr.value);
       else if (instr.kind === "if" && isWanted) values.add(instr.thenValue).add(instr.elseValue);
+      else if (body.isCallOnNumbers(instr, numbers) && (isWanted || !body.isDynamic(instr.result!)))
+        instr.args.forEach((argument) => values.add(argument));
       const operation = dynamicOperationOf(instr);
       if (!operation || !isOnNumbers(operation, numbers)) continue;
       const isCounted = (operand: IrValueId): boolean =>
@@ -296,10 +321,12 @@ function boxesOf(body: LoopBody, { slots, reads }: Taken, numbers: ReadonlySet<I
       (instr.kind === "if" && numbers.has(instr.result!)) ||
       reads?.has(instr.result!) ||
       isOnNumbers(dynamicOperationOf(instr), numbers);
+    const isCall = body.isCallOnNumbers(instr, numbers);
     for (const use of directUses(instr)) {
       if (!numbers.has(use)) continue;
       if (!takesNumbers) boxed.add(use);
-      else if (!body.isBoxedNumber(use) || instr.kind === "slot.write") saved++;
+      // A function on Numbers takes them in their boxes, but need not test them.
+      if (isCall || (takesNumbers && (!body.isBoxedNumber(use) || instr.kind === "slot.write"))) saved++;
     }
   }
   return { boxed, saved };

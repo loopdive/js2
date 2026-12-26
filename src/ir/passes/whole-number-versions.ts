@@ -13,7 +13,7 @@ import { dividedParameters } from "../analysis/divided-parameters.js";
 import { int32Range } from "../analysis/integer-range.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
-import { asVal } from "../core/types.js";
+import { isF64 } from "../analysis/value-types.js";
 import type { IrFunction, IrInstr, IrParam, IrValueId } from "../nodes.js";
 import { copiedBlocks } from "./copy-function.js";
 import { canHaveVersions, versionProvenance, type VersionedFunctions } from "./function-versions.js";
@@ -50,7 +50,7 @@ export function wholeNumberVersions(
 
 const canDivide = (fn: IrFunction): boolean => !fn.closureSubtype && fn.params.some(isNumber) && canHaveVersions(fn);
 
-const isNumber = ({ type }: IrParam): boolean => asVal(type)?.kind === "f64";
+const isNumber = ({ type }: IrParam): boolean => isF64(type);
 
 /** `fn`, which calls `version` instead where the `divided` parameters are whole. */
 function callingFirst(fn: IrFunction, version: IrFunction, divided: readonly number[]): IrFunction {

@@ -1079,8 +1079,8 @@ export function programDynamicContracts(
       );
     },
     legalizeDerived: (fn, owners) => {
-      const retargeted = retargetNumberToString(fn);
-      const legalized = legalizeOwnDynamicValues(retargeted, allocations, legalizationProgram(), owners);
+      const program = legalizationProgram();
+      const legalized = legalizeOwnDynamicValues(retargetNumberToString(fn), allocations, program, owners, provenance);
       legalizeDynamicAllocations([legalized], allocations);
       return legalized;
     },
@@ -1355,7 +1355,7 @@ function legalizeSourceDynamicValues(
   if (!nativeDynamicLane(policy)) return functions;
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
-  const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));
+  const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners, provenance));
   legalized.forEach((fn) => refuseUnframedGenerator(fn, owners));
   if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
@@ -1426,9 +1426,13 @@ function legalizeOwnDynamicValues(
   allocations: AllocSiteRegistry,
   program: LegalizationProgram,
   owners: RefusalOwners,
+  { isNumberFunction }: Pick<SourceDynamicProvenance, "isNumberFunction">,
 ): IrFunction {
   return ownedGap(fn, owners, () => {
-    const guarded = guardNumberLoops(copyInBlocks(fn, allocations, program), allocations);
+    const guarded = guardNumberLoops(copyInBlocks(fn, allocations, program), allocations, (unit, count) => {
+      const declaration = owners.declarationOf(unit);
+      return declaration !== undefined && isNumberFunction(declaration, count);
+    });
     return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
       owners.abortSite(fn, reason, shared),
     );

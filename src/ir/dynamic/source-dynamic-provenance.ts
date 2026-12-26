@@ -58,6 +58,7 @@ import { bigIntValues } from "./bigint-values.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
+import { numberFunctions, type IsNumberFunction } from "./number-functions.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
 import { vectorNumberStaysDynamic } from "./vector-number-uses.js";
@@ -114,6 +115,8 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMet
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
   readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
+  /** (#9660) A function that only calculates. */
+  readonly isNumberFunction: IsNumberFunction;
 }
 
 /**
@@ -434,6 +437,7 @@ function provenanceWith(
     vectorNumberStaysDynamic: staysDynamic,
     ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
     localNeedsDynamicCarrier,
+    isNumberFunction: numberFunctions({ oracle: typeOracle, isPristineGlobal: pristine }),
     ...objectAccess,
   };
 }

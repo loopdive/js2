@@ -9,8 +9,14 @@
  * directly, which moves the test further out, to the caller that gets the values from outside.
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { calledUnit, parameterGuesses, type GuessedKind, type PassedKinds } from "../analysis/parameter-guesses.js";
-import { forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
+import {
+  calledUnit,
+  parameterGuesses,
+  type CallsInside,
+  type GuessedKind,
+  type PassedKinds,
+} from "../analysis/parameter-guesses.js";
+import { forEachBodyInstruction, forEachInLoops, isPlainCarrier } from "../core/node-questions.js";
 import type { IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
 import { KIND_ORDER } from "../program/dynamic-value-kinds.js";
@@ -47,7 +53,7 @@ export function guessParameters(
   registry?: AllocSiteRegistry,
 ): VersionedFunctions {
   const versions = new Map<IrUnitId, Version>();
-  for (const [fn, guesses] of parameterGuesses(functions.filter(isGuessed), passedKinds(functions))) {
+  for (const [fn, guesses] of parameterGuesses(functions.filter(isGuessed), callsInside(functions))) {
     const version = versionOf(fn, guesses);
     if (version) versions.set(fn.unitId, version);
   }
@@ -70,6 +76,23 @@ export function guessParameters(
 
 const isGuessed = (fn: IrFunction): boolean =>
   fn.params.some(({ type }) => isPlainCarrier(type)) && canHaveVersions(fn);
+
+const callsInside = (functions: readonly IrFunction[]): CallsInside => ({
+  passed: passedKinds(functions),
+  repeated: repeatedlyCalled(functions),
+});
+
+function repeatedlyCalled(functions: readonly IrFunction[]): ReadonlySet<IrUnitId> {
+  const repeated = new Set<IrUnitId>();
+  for (const fn of functions) {
+    forEachInLoops(fn, (instr) => {
+      const callee = calledUnit(instr);
+      if (callee) repeated.add(callee);
+    });
+    if (calls(fn, (callee) => callee === fn.unitId)) repeated.add(fn.unitId);
+  }
+  return repeated;
+}
 
 /** What the calls inside pass, as far as they show it: a value of any kind may come from outside, as the guess is about. */
 function passedKinds(functions: readonly IrFunction[]): PassedKinds {
