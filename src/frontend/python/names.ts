@@ -22,7 +22,7 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
 }
 
 /** Visit all statements of a function or module, also those in others, but not the code of definitions in it. */
-function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
+export function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
   for (const statement of statements) {
     visit(statement);
     if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);

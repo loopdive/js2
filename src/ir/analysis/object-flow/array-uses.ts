@@ -44,6 +44,13 @@ const isOwnCallback = ([callback, ...others]: readonly ts.Expression[], known: K
 const isOwnCode = (value: Known): boolean =>
   areFunctions(value) && objectsOf(value).every(({ isBuiltIn }) => !isBuiltIn);
 
+/** (#9872) What the call asks `Array.isArray` about. */
+export function askedForArray(call: ts.CallExpression, known: KnownTypes): ts.Expression | undefined {
+  const [asked, ...others] = call.arguments;
+  if (!asked || others.length > 0 || api.isSpreadElement(asked) || api.isOptionalChain(call)) return undefined;
+  return onlyBuiltIn(known.expression(call.expression)) === "Array.isArray" ? asked : undefined;
+}
+
 /** Whether every value is a function. */
 export const areFunctions = ({ types, open }: Known): boolean =>
   !open && types.size > 0 && [...types].every((type) => typeof type !== "string" && type.code !== undefined);
@@ -129,13 +136,17 @@ export class ArrayUses {
     if (isReceiver) {
       if (this.#isAnswered(parent)) this.#answered(parent, value);
       else this.#add(value);
-    } else if (this.#isIterated(outer, parent)) this.receivers.push(value);
+    } else if (this.#isIterated(outer, parent) || this.#isAskedFor(outer, parent)) this.receivers.push(value);
     else if (!this.#isHandedOn(outer, parent)) this.#add(value);
   }
 
   /** (#9848) Whether a loop reads its elements one after the other. */
   #isIterated(node: ts.Expression, parent: ts.Node): boolean {
     return this.iteratesByIndex && api.isForOfStatement(parent) && parent.expression === node && !parent.awaitModifier;
+  }
+
+  #isAskedFor(node: ts.Expression, parent: ts.Node): boolean {
+    return api.isCallExpression(parent) && askedForArray(parent, this.known) === node;
   }
 
   /** Whether it is an access of an element or of the length, or the call of a method. */

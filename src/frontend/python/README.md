@@ -89,6 +89,9 @@ TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the 
 | `None` | `null` | `undefined` means None too |
 | an exception | an `Error` | with Python's name and message |
 
+A list of numbers is only copied where somebody could tell: not one that Python just reads, and not a new one that Python
+returns and keeps no reference to ([#9872](../../../plan/issues/9872-shared-python-lists.md)).
+
 A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started.
 Not exported are names with `_` in front, variables that a function changes (`global`), and those that may have no value
 then, such as one that only a loop assigns; a function that needs such a variable is refused. Because fields are
