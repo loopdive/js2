@@ -44,7 +44,7 @@ needs syntax: 102 calls of `createSourceFile`, and predicates, enums and the nod
 Acceptance: same trees, same bytes, no slower compile. Outside `src/type-checker.ts` only the old compiler's files, which
 #8896 removes, and `src/frontend/typescript-names.ts`, for test files, import the package.
 
-## Results (2026-12-26, on 271d1918a)
+## Results (2026-12-26, on 271d1918a, bytes and tests again on main b531bc09c)
 
 | Measured | Result |
 | --- | --- |
@@ -52,7 +52,7 @@ Acceptance: same trees, same bytes, no slower compile. Outside `src/type-checker
 | Time to load it, median of 15 | 28 ms, package 361 ms |
 | Trees of 76,447 files (all of test262, js2, npm packages), each with two sets of options | no difference |
 | 290 programs (playground, benchmarks, every 307th file of test262), before and after | same bytes, same errors |
-| Time to compile them, both runs side by side | 589 s, before 614 s |
+| Time to compile them, both runs side by side | 609 s, before 621 s (on b531bc09c) |
 | 78 test files that use the checker themselves | 40 of 1,805 tests fail, the same 40 fail without the change |
 | 70 more (language service, eval, bundles, Python) | 69 of 889 tests fail, the same 69 fail without the change |
 
