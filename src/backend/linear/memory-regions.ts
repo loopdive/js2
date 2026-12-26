@@ -146,6 +146,11 @@ export class MemoryRegions {
   abandon(): Instr[] {
     return [i32(0), this.#write("innermost")];
   }
+  /** `[] -> []`: the same where what they hold goes: no write matters to one any more, and no block is free. */
+  forget(): Instr[] {
+    const noRegion = this.#variables.has("innermost") ? [...this.abandon(), i32(0), this.#write("start")] : [];
+    return [...noRegion, ...this.#free.clear()];
+  }
   /** `[] -> []`: a region begins, in the block the local `region` names. */
   begin(region: number): Instr[] {
     const emptied = this.#caches.release();
