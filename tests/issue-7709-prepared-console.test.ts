@@ -8,6 +8,9 @@ import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { GLOBAL_LIBRARIES } from "../src/compiler/global-libraries.js";
+import { demandedLibraries } from "../src/compiler/realm-library-supply.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
@@ -69,11 +72,11 @@ var out = String(w({}));`);
 var out = [typeof console.warn, d.enumerable, d.writable, d.configurable].join();`);
   }, 120_000);
 
-  // node's console has more members than the realm models (`table`, `createTask`, …): a read of any other key, the
+  // node's console has more members than the realm models (`table`, `time`, …): a read of any other key, the
   // inherited ones included (ToPrimitive's `toString`, `propertyIsEnumerable`), and a walk of its keys abort.
   it.each([
     "typeof console.table;",
-    "console.createTask === undefined;",
+    "console.time === undefined;",
     "console.nosuch;",
     "String(console);",
     'console.propertyIsEnumerable("log");',
@@ -112,4 +115,81 @@ console.log("50% done", 1); console.debug("%x", 2); console.log("a", "b%s");`);
     expect(() => new Function("nosuch.x;")()).toThrow(ReferenceError);
     expect(await runPrepared("nosuch.x;")).toBe("threw");
   }, 120_000);
+});
+
+describe("#9761 standalone console tasks", () => {
+  it("only links tasks when both the realm console and its task method are used", () => {
+    const linked = (source: string) => {
+      const ast = analyzeMultiSource({ "main.mjs": source }, "main.mjs", undefined, { allowJs: true });
+      return demandedLibraries(GLOBAL_LIBRARIES, ast, false, []).sources.some(
+        ({ library }) => library.name === "console-tasks",
+      );
+    };
+    expect(linked("console.log(1)")).toBe(false);
+    expect(linked("const console = { createTask() {} }; console.createTask()")).toBe(false);
+    expect(linked("const { createTask } = console; createTask('a')")).toBe(true);
+    expect(linked("globalThis.console['createTask']('b')")).toBe(true);
+  });
+
+  const cases = [
+    [
+      "captured intrinsics and a forged receiver",
+      `var make = console.createTask;
+       WeakSet.prototype.add = WeakSet.prototype.has = Reflect.apply = function () { throw 1; };
+       var task = make("outer"), caught = false;
+       try { task.run.call(Object.create(task), function () {}); } catch (e) { caught = e instanceof Error; }
+       if (!caught || task.run(function () { return 1; }) !== 1) throw 2;`,
+    ],
+    [
+      "detached creation, shared run, receiver and return value",
+      `var make = console.createTask, a = make("outer"), b = make("inner"), seen = 0;
+       var answer = a.run.call(b, function () {
+         "use strict";
+         if (this !== undefined || arguments.length !== 0) throw 0;
+         seen++;
+         return b.run(function () { return a; });
+       }, 1);
+       if (a === b || a.run !== b.run || answer !== a || seen !== 1) throw 1;`,
+    ],
+    [
+      "nonempty names, callback validation and receiver branding",
+      `var task = console.createTask("a"), seen = 0;
+       function fails(f) { try { f(); } catch (e) { if (e instanceof Error) seen++; } }
+       fails(function () { console.createTask(""); });
+       fails(function () { console.createTask({toString() { throw 1; }}); });
+       fails(function () { task.run(null); });
+       fails(function () { task.run.call({run: task.run}, function () { throw 1; }); });
+       if (seen !== 4) throw 2;`,
+    ],
+    [
+      "propagates callback exceptions and remains reusable",
+      `var task = console["createTask"]("a"), caught;
+       try { task.run(function () { throw task; }); } catch (e) { caught = e; }
+       if (caught !== task || task.run(function () { return 7; }) !== 7) throw 1;`,
+    ],
+    [
+      "method descriptors and replacements",
+      `var d = Object.getOwnPropertyDescriptor(console, "createTask");
+       if (!d.enumerable || !d.configurable || !d.writable || d.value.length !== 0) throw 1;
+       var task = d.value("a");
+       if (task.run.name !== "run" || task.run.length !== 0) throw 2;
+       console.createTask = function () { return 5; };
+       if (console.createTask("x") !== 5) throw 3;`,
+    ],
+  ];
+  for (const target of ["standalone", "linear"] as const) {
+    it.each(cases)(
+      target + " %s",
+      async (_name, source) => {
+        expect(
+          await runPrepared(source, {
+            ...preparedOptions(),
+            target,
+            backend: target === "linear" ? "linear" : "wasmgc",
+          }),
+        ).toBe("returned");
+      },
+      120_000,
+    );
+  }
 });
