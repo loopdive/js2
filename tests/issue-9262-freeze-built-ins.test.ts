@@ -34,6 +34,7 @@ const CHANGES: Record<string, string> = {
   "a method of a constructor": "Object.keys = () => 7;",
   "a function of a namespace": "Math.floor = () => 7; JSON.parse = () => 7;",
   "a property of a built-in method": "Array.prototype.map.extra = 1;",
+  "a property of a function from a library": "Iterator.zip.extra = 1;",
   "a method of functions": "Function.prototype.call = () => 7;",
   "a method of promises": "Promise.prototype.then = () => 7;",
   "a symbol key": "Array.prototype[Symbol.iterator] = 1;",

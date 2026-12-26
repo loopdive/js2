@@ -4524,8 +4524,9 @@ export function wrapExports(
         result = (val as Function).apply(this, marshalled);
         afterCall();
       } catch (error) {
+        const thrown = moduleExceptionToHost(error, exportsForMarshal);
         printConsoleOutput(rawExports);
-        throw moduleExceptionToHost(error, exportsForMarshal);
+        throw thrown;
       }
       if (sig?.result === "boolean") {
         if (typeof result !== "number" || (result !== 0 && result !== 1) || Object.is(result, -0)) {
@@ -4542,12 +4543,10 @@ export function wrapExports(
         if (symbolValue !== _MISS) return symbolValue;
       }
       if (result == null || !_isWasmStruct(result)) return result;
-      const boundaryError = _nativeErrorToHost(result, exportsForMarshal);
-      if (boundaryError !== _MISS) return boundaryError;
-      const boundaryPrimitive = _nativePrimitiveToHost(result, exportsForMarshal);
-      if (boundaryPrimitive !== _MISS) return boundaryPrimitive;
-      const boundaryPromise = _nativePromiseToHost(result, exportsForMarshal);
-      if (boundaryPromise !== _MISS) return boundaryPromise;
+      for (const toHost of [_nativeErrorToHost, _nativePrimitiveToHost, _nativePromiseToHost]) {
+        const converted = toHost(result, exportsForMarshal);
+        if (converted !== _MISS) return converted;
+      }
       const marshalable = looksMarshalable(result);
       const resultMarshal = hasMarshalOverride
         ? marshal

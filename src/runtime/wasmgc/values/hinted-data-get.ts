@@ -7,6 +7,7 @@ import {
   branchOnBuiltinWhere,
   branchOnForgedBuiltin,
   type BuiltinFunctionDefinition,
+  isForgedBuiltin,
 } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
@@ -184,6 +185,14 @@ export function buildHintedDataGet(
             miss,
           ]),
     ];
+    // (#9593) An authentic builtin's parent counts where it is %Function.prototype% (`hasOwnProperty.call`).
+    const hasOtherParent = [
+      ...isHeldObject(
+        [get(0), call(d.getPrototypeOf)],
+        [{ op: "global.get", index: parent.singleton }, { op: "value.from_object" }],
+      ),
+      { op: "i32.eqz" } as const,
+    ];
     body.push({
       op: "block",
       blockType: empty,
@@ -196,7 +205,10 @@ export function buildHintedDataGet(
         miss,
         ...ready(),
         ...checkedKey(),
-        ...branchOnForgedBuiltin(d, base),
+        // Only the parent's data counts: the test of the builtin decides about both at once, before the bag is read.
+        ...(closurePrototypeOnly
+          ? branchOnBuiltinWhere(d, base, [...isForgedBuiltin(d, base), ...hasOtherParent, { op: "i32.or" }])
+          : branchOnForgedBuiltin(d, base)),
         get(base),
         { op: "object.as", type: d.rootTypeIdx },
         ...bag(d.rootTypeIdx, !closurePrototypeOnly),
@@ -209,18 +221,10 @@ export function buildHintedDataGet(
         ...(d.derivedConstructorBag !== undefined
           ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
           : []),
-        // An authentic builtin's own data counts like a source closure's. (#9593) So does its parent, where that is
-        // %Function.prototype% (`hasOwnProperty.call`).
-        get(0),
-        { op: "value.to_object" },
-        set(base),
-        ...branchOnBuiltinWhere(d, base, [
-          ...isHeldObject(
-            [get(0), call(d.getPrototypeOf)],
-            [{ op: "global.get", index: parent.singleton }, { op: "value.from_object" }],
-          ),
-          { op: "i32.eqz" },
-        ]),
+        // An authentic builtin's own data counts like a source closure's.
+        ...(closurePrototypeOnly
+          ? []
+          : [get(0), { op: "value.to_object" } as const, set(base), ...branchOnBuiltinWhere(d, base, hasOtherParent)]),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
         ...bag(parent.typeIdx, true),
