@@ -9,6 +9,7 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardedEntrySites } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import { contextCarriers, extendInvocationFamilies } from "./invocation-families.js";
+import { PUBLISHED, publishedCalls } from "./published-arguments.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
 
 export function planInvocationContext(
@@ -62,6 +63,7 @@ export function planInvocationContext(
       }
     });
   const external = new Set<number>();
+  const publishing = new Set<number>();
   for (const e of mod.exports) {
     if (e.desc.kind === "func") external.add(physicalFunctionIndex(mod, e.desc.index));
     if (e.desc.kind === "global") {
@@ -90,7 +92,10 @@ export function planInvocationContext(
       const field = slots.globals.indexOf(i.index);
       if (field < 0) return;
       if (i.op === "global.get") used[f] |= mask & (1 << field);
-      else if (!scoped.has(f) && !(consumers.has(f) && field !== 0)) privateMask &= ~(1 << field);
+      else if (!scoped.has(f) && !(consumers.has(f) && field !== 0)) {
+        if (field === 0) privateMask &= ~1;
+        else publishing.add(f);
+      }
     };
     if (expr) incomingContext(expr, slots.globals, inspect);
     else walkInstructionDag(fn.body, (i) => inspect(i, 7));
@@ -100,17 +105,43 @@ export function planInvocationContext(
     const group = family(mod.functions[f]!.typeIdx);
     edge(f, group, 7);
   }
-  const need = used.slice();
-  const queue = need.flatMap((m, i) => (m ? [i] : []));
-  for (let i = 0; i < queue.length; i++) {
-    const callee = queue[i]!;
-    for (const [caller, mask] of callers[callee]!) {
-      const delta = need[callee]! & mask & ~need[caller]!;
-      if (delta) {
-        need[caller] |= delta;
-        queue.push(caller);
+  /** What of the incoming context each function and family can read, itself or in a call. */
+  const incoming = (): number[] => {
+    const need = used.slice();
+    const queue = need.flatMap((m, i) => (m ? [i] : []));
+    for (let i = 0; i < queue.length; i++) {
+      const callee = queue[i]!;
+      for (const [caller, mask] of callers[callee]!) {
+        const delta = need[callee]! & mask & ~need[caller]!;
+        if (delta) {
+          need[caller] |= delta;
+          queue.push(caller);
+        }
       }
     }
+    return need;
+  };
+  let need = incoming();
+  const published = new Map<number, Set<NeutralInstr>>();
+  for (const f of publishing) {
+    const { body } = mod.functions[f]!;
+    const calls = publishedCalls(body, slots.globals, (i) => (need[target(i)]! & PUBLISHED) !== 0);
+    if (!calls) {
+      privateMask &= ~PUBLISHED;
+      break;
+    }
+    published.set(f, calls);
+    local[f] = PUBLISHED;
+  }
+  if (privateMask & PUBLISHED && published.size) {
+    // The callee's state comes from this function, not from its callers.
+    for (const known of callers) for (const f of published.keys()) known.delete(f);
+    for (const [f, calls] of published)
+      walkInstructionDag(mod.functions[f]!.body, (i) => {
+        const callee = target(i);
+        if (callee >= 0) edge(callee, f, calls.has(i) ? 7 & ~PUBLISHED : 7);
+      });
+    need = incoming();
   }
   // Wasm traps bypass exception handlers. After a trapped call an embedding
   // can call another export on the same instance and observe its incoming
@@ -129,27 +160,17 @@ export function planInvocationContext(
       privateMask &= 1;
     const affected = new Set(directUsers);
     for (const f of directUsers) if (address.has(f)) affected.add(family(mod.functions[f]!.typeIdx));
-    for (const [f, fn] of mod.functions.entries()) {
-      if (!(privateMask & 6)) break;
-      let callsAffected = false;
-      walkInstructionDag(fn.body, (i) => {
-        if (affected.has(target(i))) callsAffected = true;
-      });
-      if (!callsAffected) continue;
-      const expr = ownedBodies.get(f);
-      if (!expr) {
-        privateMask &= 1;
-        break;
+    const read = (i: NeutralInstr) => {
+      if (i.op === "global.get") {
+        const field = slots.globals.indexOf(i.index);
+        if (field >= 0) return 1 << field;
       }
-      const read = (i: NeutralInstr) => {
-        if (i.op === "global.get") {
-          const field = slots.globals.indexOf(i.index);
-          if (field >= 0) return 1 << field;
-        }
-        return need[target(i)] ?? 0;
-      };
+      return need[target(i)] ?? 0;
+    };
+    // Outside of the adapters nothing reads the state after a call: whoever calls a reader publishes for it first, and
+    // the reader of the count traps on a consumed one.
+    for (const expr of ownedBodies.values())
       privateMask &= ~(6 & usesAfterCall(expr, (i) => affected.has(target(i)), read));
-    }
   }
   const semanticTypeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
   const carriers = contextCarriers(mod, slots);
@@ -182,5 +203,6 @@ export function planInvocationContext(
     semanticTypeMasks,
     ownedBodies,
     consumers,
+    published,
   };
 }

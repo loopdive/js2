@@ -56,9 +56,10 @@ export function readStringMethodsFromCells<M extends PhysicalModuleStorage<Neutr
   if (!slots || forcesMiss()) return mod;
   const isCall = directCallMatcher(mod);
   const cells = realmCells(mod, slots);
+  const literalKeys = literalKeyOperands(mod, slots.hashedString);
   const reader = mod.functions.length;
   const functions = mod.functions.map((fn) => {
-    const literalKey = literalKeyOperands(mod, fn, slots.hashedString);
+    const literalKey = literalKeys(fn);
     const rewrite = projectionRewriter((ops, child) =>
       ops.flatMap((op, i): NeutralInstr[] => {
         const key = isCall(op, slots.read) ? literalKey(ops[i - 1]) : undefined;

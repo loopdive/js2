@@ -365,10 +365,10 @@ export function fillNativeNumberFormatResources(
   ]);
   tx.fillFunction(
     functions["index-text"],
-    buildIndexTextDefinition(types.nativeStringTypeIdx, types.dataTypeIdx, {
-      arrayType: textsType,
-      global: tx.physicalIndex(pack.indexTexts.global),
-    }),
+    buildIndexTextDefinition(
+      { nativeStrTypeIdx: types.nativeStringTypeIdx, nativeStrDataTypeIdx: types.dataTypeIdx },
+      { arrayType: textsType, global: tx.physicalIndex(pack.indexTexts.global) },
+    ),
   );
   tx.fillFunction(
     functions["native-to-string"],

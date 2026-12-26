@@ -70,11 +70,16 @@ export const denseArraySlots = ({
   { name: "[[Holes]]", type: I32, mutable: true },
 ];
 
+/** The index of one of the array's own fields. No array ever changes `lengthEntry`, the entry of its `length`. */
+export const denseArrayFieldIndex = (
+  d: Pick<DenseArrayTypes, "firstSlot">,
+  field: keyof typeof DENSE_ARRAY_SLOT,
+): number => d.firstSlot + DENSE_ARRAY_SLOT[field];
 /** `[array] -> [field]`: one of the array's own fields. */
 export const denseArrayField = (d: DenseArrayTypes, field: keyof typeof DENSE_ARRAY_SLOT): NeutralInstr => ({
   op: "record.get",
   type: d.arrayTypeIdx,
-  field: d.firstSlot + DENSE_ARRAY_SLOT[field],
+  field: denseArrayFieldIndex(d, field),
 });
 /** `[array, field] -> []`: writes it. */
 export const writeDenseArrayField = (
@@ -83,7 +88,7 @@ export const writeDenseArrayField = (
 ): NeutralInstr => ({
   op: "record.set",
   type: d.arrayTypeIdx,
-  field: d.firstSlot + DENSE_ARRAY_SLOT[field],
+  field: denseArrayFieldIndex(d, field),
 });
 
 /** `[array] -> [i32]`: the length of a dense array. */

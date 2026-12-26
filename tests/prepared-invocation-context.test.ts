@@ -142,6 +142,56 @@ it("keeps an unscoped publication visible to the next sibling call", () => {
   expect(execute(changed)).toEqual(execute(base));
   expect(changed.functions[4]!.body).toEqual(base.functions[4]!.body);
 });
+/** `scope` publishes a count of its argument for a direct call of a reader, with `between` in front of the call. */
+function publishing(between: NeutralInstr[]): NeutralModule {
+  const m = example();
+  m.types.push({ kind: "func", params: [i32], results: [] });
+  m.functions.push({
+    name: "publish",
+    typeIdx: 4,
+    exported: false,
+    locals: [],
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "global.set", index: 1 },
+      { op: "object.null", type: 2 },
+      { op: "global.set", index: 2 },
+    ],
+  });
+  m.invocationContext = { ...m.invocationContext!, publishers: [4] };
+  m.functions[0]!.body = [{ op: "global.get", index: 1 }, { op: "local.get", index: 0 }, { op: "i32.add" }];
+  m.functions[1]!.body = [
+    { op: "i32.const", value: 13 },
+    { op: "call", funcIdx: 4 },
+    { op: "i32.const", value: 7 },
+    ...between,
+    { op: "call", funcIdx: 0 },
+  ];
+  return m;
+}
+const contextWrites = (m: NeutralModule) =>
+  m.functions.flatMap((fn) => fn.body.filter((op) => op.op === "global.set" && op.index > 0)).length;
+it("passes what a direct call publishes as operands, also with arithmetic in front of the call", () => {
+  const base = publishing([{ op: "i32.const", value: 2 }, { op: "i32.mul" }]);
+  const changed = liftInvocationContext(base);
+  expect(changed).not.toBe(base);
+  expect(execute(base)).toEqual([4, 27, 4, 27]);
+  expect(execute(changed)).toEqual(execute(base));
+  expect(contextWrites(changed)).toBe(0);
+  expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32, i32] });
+});
+it("keeps the count in its global where something unknown stands between a publication and its call", () => {
+  const base = publishing([{ op: "local.set", index: 0 }, { op: "unreachable" }]);
+  base.functions[1]!.locals.push({ name: "seven", type: i32 });
+  expect(contextWrites(liftInvocationContext(base))).toBeGreaterThan(0);
+});
+it("keeps the count in its global where one instruction is a published call and another one", () => {
+  const base = publishing([]);
+  const { body } = base.functions[1]!;
+  body.push({ op: "drop" }, { op: "i32.const", value: 7 }, body.at(-1)!);
+  expect(contextWrites(liftInvocationContext(base))).toBeGreaterThan(0);
+  expect(execute(liftInvocationContext(base))).toEqual(execute(base));
+});
 it("keeps a ref.test false whose target the extended closure signature would equal", () => {
   const base = example();
   base.types.push({ kind: "func", params: [i32, any], results: [i32] });
