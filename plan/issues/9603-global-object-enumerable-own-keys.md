@@ -40,26 +40,43 @@ parallel. Two gaps are left (2026-12-26, main 56ecf037fb, this issue's test: 8 o
   `GlobalObjectOperands.seeded`, the number of properties the realm makes the object with, tells them apart.
 - The for-in's `globalLevel` was a second copy of that walk. It becomes a caller of `eachGlobalObjectKey`, with the
   visit it runs for every other object.
+- The seeded keys are the first of the list, so one pass over it is enough: it stops at the first later key, the declared
+  keys follow, then it goes on.
 - `scriptFunctionProperties` knows every operation that reads all values of an object as one table of argument
-  positions (`VALUE_ARGUMENTS`), beside `JSON.stringify` and an object literal's spread.
+  positions (`VALUE_ARGUMENTS`), beside an object literal's spread.
 
 **Acceptance criteria.**
 
-- Correctness: the test of this issue passes; the tests of #8045, #8414, #8897, #9011, #9124, #9332 and #9369 stay
+- Correctness: the test of this issue passes; the tests of #8045, #8414, #8718, #8897, #9011, #9124, #9332 and #9369 stay
   green; no program that does not hold the global object changes its bytes.
 - Code quality: one walk over the global object's keys serves the key lists, the define calls and a for-in.
 
 ## Result
 
-- This issue's test compares 14 programs with node; all agree, where main 56ecf037fb answers 2 of the first 10 wrongly
-  or stops. The tests of the related issues named above stay green.
+- This issue's test compares 14 programs with node; all agree. Main 56ecf037fb fails 6 of them. The tests of the related issues named above stay green.
 - `tests/issue-7609-a1-kernel-seal.test.ts` still expected the abort that #9369 removed and failed on main; it now
   compares that program with node.
+
+Speed, time of the module's start (2026-12-26, main 22cf5e6fa3 against this change):
+
+| Program | Main | This change |
+| --- | --- | --- |
+| for-in over 3,000 global names, 10 times | 365 ms | 350 ms |
+| `Object.keys(this)`, the same object, 10 times | 200 ms | 204 ms |
+| for-in over 40 global names, 20,000 times | 538 to 573 ms | 619 to 652 ms |
+| `Object.keys(this)`, the same object, 20,000 times | 301 ms | 301 ms |
+
+A for-in over a small global object pays 4 µs for the right order.
+
+A review with fresh context found an endless for-in with more than 4,096 global names (the walk of the key table and its
+body shared a local; #8718's test covers it) and two passes over the list where one is enough. Both are fixed.
 
 Not covered, as before:
 
 - `Object.getOwnPropertyDescriptors(this)` still aborts: the realm does not store the attributes of every built-in.
 - `Reflect.ownKeys(this)` still aborts, for the same reason.
+- A read of all values where a top-level loop declares a `var` (`for (var i = 0; …)`, then `Object.values(this)`): the
+  loop's name has no property. The same for a rest pattern (`var { a, ...rest } = this`) and `Object.values(...[this])`.
 - An array index as a key of the global object (`this[1] = 1`) still aborts the walk.
 - A function of the Script is found by the global object's names only (`namesBesideGlobalObject`): where the object
   reaches the read by a parameter or another object's property, the read of the function's value still aborts.

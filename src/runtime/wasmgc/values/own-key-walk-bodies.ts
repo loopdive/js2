@@ -60,7 +60,26 @@ export function eachOwnKey(
   body: readonly NeutralInstr[],
   list: readonly NeutralInstr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
 ): NeutralInstr[] {
-  const { keys, index, key, word } = locals;
+  return [
+    ...list,
+    { op: "local.set", index: locals.keys },
+    ...argumentVectorEach(d, [{ op: "local.get", index: locals.keys }], locals.index, 1, [
+      ...keyAtIndex(d, object, locals),
+      ...body,
+    ]),
+  ];
+}
+
+/**
+ * Stores the listed key at the walk's position and, where the walk names a `word`, its attribute word. `check` runs
+ * between the two.
+ */
+function keyAtIndex(
+  d: OwnKeyWalkOperands,
+  object: readonly NeutralInstr[],
+  { keys, index, key, word }: OwnKeyWalkLocals,
+  check: readonly NeutralInstr[] = [],
+): NeutralInstr[] {
   const attribute: NeutralInstr[] =
     word === undefined
       ? []
@@ -75,14 +94,10 @@ export function eachOwnKey(
           { op: "drop" },
         ];
   return [
-    ...list,
-    { op: "local.set", index: keys },
-    ...argumentVectorEach(d, [{ op: "local.get", index: keys }], index, 1, [
-      ...argumentVectorElement(d, [{ op: "local.get", index: keys }], [{ op: "local.get", index }]),
-      { op: "local.set", index: key },
-      ...attribute,
-      ...body,
-    ]),
+    ...argumentVectorElement(d, [{ op: "local.get", index: keys }], [{ op: "local.get", index }]),
+    { op: "local.set", index: key },
+    ...check,
+    ...attribute,
   ];
 }
 
@@ -228,6 +243,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       name,
       type: { kind: "i32" } as const,
     })),
+    ...(d.globalObject ? TABLE_WALK_LOCALS : []),
   ];
   const plain = plainForInKeys(d, locals.length + 1);
   return {
@@ -265,8 +281,9 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
         body: [
           ...globalLevel(
             d,
-            { cursor, walksGlobal, walk: { number: probe, part: next, position: index }, keys, key, word },
-            visit,
+            { cursor, walksGlobal, walk: tableWalkFrom(walksGlobal + 1), keys, index, key, word },
+            // The key table hides a key it names from the rest of the walk.
+            (named) => (named ? push(result) : visit()),
             eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit(), levelKeys),
           ),
           ...link,
@@ -355,57 +372,64 @@ function storedGlobalKeys(
   ];
 }
 
-/** The locals of a walk over the global object's keys: the table walk's, whose position also counts the stored keys. */
-export type GlobalObjectKeyLocals = Omit<OwnKeyWalkLocals, "index"> & { readonly walk: TableWalkLocals };
+/** The locals of a walk over the global object's keys: the stored keys' and the key table's. */
+export type GlobalObjectKeyLocals = OwnKeyWalkLocals & { readonly walk: TableWalkLocals };
 
 /**
  * (#9011) `body` for every own key of the global object, which `object` leaves, as `eachOwnKey` runs it, in creation
  * order: the realm's globals (those its storage lacks, then (#9603) those it is made with), then what the program
  * declares, then what the storage holds beside them. (#9394) A walk that reads the attributes skips the globals the
- * storage lacks, which are not enumerable.
+ * storage lacks, which are not enumerable. `named`: the key table names the key, so it is a string, and enumerable in such
+ * a walk.
  */
 export function eachGlobalObjectKey(
   d: OwnKeyWalkOperands & GlobalObjectNameOperands & { readonly globalObject: GlobalObjectOperands },
   object: readonly NeutralInstr[],
-  { walk, keys, key, word }: GlobalObjectKeyLocals,
-  body: () => NeutralInstr[],
+  { walk, ...locals }: GlobalObjectKeyLocals,
+  body: (named: boolean) => NeutralInstr[],
 ): NeutralInstr[] {
+  const { keys, index, key, word } = locals;
   const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
   const undetermined = (): NeutralInstr[] => abortUnmodelledRow(d, [...object, { op: "value.to_object" }]);
-  const named = (name: NeutralInstr[]): NeutralInstr[] => [...name, { op: "local.set", index: key }, ...body()];
-  const stored = (when: "seeded" | "later", list: readonly NeutralInstr[]): NeutralInstr[] =>
-    eachOwnKey(
-      d,
-      object,
-      { keys, index: walk.position, key, word },
-      [
-        ...mayHaveUnstoredKey(d.globalObject, key),
-        { op: "i32.eqz" },
-        ...object,
-        { op: "value.to_object" },
-        { op: "object.as", type: d.objectTypeIdx },
-        get(key),
-        { op: "call", funcIdx: d.findOrdinary },
-        { op: "object.non_null" },
-        { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.seq },
-        { op: "i32.const", value: d.globalObject.seeded },
-        { op: when === "seeded" ? "i32.lt_u" : "i32.ge_u" },
-        { op: "i32.and" },
-        { op: "if", blockType: { kind: "empty" }, then: body() },
-      ],
-      list,
-    );
-  return [
-    ...(word === undefined ? eachRealmGlobalKey(d, walk, undetermined(), named) : []),
-    ...stored("seeded", storedGlobalKeys(d, object, keys)),
-    ...(word === undefined
+  const named = (name: NeutralInstr[]): NeutralInstr[] => [...name, { op: "local.set", index: key }, ...body(true)];
+  // A stored key that the table names too is the declaration's.
+  const visit = (): NeutralInstr[] => [
+    ...mayHaveUnstoredKey(d.globalObject, key),
+    { op: "i32.eqz" },
+    { op: "if", blockType: { kind: "empty" }, then: body(false) },
+  ];
+  // The list is in creation order, so the keys the realm is made with are its first ones: the walk stops at another.
+  const endOfSeeded: NeutralInstr[] = [
+    ...object,
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
+    get(key),
+    { op: "call", funcIdx: d.findOrdinary },
+    { op: "object.non_null" },
+    { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.seq },
+    { op: "i32.const", value: d.globalObject.seeded },
+    { op: "i32.ge_u" },
+    { op: "br_if", depth: 1 },
+  ];
+  const eachStored = (check: readonly NeutralInstr[], start?: readonly NeutralInstr[]): NeutralInstr[] => {
+    const next = [...keyAtIndex(d, object, locals, check), ...visit()];
+    return argumentVectorEach(d, [get(keys)], index, 1, next, undefined, start);
+  };
+  const enumerable: NeutralInstr[] =
+    word === undefined
       ? []
-      : ([
+      : [
           { op: "i32.const", value: flags.enumerable },
           { op: "local.set", index: word },
-        ] satisfies NeutralInstr[])),
+        ];
+  return [
+    ...(word === undefined ? eachRealmGlobalKey(d, walk, undetermined(), named) : []),
+    ...storedGlobalKeys(d, object, keys),
+    { op: "local.set", index: keys },
+    ...eachStored(endOfSeeded),
+    ...enumerable,
     ...eachEnumerableGlobalKey(d, walk, undetermined(), named),
-    ...stored("later", [get(keys)]),
+    ...eachStored([], [get(index)]),
   ];
 }
 
@@ -450,12 +474,13 @@ export function describedKeys(
 /**
  * (#8045) A for-in's walk of the object at `cursor`: `body` for each key of the global object
  * ({@link eachGlobalObjectKey}), else `otherwise`. `walksGlobal` then hides its keys and the realm's unstored globals
- * from the rest of the walk. It aborts for a global object reached as a prototype.
+ * from the rest of the walk. It aborts for a global object reached as a prototype: only a
+ * walk of the other objects' keys says how many keys it has seen before (`seenBefore`).
  */
 function globalLevel(
   d: ForInKeysOperands,
   { cursor, walksGlobal, ...locals }: GlobalObjectKeyLocals & Readonly<Record<"cursor" | "walksGlobal", number>>,
-  body: () => NeutralInstr[],
+  body: (named: boolean) => NeutralInstr[],
   otherwise: NeutralInstr[],
 ): NeutralInstr[] {
   const { globalObject } = d;
