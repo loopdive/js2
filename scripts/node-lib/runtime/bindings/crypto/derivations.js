@@ -112,8 +112,9 @@ function scrypt(password, salt, N, r, p, length) {
 function checkScrypt(N, r, p, maxmem) {
   const refusal = (reason) =>
     failure(new RangeError(`Invalid scrypt params${reason}`), "ERR_CRYPTO_INVALID_SCRYPT_PARAMS");
-  if (N < 2 || (N & (N - 1)) !== 0 || p > (2 ** 30 - 1) / r || (16 * r <= 31 && N >= 2 ** (16 * r))) throw refusal("");
-  if (128 * r * p + 32 * r * (N + 2) * 4 > maxmem)
+  if (N < 2 || (N & (N - 1)) !== 0) throw refusal("");
+  const isOutOfRange = p > (2 ** 30 - 1) / r || (16 * r <= 31 && N >= 2 ** (16 * r));
+  if (isOutOfRange || 128 * r * p + 32 * r * (N + 2) * 4 > maxmem)
     throw refusal(": error:030000AC:digital envelope routines::memory limit exceeded");
 }
 

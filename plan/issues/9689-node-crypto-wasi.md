@@ -58,6 +58,11 @@ f416c16a19), 11 or 12 fail for this alone, and many npm packages take a hash or 
 - `src/stdlib/web/crypto.ts` offers SHA-1 and SHA-256 only, although SHA-384 and SHA-512 now exist, to keep that library
   small.
 
+## Result
+
+Node's own 247 tests of `crypto` and WebCrypto, run on js2's cut library in Node (2026-12-26, not compiled): 65 pass. Of
+the others most ask for key pairs, ciphers or certificates, and 50 fail in the plain Node here as well.
+
 ## Review
 
 A review with fresh context (2026-12-26) found four wrong answers, all fixed and in the tests: `exportKey` handed out the

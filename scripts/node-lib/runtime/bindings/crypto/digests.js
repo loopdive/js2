@@ -42,7 +42,10 @@ const LACKING = new Set(
 const known = (list, isExtendable) =>
   list.flatMap(([make, names]) => names.split(" ").map((name) => [name, { make, isExtendable }]));
 const all = [...known(NAMES, false), ...known(EXTENDABLE, true)];
-const byName = new Map(all.map(([name, digest]) => [name.toLowerCase(), digest]));
+/** `dss1` is a name of SHA-1 that the list leaves out. */
+const byName = new Map(
+  [...all, ...known([[sha1, "dss1"]], false)].map(([name, digest]) => [name.toLowerCase(), digest]),
+);
 
 /** Its `make` begins a hash. */
 function digestNamed(name) {

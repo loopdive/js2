@@ -57,8 +57,8 @@ const processParts = (mentions: Mentions): readonly string[] =>
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons", ...WARNINGS]],
   ["assert", ["internal/util/comparisons"]],
-  // The files of the algorithms that js2's hash functions can compute.
-  ["internal/crypto/webcrypto", ["webidl", "mac", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`)],
+  // The files of the algorithms whose keys js2 can make.
+  ["internal/crypto/webcrypto", ["webidl", "mac", "aes", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`)],
   // UTF-16, in a Node without ICU.
   ["internal/encoding", ["string_decoder"]],
   ["internal/abort_controller", ["internal/per_context/domexception"]],

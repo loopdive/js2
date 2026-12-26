@@ -99,6 +99,7 @@ say(failure(() => createHash("sha1").update(5)));
 say(failure(() => { const twice = createHash("sha1"); twice.digest(); twice.digest(); }));
 say(failure(() => timingSafeEqual(Buffer.from("a"), Buffer.from("ab"))));
 say(failure(() => scryptSync("a", "b", 10, { N: 3 })));
+say(failure(() => scryptSync("a", "b", 10, { N: 2 ** 20 })), createHmac("dss1", "key").update("a").digest("hex"));
 say(failure(() => pbkdf2Sync("a", "b", 1, 10, "nope")));
 // No number that a caller's few rounds would let pass, and no search for a prime that does not exist.
 say([1891n, 2701n, 12403n, 49141n].some((n) => Array.from({ length: 20 }).some(() => checkPrimeSync(n, { checks: 1 }))));
