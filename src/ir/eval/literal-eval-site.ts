@@ -9,6 +9,7 @@ import {
   hasScriptOnlyEarlyError,
   parseEvalSource,
   type ParsedEvalScript,
+  sloppyScriptCertainlyThrows,
 } from "../../frontend/eval/script.js";
 import { isCommaExpression } from "../../shared/binding-writes.js";
 import {
@@ -146,4 +147,10 @@ function incrementorClause(comma: ts.BinaryExpression): boolean {
   let node: ts.Expression = comma;
   while (ts.isBinaryExpression(node.parent) && isCommaExpression(node.parent)) node = node.parent;
   return ts.isForStatement(node.parent) && node.parent.incrementor === node;
+}
+
+/** The sloppy global text `text`; undefined where it certainly throws a SyntaxError. */
+export function validSloppyScript(text: string): ts.SourceFile | undefined {
+  const file = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return sloppyScriptCertainlyThrows(file) ? undefined : file;
 }

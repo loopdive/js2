@@ -2,7 +2,13 @@
 /** (#9316) The files of a program that is run from disk: what its modules link, and what an `import()` may load. */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, relative, resolve } from "node:path";
-import { type ModuleType, MODULE_TYPES, typedModuleName, typedModuleSource } from "../shared/contracts/typed-module.js";
+import {
+  type ModuleType,
+  MODULE_TYPES,
+  typedModuleEncoding,
+  typedModuleName,
+  typedModuleSource,
+} from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 
 export interface ProgramFiles {
@@ -73,7 +79,7 @@ export function readProgramFiles(entryPath: string): ProgramFiles {
       if (files === importable) return;
       throw new Error(`Cannot find module '${request.path}'`);
     }
-    const text = readFileSync(request.path, "utf8");
+    const text = readFileSync(request.path, typedModuleEncoding(request.type));
     files.set(name, { ...request, text });
     if (request.type) return;
     const found = requests(

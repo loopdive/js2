@@ -50,6 +50,7 @@ export {
   requiredPreparedFrontendFailure,
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
+  linearResult,
 } from "../src/test262/test262-prepared-entry.ts";
 export {
   instantiatePreparedArtifact,
@@ -61,6 +62,7 @@ export {
 export { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
 export { decodeLibrary } from "../src/compiler/program-library.ts";
 export { wholeIntlLibraryText } from "../src/compiler/intl-library.ts";
+export { TEMPORAL_LIBRARY } from "../src/compiler/temporal-library.ts";
 
 // (#8657) The worker turns the Prepared self-checks on for a fixed sample of the Test262 files.
 export { setPreparedValidation } from "../src/shared/contracts/prepared-validation.ts";
