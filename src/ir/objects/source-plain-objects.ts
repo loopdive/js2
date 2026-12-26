@@ -99,6 +99,7 @@ import {
   heldGlobalFunction,
   type NativeStringStatic,
   type RealmFamily,
+  realmStringKeys,
   type RealmObject,
   IMMUTABLE_BUFFER_METHODS,
   MAX_BYTE_LENGTH_KEY,
@@ -137,6 +138,7 @@ import {
   REGEXP_EXEC_METHOD,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { builtinMethodName } from "../../runtime/contracts/method-aliases.js";
 import { KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { makesRealms } from "../realm/realm-entry.js";
@@ -283,7 +285,8 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
     crossRealm,
     note(node: ts.Identifier | ts.StringLiteralLike) {
       if (spellsErrorFunction(node) || spellsProtoAccessor(node)) reads.add(node.text);
-      const { text, parent } = node;
+      const { parent } = node;
+      const text = builtinMethodName(node.text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
       if (!named || (!crossRealm && isCalledOrDefinedMember(node))) return;
@@ -294,10 +297,11 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
     /** Whether the source reads `name` as a value; {@link reserve} decides which of these reads may answer a built-in. */
     reads: (name: string): boolean => reads.has(name),
     noteRenamed: (name: string) => void reads.add(name),
-    /** (#9343) `Reflect[name]`, which `node` reads off the realm's plain `object`, may be any of its methods. */
-    noteComputed({ methods }: RealmObject, node: ts.Node) {
-      const key = computedReadKey(node.parent);
-      if (key !== undefined && key !== node && !ts.isStringLiteralLike(key)) methods.forEach((name) => reads.add(name));
+    /** (#9343) `Reflect[name]` and (#9738) `String.prototype[name]`, where `node` is read, may be any method there. */
+    noteComputed({ object, ctor, member }: RealmRead, node: ts.Node) {
+      const names =
+        object?.methods ?? (ctor && member === "prototype" ? realmStringKeys(`%${ctor.name}.prototype%`) : undefined);
+      if (names && readsUnknownName(object ? node : node.parent)) for (const name of names) reads.add(name);
     },
     reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
       // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
@@ -324,7 +328,22 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
 function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "site" | undefined {
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
+  if (member === "prototype" && mayReadConstructor(access)) return "value";
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
+}
+
+/** (#9738) Whether `constructor`, by its name or a computed key, may be read off the prototype `object`: the constructor itself. */
+function mayReadConstructor(object: ts.Node): boolean {
+  const access = object.parent;
+  if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return false;
+  return (access.expression === object && memberKeyOf(access)?.text === "constructor") || readsUnknownName(object);
+}
+
+/** Whether a member of `object` is read by a computed key that may be any name: a number or `Symbol.iterator` is none. */
+function readsUnknownName(object: ts.Node): boolean {
+  const key = computedReadKey(object.parent);
+  if (key === undefined || key === object || ts.isStringLiteralLike(key)) return false;
+  return !ts.isNumericLiteral(key) && symbolMember(key) === undefined;
 }
 
 /** (#8812) Whether `node` is the object of a member written or deleted there (`Object.extend = f`, `(Math).pow = f`). */
@@ -759,6 +778,7 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) addFamilies(realmFamilies, ctor.family, read?.member);
+    if (read !== undefined) methods.noteComputed(read, node);
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     newTargets.note(node, ctor, use === "value");
     for (const name of COLLECTION_ITERATOR_KINDS) if (name === ctor?.name) iterableCollections.add(name);
@@ -780,7 +800,6 @@ export function programObjects(
     listsOwnKeys ||= mayReadReflect(read, (member) => ownKeyListOf("Reflect", member) !== undefined);
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
-      methods.noteComputed(read.object, node);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
       // property is observed, or the direct pow member is replaced.
       if (read.object.family === "math")
@@ -1002,6 +1021,7 @@ const realmReader =
     if (folded && ctor?.family === "object" && member !== "prototype") notesFoldedStatic();
     return folded ? undefined : { ctor, object, member };
   };
+type RealmRead = NonNullable<ReturnType<ReturnType<typeof realmReader>>>;
 
 /** Whether `node` reads the global object: a script's top-level `this`, `globalThis` or a script's property. */
 const readsGlobalObject = (
