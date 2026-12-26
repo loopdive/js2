@@ -45,7 +45,7 @@ that nothing else in it means. For any other name the call had no code and the p
 
 ## Result
 
-Measured on 2026-12-26 on #9734's branch (main 21ceba4b19 merged) with the runner of
+Measured on 2026-12-26 on main 6ca14d3dcb with this change, with the runner of
 `tests/test262-chunk-dynamic.test.ts` on the IR path.
 
 - 14 more files pass: `Function/Function-with-eval`, `eval/exhaustive-fun-normalcaller-direct-normalcode`,
@@ -54,7 +54,8 @@ Measured on 2026-12-26 on #9734's branch (main 21ceba4b19 merged) with the runne
   `strict/eval-variable-environment` (all `staging/sm/`), and the two `var-env-*-init-local-new-delete.js`.
 - Of 3,948 test262 files that name `eval` or `Function`, the written program differs for 31. None of those that passed
   before fails.
-- `tests/issue-9754-optional-eval-variables.test.ts` compares 55 programs with Node.
+- The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
+- `tests/issue-9754-optional-eval-variables.test.ts` compares 57 programs with Node.
 
 Also corrected (`analysis/ast-scope.ts`): a parameter's default does not see the declarations of the body.
 
