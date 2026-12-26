@@ -36,11 +36,11 @@ under `/packages/` read the bytes first and pass them to `WebAssembly.compile`, 
 ## Result
 
 Chromium (Playwright), a fresh profile per round, median of three rounds, 2026-12-26. Acorn's package module: loading and
-the first parse of a 12 kB file, in ms.
+the first parse of a 30 kB file, in ms.
 
-| Loader | visit 1 | visit 2 | visit 3 |
-| --- | ---: | ---: | ---: |
-| before | 50.5 | 49.4 | 46.8 |
-| after | 53.5 | 32.2 | 30.7 |
+| Loader | visit 1 | visit 2 |
+| --- | ---: | ---: |
+| before | 157.5 | 159.7 |
+| after | 150.9 | 67.4 |
 
 The first visit is no faster: the difference there is noise.
