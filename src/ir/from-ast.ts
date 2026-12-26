@@ -29,6 +29,7 @@ import {
   scriptProperty,
 } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
+import { counterPlansOf, i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
 import { emitScannerLookahead, readScannerLookahead } from "./strings/scanner-lookahead-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
 import {
@@ -75,7 +76,6 @@ import {
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { hideShadowed } from "./bindings/block-shadowing.js";
-import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
 import { guardedKey } from "./dynamic/guarded-keys.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
@@ -241,7 +241,6 @@ import {
   JS_BITWISE_BINOPS,
   jsBitwiseBinop,
   peelExpr,
-  planI32Slots,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
 import { readsAtInteger, type CheckedBounds } from "./analysis/loop-counter.js";
@@ -446,7 +445,7 @@ import {
   inferredEmptyArrayVecHint,
   isNarrowedI32Vec,
   lowerNarrowedI32Element as lowerNarrowedI32ElementWith,
-  planI32ArrayElements,
+  plannedExactInt32Proof,
   tryLowerVecPush,
 } from "./arrays/array-element-lowering.js";
 import { lowerVectorMethod } from "./arrays/vector-method-lowering.js";
@@ -494,7 +493,6 @@ import {
   type ProvenCharReads,
 } from "./strings/char-read-loop.js";
 import {
-  computeI32PureNames,
   computesWithBigInt,
   type I32PureNames,
   isI32PureExprIR,
@@ -1216,12 +1214,8 @@ export function lowerFunctionAstToIr(
   const liftedCounter = { value: 0 };
   const ownedStringAppendSymbols = collectOwnedStringAppendSymbols(fn.body, options, dynamicStringLocals);
   const i32PureNames = i32PureNamesOf(fn, options.resolver, dynamicStringLocals);
-  const { i32Slots, emptyArrayInference } = planI32ArrayElements(
-    fn,
-    mutatedLets,
-    answersFrame,
-    options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined),
-  );
+  const i32Slots = answersFrame ? undefined : i32SlotsOf(fn, options.resolver, mutatedLets);
+  const oracle = options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined);
   const cx: LowerCtx = {
     ...sourceScope,
     builder,
@@ -1260,7 +1254,7 @@ export function lowerFunctionAstToIr(
     i32Slots,
     planCounters: isAsync || isGenerator ? undefined : counterPlansOf(fn, options, mutatedLets, dynamicStringLocals),
     ownedStringAppendSymbols,
-    emptyArrayInference,
+    emptyArrayInference: inferEmptyArrayElementTypes(fn, oracle, plannedExactInt32Proof(i32Slots)),
     // (#2972) statically-known literal string lengths — proven-in-bounds
     // string element reads (`hex[(n >> 4) & 0xf]`) consult this.
     stringLiteralLens: collectStringLiteralLens(fn),
@@ -2455,45 +2449,10 @@ const IR_I64: IrType = irVal({ kind: "i64" });
  */
 const IR_BOOL: IrType = irBool();
 
-/**
- * (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) created with a BigInt, is never an i32-pure
- * name; nor (#8378) is a variable of the module's initialization with a dynamic home, or one a function of the module
- * writes.
- */
-function i32PureNamesOf(
-  fn: ts.FunctionLikeDeclaration,
-  resolver: IrFromAstResolver | undefined,
-  widenedStringLocals?: ReadonlySet<string>,
-  checked?: CheckedBounds,
-): I32PureNames {
-  return computeI32PureNames(
-    fn,
-    (d) =>
-      widensLocalToDynamic(d, resolver, widenedStringLocals) ||
-      writtenInTopLevelFunction(d) ||
-      (ts.isIdentifier(d.name) && resolver?.resolveModuleBinding?.(d.name)?.type.kind === "dynamic") ||
-      (d.initializer !== undefined && computesWithBigInt(d.initializer, resolver?.mayBeBigInt)),
-    checked,
-  );
-}
-
 /** `isI32PureExprIR` of this function: its proven names and character reads, and the operands that may be a BigInt. */
 function isI32Pure(e: ts.Expression, cx: LowerCtx): boolean {
   return isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads, cx.resolver?.mayBeBigInt);
 }
-
-/** (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. */
-const counterPlansOf =
-  (
-    fn: ts.FunctionLikeDeclaration,
-    options: { readonly resolver?: IrFromAstResolver },
-    mutatedLets: ReadonlySet<string>,
-    widenedStringLocals: ReadonlySet<string>,
-  ) =>
-  (checked: CheckedBounds): CounterPlan => ({
-    i32PureNames: i32PureNamesOf(fn, options.resolver, widenedStringLocals, checked),
-    i32Slots: planI32Slots(fn, mutatedLets, checked),
-  });
 
 /** `cx`-bound "is this name an i32-promoted slot right now?" predicate. */
 function promotedI32Probe(cx: LowerCtx): IsPromotedI32 {
@@ -12301,7 +12260,7 @@ function lowerCompoundAssignment(
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
   const lhs = read();
-  const rhsValue = lowerExpr(rhs, cx, logicalType);
+  const rhsValue = lowerForToNumber(rhs, logicalType, cx);
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
@@ -13049,12 +13008,7 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
     `prefix operator '${ts.tokenToString(expr.operator) ?? expr.operator}'`,
     cx,
   );
-  // (#7332) `null` has no f64 value, but `-`, `+` and `~` read ToNumber(null), +0, and `!` reads a
-  // falsy value either way.
-  const rand =
-    skipOuterExpressions(expr.operand).kind === ts.SyntaxKind.NullKeyword
-      ? cx.builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }))
-      : lowerExpr(expr.operand, cx, irVal({ kind: "f64" }));
+  const rand = lowerForToNumber(expr.operand, IR_F64, cx);
   const carried = lowerBigIntCarryingPrefix(cx, expr, rand, functionObjectLoweringHost(cx));
   if (carried !== null) return carried;
   switch (expr.operator) {
@@ -13900,6 +13854,12 @@ function isNumericObjectOperand(source: ts.Expression, cx: LowerCtx): boolean {
   );
 }
 
+/** (#7332) An operand that ToNumber, or in `!` ToBoolean, reads: `null`, which has no f64 value, is +0. */
+const lowerForToNumber = (operand: ts.Expression, hint: IrType, cx: LowerCtx): IrValueId =>
+  skipOuterExpressions(operand).kind === ts.SyntaxKind.NullKeyword
+    ? cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64)
+    : lowerExpr(operand, cx, hint);
+
 /**
  * Lower an eager operator's operands, left then right. A `null` operand of a
  * numeric reader is ToNumber(null) = +0, and a boolean beside a number its
@@ -13922,9 +13882,6 @@ function lowerBinaryOperands(
   const lower = (operand: ts.Expression, otherProof: AdditiveProof | undefined): IrValueId => {
     if (operand === declinedNullCompare?.operand) return declinedNullCompare.lowered;
     if (i32Pure) return emitI32PureExpr(operand, cx);
-    if (isNumericReaderOperator(op) && peelParensExpr(operand).kind === ts.SyntaxKind.NullKeyword) {
-      return cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64);
-    }
     const source = skipOuterExpressions(operand);
     // Keep the object on the carrier until both operands have been evaluated. ToNumber can call user code.
     if (isToNumericOperator(op) && isNumericObjectOperand(source, cx)) {
@@ -13937,7 +13894,7 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
-    const value = lowerExpr(operand, cx, irVal({ kind: "f64" }));
+    const value = isNumericReaderOperator(op) ? lowerForToNumber(operand, IR_F64, cx) : lowerExpr(operand, cx, IR_F64);
     // (#9115) Beside a string, and in an equality, undefined is no number.
     const isRead = isNumericReaderOperator(op) || cx.resolver?.sealedSites?.numericOf(operand) === "number";
     return isRead ? provenNumber(operand, value, cx) : value;

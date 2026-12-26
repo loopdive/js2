@@ -27,8 +27,11 @@ import { bindsTheSameAtCall, callerBody, hasOtherMeaningInCaller, namesLaterPara
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** The text of an `eval`, one that its argument may turn out not to have, or that of a further Script. */
-export type TextKind = "eval" | "guess" | "script";
+/**
+ * The text of an `eval`, one that its argument may turn out not to have, one that a call through a value may give the
+ * realm's `eval`, or that of a further Script.
+ */
+export type TextKind = "eval" | "guess" | "value" | "script";
 
 /** What runs the text of `site` in place of `call`; undefined where nothing there means the same. */
 export function inlinedText(
@@ -40,11 +43,14 @@ export function inlinedText(
   const { script, text, direct } = site;
   const { facts, fresh, late, ownEval, declaring } = rewrite;
   const isEval = kind !== "script";
+  const isAtCall = kind === "eval" || kind === "guess";
+  // Whatever gives the realm's `eval` the text may use the value.
+  const used = kind === "value" || !discardsValue(call);
   if (!hasMeaningInCaller(call, site)) return undefined;
   const isSloppy = isSloppyInStrictCaller(call, site, rewrite);
   const argumentsStores = isSloppy ? globalArgumentsStores(call, site) : [];
   if (!argumentsStores) return undefined;
-  const atScript = isSloppy || (!direct && !(isEval && bindsTheSameAtCall(call, site, fresh)));
+  const atScript = isSloppy || (!direct && !(isAtCall && bindsTheSameAtCall(call, site, fresh)));
   if (atScript && !facts.isOnlyScript) return undefined;
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
@@ -78,10 +84,9 @@ export function inlinedText(
   }
   if (isSloppy) {
     const edits = [...declarations.edits, ...argumentsStores];
-    const body = completionEdits(script, !discardsValue(call), { ...declarations, edits });
+    const body = completionEdits(script, used, { ...declarations, edits });
     return sloppyFunctionCall(call.getSourceFile(), rewrite, body);
   }
-  const used = !discardsValue(call);
   return atScript
     ? runAtScriptStart(rewrite, arrowBodyOf(script, used, declarations))
     : runInPlace(script, used, declarations);

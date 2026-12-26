@@ -9,11 +9,11 @@ import { startupSnapshot } from "node:v8";
 import { preloadLibFiles } from "../src/checker/index.ts";
 import { HOST_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
+import { TEMPORAL_LIBRARY } from "../src/compiler/temporal-library.ts";
 import { compileProgram, runProgram } from "../src/run/run-program.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
 import { isBuildPreference } from "../src/shared/contracts/build-preference.ts";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 
 const USAGE = `Usage: js2 [--module] [--prefer <p>] [--keep-warm <s>] [--times] <file.js>
 
@@ -80,10 +80,9 @@ const supplies = { libraries: [], images: [] };
 async function prepare() {
   const host = decodeLibrary(await compileRealmLibrary(HOST_IMAGE.text));
   supplies.images.push({ source: HOST_IMAGE, load: () => host });
-  for (const { library, text } of TEST262_REALM_LIBRARIES) {
-    const compiled = decodeLibrary(await compileRealmLibrary(text));
-    supplies.libraries.push({ library, kind: "compiled", load: () => compiled, text });
-  }
+  const { library, text } = TEMPORAL_LIBRARY;
+  const compiled = decodeLibrary(await compileRealmLibrary(text));
+  supplies.libraries.push({ library, kind: "compiled", load: () => compiled, text });
   // What the first compile reads and builds is stored with it.
   const first = "console.log('' + [1].map((x) => x + 1));";
   const { success, errors } = await compileProgram(

@@ -100,6 +100,7 @@ import {
   type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
+  IMMUTABLE_BUFFER_METHODS,
   MAX_BYTE_LENGTH_KEY,
   holdsWaiters,
 } from "../program/builtin-prototype-keys.js";
@@ -139,6 +140,7 @@ import {
 import { KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { makesRealms } from "../realm/realm-entry.js";
+import { emulatesUndefined } from "../realm/undefined-emulation-entry.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { copiesDataProperties, destructuring } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
@@ -634,6 +636,7 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
 
 /** What the `identifiers` and `families` of a program say about how its agent runs. */
 const entryFacts = (
+  sourceFiles: readonly ts.SourceFile[],
   identifiers: ReadonlySet<string>,
   families: ReadonlySet<RealmFamily>,
   { isCommand = false, moduleNamespaces = false, yieldsToHost = false }: ProgramLane,
@@ -645,8 +648,13 @@ const entryFacts = (
     cannotBlock: identifiers.has(AGENT_ENTRIES.cannotBlock),
     tracksRejections: identifiers.has(TRACK_REJECTIONS_ENTRY),
     carriesAsyncContext: identifiers.has(ASYNC_CONTEXT_ENTRY),
+    emulatesUndefined: emulatesUndefined(identifiers, sourceFiles),
     yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
   });
+
+/** A literal key calls a String method that takes a pattern too (`s["match"](…)`). */
+const namesPatternMethod = (memberNames: ReadonlySet<string>): boolean =>
+  [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
 
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
@@ -900,9 +908,7 @@ export function programObjects(
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
   const symbolMethods = regexpSymbolMethods(sourceFiles, namesSymbol, realmFamilies.has("proxy"));
-  // A literal key calls a String method too (`s["match"](…)`).
-  const readsPatternMethod = [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
-  const mayCallOnString = callsStringMethods || readsPatternMethod || wrappers.has("String");
+  const mayCallOnString = callsStringMethods || namesPatternMethod(memberNames) || wrappers.has("String");
   reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbolMethods);
   // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
   // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
@@ -937,14 +943,16 @@ export function programObjects(
       delegatesYield,
       ...iterators,
       resizableBuffers,
+      immutableBuffers: IMMUTABLE_BUFFER_METHODS.some((name) => identifiers.has(name) || methodValues.has(name)),
       derivedClasses,
       readsDescriptors,
       globalNames: globalNames === "all",
       queriesOwnKeys: listsOwnKeys || copiesProperties,
       rawJson: methodNames.rawJson(),
       recompilesRegExp: methodNames.recompilesRegExp(),
+      linksFresh: functionPrototypes.linksFresh(derivedClasses),
     }),
-    ...entryFacts(identifiers, realmFamilies, lane),
+    ...entryFacts(sourceFiles, identifiers, realmFamilies, lane),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...symbolKeyFacts(symbolKeys, realmFamilies.has("symbol") && realmFamilies.has("date")),
     ...newTargets.held(methodNames.ofPrototypes.has("bind")),

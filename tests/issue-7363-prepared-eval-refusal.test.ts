@@ -66,11 +66,7 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
   it.each([
     // Not lexical: what the global binding holds when the call runs is slice 2's question.
     ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
-    [
-      "a computed source beside such a write",
-      "function f(s) { eval(s); }\nglobalThis.eval = f;",
-      "f__closure_0__closure_1",
-    ],
+    ["a computed source beside such a write", "function f(s) { eval(s); }\nglobalThis.eval = f;", "f"],
     // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
     // call of f, which reads `this` through the eval.
   ])("refuses %s", async (_label, source, owner) => {

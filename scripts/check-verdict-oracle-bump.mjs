@@ -65,6 +65,7 @@ export const PURE_VERDICT_FILES = ["scripts/negative-verdict.mjs", "scripts/test
 export const MIXED_VERDICT_FILES = [
   "scripts/test262-worker.mjs",
   "tests/test262-shared.ts",
+  "tests/test262-recorder.ts",
   "tests/test262-vitest.test.ts",
   "tests/test262-runner.ts",
 ];

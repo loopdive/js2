@@ -10,27 +10,31 @@
 // branch, the definition can carry what the branch tested.
 //
 // Where two ways join, only the tests that both have in common are kept.
-// Definitions are given up in one place only. `forof.*`, `try` and `switch` are
-// not modelled: every slot written inside one (including the slots the
-// instruction keeps its own state in) reads as `unknown` inside it and after
-// it. An unknown is never a guess, so a consumer that needs a fact simply
-// does not get one.
+// A `catch` or a `finally` starts behind any instruction in front of it, so a
+// slot has any of the definitions there.
+// Definitions are given up in one place only. `forof.*` is not modelled: every
+// slot written inside one reads as `unknown` inside it and after it, as do the
+// slots that an instruction keeps its own state in. An unknown is never a
+// guess, so a consumer that needs a fact simply does not get one.
 
 import {
   forEachInstrDeep,
   type IrBlockId,
   type IrFunction,
   type IrInstr,
+  type IrInstrBrLabel,
   type IrInstrForLoop,
   type IrInstrIf,
   type IrInstrIfStmt,
   type IrInstrSlotWrite,
+  type IrInstrSwitch,
+  type IrInstrTry,
   type IrInstrWhileLoop,
   type IrLabelId,
   type IrValueId,
 } from "../core/nodes.js";
 import { successorsOf } from "../core/node-questions.js";
-import { effectsOf } from "./effects.js";
+import { effectsOf, stateSlotsOf } from "./effects.js";
 import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
@@ -114,6 +118,12 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
   };
   const exitsTo = (label: IrLabelId | undefined, mode: keyof Exits): State[] =>
     label === undefined ? [] : (exits.get(label)?.[mode] ?? []);
+  /** The states at all the jumps so far. */
+  const jumps: State[] = [];
+  const jump = ({ label, mode }: IrInstrBrLabel, state: State): void => {
+    exitsOf(label)[mode].push(state);
+    jumps.push(state);
+  };
 
   /** A copy of `state` for the way that is taken where `condition` holds, or where it does not. */
   const guard = (state: State, condition: IrValueId, holds: boolean): State => {
@@ -140,7 +150,7 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
           if (state) state[instr.slotIndex] = { kind: "write", write: instr };
           break;
         case "br.label":
-          exitsOf(instr.label)[instr.mode].push(state);
+          jump(instr, state);
           state = null;
           break;
         case "early.return":
@@ -160,6 +170,12 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
         case "while.loop":
         case "for.loop":
           state = walkLoop(instr, state);
+          break;
+        case "switch":
+          state = walkSwitch(instr, state);
+          break;
+        case "try":
+          state = walkTry(instr, state);
           break;
         default:
           // A plain instruction writes no slot and holds no jump, so this leaves `state` as it is.
@@ -196,13 +212,41 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
     return before ? after : null;
   };
 
+  const walkSwitch = ({ discSlot, tests, bodies, breakLabel }: IrInstrSwitch, before: State): State => {
+    if (before) before[discSlot] = UNKNOWN;
+    let state: State = null;
+    for (const body of bodies) state = walk(body, join([fork(before), state]));
+    const hasDefault = tests.includes(null);
+    return join([state, hasDefault ? null : before, ...exitsTo(breakLabel, "break")]);
+  };
+
+  const walkTry = ({ body, catchClause, finallyBody }: IrInstrTry, before: State): State => {
+    const firstJump = jumps.length;
+    let after = walk(body, fork(before));
+    let left = stateWithin(body, before);
+    if (catchClause) {
+      const { payloadSlot, body: handler } = catchClause;
+      if (left && payloadSlot >= 0) left[payloadSlot] = UNKNOWN;
+      after = join([after, walk(handler, fork(left))]);
+      left = stateWithin(handler, left);
+    }
+    if (!finallyBody) return after;
+    // It runs on every way out, so also in front of what a jump leads to.
+    const leaving = [after, ...jumps.slice(firstJump)];
+    const written = new Set(finallyBody.flatMap((instr) => [...effectsOf(instr, effects).writeSlots]));
+    const end = walk(finallyBody, left);
+    if (!end) return null;
+    for (const state of leaving) if (state) for (const slot of written) state[slot] = end[slot]!;
+    return after;
+  };
+
   /** Everything `instr` writes becomes unknown; its reads and its jumps out see that frozen state. */
   const walkUnmodelled = (instr: IrInstr, before: State): State => {
     const frozen = before ? before : unknownState();
     for (const slot of effectsOf(instr, effects).writeSlots) frozen[slot] = UNKNOWN;
     forEachInstrDeep(instr, (nested) => {
       if (nested.kind === "slot.read") reaching.set(nested.result!, frozen[nested.slotIndex]!);
-      else if (nested.kind === "br.label") exitsOf(nested.label)[nested.mode].push([...frozen]);
+      else if (nested.kind === "br.label") jump(nested, [...frozen]);
     });
     return before ? frozen : null;
   };
@@ -220,6 +264,23 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
     }
   }
   return { reaching };
+}
+
+/** The state behind any of the instructions of `buffer`, or in front of the first one. */
+function stateWithin(buffer: readonly IrInstr[], before: State): State {
+  if (!before) return null;
+  const inputs = new Map<number, SlotDef[]>();
+  const add = (slot: number, def: SlotDef): void => {
+    const known = inputs.get(slot);
+    if (known) known.push(def);
+    else inputs.set(slot, [before[slot]!, def]);
+  };
+  for (const instr of buffer)
+    forEachInstrDeep(instr, (nested) => {
+      if (nested.kind === "slot.write") add(nested.slotIndex, { kind: "write", write: nested });
+      for (const slot of stateSlotsOf(nested)) add(slot, UNKNOWN);
+    });
+  return before.map((def, slot) => (inputs.has(slot) ? { kind: "merge", inputs: inputs.get(slot)! } : def));
 }
 
 function fork(state: State): State {

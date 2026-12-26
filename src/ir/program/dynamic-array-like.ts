@@ -11,7 +11,7 @@ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js"
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
-import { DETACHED_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
+import { DETACHED_BUFFER_MESSAGE, IMMUTABLE_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind, holdsFamily, madeObjectKinds } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
@@ -177,9 +177,24 @@ export type ReceiverCheck = (
 export const requireTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
   requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
 
-/** ValidateTypedArray (§23.2.4.4): {@link requireTypedArray}, then (#8168) the TypeError where it is out of bounds. */
-export const validateTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
-  requireTypedArray(b, call, method, (r) => [...requireInBounds(b, call.receiver), ...whole(r)], result);
+/** (#9725) The methods, and the functions of Atomics, that validate the TypedArray they are given for write access. */
+const WRITING_METHODS: ReadonlySet<string> = new Set([
+  ...["copyWithin", "fill", "reverse", "sort", "setFromBase64", "setFromHex"],
+  ...["add", "and", "compareExchange", "exchange", "or", "store", "sub", "xor"],
+]);
+
+/**
+ * ValidateTypedArray (§23.2.4.4): {@link requireTypedArray}, then (#8168) the TypeError where it is out of bounds,
+ * (#9725) or immutable for a method that writes.
+ */
+export const validateTypedArray: ReceiverCheck = (b, call, method, whole, result) => {
+  const valid: Arm = (r) => [
+    ...requireInBounds(b, call.receiver),
+    ...requireWriteAccess(b, call.receiver, method),
+    ...whole(r),
+  ];
+  return requireTypedArray(b, call, method, valid, result);
+};
 
 /**
  * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. (#8098) map
@@ -210,6 +225,32 @@ export function requireInBounds(b: ObjectStaticBuilders, object: IrValueId): IrI
     statementIf(outOfBounds, typeError({ ...b, carrier: CARRIER }, DETACHED_BUFFER_MESSAGE)),
   ];
 }
+
+/** (#9725) The TypeError where the buffer `object`, or the one that the view `object` is on, is immutable. */
+export function requireMutable(b: ObjectStaticBuilders, object: IrValueId): IrInstr[] {
+  if (!b.program.objects.immutableBuffers) return [];
+  const immutable = b.fresh();
+  return [
+    realmCall("js.object.buffer-is-immutable", [object], immutable),
+    statementIf(immutable, typeError({ ...b, carrier: CARRIER }, IMMUTABLE_BUFFER_MESSAGE)),
+  ];
+}
+
+/** (#9725) {@link requireMutable} of the TypedArray `object` for a `method` that writes. */
+export const requireWriteAccess = (b: ObjectStaticBuilders, object: IrValueId, method: string): IrInstr[] =>
+  WRITING_METHODS.has(method) ? requireMutable(b, object) : [];
+
+/** (#9725) The Boolean of `constant` where the view `object` is on an immutable buffer, else of `mutable`. */
+export const whereImmutable =
+  (b: ObjectStaticBuilders, object: IrValueId, constant: Arm, mutable: Arm): Arm =>
+  (r) => {
+    if (!b.program.objects.immutableBuffers) return mutable(r);
+    const immutable = b.fresh();
+    return [
+      realmCall("js.object.buffer-is-immutable", [object], immutable),
+      b.branch(immutable, constant, mutable, r, BOOLEAN),
+    ];
+  };
 
 /** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
 export interface LengthRead {

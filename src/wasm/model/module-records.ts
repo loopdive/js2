@@ -95,6 +95,13 @@ export interface LiteralStringEqualitySlots {
   readonly hashedString: TypeHandle;
 }
 
+/** The concatenation of a Prepared program for a backend whose texts do not grow in shared data. */
+export interface CopyingConcatSlots {
+  readonly concat: FuncHandle;
+  readonly locals: LocalDef[];
+  readonly body: NeutralInstr[];
+}
+
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore
  * these slots around calls, including exceptional exits. Unscoped writers publish
  * values for subsequent calls and must retain that effect. */
