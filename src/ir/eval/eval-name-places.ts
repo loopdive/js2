@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Where the names live that a literal eval text declares in its caller's variable environment (§19.2.1.3). */
 import { ts } from "../../ts-api.js";
-import { functionBodyBinds, isHiddenBelow } from "../analysis/ast-scope.js";
+import { functionBodyBinds, isHiddenBelow, nameBoundBelow } from "../analysis/ast-scope.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { identifierWritesOf, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { definesOnObjectPrototype, sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
@@ -326,7 +326,10 @@ function namesOutside(
   isPassedOver: (call: ts.CallExpression, name: string) => boolean = onlyDeclares,
 ): boolean {
   const skips = (node: ts.Node) => node === call || (ts.isCallExpression(node) && isPassedOver(node, name));
-  return ts.forEachChild(owner, (child) => findUse(child, owner, name, skips)) !== undefined;
+  // The functions of the body hide what an eval in a parameter declares.
+  const inParameter = ts.findAncestor(call, (node) => ts.isParameter(node) && node.parent === owner);
+  const isHidden = inParameter ? nameBoundBelow : isHiddenBelow;
+  return ts.forEachChild(owner, (child) => findUse(child, owner, name, skips, isHidden)) !== undefined;
 }
 
 /**

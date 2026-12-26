@@ -5,7 +5,7 @@ import { identifierWritesOf, isDeclaredLocalName, isNonReferenceName } from "../
 import { DYNAMIC_CODE_NAMES } from "../../shared/intrinsic-prototype-writes.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
-import { isHiddenBelow, isInitializedAt, lexicalVariableDeclarationOf } from "../analysis/ast-scope.js";
+import { isInitializedAt, lexicalVariableDeclarationOf, nameBoundBelow } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import { evalTextSite, rejectsEvalSite } from "./literal-eval-site.js";
@@ -89,23 +89,25 @@ export const heldString = (node: ts.Node): string | undefined =>
 /**
  * The first node under `node` that may mean a binding `name` of the variable scope `owner` and that `skips` does not
  * pass over: a reference or a declaration no scope inside `owner` binds, a member of the receiver, or a text it runs.
+ * `isHidden`: for a binding of a function's body {@link isHiddenBelow}, which differs from one of its parameters.
  */
 export function findUse(
   node: ts.Node,
   owner: ts.Node,
   name: string,
   skips: (node: ts.Node) => boolean,
+  isHidden = nameBoundBelow,
 ): ts.Node | undefined {
   const isUse = (): boolean => {
     if (ts.isIdentifier(node) && node.text === name) {
-      if (isDeclaredLocalName(node) || !isNonReferenceName(node)) return !isHiddenBelow(node, name, owner);
+      if (isDeclaredLocalName(node) || !isNonReferenceName(node)) return !isHidden(node, name, owner);
       return ts.isPropertyAccessExpression(node.parent) && readsReceiver(node.parent.expression);
     }
     if (codeMayName(node, name, owner)) return true;
     return ts.isStringLiteralLike(node) && readsReceiver(node.parent) && textMayName(node.text, name);
   };
   if (skips(node)) return undefined;
-  return isUse() ? node : ts.forEachChild(node, (child) => findUse(child, owner, name, skips));
+  return isUse() ? node : ts.forEachChild(node, (child) => findUse(child, owner, name, skips, isHidden));
 }
 
 /**

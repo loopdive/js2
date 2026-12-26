@@ -68,6 +68,16 @@ describe("#9754 names that only some texts declare", () => {
   });
 });
 
+describe("#9754 names that code reads before their text declares them", () => {
+  agree({
+    "in a function made before the eval": `
+      function f() { var h = () => x7; try { h(); } catch (e) { print(e.name); } eval("var x7 = 1;"); return h(); }
+      print(f());`,
+    "a function under the name of a \`catch\` parameter": `
+      (function () { try { throw 1; } catch (e) { eval("function e() {}"); print(typeof e); } print(typeof e); })();`,
+  });
+});
+
 describe("#9754 names that code deletes", () => {
   agree({
     "a function that deletes itself": `
