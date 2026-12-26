@@ -9,12 +9,32 @@
  * backtrack frame. The reference VM in `src/codegen/regex/vm.ts` is the
  * executable specification these arms mirror opcode for opcode.
  */
-import { BACKREF_CODE_POINTS, BACKREF_FOLDS } from "../../contracts/regexp-bytecode.js";
+import {
+  I32,
+  add,
+  and,
+  andThen,
+  c,
+  call,
+  eq,
+  eqz,
+  get,
+  if_,
+  inc,
+  mul,
+  or,
+  sel,
+  set,
+  xor,
+} from "./regexp-pattern-compiler/dsl.js";
+import { BACKREF_CODE_POINTS, BACKREF_FOLDS, INSTR_WIDTH, ReOp } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** What the body of `__regex_run` needs from the module it is emitted into. */
 export interface RegExpRunOperands {
+  /** The old emitter opts out to keep its instruction stream byte-identical. */
+  deferBacktrackFrames?: boolean;
   /** `array (mut i32)`: programs, class tables and capture slots. */
   i32ArrayTypeIdx: TypeHandle;
   /** `array (mut i16)`: the subject's code units. */
@@ -37,6 +57,8 @@ export interface RegExpRunOperands {
    * sets, so its gc output stays byte-identical (CLAUDE.md, JS-environment bytes) until that change is approved.
    */
   typedLocalJoins: boolean;
+  /** Defaults to true. The legacy emitter opts out to keep its instruction stream unchanged. */
+  inlineLiteralAssertions?: boolean;
   /**
    * `__regex_linear_safe`, when the target has the linear fallback: a program
    * it accepts returns `REGEXP_RUN_BUDGET_EXHAUSTED` instead of throwing.
@@ -83,6 +105,11 @@ const C1 = 29; // i32 backref left-hand unit (#1912)
 export const INB = 30; // i32 direction-aware in-bounds flag (#1911)
 export const BUDGET = 31; // i32 length-scaled step budget (#3549)
 
+// Only Prepared keeps the most recent alternative in registers. A negative
+// PC means the stack owns every outstanding alternative (PC zero is valid).
+export const PENDING_PC = 32;
+export const PENDING_SP = 33;
+
 /** The declared locals, in index order from `PC`: the same frame as the indices above. */
 export function runLocals(operands: Operands): LocalDef[] {
   const { i32ArrayTypeIdx: i32Arr, frameTypeIdx: frameIdx, frameArrayTypeIdx: frameArrIdx } = operands;
@@ -111,15 +138,56 @@ export function runLocals(operands: Operands): LocalDef[] {
     { name: "c1", type: { kind: "i32" } },
     { name: "inb", type: { kind: "i32" } },
     { name: "budget", type: { kind: "i32" } },
+    ...(operands.deferBacktrackFrames === false
+      ? []
+      : ([
+          { name: "pendingPc", type: { kind: "i32" } },
+          { name: "pendingSp", type: { kind: "i32" } },
+        ] satisfies LocalDef[])),
   ];
 }
 
-// Copy caps -> a fresh array<i32> of length NSLOTS (snapshot).
-// (#3673 round 23) Both halves are guarded on `nSlots > 2`: group-free,
-// scratch-free programs (whole-match slots only) need neither the per-push
-// snapshot allocation nor the restore copy — the snapshot is the shared
-// `capsDummyGlobalIdx` array instead.
-function snapshotCaps(operands: Operands, intoLocal: number): NeutralInstr[] {
+// A popped frame owns its array exclusively. No other live slot can see
+// these writes, and restoreCaps copies only the current program's NSLOTS.
+// Frames without captures hold the zero-length dummy, which never fits.
+function frameStorage(operands: Operands, fresh: NeutralInstr[]): NeutralInstr[] {
+  const { frameTypeIdx, i32ArrayTypeIdx, capsDummyGlobalIdx } = operands;
+  const blockType = { kind: "val", type: { kind: "ref", typeIdx: i32ArrayTypeIdx } } as const;
+  return [
+    { op: "local.get", index: FRAME },
+    { op: "object.is_null" },
+    {
+      op: "if",
+      blockType,
+      then: [{ op: "global.get", index: capsDummyGlobalIdx }],
+      else: [
+        { op: "local.get", index: FRAME },
+        { op: "object.non_null" },
+        { op: "record.get", type: frameTypeIdx, field: 2 },
+        { op: "object.non_null" },
+      ],
+    },
+    { op: "local.tee", index: SNAP },
+    { op: "sequence.length" },
+    { op: "local.get", index: NSLOTS },
+    { op: "i32.ge_u" },
+    {
+      op: "if",
+      blockType,
+      then: [{ op: "local.get", index: SNAP }],
+      else: fresh,
+    },
+  ];
+}
+
+const needsSnapshot = (): NeutralInstr[] => [
+  { op: "local.get", index: NSLOTS },
+  { op: "i32.const", value: 2 },
+  { op: "i32.gt_s" },
+];
+
+// Assertions save their own private snapshot across a recursive VM entry.
+function snapshotCaps(operands: Operands, storage: "frame" | "fresh"): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr, capsDummyGlobalIdx, typedLocalJoins } = operands;
   const copy: NeutralInstr[] = [
     // array.copy(dst=SNAP, dstIdx=0, src=CAPS, srcIdx=0, len=NSLOTS)
@@ -134,29 +202,29 @@ function snapshotCaps(operands: Operands, intoLocal: number): NeutralInstr[] {
     { op: "local.get", index: NSLOTS },
     { op: "sequence.new_default", type: i32Arr },
   ];
-  const guard: NeutralInstr[] = [{ op: "local.get", index: NSLOTS }, { op: "i32.const", value: 2 }, { op: "i32.gt_s" }];
   if (!typedLocalJoins)
     return [
-      ...guard,
+      ...needsSnapshot(),
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [...fresh, { op: "local.set", index: intoLocal }, { op: "local.get", index: intoLocal }, ...copy],
+        then: [...fresh, { op: "local.set", index: SNAP }, { op: "local.get", index: SNAP }, ...copy],
         else: [
           { op: "global.get", index: capsDummyGlobalIdx },
-          { op: "local.set", index: intoLocal },
+          { op: "local.set", index: SNAP },
         ],
       },
     ];
+  const buffer = storage === "frame" ? frameStorage(operands, fresh) : fresh;
   return [
-    ...guard,
+    ...needsSnapshot(),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "ref", typeIdx: i32Arr } },
-      then: [...fresh, { op: "local.tee", index: intoLocal }, ...copy, { op: "local.get", index: intoLocal }],
+      then: [...buffer, { op: "local.tee", index: SNAP }, ...copy, { op: "local.get", index: SNAP }],
       else: [{ op: "global.get", index: capsDummyGlobalIdx }],
     },
-    { op: "local.set", index: intoLocal },
+    { op: "local.set", index: SNAP },
   ];
 }
 
@@ -165,9 +233,7 @@ function snapshotCaps(operands: Operands, intoLocal: number): NeutralInstr[] {
 export function restoreCaps(operands: Operands, fromLocal: number): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr } = operands;
   return [
-    { op: "local.get", index: NSLOTS },
-    { op: "i32.const", value: 2 },
-    { op: "i32.gt_s" },
+    ...needsSnapshot(),
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -464,16 +530,9 @@ function isLineTerm(local: number): NeutralInstr[] {
   ];
 }
 
-export function splitArm(operands: Operands): NeutralInstr[] {
-  // push frame {pc:b, sp, caps:snapshot}; pc = a
-  return [
-    ...growStackIfFull(operands),
-    ...snapshotCaps(operands, SNAP),
-    ...pushFrame(operands),
-    // pc = a
-    { op: "local.get", index: A },
-    { op: "local.set", index: PC },
-  ];
+/** Materialise an alternative before its register pair or its captures are overwritten. */
+export function saveAlternative(operands: Operands, target: number, position: number): NeutralInstr[] {
+  return [...growStackIfFull(operands), ...pushFrame(operands, target, position)];
 }
 
 export function saveArm(operands: Operands): NeutralInstr[] {
@@ -957,61 +1016,45 @@ export function backrefArm(operands: Operands): NeutralInstr[] {
   ];
 }
 
-/** LOOKAROUND (#1911): operand a = sub-program entry pc, b = bit0 negated |
- *  bit1 behind. Mirrors the LOOKAROUND arm in regex/vm.ts: snapshot caps,
- *  recursively run the sub-program at sp (dir = behind ? -1 : +1, same caps
- *  array — the Wasm VM mutates in place), then keep the sub's captures only
- *  on a positive success; every other outcome restores the snapshot. The
- *  recursion is what makes the assertion atomic. */
-export function lookaroundArm(operands: Operands): NeutralInstr[] {
-  const { runFuncIdx: funcIdx } = operands;
+/** Read a program word relative to a VM instruction index. */
+export function readProg(type: TypeHandle, offset: number, pc = PC): NeutralInstr[] {
+  const base = mul(get(pc), c(INSTR_WIDTH));
+  return [...get(PROG), ...(offset ? add(base, c(offset)) : base), { op: "sequence.get", type }];
+}
+
+/** The assertion chooses its own direction, independent of its parent. */
+const lookBehind = (): NeutralInstr[] => and(get(B), c(2));
+const negatedAssertion = (): NeutralInstr[] => and(get(B), c(1));
+
+/** A private stack makes the assertion atomic. Only positive success keeps sub-captures. */
+function recursiveLookaround(operands: Operands): NeutralInstr[] {
+  const args = [PROG, CTAB, NSLOTS, SDATA, SOFF, SLEN, SP, CAPS, A].map(get);
+  const direction = sel(I32, lookBehind(), c(-1), c(1));
   return [
-    ...snapshotCaps(operands, SNAP),
-    // ok = __regex_run(prog, ctab, nslots, sdata, soff, slen, sp, caps,
-    //                  subPc=a, dir = (b&2) ? -1 : 1)
-    { op: "local.get", index: PROG },
-    { op: "local.get", index: CTAB },
-    { op: "local.get", index: NSLOTS },
-    { op: "local.get", index: SDATA },
-    { op: "local.get", index: SOFF },
-    { op: "local.get", index: SLEN },
-    { op: "local.get", index: SP },
-    { op: "local.get", index: CAPS },
-    { op: "local.get", index: A },
-    { op: "local.get", index: B },
-    { op: "i32.const", value: 2 },
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "i32.const", value: -1 }],
-      else: [{ op: "i32.const", value: 1 }],
-    },
-    { op: "call", funcIdx },
-    { op: "local.set", index: TMPI },
-    // matched = ok ^ negated
-    { op: "local.get", index: TMPI },
-    { op: "local.get", index: B },
-    { op: "i32.const", value: 1 },
-    { op: "i32.and" },
-    { op: "i32.xor" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        // negated success never keeps sub-captures (§22.2.2.4).
-        { op: "local.get", index: B },
-        { op: "i32.const", value: 1 },
-        { op: "i32.and" },
-        { op: "if", blockType: { kind: "empty" }, then: restoreCaps(operands, SNAP) },
-        { op: "local.get", index: PC },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: PC },
-      ],
-      else: [...restoreCaps(operands, SNAP), { op: "i32.const", value: 1 }, { op: "local.set", index: FAILED }],
-    },
+    ...snapshotCaps(operands, "fresh"),
+    ...set(TMPI, call(operands.runFuncIdx, ...args, direction)),
+    ...if_(
+      xor(get(TMPI), negatedAssertion()),
+      [...if_(negatedAssertion(), restoreCaps(operands, SNAP)), ...inc(PC)],
+      [...restoreCaps(operands, SNAP), ...set(FAILED, c(1))],
+    ),
   ];
+}
+
+/** An exact CHAR miss decides even a long assertion before any capture can
+ * change. A hit decides it only before MATCH. Otherwise recurse from the
+ * original position with the full step budget. */
+export function lookaroundArm(operands: Operands): NeutralInstr[] {
+  const fallback = recursiveLookaround(operands);
+  if (operands.inlineLiteralAssertions === false) return fallback;
+  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
+  // A CHAR operand is a UTF-16 code unit, never neighbourUnit's -1 sentinel.
+  const unit = sel(I32, lookBehind(), neighbourUnit(operands, false), neighbourUnit(operands, true));
+  const decided = andThen(eq(word(0), c(ReOp.CHAR)), [
+    ...set(TMPI, eq(unit, word(1))),
+    ...or(eqz(get(TMPI)), eq(word(INSTR_WIDTH), c(ReOp.MATCH))),
+  ]);
+  return if_(decided, if_(xor(get(TMPI), negatedAssertion()), inc(PC), set(FAILED, c(1))), fallback);
 }
 
 // Grow STACK if TOP == CAP_USED: double capacity, array.copy old -> new.
@@ -1049,8 +1092,8 @@ function growStackIfFull(operands: Operands): NeutralInstr[] {
 }
 
 /**
- * The `__regex_run` SPLIT push: store `{pc: b, sp, caps: snap}` at `stack[top]`
- * and bump `top`.
+ * Store `{pc: target, sp: position, caps: snap}` at `stack[top]` and bump
+ * `top`. On a delayed push, B and SP may already belong to a later step.
  *
  * With frame reuse on, a slot that already holds a frame from an earlier push
  * — of this run OR, thanks to the #3673 round 22 stack pool, of a previous one
@@ -1061,11 +1104,11 @@ function growStackIfFull(operands: Operands): NeutralInstr[] {
  * on growth preserves index identity; the freshly grown tail is null and falls
  * to the allocating arm.
  */
-function pushFrame(operands: Operands): NeutralInstr[] {
+function pushFrame(operands: Operands, target: number, position: number): NeutralInstr[] {
   const { frameTypeIdx: frameIdx, frameArrayTypeIdx: frameArrIdx, reuseFrames } = operands;
   const allocate: NeutralInstr[] = [
-    { op: "local.get", index: B },
-    { op: "local.get", index: SP },
+    { op: "local.get", index: target },
+    { op: "local.get", index: position },
     { op: "local.get", index: SNAP },
     { op: "record.new", type: frameIdx },
     { op: "local.set", index: FRAME },
@@ -1080,12 +1123,24 @@ function pushFrame(operands: Operands): NeutralInstr[] {
     { op: "i32.add" },
     { op: "local.set", index: TOP },
   ];
-  if (!reuseFrames) return [...allocate, ...bump];
-  return [
+  if (!reuseFrames) return [...snapshotCaps(operands, "fresh"), ...allocate, ...bump];
+  const slot: NeutralInstr[] = [
     { op: "local.get", index: STACK },
     { op: "local.get", index: TOP },
     { op: "sequence.get", type: frameArrIdx },
-    { op: "local.tee", index: FRAME },
+  ];
+  // Keep the legacy module's ordering. Prepared reads the inactive slot
+  // before the copy so the same lookup serves the buffer and the frame.
+  const snapshot: NeutralInstr[] = operands.typedLocalJoins
+    ? [
+        ...slot,
+        { op: "local.set", index: FRAME },
+        ...snapshotCaps(operands, "frame"),
+        { op: "local.get", index: FRAME },
+      ]
+    : [...snapshotCaps(operands, "fresh"), ...slot, { op: "local.tee", index: FRAME }];
+  return [
+    ...snapshot,
     { op: "object.is_null" },
     {
       op: "if",
@@ -1095,11 +1150,11 @@ function pushFrame(operands: Operands): NeutralInstr[] {
         // Already in the slot at this index — rewrite the three fields.
         { op: "local.get", index: FRAME },
         { op: "object.non_null" },
-        { op: "local.get", index: B },
+        { op: "local.get", index: target },
         { op: "record.set", type: frameIdx, field: 0 },
         { op: "local.get", index: FRAME },
         { op: "object.non_null" },
-        { op: "local.get", index: SP },
+        { op: "local.get", index: position },
         { op: "record.set", type: frameIdx, field: 1 },
         { op: "local.get", index: FRAME },
         { op: "object.non_null" },

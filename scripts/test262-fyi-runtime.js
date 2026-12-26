@@ -10,11 +10,15 @@ var print = function (value) {
 
 var $262 = {
   global: globalThis,
-  // Host-provided identity sentinel used by IsHTMLDDA feature tests. This
-  // object preserves the non-undefined identity required by destructuring and
-  // nullish tests; compiler support for the full falsy/typeof/equality
-  // [[IsHTMLDDA]] semantics remains a separate language-feature concern.
-  IsHTMLDDA: function () {},
+  // (#9722) The object with the [[IsHTMLDDA]] internal slot: a call of it without
+  // arguments, or with an empty string, answers null. Where the program reads it,
+  // the standalone compiler has the private entry give the slot to the realm's one
+  // function, and folds the `typeof` (`src/ir/realm/undefined-emulation-entry.ts`).
+  // A getter: a program that does not read it carries nothing of it. An arrow
+  // function has no `prototype`, as the object has none.
+  get IsHTMLDDA() {
+    return typeof __js2wasm_emulates_undefined === "function" ? __js2wasm_emulates_undefined(() => null) : () => null;
+  },
   // createRealm's comments stand here, outside its body: a program holds the
   // source text of every function it keeps (Function.prototype.toString).
   //
@@ -118,26 +122,21 @@ var $262 = {
   },
   gc: function () {},
   detachArrayBuffer: function (buffer) {
-    if (typeof structuredClone !== "function") {
-      // Standalone/WASI have no host `structuredClone`. The Prepared compiler
-      // recognizes the private host entry below as DetachArrayBuffer. The
-      // legacy pipeline has no such entry: its native ArrayBuffer
-      // representation observes the marker as a detached backing store
-      // (`tryCompileStandaloneDetachedWrite`).
-      try {
-        __js2wasm_detach_array_buffer(buffer);
-      } catch (error) {
-        if (
-          !(error instanceof ReferenceError) ||
-          typeof error.message !== "string" ||
-          error.message.indexOf("__js2wasm_detach_array_buffer") === -1
-        ) {
-          throw error;
-        }
-        buffer.__detached__ = true;
+    // The Prepared compiler recognizes the private entry below as DetachArrayBuffer. The legacy pipeline has no such
+    // entry: its native ArrayBuffer representation observes the marker as a detached backing store
+    // (`tryCompileStandaloneDetachedWrite`). `structuredClone` must not be named here: every test would then get the
+    // part of the web library that defines it (#9703).
+    try {
+      __js2wasm_detach_array_buffer(buffer);
+    } catch (error) {
+      if (
+        !(error instanceof ReferenceError) ||
+        typeof error.message !== "string" ||
+        error.message.indexOf("__js2wasm_detach_array_buffer") === -1
+      ) {
+        throw error;
       }
-      return;
+      buffer.__detached__ = true;
     }
-    structuredClone(buffer, { transfer: [buffer] });
   },
 };

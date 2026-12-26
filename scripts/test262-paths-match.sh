@@ -148,12 +148,12 @@ classify_test262_path() {
     scripts/test262-edition-ratchet.ts | scripts/test262-edition-ratchet-baseline.json | scripts/test262-edition-verdict.sh | scripts/test262-rerun-paths.sh | scripts/test262-blame-queue-entry.mjs | scripts/build-test262-bundles.sh | scripts/test262-run-shard.sh | scripts/test262-evergreen.ts | scripts/test262-post-merge-alarm.mjs | scripts/lib/test262-timeout-watch.mjs | .github/actions/test262-runner-setup/action.yml) echo standalone ;;
     scripts/test262-worker.mjs) echo both ;;
     # (#8908) The libraries the worker hands to the prepared IR path.
-    scripts/test262-realm-libraries.mjs | scripts/test262-whole-library.mjs | scripts/lib/temporal-library.mjs) echo standalone ;;
+    scripts/test262-whole-library.mjs | scripts/lib/temporal-library.mjs) echo standalone ;;
     tests/test262-chunk*.test.ts) echo both ;;
     tests/test262-runner.ts) echo both ;;
     tests/test262-categories.ts) echo both ;;
     tests/test262-scope-classification.test.ts) echo both ;;
-    tests/test262-shared.ts) echo both ;;
+    tests/test262-shared.ts | tests/test262-recorder.ts) echo both ;;
     # Any FUTURE weight-map variant we have not classified above stays `both`
     # (#1953) rather than silently falling through to "irrelevant".
     tests/test262-slow-tests*.json) echo both ;;

@@ -226,10 +226,9 @@ function installParentProbe(
     ...suffix.slice(mapAt, -1),
     { ...read, body: [...read.body.slice(0, -4), get(eligible), remember, entry, nonnull, current, ret] },
   ];
-  const [singleton, bagRead, save, object, notObject, noObject, bag, asBag, bagFlags, mask, masked, exotic] =
-    suffix.slice(0, mapAt);
+  const [singleton, bagRead, save, object, notObject, noObject] = suffix.slice(0, mapAt);
   if (
-    mapAt !== 12 ||
+    mapAt !== 6 ||
     singleton?.op !== "global.get" ||
     bagRead?.op !== "record.get" ||
     bagRead.field !== CLOSURE_BAG_FIELD_IDX ||
@@ -238,15 +237,7 @@ function installParentProbe(
     object?.op !== "object.is" ||
     object.type !== slots.object ||
     notObject?.op !== "i32.eqz" ||
-    !isMiss(noObject) ||
-    !isGet(bag, base.index) ||
-    asBag?.op !== "object.as" ||
-    asBag.nullable ||
-    asBag.type !== slots.object ||
-    !objectField(bagFlags, slots, OBJECT_FIELD.flags) ||
-    mask?.op !== "i32.const" ||
-    masked?.op !== "i32.and" ||
-    !isMiss(exotic)
+    !isMiss(noObject)
   )
     return { slow };
   // Publication stores the proven parent before the cell, and retirement
@@ -282,11 +273,6 @@ function installParentProbe(
     set(parentOwner),
     ...sameParent,
     eqz,
-    miss,
-    get(parentOwner),
-    bagFlags!,
-    mask,
-    masked,
     miss,
     ...maskOwnDataEntryFlags(slots.propEntry, parentEntry),
     miss,
@@ -421,13 +407,11 @@ export function installSourceClosureCallProof(
   const bagChecks = prefix.slice(bagRead + 2);
   const sourceFlags: NeutralInstr[] = [];
   let at = 3;
-  let previousMask: { index: number; value: number } | undefined;
   while (at < bagChecks.length) {
     const [base, type, field, mask, masked, decline] = bagChecks.slice(at, at + 6);
     if (!isGet(base, bag)) break;
     if (type?.op === "object.is" && isMiss(field)) {
       sourceFlags.push(base, type, field!);
-      previousMask = undefined;
       at += 3;
     } else if (
       type?.op === "object.as" &&
@@ -438,13 +422,7 @@ export function installSourceClosureCallProof(
       masked?.op === "i32.and" &&
       isMiss(decline)
     ) {
-      if (previousMask) {
-        previousMask.value |= mask.value;
-        sourceFlags[previousMask.index] = { ...mask, value: previousMask.value };
-      } else {
-        previousMask = { index: sourceFlags.length + 3, value: mask.value };
-        sourceFlags.push(base, type, field!, mask, masked, decline!);
-      }
+      sourceFlags.push(base, type, field!, mask, masked, decline!);
       at += 6;
     } else break;
   }

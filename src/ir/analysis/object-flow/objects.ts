@@ -73,7 +73,7 @@ const spells = (key: Key, name: string): boolean =>
 export type Accessor = "get" | "set";
 
 /** How a property is read or written: `run` calls the accessors found on the way. */
-type Run = (accessor: Known) => Known;
+export type Run = (accessor: Known) => Known;
 
 /** The arguments of a call: those with a known position, and the rest behind a spread. */
 export interface Arguments {
@@ -122,6 +122,7 @@ export interface Progress {
   readonly growth: Growth;
   readonly clock: Clock;
   readonly audit?: Audit;
+  readonly outside: { readonly builtIns?: AbstractObject };
 }
 
 /** Where an object comes from. */
@@ -209,6 +210,10 @@ export class AbstractObject {
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === INDEX ? this.elements : this.#others).add(value);
+    this.runSetters(key, run);
+  }
+
+  runSetters(key: Key, run: Run): void {
     for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
   }
 
@@ -237,7 +242,7 @@ export class AbstractObject {
     this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
   }
 
-  /** The property is there from the start, so a read does not give undefined. */
+  /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
   always(name: string): void {
     if (this.#always.has(name)) return;
     this.#always.add(name);
@@ -344,12 +349,14 @@ export class AbstractObject {
     this.#state.read();
     // What only later statements store is not there yet, also where the constructor seems never to come to its end.
     const isStarted = this.#start === "all" ? this.#properties.current(name, false).length > 0 : this.#start?.has(name);
+    const isDefined = this.#always.has(name);
     if (
-      !(this.#always.has(name) || isStarted || this.#isSettled(name)) ||
+      !(isDefined || isStarted || this.#isSettled(name)) ||
       this.isRemoved(name) ||
       this.#anyHandedOut?.isRemoved(name)
     )
       return false;
+    if (isDefined) return true;
     // A store runs an inherited accessor instead of creating the property.
     return ![...this.chain()].some((above) => above !== this && above.isFixed(name));
   }
@@ -391,12 +398,13 @@ export class AbstractObject {
     found.add(this.#others);
     if (isIndex(key)) found.add(this.elements);
     if (key === ANY) found.add(this.shape.unspelled?.() ?? NONE);
-    this.#anyHandedOut?.read(key, run, found, NONE, seen);
+    const others = this.isBuiltIn ? this.progress.outside.builtIns : this.#anyHandedOut;
+    others?.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.isAlways(key)) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
-      return;
+      if (!this.isRemoved(key as string) && !others?.isRemoved(key as string)) return;
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
@@ -412,6 +420,15 @@ export class AbstractObject {
     );
   }
 
+  /** What a read of `name` can find that the file stored, and not the language. */
+  added(name: string): Known {
+    const { builtIns } = this.progress.outside;
+    const places = [...this.chain()].flatMap((each) => (each.isBuiltIn && builtIns ? [each, builtIns] : [each]));
+    return join(
+      ...places.flatMap((each) => [...each.#held(name), each.#others, ...each.#found(each.#accessors.get, name)]),
+    );
+  }
+
   /** The object and those it inherits from. */
   chain(found = new Set<AbstractObject>()): ReadonlySet<AbstractObject> {
     if (found.has(this)) return found;
@@ -420,6 +437,22 @@ export class AbstractObject {
     this.#anyHandedOut?.chain(found);
     for (const prototype of objectsOf(this.prototypes)) prototype.chain(found);
     return found;
+  }
+
+  /** The getter that is all the object ever has under `name`. */
+  onlyGetter(name: string): AbstractObject | undefined {
+    const { get, set } = this.#accessors;
+    const { types, open } = join(...this.#found(get, name));
+    const [getter, ...others] = types;
+    const stored = join(this.#properties.get(name) ?? NONE, this.#others);
+    const isStored = stored.types.size > 0 || stored.open !== undefined;
+    const isAlone = !open && others.length === 0 && this.#found(set, name).length === 0 && !isStored;
+    return isAlone && typeof getter === "object" ? getter : undefined;
+  }
+
+  /** The names it has accessors under, with "" for one that the file does not spell. */
+  accessorNames(): ReadonlySet<string> {
+    return new Set([...this.#accessors.get.keys(), ...this.#accessors.set.keys()]);
   }
 
   accessors(accessor: Accessor): Known {

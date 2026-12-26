@@ -23,6 +23,7 @@ import {
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
+import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
 import {
   regExpGlobalBody,
@@ -361,7 +362,15 @@ export function reserveNativeRealmRegExpMatch(
   if (!text) throw new Error("native RegExp matcher requires UTF-16 storage");
   // A pattern made at run time may need the linear search; a literal's program tells.
   const linearSearch = regexp.construct !== undefined || literals.programs.some(mayNeedLinearSearch);
-  const vm = reserveNativeStaticRegExpVm(tx, key, text, words, literals.programs, linearSearch);
+  const vm = reserveNativeStaticRegExpVm(
+    tx,
+    key,
+    text,
+    words,
+    literals.programs,
+    linearSearch,
+    regexp.construct === undefined,
+  );
   const EXT = { kind: "externref" } as const;
   const I32 = { kind: "i32" } as const;
   const matchSignature = (result: ValType) => ({ params: [EXT, EXT, { kind: "f64" } as const], results: [result] });
@@ -518,12 +527,7 @@ export function reserveNativeRealmRegExpMatch(
   }
   /** The flat string of the string parameter `index`. */
   function flat(index: number): NeutralInstr[] {
-    return [
-      { op: "local.get", index },
-      { op: "value.to_object" },
-      { op: "object.as", type: layout.anyStrTypeIdx },
-      { op: "call", funcIdx: flatten.flatten.handle },
-    ];
+    return flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle, index);
   }
   /**
    * One realm function of `parameters` parameters: brand cast and flatten, then `tail`, which places the shared

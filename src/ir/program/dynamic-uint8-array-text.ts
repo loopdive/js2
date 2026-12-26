@@ -23,7 +23,7 @@ import { NATIVE_STRING_MAX_LENGTH, STRING_TOO_LONG } from "../../shared/contract
 import type { IrType } from "../core/types.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
-import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
+import { arrayLength, requireInBounds, requireWriteAccess } from "./dynamic-array-like.js";
 import { incompatibleReceiver, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -175,7 +175,8 @@ function whereString(b: ObjectStaticBuilders, instr: IrInstr, text: IrValueId | 
 
 /**
  * ValidateUint8Array (§23.3.2) of the receiver of `call` to `method`, then `whole`: RequireInternalSlot
- * ([[TypedArrayName]]) and the TypeError where the name is not "Uint8Array".
+ * ([[TypedArrayName]]), the TypeError where the name is not "Uint8Array" and (#9725) for a method that writes, where its
+ * buffer is immutable.
  */
 function validateUint8Array(
   b: ObjectStaticBuilders,
@@ -185,13 +186,14 @@ function validateUint8Array(
   result: IrValueId,
 ): IrInstr[] {
   const other: Arm = (r) => typeErrorAnswer(b, call.instr, incompatibleReceiver("Uint8Array", method), r);
+  const valid: Arm = (r) => [...requireWriteAccess(b, call.receiver, method), ...whole(r)];
   const uint8Array: Arm = (r) => {
     const [element, uint8, same] = [b.fresh(), b.fresh(), b.fresh()];
     return [
       realmCall("js.object.typed-array-element", [call.receiver], element),
       i32Const(UINT8, uint8),
       booleanOf("i32.eq", element, uint8, same),
-      b.branch(same, whole, other, r, CARRIER),
+      b.branch(same, valid, other, r, CARRIER),
     ];
   };
   return requireReceiverBrand(b, call, REALM_BRAND.typedArray, "Uint8Array", method, uint8Array, result);

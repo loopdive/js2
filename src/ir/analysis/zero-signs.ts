@@ -182,10 +182,11 @@ export class ProgramZeros {
   private readonly told = new Set<PlaceKey>();
   private readonly functions = new Map<IrFunction, FunctionZeros>();
 
-  /** `known` are those of the `functions` of a program that run by its own calls only. */
+  /** `known` are those of the `functions` of a program that run by its own calls only. The host reads the places `ofHost`. */
   constructor(
     functions: readonly IrFunction[],
     private readonly known: KnownFunctions,
+    ofHost: ReadonlySet<PlaceKey>,
   ) {
     const writers = new Map<PlaceKey, FunctionZeros[]>();
     const waiting: PlaceKey[] = [];
@@ -204,6 +205,7 @@ export class ProgramZeros {
       }
     }
     for (const zeros of this.functions.values()) zeros.tellUses();
+    ofHost.forEach(tellPlace);
     for (let place = waiting.pop(); place !== undefined; place = waiting.pop())
       for (const writer of writers.get(place) ?? []) writer.tellWrites(place);
   }
