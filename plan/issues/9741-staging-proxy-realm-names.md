@@ -32,11 +32,11 @@ belong to `claude/es2015-last-nine` (issue 9401's follow-up), which this work do
 1. **Texts of another realm** (`src/ir/realm/`). `realm-code-text.ts` keeps the function that holds the texts;
    `realm-eval-code.ts` writes one text of an `eval` (function declarations, names that the Script binds inside of
    functions), `realm-script-names.ts` finds the Script's names. The function's texts of `new other.Function` use the
-   helpers of `src/ir/eval/function-site-texts.ts` instead of a copy. A program of one realm gets the function too where
-   it calls `Reflect.construct(Function, …)`.
+   helpers of `src/ir/eval/function-site-texts.ts` instead of a copy. The trial run (issue 9734) follows
+   `Reflect.construct(Function, …)`, so a program of one realm has code for its texts.
 2. **Species.** ArraySpeciesCreate constructs a built-in species with the shared construction (`constructShared`).
-3. **`__proto__: value` in a literal.** The helper answers the literal: where the prototype is a function or a proxy, the
-   object that links to it (`linkedObject`).
+3. **`__proto__: value` in a literal**, a function or a proxy: solved by issue 9722 meanwhile, whose mechanism stays; this
+   work's own is dropped and its tests are kept.
 4. **Own-key lists.** The kernel alone refuses a built-in whose keys the realm does not hold, Object.prototype and
    Function.prototype too (`partialOwnKeyRows`). The front end's identity tests before each list go away.
 5. **Names.** A parameter's default names its anonymous function; `__proto__: function () {}` does not. A built-in's
@@ -49,10 +49,11 @@ it changes; no function or file goes past its size budget without a grant.
 
 ## Result
 
-Measured 2026-12-26, standalone IR path, `prepared-census.mts --harness real`, merged with main 21ceba4b1:
+Measured 2026-12-26, standalone IR path, `prepared-census.mts --harness real`, merged with main 38b896af5:
 
-- 23 of the 33 files pass; four of the others are those of issue 9723. One more, `Proxy/revoked-get-function-realm-typeerror.js`, runs to its end but takes 65 s to
-  compile, over the census's limit.
+- 25 of the 33 files pass, `Reflect/defineProperty.js` by issue 9722. One of them,
+  `Proxy/revoked-get-function-realm-typeerror.js`, takes 65 s to compile, over the census's limit. Four of the others
+  are those of issue 9723.
 - 189 of the 195 files with the feature `cross-realm` pass, the same as before.
 - 801 of the 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes. The other four turn a value that may
   be a function into a string or a number, and hold the names of built-ins now: 445 and 585 grow by 2.0 kB (4 %), 582
@@ -60,11 +61,11 @@ Measured 2026-12-26, standalone IR path, `prepared-census.mts --harness real`, m
 
 What still stops, never with a wrong answer:
 
-- `Reflect/defineProperty.js`: `$262.IsHTMLDDA` has to be falsy.
 - `Proxy/global-receiver.js`, `Proxy/proxy-proto-lazy-props.js`, `extensions/regress-469625-01.js`: a proxy as the
   prototype of the global object, an `arguments` object or `Array.prototype`. They build on issue 9723.
 - `TypedArray/from_realms.js`: needs the names of the second global object by a computed key (issue 9730).
-- A literal with a method that uses `super` and a function or a proxy as `__proto__`.
+- A text given to `Function` through a value or by `Reflect.construct` in a Script with a class declaration of its own
+  (issue 7842's refusal; the same on main).
 - A text for another realm with a function that calls itself, or that reads a name of the Script in a function, where the
   Script may replace or delete such a name by a key that it does not spell.
 - `String` as the species of an array; a `for-in` over a parameter without a type that holds a number.
