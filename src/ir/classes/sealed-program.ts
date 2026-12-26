@@ -82,26 +82,37 @@ export interface SealedProgramStorage {
   readonly sourceMapRequest: object | undefined;
 }
 
+export interface ProgramObjectFacts {
+  /** Only where structs are worth it. */
+  readonly sealedFacts?: SealedFacts;
+  /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
+  readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
+}
+
 /**
- * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. `sourceFiles` stand in
+ * What is known of the objects that the program's constructors make; empty where it has none. `sourceFiles` stand in
  * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
  * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
  */
-export function sealedProgramFacts(
+export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
   input: Pick<
     IrProgramSourceInput,
     "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
   >,
   exports: ModuleExports,
-): SealedFacts | undefined {
-  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, prefer } = input;
+): ProgramObjectFacts {
+  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy, prefer } = input;
   const entry = entrySource ?? ownSources(sourceFiles)[0];
-  if (!nativeDynamicLane(input.policy) || libraryRole || !entry) return undefined;
+  if (!nativeDynamicLane(policy) || libraryRole || !entry) return {};
   const program = { sourceFiles, entry, isScript: entrySourceGoal === "script", guardsKeys, prefer };
   const known = programTypes(program, checker, exports);
-  const facts = known && sealedFacts(known.types);
-  return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
+  if (!known) return {};
+  const facts = sealedFacts(known.types);
+  return {
+    sealedFacts: facts.areWorthStructs ? facts : undefined,
+    temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
+  };
 }
 
 /** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */
