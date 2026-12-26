@@ -296,6 +296,8 @@ export interface CompileResult {
   regExpModule?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
+  /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
+  linear?: CompileResult;
   /** WAT text representation (debug) */
   wat: string;
   /** TypeScript declaration file for exports and imports */
@@ -552,6 +554,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
+  /**
+   * (#9824) Compile for linear memory as well: {@link CompileResult.linear}. The two share all work up to the target's
+   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript. Only on the
+   * IR path, with target "standalone".
+   */
+  besideLinear?: boolean;
   /**
    * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
    * the IR path lacks, such as WIT or the page's `document`, is an error that names it. With `true` only an
@@ -1296,7 +1304,9 @@ async function onChosenPath(
 ): Promise<CompileResult> {
   if (!usesIrPath(options)) return withImportObject(refusedOnDirectPath(program.files) ?? (await direct()));
   const { compileOnIrPath } = await import("./ir-option/compile.js"); // The direct path needs nothing of it.
-  return withImportObject(await compileOnIrPath(program, options ?? {}));
+  const result = await compileOnIrPath(program, options ?? {});
+  if (result.linear) withImportObject(result.linear);
+  return withImportObject(result);
 }
 
 /**
