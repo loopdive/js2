@@ -15,6 +15,12 @@ import type { MemberSite } from "./sealed-members.js";
 import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed, nullishTest, numberOf } from "./sealed-values.js";
 
+/** The index that the access spells, or (#9495) that a part of a pattern has by its place; -1 for any other. */
+function spelledIndex(access: ts.Node): number {
+  if (ts.isBindingElement(access)) return (access.parent.elements as ts.NodeArray<ts.Node>).indexOf(access);
+  return ts.isElementAccessExpression(access) ? (i32LiteralValue(access.argumentExpression) ?? -1) : -1;
+}
+
 /** An access where every value besides null and undefined is such an array: `a[key]`, or `a.length`. */
 export class ProvenArrayMember implements MemberSite {
   readonly #isLength: boolean;
@@ -27,7 +33,7 @@ export class ProvenArrayMember implements MemberSite {
     private readonly shapes: SealedShapes,
   ) {
     this.#isLength = ts.isPropertyAccessExpression(access);
-    const index = ts.isElementAccessExpression(access) ? (i32LiteralValue(access.argumentExpression) ?? -1) : -1;
+    const index = spelledIndex(access);
     this.#presentIndex = index >= 0 && index < array.leastLength ? index : undefined;
   }
 

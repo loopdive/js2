@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9600) The functions a program's sites share per property name: a method's call whose name a built-in has too
- * (`list.slice(from, to)`, one function per argument count), and a named member's read and write off a receiver that is
- * no ordinary object. A site holds every kind its receiver may have, and a call each built-in's algorithm, which was
+ * (`list.slice(from, to)`, one function per argument count), and a named member's read off a receiver that is no
+ * ordinary object. A site holds every kind its receiver may have, and a call each built-in's algorithm, which was
  * most of a large bundle's code. Only the names a program uses often have such functions (`objects/names-used-often.ts`).
  */
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall, realmConstructorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -17,8 +17,6 @@ import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 const PARAMETERS = {
   call: ["receiver", "callee"],
   read: ["receiver"],
-  write_throw: ["receiver", "value"],
-  write_ignore: ["receiver", "value"],
 } as const;
 
 /** What a shared function does: the access, its property name and a call's argument count. */
@@ -28,7 +26,7 @@ export interface NamedAccess {
   readonly arity?: number;
 }
 
-const HELPER = /^__ir_named_(call|read|write_throw|write_ignore):(\d+):(.*)$/s;
+const HELPER = /^__ir_named_(call|read):(\d+):(.*)$/s;
 
 /** The call at the site `instr` of the shared function of `access` on `args`, into `result`. */
 export const sharedNamedCall = (
@@ -36,7 +34,7 @@ export const sharedNamedCall = (
   { access, name, arity = 0 }: NamedAccess,
   args: readonly IrValueId[],
   result: IrValueId,
-): IrInstr => sharedCall(instr, `__ir_named_${access}:${arity}:${name}`, args, result, CARRIER);
+): IrInstrCall => sharedCall(instr, `__ir_named_${access}:${arity}:${name}`, args, result, CARRIER);
 
 /** The access whose shared function the helper `symbol` names, if it names one. */
 export function namedAccessOfHelper(symbol: string): Required<NamedAccess> | undefined {
@@ -55,8 +53,8 @@ export function sharedNamedAccess(symbol: string): SharedFunction | undefined {
 }
 
 /**
- * (#9600) Whether a site leaves the receivers of an access by `name` that are no ordinary object to a shared function:
- * where one may be a proxy, the read base and the [[Set]] that keep a site short elsewhere do not apply. What the site
+ * (#9600) Whether a site leaves the receivers of a read or a call of `name` that are no ordinary object to a shared function:
+ * where one may be a proxy, the read base that keeps a read short elsewhere does not apply. What the site
  * knows of a built-in constructor is shorter still.
  */
 export const sharesNamed = (b: MemberAccessBuilders, recv: IrValueId, name: string): boolean => {
@@ -66,23 +64,20 @@ export const sharesNamed = (b: MemberAccessBuilders, recv: IrValueId, name: stri
 };
 
 /**
- * `ordinary` where the receiver is an ordinary object, else the shared function of `access` on `args`. An object made
- * ordinary and linked to a proxy is of the proxy kind and keeps the ordinary carrier, so that kind is asked first
- * ({@link madeObjectKinds}).
+ * `ordinary` where the receiver is an ordinary object, else `other`. An object made ordinary and linked to a proxy is of
+ * the proxy kind and keeps the ordinary carrier, so that kind is asked first ({@link madeObjectKinds}).
  */
-export function ordinaryOrShared(
+export function ordinaryOr(
   b: MemberAccessBuilders,
-  instr: Pick<IrInstr, "site"> & { readonly recv: IrValueId },
-  access: NamedAccess,
-  args: readonly IrValueId[],
-  result: IrValueId,
+  { recv }: { readonly recv: IrValueId },
   ordinary: Arm,
+  other: Arm,
+  result: IrValueId,
 ): IrInstr[] {
-  const shared: Arm = (r) => [sharedNamedCall(instr, access, args, r)];
   const where = (test: "is-ordinary-carrier" | "is-proxy", then: Arm, otherwise: Arm): Arm => {
     const holds = b.fresh();
-    return (r) => [realmCall(`js.object.${test}`, [instr.recv], holds), b.branch(holds, then, otherwise, r, b.carrier)];
+    return (r) => [realmCall(`js.object.${test}`, [recv], holds), b.branch(holds, then, otherwise, r, b.carrier)];
   };
-  const byCarrier = where("is-ordinary-carrier", ordinary, shared);
-  return (madeObjectKinds(b).includes("proxy") ? where("is-proxy", shared, byCarrier) : byCarrier)(result);
+  const byCarrier = where("is-ordinary-carrier", ordinary, other);
+  return (madeObjectKinds(b).includes("proxy") ? where("is-proxy", other, byCarrier) : byCarrier)(result);
 }

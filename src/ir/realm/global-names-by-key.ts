@@ -8,17 +8,25 @@
  *
  * The realm stores these on its global object, (#8762) and the built-ins the program writes, but (#8897) not a name the
  * Script declares: its property is the declaration's. For any other name the set decides coverage, not correctness: a
- * name it misses (a parameter that takes the object, a composed name) is not stored, so an access of it still stops at
- * the object's named row (`unmodelled:%GlobalObject%`, which names the object, not the key). Which names the program
- * writes or declares, and which a bare reference reads from the object, is `builtin-global-binding.ts`'s answer.
+ * name it misses (one a method's parameter takes the object for, one composed of parts) is not stored, so an access of
+ * it still stops at the object's named row (`unmodelled:%GlobalObject%`, which names the object, not the key). Which
+ * names the program writes or declares, and which a bare reference reads from the object, is
+ * `builtin-global-binding.ts`'s answer.
  * (#8897) `script-function-properties.ts` asks the same scan for a Script's own functions.
  *
  * (#8781) The other realms of a program that makes some are copies of its own, so its realm also stores the names
  * another realm's global object may be asked for ({@link namesOfOtherRealms}).
  */
-import { namedValue, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  isPlainAssignmentTarget,
+  namedValue,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
+import { answeringOperands } from "../analysis/carrier-expression.js";
+import { isSymbolKeyed } from "../classes/fnctor-graph-model.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { HELD_GLOBALS } from "../program/builtin-prototype-keys.js";
@@ -76,6 +84,40 @@ export function askedMemberKey(node: ts.Node): SpelledKeys | undefined {
   return spellsGlobalObject(object) && !isScriptThis(object) && !asksItsObject(node) ? undefined : memberKey(node);
 }
 
+/**
+ * (#9730) The keys of a member access by a key the program computes (`this[names[i]]`, `globalThis[type.name]`): any
+ * name the `sources` spell, as an identifier or as a text, where `admits` takes the access.
+ */
+export function computedKeys(
+  sources: readonly ts.SourceFile[],
+  admits: (access: ts.ElementAccessExpression) => boolean = () => true,
+): (node: ts.Node) => SpelledKeys | undefined {
+  let spelled: readonly string[] | undefined;
+  return (node) =>
+    ts.isElementAccessExpression(node) &&
+    literalFieldName(node) === undefined &&
+    !isSymbolKeyed(node.argumentExpression) &&
+    admits(node)
+      ? { keys: (spelled ??= spelledNames(sources)), objects: [node.expression] }
+      : undefined;
+}
+
+/** (#9730) Whether `access` replaces a value under its own name: `this[type.name] = …`. */
+export const replacesByName = (access: ts.ElementAccessExpression): boolean =>
+  isKeyedByName(access) && isPlainAssignmentTarget(access);
+
+/** The names of `sources` but `globalThis`: were it replaceable, no bare use of it would prove the global object. */
+function spelledNames(sources: readonly ts.SourceFile[]): readonly string[] {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  sources.forEach(visit);
+  names.delete("globalThis");
+  return [...names];
+}
+
 /** (#9345) The keys of a pattern that takes an object apart: `const { Map } = globalThis`. */
 export function patternKeys(node: ts.Node): SpelledKeys | undefined {
   if (!ts.isVariableDeclaration(node) || !ts.isObjectBindingPattern(node.name) || !node.initializer) return undefined;
@@ -113,17 +155,11 @@ const callsReturnThis = (node: ts.Expression): boolean => {
   );
 };
 
-const ANSWERS_AN_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.BarBarToken,
-  ts.SyntaxKind.AmpersandAmpersandToken,
-  ts.SyntaxKind.QuestionQuestionToken,
-]);
-
 /**
  * (#9132) Whether an expression may be the global object: one that spells it, or a name `sources` give it
- * (`var root = freeSelf || Function("return this")()`, and from there `context = context == null ? root : …`), or
- * (#9575) the call of a function declaration that returns one. A name is found by its binding, or by its text where the
- * checker resolves none.
+ * (`var root = freeSelf || Function("return this")()`, and from there `context = context == null ? root : …`), (#9730)
+ * the parameter of a function called with it, or (#9575) the call of a function declaration that returns one. A name
+ * is found by its binding, or by its text where the checker resolves none.
  */
 function globalObjectTest(
   checker: ts.TypeChecker,
@@ -138,17 +174,28 @@ function globalObjectTest(
   const add = (names: Set<ts.Symbol | string>, name: ts.Identifier) => names.add(name.text).add(bindingOf(name));
   const isNamed = (names: ReadonlySet<ts.Symbol | string>, node: ts.Node): boolean =>
     ts.isIdentifier(node) && names.has(node.text) && names.has(bindingOf(node));
-  const mayBeGlobalObject = (value: ts.Expression): boolean => {
-    const node = skipOuterExpressions(value);
-    if (ts.isConditionalExpression(node)) return mayBeGlobalObject(node.whenTrue) || mayBeGlobalObject(node.whenFalse);
-    if (ts.isBinaryExpression(node) && ANSWERS_AN_OPERAND.has(node.operatorToken.kind))
-      return mayBeGlobalObject(node.left) || mayBeGlobalObject(node.right);
-    if (ts.isCallExpression(node) && isNamed(makers, skipOuterExpressions(node.expression))) return true;
-    return isNamed(holders, node) || spellsGlobalObject(node) || callsReturnThis(node);
+  const mayBeGlobalObject = (value: ts.Expression): boolean =>
+    answeringOperands(value).some(
+      (node) =>
+        (ts.isCallExpression(node) && isNamed(makers, skipOuterExpressions(node.expression))) ||
+        isNamed(holders, node) ||
+        spellsGlobalObject(node) ||
+        callsReturnThis(node),
+    );
+  const calledFunction = (call: ts.CallExpression): ts.SignatureDeclaration | undefined => {
+    const callee = skipOuterExpressions(call.expression);
+    if (ts.isFunctionExpression(callee) || ts.isArrowFunction(callee)) return callee;
+    const made = ts.isIdentifier(callee) ? checker.getSymbolAtLocation(callee)?.valueDeclaration : undefined;
+    return made && ts.isFunctionDeclaration(made) ? made : undefined;
   };
   const visit = (node: ts.Node): void => {
     const [name, value] = namedValue(node) ?? [];
     if (name && value && mayBeGlobalObject(value)) add(holders, name);
+    if (ts.isCallExpression(node))
+      node.arguments.forEach((argument, i) => {
+        const parameter = mayBeGlobalObject(argument) && calledFunction(node)?.parameters[i]?.name;
+        if (parameter && ts.isIdentifier(parameter)) add(holders, parameter);
+      });
     if (ts.isReturnStatement(node) && node.expression && mayBeGlobalObject(node.expression)) {
       const maker = ts.findAncestor(node, opensVarScope);
       if (maker && ts.isFunctionDeclaration(maker) && maker.name) add(makers, maker.name);
@@ -187,12 +234,13 @@ const isMemberOfAnotherObject = (name: ts.Identifier): boolean =>
   name.parent.name === name &&
   !spellsGlobalObject(name.parent.expression);
 
+/** Whether the key of `access` is the `name` of another value. */
+const isKeyedByName = ({ argumentExpression: key }: ts.ElementAccessExpression): boolean =>
+  ts.isPropertyAccessExpression(key) && key.name.text === "name";
+
 /** Whether code below `node` reads a member by the `name` of another value. */
 const readsComposedName = (node: ts.Node): boolean =>
-  (ts.isElementAccessExpression(node) &&
-    ts.isPropertyAccessExpression(node.argumentExpression) &&
-    node.argumentExpression.name.text === "name") ||
-  ts.forEachChild(node, readsComposedName) === true;
+  (ts.isElementAccessExpression(node) && isKeyedByName(node)) || ts.forEachChild(node, readsComposedName) === true;
 
 /**
  * (#8781) The names a program that makes realms may read off another realm's global object, an object it cannot tell from

@@ -11,6 +11,7 @@ import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts
 import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
 import type { ClassCode, SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
+import { partKey } from "../../src/ir/analysis/object-flow/pattern-parts.ts";
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
 import { isInside } from "../../src/ir/analysis/loop-shape.ts";
@@ -213,6 +214,21 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     if (field && !holds(field.type, content)) wrong.add(`${place(node)}: a field of another type`);
     if (!field && maker.kept.has(key)) keep(maker, `prototype.${key}`, content);
   };
+  /** (#9495) The same for each part of a pattern that takes `value` apart. What a default gives is not at hand. */
+  const checkParts = (pattern: ts.BindingName, value: unknown, views: readonly SealedView[]): void => {
+    if (ts.isIdentifier(pattern) || value === undefined) return;
+    if (ts.isArrayBindingPattern(pattern)) {
+      for (const [index, part] of pattern.elements.entries())
+        if (Array.isArray(value) && ts.isBindingElement(part)) checkParts(part.name, value[index], views);
+      return;
+    }
+    if (made.has(value as object)) met += pattern.elements.length;
+    for (const part of pattern.elements) {
+      for (const view of views) checkReceiver(part, value, view);
+      const key = partKey(part);
+      if (key !== undefined && value !== null) checkParts(part.name, (value as Record<string, unknown>)[key], views);
+    }
+  };
   const runtime = {
     calling(index: number): void {
       starting.push(nodes[index]!);
@@ -243,6 +259,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
         made.set(self, maker);
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
       }
+      const { parameters = [] } = node as Partial<CheckedCode>; // a class has none
+      parameters.forEach(({ name }, at) => checkParts(name, passed[at], viewsAt(node, context)));
       // The body for the context runs for no `new` that makes a prototype.
       for (const callable of new Set([callableAt(node, undefined), callableAt(node, isHeir ? undefined : context)]))
         if (callable) checkInputs(callable, self, passed);
@@ -277,6 +295,12 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       }
       return value;
     },
+    /** What a declaration takes apart. */
+    apart(index: number, value: unknown, context?: Context): unknown {
+      const { name } = nodes[index] as ts.VariableDeclaration;
+      checkParts(name, value, viewsAt(nodes[index]!, context));
+      return value;
+    },
     constructing(index: number): void {
       running.push(nodes[index]!);
     },
@@ -299,7 +323,9 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const marks: Mark[] = [];
   /** Names the context that the code at `node` runs in, where it has one. */
   const contextAt = (node: ts.Node): string => {
-    const isIn = (fn: ts.Node): boolean => fn !== node && contextsOf(fn).length > 0;
+    // The variable of the context is one of the body, which code in a parameter does not see.
+    const isIn = (fn: ts.Node): boolean =>
+      fn !== node && contextsOf(fn).length > 0 && isInside(node, (fn as CheckedCode).body!);
     const around = ts.findAncestor(node, isIn);
     return around ? `,${nameOf(around)}` : "";
   };
@@ -316,6 +342,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     nodes.push(node);
   };
   const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer)
+      mark(node, node.initializer, "apart");
     if (ts.isAccessExpression(node)) {
       const last = ts.isPrivateIdentifier((node as ts.PropertyAccessExpression).name ?? node)
         ? `,(each)=>each.${keyOf(node)}`
