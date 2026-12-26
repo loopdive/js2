@@ -34,6 +34,8 @@ unknown callers. With `isCompiled`, as the second run has it, it takes 3.8 s.
   file; `takeTypesOfProgram` hands it over once, if the program has that one file and the same goal.
 - `provenTypes` calls the first, `sealedProgramFacts` the second, and runs its own flow only for a program of several
   modules. `provenTypes` leaves before the flow for a library, a program on one, and guarded keys.
+- A module behind an entry that only passes values keeps the flow as it was: with `isCompiled`, the host could store in
+  the variables it exports, which it cannot.
 - `standaloneSourceAnalysis` passes the whole goal on.
 - Later: programs of several modules, which need the exports before the final checker.
 

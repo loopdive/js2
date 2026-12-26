@@ -16,7 +16,7 @@ import { hasDynamicScope, identifierValueSymbol } from "../../shared/binding-wri
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isArray, isNumber, type Known, onlyHolds } from "../analysis/object-flow/known.js";
 import { INDEX } from "../analysis/object-flow/objects.js";
-import { type KnownTypes, typesOfProgram } from "../analysis/object-flow/known-types.js";
+import { type KnownTypes, knownTypes, typesOfProgram } from "../analysis/object-flow/known-types.js";
 import { isInitializedInModule, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
@@ -81,7 +81,9 @@ export function provenTypes(
   if (others.length > 0 || sharesRealm || guardsKeys) return proven;
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
-  const types = typesOfProgram(source, checker, { proven: numberOf, isScript });
+  // (#9652) The host can store in what the entry exports, not in what a module behind an entry that passes values does.
+  const typesOf = source === entry ? typesOfProgram : knownTypes;
+  const types = typesOf(source, checker, { proven: numberOf, isScript });
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
