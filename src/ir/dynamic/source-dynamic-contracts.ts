@@ -36,7 +36,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import type { SourceNumberBuffers } from "./source-number-buffers.js";
 import type { TypedArrayPlace } from "../functions/typed-array-flow.js";
-import { typedArrayType } from "../arrays/number-memory-access.js";
+import { typedArrayType } from "../core/number-buffers.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
@@ -101,6 +101,7 @@ import {
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
+import type { LocalDeclaration } from "./source-dynamic-locals.js";
 import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
@@ -501,7 +502,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly resolver: {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
-    readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
+    readonly localNeedsDynamicCarrier?: (declaration: LocalDeclaration) => boolean;
     readonly vectorNumberStaysDynamic?: (expression: ts.Expression) => boolean;
     readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
     readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
