@@ -44,13 +44,34 @@ one or more of them:
   `regexp-pattern-compiler/parse.ts`) read the one constant.
 - **`flags` of a proxy** (`proxy-regexp-flags.ts`): each [[Get]] may run a trap, which the kernel's getter cannot call. A
   rung before the native getters answers a proxy, and only in a program that holds proxies.
-- **`replace`** (`realm-regexp-replace.ts`): an append beyond a string's longest length throws the RangeError, and the
+- **`replace`** (`realm-regexp-replace.ts`) of a RegExp with the flag `g` by a text: an append beyond a string's longest length throws the RangeError, and the
   buffer never grows beyond it.
 - **Older names** (`method-aliases.ts`): one table names `trimLeft`, `trimRight` and `toGMTString`.
   The rows of the realm and the survey of methods held as values (`builtinMethodName`) read it.
-- **`X.prototype[key]`** with a computed key may read any method of that prototype, so the realm holds them all as values,
+- **`X.prototype[key]`** with a computed key other than a number or `Symbol.<name>` may read any method of that prototype, so the realm holds them all as values,
   as #9343 does for `Reflect[key]`.
 - **`X.prototype.constructor`**, by name or a computed key, counts as a read of `X` as a value.
 
 **Acceptance criteria.** Correctness: every program above agrees with node; no test262 file of Date, RegExp or String is
 lost. Code quality: one reader for all date texts, one table of aliases, one constant for both RegExp compilers.
+
+## Result
+
+2026-12-26. Every program of the table agrees with node (`tests/issue-9738-staging-regexp-string-date-gaps.test.ts`).
+
+- Of the 16 staging files these pass now: `Date/non-iso` and `Date/two-digit-years`, `RegExp/flags`,
+  `RegExp/regress-yarr-regexp`, `String/replace-math` and `String/thisv-error`.
+- A review with fresh context found three faults, all fixed: `new RegExp("a{600000000,550000000}")` made a RegExp, an ISO
+  date with a `-` behind it (`"2000-01-01-"`) was read, and `Array.prototype[Symbol.iterator]` held every method of the
+  prototype (55 KB).
+
+Limits:
+
+- `flags` of a proxy is answered for the getter called by itself. `new Proxy(/a/g, {}).flags`, where the getter runs inside
+  a [[Get]], still aborts, as before.
+- Only a replacement by a text with the flag `g` throws the RangeError of a result that is too long. `replaceAll`, a
+  function as replacement and concatenation do not.
+- Counts from 10,001 to 2^29, and larger ones of something that can match empty, are refused, as before.
+- Open of the 16: two need a second realm (`Date/defaultvalue`, `RegExp/constructor-regexp`), three evaluate 2^24 texts
+  (`unicode-braced` twice, `unicode-class-braced`), two need the Unicode tables of `normalize`, two call `split` and
+  `replace` of a RegExp with an own `exec` or without `flags`, and `string-upper-lower-mapping` runs out of memory.

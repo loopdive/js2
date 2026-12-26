@@ -406,13 +406,20 @@ const byWord = (words: readonly (readonly [string, NeutralInstr[]])[], otherwise
     otherwise,
   );
 
-/** Reads the word at `i` whole, where it is among `words`; any other word is left for the next stage. */
-const optionalWord = (s: Scanner, words: Parameters<typeof byWord>[0]): NeutralInstr[] => [
+/** Leaves the word that `optionalWord` read for the next stage. */
+const LEAVE_WORD: readonly NeutralInstr[] = [getI(L_WORD), setI(L_I)];
+
+/** Reads the word at `i` whole and does what `words` has for it, else `otherwise`. */
+const optionalWord = (
+  s: Scanner,
+  words: Parameters<typeof byWord>[0],
+  otherwise: NeutralInstr[] = [...LEAVE_WORD],
+): NeutralInstr[] => [
   getI(L_I),
   setI(L_WORD),
   ...readWord(s),
   s.skipWhile(s.peekLetter()),
-  ...byWord(words, [getI(L_WORD), setI(L_I)]),
+  ...byWord(words, otherwise),
 ];
 
 /** The zone `hours` from UTC. */
@@ -443,16 +450,11 @@ const weekday = (s: Scanner): NeutralInstr[] => [
   {
     op: "if",
     blockType: { kind: "empty" },
-    then: [
-      getI(L_I),
-      setI(L_WORD),
-      ...readWord(s),
-      s.skipWhile(s.peekLetter()),
-      ...byWord(
-        DATE_MONTH_ABBR.map((name) => [name, [getI(L_WORD), setI(L_I)]]),
-        [...s.ifDigitNext(fail()), ...s.ifNext(C_COMMA), s.skipSpaces()],
-      ),
-    ],
+    then: optionalWord(
+      s,
+      DATE_MONTH_ABBR.map((name) => [name, [...LEAVE_WORD]]),
+      [...s.ifDigitNext(fail()), ...s.ifNext(C_COMMA), s.skipSpaces()],
+    ),
   },
 ];
 
@@ -482,7 +484,7 @@ const nextNumber = (): NeutralInstr[] => [
   setI(L_COUNT),
 ];
 
-/** The date's numbers, and `month` by its name (0 without one), up to a time, another word or the end. */
+/** An optional signed year or weekday, then the date's numbers, and `month` by its name (0 without one), up to a time, another word or the end. */
 const dateParts = (s: Scanner): NeutralInstr[] => [
   ...L_NUMBERS.flatMap((local) => [i64c(1n), setI(local)]),
   i32c(0),
@@ -494,6 +496,7 @@ const dateParts = (s: Scanner): NeutralInstr[] => [
     op: "if",
     blockType: { kind: "empty" },
     then: [...signedYear(s), getI(L_YEAR), setI(L_ACC), ...nextNumber(), ...dateSeparator(s)],
+    else: weekday(s),
   },
   {
     op: "loop",
@@ -522,6 +525,14 @@ const dateParts = (s: Scanner): NeutralInstr[] => [
       { op: "if", blockType: { kind: "empty" }, then: [...dateSeparator(s), { op: "br", depth: 1 }] },
     ],
   },
+];
+
+/** The i64 `then` leaves where the year is below `limit`, else what `otherwise` leaves. */
+const belowYear = (limit: bigint, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
+  getI(L_YEAR),
+  i64c(limit),
+  { op: "i64.lt_s" },
+  { op: "if", blockType: { kind: "val", type: { kind: "i64" } }, then, else: otherwise },
 ];
 
 /**
@@ -563,14 +574,6 @@ const calendarFields = (): NeutralInstr[] => {
     setI(L_YEAR),
   ];
 };
-
-/** The i64 `then` leaves where the year is below `limit`, else what `otherwise` leaves. */
-const belowYear = (limit: bigint, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
-  getI(L_YEAR),
-  i64c(limit),
-  { op: "i64.lt_s" },
-  { op: "if", blockType: { kind: "val", type: { kind: "i64" } }, then, else: otherwise },
-];
 
 /** Fails for a sign: an offset stands after a time or a zone's name, as in Node. */
 const noOffset = (s: Scanner): NeutralInstr[] => [
@@ -632,8 +635,7 @@ const comments = (s: Scanner): NeutralInstr[] =>
 /** The fields of the forms the specification leaves open. */
 const calendarText = (s: Scanner): NeutralInstr[] => [
   s.skipSpaces(),
-  ...weekday(s),
-  ...guarded(dateParts(s)),
+  ...dateParts(s),
   ...guarded(calendarFields()),
   ...clockTime(s),
   ...zone(s),
@@ -771,7 +773,13 @@ export function buildDateParse(
       ...prelude(layout, flatten),
       ...start(layout),
       ...isoFields(s),
-      ...unlessWhole([...start(layout), ...calendarText(s)]),
+      // A `-` behind a whole ISO date ends no other form: what is left over makes the text no date.
+      ...unlessWhole([
+        getI(L_FAIL),
+        ...s.peekIs(C_MINUS, "i32.ne"),
+        { op: "i32.or" },
+        { op: "if", blockType: { kind: "empty" }, then: [...start(layout), ...calendarText(s)] },
+      ]),
       ...validated(),
       ...composed(daysFromCivil),
     ],

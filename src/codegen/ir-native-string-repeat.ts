@@ -14,7 +14,7 @@
  * register the error constructor import and the exception tag in every module that uses a string.
  */
 import { IR_STRING_REPEAT_FN } from "../ir/string-runtime.js";
-import { NATIVE_STRING_MAX_LENGTH } from "../shared/contracts/longest-string.js";
+import { NATIVE_STRING_MAX_LENGTH, STRING_TOO_LONG } from "../shared/contracts/longest-string.js";
 import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import {
@@ -30,7 +30,7 @@ import { addFuncType } from "./registry/types.js";
 
 export const IR_NATIVE_STRING_REPEAT_PROVIDER_FN = `${IR_STRING_REPEAT_FN}_native`;
 export const IR_NATIVE_STRING_REPEAT_RANGE_ERROR_MESSAGE = "RangeError: Invalid count value";
-export const NATIVE_STRING_LENGTH_RANGE_ERROR_MESSAGE = "RangeError: Invalid string length";
+export const NATIVE_STRING_LENGTH_RANGE_ERROR_MESSAGE = `RangeError: ${STRING_TOO_LONG}`;
 
 /**
  * Instructions that throw RangeError when the f64 length `length` pushes exceeds the limit. Builds fresh instruction

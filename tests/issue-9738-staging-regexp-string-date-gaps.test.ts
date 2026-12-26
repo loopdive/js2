@@ -11,7 +11,8 @@ const programs: Record<string, string> = {
     "''.match(/(?:(?=g)).{2147483648,}/) + ''].join();",
   "the same, compiled at run time":
     "function t(p, s) { return new RegExp(p).test(s); }" +
-    "var out = [t('x{2147483648}x', '1'), t('^a{1,4294967296}$', 'aa'), t('x{99999999999999}', 'x')].join();",
+    "var out = [t('x{2147483648}x', '1'), t('^a{1,4294967296}$', 'aa'), t('x{99999999999999}', 'x')].join();" +
+    " try { new RegExp('a{600000000,550000000}'); } catch (e) { out += e.name; }",
   "the flags of a proxy, each read through its trap":
     `${GETTER} var out = [get.call(new Proxy({}, { get() { return true; } })), get.call(new Proxy({ global: 1 }, {})),` +
     " get.call(new Proxy(/a/iy, { get(t, k) { return t[k]; } })), get.call({ unicode: 1 }), get.call(/a/g)].join();",
@@ -22,6 +23,10 @@ const programs: Record<string, string> = {
   "trimLeft, trimRight and toGMTString held as values":
     'var l = String.prototype["trimLeft"], r = String.prototype["trimRight"], g = Date.prototype["toGMTString"];' +
     'var out = l.call(" a ") + "|" + r.call(" a ") + "|" + g.call(new Date(0)); try { l.call(null); } catch (e) { out += e.name; }',
+  "dates as texts that only the fallback reads":
+    "var out = ['Jan 5 1998 10:00', '12/25/1995', '1997-3-8', '1997-3-8 10:00 PM', '24-Jun-2026', '5 Jan 98', 'Jan 5 49', " +
+    "'1997-03-08 11:19:20.123456', '1997-03-08 1:2:3 GMT+0100', 'Mon, 5 Jan 1998 10:00 EST', '+002000-01-01T00:00Z', " +
+    "'2000-01-01-', '2000-01-01-December', '2000-01-01-,', '2000-01-01 x', '1 2 3 4', '13/13/2000'].map(Date.parse).join();",
   "every method of a prototype, read by its key":
     'var names = Object.getOwnPropertyNames(String.prototype).sort(), out = ""; for (var k of names) if (k !== "length")' +
     ' try { out += String.prototype[k].call(null) + "|"; } catch (e) { out += k + e.name + "|"; }',

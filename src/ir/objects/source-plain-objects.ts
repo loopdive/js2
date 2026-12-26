@@ -286,11 +286,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
     noteRenamed: (name: string) => void reads.add(name),
     /** (#9343) `Reflect[name]` and (#9738) `String.prototype[name]`, where `node` is read, may be any method there. */
     noteComputed({ object, ctor, member }: RealmRead, node: ts.Node) {
-      if (object === undefined && member !== "prototype") return;
-      const holder = object === undefined ? node.parent : node;
-      const key = computedReadKey(holder.parent);
-      if (key === undefined || key === holder || ts.isStringLiteralLike(key)) return;
-      for (const name of object?.methods ?? realmStringKeys(`%${ctor!.name}.prototype%`)) reads.add(name);
+      const names =
+        object?.methods ?? (ctor && member === "prototype" ? realmStringKeys(`%${ctor.name}.prototype%`) : undefined);
+      if (names && readsUnknownName(object ? node : node.parent)) for (const name of names) reads.add(name);
     },
     reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
       // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
@@ -325,7 +323,14 @@ function constructorUse(node: ts.Identifier, member: string | undefined): "value
 function mayReadConstructor(object: ts.Node): boolean {
   const access = object.parent;
   if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return false;
-  return access.expression === object && (memberKeyOf(access)?.text ?? "constructor") === "constructor";
+  return (access.expression === object && memberKeyOf(access)?.text === "constructor") || readsUnknownName(object);
+}
+
+/** Whether a member of `object` is read by a computed key that may be any name: a number or `Symbol.iterator` is none. */
+function readsUnknownName(object: ts.Node): boolean {
+  const key = computedReadKey(object.parent);
+  if (key === undefined || key === object || ts.isStringLiteralLike(key)) return false;
+  return !ts.isNumericLiteral(key) && symbolMember(key) === undefined;
 }
 
 /** (#8812) Whether `node` is the object of a member written or deleted there (`Object.extend = f`, `(Math).pow = f`). */

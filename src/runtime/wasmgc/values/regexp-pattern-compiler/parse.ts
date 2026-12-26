@@ -91,6 +91,9 @@ import {
 import { defineClassSets } from "./class-sets.js";
 import { defineNames, separate } from "./names.js";
 
+/** The largest count `{n,m}` holds. */
+const LARGEST_COUNT = 2 ** 31 - 1;
+
 const ch = (s: string): number => s.charCodeAt(0);
 const is = (v: X, ...chars: string[]): X => anyOf(...chars.map((s) => eq(v, c(ch(s)))));
 
@@ -159,11 +162,11 @@ function defineStructure(E: RxEnv): void {
       ...set(target, c(0)),
       ...set(N, c(0)),
       ...whileLoop(`d${target}`, isDigit(tee_(CH, peek(E))), [
-        // A longer number is any count that no match reaches.
+        // A larger number is this one, as in V8.
         ...if_(
-          lt(get(target), c(Math.floor(RE_UNREACHED_REPEAT / 10))),
+          lt(get(target), c(Math.floor(LARGEST_COUNT / 10))),
           set(target, add(mul(get(target), c(10)), sub(get(CH), c(0x30)))),
-          set(target, c(RE_UNREACHED_REPEAT)),
+          set(target, c(LARGEST_COUNT)),
         ),
         ...inc(N),
         ...advance(E),
