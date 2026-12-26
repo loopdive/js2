@@ -344,12 +344,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   }
   if (d.regexp) {
     const shape = d.regexp.object;
-    if (
-      shape.kind !== "struct" ||
-      shape.superTypeIdx !== objects.typeIndex ||
-      shape.fields.length !== slot + 1 ||
-      shape.fields[slot]?.type.kind !== "ref"
-    )
+    if (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.fields[slot]?.type.kind !== "ref")
       fail("RegExp is not an ordinary carrier with a private matcher slot");
   }
   if (d.collection) {

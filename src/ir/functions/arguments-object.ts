@@ -32,7 +32,7 @@ import {
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { ARGUMENT_ARRAY_HELPER } from "../program/dynamic-realm-calls.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { isClassFrameMethod } from "../async/generator-selection.js";
+import { isClassFrameMethod, isGeneratorFunction } from "../async/generator-selection.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import { isDynamicFunction } from "../eval/function-site-texts.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
@@ -52,12 +52,14 @@ function argumentsUnmapped(fn: ts.SignatureDeclaration, strict: boolean): boolea
  * a class makes a new one of a generator or async method (#8124, #8364), and each run of a `Function` site a new one of
  * its text (#9348), whose arguments object has it as `callee`. (#9733) So does a Script's function whose binding is
  * rewritten, as the `checker` of the Prepared lane tells: no call by name reaches its body directly (`callReadsBinding`).
+ * (#9735) A generator needs it even without `arguments`: its objects take their prototype from it.
  */
 export const takesFunctionObject = (fn: ts.Node, checker?: ts.TypeChecker): boolean =>
   isClassFrameMethod(fn) ||
   (ts.isFunctionDeclaration(fn) &&
     materializesStableArguments(fn, true) &&
-    ((!!checker && ts.isSourceFile(fn.parent) && callReadsBinding(checker, fn)) || isDynamicFunction(fn)));
+    ((!!checker && ts.isSourceFile(fn.parent) && callReadsBinding(checker, fn)) || isDynamicFunction(fn))) ||
+  (!!checker && ts.isFunctionDeclaration(fn) && isGeneratorFunction(fn) && callReadsBinding(checker, fn));
 
 /** The part of `fn`'s unit contract {@link takesFunctionObject} decides (`IrDirectCallSignature`). */
 export const functionObjectContract = (
