@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize, serialize, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
+import { keepLastBuild } from "../ir/function-objects/function-stage.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
 import { type Build, type BuildRequest, buildProgram } from "./run-program.js";
 
@@ -74,6 +75,7 @@ function readAll(socket: Socket): Promise<Buffer> {
 /** Runs in the background and answers builds in `folder` until `idleMs` pass without one. */
 export function serveBuilds(folder: string, idleMs: number, libraries: readonly RealmLibrarySupply[]): void {
   const { pid } = process;
+  keepLastBuild();
   setFlagsFromString("--expose-gc");
   const collectGarbage = runInNewContext("gc") as () => void;
 

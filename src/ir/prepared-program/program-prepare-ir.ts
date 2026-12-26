@@ -54,6 +54,14 @@ function assertCounters(counters: GvnCounters): void {
     throw new PreparedIrProgramInvariantError("invalid-prepared-data", "invalid preparation diagnostic counters");
 }
 
+const frozen = new WeakSet<IrFunction>();
+
+/** A function that the last build of this process had as well is frozen already (#9663). */
+function freezeFunctions(functions: readonly IrFunction[]): void {
+  for (const fn of functions) if (!frozen.has(fn)) frozen.add(freezePreparedIrRuntimeValue(fn));
+  Object.freeze(functions);
+}
+
 /**
  * Prepare `source` without changing it, but for `ownsFunctions`; no frontend, environment, legacy telemetry or
  * observation. Uses the internal input contract on TypedIrProgramInput; this
@@ -120,7 +128,7 @@ export function prepareTypedIrProgram(
   // Freeze semantic data BEFORE runtime attachments authenticate exact identities.
   // Attached objects must never be cloned after authentication.
   // A copy of the functions holds a type once per instruction that names it, beside the functions it was made of.
-  if (resolved.ownsFunctions) freezePreparedIrRuntimeValue(optimized.ir.functions);
+  if (resolved.ownsFunctions) freezeFunctions(optimized.ir.functions);
   const semantic = freezePreparedIrValue({
     inventory: source.inventory,
     ...optimized,
@@ -150,7 +158,9 @@ export function prepareTypedIrProgram(
       demands,
     });
     if (projection.kind !== "prepared") return projection;
-    freezePreparedIrRuntimeValue(projection.runtime);
+    const { functions, ...others } = projection.runtime;
+    freezeFunctions(functions);
+    freezePreparedIrRuntimeValue(others);
     runtime.push(Object.freeze({ backend: policy.backend, target: policy.target, prepared: projection.runtime }));
   }
   const program: PreparedIrProgram = Object.freeze({

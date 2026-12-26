@@ -4,7 +4,7 @@
 // the whole program. (#9188) Each run is a stage, so its functions can come from a store.
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { functionStage, type StageState } from "../function-objects/function-stage.js";
+import { functionStage, keptFunctions, type StageState } from "../function-objects/function-stage.js";
 import type { IrFunction } from "../nodes.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
@@ -82,10 +82,11 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
   /** The number passes, over what `prepare` makes of a function. */
   const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction): IrFunction =>
     nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
-  const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>
-    functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
+  const stage = (name: string, run: (fn: IrFunction) => IrFunction, isShort?: boolean) =>
+    functionStage(`${name} ${JSON.stringify(choices)}`, state, run, isShort);
   return {
-    hygiene,
+    kept: (place: string, functions: readonly IrFunction[]) => keptFunctions(place, functions, state),
+    hygiene: stage("hygiene", hygiene, true),
     validate,
     validateStep,
     withoutBoxes,

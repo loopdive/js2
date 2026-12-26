@@ -5,6 +5,7 @@ import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-ca
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
+import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
@@ -29,6 +30,7 @@ import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { remembered } from "../analysis/previous-build.js";
 import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import {
@@ -62,14 +64,9 @@ export function optimizePreparedIrProgramIr(
   const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
   // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
   const nativeBoolean = input.policy.booleanBoundary?.box === "native";
-  // A number stored into a field of a record that is gone needs no box.
-  const withoutLocalRecords = (fn: IrFunction): IrFunction => {
-    const scalar = scalarizeRecords(fn);
-    return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
-  };
   const { optimizes, jamsLoops, recursionLevels } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
+  const { kept, hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
     functionPasses(
       {
         standalone,
@@ -94,7 +91,7 @@ export function optimizePreparedIrProgramIr(
       allocations,
       controls,
     );
-  const hygienic = input.ir.functions.map(beforeInlining);
+  const hygienic = kept("lowered", input.ir.functions).map(beforeInlining);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
@@ -113,7 +110,7 @@ export function optimizePreparedIrProgramIr(
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
         const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
-        const next = hygiene(withoutLocalRecords(whole));
+        const next = hygiene(withoutLocalRecords(whole, nativeNumbers));
         return next === hygienic[index] ? next : validateStep(next);
       }),
     },
@@ -142,26 +139,39 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.functions;
   const reentryOf = reentryIn(planned);
-  const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
+  const folded = planned.map((fn) => withFoldedReads(fn, undefined));
   const foldedRanges = new ProgramRanges(folded);
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;
   const divided = (fn: IrFunction): IrFunction => {
-    const integers = foldedRanges.rangesOf(fn);
-    const next = divideIntegers(mathOfIntegers(fn, integers), integers);
+    const next = withDividedIntegers(fn, foldedRanges.rangesOf(fn));
     return next === fn ? fn : hygiene(next);
   };
   const functions = checked ? folded : mapArray(folded, divided);
   const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions);
-  const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
+  const widened = (fn: IrFunction) => (checked ? fn : hygiene(withWideIntegers(fn, ranges.rangesOfNarrowed(fn))));
   const numbered = checked ? checkProofs : narrowIntegers;
-  const optimized = numbered(functions, ranges).map((fn) => {
+  const optimized = kept("numbered", numbered(functions, ranges)).map((fn) => {
     const leadsBack = reentryOf(fn);
     const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
     return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
   });
   return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions: optimized }, allocations, controls);
 }
+
+const sameRanges = (one: IntegerRanges, other: IntegerRanges): boolean => one.answersAs(other);
+
+/** A number stored into a field of a record that is gone needs no box. */
+const withoutLocalRecords = remembered((fn, nativeNumbers: boolean) => {
+  const scalar = scalarizeRecords(fn);
+  return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
+});
+const withFoldedReads = remembered((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
+const withDividedIntegers = remembered(
+  (fn, integers: IntegerRanges) => divideIntegers(mathOfIntegers(fn, integers), integers),
+  sameRanges,
+);
+const withWideIntegers = remembered(widenIntegers, sameRanges);
 
 /** `ir`, unless it unites types that no backend can hold in one value. */
 function withCheckedUnions(ir: IrModule): IrModule {

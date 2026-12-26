@@ -31,7 +31,9 @@ function memoryStore() {
     },
     write: (question, answer) => void kept.set(nameOf(question), answer),
   };
-  return { store, kept, asked };
+  /** Asks for the bytes again: a process has the functions of its last build without them (#9663). */
+  const inNextProcess = () => useFunctionStore({ ...store });
+  return { store, kept, asked, inNextProcess };
 }
 
 /** A function is asked for once before inlining, once for unrolling, once after it and once at the end. */
@@ -145,14 +147,16 @@ describe("#9188 the bytes of a function", () => {
 describe("#9188 a program built from stored functions", { timeout: 120_000 }, () => {
   it.each([undefined, "linear"] as const)("has the bytes of one built without a store (%s)", async (target) => {
     const plain = [await build(FIRST, target), await build(SECOND, target)];
-    const { store, asked } = memoryStore();
+    const { store, asked, inNextProcess } = memoryStore();
     useFunctionStore(store);
     setPreparedValidation(false);
     expect(await build(FIRST, target)).toStrictEqual(plain[0]);
     const { misses } = asked;
+    inNextProcess();
     expect(await build(FIRST, target)).toStrictEqual(plain[0]);
     expect(asked).toStrictEqual({ hits: expect.any(Number), misses });
     const { hits } = asked;
+    inNextProcess();
     expect(await build(SECOND, target)).toStrictEqual(plain[1]);
     expect(asked.hits, "the second program uses functions of the first").toBeGreaterThan(hits);
   });
@@ -166,11 +170,12 @@ describe("#9188 a program built from stored functions", { timeout: 120_000 }, ()
       export function run(a) { return new Reader(a).far(); }`;
     const added = "function Before() {} Before.prototype.one = function () { return 1; };";
     const plain = await build(program(added));
-    const { store, asked } = memoryStore();
+    const { store, asked, inNextProcess } = memoryStore();
     useFunctionStore(store);
     setPreparedValidation(false);
     await build(program(""));
     const { misses } = asked;
+    inNextProcess();
     expect(await build(program(added))).toStrictEqual(plain);
     // The added method, and the start-up code that stores it.
     expect(asked.misses - misses).toBeLessThanOrEqual(MOST_STAGES * 2);
@@ -188,7 +193,7 @@ describe("#9188 a program built from stored functions", { timeout: 120_000 }, ()
 
   it.each([false, true])("makes a function again whose answer is damaged (self-check: %s)", async (checked) => {
     const program = "export function run(a) { return a + 1; }";
-    const { store, kept } = memoryStore();
+    const { store, kept, inNextProcess } = memoryStore();
     useFunctionStore(store);
     setPreparedValidation(checked);
     const plain = await build(program);
@@ -200,8 +205,11 @@ describe("#9188 a program built from stored functions", { timeout: 120_000 }, ()
     ];
     let next = 0;
     for (const [question, answer] of whole) kept.set(question, damages[next++ % damages.length]!(answer));
+    inNextProcess();
     expect(await build(program)).toStrictEqual(plain);
-    expect(kept).toStrictEqual(whole);
+    expect(kept.size).toBe(whole.size);
+    // Not the maps themselves: what a failure would say about them takes minutes to write.
+    expect([...whole].filter(([question, answer]) => !Buffer.from(answer).equals(kept.get(question)!))).toHaveLength(0);
   });
 
   it("finds a wrong answer out where the compiler checks itself", async () => {
