@@ -119,22 +119,15 @@ does not need to allocate the full request body at once.
 [`nm_js2wasm_node_fs.ts`](./nm_js2wasm_node_fs.ts) follows the reference-host shape
 guest271314 uses across runtimes:
 
-- **`readMessageLength()` / `readFrameBody()`** — read the 4-byte
-  little-endian length header, then exactly that many body bytes via
-  `readSync(0, buf, { offset, length })` read-until loops (a `readExact` helper
-  handles short reads). Bodies up to 1 MiB stay raw **`Uint8Array`** values and
-  round-trip byte-exactly (#389, #1753, #2631).
-- **`emitRun()` / `writeAll()`** — frame a `Uint8Array` body: the 4-byte LE
-  length prefix + body live in ONE buffer written with a single `writeSync(1, …)`
-  (atomic, no trailing newline). Bodies up to 1 MiB are echoed byte-for-byte.
-- **`sendLargeStringChunks(declaredLen)`** — handles the large single-frame
-  JSON string stress shape by reading the string body incrementally and writing
-  each chunk as its own valid JSON string Native Messaging response frame.
-- **`main()`** — the continuous port loop:
-  read a length, stream large strings when needed, otherwise
-  `sendMessage(readFrameBody(len))`. A full 1 MiB body is a complete Native
-  Messaging frame, so the host writes its response immediately instead of
-  waiting for a possible continuation header.
+- **`nodeFsRead()` / `nodeFsWrite()`**: one `readSync(0, buf, { offset, length })` and a
+  loop over `writeSync(1, …)`, handed to the shared core
+  [`nm_js2wasm_sync_framing.ts`](./nm_js2wasm_sync_framing.ts).
+- **`runNmHost()`** (core): the continuous port loop. It reads the 4-byte
+  little-endian length and the body into one buffer the size of a frame. A body up to
+  1 MiB goes back byte for byte, prefix and body in one write (#389, #1753, #2526).
+- **`splitMessage()`** (core): a larger body leaves as frames of up to 1 MiB, an array
+  split at its commas, a string anywhere. The bytes are read to where they stand in the
+  frame, so nothing but the start of the next frame is copied.
 
 Diagnostics go to **stderr** (so they never corrupt the stdout protocol
 stream). The application logic — here, a byte-exact echo for one request frame

@@ -441,8 +441,9 @@ export function passReceiverWrittenValues(
       continue;
     const { body } = mod.functions[entry]!;
     let start = 0;
-    // The only allowed prefix is local initialization with canonical undefined.
-    while (isUndefined(body[start])) {
+    // Local copies preserve the receiver, view and heap. Keep them in the
+    // entry and reject parameter writes or any use of the read scratch.
+    while (body[start]?.op === "local.get" || isUndefined(body[start])) {
       const save = body[start + 1];
       if (save?.op !== "local.set" || save.index < sig.params.length) break;
       start += 2;
