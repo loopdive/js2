@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { occurrenceRows } from "./native-string-value-demands.js";
 import {
   type PrimitiveObjectConstructor,
   primitiveObjectSelector,
@@ -148,7 +149,7 @@ import {
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { forEachInstrDeep } from "../core/nodes.js";
+import { forEachInstrDeep, type IrInstrCall } from "../core/nodes.js";
 import {
   ORDINARY_OBJECT_RUNTIME_FEATURES,
   OWN_KEY_LIST_CONTRACTS,
@@ -215,12 +216,8 @@ function fail(detail: string): never {
 function same(a: unknown, b: unknown, detail: string): void {
   if (preparedIrDataMismatch(a, b) !== undefined) fail(detail);
 }
-type NumberCall = Extract<
-  NativeObjectAccessRequirements["demands"]["occurrences"][number]["instruction"],
-  { kind: "call" }
->;
 interface NumberCallRow {
-  readonly call: NumberCall;
+  readonly call: IrInstrCall;
   readonly declaration: NonNullable<ReturnType<typeof irNumberConversionCallableDeclaration>>;
 }
 /** Whether the program calls a Number conversion, each checked against its declaration and across the projection. */
@@ -230,18 +227,18 @@ function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   // rather than owners × occurrences.
   const calls = new Map<string, NumberCallRow[]>();
   const callKey = (unitId: IrUnitId, view: string) => JSON.stringify([unitId, view]);
-  demands.occurrences.forEach((row) => {
+  for (const row of occurrenceRows(demands)) {
     const call = row.instruction;
-    if (call.kind !== "call") return;
+    if (call.kind !== "call") continue;
     const declaration = irNumberConversionCallableDeclaration(call.target);
-    if (!declaration) return;
+    if (!declaration) continue;
     const region = demands.buffers[row.bufferIndex]!;
     const key = callKey(region.ownerUnitId, region.view);
     const entry = { call, declaration };
     const rows = calls.get(key);
     if (rows) rows.push(entry);
     else calls.set(key, [entry]);
-  });
+  }
   for (const owner of demands.owners) {
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
@@ -448,6 +445,8 @@ const SPELLED_VALUES: ReadonlySet<string> = new Set(
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
   const computed = uses.filter((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+  /** (#9574) The map of a define may hold a key the source does not spell, and the root is a target any program reaches. */
+  const definesMap = uses.some((use) => use.feature === "js.object.descriptors-define");
   return (id: string, mode: "named" | "computed" | "static", always: readonly string[] = []) => {
     const addresses = (use: Use) =>
       use.receiverIntrinsicSelector === undefined
@@ -455,14 +454,11 @@ function pinDataMethods(uses: readonly Use[]) {
         : NATIVE_INTRINSIC_SELECTORS[use.receiverIntrinsicSelector] === id;
     const all =
       mode === "computed"
-        ? computed.length > 0
+        ? computed.length > 0 || (id === OBJECT_PROTOTYPE_ID && definesMap)
         : mode === "static" &&
           (computed.some(addresses) ||
             uses.some((use) => WHOLE_KEY_QUERIES.has(use.feature) && addresses(use)) ||
-            (id === MATH_ID &&
-              uses.some(
-                (use) => use.feature === "js.object.for-in-keys" || use.feature === "js.object.descriptors-define",
-              )));
+            (id === MATH_ID && (definesMap || uses.some((use) => use.feature === "js.object.for-in-keys"))));
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
       !OBJECT_LINKS.includes(p.key.value) && (all || keys.has(p.key.value) || always.includes(p.key.value))

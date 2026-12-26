@@ -31,6 +31,7 @@ A changed copy of the parts of [FormatJS](https://github.com/formatjs/formatjs) 
 - `DurationFormat` reads the text of a duration (`"PT1H2M"`) with the parser of `src/stdlib/temporal`, so also in a program without Temporal.
 - `locale-methods` has `toLocaleString`, `localeCompare` and the other methods of the language that take a locale (#9594).
 - An offset of zero (`+00:00`) has the names of Greenwich Mean Time.
+- A matcher reads a format as the fields of its skeleton; only the format that it selects gets its patterns and intervals (#9390).
 - No use of `parseInt`, `normalize` and regular expressions built at run time.
 
 ## New data or another language

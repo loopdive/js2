@@ -347,7 +347,8 @@ export function mergeNpmPerfHistory(history, points, { preserveDistinctMeasureme
   const existing = Array.isArray(history) ? history : (history?.runs ?? []);
   const merged = [];
   for (const point of [...existing, ...points]) {
-    if (!point?.generatedAt || !point?.packages) continue;
+    // (#9608) A lane that measured no speed, such as react-dom's, is no point of a speed chart.
+    if (!point?.generatedAt || Object.keys(point.packages ?? {}).length === 0) continue;
     const duplicateIndex = merged.findIndex(
       (candidate) =>
         candidate.generatedAt === point.generatedAt ||
