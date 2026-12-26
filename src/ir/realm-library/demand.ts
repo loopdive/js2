@@ -4,6 +4,7 @@ import { ts } from "../../ts-api.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import {
   identifierValueSymbol,
+  isExpandoSymbol,
   isJsPropertyDeclarationTarget,
   isNonReferenceName,
   outermostParenthesized,
@@ -199,10 +200,15 @@ export const scriptVarEntries = (script: ts.SourceFile) =>
 const isScriptVar = (script: ts.SourceFile, node: ts.Declaration): boolean =>
   scriptVarEntries(script).some(({ declaration }) => declaration === node);
 
+/** Whether `node` surely runs while its module starts, class static blocks included: in no function and no field. */
+const runsAtStart = (node: ts.Node): boolean =>
+  ts.findAncestor(node, (outer) => ts.isFunctionLike(outer) || ts.isPropertyDeclaration(outer)) === undefined;
+
 /**
  * Why a library among `sources` cannot join the program, if so. The checker has one global scope for both: a library
- * would read a Script's binding (`var Math`) instead of the realm's built-in. And of a library's own global a Script's
- * declaration shares the property only as a top-level `var x` statement.
+ * would read a Script's binding (`var Math`) instead of the realm's built-in. (#9776) What the program only stores in
+ * another library's global (`globalThis.performance = …`) a library that reads it while it starts does not see. And of a
+ * library's own global a Script's declaration shares the property only as a top-level `var x` statement.
  */
 export function libraryConflict(
   checker: ts.TypeChecker,
@@ -211,19 +217,25 @@ export function libraryConflict(
   scriptGoal: boolean,
 ): string | undefined {
   const own = ownSources(sources);
+  const globals = libraryGlobals(sources);
+  /** The name of a library's own global, taken before any store of the program. */
+  const readsLibraryValue = (node: ts.Identifier, symbol: ts.Symbol): boolean =>
+    globals.includes(node.text) && isExpandoSymbol(symbol) && runsAtStart(node);
+  const readsProgramValue = (node: ts.Identifier): boolean => {
+    const symbol = identifierValueSymbol(checker, node);
+    const byProgram = (declaration: ts.Declaration): boolean =>
+      own.includes(declaration.getSourceFile()) && !isJsPropertyDeclarationTarget(declaration);
+    return symbol?.declarations?.some(byProgram) === true && !readsLibraryValue(node, symbol);
+  };
   const declaredByProgram = (node: ts.Node): string | undefined =>
-    ts.isIdentifier(node) &&
-    !isNonReferenceName(node) &&
-    identifierValueSymbol(checker, node)?.declarations?.some(
-      (declaration) => own.includes(declaration.getSourceFile()) && !isJsPropertyDeclarationTarget(declaration),
-    )
+    ts.isIdentifier(node) && !isNonReferenceName(node) && readsProgramValue(node)
       ? node.text
       : ts.forEachChild(node, declaredByProgram);
   for (const library of programParts(sources).slice(1).flat()) {
     const name = declaredByProgram(library);
     if (name !== undefined) return `the program declares ${name}, a global a realm library reads`;
   }
-  return globalConflict(entry, libraryGlobals(sources), scriptGoal);
+  return globalConflict(entry, globals, scriptGoal);
 }
 
 /** Why `entry` cannot have libraries that define `globals`, if so. */

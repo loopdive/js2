@@ -4,6 +4,9 @@ import { DOMException } from "./dom-exception.js";
 import { Event, EventTarget } from "./events.js";
 import { defineClass, OWN } from "./values.js";
 
+// (#9776) Taken while the library starts: the program may put its own in its place.
+const startTimer = setTimeout;
+
 const aborted = (): DOMException => new DOMException("This operation was aborted", "AbortError");
 
 type Handler = ((this: AbortSignal, event: Event) => unknown) | null;
@@ -33,7 +36,7 @@ class AbortSignal extends EventTarget {
     if (typeof delay !== "number") throw new TypeError('The "delay" argument must be of type number.');
     if (!(delay >= 0 && delay < 2 ** 32)) throw new RangeError(`The value of "delay" is out of range: ${delay}`);
     const signal = new AbortSignal(OWN);
-    setTimeout(
+    startTimer(
       () => fireSignal(signal, new DOMException("The operation was aborted due to timeout", "TimeoutError")),
       delay,
     );

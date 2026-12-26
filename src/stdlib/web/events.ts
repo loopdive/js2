@@ -8,6 +8,10 @@ interface EventOptions {
   readonly composed?: boolean;
 }
 
+// (#9776) Taken while the library starts: the program may put its own in their place.
+const currentTime = performance.now;
+const runSoon = queueMicrotask;
+
 /** What only the dispatch may change of an event. */
 class Dispatch {
   target: EventTarget | null = null;
@@ -25,7 +29,7 @@ const dispatchOf = (event: Event): Dispatch => dispatches.get(event)!;
 class Event {
   readonly #type: string;
   readonly #options: EventOptions;
-  readonly #created = performance.now();
+  readonly #created = currentTime();
 
   constructor(type: string, options: EventOptions | null = {}) {
     argumentCount(arguments, 1, 'The "type" argument must be specified');
@@ -165,7 +169,7 @@ function callListener(target: EventTarget, { callback }: Listener, event: Event)
     else callback.handleEvent(event);
   } catch (error) {
     // The others are called all the same; the program ends as with any other uncaught error.
-    queueMicrotask(() => {
+    runSoon(() => {
       throw error;
     });
   }
