@@ -23,7 +23,7 @@ import {
   settledPrototypes,
 } from "../analysis/object-flow/sealed-layouts.js";
 import { elementOf } from "./sealed-private-names.js";
-import { type CodeFacts, codeOf, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
+import { type CodeFacts, codeOf, hasNoCode, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
 
 /** A constructor function whose instances are structs. */
 export interface SealedConstructor {
@@ -165,12 +165,13 @@ function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: Kn
     const givesNothing = api.isClassLike(fn) || isNothing(known.declared(fn as ts.ConstructorDeclaration));
     return givesNothing && hasPlainBody(each, known, code);
   };
+  const hasPlainCode = (each: AbstractObject): boolean => (each !== maker && hasNoCode(each)) || isPlain(each);
   const elements = classes.flatMap(privateElementsOf);
   // The analysis does not tell two private names with one text apart.
   const areApart =
     new Set(elements.map(({ name }) => name.text)).size === new Set(elements.map(({ name }) => elementOf(name))).size;
   const areFixed = elements.every((element) => code.privateNames.isFixedIn(instance, element));
-  return classes.length > 0 && classes.every(isPlain) && areApart && areFixed;
+  return classes.length > 0 && classes.every(hasPlainCode) && areApart && areFixed;
 }
 
 const privateElementsOf = ({ origin }: AbstractObject): readonly PrivateElementDeclaration[] =>

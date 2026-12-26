@@ -178,13 +178,15 @@ export function sealedCallLowering(
     };
     const self = selfOf(known.self);
     const given = known.args === "own" ? own!.parameters : known.args.map(source.value);
-    const run = ({ callable }: SealedTarget): IrValueId => {
-      const result = runBody(builder, bodies.get(callable)!, self, given);
+    const run = (target: SealedTarget | undefined): IrValueId => {
+      const result = target
+        ? runBody(builder, bodies.get(target.callable)!, self, given)
+        : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
       if (known.after) runBody(builder, bodies.get(known.after)!, self, []);
       return result;
     };
     const [first, ...others] = known.targets;
-    if (others.length === 0 && !known.mayLackMethod) return run(first!);
+    if (others.length === 0 && !known.mayLackMethod) return run(first);
     const result = commonStorage(known.targets.map(({ callable }) => bodies.get(callable)!.signature.result));
     const from = (index: number): IrValueId => {
       const target = known.targets[index];

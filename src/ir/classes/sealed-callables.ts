@@ -72,6 +72,8 @@ export interface SealedCallable {
 export interface Callables {
   /** The function, or the constructor of the class. */
   of(made: AbstractObject): SealedCallable | undefined;
+  /** What `super(…)` runs in the constructor of the class: "none" where no parent has code. */
+  ofParent(made: AbstractObject): SealedCallable | "none" | undefined;
   /** (#9530) The code of the class's instance fields, which `super(…)` runs once the parent is done. */
   fieldsOf(node: ts.ClassLikeDeclaration): SealedCallable | undefined;
 }
@@ -135,17 +137,19 @@ export function sealedCallables(
   const constructorOf = (made: AbstractObject, node: ts.ClassLikeDeclaration): SealedCallable | undefined => {
     const own = fieldsOf(node);
     if (!classHeritage(node)) return own;
+    const before = ofParent(made);
+    if (!own || !before) return undefined;
+    return before === "none" ? own : { ...own, parameters: before.parameters, before };
+  };
+  const ofParent = (made: AbstractObject): SealedCallable | "none" | undefined => {
     const parent = parentOf(made);
-    const before = parent && of(parent);
-    return own && before && { ...own, parameters: before.parameters, before };
+    if (!parent || !hasNoCode(parent)) return parent && of(parent);
+    return classHeritage(parent.origin.at as ts.ClassLikeDeclaration) ? ofParent(parent) : "none";
   };
 
   /** Whether a leading `super(…)` can be a direct call. Of a function or a built-in class it cannot, nor of their heirs. */
-  const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean => {
-    if (!leadingSuper(fn)) return true;
-    const parent = parentOf(made);
-    return parent !== undefined && of(parent) !== undefined;
-  };
+  const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean =>
+    !leadingSuper(fn) || ofParent(made) !== undefined;
 
   const of = (made: AbstractObject): SealedCallable | undefined => {
     if (found.has(made)) return found.get(made);
@@ -160,7 +164,13 @@ export function sealedCallables(
     }
     return found.get(made);
   };
-  return { of, fieldsOf };
+  return { of, ofParent, fieldsOf };
+}
+
+/** Whether the class has neither a constructor nor fields, so that only its parents run code for a new instance. */
+export function hasNoCode({ origin: { at } }: AbstractObject): boolean {
+  const code = codeOf(at as ts.Node);
+  return api.isClassLike(code) && classFields(code, "instance").length === 0;
 }
 
 /** The class of the file that another one has as its parent for good. */

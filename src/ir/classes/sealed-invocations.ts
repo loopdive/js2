@@ -13,7 +13,7 @@ import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { functionAround } from "./general-uses.js";
-import { type Callables, parentOf, type SealedCallable } from "./sealed-callables.js";
+import type { Callables, SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
 import { type Access, isAccess } from "./sealed-places.js";
@@ -25,7 +25,7 @@ export interface SealedTarget {
 }
 
 export interface SealedCall {
-  /** At least one. Each receiver is in one of them, or finds undefined or null under the key. */
+  /** At least one, but for a `super(…)` whose parents have no code. Each receiver is in one of them, or finds undefined or null under the key. */
   readonly targets: readonly SealedTarget[];
   /** Whether there are receivers without the method, on which the call throws. */
   readonly mayLackMethod: boolean;
@@ -115,11 +115,11 @@ export function sealedInvocations(
     const around = functionAround(node)!.parent as ts.ClassLikeDeclaration;
     if (!objectsOf(known.flow.functions.activation(around).self).some((made) => constructors.of(made)))
       return undefined;
-    const parent = parentOf(known.flow.madeAt(around, "function"));
-    const callable = parent && callables.of(parent);
+    const made = known.flow.madeAt(around, "function");
+    const callable = made && callables.ofParent(made);
     if (!callable) return undefined;
     return {
-      targets: [{ receivers: [], callable }],
+      targets: callable === "none" ? [] : [{ receivers: [], callable }],
       mayLackMethod: false,
       access: undefined,
       mayBeNullish: false,
