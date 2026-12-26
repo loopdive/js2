@@ -78,16 +78,20 @@ const FORMAT: Readonly<Record<NativeNumberDecimalFormatMethod, NumberFormat>> = 
 /** The locale `toLocaleString` writes for, which a call may name. */
 const LOCALE = "en-US";
 
-/** (#9242) `value` in {@link LOCALE}'s default format. Another locale, or options, are the run-time abort by name. */
-function localeText(
+/**
+ * (#9242) The number whose ToString is `decimal` in {@link LOCALE}'s default format, for the method of `owner`: `value` is
+ * that number, or for a BigInt its sign. Another locale, or options, are the run-time abort by name.
+ */
+export function localeText(
   b: ObjectStaticBuilders,
   { instr, args }: Pick<BuiltinCall, "instr" | "args">,
+  owner: "Number" | "BigInt",
   value: IrValueId,
   decimal: Arm,
   result: IrValueId,
 ): IrInstr[] {
   const [locales, options] = args;
-  const abort: Arm = (r) => b.abort(instr, "Number.prototype.toLocaleString with a locale or options", r);
+  const abort: Arm = (r) => b.abort(instr, `${owner}.prototype.toLocaleString with a locale or options`, r);
   const format: Arm = (r) => {
     const text = b.fresh();
     return [...decimal(text), realmCall("js.object.number-locale-text", [text, value], r)];
@@ -124,7 +128,7 @@ function formatDigits(
       carried(text, r),
     ];
   };
-  if (method === "toLocaleString") return localeText(b, { instr, args }, value, decimal, result);
+  if (method === "toLocaleString") return localeText(b, { instr, args }, "Number", value, decimal, result);
   const { lower, extra, finiteFirst, absent } = FORMAT[method];
   const argument = args[0];
   const exactOrDecimal =

@@ -145,8 +145,13 @@ it.each([
 );
 
 it(
-  "stops by name: a text through eval as a value",
+  "stops by name: a text that only the run knows, through eval as a value",
   () =>
-    abortsAtRunTime(`var f = eval; [f][0]("1");`, runnerOptions(), "eval of a text through a value", () => undefined),
+    abortsAtRunTime(
+      `var f = eval; [f][0](String(Date.now()));`,
+      runnerOptions(),
+      "eval of a text through a value",
+      () => undefined,
+    ),
   SLOW,
 );

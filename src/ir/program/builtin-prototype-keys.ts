@@ -667,7 +667,7 @@ export const primitivePrototypeName = (kind: string): string =>
 
 /**
  * The catalog id of the method `name` of a primitive kind's family prototype the realm holds with the family
- * (`toString` / `valueOf` of BigInt.prototype or Symbol.prototype), if it is one.
+ * (`toString` / `valueOf` of BigInt.prototype or Symbol.prototype, `toLocaleString` of the first), if it is one.
  */
 export const primitivePrototypeMethod = (kind: string, name: string): string | undefined =>
   isFamilyPrimitive(kind) && (FAMILY_PRIMITIVES[kind].methods as readonly string[]).includes(name)

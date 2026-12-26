@@ -85,7 +85,9 @@ export function realmFunctionTest(
 
 /** The [[Call]] rungs of `eval` and the constructors of functions. */
 export const realmCodeRungs = (program: LegalizationProgram): BuiltinRung[] => [
-  program.realmCode ? EVAL_RUNG : identityRung(EVAL_ID, evalWithoutTexts, { name: "eval", thisless: true }),
+  ...(holdsFamily(program, "globalFunction")
+    ? [program.realmCode ? EVAL_RUNG : identityRung(EVAL_ID, evalWithoutTexts, { name: "eval", thisless: true })]
+    : []),
   ...realmFunctionConstructors(program).map(
     ({ id }): BuiltinRung => ({ ids: [id], constructible: true, test: (b, call) => realmFunctionTest(b, call, id) }),
   ),

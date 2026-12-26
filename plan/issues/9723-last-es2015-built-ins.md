@@ -70,4 +70,4 @@ pass on this branch.
 What still stops, never with a wrong answer:
 
 - a wrapper object with a proxy above it, and `Number.prototype` itself after the change (reads of a primitive: #9748);
-- `eval` of a string through a value in a program without realm texts.
+- `eval` through a value of a string that only the run knows (#9734 gives the others their code).

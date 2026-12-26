@@ -51,7 +51,7 @@ import { arrayToString } from "./dynamic-array-join.js";
 import { regexpToString } from "./regexp-to-string.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
-import { bigintMethodAnswer } from "./dynamic-bigint.js";
+import { bigintMethodAnswer, bigintToLocaleString } from "./dynamic-bigint.js";
 import { symbolMethodAnswer } from "./dynamic-symbol.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import { dateMethodAnswer } from "./dynamic-date.js";
@@ -132,6 +132,15 @@ export const numberMethodRung = (name: Parameters<typeof numberDecimalFormat>[2]
  */
 export const localeStringRungs = (program: LegalizationProgram): BuiltinRung[] => [
   ...(program.objects.wrappers.has("Number") ? [numberMethodRung(BUILTIN_RUNG_NAMES.localeString)] : []),
+  ...(holdsFamily(program, "bigint")
+    ? [
+        identityRung(
+          realmMethodId(primitivePrototypeName("bigint"), BUILTIN_RUNG_NAMES.localeString),
+          (b, call, r) => bigintToLocaleString(b, call, receiverKinds(b, call.receiver, call.detached), r),
+          { name: BUILTIN_RUNG_NAMES.localeString },
+        ),
+      ]
+    : []),
   ...(holdsFamily(program, "object")
     ? [
         identityRung(objectPrototypeMethodId(BUILTIN_RUNG_NAMES.localeString), objectToLocaleString, {
