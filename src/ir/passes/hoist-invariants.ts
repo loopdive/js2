@@ -28,7 +28,7 @@ import {
 import { irVal } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
 import { definitionsIn, type IrDefinitions } from "../analysis/value-definitions.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 const F64 = irVal({ kind: "f64" });
 

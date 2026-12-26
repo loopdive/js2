@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrFuncRef, IrFunction, IrInstr } from "../core/nodes.js";
-import { rewriteBlocks } from "../passes/rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 type IrCall = Extract<IrInstr, { kind: "call" }>;
 

@@ -16,7 +16,7 @@ import {
 import { irStringConcatManySymbol } from "../string-runtime.js";
 import { definitionsIn } from "../analysis/value-definitions.js";
 import { buffersOf, forEachBodyInstruction } from "../core/node-questions.js";
-import { rewriteBlocks, rewriteBuffer } from "./rewriting.js";
+import { rewriteBlocks, rewriteBuffer } from "../core/rewriting.js";
 
 function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
   return (

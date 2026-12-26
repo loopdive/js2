@@ -20,7 +20,7 @@ import {
 } from "../core/nodes.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { irVal } from "../core/types.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
 

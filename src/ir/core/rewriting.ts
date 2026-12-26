@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the passes share that rewrite the instructions of a function one by one, nested buffers included. */
-import { mapArray, mapNestedBuffers, type IrBlock, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { mapArray, mapNestedBuffers, type IrBlock, type IrFunction, type IrInstr } from "./nodes.js";
 
 /** Adds to `out` what `instr` becomes, whose buffers already are rewritten. */
 type RewriteInstr = (instr: IrInstr, out: IrInstr[]) => void;

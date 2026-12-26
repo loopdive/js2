@@ -22,7 +22,7 @@ import { i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { F64, I32, numberConst, statementIf, sum } from "./dynamic-value-types.js";
 import { boxedNumber, EntryTests, unboxedNumber } from "./entry-tests.js";
-import { mapBodies } from "../passes/rewriting.js";
+import { mapBodies } from "../core/rewriting.js";
 
 export function copyInBlocks(fn: IrFunction, allocations: AllocSiteRegistry, program: LegalizationProgram): IrFunction {
   if (!holdsFamily(program, "typedArray") || !holdsStoringLoop(fn)) return fn;
