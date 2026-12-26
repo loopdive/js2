@@ -106,15 +106,6 @@ async function main() {
       // instead of inside WebAssembly.start, so a throw there is reported as a
       // module-init failure rather than an instantiation failure.
       deferTopLevelInit: true,
-      ...(process.env.DOGFOOD_PACKAGE_CACHE_DIR
-        ? {
-            packageCacheDir: process.env.DOGFOOD_PACKAGE_CACHE_DIR,
-            // A package-cache benchmark measures separate provider modules.
-            // Do not silently recompile their sources monolithically when the
-            // consumer itself has an unsupported compiler shape.
-            packageLinking: "separate",
-          }
-        : {}),
       // (#7013, #8057) The standalone lane is the only lane: same module, an
       // empty import object, and the numeric test boundary.
       ...STANDALONE_COMPILE_OVERRIDES,
