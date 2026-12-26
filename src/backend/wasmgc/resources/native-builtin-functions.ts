@@ -474,14 +474,28 @@ function partialShape(
   return { hidden, whole: listsEveryOwnKey(row.id) && !hidden.length };
 }
 /**
- * Whether a walk reads the keys an object stores: a for-in's (#8045) the global object's or (#8150) a shape's not seeded
- * whole, (#9011) a list of string keys the global object's.
+ * (#9787) The objects held in part whose names are all known (`completeRow`), each with those the realm does not store,
+ * where the program lists the names of an object.
  */
-const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
-  requirements.objects?.some(
+export const unstoredNames = ({
+  requirements: { completeOwnNames, objects = [] },
+}: NativeBuiltinFunctionRequests): readonly { readonly id: string; readonly names: readonly string[] }[] =>
+  (completeOwnNames ? objects : []).flatMap(({ id, identityOnly, properties }) => {
+    if (id === GLOBAL_OBJECT_ID) return [];
+    const names = unstoredOwnKeys(id, (name) => properties.some(({ key }) => key === name));
+    return names && (identityOnly || names.length > 0) ? [{ id, names }] : [];
+  });
+/**
+ * Whether a walk reads the keys an object stores: a for-in's (#8045) the global object's or (#8150) a shape's not seeded
+ * whole, (#9011) a list of string keys or (#9787) an integrity level the global object's, one of names an object's held
+ * in part.
+ */
+const enumeratesStoredKeys = (requests: NativeBuiltinFunctionRequests): boolean =>
+  unstoredNames(requests).length > 0 ||
+  requests.requirements.objects?.some(
     (row) =>
-      (requirements.forInKeys === true && partialShape(row)?.whole === false) ||
-      (requirements.listsStringKeys === true && row.id === GLOBAL_OBJECT_ID),
+      (requests.requirements.forInKeys === true && partialShape(row)?.whole === false) ||
+      ((requests.requirements.listsStringKeys || requests.requirements.setsIntegrity) && row.id === GLOBAL_OBJECT_ID),
   ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;

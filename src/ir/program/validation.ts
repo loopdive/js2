@@ -73,7 +73,7 @@ function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>):
     invocation.target !== "standalone" ||
     invocation.kind === "called" ||
     new Set(keys.map(({ name }) => name)).size !== keys.length ||
-    keys.some(({ name, state }) => !name || !["stored", "declared", "undetermined"].includes(state)) ||
+    keys.some(({ name, state }) => !name || !["stored", "fixed", "declared", "undetermined"].includes(state)) ||
     storedKeys.length !== stored.size ||
     storedKeys.some(({ name }) => !stored.has(name))
   );

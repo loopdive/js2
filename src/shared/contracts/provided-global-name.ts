@@ -118,12 +118,13 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 
 /**
  * (#8718) A property of the global object that a declaration makes enumerable or creates. `stored`: a binding lives
- * there, `undefined` at the start; `declared`: the object's storage lacks it; `undetermined`: the compiler does not
- * know whether the property exists (a source that could be a Script or a Module).
+ * there, `undefined` at the start; `declared`: the object's storage lacks it; `fixed`: (#9787) so it does, and no code
+ * writes the binding; `undetermined`: the compiler does not know whether the property exists (a source that could be a
+ * Script or a Module).
  */
 export interface DeclaredGlobalKey {
   readonly name: string;
-  readonly state: "stored" | "declared" | "undetermined";
+  readonly state: "stored" | "fixed" | "declared" | "undetermined";
 }
 
 /** (#8718) The own string keys of a standalone program's global object at the start; a write can only add to them. */

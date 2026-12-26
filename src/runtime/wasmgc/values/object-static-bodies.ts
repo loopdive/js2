@@ -17,6 +17,9 @@ import {
   storeDescriptorRecord,
   type DescriptorRecordOperands,
 } from "./descriptor-record-bodies.js";
+import { abortUnmodelledRow } from "./builtin-function-property-bodies.js";
+import { isHeldObject } from "./emit-idioms.js";
+import { eachDetachedKey, TABLE_WALK_LOCALS, tableWalkFrom, type TableWalkLocals } from "./global-key-bodies.js";
 import { CREATE_DATA_PROPERTY, type SourceObjectDefinition } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import {
@@ -266,6 +269,27 @@ const returnAtFrozenBuiltIn = ({ isFrozenBuiltIn }: IntegrityOperands): NeutralI
     ? [...isFrozenBuiltIn, { op: "if", blockType: { kind: "empty" }, then: [n(1), { op: "return" }] }]
     : [];
 
+/**
+ * The own keys of the object that SetIntegrityLevel visits. (#9787) The global object's are those it stores: a global its
+ * storage lacks has a named stop at every write by a key, and a declared key with a binding of its own that code writes
+ * stops here, since the level would not reach the binding.
+ */
+function integrityKeys(d: SetIntegrityOperands, walk: TableWalkLocals): NeutralInstr[] {
+  const object = [get(INTEGRITY_OBJECT)];
+  const ownKeys = [...object, call(d.ownKeys)];
+  if (!d.globalObject) return ownKeys;
+  const abort = (): NeutralInstr[] => abortUnmodelledRow(d, [...object, { op: "value.to_object" }]);
+  return [
+    ...isHeldObject(object, [{ op: "global.get", index: d.globalObject.object }]),
+    {
+      op: "if",
+      blockType: { kind: "val", type: EXTERNREF },
+      then: [...eachDetachedKey(d, walk, abort(), abort), ...object, call(d.storedOwnKeys!)],
+      else: ownKeys,
+    },
+  ];
+}
+
 /** TestIntegrityLevel needs only extensibility and own descriptor attributes. */
 export function buildTestIntegrityDefinition(
   d: IntegrityOperands & { readonly isExtensible: FuncHandle },
@@ -286,7 +310,8 @@ export function buildTestIntegrityDefinition(
   };
 }
 
-interface SetIntegrityOperands extends IntegrityOperands {
+interface SetIntegrityOperands
+  extends IntegrityOperands, Pick<GlobalObjectNameOperands, "globalObject" | "storedOwnKeys" | "unmodelled"> {
   readonly preventExtensions: FuncHandle;
   readonly defineAttributes: FuncHandle;
   readonly defineData: FuncHandle;
@@ -323,14 +348,14 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
   ];
   const visit: NeutralInstr[] = [...attributesAboveLevel(), { op: "if", blockType: { kind: "empty" }, then: define }];
   return {
-    locals: [...INTEGRITY_LOCALS],
+    locals: [...INTEGRITY_LOCALS, ...(d.globalObject ? TABLE_WALK_LOCALS : [])],
     body: [
       ...returnAtFrozenBuiltIn(d),
       ...abortAtPartialReceivers(d.partialReceivers, [get(object)]),
       get(object),
       call(d.preventExtensions),
       { op: "drop" },
-      ...eachOwnKey(d, [get(object)], INTEGRITY_KEYS, visit),
+      ...eachOwnKey(d, [get(object)], INTEGRITY_KEYS, visit, integrityKeys(d, tableWalkFrom(INTEGRITY_KEYS.word + 1))),
       n(1),
     ],
   };

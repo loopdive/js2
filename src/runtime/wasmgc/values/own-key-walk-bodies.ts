@@ -107,6 +107,12 @@ export interface PartialOwnKeyReceiver {
   readonly abort: FuncHandle;
 }
 
+/** (#9787) A held receiver whose names are all known, with those the realm does not store. */
+export interface NamedOwnKeyReceiver {
+  readonly receiver: readonly NeutralInstr[];
+  readonly unstored: readonly NeutralInstr[][];
+}
+
 /**
  * The refusal before a walk that must see every own key: the named abort where the object `object` leaves is one of
  * `receivers`.
@@ -345,9 +351,9 @@ export type GlobalObjectNameOperands = Pick<
   "arrayIndex" | "storedOwnKeys" | "globalObject" | "unmodelled" | "objectTypeIdx" | "entryTypeIdx" | "findOrdinary"
 >;
 
-/** Leaves the keys the global object `object` leaves stores; aborts for an array index, which precedes every other key. */
-function storedGlobalKeys(
-  d: ArgumentVectorTypes & GlobalObjectNameOperands,
+/** Leaves the keys that the object `object` leaves stores; aborts for an array index, which precedes every name. */
+function storedKeysAfterNames(
+  d: ArgumentVectorTypes & Pick<ForInKeysOperands, "arrayIndex" | "storedOwnKeys">,
   object: readonly NeutralInstr[],
   keys: number,
 ): NeutralInstr[] {
@@ -370,6 +376,37 @@ function storedGlobalKeys(
     },
     list,
   ];
+}
+
+/**
+ * (#9787) Leaves the own keys of the object `object` leaves for a walk of its names. Of one of `receivers`, those are the
+ * stored keys, after `body` for each name the realm leaves out: no program changed such a property, since every access of
+ * it stops. The order of the properties a realm starts with is its own choice, so these may come first; an array index
+ * precedes them all.
+ */
+export function namesBesideUnstored(
+  d: OwnKeyWalkOperands & Pick<ForInKeysOperands, "arrayIndex" | "storedOwnKeys">,
+  receivers: readonly NamedOwnKeyReceiver[],
+  object: readonly NeutralInstr[],
+  { keys, key }: Pick<OwnKeyWalkLocals, "keys" | "key">,
+  body: () => readonly NeutralInstr[],
+): NeutralInstr[] {
+  const listed: NeutralInstr[] = [...object, { op: "call", funcIdx: d.ownKeys }];
+  return receivers.reduceRight<NeutralInstr[]>(
+    (otherwise, { receiver, unstored }) => [
+      ...isHeldObject(object, receiver),
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "externref" } },
+        then: [
+          ...unstored.flatMap((name) => [...name, { op: "local.set", index: key } as const, ...body()]),
+          ...storedKeysAfterNames(d, object, keys),
+        ],
+        else: otherwise,
+      },
+    ],
+    listed,
+  );
 }
 
 /** The locals of a walk over the global object's keys: the stored keys' and the key table's. */
@@ -424,7 +461,7 @@ export function eachGlobalObjectKey(
         ];
   return [
     ...(word === undefined ? eachRealmGlobalKey(d, walk, undetermined(), named) : []),
-    ...storedGlobalKeys(d, object, keys),
+    ...storedKeysAfterNames(d, object, keys),
     { op: "local.set", index: keys },
     ...eachStored(endOfSeeded),
     ...enumerable,

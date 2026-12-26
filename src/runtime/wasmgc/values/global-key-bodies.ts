@@ -25,8 +25,11 @@ const STORED = 4;
 const UNDETERMINED = 8;
 /** (#8551) The storage holds a built-in that some read or call takes without asking it. */
 const HELD = 16;
+/** (#9787) The binding outside the storage never changes. */
+const FIXED = 32;
 const STATE: Readonly<Record<DeclaredGlobalKey["state"], number>> = {
   stored: PRESENT | ENUMERABLE | STORED,
+  fixed: PRESENT | ENUMERABLE | FIXED,
   declared: PRESENT | ENUMERABLE,
   undetermined: UNDETERMINED,
 };
@@ -149,6 +152,12 @@ const eachDeterminedGlobalKey =
     ]);
 /** The enumerable keys: what the program declares. */
 export const eachEnumerableGlobalKey = eachDeterminedGlobalKey((state) => has(state, ENUMERABLE));
+/** (#9787) The declared keys whose bindings are not the property and may change without asking the object. */
+export const eachDetachedKey = eachDeterminedGlobalKey((state) => [
+  ...has(state, ENUMERABLE | STORED | FIXED),
+  n(ENUMERABLE),
+  { op: "i32.eq" },
+]);
 /** (#9011) The keys that are present and not enumerable: the realm's globals. */
 export const eachRealmGlobalKey = eachDeterminedGlobalKey((state) => [
   ...has(state, PRESENT | ENUMERABLE),

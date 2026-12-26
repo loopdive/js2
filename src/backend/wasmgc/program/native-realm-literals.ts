@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { unstoredOwnKeys } from "../../../runtime/contracts/realm-own-misses.js";
 import { REALM_ARRAY_LITERALS } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import {
   assertNativeRealmRequirementsIssued,
@@ -87,6 +88,10 @@ export function planNativeRealmLiterals(
       ...(holdsSymbolDescriptionGetter(requirements.description.intrinsics) ? WELL_KNOWN_SYMBOL_DESCRIPTIONS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldCatalogRowTexts(heldRows),
+      // (#9787) The names a list of them completes an object held in part with (`unstoredNames`), and those it stores.
+      ...(requirements.description.features.includes("js.object.own-names")
+        ? heldRows.flatMap(({ id, callable }) => (callable ? [] : (unstoredOwnKeys(id) ?? [])))
+        : []),
     ]),
   ];
   const selected = texts.map((value) =>

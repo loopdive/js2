@@ -26,6 +26,7 @@ import { isUpdate } from "../dynamic/number-consumers.js";
 import { globalObjectEscapesAt, globalFunctionThisBinder, KEYED_OBJECT_STATICS } from "./global-object-escape.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
+import { functionsAloneInBinding } from "../modules/script-function-bindings.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
 import {
   BUILTIN_RUNG_NAMES,
@@ -39,6 +40,7 @@ import { memberWrites } from "./realm-member-writes.js";
 import { isRealmCode } from "./realm-code.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
+const NO_NAMES: ReadonlySet<string> = new Set();
 
 export interface ScriptVarPropertyInput {
   readonly checker: ts.TypeChecker;
@@ -97,6 +99,8 @@ export function scriptVarProperties({
   // What the checker binds a reference to a created property to: a "declaration" that created none of its own.
   const createdSymbols = new Set<ts.Symbol>();
   const receiverProperties = new Map<string, boolean>();
+  // (#9787) The names an assignment, an update, a pattern or a loop head writes.
+  const written = new Set<string>();
   let blockVars: ReturnType<typeof blockVarProperties> | undefined;
   let readsUnstoredKey = false;
   if (!script.isDeclarationFile) {
@@ -111,8 +115,9 @@ export function scriptVarProperties({
     // (#9033) The keys a write through `globalThis` creates: a name nothing binds reads such a property.
     const created = new Set<string>();
     let dynamicScope = false;
-    // (#8897) `with (globalThis)`: a name in its body reads the object, so every var is its property.
-    let withGlobalObject = false;
+    // Every var is a property: (#8897) a name in the body of `with (globalThis)` reads the object, and (#9787)
+    // `Object.freeze(this)` ends the writes of each.
+    let bindsEveryVar = false;
     let globalDescriptor = false;
     let globalEscapes = sharesGlobalObject;
     const spell = (key: string) => {
@@ -153,7 +158,12 @@ export function scriptVarProperties({
         for (const key of PROPERTY_DESCRIPTOR_FIELDS) observed.add(key);
       }
       dynamicScope ||= ts.isWithStatement(node);
-      withGlobalObject ||= ts.isWithStatement(node) && isGlobalObject(skipOuterExpressions(node.expression));
+      bindsEveryVar ||=
+        (ts.isWithStatement(node) && isGlobalObject(skipOuterExpressions(node.expression))) ||
+        (ts.isCallExpression(node) &&
+          setsIntegrity(node) &&
+          mayBeGlobalObject(skipOuterExpressions(node.arguments[0]!)));
+      if (name) written.add(name.text);
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const receiver = skipOuterExpressions(node.expression);
         const key = literalFieldName(node);
@@ -241,7 +251,7 @@ export function scriptVarProperties({
           createdSymbols.add(symbol);
           continue;
         }
-        const isRead = withGlobalObject || observed.has(name.text);
+        const isRead = bindsEveryVar || observed.has(name.text);
         if (!isRead && !globalEscapes) continue;
         // Where the object only escapes, a `var` of a block or loop stays a binding, since a loop counter as a
         // property is slow: reading its key aborts.
@@ -329,6 +339,8 @@ export function scriptVarProperties({
   return {
     source: script,
     names,
+    /** (#9787) The Script's functions whose bindings no code writes, so the compiler knows the value of each. */
+    fixedFunctions: scriptReceiverWrites ? functionsNeverWritten(script, written) : NO_NAMES,
     libraryVars,
     owns: (declaration: ts.Node) =>
       libraryVars.has(declaration) || declarations.has(declaration) || blockVars?.owns(declaration) === true,
@@ -415,6 +427,20 @@ function writtenName(node: ts.Node): ts.Identifier | undefined {
   const target = skipOuterExpressions(isUpdate(node) ? node.operand : node.left);
   return ts.isIdentifier(target) ? target : undefined;
 }
+
+/** The names of the Script's functions whose binding no code writes, where the program writes the names `written`. */
+const functionsNeverWritten = (script: ts.SourceFile, written: ReadonlySet<string>): ReadonlySet<string> =>
+  new Set(
+    [...functionsAloneInBinding(script).keys()].filter(
+      (name) => !written.has(name) && !annexBWritesScriptBinding(script, name),
+    ),
+  );
+
+/** Whether a call may be `Object.freeze(x)` or `Object.seal(x)`: by the name of the method, whatever object has it. */
+const setsIntegrity = ({ expression, arguments: { length } }: ts.CallExpression): boolean =>
+  length > 0 &&
+  ts.isPropertyAccessExpression(expression) &&
+  (expression.name.text === "freeze" || expression.name.text === "seal");
 
 /** Whether `text` may spell the global object: `this`, `globalThis` or an escape. */
 const mayUseGlobalObject = (text: string): boolean => /this|globalThis|\\/.test(text);

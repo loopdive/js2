@@ -402,6 +402,9 @@ function objectIntegrityOperands(
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
+    globalObject: d.globalObject,
+    storedOwnKeys: d.storedOwnKeys,
+    unmodelled: d.unmodelled,
     partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
     ...(d.freezesBuiltIns && { isFrozenBuiltIn: isFrozenBuiltIn(d) }),
   };
