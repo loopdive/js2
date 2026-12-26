@@ -209,6 +209,7 @@ export function reserveNativeStaticRegExpVm(
     tx.fillFunction(
       search,
       buildRegExpSearchBody({
+        filterAlternatives: true,
         i32ArrayTypeIdx,
         strDataTypeIdx,
         runFuncIdx: vm.run.handle,

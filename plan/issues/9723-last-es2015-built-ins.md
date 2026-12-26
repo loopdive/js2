@@ -76,5 +76,5 @@ What still stops, never with a wrong answer:
 Main at 4f52b39604 failed `tests/issue-3518-native-realm-requirements.test.ts`: the row of `console.createTask` (#9761) named
 no abstract operation. It now names `OrdinaryObjectCreate`, the task it makes; no emitted byte depends on that.
 
-With #9600 on main, `dynamic-member-access.ts` would have grown past 1,500 lines. The guard for built-in objects that lack a
-well-known symbol's property is now a module of its own, `dynamic-unheld-symbol-owners.ts`.
+The guard for built-in objects that lack a well-known symbol's property left `dynamic-member-access.ts`, which was at its
+size limit, for a module of its own, `dynamic-unheld-symbol-owners.ts`.

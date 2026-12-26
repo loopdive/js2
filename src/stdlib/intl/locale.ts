@@ -5,6 +5,7 @@ import { toLowercase } from "../shared/ascii.js";
 import { type PropertyBag, getOption, getStringOption } from "../shared/get-option.js";
 import { rangeError, requireSlots, setSlots } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
+import { createFromConstructor, nullClassBase } from "./construct.js";
 import { toOptions } from "./intrinsics.js";
 import {
   type BaseSubtags,
@@ -148,12 +149,9 @@ function toSubtag(subtag: string): string | undefined {
   return subtag === "" ? undefined : subtag;
 }
 
-/**
- * A class of the language: where `new.target` has no object as `prototype`, a new locale gets `Object.prototype` and not
- * `Intl.Locale.prototype`, as with the types of Temporal.
- */
-export class Locale {
+export class Locale extends nullClassBase {
   constructor(tag: unknown, options: unknown = undefined) {
+    const locale = createFromConstructor(new.target, Locale.prototype);
     // Before the syntax of the tag is checked, both arguments are converted.
     const text = toTag(tag);
     const resolved = toOptions(options);
@@ -165,7 +163,8 @@ export class Locale {
       extensions,
       privateUse,
     };
-    setSlots(localeSlots, this, { id, tag: localeIdToString(id) });
+    setSlots(localeSlots, locale, { id, tag: localeIdToString(id) });
+    return locale;
   }
 
   maximize(): Locale {
