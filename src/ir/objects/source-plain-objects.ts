@@ -1024,7 +1024,7 @@ export function programObjects(
     }),
     ...entryFacts(identifiers, realmFamilies, lane),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
-    ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
+    ...symbolKeyFacts(symbolKeys, realmFamilies.has("symbol") && realmFamilies.has("date")),
     ...newTargets.held(methodNames.ofPrototypes.has("bind")),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions: functions || functionValues.length > 0,
@@ -1226,6 +1226,15 @@ const memberName = (access: MemberAccess): string | undefined => {
   if (ts.isPropertyAccessExpression(access)) return access.name.text;
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
 };
+
+/** `ProgramObjects.symbolKeys`: (#8323) the conversion of an object reads @@toPrimitive (§7.1.1), which a Date has. */
+function symbolKeyFacts(
+  spelled: ReadonlySet<WellKnownSymbolName>,
+  convertsDates: boolean,
+): Pick<ProgramObjects, "symbolKeys"> {
+  const symbolKeys = convertsDates ? new Set([...spelled, "toPrimitive" as const]) : spelled;
+  return symbolKeys.size > 0 ? { symbolKeys } : {};
+}
 
 /** The member of the identifier `Symbol` that `node` reads by its name. */
 const symbolMember = (node: ts.Node): string | undefined => {
