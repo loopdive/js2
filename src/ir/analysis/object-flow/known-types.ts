@@ -40,6 +40,7 @@ export interface Assumptions {
   readonly isScript?: boolean;
   readonly modules?: ProgramModules;
   readonly guardsKeys?: boolean;
+  readonly suppliedGlobals?: readonly string[];
   readonly audit?: Audit;
   /** How many calls the analysis follows before it gives up. */
   readonly mostCalls?: number;
@@ -56,6 +57,7 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * (#9045) `isScript`: the file is a script in spite of an `export`.
  * (#9165) `modules`: the program that the file is the entry of. Without it, the file counts as all of the program.
  * (#9512) `guardsKeys`: a key that the source does not spell finds no built-in, but undefined (`CompileOptions.guardKeys`).
+ * (#9755) `suppliedGlobals`: what code outside the analysis has defined on the global object before the program runs.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => true, source, checker, assumptions)!;
@@ -75,6 +77,7 @@ export function knownTypesWhile(
     isScript = !api.isExternalModule(source),
     modules = onlyModule(source),
     guardsKeys = false,
+    suppliedGlobals = [],
     audit,
     mostCalls = Number.POSITIVE_INFINITY,
   }: Assumptions = {},
@@ -93,7 +96,7 @@ export function knownTypesWhile(
     modules,
     checker,
     refine,
-    (flow) => new Names(flow, checker, index, refine, isCompiled),
+    (flow) => new Names(flow, checker, index, refine, isCompiled, new Set(suppliedGlobals)),
     isScript,
     guardsKeys,
     audit,

@@ -15,9 +15,10 @@ import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
+import { libraryGlobals, ownSources } from "../realm-library/program-parts.js";
 import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
-import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
+import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
@@ -104,27 +105,34 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
 const MOST_CALLS = 200_000;
 
 /**
- * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. `sources` stand in
+ * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. The sources stand in
  * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
  * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
  */
 export function sealedProgramFacts(
-  sources: readonly ts.SourceFile[],
+  sourceFiles: readonly ts.SourceFile[],
   {
     checker,
     entrySource,
     entrySourceGoal,
     libraryRole,
     guardsKeys,
-  }: Pick<IrProgramSourceInput, "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys">,
+    policy,
+  }: Pick<
+    IrProgramSourceInput,
+    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy"
+  >,
   exports: ModuleExports,
 ): SealedFacts | undefined {
+  if (!nativeDynamicLane(policy)) return undefined;
+  const sources = ownSources(sourceFiles);
   const entry = entrySource ?? sources[0];
   if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, checker))) return undefined;
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
-  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, mostCalls: MOST_CALLS };
+  const suppliedGlobals = libraryGlobals(sourceFiles);
+  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
   const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
   const facts = known && sealedFacts(known);
   return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
