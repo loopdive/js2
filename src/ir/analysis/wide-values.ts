@@ -11,7 +11,6 @@ import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/
 import {
   directUses,
   forEachNestedBuffer,
-  type IrBinop,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
@@ -26,12 +25,7 @@ import { int32Range, integersOf, safeRange, type NumberRange } from "./integer-r
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { IntegerRanges } from "./value-ranges.js";
-
-export const WIDE_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
-  ["f64.add", "i64.add"],
-  ["f64.sub", "i64.sub"],
-  ["f64.mul", "i64.mul"],
-]);
+import { ARITHMETIC } from "./word-operations.js";
 
 const ROUNDINGS: ReadonlySet<string> = new Set(["f64.trunc", "f64.floor", "f64.ceil"]);
 
@@ -126,7 +120,7 @@ export class WideValues {
       case "unary":
         return !isRounding(def) || this.staysNumber(def.rand);
       case "binary":
-        if (!WIDE_ARITHMETIC.has(def.op) || (this.canBeNaN(number) && this.losesNaN(def))) return true;
+        if (!ARITHMETIC.has(def.op) || (this.canBeNaN(number) && this.losesNaN(def))) return true;
         return this.staysNumber(def.lhs) || this.staysNumber(def.rhs);
       default:
         return true;
@@ -181,7 +175,7 @@ export class WideValues {
         return !this.takesLowBits(user);
       case "binary":
         if (isWordOperator(user.op)) return false;
-        if (WIDE_ARITHMETIC.has(user.op)) return this.staysNumber(user.result!);
+        if (ARITHMETIC.has(user.op)) return this.staysNumber(user.result!);
         return numberComparisonOf(user.op) === undefined || this.staysNumber(user.lhs) || this.staysNumber(user.rhs);
       case "call":
       case "early.return":

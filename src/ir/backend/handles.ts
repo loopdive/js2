@@ -166,6 +166,12 @@ export interface LinearRefCellLowering extends IrRefCellLowering {
   };
 }
 
+/** What a vec has in either of its layouts (`IrVecLayout`). */
+interface IrVecElements {
+  readonly arrayTypeIdx: number;
+  readonly elementValType: ValType;
+}
+
 /**
  * Slice 6 (#1169e): WasmGC type info for a vec struct (the runtime layout
  * for `Array<T>` / tuple types). The struct is `{ length: i32, data: (ref
@@ -182,15 +188,21 @@ export interface LinearRefCellLowering extends IrRefCellLowering {
  *                           to widen the element to the loop variable's
  *                           declared type when needed.
  */
-export interface IrVecLowering {
+export interface IrVecLowering extends IrVecElements {
+  readonly isBare?: undefined;
   /** Backend value carrier (`ref $vec` on WasmGC, `i32` arena pointer on linear). */
   readonly valueType?: ValType;
   readonly vecStructTypeIdx: number;
   readonly lengthFieldIdx: number;
   readonly dataFieldIdx: number;
-  readonly arrayTypeIdx: number;
-  readonly elementValType: ValType;
 }
+
+/** (#9480) The value is the array itself, and no struct holds it: it has its length and its elements for good. */
+export interface IrBareVecLowering extends IrVecElements {
+  readonly isBare: true;
+}
+
+export type IrVecLayout = IrVecLowering | IrBareVecLowering;
 
 /**
  * Slice 4 (#1169d): WasmGC type info for a class declared in the

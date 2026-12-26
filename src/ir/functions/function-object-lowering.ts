@@ -644,7 +644,9 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
     );
   }
   if (!cx.sealedSites) return cx.builder.emitDynInstanceOf(value, target);
-  return cx.sealedSites.isInstanceOf(cx.builder, value, target, () => namedMemberRead(cx.builder, target, "prototype"));
+  return cx.sealedSites.instanceTest(expr, cx.builder, value, target, () =>
+    namedMemberRead(cx.builder, target, "prototype"),
+  );
 }
 
 /** The key of `access` as a dynamic value: the name it spells, or its expression evaluated. */
