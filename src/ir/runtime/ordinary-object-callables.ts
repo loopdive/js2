@@ -178,6 +178,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
   // (#9406) The text of a time value that one of `DATE_PART_TEXTS` answers, by its position.
   "js.object.date-part-text": declaration("js.object.date-part-text", [FLAGS, I32], [EXTERNAL]),
+  // (#9605) The same for `DATE_LOCALE_TEXTS`.
+  "js.object.date-locale-text": declaration("js.object.date-locale-text", [FLAGS, I32], [EXTERNAL]),
   "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
   // (#8713) The ISO text of a valid time value.
   "js.object.date-iso-string": declaration("js.object.date-iso-string", [FLAGS], [EXTERNAL]),
