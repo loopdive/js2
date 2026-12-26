@@ -72,10 +72,10 @@ import {
   constantArgumentOf,
   constantOperandOf,
   accessSymbolKey,
-  unlessUnpinned,
   type MemberAccessBuilders,
   type ProxyArms,
 } from "./dynamic-member-access.js";
+import { unlessUnpinned } from "./unmodelled-keys.js";
 import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
@@ -113,6 +113,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly toNumber: Conversion;
   /** (#8297) ToPrimitive under a hint (`conversionBuilders`' `primitiveOf`): its steps and the primitive carrier. */
   readonly primitiveOf: ReturnType<typeof conversionBuilders>["primitiveOf"];
+  /** (#8903) OrdinaryToPrimitive of an object under a variant: {@link primitiveOf} without its @@toPrimitive. */
+  readonly ordinaryPrimitive: ReturnType<typeof conversionBuilders>["ordinaryPrimitive"];
   /** (#8378) `Number(v)` of a once-evaluated carrier: {@link toNumber}, but a BigInt converts. */
   readonly numberOfNumeric: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
@@ -146,7 +148,8 @@ function keyKeeping(
 
 /**
  * ToPropertyKey (§7.1.19) of `value`, or of the constant `known`, as a carrier into `key`: (#7934) a Symbol is its own
- * key, any other value its ToString, (#8994) or the Symbol an object converts to. Literal strings stay visible to the realm's own-property requirement analysis.
+ * key, any other value its ToString or the Symbol it converts to. Literal strings stay visible to the realm's
+ * own-property requirement analysis.
  */
 export function toPropertyKey(
   b: ObjectStaticBuilders,
@@ -628,7 +631,7 @@ function ordinaryObjectStatic(
       // The realm defines the whole map: it stores entries alone.
       const define = defineProperties(b, instr, "defineProperties", first, second);
       const supported = unlessStringObject(b, instr, b.program, first, undefined, define);
-      return onObject(unlessUnheldOwnKey(b, instr, b.program, first, undefined, supported));
+      return onObject(unlessUnheldOwnKey(b, instr, b.program, first, "any", supported));
     }
     case "fromEntries":
       return objectFromEntries(b, instr, first)(result);

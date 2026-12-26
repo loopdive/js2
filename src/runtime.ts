@@ -27,20 +27,14 @@ import {
 import * as wsh from "./runtime/wasm-struct-host-semantics.js";
 import { STRING_CONSTANTS16_NS } from "./string-surrogate.js";
 import {
-  _GeneratorState,
-  _AsyncGeneratorState,
-  _getGeneratorInstancePrototype,
-  _getAsyncGeneratorInstancePrototype,
   _installIteratorHelperPolyfills,
   _resetIteratorRuntimeIntrinsicsForRealmIsolation,
 } from "./runtime/iterator-polyfills.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import { marshalExports, resolveInitExportImport, type MarshalExportSource } from "./runtime/init-marshal-registry.js"; // (#5193, #5202)
 import { createLinkedProviderMirrorOwnership } from "./runtime/linked-provider-mirror-ownership.js";
-import { createCrossModuleStructOwners } from "./runtime/cross-module-struct-owners.js";
 import { linkedClosureDispatch } from "./runtime/linked-closure-dispatch.js";
 import { rawExportsStructDecodeError } from "./runtime/raw-exports-struct-authority.js"; // (#6438)
-import { wasmDateHostView } from "./runtime/date-host-method.js";
 import { getWasmVecPrototypeMember as vecProtoGet, WASM_VEC_PROTOTYPE_MISS } from "./runtime/wasm-vec-prototype.js";
 export { buildStringConstants, buildStringConstants16 };
 export { _installIteratorHelperPolyfills, _resetIteratorRuntimeIntrinsicsForRealmIsolation };
@@ -60,15 +54,9 @@ import { ASYNC_CALLBACK_EXCEPTION_POLICY } from "./ir/async-runtime-providers.js
 import { vecForMirror, recordVecMirrorElements, vecMirrorElementsChanged } from "./runtime/vec-mirror-writeback.js"; // (#3603 S1) vec-mirror write-back; (#4531) mirror→vec mutation routing
 import {
   arrayIndexForPropertyKey as _asArrayIndex,
-  getOrCreateWasmStructSidecar,
-  readWasmStructSidecar,
   wasmVecOwnKeys,
   wasmVecSidecarDescriptor,
-  writeWasmStructSidecar,
-  type WasmStructSidecarState,
 } from "./runtime/wasm-struct-sidecar.js";
-// (#5370) typed-array brand identity at the host boundary (inbound + `.constructor`)
-import { COMPILED_TYPED_ARRAY_CTORS as _COMPILED_TYPED_ARRAY_CTORS } from "./runtime/typed-array-host-brand.js";
 import * as dynamicCodePolicy from "./runtime/dynamic-code-policy.js"; // (#6779)
 import type { RuntimeEvalNamespace } from "./shared/contracts/runtime-eval-abi.js";
 import { createBoundaryObjectAdapter } from "./runtime/boundary-object-adapter.js";
@@ -106,7 +94,7 @@ import {
 import { installAmbientCompatibility } from "./runtime/compatibility-adapter.js";
 import { resolveCompatibilitySemanticImport } from "./runtime/compatibility-semantic-adapter.js";
 import { callResolvedClassPrimitive, createClassMemberResolver } from "./runtime/class-method-host-bridge.js";
-import { scheduleNativeMicrotaskCheckpoint } from "./runtime/native-microtask-checkpoint.js"; // (#6982)
+import { type PrintOptions, printConsoleOutput } from "./runtime/console-output.js"; // (#9396)
 import { _makeLegacyRegExpState, type LegacyRegExpState } from "./runtime/legacy-regexp.js";
 import { readEnv } from "./env.js";
 import { getNodeRequire } from "./runtime/node-require.js";
@@ -127,8 +115,6 @@ import {
   _PRIM_ABSENT,
   _SC_ACCESSOR,
   _SC_CONFIGURABLE,
-  _SC_DEFINED,
-  _SC_ELEM_DEFAULT,
   _SC_ENUMERABLE,
   _SC_WRITABLE,
   _canBeWeakKey,
@@ -2418,13 +2404,13 @@ function _nativeErrorToHost(value: any, exports: Record<string, Function> | unde
   }
 }
 
-/** (#7491) An exception escaping a module export, as JS sees it: tag removed, native error struct → JS Error. */
+/** (#7491) An exception escaping a module export, as JS sees it: tag removed, native error struct (linear memory: an i64) → JS Error. */
 export function moduleExceptionToHost(error: unknown, exports: Record<string, Function>): unknown {
   const payload = normalizeModuleCallbackException(error, { getExports: () => exports }, "module-tag-payload");
   const translated = _nativeErrorToHost(payload, exports);
   if (translated !== _MISS) return translated;
-  const isOwnObject = payload !== error && _isWasmStruct(payload);
-  return (isOwnObject ? readThrownValue(payload, exports) : undefined) ?? payload;
+  const isOwnValue = payload !== error && (_isWasmStruct(payload) || typeof payload === "bigint");
+  return (isOwnValue ? readThrownValue(payload, exports) : undefined) ?? payload;
 }
 
 function _isNativeOpenObject(value: any, exports: Record<string, Function> | undefined): boolean {
@@ -4339,7 +4325,7 @@ function marshalTypedArrayArgs(
  * as `options.signatures`; without it the wrapper is a passthrough. Returns a
  * new exports object; the original is left untouched.
  */
-export interface WrapExportsOptions {
+export interface WrapExportsOptions extends PrintOptions {
   /**
    * Result-object boundary policy:
    * - `"copy"` (compatibility default) materializes a detached JS value;
@@ -4466,7 +4452,7 @@ export function wrapExports(
     return closureVerdictKnown ? true : hasVecLen;
   };
 
-  const { wrapped, remaining, afterCall } = splitValueBridge(rawExports, marshal === "copy");
+  const { wrapped, remaining, afterCall } = splitValueBridge(rawExports, marshal === "copy", options);
   for (const key of remaining) {
     const val = (rawExports as Record<string, any>)[key];
     // Pass non-callable exports (Globals, Memory, Tag) through unchanged.
@@ -4535,9 +4521,9 @@ export function wrapExports(
       let result: any;
       try {
         result = (val as Function).apply(this, marshalled);
-        scheduleNativeMicrotaskCheckpoint(exportsForMarshal); // (#6982)
         afterCall();
       } catch (error) {
+        printConsoleOutput(rawExports);
         throw moduleExceptionToHost(error, exportsForMarshal);
       }
       if (sig?.result === "boolean") {

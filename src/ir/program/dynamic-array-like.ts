@@ -5,13 +5,14 @@
  * `dynamic-function-methods.ts`), the visit of a possibly absent element and its copy, Set / DeletePropertyOrThrow with
  * `true` of an element, which (#8552) its index names, never a text key, and the Set of `length`.
  */
+import { TYPED_ARRAY_SEARCH, type TypedArraySearch } from "../../runtime/contracts/realm-buffer-family.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
-import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, type CarrierKind, holdsFamily, madeObjectKinds } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
@@ -29,7 +30,7 @@ import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index
 import { convertingSet, createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
-import type { Arm } from "./dynamic-value-chains.js";
+import { i32Const, type Arm } from "./dynamic-value-chains.js";
 
 /**
  * The answer of pop, and of push without arguments, on a String or String object: their first write fails, as a
@@ -69,7 +70,8 @@ export const unlessStringWrite = (
 /**
  * ToObject(`this`) of `call` into the object `body` reads, into `result`; a String or a String object answers
  * `onString` instead (e.g. {@link stringMutation}) where the method would write it. Null and undefined are ToObject's
- * TypeError.
+ * TypeError. Omit `onString` for a method that reads a String as an array-like: (#8903) the realm's index operations
+ * answer its characters.
  */
 export function arrayLikeReceiver(
   b: ObjectStaticBuilders,
@@ -133,25 +135,33 @@ export const arrayLikeItems =
 
 /**
  * What an algorithm Array.prototype shares with (#8070) %TypedArray.prototype% asks of its receiver: the receiver step
- * (ToObject, or ValidateTypedArray), then `body` of the object whose elements it reads, into `result` (`onString`: as
- * {@link arrayLikeReceiver}'s, which a TypedArray never is); and that object's length (LengthOfArrayLike, or
- * [[ArrayLength]]) into the Number `result`.
+ * (ToObject, or ValidateTypedArray), then `body` of the object whose elements it reads, into `result`; and that
+ * object's length (LengthOfArrayLike, or [[ArrayLength]]) into the Number `result`.
  */
 export interface Elements {
-  readonly receive: (body: (object: IrValueId) => Arm, result: IrValueId, onString?: Arm) => IrInstr[];
+  readonly receive: (body: (object: IrValueId) => Arm, result: IrValueId) => IrInstr[];
   readonly length: (object: IrValueId, result: IrValueId) => IrInstr[];
   /**
    * (#8168) A callback method visits every index below the length without HasProperty: a TypedArray's (§23.2.3), whose
    * element reads `undefined` once its buffer is detached.
    */
   readonly dense?: true;
+  /**
+   * (#9490) The index `search` finds for the Number `number` from the index `first` on among the first `length` elements,
+   * else -1, into `result`.
+   */
+  readonly indexOfNumber?: (
+    search: TypedArraySearch,
+    [object, number, first, length]: readonly [IrValueId, IrValueId, IrValueId, IrValueId],
+    result: IrValueId,
+  ) => IrInstr[];
 }
 /** The {@link Elements} of the receiver of `call` to the built-in `<prototype>.<method>`. */
 export type ElementsOf = (b: ObjectStaticBuilders, call: InPlaceCall, method: string) => Elements;
 
 /** Array.prototype's: any array-like. */
 export const arrayLikeElements: ElementsOf = (b, call, method) => ({
-  receive: (body, result, onString) => arrayLikeReceiver(b, call, method, onString, body, result),
+  receive: (body, result) => arrayLikeReceiver(b, call, method, undefined, body, result),
   length: (object, result) => lengthOfArrayLike(b, call.instr, object, result).instrs,
 });
 
@@ -172,14 +182,20 @@ export const validateTypedArray: ReceiverCheck = (b, call, method, whole, result
   requireTypedArray(b, call, method, (r) => [...requireInBounds(b, call.receiver), ...whole(r)], result);
 
 /**
- * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
- * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. (#8098) map
+ * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. (#8098) map
  * and filter take it with their own visits, which create their result by TypedArraySpeciesCreate (§23.2.4.1).
  */
 export const typedArrayElements: ElementsOf = (b, call, method) => ({
   receive: (body, result) => validateTypedArray(b, call, method, body(call.receiver), result),
   length: (object, result) => [arrayLength(object, result)],
   dense: true,
+  indexOfNumber: (search, operands, result) => {
+    const mode = b.fresh();
+    return [
+      i32Const(TYPED_ARRAY_SEARCH[search], mode),
+      realmCall("js.object.typed-array-search", [...operands, mode], result),
+    ];
+  },
 });
 
 /** (#8070) A TypedArray's [[ArrayLength]], a Number, into `result`: (#8168) 0 where it is out of bounds. */
@@ -337,7 +353,7 @@ export function argumentArray(
 /** `__ir_argument_array(vector, from)`: {@link argumentArray}, an Array, into the call's result. */
 export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const [vector, from] = instr.args as readonly [IrValueId, IrValueId];
-  b.kinds.learn(instr.result!, ["object"]);
+  b.kinds.learn(instr.result!, madeObjectKinds(b.program));
   return argumentArray(b, vector, from, instr.result!);
 }
 

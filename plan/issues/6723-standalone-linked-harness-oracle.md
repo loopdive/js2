@@ -1,7 +1,8 @@
 ---
 id: 6723
 title: "test262: give the standalone lane the linked-harness oracle — compile the harness prefix once per include-set on standalone too (standalone is ~82 % of merge_group test262 work)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/opus-6723-d4-errors
 sprint: current
 priority: high
@@ -613,3 +614,7 @@ The 12 still failing now report their real cause, each another named class:
   `name`/`prototype`) is pre-existing and single-module too (#4262 "ordering
   residual"); sharing the cells makes the body's `TypeError` argument, which
   is evaluated first, the usual winner.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-29. The open points above are unchanged.

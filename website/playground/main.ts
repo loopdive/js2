@@ -2238,7 +2238,6 @@ function normalizeBenchmarkHelperImport(source: string, entryPath: string | null
 
 async function buildCompileResultForEditorSource(source: string) {
   const options: CompileOptions = {
-    ir: true,
     target: selectedBackend().target,
     deferTopLevelInit: true,
   };
@@ -3716,7 +3715,7 @@ function generateModularOutput(result: CompileResult): string {
 import { buildCompiledImports, wrapCompiledExports } from "@loopdive/js2/runtime";
 import source from "./example.ts?raw";
 
-const result = await compile(source, { ir: true, target: "${selectedBackend().target}" });
+const result = await compile(source, { target: "${selectedBackend().target}" });
 
 if (!result.success) {
   throw new Error(
@@ -4250,11 +4249,7 @@ async function compileOnly() {
     if (f.folder === "output") f.compiled = true;
   }
 
-  const errorLines = result.errors.map((e) => `L${e.line}:${e.column} [${e.severity}] ${e.message}`);
-  if (!result.success && selectedBackend().target === "linear") {
-    errorLines.unshift("Linear memory can't run this program. It does not support everything yet. Try WasmGC.\n");
-  }
-  errorsPre.textContent = errorLines.join("\n");
+  errorsPre.textContent = result.errors.map((e) => `L${e.line}:${e.column} [${e.severity}] ${e.message}`).join("\n");
 
   timingSpan.textContent = `${compileTime.toFixed(1)}ms${result.success ? "" : " (failed)"}`;
   runBtn.disabled = false;
@@ -4327,20 +4322,16 @@ async function runOnly() {
     consolePre.textContent = lines.join("\n");
   };
 
-  let program: StandaloneInstance | undefined;
   try {
     // This runs the top-level code too (#907).
-    program = await instantiateInPlayground(result, previewPanel as HTMLElement, log);
+    const program = await instantiateInPlayground(result, previewPanel as HTMLElement, log);
     if (isOver()) return program.stop();
     const wasmExports = program.exports;
     showOutputPanel(usesPage && typeof wasmExports.main === "function" ? "preview" : "console");
-    // Timers, promise jobs and event handlers keep printing after main returns.
-    const stdoutPoll = setInterval(program.flushStdout, 100);
-    cleanups.push(program.stop, () => clearInterval(stdoutPoll));
+    cleanups.push(program.stop);
 
     if (typeof wasmExports.main === "function") {
       const answer = await (wasmExports.main as () => unknown)();
-      program.flushStdout();
       if (answer !== undefined) log(`→ ${typeof answer === "object" ? JSON.stringify(answer) : answer}`);
     } else if (hasTopLevel) {
       log("Executed top-level statements during module instantiation.");
@@ -4356,7 +4347,6 @@ async function runOnly() {
     }
   } catch (e) {
     if (isOver()) return;
-    program?.flushStdout();
     errorsPre.textContent = `Runtime: ${e}`;
     showOutputPanel("errors");
   }

@@ -15,6 +15,7 @@ export const SHARED_MODULES = [
   "shared/ascii",
   "shared/get-option",
   "shared/mathematical",
+  "shared/table",
 ];
 
 export const TEMPORAL_MODULES = [
@@ -25,10 +26,23 @@ export const TEMPORAL_MODULES = [
   "temporal/units",
   "temporal/rounding",
   "temporal/iso-format",
+  "temporal/month-code",
   "temporal/options",
   "temporal/time-duration",
   "temporal/time-record",
   "temporal/iso-calendar",
+  "temporal/calendars/calendar-system",
+  "temporal/calendars/eras",
+  "temporal/calendars/solar-calendars",
+  "temporal/calendars/hebrew-calendar",
+  "temporal/calendars/umalqura-table",
+  "temporal/calendars/islamic-calendars",
+  "temporal/calendars/lunisolar-tables",
+  "temporal/calendars/lunisolar-calendars",
+  "temporal/calendars/registry",
+  "temporal/calendars/arithmetic",
+  "temporal/calendars/resolution",
+  "temporal/calendar-getters",
   "temporal/text-cursor",
   "temporal/duration-parse",
   "temporal/duration-record",
@@ -39,6 +53,8 @@ export const TEMPORAL_MODULES = [
   "temporal/iso-parse",
   "temporal/calendar-id",
   "temporal/epoch",
+  "temporal/time-zone-data",
+  "temporal/named-time-zone",
   "temporal/time-zone",
   "temporal/to-temporal-time",
   "temporal/zoned-format",
@@ -84,3 +100,9 @@ export function linkedModule(name) {
 export function linkedTemporalLibrary() {
   return TEMPORAL_MODULES.map(linkedModule).join("");
 }
+
+/** The library as a program takes it: a script that defines the global `Temporal`. */
+export const temporalGlobalLibrary = () => `${linkedTemporalLibrary()}
+const realm = globalThis;
+Object.defineProperty(realm, "Temporal", { value: Temporal, writable: true, enumerable: false, configurable: true });
+`;

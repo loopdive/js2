@@ -213,6 +213,11 @@ to whoever called the program. After an error in its start a program gets no fur
 timer with it fires only while the program has others that wait. A script with timers is
 compiled as a module.
 
+A program that uses `crypto` gets its random numbers from its host's secure generator:
+`random_get` under `--target wasi`, else the import `env.__random_bits()`, which answers a
+whole number from 0 to 4294967295. `buildCompiledImports` has it, and fails on a host without
+one. There is no other source: where the host answers anything else, the call throws.
+
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
 `JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
@@ -265,6 +270,59 @@ command with status 1. An exported function that a host calls first runs the mod
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
 
+### `--guard-keys`
+
+`object[key]` finds only what the program stored. With a key that the source does not
+spell, it never gives `__proto__`, `constructor`, `prototype` or a member of a built-in,
+but `undefined`, and a store under `"__proto__"` makes an ordinary property. So data
+such as `{"__proto__": {"admin": true}}` cannot change the objects that all code of the
+program shares (prototype pollution). It always compiles on the IR path; from JavaScript: `{ guardKeys: true }`.
+
+- A key is spelled where a text stands in the brackets, or the name of a `const`, also an
+  imported one, that is declared with a text: `o["constructor"]` and `o.constructor` work as
+  always. A `let`, a member of an `enum` or of a namespace import (`N.K`),
+  a default import and `const A = B` spell nothing.
+- In a called method `object[key]()`, `key` may also be a parameter, where every call of its function passes a
+  text: `first("toUpperCase")` for `function first(name) { return (s) => s[name](); }`. The function must
+  be a declaration that is only ever called by its name, and must not be exported.
+- An index, a Symbol, the own `length` and `name` of the program's functions, and methods of
+  its own classes and prototypes work as always.
+- A store under `"prototype"` of any function, also one without a prototype, fails: a
+  TypeError in strict code.
+- A program that picks a built-in by a computed name stops working: `list[method]()`,
+  `Math[name]`, `globalThis[name]`, `error[name]` for `name`, also for what the program itself put on a built-in.
+- `Reflect.get`, `Reflect.set`, `Object.assign` and the other functions of the language are
+  not guarded, nor is code that names a built-in: `Array.prototype.x = 1` still works.
+
+```bash
+js2wasm main.js --guard-keys
+```
+
+### `--freeze-built-ins`
+
+Freezes the built-ins before the program's own code runs: `Array.prototype`, `Object.prototype`,
+`Function`, `Math`, `Promise`, the iterators' prototypes and all others. No code of the program, a
+package it uses included, can then change what all its code shares. A write fails as on any frozen
+object: a TypeError in strict code, nothing in sloppy code. It always compiles on the IR path; from JavaScript:
+`{ freezeBuiltIns: true }`.
+
+- An object may still have its own property of a built-in's name: `o.toString = f`, `this.name = "MyError"`
+  in a subclass of Error. With `Object.freeze(Object.prototype)` in JavaScript, both would fail.
+- A program that extends or replaces a built-in stops working: a polyfill, `Array.prototype.last = …`.
+- The global object takes new properties, but the built-ins on it cannot be replaced or deleted.
+  Its prototype can be replaced, which adds or hides names that it inherits.
+- The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
+- The globals that the program itself adds, and the objects that its modules share, are not frozen.
+
+It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
+
+A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
+[`lockdown` and `harden`](hardened-javascript.md).
+
+```bash
+js2wasm main.js --freeze-built-ins --guard-keys
+```
+
 ### `--js-string-builtins`
 
 On the IR path with `--target standalone`: a string that JavaScript passes to an export
@@ -282,6 +340,12 @@ It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs
 Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
 they are. `--target linear` refuses the option: strings are always copied through its
 memory there, which needs no import.
+
+### `--hide-time`
+
+For code you do not trust, on the IR path with every target: the program cannot measure how long its own code runs.
+From JavaScript: `compile(source, { hideTime: true })`. This makes attacks such as Spectre harder. It does not prevent
+them, so keep secrets in another process. [What it does and what it does not](untrusted-code.md).
 
 ### `--native`
 
@@ -519,6 +583,15 @@ which has a `schemaVersion` of its own.
 
 Leave out the performance report. By default every compile writes it to
 `<name>.performance.json`; the module is the same with and without it.
+
+Its field `types` counts the operations of the source that need to know a type
+(calculations, comparisons, conditions, calls, reading or writing a property):
+
+- `proven`: the compiler knows the type, nothing is checked.
+- `guessed`: a check at run time leads to code for one type, beside general code
+  or without it.
+- `dynamic`: each run finds out what the value is. This includes every property
+  that is looked up by its name.
 
 ### `--cpu-profile <file>`
 

@@ -1,10 +1,11 @@
 ---
 id: 8917
 title: "WASI: a promise resolved directly by setTimeout never settles, and the program exits with 0"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -125,3 +126,7 @@ names no timer is byte-identical.
   `Date`, `Object`) and names a timer is refused, as with every realm library.
 - An `unref`ed timer waits only while another keeps the program running, so it does
   not delay the end of a program with a clock (#8920).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `9590d8885d` (2026-12-24).

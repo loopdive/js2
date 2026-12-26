@@ -28,7 +28,8 @@ import {
   sourceRunsUnseenCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
-import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
+import { GLOBAL_FUNCTION_IDS, GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
@@ -61,7 +62,14 @@ import {
   realmGlobalMayHold,
   realmObjectOf,
 } from "../program/builtin-prototype-keys.js";
-import { globalNamesByKey } from "./global-names-by-key.js";
+import {
+  argumentKeys,
+  askedMemberKey,
+  memberKey,
+  namesBesideGlobalObject,
+  namesOfOtherRealms,
+  patternKeys,
+} from "./global-names-by-key.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
@@ -233,6 +241,11 @@ interface BuiltinGlobalFacts {
 export interface GlobalNamesByKey {
   readonly stored: ReadonlySet<string>;
   readonly live: ReadonlySet<string>;
+  /**
+   * (#9588) Those a Script declares and the source reads both off another realm's global object, for whose sake the
+   * built-in is stored, and off the program's own, where the declaration's value belongs.
+   */
+  readonly contested: ReadonlySet<string>;
 }
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -274,12 +287,29 @@ function builtinGlobalFacts(
     repeated,
     callsInSight(checker, sourceFiles),
   );
-  // (#8762) A built-in the program replaces by a write is an ordinary property too. A declared one has its own home.
-  const isReplaced = (name: string): boolean =>
-    HELD_GLOBALS.has(name) && ![...declarations.values()].some((names) => names.has(name));
-  const { byKey, otherRealm } = globalNamesByKey(sourceFiles);
-  const live = new Set([...rebound].filter(isReplaced));
-  const own = new Set([...byKey, ...live]);
+  // (#8762) A built-in the program replaces by a write is an ordinary property too. (#8897) The property of a name the
+  // Script declares is the declaration's.
+  const scripts = sourceFiles.filter((file) => !isModuleSourceFile(file));
+  const declaredByScript = (name: string): boolean => scripts.some((file) => declarations.get(file)?.has(name));
+  // A `let`, `const` or `class` makes no property (§16.1.7 step 16): the built-in's stays beside it.
+  const lexical = new Set(scripts.flatMap(scriptGlobalLexicalNames).map(({ text }) => text));
+  const spelled = namesBesideGlobalObject(
+    checker,
+    sourceFiles,
+    HELD_GLOBALS,
+    argumentKeys,
+    askedMemberKey,
+    patternKeys,
+  );
+  const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
+  const live = new Set(replaced.filter((name) => !declaredByScript(name)));
+  const own = new Set([...[...spelled].filter((name) => lexical.has(name) || !declaredByScript(name)), ...live]);
+  const ofOtherRealms = namesOfOtherRealms(sourceFiles);
+  const declaredBuiltins = new Set([...ofOtherRealms].filter((name) => !own.has(name) && declaredByScript(name)));
+  const contested =
+    declaredBuiltins.size > 0
+      ? namesBesideGlobalObject(checker, sourceFiles, declaredBuiltins, argumentKeys, memberKey, patternKeys)
+      : declaredBuiltins;
   const escaped = new Set([...found.escaped, ...own]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
@@ -409,7 +439,7 @@ function builtinGlobalFacts(
     mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
     // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
     // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
-    globalNames: { stored: new Set([...own, ...otherRealm]), live },
+    globalNames: { stored: new Set([...own, ...ofOtherRealms]), live, contested },
   };
   byRepeated.set(repeated, facts);
   return facts;
@@ -463,9 +493,13 @@ export function mayReadComputedKey(
   return builtinGlobalFacts(checker, sourceFiles).mayReadComputedKey;
 }
 
-/** (#8679) The {@link GlobalNamesByKey} of the program's own sources. */
-export function programGlobalNames(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): GlobalNamesByKey {
-  return builtinGlobalFacts(checker, ownSources(sourceFiles)).globalNames;
+/** (#8679) The {@link GlobalNamesByKey} of the program's own sources; a declaration in `repeated` declares nothing. */
+export function programGlobalNames(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  repeated: RepeatedGlobals,
+): GlobalNamesByKey {
+  return builtinGlobalFacts(checker, ownSources(sourceFiles), repeated).globalNames;
 }
 
 /** Whether code in the closed program could write this property of the global object through a receiver alias. */
@@ -486,7 +520,7 @@ export const rebindsGlobal = (checker: ts.TypeChecker, sourceFiles: readonly ts.
  * (#8754) The catalog id of the built-in `expr` reads off the global object by a literal key (`globalThis.Map`), where
  * no script binds the name in the global scope and (#9345) no source writes the key beside that object. A write no source
  * spells there (`o[k] = v`) cannot change the answer: the object does not store the key, so replacing it aborts.
- * The global object is a Script's top-level `this` (`isScriptThis`) or `globalThis`.
+ * The global object is a Script's top-level `this` (`isScriptThis`) or `globalThis`, (#9575) which it holds itself.
  *
  * (#9419) A table of built-ins (`{ Map: globalThis.Map, … }`, as the test262 runner's `createRealm` returns) would hold
  * each of them with its methods in every program that may never read the table: 400 KB and twice the compile time. There
@@ -506,9 +540,10 @@ export function unchangedGlobalMember(
     if (name === undefined) return undefined;
     const object = skipOuterExpressions(expr.expression);
     if (!isScriptThis(object) && !readsGlobalThisObject(object, isPristineGlobal)) return undefined;
-    const id = (realmConstructorId(name) ?? realmObjectOf(name))?.id;
+    const id = name === "globalThis" ? GLOBAL_OBJECT_ID : (realmConstructorId(name) ?? realmObjectOf(name))?.id;
     if (id === undefined || rebinds(name) || globalNames.live.has(name)) return undefined;
-    return isTableEntry(expr) && mayWriteKey(name, closedSites) ? undefined : id;
+    // (#9218) An object that stores the key, as another realm's may, takes a write that no source spells beside it.
+    return (globalNames.stored.has(name) || isTableEntry(expr)) && mayWriteKey(name, closedSites) ? undefined : id;
   };
 }
 

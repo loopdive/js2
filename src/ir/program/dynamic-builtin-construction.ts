@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The [[Construct]] of a realm built-in with a newTarget of its own: (#8441) SuperCall of a built-in parent (§13.3.7.1)
- * and (#8593) `Reflect.construct` (§28.1.2), as which (#9280) a proxy passes its own on (§10.5.13). Either is the
+ * and (#8593) `Reflect.construct` (§28.1.2), as which (#9280) a proxy
+ * passes its own on (§10.5.13), and (#9097) `new` of a bound built-in (§10.4.1.2). Each is the
  * construction the built-in's family writes for its own `new` (`dynamic-realm-construction.ts`), whose object takes its
  * [[Prototype]] from newTarget (GetPrototypeFromConstructor, §10.1.14).
  *
- * The two differ in when that prototype is read ({@link Operands}). `super(…)` has it already: a class's `prototype` is
+ * They differ in when that prototype is read ({@link Operands}). `super(…)` has it already: a class's `prototype` is
  * fixed, so reading it early runs no program code. `Reflect.construct` reads it off newTarget, where it may be an accessor, so each
  * family reads it at its specification's step.
  *
@@ -23,6 +24,7 @@ import {
   type NamedConstructor,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
+import { defaultPrototype } from "./default-prototype-family.js";
 import { abstractConstructorTest, reachesTypedArrayConstructor } from "./dynamic-abstract-constructors.js";
 import { argumentArray } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
@@ -36,18 +38,32 @@ import {
   type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
+import { REALM_CODE_ARGUMENTS, realmFunctionConstructors, realmFunctionTest } from "./dynamic-realm-code.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
+import { FUNCTION_LINK, OBJECT_LINK } from "./dynamic-set-prototype.js";
 import { typedArrayConstructorTest } from "./dynamic-typed-array.js";
+import { heldElementConstructors } from "./dynamic-typed-array-content.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily, isOrdinaryObject, reachesIteratorConstructor } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  crossesRealms,
+  holdsFamily,
+  isOrdinaryObject,
+  namesUnheldSymbol,
+  reachesIteratorConstructor,
+} from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
-/** The operands of a `super(…)`: the parent, the new object's prototype by new.target, and the argument vector. */
+/**
+ * The operands of a `super(…)`: the parent, the new object's prototype by new.target, the argument vector, and in a
+ * program that makes realms new.target, whose realm's %Object.prototype% an object without a prototype by it has.
+ */
 export interface SuperOperands {
   readonly instr: IrInstr;
   readonly parent: IrValueId;
   readonly prototype: IrValueId;
   readonly list: IrValueId;
+  readonly newTarget?: IrValueId;
 }
 
 /** GetPrototypeFromConstructor's read, and the link of a new object to what it read. */
@@ -56,12 +72,15 @@ interface PrototypeRead {
   readonly link: (object: IrValueId) => IrInstr[];
 }
 
+/** The prototype a construction falls back to, of `newTarget`'s realm (`default-prototype-family.ts`). */
+type DefaultPrototype = (newTarget: IrValueId) => Arm;
+
 /** One construction: the built-in, its argument vector, and where newTarget's prototype is found. */
 interface Operands {
   readonly instr: IrInstr;
   readonly callee: IrValueId;
   readonly list: IrValueId;
-  readonly prototype: () => PrototypeRead;
+  readonly prototype: (byDefault: DefaultPrototype) => PrototypeRead;
   /** `Object`'s object (§20.1.1.1): `intrinsic`, `Object(value)`'s, only where newTarget is `Object` itself. */
   readonly object: (intrinsic: Arm) => Arm;
 }
@@ -85,7 +104,14 @@ const typedArrayTests = (
 ): (() => BuiltinMethodTest)[] => [
   () =>
     typedArrayConstructorTest(b, instr, callee, (construct) =>
-      answer(withArguments(b, list, 3, (args) => construct(args, beforeAll(prototype)))),
+      answer(
+        withArguments(b, list, 3, (args) =>
+          construct(
+            args,
+            beforeAll(() => prototype(typedArrayDefault(b, instr, callee))),
+          ),
+        ),
+      ),
     ),
   ...(reachesTypedArrayConstructor(b.program) ? [() => abstractConstructorTest(b, instr, "TypedArray", callee)] : []),
 ];
@@ -95,10 +121,8 @@ export const mayExtendBuiltin = ({ program }: ObjectStaticBuilders): boolean =>
   program.objects.newTargetConstructors !== undefined || holdsFamily(program, "typedArray");
 
 /** The parents' identity tests of a `super(…)`. */
-export function builtinSuperTests(
-  b: ObjectStaticBuilders,
-  { instr, parent, prototype, list }: SuperOperands,
-): (() => BuiltinMethodTest)[] {
+export function builtinSuperTests(b: ObjectStaticBuilders, superOperands: SuperOperands): (() => BuiltinMethodTest)[] {
+  const { instr, parent, prototype, list } = superOperands;
   const link = (object: IrValueId): IrInstr[] => [realmCall("js.object.set-prototype-link", [object, prototype])];
   const heir: Arm = (r) => [realmCall("js.object.create-with-prototype", [prototype], r)];
   const operands: Operands = {
@@ -108,7 +132,7 @@ export function builtinSuperTests(
     prototype: () => ({ instrs: [], link }),
     object: () => heir,
   };
-  const withOwnPrototype = (construct: Arm): Arm => unlessDefaultPrototype(b, instr, prototype, construct);
+  const withOwnPrototype = (construct: Arm): Arm => unlessDefaultPrototype(b, superOperands, construct);
   const ownPrototype = (id: string, construct: Arm) => identityTest(b, instr, id, parent, withOwnPrototype(construct));
   return [
     () => identityTest(b, instr, OBJECT.id, parent, constructed(b, operands, OBJECT)),
@@ -124,11 +148,21 @@ export function builtinSuperTests(
  * `construct` where the new object's prototype is not %Object.prototype%, else the abort: it does not tell a
  * new.target whose `prototype` is %Object.prototype% from one whose `prototype` is no object.
  */
-function unlessDefaultPrototype(b: ObjectStaticBuilders, instr: IrInstr, prototype: IrValueId, construct: Arm): Arm {
+function unlessDefaultPrototype(
+  b: ObjectStaticBuilders,
+  { instr, prototype, newTarget }: SuperOperands,
+  construct: Arm,
+): Arm {
   return (r) => {
     const reason = "super() of a realm built-in constructor whose new.target gives the new object Object.prototype";
-    const isDefault = identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, (s) => b.abort(instr, reason, s));
-    return [...isDefault.instrs, b.branch(isDefault.cond, isDefault.answer, construct, r, CARRIER)];
+    const [root, isDefault] = [b.fresh(), b.fresh()];
+    return [
+      ...(newTarget === undefined
+        ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, root)
+        : ofRealm(instr, OBJECT_PROTOTYPE_ID)(newTarget)(root)),
+      b.intrinsic(instr, "js.value.strict_eq", [prototype, root], isDefault),
+      b.branch(isDefault, (s) => b.abort(instr, reason, s), construct, r, CARRIER),
+    ];
   };
 }
 
@@ -137,9 +171,9 @@ function iteratorConstruct(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   newTarget: IrValueId,
-  prototype: () => PrototypeRead,
+  prototype: Operands["prototype"],
 ): Arm {
-  const heir = beforeAll(prototype)((r) => {
+  const heir = beforeAll(() => prototype(ofRealm(instr, ITERATOR_PROTOTYPE_ID)))((r) => {
     const root = b.fresh();
     return [...b.realmIntrinsic(ITERATOR_PROTOTYPE_ID, root), realmCall("js.object.create-with-prototype", [root], r)];
   });
@@ -148,10 +182,10 @@ function iteratorConstruct(
 }
 
 /**
- * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` or (#9280) of a proxy without a trap: a
+ * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` (#9280) of a proxy without a trap or (#9097) of
+ * a bound function: a
  * TypedArray constructor, which any value may be, or one the program names; only `known` where the call spells its
- * target. RegExp is not served: it reads newTarget's `prototype` between its reads of the pattern, and its construction
- * refuses a program that names `Symbol`.
+ * target. RegExp's construction refuses a program that names a `Symbol` it does not hold, so it is not served there.
  */
 export const constructBuiltin =
   (
@@ -161,32 +195,85 @@ export const constructBuiltin =
     readPrototype: (newTarget: IrValueId) => Arm,
   ): ListConstruct =>
   (callee, list, newTarget) => {
-    const prototype = (): PrototypeRead => prototypeOf(b, instr, readPrototype(newTarget));
+    const prototype = (byDefault: DefaultPrototype, link = OBJECT_LINK): PrototypeRead =>
+      prototypeOf(b, instr, readPrototype(newTarget), byDefault(newTarget), link);
     const object = (intrinsic: Arm): Arm => {
-      const plain = beforeAll(prototype)((r) => [realmCall("js.object.create-default", [], r)]);
+      const plain = beforeAll(() => prototype(ofRealm(instr, OBJECT_PROTOTYPE_ID)))((r) => [
+        realmCall("js.object.create-default", [], r),
+      ]);
       return builtinMethodChain(b, [() => identityTest(b, instr, OBJECT.id, newTarget, intrinsic)], plain, CARRIER);
     };
     const operands: Operands = { instr, callee, list, prototype, object };
     const mayBeTypedArray =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
     const named = namedConstructors(b)
-      .filter((ctor) => ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
+      .filter((ctor) => (known ?? ctor).id === ctor.id)
+      .filter(({ family }) => family !== "regexp" || !namesUnheldSymbol(b.program.objects))
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
         ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget, prototype))]
         : [];
+    // The function is made before newTarget's `prototype` is read (§20.2.1.1.1 CreateDynamicFunction).
+    const functions = realmFunctionConstructors(b.program)
+      .filter(({ id }) => (known?.id ?? id) === id)
+      .map(({ id, prototype: byDefault }) => () => {
+        const linked = () => prototype(ofRealm(instr, byDefault), FUNCTION_LINK);
+        const texts = REALM_CODE_ARGUMENTS.map((_, index) => argumentOf(b, list, index));
+        const args = texts.map(({ value }) => value);
+        const call = { instr, callee, args, argumentVector: list };
+        return realmFunctionTest(b, call, id, (make) =>
+          afterAll(linked)((r) => [...texts.flatMap(({ instrs }) => instrs), ...make(r)]),
+        );
+      });
     return builtinMethodChain(
       b,
-      [...(mayBeTypedArray ? typedArrayTests(b, operands) : []), ...named, ...iterator],
-      (r) => b.abort(instr, "Reflect.construct of a built-in target", r),
+      [...(mayBeTypedArray ? typedArrayTests(b, operands) : []), ...named, ...iterator, ...functions],
+      (r) => b.abort(instr, "[[Construct]] of a built-in target", r),
       CARRIER,
     );
   };
 
-/** newTarget's `prototype`, which `read` finds; an object made before it keeps the built-in's own where that is no object. */
-function prototypeOf(b: ObjectStaticBuilders, instr: IrInstr, read: Arm): PrototypeRead {
+/** The default prototype `id`. */
+const ofRealm =
+  (instr: IrInstr, id: string): DefaultPrototype =>
+  (newTarget) =>
+  (r) => [defaultPrototype(instr, id, newTarget, r)];
+
+/** The default prototype of the TypedArray constructor `callee`. */
+const typedArrayDefault =
+  (b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId): DefaultPrototype =>
+  (newTarget) =>
+    builtinMethodChain(
+      b,
+      heldElementConstructors(b.program).map(
+        (name) => () => identityTest(b, instr, `%${name}%`, callee, ofRealm(instr, prototypeIdOf(name))(newTarget)),
+      ),
+      (r) => b.abort(instr, "default prototype of an unknown TypedArray constructor", r),
+      CARRIER,
+    );
+
+const prototypeIdOf = (name: string): string => `%${name}.prototype%`;
+
+/**
+ * newTarget's `prototype`, which `read` finds; where that is no object, an object made before it keeps the built-in's
+ * own, unless (#8781) newTarget may be another realm's function: then it takes `byDefault`, that realm's.
+ */
+function prototypeOf(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  read: Arm,
+  byDefault: Arm,
+  { store, holdsFunction }: typeof OBJECT_LINK,
+): PrototypeRead {
   const prototype = b.fresh();
+  const linkDefault =
+    (object: IrValueId): Arm =>
+    (r) => {
+      if (!crossesRealms(b.program)) return [carried(object, r)];
+      const own = b.fresh();
+      return [...byDefault(own), realmCall(store, [object, own]), carried(object, r)];
+    };
   return {
     instrs: read(prototype),
     link: (object) =>
@@ -195,9 +282,11 @@ function prototypeOf(b: ObjectStaticBuilders, instr: IrInstr, read: Arm): Protot
         prototype,
         b.fresh(),
         (kind, r) => {
-          if (isOrdinaryObject(kind))
-            return [realmCall("js.object.set-prototype-link", [object, prototype]), carried(object, r)];
-          return IS_OBJECT[kind] ? b.abort(instr, "exotic object as a newTarget's prototype", r) : [carried(object, r)];
+          if (isOrdinaryObject(kind) || (holdsFunction && kind === "function"))
+            return [realmCall(store, [object, prototype]), carried(object, r)];
+          return IS_OBJECT[kind]
+            ? b.abort(instr, "exotic object as a newTarget's prototype", r)
+            : linkDefault(object)(r);
         },
         b.functionOperations.admitted,
         CARRIER,
@@ -256,7 +345,8 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Concrete
         b.branch(test, then, otherwise, r, CARRIER),
       ];
     };
-  const [first, last] = [beforeAll(prototype), afterAll(prototype)];
+  const read = () => prototype(ofRealm(instr, prototypeIdOf(ctor.name)));
+  const [first, last] = [beforeAll(read), afterAll(read)];
   switch (ctor.family) {
     case "object":
       return operands.object(over(1));
@@ -273,10 +363,10 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Concrete
     case "array":
       return first(wherePassed(1, over(1), (r) => argumentArray(b, list, undefined, r)));
     case "error":
-    case "regexp":
       return first(over(3));
     case "buffer":
     case "sharedBuffer":
+    case "regexp":
     case "collection":
     case "promise":
       return over(3, first);

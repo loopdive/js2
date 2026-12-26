@@ -235,7 +235,8 @@ export const isKernelObject = (kind: CarrierKind): boolean =>
  * (#7354 C2) Whether a kind's values are ordinary objects of the realm's layout: the kind whose member access is the
  * realm's ordinary [[Get]] / [[Set]] (`MEMBER_ACCESS_ARM` "object"). Their [[Prototype]] links are ordinary objects too
  * (`create-default`, `create-with-prototype`) up to the realm's Object.prototype, so only such an object can be linked
- * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`.
+ * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`. (#9401) One whose links come to a proxy
+ * is of the proxy kind (`madeObjectKinds`).
  */
 export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "object";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
@@ -271,9 +272,11 @@ export interface ProgramObjects {
   readonly holdsIterators?: true;
   /** (#8397) The source may reach %Iterator%, by its name or as %IteratorPrototype%'s `constructor`. */
   readonly reachesIterator?: true;
+  /** (#9436) The source may store through a setter of %IteratorPrototype%; elsewhere such a store aborts. */
+  readonly storesIntoIterators?: true;
   /**
-   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
-   * `with` statement's HasBinding reads it (§9.1.1.2.1).
+   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, @@unscopables where a
+   * `with` statement's HasBinding reads it (§9.1.1.2.1), and (#8323) @@toPrimitive where it holds `Symbol` and Dates.
    */
   readonly symbolKeys?: ReadonlySet<WellKnownSymbolName>;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
@@ -285,7 +288,7 @@ export interface ProgramObjects {
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
    * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and those
-   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target or a proxy's. (#9028)
+   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target, a proxy's or (#9097) a bound function's. (#9028)
    * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
   readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;
@@ -353,6 +356,8 @@ export interface ProgramObjects {
    * %Iterator%.
    */
   readonly lazyIteratorNames: ReadonlySet<string>;
+  /** (#9545) The names of %RegExp%'s legacy statics that the source spells as a key or a text. */
+  readonly regexpLegacyNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
@@ -368,12 +373,6 @@ export interface ProgramObjects {
    * may not be the one it was made with.
    */
   readonly setsPrototypeOf: boolean;
-  /**
-   * (#9372) Object.prototype may own another `__proto__` than the realm's accessor: the source defines a member by the
-   * key or by one it does not spell (`Object.defineProperty(Object.prototype, "__proto__", d)`), or deletes one by the
-   * key, after which a write makes a data property.
-   */
-  readonly redefinesRootProto?: true;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
@@ -384,6 +383,8 @@ export interface ProgramObjects {
   readonly schedulesAgents?: true;
   /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
   readonly tracksRejections?: true;
+  /** (#9540) The source names the entry that sets the async context (`dynamic-async-context.ts`). */
+  readonly carriesAsyncContext?: true;
   /** (#9157) The program runs as a command of its host, which it ends with an error status (`dynamic-command-failures.ts`). */
   readonly isCommand?: true;
   /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
@@ -484,6 +485,12 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
   readonly makesRealms?: boolean;
+  /** (#9218) The function of the texts it gives other realms as code (`realm/realm-code-text.ts`). */
+  readonly realmCode?: IrFuncRef;
+  /** (#9190) The build guards computed keys (`CompileOptions.guardKeys`). */
+  readonly guardsKeys?: boolean;
+  /** (#9262) The build freezes the built-ins (`CompileOptions.freezeBuiltIns`). */
+  readonly freezesBuiltIns?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -500,6 +507,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   lazyIteratorNames: new Set<string>(),
+  regexpLegacyNames: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
   setsPrototypeOf: false,
@@ -535,7 +543,7 @@ export const mayReplaceSymbolMethod = (
   objects: Pick<ProgramObjects, "regexpSymbolMethods">,
   name: RegExpSymbolMethod["name"],
 ): boolean => objects.regexpSymbolMethods?.has(name) === true;
-/** (#8589) Whether the source reads the well-known symbol `name` by name (`symbolKeys`). */
+/** (#8589) Whether the source reads the well-known symbol `name` (`symbolKeys`). */
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
 
@@ -548,6 +556,9 @@ export const reachesIteratorPrototype = (program: LegalizationProgram): boolean 
 /** (#8397) Whether a call of the program may reach %Iterator%, which the realm holds with %IteratorPrototype%. */
 export const reachesIteratorConstructor = (program: LegalizationProgram): boolean =>
   program.objects.reachesIterator === true && holdsIteratorPrototype(program);
+/** (#9249) Whether a store of the program may run a setter of %IteratorPrototype%. */
+export const reachesIteratorSetters = (program: LegalizationProgram): boolean =>
+  program.objects.storesIntoIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's: the name is a binding of its own. Such a
  * program holds no Symbol value, so its objects convert as in any program without Symbols (#8880). What still asks this
@@ -598,6 +609,13 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
       (kind !== "proxy" || holdsFamily(program, "proxy")),
   );
 }
+
+/**
+ * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy as its
+ * prototype, that makes it a value of the proxy kind, at any time after.
+ */
+export const madeObjectKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
+  program.objects.setsPrototypeOf && holdsFamily(program, "proxy") ? ["proxy", "object"] : ["object"];
 
 /**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
@@ -652,6 +670,7 @@ export function carrierKindOf(
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
     feature === "js.object.date-part-text" ||
+    feature === "js.object.date-locale-text" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-backward-mask-scan" ||
     feature === "js.object.try-cursor-slice-advance" ||

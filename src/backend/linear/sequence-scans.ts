@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8493) The scans over character sequences in steps of 16 bytes. A sequence may end with the last byte of memory, so
+// (#8493) The scans over sequences in steps of 16 bytes. A sequence may end with the last byte of memory, so
 // no step reads behind it: the last one reads the last 16 bytes again, which overlaps the step before.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
@@ -9,6 +9,7 @@ import type { ModuleSink } from "./module-sink.js";
 import { checkRange, elementAddress, type Layouts, type SequenceLayout } from "./record-layout.js";
 
 const V128: ValType = { kind: "v128" };
+const VECTOR_BYTES = 16;
 const PLACES = 8;
 const ONE_BIT_PER_BYTE = 0x0101010101010101n;
 // A character has two bytes, and that is all its address is aligned to.
@@ -46,9 +47,9 @@ export class SequenceScans {
     this.#layouts = layouts;
   }
 
-  #characters(type: number): SequenceLayout {
+  #sequenceOf(type: number, elementSize: 1 | 2): SequenceLayout {
     const layout = this.#layouts.sequence(type);
-    if (layout.elementSize !== 2) throw new Error("linear backend: a scan of other elements than characters");
+    if (layout.elementSize !== elementSize) throw new Error(`linear backend: no scan of ${layout.elementSize} bytes`);
     return layout;
   }
 
@@ -97,7 +98,7 @@ export class SequenceScans {
 
   /** `[a, aStart, b, bStart, count] -> [whether the elements are the same]`. */
   equal(type: number): number {
-    const layout = this.#characters(type);
+    const layout = this.#sequenceOf(type, 2);
     const [a, aStart, b, bStart, count] = [0, 1, 2, 3, 4];
     return this.#sink.helper(`__equal_${type}`, [I32, I32, I32, I32, I32], [I32], [], () => [
       ...checkRange(a, aStart, count, layout),
@@ -208,7 +209,7 @@ export class SequenceScans {
    * steps.
    */
   search(type: number): number {
-    const layout = this.#characters(type);
+    const layout = this.#sequenceOf(type, 2);
     const [a, aStart, b, bStart, length, hit, last] = [0, 1, 2, 3, 4, 5, 6];
     const [count, stop, head, needle] = [7, 8, 9, 10];
     const params = [I32, I32, I32, I32, I32, I32, I32];
@@ -252,6 +253,62 @@ export class SequenceScans {
       when(giveBack([i32(-1)])),
       ...[head, needle, length, hit, last].map(get),
       call(this.#searchInSteps()),
+    ]);
+  }
+
+  /** (#9490) `[a, aStart, count, element] -> [the first of `count` places where the byte `element` stands, or -1]`. */
+  find(type: number): number {
+    const layout = this.#sequenceOf(type, 1);
+    const [a, aStart, count, element, head, place, last, hits, wanted] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    const atPlace = [get(head), get(place), op("i32.add")];
+    return this.#sink.helper(`__find_${type}`, [I32, I32, I32, I32], [I32], [I32, I32, I32, I32, V128], () => [
+      ...checkRange(a, aStart, count, layout),
+      ...elementAddress(a, aStart, layout),
+      set(head),
+      get(count),
+      i32(VECTOR_BYTES),
+      op("i32.lt_u"),
+      when([
+        loop([
+          get(place),
+          get(count),
+          op("i32.eq"),
+          when(giveBack([i32(-1)])),
+          ...atPlace,
+          { op: "i32.load8_u", align: 0, offset: 0 },
+          get(element),
+          op("i32.eq"),
+          when(giveBack([get(place)])),
+          get(place),
+          i32(1),
+          op("i32.add"),
+          set(place),
+        ]),
+      ]),
+      get(element),
+      op("i8x16.splat"),
+      set(wanted),
+      get(count),
+      i32(VECTOR_BYTES),
+      op("i32.sub"),
+      set(last),
+      loop([
+        ...atPlace,
+        { op: "v128.load", align: 0, offset: 0 },
+        get(wanted),
+        op("i8x16.eq"),
+        op("i8x16.bitmask"),
+        tee(hits),
+        when(
+          giveBack([get(place), get(hits), op("i64.extend_i32_u"), op("i64.ctz"), op("i32.wrap_i64"), op("i32.add")]),
+        ),
+        get(place),
+        get(last),
+        op("i32.eq"),
+        when(giveBack([i32(-1)])),
+        ...advance(place, VECTOR_BYTES, last),
+      ]),
+      op("unreachable"),
     ]);
   }
 }

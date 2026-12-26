@@ -1,0 +1,116 @@
+{
+  "function": "(func $Summary.spread (type $89) (param $0 (ref null $19)) (result f64)\n (f64.sub\n  (struct.get $19 3\n   (local.get $0)\n  )\n  (struct.get $19 2\n   (local.get $0)\n  )\n )\n)",
+  "builds": {
+    "javascript": {
+      "files": [
+        {
+          "file": "main.js",
+          "bytes": 1021,
+          "gzipBytes": 494
+        },
+        {
+          "file": "readings.js",
+          "bytes": 1409,
+          "gzipBytes": 528
+        }
+      ]
+    },
+    "typescript": {
+      "files": [
+        {
+          "file": "typescript.wasm",
+          "bytes": 167424,
+          "gzipBytes": 55341
+        }
+      ]
+    },
+    "python": {
+      "files": [
+        {
+          "file": "python.wasm",
+          "bytes": 119221,
+          "gzipBytes": 45365
+        }
+      ]
+    },
+    "linear": {
+      "files": [
+        {
+          "file": "python-linear.wasm",
+          "bytes": 183493,
+          "gzipBytes": 62866
+        }
+      ]
+    },
+    "inside": {
+      "files": [
+        {
+          "file": "python-inside.wasm",
+          "bytes": 54749,
+          "gzipBytes": 26211
+        }
+      ]
+    },
+    "pyodide": {
+      "files": [
+        {
+          "file": "pyodide.mjs",
+          "bytes": 17758,
+          "gzipBytes": 7119
+        },
+        {
+          "file": "pyodide.asm.mjs",
+          "bytes": 1250259,
+          "gzipBytes": 261215
+        },
+        {
+          "file": "pyodide.asm.wasm",
+          "bytes": 9597892,
+          "gzipBytes": 3593128
+        },
+        {
+          "file": "python_stdlib.zip",
+          "bytes": 2545550,
+          "gzipBytes": 2503691
+        },
+        {
+          "file": "pyodide-lock.json",
+          "bytes": 119077,
+          "gzipBytes": 25492
+        }
+      ]
+    }
+  },
+  "measured": {
+    "date": "2026-12-25",
+    "engine": "Node 22.24.0",
+    "processor": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "samples": 9,
+    "times": {
+      "javascript": {
+        "cold": 0.99,
+        "warm": 5.73
+      },
+      "typescript": {
+        "cold": 5.57,
+        "warm": 89.1
+      },
+      "python": {
+        "cold": 3.63,
+        "warm": 69.1
+      },
+      "linear": {
+        "cold": 3.03,
+        "warm": 70
+      },
+      "inside": {
+        "cold": 1.53,
+        "warm": 7.32
+      },
+      "pyodide": {
+        "cold": 1470,
+        "warm": 256
+      }
+    }
+  }
+}

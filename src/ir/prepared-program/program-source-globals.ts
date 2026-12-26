@@ -10,7 +10,11 @@ import {
   moduleInitBindings,
 } from "../modules/module-init-vars.js";
 import { functionVarStores, sharesFunctionBinding } from "../modules/script-function-bindings.js";
-import { isFunctionDeclarationValue, type DeclarationValue } from "../functions/function-declaration-values.js";
+import {
+  isFunctionDeclarationValue,
+  type DeclarationValue,
+  type FunctionValueGlobal,
+} from "../functions/function-declaration-values.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import {
   requireIrPlanningOwnerUnitId,
@@ -22,6 +26,12 @@ import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { type IrModuleInitPlan, runsAtStartup } from "../program/startup.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrProgramSourcePreparation } from "./program-source.js";
+
+/** Where a source's variable or a function's value lives. */
+export interface PreparedSourceGlobal {
+  readonly binding: ModuleBindingGlobal;
+  readonly identity: IrModuleBindingIdentity | FunctionValueGlobal["identity"];
+}
 
 function unsupported(detail: string): never {
   throw new IrUnsupportedError("type-resolution-unsupported", "build", detail);
@@ -51,8 +61,8 @@ export function prepareSourceGlobals(
   sourceFiles: readonly ts.SourceFile[],
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
   moduleResolver: ReturnType<typeof makeIrIdentityModuleBindingResolver>,
-  globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
-  globalByDeclaration: Map<ts.Node, IrProgramSourcePreparation["globals"][number]>,
+  globalById: Map<string, PreparedSourceGlobal>,
+  globalByDeclaration: Map<ts.Node, PreparedSourceGlobal>,
   diagnostic: IrPlanningDiagnosticOwner,
   ownsScriptVarProperty: ((node: ts.Node) => boolean) | undefined,
 ): ReadonlySet<ts.SourceFile> {
@@ -109,8 +119,8 @@ export function instantiatingUnit(
  */
 export function prepareDeclarationValueGlobals(
   values: readonly DeclarationValue[],
-  globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
-  globalByDeclaration: Map<ts.Node, IrProgramSourcePreparation["globals"][number]>,
+  globalById: Map<string, PreparedSourceGlobal>,
+  globalByDeclaration: Map<ts.Node, PreparedSourceGlobal>,
 ): void {
   for (const value of values) {
     globalById.set(value.home.globalRef.binding.bindingId, value.global);

@@ -17,6 +17,7 @@ import {
   IR_CLOSURE_PUBLISH_CONSTRUCT,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
+import { defaultPrototype } from "./default-prototype-family.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -34,12 +35,13 @@ import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuild
 import {
   IS_OBJECT,
   article,
+  crossesRealms,
   isOrdinaryObject,
   readsSymbolKey,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { HAS_INSTANCE_ID, isCatalogConstructor } from "./builtin-prototype-keys.js";
+import { HAS_INSTANCE_ID, OBJECT_PROTOTYPE_ID, isCatalogConstructor } from "./builtin-prototype-keys.js";
 import {
   bindsFunctions,
   boundFunctionTest,
@@ -119,10 +121,10 @@ export function constructValue(
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
-  prototypeMethod?: string,
+  options?: ConstructOptions,
 ): Arm {
   const typeError = notConstructor(b, instr);
-  return whereFunction(b, instr, callee, construction(b, instr, callee, args, typeError, prototypeMethod), typeError);
+  return whereFunction(b, instr, callee, construction(b, instr, callee, args, typeError, options), typeError);
 }
 
 /**
@@ -161,10 +163,10 @@ function construction(
   callee: IrValueId,
   args: readonly IrValueId[],
   nonConstructor: Arm,
-  prototypeMethod?: string,
+  options?: ConstructOptions,
 ): Arm {
   if (!b.program.objects.functions) return refuseBuiltin(b, instr);
-  const source = constructSourceClosure(b, instr, callee, args, prototypeMethod, nonConstructor);
+  const source = constructSourceClosure(b, instr, callee, args, options, nonConstructor);
   const identities = throwingConstructors(b, instr, callee, (r) => [booleanConst(true, r)]);
   if (identities.length === 0) return source;
   // A source closure cannot equal any realm builtin, so (#8002) one layout test spares it even a single identity test.
@@ -199,6 +201,19 @@ export const callWithVector =
   (vector: IrValueId): Invoke =>
   (fn, object, answer) =>
     callWithList(fn, object)(vector)(answer);
+
+interface ConstructOptions {
+  /** The direct entry of the source binding the callee is read from. */
+  readonly prototypeMethod?: string;
+  /** The [[Construct]] of the built-in that a bound callee ends at; without it a named abort. */
+  readonly boundBuiltin?: ListConstruct;
+}
+
+const refusedBuiltin =
+  (b: Builders, instr: IrInstr): ListConstruct =>
+  () =>
+  (r) =>
+    b.abort(instr, "new on a bound built-in function", r);
 
 /** Construct's TypeError where its callee is no constructor. */
 export const notConstructor =
@@ -275,15 +290,18 @@ export function ordinaryConstruct(
   return (r) => {
     const object = b.fresh();
     return [
-      ...ordinaryCreate(b, instr, readPrototype)(object),
+      ...ordinaryCreate(b, instr, readPrototype, newTarget === callee ? undefined : newTarget)(object),
       ...constructOn(b, instr, callee, object, invoke, newTarget)(r),
     ];
   };
 }
 
-/** A new object whose [[Prototype]] is the value `readPrototype` answers, or the realm's default for a primitive. */
+/**
+ * A new object whose [[Prototype]] is the value `readPrototype` answers, or the realm's default for a primitive:
+ * (#8781) that of the realm of `foreign`, a newTarget which need not be the running one's.
+ */
 export const ordinaryCreate =
-  (b: Builders, instr: IrInstr, readPrototype: (result: IrValueId) => IrInstr[]): Arm =>
+  (b: Builders, instr: IrInstr, readPrototype: (result: IrValueId) => IrInstr[], foreign?: IrValueId): Arm =>
   (object) => {
     const prototype = b.fresh();
     const linked: Arm = (s) => {
@@ -294,6 +312,14 @@ export const ordinaryCreate =
       linksByProxy(kind, b.proxies)
         ? linked(s)
         : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
+    const whereDefault: Arm = (s) => {
+      if (foreign === undefined || !crossesRealms(b.program)) return [realmCall("js.object.create-default", [], s)];
+      const byDefault = b.fresh();
+      return [
+        defaultPrototype(instr, OBJECT_PROTOTYPE_ID, foreign, byDefault),
+        realmCall("js.object.create-with-prototype", [byDefault], s),
+      ];
+    };
     // A primitive prototype always allocates with the realm default. Split
     // once, then retain the per-kind object decisions and proxy refusal.
     const other: Arm = (r) =>
@@ -301,7 +327,7 @@ export const ordinaryCreate =
         instr,
         prototype,
         (kind) => !IS_OBJECT[kind],
-        (s) => [realmCall("js.object.create-default", [], s)],
+        whereDefault,
         (objects) => (s) => b.answeringProxies.kindChain(instr, prototype, s, link, objects, CARRIER),
         r,
         CARRIER,
@@ -353,13 +379,13 @@ export function constructSourceClosure(
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
-  prototypeMethod?: string,
+  { prototypeMethod, boundBuiltin = refusedBuiltin(b, instr) }: ConstructOptions = {},
   nonConstructor: Arm = notConstructor(b, instr),
 ): Arm {
   const construct = ordinaryConstruct(b, instr, callee, callWith(args, prototypeMethod));
   return builtinMethodChain(
     b,
-    boundTests(b, callee, () => boundConstruct(b, instr, args, callee, nonConstructor)),
+    boundTests(b, callee, () => boundConstruct(b, instr, args, callee, boundBuiltin, nonConstructor)),
     constructorBit(b, instr, callee, construct, nonConstructor),
     CARRIER,
   );
@@ -456,14 +482,14 @@ function boundConstruct(
   instr: IrInstr,
   args: readonly IrValueId[],
   callee: IrValueId,
+  builtin: ListConstruct,
   nonConstructor: Arm,
 ): Arm {
-  const refused: ListConstruct = () => (r) => b.abort(instr, "new on a bound built-in function", r);
   return (r) => {
     const site = b.fresh();
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, refused, { nonConstructor })(r),
+      ...constructList(b, instr, callee, site, callee, builtin, { nonConstructor })(r),
     ];
   };
 }

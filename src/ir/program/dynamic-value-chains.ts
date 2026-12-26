@@ -23,7 +23,7 @@ import {
 } from "./to-primitive-variants.js";
 import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { sharedCall } from "./shared-function-family.js";
-import { hasBrand, objectRoot, plainError, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
+import { objectRoot, plainError, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -37,7 +37,8 @@ import {
   statementIf,
 } from "./dynamic-value-types.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
+import { DATE_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-builtin-methods.js";
 import { functionToString } from "./dynamic-function-methods.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
@@ -297,9 +298,10 @@ export function chainBuilders(
     const cond = fresh();
     return { instrs: [realmCall("js.object.proxy-callable", [value], cond)], cond, known: undefined };
   };
-  const text = (value: string, result: IrValueId): IrInstr => ({
+  const text = (value: string, result: IrValueId, message?: true): IrInstr => ({
     kind: "string.const",
     value,
+    ...(message && { message }),
     result,
     resultType: STRING,
     alloc: allocations.fresh("string", STRING),
@@ -515,6 +517,22 @@ const TAGGED_FAMILIES = [
   ...DISPOSABLE_STACK_FAMILIES,
 ] as const;
 
+/** Whether `object` is Date.prototype or inherits it: a Date does, unless its prototype was changed. */
+const inheritsDatePrototype = (b: ChainBuilders, object: IrValueId, result: IrValueId): IrInstr[] => {
+  const [prototype, isPrototype] = [b.fresh(), b.fresh()];
+  return [
+    ...b.realmIntrinsic(DATE_PROTOTYPE_ID, prototype),
+    realmCall("js.object.same-value", [object, prototype], isPrototype),
+    b.branch(
+      isPrototype,
+      (r) => [booleanConst(true, r)],
+      (r) => [realmCall("js.object.inherits", [object, prototype], r)],
+      result,
+      BOOLEAN,
+    ),
+  ];
+};
+
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
  * hold, `TO_STRING_ARM`), ToNumber (`TO_NUMBER_ARM`) and `+`'s ToPrimitive (`primitiveOf`). The arm of an object and
@@ -562,7 +580,7 @@ export function conversionBuilders(
     return tagged ? tag : undefined;
   };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
-  const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+  const ordinaryPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
     // A function's own text is NaN to ToNumber; ToString and `+` need the text itself. A proxy's `this` may be no function.
@@ -600,16 +618,19 @@ export function conversionBuilders(
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       rootHoldsMethods,
       ...(rootHoldsMethods ? {} : { rootToString: rootToString(instr) }),
-      ...(holdsFamily(program, "date")
-        ? {
-            isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
-          }
+      // (#8903) Where a value may be a Symbol, the lookup of the method before this has answered (`toPrimitiveBody`).
+      ...(holdsFamily(program, "date") && !admitted.includes("symbol")
+        ? { inheritsDateHint: (object: IrValueId, r: IrValueId) => inheritsDatePrototype(builders, object, r) }
         : {}),
     };
-    const ordinary: Arm = (r) => ordinaryToPrimitive(b, value, variant, r);
+    return ordinaryToPrimitive(b, value, variant, result);
+  };
+  /** ToPrimitive of `value` under `variant`, written out like {@link ordinaryPrimitive}. */
+  const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+    const ordinary: Arm = (r) => ordinaryPrimitive(instr, value, variant, r);
     // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
     return admitted.includes("symbol")
-      ? exoticToPrimitive(builders, program, instr, value, askedHint(hint), primitives, ordinary, result)
+      ? exoticToPrimitive(builders, program, instr, value, askedHint(variant.hint), primitives, ordinary, result)
       : ordinary(result);
   };
   /** The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. */
@@ -808,5 +829,5 @@ export function conversionBuilders(
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
-  return { stringOf, propertyKeyOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
+  return { stringOf, propertyKeyOf, toNumber, primitiveOf, primitivesOf, ordinaryPrimitive, sharedConversion };
 }

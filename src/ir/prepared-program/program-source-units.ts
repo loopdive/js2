@@ -34,6 +34,7 @@ import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
+import { ownSources } from "../realm-library/program-parts.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -43,7 +44,7 @@ import {
   type IrFromAstResolver,
   type IrFunctionSourceMapContext,
 } from "../from-ast.js";
-import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
@@ -51,11 +52,7 @@ import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-in
 import { importMetaDeclaration } from "../modules/import-meta.js";
 import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
-import {
-  bigIntOperandOption,
-  bindingDeclarationCandidates,
-  type IrModuleBindingIdentity,
-} from "../modules/module-bindings.js";
+import { bigIntOperandOption, bindingDeclarationCandidates } from "../modules/module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { irDynamic, irVal, type IrType } from "../core/types.js";
@@ -64,7 +61,8 @@ import { irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
-import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
+import type { PreparedSourceGlobal } from "./program-source-globals.js";
+import { sourceCallableUnit } from "../functions/function-declaration-values.js";
 import { readsInnerClassName } from "../classes/class-binding-reads.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
@@ -87,6 +85,7 @@ export interface SourceUnitLowering {
     readonly oracle?: TypeOracle;
     readonly policy: RuntimeManifestPolicy;
     readonly sourceFiles: readonly ts.SourceFile[];
+    readonly freezesBuiltIns?: boolean;
   };
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
@@ -98,11 +97,8 @@ export interface SourceUnitLowering {
     { readonly params: readonly IrType[]; readonly returnType: IrType | null }
   >;
   readonly bodyResults: ReadonlyMap<IrUnitId, IrType | null>;
-  readonly globals: readonly {
-    readonly binding: ModuleBindingGlobal;
-    readonly identity: IrModuleBindingIdentity | FunctionValueGlobal["identity"];
-  }[];
-  readonly globalByDeclaration: ReadonlyMap<ts.Node, SourceUnitLowering["globals"][number]>;
+  readonly globals: readonly PreparedSourceGlobal[];
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, PreparedSourceGlobal>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
   /** (#8948) Where the program has sealed constructors. */
   readonly sealed?: SealedProgram;
@@ -166,7 +162,8 @@ function sealedResolver(
     sealedSites,
     sealedBodiesOf,
     closureCodeStrictness,
-    localNeedsDynamicCarrier: (local) => localNeedsDynamicCarrier?.(local) === true || changesType(local),
+    localNeedsDynamicCarrier: (local) =>
+      localNeedsDynamicCarrier?.(local) === true || (ts.isVariableDeclaration(local) && changesType(local)),
   };
 }
 
@@ -198,6 +195,9 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   return result;
 }
 
+const isShorthandName = (node: ts.Identifier): boolean =>
+  ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+
 /**
  * The top-level `let` or `const` of the Script `source` that `node` names where a lib declaration hides it, which it can
  * even when its own declaration has a source symbol.
@@ -215,7 +215,7 @@ function hiddenScriptLexical(
     source !== node.getSourceFile() ||
     !declarations.some(Boolean) ||
     declarations.some((declaration) => declaration && !declaration.getSourceFile().isDeclarationFile) ||
-    isNonReferenceName(node)
+    (isNonReferenceName(node) && !isShorthandName(node))
   )
     return undefined;
   const matches = source.statements.flatMap((statement) =>
@@ -235,7 +235,7 @@ function lowerUnitOnce(
   const { input, identity, dynamicContracts } = lowering;
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
   // A home as this unit reads it; `initialized`: the read comes after the binding's initialization.
-  const unitBinding = (global: SourceUnitLowering["globals"][number], initialized = false): ModuleBindingGlobal => ({
+  const unitBinding = (global: PreparedSourceGlobal, initialized = false): ModuleBindingGlobal => ({
     ...global.binding,
     ownerUnitId: unit.id,
     ...(initialized || lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
@@ -251,7 +251,7 @@ function lowerUnitOnce(
   const instantiates = (declaration: ts.Declaration): boolean =>
     lowering.instantiatingUnit(declaration.getSourceFile()) === unit.id;
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
-    const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+    const shorthand = isShorthandName(node);
     let symbol = identifierValueSymbol(input.checker, node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
@@ -396,6 +396,8 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
+    // `startupPrologues` keeps an initializer for the program's own sources, so the first of these has it.
+    freezesBuiltIns: () => input.freezesBuiltIns === true && source === ownSources(startupSourcesOf(lowering))[0],
     ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
@@ -466,11 +468,6 @@ function lowerUnitOnce(
           ),
         }
       : { paramTypeOverrides: signature!.params, returnTypeOverride: lowering.bodyResults.get(unit.id)! }),
-    numericLocalScalarForDecl: (declaration) =>
-      checkerScalar(input.checker, declaration)?.kind === "val" &&
-      (input.checker.getTypeAtLocation(declaration).flags & ts.TypeFlags.NumberLike) !== 0
-        ? "number"
-        : undefined,
   });
   const lowered = sealed ? sealed.withUnreached(unit.id, own, lowering.allocations) : own;
   assertSourceBooleanAnyReturns(input.checker, declaration, lowered.main);

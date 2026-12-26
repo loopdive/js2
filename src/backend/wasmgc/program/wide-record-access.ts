@@ -29,7 +29,7 @@ const ret = { op: "return" } as const;
 const isNull = { op: "object.is_null" } as const;
 const same = { op: "object.same" } as const;
 const call = (funcIdx: number) => ({ op: "call", funcIdx }) as const;
-const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+export const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
 
 /** The functions of the shapes that an access calls. */
 export interface WideCalls {
@@ -46,14 +46,14 @@ export interface WideCalls {
 export type WideAccess =
   | { readonly kind: "get"; readonly get: number; readonly receiver: number }
   | { readonly kind: "probe" }
-  | { readonly kind: "set"; readonly set: number }
+  | { readonly kind: "set"; readonly set: number; readonly receiver: number }
   | { readonly kind: "define" };
 
 /** The parameters of every operation start with the object and the key. The value and the last operand follow. */
 const [OBJECT, KEY, VALUE, LAST] = [0, 1, 2, 3];
 
 /** The locals of an access: the record, the key as a hashed text and its hash, the place of its value, the next shape. */
-function accessLocals(d: WideLayout, first: number) {
+export function accessLocals(d: WideLayout, first: number) {
   return localSlotTable(first, {
     owner: { name: "wide", type: nullableRef(d.record) },
     key: { name: "wideKey", type: nullableRef(d.hashedString) },
@@ -68,7 +68,7 @@ type Locals = ReturnType<typeof accessLocals>["at"];
 const findSlot = (
   d: WideLayout,
   at: Locals,
-  calls: WideCalls,
+  calls: Pick<WideCalls, "slot">,
   hit: NeutralInstr[],
   uncertain: number,
 ): NeutralInstr[] => [
@@ -86,15 +86,17 @@ const findSlot = (
   { op: "br_if", depth: uncertain },
 ];
 
-function readBody(
+/** `found` runs before the value of an own key is read. */
+export function readBody(
   d: WideLayout,
   at: Locals,
-  calls: WideCalls,
+  calls: Pick<WideCalls, "slot">,
   access: Extract<WideAccess, { kind: "get" | "probe" }>,
+  found: readonly NeutralInstr[] = [],
 ): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
   return [
-    ...findSlot(d, at, calls, loadWideValue(d, at.owner, at.slot), 0),
+    ...findSlot(d, at, calls, [...found, ...loadWideValue(d, at.owner, at.slot)], 0),
     ...(access.kind === "probe"
       ? [objectNull(ANY_OBJECT)]
       : [...proto, isNull, miss, ...proto, get(KEY), get(access.receiver), call(access.get)]),
@@ -103,7 +105,12 @@ function readBody(
 }
 
 /** Goes on where an assignment of a key the record lacks makes an own property. Else the prototype's Set decides. */
-function guardAppend(d: WideLayout, at: Locals, calls: WideCalls, inherited: number): NeutralInstr[] {
+function guardAppend(
+  d: WideLayout,
+  at: Locals,
+  calls: WideCalls,
+  { set: inherited, receiver }: Extract<WideAccess, { kind: "set" }>,
+): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
   return [
     get(at.owner),
@@ -113,16 +120,28 @@ function guardAppend(d: WideLayout, at: Locals, calls: WideCalls, inherited: num
     call(calls.appends),
     ifEmpty<NeutralInstr>(
       [],
-      [...proto, isNull, { op: "br_if", depth: 1 }, ...proto, get(KEY), get(VALUE), get(LAST), call(inherited), ret],
+      [
+        ...proto,
+        isNull,
+        { op: "br_if", depth: 1 },
+        ...proto,
+        get(KEY),
+        get(VALUE),
+        get(receiver),
+        call(inherited),
+        ret,
+      ],
     ),
   ];
 }
 
-function writeBody(
+/** `found` runs before the value of an own key is written, `appended` before the record gets the key. */
+export function writeBody(
   d: WideLayout,
   at: Locals,
   calls: WideCalls,
   access: Extract<WideAccess, { kind: "set" | "define" }>,
+  { found, appended }: Record<"found" | "appended", readonly NeutralInstr[]> = { found: [], appended: [] },
 ): NeutralInstr[] {
   const answer = access.kind === "set" ? [n(1)] : [];
   // The last shape that followed this one is the likely one. Its key proves that the record lacks it.
@@ -135,7 +154,7 @@ function writeBody(
       [],
       [get(at.next), recordGet(d.shape, SHAPE.key), get(at.key), same, { op: "br_if", depth: 1 }],
     ),
-    ...findSlot(d, at, calls, [...storeWideValue(d, at.owner, at.slot, VALUE), ...answer], 1),
+    ...findSlot(d, at, calls, [...found, ...storeWideValue(d, at.owner, at.slot, VALUE), ...answer], 1),
     ...shapeOf(d, at.owner),
     get(at.key),
     call(calls.step),
@@ -145,7 +164,8 @@ function writeBody(
   ]);
   return [
     findNext,
-    ...(access.kind === "set" ? guardAppend(d, at, calls, access.set) : []),
+    ...(access.kind === "set" ? guardAppend(d, at, calls, access) : []),
+    ...appended,
     get(at.owner),
     get(at.next),
     get(VALUE),
@@ -163,6 +183,21 @@ const LAST_OPERAND = {
   define: () => [get(LAST), { op: "f64.const", value: FULL_DATA_DESCRIPTOR }, { op: "f64.ne" }, miss],
 } satisfies Record<WideAccess["kind"], (d: WideLayout) => NeutralInstr[]>;
 
+/** Leaves for a key that is not hashed yet. */
+export const hashedKey = (d: WideLayout, at: Locals): NeutralInstr[] => [
+  get(KEY),
+  objectIs(d.hashedString),
+  eqz,
+  miss,
+  get(KEY),
+  objectAs(d.hashedString),
+  tee(at.key),
+  hashOf(d),
+  tee(at.hash),
+  eqz,
+  miss,
+];
+
 /** The access in one block in front of `fn`: leaving the block takes the general operation. */
 export function wideAccess(
   fn: WasmFunction<NeutralInstr>,
@@ -172,26 +207,13 @@ export function wideAccess(
   access: WideAccess,
 ): WasmFunction<NeutralInstr> {
   const { at, locals } = accessLocals(d, arity + fn.locals.length);
-  const hashedKey: NeutralInstr[] = [
-    get(KEY),
-    objectIs(d.hashedString),
-    eqz,
-    miss,
-    get(KEY),
-    objectAs(d.hashedString),
-    tee(at.key),
-    hashOf(d),
-    tee(at.hash),
-    eqz,
-    miss,
-  ];
   const body =
     access.kind === "get" || access.kind === "probe" ? readBody(d, at, calls, access) : writeBody(d, at, calls, access);
   return {
     ...fn,
     locals: [...fn.locals, ...locals],
     body: [
-      block([...guardLiveRecord(d, OBJECT, at.owner), ...LAST_OPERAND[access.kind](d), ...hashedKey, ...body]),
+      block([...guardLiveRecord(d, OBJECT, at.owner), ...LAST_OPERAND[access.kind](d), ...hashedKey(d, at), ...body]),
       ...fn.body,
     ],
   };

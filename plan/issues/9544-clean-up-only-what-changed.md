@@ -59,3 +59,5 @@ would have dropped it was skipped. `deadCode` now looks inside an instruction on
 
 A first version also skipped the folding after a change. Two of the 805 programs then got other bytes: a global that is written and read again
 answers a constant, which only the next folding sees. `tests/issue-9544-clean-up-once.test.ts` holds that case.
+
+Repeated on 2026-12-26 with main `2daf7ee299` merged, which holds PR 9356: all 805 programs again give the same line as main.

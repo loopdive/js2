@@ -5,6 +5,7 @@
 // Prepared producers hand over input that can no longer change, that the predicate deciding "can no longer change"
 // rejects every mutable shape, and that the physical layout audit at the ledger's seal (#7354 Perf4) reports an
 // alteration of module storage made after the fill or during the completion check.
+import { occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -73,7 +74,7 @@ function filled(retain: (demands: ReturnType<typeof demandsOf>, plan: never) => 
   fillNativeStringValueResources(tx, pack);
   const demand = input.demands.literals[input.plan.literalUses[0]!.demandIndex]!;
   if (demand.kind !== "string.const") throw new Error("expected a string literal demand");
-  const owner = input.demands.buffers[input.demands.occurrences[demand.occurrence]!.bufferIndex]!.ownerUnitId;
+  const owner = occurrenceBuffer(input.demands, demand.occurrence).ownerUnitId;
   const i = demand.instruction;
   const emit = () => emitPreparedNativeStringLiteral(tx, pack, owner, i.value, i.alloc, i.storage, i.materializer);
   const emitWith = (storage: typeof i.storage) =>
@@ -193,7 +194,7 @@ describe("#7354 Perf — string emits of a reserved plan", () => {
       fillNativeStringValueResources(tx, pack);
       const demand = forgedDemands.literals[outcome.plan.literalUses[0]!.demandIndex]!;
       if (demand.kind !== "string.const") throw new Error("expected a string literal demand");
-      const owner = forgedDemands.buffers[forgedDemands.occurrences[demand.occurrence]!.bufferIndex]!.ownerUnitId;
+      const owner = occurrenceBuffer(forgedDemands, demand.occurrence).ownerUnitId;
       const i = demand.instruction;
       const emit = () => emitPreparedNativeStringLiteral(tx, pack, owner, i.value, i.alloc, i.storage, i.materializer);
       emit();

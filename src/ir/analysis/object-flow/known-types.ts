@@ -13,15 +13,19 @@ import { isPrimitive, join, type Known, NONE, only } from "./known.js";
 import { Names } from "./names.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { indexSource, isBinding, isFunction, type Solved } from "./source-index.js";
+import { onlyModule, type ProgramModules } from "./program-modules.js";
+import { indexSources, isBinding, isFunction, type Solved } from "./source-index.js";
 
 export interface KnownTypes {
   readonly flow: ProgramFlow;
+  readonly sources: Iterable<ts.SourceFile>;
   /** What an expression, a name or a function has over all contexts; inside `flow.contexts.within`, in that one. */
   expression(node: ts.Expression): Known;
   declared(node: Solved): Known;
   /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
   onlyValue(name: ts.Identifier): ts.Expression | undefined;
+  /** (#9178) `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
+  isInitialized(name: ts.Identifier): boolean;
   /** What the file declares the name with. */
   declarationOf(name: ts.Identifier): ts.Declaration | undefined;
   /** Whether there is one binding of the declaration, which all code of the file can reach. */
@@ -32,7 +36,10 @@ export interface Assumptions {
   readonly proven?: (node: ts.Node) => string | undefined;
   readonly isCompiled?: boolean;
   readonly isScript?: boolean;
+  readonly modules?: ProgramModules;
   readonly audit?: Audit;
+  /** How many calls the analysis follows before it gives up. */
+  readonly mostCalls?: number;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
@@ -44,6 +51,7 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * (#8948) `isCompiled`: the file is compiled as a program of its own, so nobody calls a function that it neither calls
  * nor exports, as others may in a library, and what it exports as a function can only be called.
  * (#9045) `isScript`: the file is a script in spite of an `export`.
+ * (#9165) `modules`: the program that the file is the entry of. Without it, the file counts as all of the program.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => true, source, checker, assumptions)!;
@@ -57,9 +65,16 @@ export function knownTypesWhile(
   isUseful: (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  { proven, isCompiled = false, isScript = !api.isExternalModule(source), audit }: Assumptions = {},
+  {
+    proven,
+    isCompiled = false,
+    isScript = !api.isExternalModule(source),
+    modules = onlyModule(source),
+    audit,
+    mostCalls = Number.POSITIVE_INFINITY,
+  }: Assumptions = {},
 ): KnownTypes | undefined {
-  const index = indexSource(source, checker, isScript, audit !== undefined);
+  const index = indexSources(source, checker, isScript, modules, audit !== undefined);
   const refine = (node: ts.Node, value: Known): Known => {
     const type = proven?.(node);
     if (type === undefined) return value;
@@ -70,6 +85,7 @@ export function knownTypesWhile(
   };
   const evaluation = new Evaluation(
     source,
+    modules,
     checker,
     refine,
     (flow) => new Names(flow, checker, index, refine, isCompiled),
@@ -77,27 +93,30 @@ export function knownTypesWhile(
     audit,
   );
   const { flow, names } = evaluation;
+  flow.callsLeft = mostCalls;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
-  /** Whether the rounds went on to the end. */
-  const settle = (hasRunFromOutside: boolean): boolean => {
-    for (let before = -1; before !== flow.growth.count; ) {
+  let hasRunFromOutside = false;
+  /** Whether the rounds went on until one added nothing. All walk all code for an audit, else the first where `isFull`. */
+  const settle = (isFull: boolean): boolean => {
+    for (let before = -1, isFirst = true; before !== flow.growth.count; isFirst = false) {
       before = flow.growth.count;
       flow.growth.round++;
       if (audit) flow.outside.gatherShared();
-      evaluation.round(functions);
-      if (!isUseful(flow, hasRunFromOutside)) return false;
+      evaluation.round(functions, audit !== undefined || (isFull && isFirst));
+      if (flow.callsLeft <= 0 || !isUseful(flow, hasRunFromOutside)) return false;
     }
     return true;
   };
   // What is handed out here is called by others once the file has run, or by code that can run at any time.
   const since = index.isDynamic ? BEFORE_THE_FILE : AFTER_THE_FILE;
-  for (let before = -1; before !== flow.growth.count; ) {
-    if (!settle(before >= 0)) return undefined;
-    before = flow.growth.count;
+  /** Whether that added nothing. */
+  const runFromOutside = (): boolean => {
+    const before = flow.growth.count;
     flow.growth.round++;
     flow.outside.callFromOutside();
-    if (before !== flow.growth.count) continue;
+    hasRunFromOutside = true;
+    if (before !== flow.growth.count) return false;
     for (const fn of functions) {
       const isCalled = isLibrary && flow.contexts.each(fn, () => flow.functions.isReached(fn)).some(Boolean);
       const objects = only(...flow.contexts.each(fn, () => flow.madeAt(fn, "function")).filter((made) => !!made));
@@ -107,9 +126,20 @@ export function knownTypesWhile(
         else if (isLibrary && !isCalled) flow.outside.handOut(objects);
       });
     }
+    return before === flow.growth.count;
+  };
+  // The last round walks all code and adds nothing, so that no result depends on what each part of it seemed to read.
+  for (let isFull = false; ; ) {
+    const before = flow.growth.count;
+    if (!settle(isFull)) return undefined;
+    if (isFull && before === flow.growth.count) break;
+    isFull = runFromOutside();
+    if (flow.callsLeft <= 0) return undefined;
+    if (isFull && audit) break;
   }
   return {
     flow,
+    sources: modules.sources,
     expression: (node) => evaluation.valueHere(node),
     declared: (node) => {
       const declared = (): Known | undefined => {
@@ -123,10 +153,11 @@ export function knownTypesWhile(
       return symbol && evaluation.isOwn(symbol) ? symbol.valueDeclaration : undefined;
     },
     isAtTop: index.isAtTop,
+    isInitialized: (name) => names.isInitialized(name),
     onlyValue(name) {
-      const symbol = identifierValueSymbol(checker, name);
+      const symbol = evaluation.imported(identifierValueSymbol(checker, name));
       const declaration = symbol?.valueDeclaration;
-      return declaration && api.isVariableDeclaration(declaration) && names.onlyTarget(symbol) === declaration.name
+      return declaration && api.isVariableDeclaration(declaration) && names.hasOneValue(symbol, name)
         ? declaration.initializer
         : undefined;
     },

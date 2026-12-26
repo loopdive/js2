@@ -135,6 +135,7 @@ export function wideSlot(d: WideLayout, typeIdx: number, table: number): WasmFun
 export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(2, {
     child: { name: "child", type: nullableRef(d.shape) },
+    keys: { name: "keys", type: nullableRef(d.keys) },
     count: i32Local("count"),
   });
   const remember = (field: "last" | "first"): NeutralInstr[] => [
@@ -177,7 +178,7 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
       n(1),
       { op: "i32.sub" },
       globalSet(globals.left),
-      ...childShape(d, 0, 1),
+      ...childShape(d, 0, 1, at.keys),
       set(at.child),
       ...remember("first"),
       ...remember("last"),
@@ -260,6 +261,34 @@ export function wideRoot(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
 }
 
 /**
+ * Leaves unless {@link wideAppends} saw both prototypes of the record in `owner` without the last key of the shape in
+ * `next`, and neither has got a key since.
+ */
+export function provenAbsent(d: WideLayout, owner: number, next: number): NeutralInstr[] {
+  const proto: NeutralInstr[] = shapeField(d, next, "proto");
+  const top: NeutralInstr[] = shapeField(d, next, "top");
+  const parent = recordGet(d.object, O.proto);
+  const unless: NeutralInstr[] = [{ op: "i32.eqz" }, brIf(0)];
+  const unchanged = (object: NeutralInstr[], since: "protoSeq" | "topSeq"): NeutralInstr[] => [
+    ...object,
+    recordGet(d.object, O.nextSeq),
+    ...shapeField(d, next, since),
+    { op: "i32.eq" },
+    ...unless,
+  ];
+  return [
+    ...top,
+    isNull,
+    brIf(0),
+    ...[get(owner), parent, ...proto, same, ...unless],
+    ...[...proto, parent, ...top, same, ...unless],
+    ...[...top, parent, isNull, ...unless],
+    ...unchanged(proto, "protoSeq"),
+    ...unchanged(top, "topSeq"),
+  ];
+}
+
+/**
  * (record, next shape, key, hash): whether an assignment of a key the record lacks makes an own property (§10.1.9.2).
  * The shape remembers a prototype and the one above it, both without the key: a prototype that gets a key counts on.
  */
@@ -283,6 +312,7 @@ export function wideAppends(
     exported: false,
     locals,
     body: [
+      { op: "block", blockType: { kind: "empty" }, body: [...provenAbsent(d, owner, next), n(1), ret] },
       get(owner),
       recordGet(d.object, O.proto),
       tee(at.proto),
@@ -305,21 +335,6 @@ export function wideAppends(
           set(at.short),
         ],
       ),
-      get(at.short),
-      ifEmpty<NeutralInstr>([
-        get(at.top),
-        ...shapeField(d, next, "top"),
-        same,
-        ...seq(at.proto),
-        ...shapeField(d, next, "protoSeq"),
-        { op: "i32.eq" },
-        and,
-        ...seq(at.top),
-        ...shapeField(d, next, "topSeq"),
-        { op: "i32.eq" },
-        and,
-        ifEmpty<NeutralInstr>([n(1), ret]),
-      ]),
       ...ask(absent),
       { op: "i32.eqz" },
       ifEmpty<NeutralInstr>([...ask(shadows), ret]),

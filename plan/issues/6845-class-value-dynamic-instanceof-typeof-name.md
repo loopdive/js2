@@ -1,10 +1,11 @@
 ---
 id: 6845
 title: "JS host: a class held as a VALUE loses its identity — `o instanceof C` (C a param) false, `typeof ImportedClass` \"undefined\", `C.name` through `any` undefined"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-05
-updated: 2026-10-05
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -83,3 +84,7 @@ Related but distinct: #2763 (cross-realm `Object`/`Function` identity and
    `C.name` read already does.
 5. Tests: one untyped two-file fixture per arm, expectations from node, with a
    control that passed before.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
