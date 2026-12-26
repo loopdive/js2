@@ -7,14 +7,11 @@ import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import { ts } from "../../ts-api.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { readsPendingName } from "../bindings/binding-evaluation-order.js";
-import { collectReferencedIdentifiers } from "../analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
-import { declaresOverNonSimpleParameters, parameterNames } from "./function-hoisting.js";
+import { parameterNames, parametersInListClosures } from "./function-hoisting.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { IrClosureSignature, IrType, IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** A parameter its function binds in the entry: its raw argument, and the type the entry binds it at. */
 export interface PendingParameterBinding {
@@ -75,12 +72,13 @@ export interface TdzReads {
 /** The TDZ reads of an all-dynamic entry; undefined where one has no lowering. Nothing writes a `checked` parameter. */
 function dynamicTdzReads(parameters: readonly ts.ParameterDeclaration[], body: ts.Node): TdzReads | undefined {
   const defaults = directDefaults(parameters);
+  const inClosures = parametersInListClosures(parameters);
   const checked = new Set(
     parameters.filter(
       ({ name }) =>
         ts.isIdentifier(name) &&
-        readsInTdz(parameters, [name.text], defaults) &&
-        !writesAny([name.text], [...parameters, body]),
+        ((inClosures.has(name.text) && writesAny([name.text], [...parameters, body])) ||
+          readsInTdz(parameters, [name.text], defaults)),
     ),
   );
   const others = parameterNames(parameters.filter((parameter) => !checked.has(parameter)));
@@ -129,22 +127,6 @@ export function refuseParameterListWrite(target: ts.Identifier, funcName: string
     );
 }
 
-/**
- * A closure in the parameter list that names a parameter the function writes. A written parameter a closure shares
- * lives in a cell the body's entry makes (`sharedStorage`), after the list is bound, so a closure made in the list has no
- * binding to share with the body. By name, as the TDZ rule is: a write of a shadowing binding only costs a refusal.
- */
-function listClosureSharesWrittenParameter(parameters: readonly ts.ParameterDeclaration[], body: ts.Block): boolean {
-  const captured = new Set<string>();
-  const capture = (node: ts.Node): void => {
-    if (isFunctionScopeBoundary(node)) collectReferencedIdentifiers(node, captured);
-    else ts.forEachChild(node, capture);
-  };
-  parameters.forEach(capture);
-  const shared = [...parameterNames(parameters)].filter((name) => captured.has(name));
-  return shared.length > 0 && writesAny(shared, [...parameters, body]);
-}
-
 /** Whether code of `nodes` writes a binding of one of the `names`. */
 function writesAny(names: readonly string[], nodes: readonly ts.Node[]): boolean {
   const writes = (node: ts.Node): boolean =>
@@ -164,11 +146,7 @@ export function entryBindingRefusal(
 ): string | undefined {
   if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
   if (!dynamicTdzReads(parameters, body)) return "a parameter that reads a binding in its TDZ";
-  if (listClosureSharesWrittenParameter(parameters, body))
-    return "a closure in its parameters that shares a written parameter";
-  return declaresOverNonSimpleParameters(parameters, body.statements.filter(isFunctionLocalDeclaration))
-    ? "a function declaration named as a parameter of a list that is not simple"
-    : undefined;
+  return undefined;
 }
 
 /**
