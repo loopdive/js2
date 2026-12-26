@@ -188,6 +188,8 @@
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
+        "src/ir/analysis/loop-copies.ts",
+        "src/ir/analysis/usual-turns.ts",
         "src/ir/analysis/word-operations.ts",
         "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
@@ -355,6 +357,7 @@
         "src/runtime/contracts/collection-kind.ts",
         "src/runtime/contracts/js-value-tags.ts",
         "src/runtime/contracts/native-realm-catalog.ts",
+        "src/runtime/contracts/method-aliases.ts",
         "src/runtime/contracts/absent-symbols.ts",
         "src/runtime/contracts/well-known-symbols.ts",
         "src/runtime/contracts/regexp-bytecode.ts"
@@ -3322,6 +3325,11 @@
       "path": "src/runtime/wasmgc/values/string-own-keys-body.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/shared/contracts/longest-string.ts",
+      "state": "clean",
+      "layer": "foundation"
     },
     {
       "path": "src/shared/contracts/agent-entries.ts",
@@ -8018,6 +8026,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/method-aliases.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/realm-error-family.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -9580,6 +9593,11 @@
     },
     {
       "path": "src/ir/program/proxy-dispatch.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-regexp-flags.ts",
       "state": "clean",
       "layer": "ir-program"
     },

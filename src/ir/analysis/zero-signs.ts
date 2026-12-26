@@ -48,7 +48,8 @@ const REMAINDERS: ReadonlySet<string | undefined> = new Set([FMOD_FN, FMOD_EARLY
 /** The numbers of one function. */
 class FunctionZeros {
   private readonly defs = new Map<IrValueId, IrInstr>();
-  private readonly writes = new Map<PlaceKey, IrValueId[]>();
+  readonly reads = new Set<PlaceKey>();
+  readonly writes = new Map<PlaceKey, IrValueId[]>();
   private readonly parameters: ReadonlyMap<IrValueId, PlaceKey>;
   private readonly told = new Set<IrValueId>();
 
@@ -63,13 +64,11 @@ class FunctionZeros {
     );
     forEachBodyInstruction(fn, (instr) => {
       if (instr.result !== null) this.defs.set(instr.result, instr);
+      const read = placeReadBy(instr, known);
+      if (read !== undefined) this.reads.add(read);
       this.writesOf(instr).forEach(this.addWrite);
     });
     placesReturnedTo(fn, known).forEach(this.addWrite);
-  }
-
-  get places(): Iterable<PlaceKey> {
-    return this.writes.keys();
   }
 
   /** Nobody can tell whether `value` is `-0` or `0`. */
@@ -198,7 +197,7 @@ export class ProgramZeros {
     for (const fn of functions) {
       const zeros = new FunctionZeros(fn, known, tellPlace);
       this.functions.set(fn, zeros);
-      for (const place of zeros.places) {
+      for (const place of zeros.writes.keys()) {
         const others = writers.get(place);
         if (others) others.push(zeros);
         else writers.set(place, [zeros]);
@@ -208,6 +207,12 @@ export class ProgramZeros {
     ofHost.forEach(tellPlace);
     for (let place = waiting.pop(); place !== undefined; place = waiting.pop())
       for (const writer of writers.get(place) ?? []) writer.tellWrites(place);
+  }
+
+  /** Share the original access order with range propagation. Slots are private to the function. */
+  accessesOf(fn: IrFunction) {
+    const { reads, writes } = this.functions.get(fn)!;
+    return { reads, writes };
   }
 
   /** Whether nobody can tell the two zeros of a value of `fn` apart. */
@@ -224,7 +229,7 @@ export class ProgramZeros {
     });
     this.functions.set(fn, zeros);
     zeros.tellUses();
-    for (const place of zeros.places) if (this.told.has(place)) zeros.tellWrites(place);
+    for (const place of zeros.writes.keys()) if (this.told.has(place)) zeros.tellWrites(place);
     return zeros;
   }
 }

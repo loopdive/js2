@@ -303,6 +303,7 @@ export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots
     ];
     return {
       body,
+      closureRoot: root,
       consumed: a.length,
       closed,
       value,

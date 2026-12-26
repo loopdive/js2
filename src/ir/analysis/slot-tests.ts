@@ -86,10 +86,12 @@ export function testedRelationOf(op: string): NumberRelation | undefined {
 }
 
 function testsOfComparison(
-  { op, lhs, rhs, result }: IrInstrBinary,
+  instr: IrInstrBinary,
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
+  const { op, lhs, rhs, result } = instr;
+  if (op === "i32.lt_u" && holds) return testsBelowLength(instr, defs);
   const asked = testedRelationOf(op);
   if (!asked) return [];
   const relation = holds ? asked : negatedRelation(asked);
@@ -100,6 +102,22 @@ function testsOfComparison(
     { ...slotPowerOf(lhs, defs), comparison, relation, bound: rhs, excludesNaN },
     { ...slotPowerOf(rhs, defs), comparison, relation: mirroredRelation(relation), bound: lhs, excludesNaN },
   ].filter((test): test is SlotTest => "slot" in test);
+}
+
+/**
+ * (#9479) An index below a length: the i32 is the number without its fraction, and that is below the length too. The i32 of
+ * NaN is 0, which can be below it as well.
+ */
+function testsBelowLength(
+  { lhs: index, rhs: length, result }: IrInstrBinary,
+  defs: ReadonlyMap<IrValueId, IrInstr>,
+): readonly SlotTest[] {
+  const conversion = defs.get(index);
+  if (conversion?.kind !== "unary" || conversion.op !== "i32.trunc_sat_f64_s") return [];
+  const read = defs.get(conversion.rand);
+  if (read?.kind !== "slot.read" || defs.get(length)?.kind !== "vec.len") return [];
+  const tested = { slot: read.slotIndex, reads: [read.result!], power: 1 } as const;
+  return [{ ...tested, comparison: result!, relation: "lt", bound: length, excludesNaN: false }];
 }
 
 /** The slot whose number or whose square `value` is. */

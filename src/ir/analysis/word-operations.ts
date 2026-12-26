@@ -14,11 +14,21 @@ import {
 } from "./integer-range.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
-const ARITHMETIC_RANGES: ReadonlyMap<IrBinop, typeof addRanges> = new Map([
-  ["f64.add", addRanges],
-  ["f64.sub", subtractRanges],
-  ["f64.mul", multiplyRanges],
+/** How integers are computed that f64 holds: on their words, as i64, and what the ranges of the operands say. */
+interface Arithmetic {
+  readonly word: IrBinop;
+  readonly wide: IrBinop;
+  readonly rangeOf: typeof addRanges;
+}
+
+export const ARITHMETIC: ReadonlyMap<IrBinop, Arithmetic> = new Map<IrBinop, Arithmetic>([
+  ["f64.add", { word: "i32.add", wide: "i64.add", rangeOf: addRanges }],
+  ["f64.sub", { word: "i32.sub", wide: "i64.sub", rangeOf: subtractRanges }],
+  ["f64.mul", { word: "i32.mul", wide: "i64.mul", rangeOf: multiplyRanges }],
 ]);
+
+export const isArithmetic = (instr: IrInstr): instr is IrInstrBinary =>
+  instr.kind === "binary" && ARITHMETIC.has(instr.op);
 
 export class WordOperations {
   private readonly wordRanges = new Map<IrValueId, IntegerRange | undefined>();
@@ -40,7 +50,7 @@ export class WordOperations {
   private arithmeticRangeOf(value: IrValueId): IntegerRange | undefined {
     const def = this.ranges.defs.get(value);
     if (def?.kind !== "binary") return undefined;
-    const rangeOfTwo = ARITHMETIC_RANGES.get(def.op);
+    const rangeOfTwo = ARITHMETIC.get(def.op)?.rangeOf;
     const left = rangeOfTwo && this.wordRangeOf(def.lhs);
     const right = left && this.wordRangeOf(def.rhs);
     return right && rangeOfTwo!(left!, right);

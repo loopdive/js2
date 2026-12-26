@@ -228,7 +228,9 @@ import {
   MAP_GROUP_BY_ID,
   REGEXP_ESCAPE_ID,
   REGEXP_ESCAPE_METHOD,
+  regexpGetterId,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { flagsThroughProxy } from "./proxy-regexp-flags.js";
 import { regexpEscape } from "./regexp-escape.js";
 
 /**
@@ -373,7 +375,10 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
       if (family && holdsFamily(program, family)) ids.push(speciesGetterId(name));
     }
   }
-  return [identityRung(ids, nativeGetter, { key: "native-getter" })];
+  const nativeRung = identityRung(ids, nativeGetter, { key: "native-getter" });
+  const flags = regexpGetterId("flags");
+  if (!holdsFamily(program, "proxy") || !ids.includes(flags)) return [nativeRung];
+  return [identityRung(flags, flagsThroughProxy(nativeGetter), { key: "proxy-regexp-flags" }), nativeRung];
 }
 
 const OBJECT_PROTOTYPE_ALGORITHMS: Readonly<Record<NativeObjectPrototypeMethod, Algorithm>> = {

@@ -365,3 +365,36 @@ it("keeps method scratch live across shared arms and back edges", () => {
   expect(deadScratch([arm, write, read], site, 1, 1)).toBe(true);
   expect(deadScratch([{ op: "loop", blockType, body: site }], site, 1, 1)).toBe(false);
 });
+
+it("reuses authenticated methods only until a receiver or prototype mutation", async () => {
+  const options = Array.from(
+    { length: 10 },
+    (_, i) => `
+methods.check${i} = function(x){
+  this.trace += this.options.version + this.options.version;
+  if (this.options.locations) this.trace++;
+  if (this.options.extra) this.trace++;
+  return x;
+};`,
+  ).join("\n");
+  const program = subject
+    .replace("function witness", options + "\nfunction witness")
+    .replace("locations: false", "locations: false, extra: false")
+    .replace(
+      'scan.input = "   a";',
+      'scan.input = "   a"; scan.check0(5); scan.check1(6); scan.trace = 0; for(var i=0;i<3;i++){scan.next();scan.pos=0;scan.trace=0;}',
+    );
+  const mod = await compileScanner(program);
+  const bits = mod.globals.findIndex((g) => g.name === "checkedMethods");
+  expect(bits).toBeGreaterThanOrEqual(0);
+
+  const reuse = counter(mod, "reuse");
+  for (const fn of mod.functions)
+    walkInstructionDag(fn.body, (op) => {
+      if (op.op !== "if" || !op.else) return;
+      if (op.else.some((item) => item.op === "if" && item.then.some((w) => w.op === "global.set" && w.index === bits)))
+        op.then.unshift(...reuse);
+    });
+  const wasm = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
+  for (const [i] of cases.entries()) expect(run(wasm, i)("reuse"), cases[i]![1]).toBeGreaterThan(0);
+}, 90000);

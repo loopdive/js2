@@ -4,11 +4,12 @@ import { isAssignmentOperator, storesRightOperand } from "../../shared/binding-w
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
-import { applyEdits, insertion, type TextEdit } from "../../shared/written-over-source.js";
+import { applyEdits, insertion, markedText, textMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { declaredAtScriptStart } from "./eval-rewrite.js";
+import { placeOfMark } from "./place-of-mark.js";
 import { WRITTEN_VALUE } from "./written-names.js";
 
 /** What makes the text the body of a function, where a `return` and the names of a function's scope mean the same. */
@@ -17,21 +18,30 @@ const TAIL = "\n})";
 
 /**
  * `body` with each plain or compound store into a `var` of the script as a call of a function that the script's start
- * gets: the program knows every store of its own code into those. A function of the text keeps its stores, for its
- * `toString` would show the calls.
+ * gets: the program knows every store of its own code into those. A function of the text answers the text it had
+ * (`textMark`); one that has no place for it keeps its stores, and so does a class, whose code is strict.
  */
 export function storedByScript(script: ts.SourceFile, atScript: string[], body: string): string {
   const declared = new Set(scriptGlobalDeclarations(script).names);
   const file = ts.createSourceFile("body.js", HEAD + body + TAIL, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const edits: TextEdit[] = [];
-  const visit = (node: ts.Node, inFunction: boolean): void => {
+  const visit = (node: ts.Node): void => {
     if (isScriptStore(node, declared)) edits.push(...storeEdits(node, atScript));
     ts.forEachChild(node, (child) => {
-      const isFunction = ts.isFunctionLike(child) || ts.isClassLike(child);
-      if (!isFunction || !inFunction) visit(child, inFunction || isFunction);
+      if (ts.isFunctionLike(child)) visitFunction(child);
+      else if (!ts.isClassLike(child)) visit(child);
     });
   };
-  visit(file, false);
+  const visitFunction = (fn: ts.SignatureDeclaration): void => {
+    const place = placeOfMark(fn);
+    if (place === undefined) return;
+    const before = edits.length;
+    ts.forEachChild(fn, visit);
+    if (edits.length > before && markedText(fn.getText()) === undefined)
+      edits.push(insertion(place, ` ${textMark(fn.getText())}`));
+  };
+  const statement = file.statements[0] as ts.ExpressionStatement;
+  visit(((statement.expression as ts.ParenthesizedExpression).expression as ts.FunctionExpression).body);
   return applyEdits(file.text, edits).slice(HEAD.length, -TAIL.length);
 }
 

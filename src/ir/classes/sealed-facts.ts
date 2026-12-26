@@ -11,7 +11,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-uses.js";
-import { type ElementKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
+import { type ArrayKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
@@ -20,6 +20,7 @@ import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { codeOf, fieldKey, type SealedCallable, sealedCallables, type SealedFunction } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 import { PrivateNames } from "./sealed-private-names.js";
@@ -50,12 +51,11 @@ export interface SealedConstruction {
 }
 
 /** (#9115) What is known of a value that is one of the arrays of `proven-arrays.ts`, or null or undefined. */
-export interface SealedArray {
-  readonly elements: ElementKind;
+export type SealedArray = ArrayKind & {
   /** What a read under any index gives. */
   readonly element: FieldType;
   readonly mayBeNullish: boolean;
-}
+};
 
 export interface SealedArrays {
   /** Whether the program has such arrays. */
@@ -71,9 +71,13 @@ export interface SealedArrays {
 export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
+  /** (#9433) The object literals that make a struct. */
+  readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
   /** The functions that `+` runs to turn an operand into text, where instances reach it. */
   readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
+  /** (#9508) The `instanceof` that the class of a struct answers, or that has one answer. */
+  readonly instanceTests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>;
   readonly arrays: SealedArrays;
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
@@ -133,22 +137,31 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   const runsDirectly = (node: ts.NewExpression): boolean =>
     !node.arguments?.some(api.isSpreadElement) && known.expression(node.expression).types.size === 1;
 
-  /** What `node` makes, where it is always an instance of the one function that it calls. */
+  /** The function that makes the instance; the object of a literal has none. */
+  const makerOf = (object: AbstractObject): AbstractObject | undefined => flow.madeWith(object, "function");
+  /**
+   * What `node` makes, where it is always an instance of the one function that it calls. (#9150) A class runs in no
+   * other way than a direct call: its function object throws where `new` does not call it itself.
+   */
   const instanceAt = (node: ts.NewExpression): AbstractObject | undefined => {
     const made = known.expression(node);
     const [instance] = objectsOf(made);
-    const isDirect =
-      instance &&
-      isOnly(made, instance) &&
-      isOnly(known.expression(node.expression), flow.madeWith(instance, "function")) &&
-      (hasGenericCall(instance) || runsDirectly(node));
-    return isDirect ? instance : undefined;
+    if (!isOnly(made, instance) || !isOnly(known.expression(node.expression), makerOf(instance!))) return undefined;
+    return hasGenericCall(instance!) || runsDirectly(node) ? instance : undefined;
   };
-  const madeOtherwise = new Set(
-    places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
-  );
+  /** The object that `node` makes, where it is the same one of the analysis in all its runs. */
+  const literalAt = (node: ts.ObjectLiteralExpression): AbstractObject | undefined => {
+    const made = known.expression(node);
+    const [object] = objectsOf(made);
+    return isOnly(made, object) ? object : undefined;
+  };
+  const madeOtherwise = new Set([
+    ...places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
+    ...places.literals.flatMap((node) => (literalAt(node) ? [] : objectsOf(known.expression(node)))),
+  ]);
   const uses = generalUses(known, privateNames);
   const receivesObject = (fn: ts.Node): boolean => {
+    if (!known.covers(fn)) return false;
     const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
     return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
   };
@@ -195,9 +208,9 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   };
   const arrayAt = (node: ts.Expression): SealedArray | undefined => {
     const value = known.expression(node);
-    const elements = arrays.kindOf(value);
+    const kind = arrays.kindOf(value);
     const element = (): FieldType => layouts.typeOfValue(arrays.elementOf(value));
-    return elements && { elements, element: element(), mayBeNullish: [...value.types].some(isNullish) };
+    return kind && { ...kind, element: element(), mayBeNullish: [...value.types].some(isNullish) };
   };
   const arrayCallAt = (call: ts.CallExpression) => {
     const method = arrays.methodAt(call);
@@ -220,7 +233,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     const instance = instanceAt(node);
     const maker = instance && constructors.of(instance);
     if (!maker) return undefined;
-    const fn = flow.madeWith(instance, "function")!;
+    const fn = makerOf(instance)!;
     const { context, at } = fn.origin;
     const callable = runsDirectly(node) ? callables.of(fn) : undefined;
     const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node) as SealedFunction));
@@ -233,8 +246,15 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     };
   };
 
+  const makerAt = (node: ts.ObjectLiteralExpression): SealedConstructor | undefined => {
+    const object = literalAt(node);
+    return object && constructors.of(object);
+  };
+
+  const instanceTestAt = sealedInstanceTests(known, constructors);
+
   const viewIn = (context: Context | undefined, places: Places): SealedView => {
-    const { accesses, fields, constructions, calls, addends } = places;
+    const { accesses, fields, constructions, literals, calls, addends, instanceTests } = places;
     const here =
       <K, V>(get: (of: K) => V) =>
       (of: K): V =>
@@ -244,8 +264,10 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       accesses: new Map<ts.Node, SealedAccess>([...found(accesses, here(accessAt)), ...found(fields, here(fieldAt))]),
       isFixed: privateNames.isFixed,
       constructions: found(constructions, here(constructionAt)),
+      literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
+      instanceTests: found(instanceTests, here(instanceTestAt)),
       arrays: {
         exist: arrays.exist,
         madeAt: here((node) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined)),

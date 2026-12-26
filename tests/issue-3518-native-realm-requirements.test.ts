@@ -372,6 +372,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8502) its two statics
       "%BigInt.asUintN%",
       "%BigInt.asIntN%",
+      "%BigInt.prototype.toLocaleString%",
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",

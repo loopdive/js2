@@ -7,9 +7,10 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irSourceGlobalBindingKey } from "../core/binding-key-primitives.js";
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import { irModuleGlobalBindingId, parseIrModuleGlobalBindingId } from "../core/module-binding-ids.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
+import { asVal } from "../core/types.js";
+import type { IrNumberBuffer } from "../core/number-buffers.js";
 import type { IrFunction, IrGlobalRef, IrInstr, IrValueId } from "../core/nodes.js";
-import { ofCallee } from "./known-callers.js";
+import { functionsWithKnownCallers, ofCallee } from "./known-callers.js";
 
 export type PlaceKey = string;
 
@@ -19,36 +20,40 @@ export type KnownFunctions = ReadonlyMap<IrUnitId, IrFunction>;
 export const parameterPlace = (unitId: IrUnitId, index: number): PlaceKey => `parameter|${unitId}|${index}`;
 export const resultPlace = (unitId: IrUnitId): PlaceKey => `result|${unitId}`;
 
-/** Only the program itself reads and writes a global of its source, unless it exports it (`placesOfHost`). */
+/** Only the program itself reads and writes a global of its source, unless it exports it (`ofHost`). */
 const globalPlace = ({ binding }: IrGlobalRef): PlaceKey | undefined =>
   binding.kind === "source" ? irGlobalBindingKey(binding) : undefined;
 
-/** The globals among `exported`, which the host reads and writes as well. */
-export function placesOfHost(functions: readonly IrFunction[], exported: ReadonlySet<string>): ReadonlySet<PlaceKey> {
-  const places = new Set<PlaceKey>();
-  for (const fn of functions)
-    forEachBodyInstruction(fn, (instr) => {
-      const isGlobal = instr.kind === "global.get" || instr.kind === "global.set";
-      const place = isGlobal && exported.has(instr.target.binding.bindingId) && globalPlace(instr.target);
-      if (place) places.add(place);
-    });
-  return places;
+/** Collect storage alongside call targets. A later write can still mark a global
+ * as exported or guarded by a temporal dead zone, so decide its initial range only
+ * after seeing every function. Keep the first read of each buffer. */
+export function numberPlaces(functions: readonly IrFunction[], exported: ReadonlySet<string>) {
+  const ofHost = new Set<PlaceKey>();
+  const startsUnseen = new Set<PlaceKey>();
+  const storage = new Map<PlaceKey, IrNumberBuffer | undefined>();
+  const known = functionsWithKnownCallers(functions, (instr) => {
+    if (instr.kind === "buffer.get") {
+      const key = bufferPlace(instr.buffer);
+      if (!storage.has(key)) storage.set(key, instr.buffer);
+      return;
+    }
+    if (instr.kind !== "global.get" && instr.kind !== "global.set") return;
+    const id = instr.target.binding.bindingId;
+    const key = globalPlace(instr.target);
+    if (key && exported.has(id)) ofHost.add(key);
+    if (instr.kind === "global.set") {
+      const flag = parseIrModuleGlobalBindingId(id);
+      if (flag?.role === "module-tdz")
+        startsUnseen.add(irSourceGlobalBindingKey(irModuleGlobalBindingId(flag.sourceId, flag.declarationOrdinal)));
+    } else if (key !== undefined && instr.resultType) {
+      const kind = asVal(instr.resultType)?.kind;
+      if (kind === "f64" || kind === "i32") storage.set(key, undefined);
+    }
+  });
+  return { known, ofHost, startsUnseen, storage };
 }
 
-/**
- * The globals whose binding throws for a read in front of its first write, as those of `let` and `const` do. The write
- * sets a flag for that, so nobody sees what the global holds at the start (#9305).
- */
-export function globalsReadOnceWritten(functions: readonly IrFunction[]): ReadonlySet<PlaceKey> {
-  const places = new Set<PlaceKey>();
-  const addFlagged = (instr: IrInstr): void => {
-    const flag = instr.kind === "global.set" ? parseIrModuleGlobalBindingId(instr.target.binding.bindingId) : undefined;
-    if (flag?.role !== "module-tdz") return;
-    places.add(irSourceGlobalBindingKey(irModuleGlobalBindingId(flag.sourceId, flag.declarationOrdinal)));
-  };
-  for (const fn of functions) forEachBodyInstruction(fn, addFlagged);
-  return places;
-}
+const bufferPlace = (buffer: IrNumberBuffer) => `buffer|${buffer.id}`;
 
 /** The place that `instr` reads. */
 export function placeReadBy(instr: IrInstr, known: KnownFunctions): PlaceKey | undefined {
@@ -56,7 +61,7 @@ export function placeReadBy(instr: IrInstr, known: KnownFunctions): PlaceKey | u
     case "global.get":
       return globalPlace(instr.target);
     case "buffer.get":
-      return `buffer|${instr.buffer.id}`;
+      return bufferPlace(instr.buffer);
     case "call": {
       const callee = ofCallee(known, instr);
       return callee && resultPlace(callee.unitId);
@@ -76,7 +81,7 @@ export function placesWrittenBy(instr: IrInstr, unitId: IrUnitId, known: KnownFu
       return place === undefined ? [] : [[place, instr.value]];
     }
     case "buffer.set":
-      return [[`buffer|${instr.buffer.id}`, instr.newValue]];
+      return [[bufferPlace(instr.buffer), instr.newValue]];
     case "call": {
       const callee = ofCallee(known, instr);
       return callee ? instr.args.map((arg, index) => [parameterPlace(callee.unitId, index), arg]) : [];

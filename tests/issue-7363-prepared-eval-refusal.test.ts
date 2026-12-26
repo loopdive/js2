@@ -35,9 +35,6 @@ const noCallee = (owner: string) => `ir/from-ast: identifier "eval" is not in sc
 const INVARIANT = "certified global eval lost an owning predicate";
 const refusal = (owner: string) => `ir/from-ast: eval statement has no eval provider in ${owner}`;
 const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has no exact AST-site plan in ${owner}`;
-// (#7354 F2) A call through the catch binding: no function value in the program, so always the TypeError.
-const DYNAMIC_CALL =
-  "dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic";
 const EARLY_READ = "script var 'eval' binds the global's existing eval, which this path does not read through it";
 /** The call lowers as a call of the binding: the program compiles with no literal eval source. */
 const COMPILES = Symbol("compiles");
@@ -69,11 +66,7 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
   it.each([
     // Not lexical: what the global binding holds when the call runs is slice 2's question.
     ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
-    [
-      "a computed source beside such a write",
-      "function f(s) { eval(s); }\nglobalThis.eval = f;",
-      "f__closure_0__closure_1",
-    ],
+    ["a computed source beside such a write", "function f(s) { eval(s); }\nglobalThis.eval = f;", "f"],
     // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
     // call of f, which reads `this` through the eval.
   ])("refuses %s", async (_label, source, owner) => {
@@ -111,7 +104,7 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["an array pattern var", 'eval("1");\nvar [eval] = [1];', ordinaryCall("<module-init>")],
     ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', ordinaryCall("<module-init>")],
     ["a hoisted local function", 'function f() { eval("1"); function eval(v) { return v; } }', COMPILES],
-    ["a hoisted local var", 'function f() { eval("1"); var eval = 1; }', DYNAMIC_CALL],
+    ["a hoisted local var", 'function f() { eval("1"); var eval = 1; }', COMPILES],
     ["a block function, for its function", 'function f() { eval("1"); { function eval() {} } }', COMPILES],
     // (#7372) A script-level Annex B block function named after a built-in global refuses the program by name first.
     [
@@ -122,16 +115,12 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a parameter", 'function f(eval) { eval("1"); }\nf(1);', COMPILES],
     ["a destructured parameter", 'function f({ eval }) { eval("1"); }\nf({ eval: 1 });', COMPILES],
     ["a default-valued parameter", 'function f(eval = 1) { eval("1"); }\nf();', COMPILES],
-    ["a catch binding", 'try { throw 1; } catch (eval) { eval("1"); }', DYNAMIC_CALL],
-    ["a destructured catch binding", 'try { throw 1; } catch ({ eval }) { eval("1"); }', DYNAMIC_CALL],
-    ["a block let", '{ let eval = 1; eval("1"); }', DYNAMIC_CALL],
-    ["a block const", '{ const eval = 1; eval("1"); }', DYNAMIC_CALL],
-    ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', DYNAMIC_CALL],
-    [
-      "a switch let",
-      'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }',
-      `dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic`,
-    ],
+    ["a catch binding", 'try { throw 1; } catch (eval) { eval("1"); }', COMPILES],
+    ["a destructured catch binding", 'try { throw 1; } catch ({ eval }) { eval("1"); }', COMPILES],
+    ["a block let", '{ let eval = 1; eval("1"); }', COMPILES],
+    ["a block const", '{ const eval = 1; eval("1"); }', COMPILES],
+    ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', COMPILES],
+    ["a switch let", 'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }', COMPILES],
   ])("does not take %s for the global eval", async (_label, source, gap) => {
     if (gap !== COMPILES) return expect(await gaps(source)).toEqual([gap]);
     const result = await compile(source, options, undefined, "refuse");

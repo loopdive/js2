@@ -43,6 +43,9 @@ function memoryStore() {
 const MOST_STAGES = 4;
 
 const HELPERS = `
+// #9749 Both a retained entry guard and a folded guard must replay without minting new allocation sites.
+export function prefix(n, k) { let r = 0; for (let i = 0; i < n; i++) r += ("x" + k + i).length; return r; }
+export function once(k) { while (true) { return ("x" + k).length; } }
 class Point { constructor(x, y) { this.x = x; this.y = y; } sum() { return this.x + this.y; } }
 function points(n) { const list = []; for (let i = 0; i < n; i++) list[i] = new Point(i, 0 / 0); return list; }
 function text(n) { let s = "$i0"; for (let i = 0; i < n; i++) s = "a" + "b" + s; return s.length; }

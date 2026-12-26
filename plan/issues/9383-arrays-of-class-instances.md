@@ -33,7 +33,7 @@ func-budget-allow:
 ## Problem
 
 [9115](9115-proven-number-arrays.md) and [9151](9151-proven-instance-arrays.md) prove which arrays hold only numbers or
-instances, for constructor functions in one file. [9150](9150-sealed-classes.md) and [9165](9165-sealed-modules.md) give
+instances, for constructor functions in one file. [9150](9150-sealed-classes.md) and [9165](9165-sealed-classes-of-modules.md) give
 `class` instances structs, in all modules of a program. Together they still lose the array: a `class` constructor counted
 as unknown code, and only one source was searched.
 

@@ -44,6 +44,13 @@ describe("#9115 the code around arrays of numbers", { timeout: 240_000 }, () => 
       function main(v) { var p = [1, , 2]; S(v.a[1] === undefined); S(p[1] !== void 0); S(undefined === id(p)[0]);
         S([1, , 3][1] === undefined); S((p[1] = v.a[0]) === undefined); S(v.a.length === undefined); }`));
 
+  it("tells a function from the number whose name it hides", async () => {
+    const inner =
+      "(function () { list.push(1); function n() { return new V(2).x; } out = typeof n + n(); }).call(undefined);";
+    const source = `var n = 5, list = [], out; function V(x) { this.x = x; } (function () { ${inner} })();`;
+    await check(`${source} function test() { return out + n + list[0]; }`, ["V"]);
+  });
+
   it.each([
     ["an object above the global one", 'Object.prototype.missing = "x";'],
     [

@@ -102,7 +102,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
       const searched = choices.searchesInRuns ? hygiene(searchInRuns(batched)) : batched;
-      return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(searched)))));
+      return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(searched))), standalone));
     }),
     /** After `unfoldRecursion`, which is no stage for the same reason. */
     finished: stage("finished", (fn) => {

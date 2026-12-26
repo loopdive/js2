@@ -55,7 +55,10 @@ export function indexConversionsOf(
         (isTestOf(own.result!, conversion) ||
           (own.op === "i32.and" && [own.lhs, own.rhs].some((operand) => isTestOf(operand, conversion)))),
     );
-  const visit = (buffer: readonly IrInstr[], known: ReadonlySet<IrInstrUnary>): void => {
+  const visit = (buffer: readonly IrInstr[], before: ReadonlySet<IrInstrUnary>): void => {
+    let known = before;
+    const knownIf = (condition: IrValueId): ReadonlySet<IrInstrUnary> =>
+      new Set([...known, ...knownWhere(condition, defs)]);
     for (const instr of buffer) {
       for (const use of directUses(instr)) {
         const def = defs.get(use);
@@ -63,8 +66,10 @@ export function indexConversionsOf(
       }
       forEachNestedBuffer(instr, (nested) => {
         const isThen = (instr.kind === "if" || instr.kind === "if.stmt") && nested === instr.then;
-        visit(nested, isThen ? new Set([...known, ...knownWhere(instr.cond, defs)]) : known);
+        visit(nested, isThen ? knownIf(instr.cond) : known);
       });
+      // (#9479) Behind a test that the other way jumps away from.
+      if (instr.kind === "if.stmt" && instr.else.at(-1)?.kind === "br.label") known = knownIf(instr.cond);
     }
   };
   for (const { instrs } of fn.blocks) visit(instrs, new Set());

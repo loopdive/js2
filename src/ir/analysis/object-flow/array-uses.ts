@@ -37,6 +37,8 @@ export class ArrayUses {
   readonly others = new Set<AbstractObject>();
   /** What the accesses find that such an array answers. */
   readonly receivers: Known[] = [];
+  /** (#9480) What a store or a method can change. */
+  readonly changed = new Set<AbstractObject>();
   /** A value is used whose expression the file does not spell. */
   areAll = false;
 
@@ -93,8 +95,11 @@ export class ArrayUses {
     const isReceiver =
       (api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent)) && parent.expression === outer;
     if (isReceiver) {
-      if (this.#isAnswered(parent)) this.receivers.push(value);
-      else this.#add(value);
+      if (!this.#isAnswered(parent)) this.#add(value);
+      else {
+        this.receivers.push(value);
+        if (isChange(parent)) objectsOf(value).forEach((object) => this.changed.add(object));
+      }
     } else if (!this.#isHandedOn(outer, parent)) this.#add(value);
   }
 
@@ -200,6 +205,12 @@ export const isNumberOrHole = (type: Type): boolean => isNumber(type) || type ==
 
 /** A primitive that `==` compares with what an object converts to. */
 const isConverted = (type: Type): boolean => isPrimitive(type) && !isNullish(type);
+
+/** Whether the access, which such an array answers, is a store or finds a method. */
+function isChange(access: Access): boolean {
+  const { parent } = outermostParenthesized(access);
+  return isStoreTarget(access) || (api.isCallExpression(parent) && skipsTo(parent.expression, access));
+}
 
 const skipsTo = (outer: ts.Expression, node: ts.Expression): boolean => outer === outermostParenthesized(node);
 
