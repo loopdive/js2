@@ -165,7 +165,10 @@ function answerOf(
     gone: sites.flatMap((site, number): StageAnswer["gone"] => {
       const now = allocations.resolve(site);
       if (now?.id === site) return [];
-      return [now ? [number, numbers.get(now.id)!] : [number]];
+      if (now === null) return [[number]];
+      const into = numbers.get(now.id);
+      if (into === undefined) throw new Error(`function store: ${fn.name} joined an allocation with one of another`);
+      return [[number, into]];
     }),
   };
 }
