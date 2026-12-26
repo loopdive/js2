@@ -149,19 +149,23 @@ export function total(): number;
 
 The app's imports of the package then lead to a generated module, which calls the package and checks what comes back. It is
 source of the app's box, so contracts work with `compileIsolated` and with `keepObjectsApart`; run `withContracts` first
-and pass its `files` and `boxOf` on. What breaks the contract becomes a `TypeError` in the app that names the function.
+and pass its `files` and `boxOf` on. What breaks the contract becomes a `TypeError` in the app that names the function and the place in its result.
 
 - A list or an object is **built anew** with the properties that the type names, and each is read once. So the package can
   change neither what was checked nor what the app got.
-- In one memory the test of a type costs nothing where the compiler knows the type already. A condition always runs.
-- What the app imports and the contract does not mention is an error, and so is `import()` in a file of the app.
+- A condition holds only if it is `true`. It may test, but not assign. It cannot use another function of a package that has a
+  contract.
+- What cannot be checked is an error: a name that the app imports and the contract does not mention, `import()` in a file of
+  the app, another file of the same package without a contract, an `@ensures` that belongs to no function, and a contract
+  that no file is bound by, for example because the app and the package share a box. With `import * as name`, a function
+  that the contract does not mention is missing when the program runs.
 - A contract can name numbers, strings, booleans, bigints, `null`, `undefined`, literals, lists, objects, and unions with at
   most one list and one object. Other types, functions among them, are an error with file and line.
 
 What a contract does not do:
 
 - **It bounds a lie and does not find the truth.** A total that is one too high passes the condition above.
-- It does not check what the app passes to the package, nor what the package passes to a callback of the app.
+- It passes on the arguments that it names, and no others. It does not check them, nor what the package passes to a callback of the app.
 - An error that the package throws goes to the app as it is.
 - It binds the files on the contract's side of `node_modules`. Another package that uses the same package has none, and what
   the app gets through it is not checked.

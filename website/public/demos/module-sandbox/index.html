@@ -40,9 +40,10 @@
           keeps its data to itself and offers accessors.
           <code>report.js</code>
           is the package: it adds up the payments, and it tries to do harm. All builds below come from these files. The
-          contract is a declaration file, the form in which TypeScript describes a package, and says after
+          contract says what the app accepts from the package. It is a declaration file, the form in which TypeScript
+          describes a package, and after
           <code>@ensures</code>
-          what else must hold. JavaScript ignores it.
+          it says what else must hold. JavaScript ignores it.
         </p>
         <div id="program">Loading the program …</div>
       </section>
@@ -111,8 +112,9 @@
             not protect against side channels of the processor, such as Spectre.
           </li>
           <li>
-            A contract bounds a lie, and does not find the truth. The app refuses a total that no payments could give,
-            and believes one that is too high by one. To notice that, it would have to add up the payments itself.
+            A contract bounds a lie, and does not find the truth. In the WebAssembly builds the app refuses a total that
+            no payments could give, and believes one that is too high by one. To notice that, it would have to add up
+            the payments itself.
           </li>
           <li>
             In no build can the app stop a package that never returns. Here the page stops it, by ending the worker that

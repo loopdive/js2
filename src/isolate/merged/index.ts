@@ -15,6 +15,7 @@ import type { AbstractObject } from "../../ir/analysis/object-flow/objects.js";
 import { programModules } from "../../ir/analysis/object-flow/program-modules.js";
 import { createModuleExports } from "../../ir/modules/module-export-resolution.js";
 import { ts } from "../../ts-api.js";
+import { type Place, placeOf } from "../places.js";
 import { type BoxOf, carries, type Crossing, crossingsOf, notCopied } from "./crossings.js";
 import { withDefaultName } from "./default-names.js";
 import { isHandedOver } from "./handover.js";
@@ -26,13 +27,6 @@ export interface SharedMemoryOptions {
   boxOf?: (file: string) => string;
   /** An object that would have to be copied is an error. */
   refusesCopies?: boolean;
-}
-
-/** A place in the sources, which the change of an object made necessary. */
-export interface Place {
-  readonly file: string;
-  readonly line: number;
-  readonly text: string;
 }
 
 export interface KeptApart {
@@ -154,12 +148,6 @@ function expressionsIn(source: TS.SourceFile): TS.Expression[] {
   };
   visit(source);
   return found;
-}
-
-function placeOf(node: TS.Node): Place {
-  const source = node.getSourceFile();
-  const { line } = source.getLineAndCharacterOfPosition(node.getStart());
-  return { file: source.fileName, line: line + 1, text: node.getText() };
 }
 
 function refusal(nodes: readonly TS.Node[], reason: string): Error {

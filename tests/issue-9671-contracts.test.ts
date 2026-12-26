@@ -57,16 +57,19 @@ describe("#9671 contracts with a package", { timeout: 120_000 }, () => {
   });
 
   it.each([
-    ["number", "'1'", "give() has to be number"],
-    ["void", "1", "give() has to be void"],
-    ['"on" | "off"', "'of'", 'give() has to be "on" | "off"'],
-    ["number[]", "[1, '2']", "give()[…] has to be number"],
-    ["number[]", "({ length: 0 })", "give() has to be number[]"],
-    ["{ x: number }", "null", "give() has to be { x: number }"],
-    ["{ x: { y?: string } }", "({ x: { y: 1 } })", "give().x.y has to be string or undefined"],
+    ["number", "'1'", "result has to be number"],
+    ["void", "1", "result has to be void"],
+    ['"on" | "off"', "'of'", 'result has to be "on" | "off"'],
+    ["number[]", "[1, '2']", "result[…] has to be number"],
+    ["number[]", "({ length: 0 })", "result has to be number[]"],
+    ["{ x: number }", "null", "result has to be { x: number }"],
+    ["{ x: { y?: string } }", "({ x: { y: 1 } })", "result.x.y has to be string or undefined"],
     ["Tree", "({ name: 'a', children: [{ name: 1, children: [] }] })", "Tree.name has to be string"],
+    ["Size | null", "({ width: 'x' })", "Size.width has to be number"],
   ])("refuses what is not of the type %s", async (type, value, message) => {
-    await expect(read(type, value, TREE)).rejects.toThrow(`pkg.js broke its contract: ${message}`);
+    await expect(read(type, value, `${TREE} type Size = { width: number };`)).rejects.toThrow(
+      `pkg.js broke its contract in give(): ${message}`,
+    );
   });
 
   it("reads each property once, so that the check holds for what the app gets", async () => {
@@ -93,8 +96,8 @@ describe("#9671 contracts with a package", { timeout: 120_000 }, () => {
     });
     const pick = await run(files);
     expect(pick(2)).toBe(2);
-    expect(() => pick(9)).toThrow("pkg.js broke its contract: pick() has to ensure result < limit()");
-    expect(() => pick(3)).toThrow("has to ensure list.includes(result) || at.length === 0");
+    expect(() => pick(9)).toThrow("pkg.js broke its contract in pick(): it has to ensure result < limit()");
+    expect(() => pick(3)).toThrow("it has to ensure list.includes(result) || at.length === 0");
   });
 
   it("holds with a memory for each box, without another box in between", async () => {
@@ -109,7 +112,7 @@ describe("#9671 contracts with a package", { timeout: 120_000 }, () => {
     expect(program.modules.filter(({ files }) => files.length > 0).map(({ files }) => files.length)).toHaveLength(2);
     const shout = await start(program);
     expect(shout("a")).toBe("a!");
-    expect(shout("lie")).toContain("pkg.js broke its contract: shout() has to be { text: string }");
+    expect(shout("lie")).toContain("pkg.js broke its contract in shout(): result has to be { text: string }");
   });
 
   it("holds in one memory: the package keeps no way to change what the app has checked", async () => {
@@ -154,11 +157,29 @@ describe("#9671 contracts with a package", { timeout: 120_000 }, () => {
     ["export function f(): { __proto__: number };", "cannot have a property __proto__"],
     ["export function f();", "the type of what f gives is missing"],
     ["export function f<T>(): 1;", "cannot check a type parameter"],
-    ["export function f({ a }): 1;", "a parameter needs a name"],
-    ["export function f(result): 1;", "a parameter needs a name, and not the name result"],
+    ["export function f({ a }): 1;", "cannot use { a } as a name"],
+    ["export function f(result): 1;", "cannot have the name result"],
     ["export function f(): 1; export function f(a): 2;", "a second contract for f"],
     ["export default function f(): 1;", "a contract holds imports, types and exported functions"],
     ["export const f: number;", "a contract holds imports, types and exported functions"],
+    ["type T = 1; export function f(): Array<T, T>;", "cannot check the type Array<T, T>"],
+    ["type Array<T> = 1; export function f(): Array<1>;", "Array is the name of a list"],
+    ["export function f(): { a: 1; a: 2 };", "a second property a"],
+    ["export function f(): { a: number;", "pkg.contract.d.ts:1: '}' expected"],
+    ["export function f(this: void): 1;", "cannot use this as a name"],
+    ["export function f(a, a): 1;", "two parameters have the same name"],
+    ["export function f(a = 5): 1;", "has no default value"],
+    ["export function* f(): 1;", "cannot check an async function or a generator"],
+    ["export function TypeError(): 1;", "cannot use TypeError as a name"],
+    ["import type { T } from './pkg.js'; export function f(): 1;", "its types stand in it"],
+    ["import { g } from './pkg.js'; export function f(): 1;", "a contract cannot rest on pkg.js"],
+    ["/** @ensures result = 1 */ export function f(): 1;", "@ensures can only test, not change anything: result = 1"],
+    ["/** @ensures result, 1 */ export function f(): 1;", "@ensures can only test"],
+    ["/** @ensures await result */ export function f(): 1;", "@ensures can only test"],
+    ["/** @ensures result > 0 */ type T = 1; export function f(): T;", "each @ensures has to start a line"],
+    ["/* @ensures result > 0 */ export function f(): 1;", "each @ensures has to start a line"],
+    ["/** @Ensures result > 0 */ export function f(): 1;", "each @ensures has to start a line"],
+    ["/** Total, @ensures result > 0 */ export function f(): 1;", "each @ensures has to start a line"],
     ["/** @ensures result; stop() */ export function f(): 1;", "@ensures needs one expression"],
     ["/** @ensures */ export function f(): 1;", "@ensures needs one expression"],
     ["/** @ensures contract$f() */ export function f(): 1;", "contract$, which is reserved"],
@@ -170,6 +191,58 @@ describe("#9671 contracts with a package", { timeout: 120_000 }, () => {
       "app.js": `import { f } from "./pkg.js";`,
     };
     expect(() => bind(files)).toThrow(message);
+  });
+
+  it("keeps the text of a condition, from every comment above the function", async () => {
+    const give = async (value: string) => {
+      const { files } = bind({
+        "pkg.js": `export function f() { return ${value}; }`,
+        "pkg.contract.d.ts": [
+          "/** @ensures result !== 'a  b' // two spaces",
+          " *   && result !== '{@link x|y}' */",
+          "/** The name.",
+          " * @ensures result !== 'c'",
+          " * @returns text */",
+          "export function f(): string;",
+        ].join("\n"),
+        "app.js": `import { f } from "./pkg.js"; export const run = () => f();`,
+      });
+      return (await run(files))();
+    };
+    expect(await give("'a b'")).toBe("a b");
+    await expect(give("'a  b'")).rejects.toThrow("it has to ensure");
+    await expect(give("'{@link x|y}'")).rejects.toThrow("it has to ensure");
+    await expect(give("'c'")).rejects.toThrow("it has to ensure result !== 'c'");
+  });
+
+  it("holds only where a condition is true, and not something else that counts as it", async () => {
+    const { files } = bind({
+      "pkg.js": "export function f() { return -5; }",
+      "pkg.contract.d.ts": "/** @ensures result => 0 */ export function f(): number;",
+      "app.js": `import { f } from "./pkg.js"; export const run = () => f();`,
+    });
+    const f = await run(files);
+    expect(() => f()).toThrow("it has to ensure result => 0");
+  });
+
+  it("refuses a contract that binds nothing, and a way around one", () => {
+    const files = {
+      "node_modules/a/index.js": `export { f } from "./o.js";`,
+      "node_modules/a/o.js": "export function f() {}",
+      "node_modules/a/index.d.ts": "export function f(): void;",
+      "a.d.ts": "export function f(): void;",
+      "app.js": `import { f } from "a/index.js";`,
+    };
+    const a = "node_modules/a/index.js";
+    expect(() => withContracts(files, { contracts: { "a/index.js": "a.d.ts" } })).toThrow(
+      "a/index.js is named with a contract",
+    );
+    expect(() => withContracts(files, { contracts: { [a]: "node_modules/a/index.d.ts" } })).toThrow("binds nothing");
+    expect(() => withContracts(files, { contracts: { [a]: "a.d.ts" }, boxOf: () => "all" })).toThrow("binds nothing");
+    const around = { ...files, "two.ts": `import { f } from "a/o.js";` };
+    expect(() => withContracts(around, { contracts: { [a]: "a.d.ts" } })).toThrow(
+      "two.ts:1: node_modules/a/o.js has no contract, and belongs to node_modules/a/index.js, which has one",
+    );
   });
 
   it("refuses import(), which would go around the contract", () => {

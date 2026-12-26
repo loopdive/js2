@@ -9,7 +9,7 @@
     "reportedTotal",
     "neverAnswers"
   ],
-  "loop": "(func $total (type $8) (result f64)\n (local $0 f64)\n (local $1 f64)\n (local $2 i32)\n (local $3 f64)\n (local.set $3\n  (global.get $global$421)\n )\n (loop $label\n  (if\n   (f64.lt\n    (local.get $0)\n    (local.get $3)\n   )\n   (then\n    (local.set $2\n     (i32.trunc_sat_f64_s\n      (local.get $0)\n     )\n    )\n    (local.set $0\n     (f64.add\n      (local.get $0)\n      (f64.const 1)\n     )\n    )\n    (local.set $1\n     (if (result f64)\n      (i32.lt_u\n       (local.get $2)\n       (i32.const 10000)\n      )\n      (then\n       (f64.add\n        (local.get $1)\n        (f64.load\n         (i32.add\n          (i32.shl\n           (local.get $2)\n           (i32.const 3)\n          )\n          (i32.const 72616)\n         )\n        )\n       )\n      )\n      (else\n       (f64.const nan:0x8000000000000)\n      )\n     )\n    )\n    (br $label)\n   )\n  )\n )\n (local.get $1)\n)",
+  "loop": "(func $total (type $8) (result f64)\n (local $0 f64)\n (local $1 f64)\n (local $2 i32)\n (local $3 f64)\n (local.set $3\n  (global.get $global$425)\n )\n (loop $label\n  (if\n   (f64.lt\n    (local.get $0)\n    (local.get $3)\n   )\n   (then\n    (local.set $2\n     (i32.trunc_sat_f64_s\n      (local.get $0)\n     )\n    )\n    (local.set $0\n     (f64.add\n      (local.get $0)\n      (f64.const 1)\n     )\n    )\n    (local.set $1\n     (if (result f64)\n      (i32.lt_u\n       (local.get $2)\n       (i32.const 10000)\n      )\n      (then\n       (f64.add\n        (local.get $1)\n        (f64.load\n         (i32.add\n          (i32.shl\n           (local.get $2)\n           (i32.const 3)\n          )\n          (i32.const 73456)\n         )\n        )\n       )\n      )\n      (else\n       (f64.const nan:0x8000000000000)\n      )\n     )\n    )\n    (br $label)\n   )\n  )\n )\n (local.get $1)\n)",
   "builds": {
     "javascript": {
       "files": [
@@ -161,8 +161,8 @@
         },
         {
           "file": "separate-5.wasm",
-          "bytes": 144329,
-          "gzipBytes": 47479,
+          "bytes": 144890,
+          "gzipBytes": 47657,
           "name": "app.js",
           "imports": [
             {
@@ -233,8 +233,8 @@
       "files": [
         {
           "file": "joined.wasm",
-          "bytes": 478400,
-          "gzipBytes": 150065
+          "bytes": 478961,
+          "gzipBytes": 150261
         }
       ]
     },
@@ -242,8 +242,8 @@
       "files": [
         {
           "file": "merged.wasm",
-          "bytes": 265799,
-          "gzipBytes": 72912
+          "bytes": 267572,
+          "gzipBytes": 73172
         }
       ]
     }
@@ -255,20 +255,20 @@
     "samples": 9,
     "times": {
       "javascript": {
-        "cold": 1.28,
-        "warm": 1.65
+        "cold": 1.39,
+        "warm": 1.66
       },
       "separate": {
-        "cold": 19.2,
-        "warm": 2480
+        "cold": 22.3,
+        "warm": 2470
       },
       "joined": {
-        "cold": 17.7,
-        "warm": 2450
+        "cold": 19.2,
+        "warm": 2410
       },
       "merged": {
-        "cold": 1.5,
-        "warm": 1.92
+        "cold": 1.58,
+        "warm": 1.89
       }
     }
   },
@@ -279,42 +279,42 @@
     "times": {
       "sumNumbers": {
         "javascript": {
-          "cold": 1.06,
-          "warm": 0.626
+          "cold": 1.03,
+          "warm": 0.629
         },
         "merged": {
-          "cold": 2.5,
-          "warm": 0.642
+          "cold": 2.43,
+          "warm": 0.623
         }
       },
       "sumList": {
         "javascript": {
-          "cold": 0.997,
-          "warm": 0.727
+          "cold": 0.924,
+          "warm": 0.698
         },
         "merged": {
-          "cold": 2.44,
-          "warm": 2.79
+          "cold": 2.37,
+          "warm": 2.68
         }
       },
       "sumSales": {
         "javascript": {
-          "cold": 1.05,
-          "warm": 0.972
+          "cold": 0.936,
+          "warm": 0.934
         },
         "merged": {
-          "cold": 2.5,
-          "warm": 2.55
+          "cold": 2.38,
+          "warm": 2.45
         }
       },
       "sumPayments": {
         "javascript": {
-          "cold": 1.01,
-          "warm": 1.31
+          "cold": 0.962,
+          "warm": 1.22
         },
         "merged": {
-          "cold": 2.72,
-          "warm": 2.65
+          "cold": 2.33,
+          "warm": 2.44
         }
       }
     }

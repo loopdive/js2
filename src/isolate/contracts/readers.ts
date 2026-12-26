@@ -6,6 +6,7 @@
  */
 import type * as TS from "typescript";
 import { ts } from "../../ts-api.js";
+import { refuseAt } from "../places.js";
 
 /** Names of the generated module start like this, and go on with a number or the name of a function. */
 export const NAMES = "contract$";
@@ -36,24 +37,21 @@ export class Readers {
   readonly #declared = new Map<string, Declaration>();
   /** The name of the reader for each type. */
   readonly #names = new Map<string, string>();
-  readonly #sources: string[] = [];
+  readonly sources: string[] = [];
 
-  constructor(
-    tree: TS.SourceFile,
-    private readonly provider: string,
-  ) {
+  constructor(tree: TS.SourceFile) {
     for (const node of tree.statements) {
       if (!ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node)) continue;
+      if (LIST.test(node.name.text)) refuseAt(node, `${node.name.text} is the name of a list`);
       if (this.#declared.has(node.name.text)) refuseAt(node, `a second type ${node.name.text}`);
       this.#declared.set(node.name.text, node);
     }
   }
 
-  sources(): readonly string[] {
-    return this.#sources;
-  }
-
-  /** The name of a function that reads a value of the type; `place` says in an error where it came from. */
+  /**
+   * The name of a function that reads a value of the type. `place` says in an error where the value stood in the result,
+   * or in the type that has a name. The function gets the start of the error, which names the function of the package.
+   */
   readerOf(type: TS.TypeNode, place: string, isOptional = false): string {
     const declared = isOptional ? undefined : this.#declarationOf(type)?.name.text;
     const key = declared ?? `${type.pos}-${type.end}`;
@@ -70,12 +68,12 @@ export class Readers {
     // A list is an object too.
     alternatives.sort((a, b) => Number(a.holds === "an object") - Number(b.holds === "an object"));
     const expected = `${type.getText().replace(/\s+/g, " ")}${isOptional ? " or undefined" : ""}`;
-    const message = `${this.provider} broke its contract: ${declared ? "a value" : place} has to be ${expected}`;
-    this.#sources.push(
+    const message = `${declared ? "a value" : place} has to be ${expected}`;
+    this.sources.push(
       [
-        `function ${name}(value) {`,
+        `function ${name}(value, broken) {`,
         ...alternatives.map(({ test, read }) => `  if (${test}) { ${read} }`),
-        `  throw new TypeError(${JSON.stringify(message)});`,
+        `  throw new TypeError(broken + ${JSON.stringify(message)});`,
         "}",
       ].join("\n"),
     );
@@ -100,7 +98,7 @@ export class Readers {
     if (!declaration || declaration.typeParameters || within.has(declaration))
       return refuseAt(type, `a contract cannot check the type ${type.getText()}`);
     if (ts.isTypeAliasDeclaration(declaration))
-      return this.#alternatives(declaration.type, place, new Set([...within, declaration]));
+      return this.#alternatives(declaration.type, declaration.name.text, new Set([...within, declaration]));
     if (declaration.heritageClauses) refuseAt(declaration, "a contract cannot check an interface that extends another");
     return [this.#object(declaration.members, declaration.name.text)];
   }
@@ -109,19 +107,22 @@ export class Readers {
     const reader = this.readerOf(element, `${place}[…]`);
     const read = `const list = [];
     const length = value.length;
-    for (let i = 0; i < length; i++) list.push(${reader}(value[i]));
+    for (let i = 0; i < length; i++) list.push(${reader}(value[i], broken));
     return list;`;
     return { test: "Array.isArray(value)", read, holds: "a list" };
   }
 
   #object(members: TS.NodeArray<TS.TypeElement>, place: string): Alternative {
+    const names = new Set<string>();
     const properties = members.map((member) => {
       if (!ts.isPropertySignature(member) || !member.type || !isSpelled(member.name))
         return refuseAt(member, "a contract can only check properties that have a name and a type");
       const { text } = member.name;
       if (text === "__proto__") refuseAt(member, "a contract cannot have a property __proto__");
+      if (names.has(text)) refuseAt(member, `a second property ${text}`);
+      names.add(text);
       const reader = this.readerOf(member.type, `${place}.${text}`, member.questionToken !== undefined);
-      return `${JSON.stringify(text)}: ${reader}(value[${JSON.stringify(text)}])`;
+      return `${JSON.stringify(text)}: ${reader}(value[${JSON.stringify(text)}], broken)`;
     });
     const read = `return { ${properties.join(", ")} };`;
     return { test: `typeof value === "object" && value !== null`, read, holds: "an object" };
@@ -131,16 +132,12 @@ export class Readers {
 const isSpelled = (name: TS.PropertyName): name is TS.Identifier | TS.StringLiteral =>
   ts.isIdentifier(name) || ts.isStringLiteral(name);
 
+const LIST = /^(Readonly)?Array$/;
+
 /** `T` of `T[]`, `readonly T[]` and `Array<T>`. */
 function elementOf(type: TS.TypeNode): TS.TypeNode | undefined {
   if (ts.isArrayTypeNode(type)) return type.elementType;
   if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) return elementOf(type.type);
-  if (!ts.isTypeReferenceNode(type) || !/^(Readonly)?Array$/.test(type.typeName.getText())) return undefined;
-  return type.typeArguments?.[0];
-}
-
-export function refuseAt(node: TS.Node, reason: string): never {
-  const source = node.getSourceFile();
-  const { line } = source.getLineAndCharacterOfPosition(node.getStart());
-  throw new Error(`${source.fileName}:${line + 1}: ${reason}`);
+  if (!ts.isTypeReferenceNode(type) || !LIST.test(type.typeName.getText())) return undefined;
+  return type.typeArguments?.length === 1 ? type.typeArguments[0] : undefined;
 }
