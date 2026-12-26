@@ -3,6 +3,8 @@
 // (#1713, #8405) The emitter of the Wasm backends. It writes neutral object operations: WasmGC resolves the finished body
 // to GC instructions (`neutral-to-gc.ts`), linear memory lowers it to addresses.
 
+import type { IrMemoryInstr } from "../core/nodes.js";
+import { memoryInstruction } from "./memory-instruction.js";
 import { emitConstInstr } from "./wasm-constants.js";
 import type { IrLowerResolver } from "./lower-contracts.js";
 import {
@@ -192,6 +194,10 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "sequence.matches", type, relation, direction });
   }
 
+  emitMemory(instr: IrMemoryInstr, out: LoweredInstr[]): void {
+    out.push(memoryInstruction(instr));
+  }
+
   emitVecSetLength(layout: IrVecLowering, out: LoweredInstr[]): void {
     out.push({ op: "record.set", type: layout.vecStructTypeIdx, field: layout.lengthFieldIdx });
   }
@@ -252,7 +258,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitUnary(op: IrUnop, out: LoweredInstr[]): void {
-    out.push(op === "ref.is_null" ? { op: "object.is_null" } : { op });
+    out.push((op === "ref.is_null" ? { op: "object.is_null" } : { op }) as LoweredInstr);
   }
 
   emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {

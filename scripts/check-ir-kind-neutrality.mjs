@@ -632,6 +632,26 @@ const VERDICTS = {
     why: "Writes a resizable vector's logical length.",
     evidence: [{ file: NODES, quote: "Update the logical length of an already-allocated vector." }],
   },
+  "memory.load": {
+    verdict: "neutral",
+    why: "A read from an address that the program computed itself. JavaScript has no addresses; C has.",
+    evidence: [{ file: NODES, quote: "behind `address` (i32) in the memory that the program addresses itself" }],
+  },
+  "memory.store": {
+    verdict: "neutral",
+    why: "The store that belongs to `memory.load`.",
+    evidence: [{ file: NODES, quote: "Store a number there, of which a narrow place keeps the low bits" }],
+  },
+  "memory.bulk": {
+    verdict: "neutral",
+    why: "Copies or fills a stretch of the same memory, as `memmove` and `memset` of C do.",
+    evidence: [{ file: NODES, quote: "On a stretch of `length` bytes (all i32)" }],
+  },
+  "memory.grow": {
+    verdict: "neutral",
+    why: "More of the same memory, for the allocator that the program brings along.",
+    evidence: [{ file: NODES, quote: "of 64 KiB, and answer the number there was before" }],
+  },
   "buffer.get": {
     verdict: "neutral",
     why: "A planned in-bounds load of a number at an i32 index into memory that the program allocates once. The surrounding IR compares the index with the length and answers a missing element.",
@@ -648,6 +668,11 @@ const VERDICTS = {
     evidence: [
       { file: NODES, quote: "How many elements in turn of a buffer of int32 are in `relation` to the i32 `value`" },
     ],
+  },
+  "buffer.value": {
+    verdict: "neutral",
+    why: "The address of a vector that the program allocates once over the memory of a buffer. It reads no element and creates no object, so nothing of a language can be observed.",
+    evidence: [{ file: NODES, quote: "The vector whose elements are the buffer's: always the same one" }],
   },
   "vec.new_fixed": {
     verdict: "neutral",
