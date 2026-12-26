@@ -7,7 +7,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { INTL_LOCALES, INTL_PARTS } from "../stdlib/generated/intl-library.js";
 import { ts } from "../ts-api.js";
-import type { RealmLibrarySupply } from "./realm-library-supply.js";
+import type { SourceSupply } from "./realm-library-supply.js";
 
 export const INTL = "Intl";
 /** The members of Intl that not every program with the library gets. */
@@ -75,6 +75,10 @@ export function intlLibraryText({ members, locales }: IntlNeeds): string {
   );
   return `${parts.map(({ text }) => text).join("")}defineMember(globalThis, "${INTL}", intl);\n`;
 }
+
+/** What a program with more realms has besides, and the name under which the library reads the list of them. */
+const REALMS_PART = "Intl.realms";
+const REALMS = "__js2wasm_realms";
 
 const moduleText = (needs: IntlNeeds): string => `${intlLibraryText(needs)}export {};\n`;
 
@@ -212,13 +216,17 @@ function reached(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): In
 export function intlLibrary(
   { checker, sourceFiles }: MultiTypedAST,
   dynamicCode: readonly ts.SourceFile[],
-): RealmLibrarySupply {
+): SourceSupply {
   const sources = [...sourceFiles.filter((source) => !source.isDeclarationFile), ...dynamicCode];
   return {
     library: { name: "intl", globals: [INTL], members: methodsWithLocale(sources) },
     kind: "source",
     get text() {
       return moduleText(reached(checker, sources));
+    },
+    inEveryRealm() {
+      const { members, locales } = reached(checker, sources);
+      return { parameter: REALMS, code: intlLibraryText({ members: new Set([...members, REALMS_PART]), locales }) };
     },
   };
 }
