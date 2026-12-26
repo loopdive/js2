@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ts } from "../ts-api.js";
 
-/** (#9554) What the compiler's own type flow finds a value to be: one primitive type, or some object. */
-export type FoundType = "number" | "string" | "boolean" | "bigint" | "undefined" | "null" | "object";
+/** (#9554) What the compiler's own type flow finds a value to be: one primitive type, a function, or some other object. */
+export type FoundType = "number" | "string" | "boolean" | "bigint" | "undefined" | "null" | "function" | "object";
 
 /**
  * What the flow finds in one file; `undefined` where a value has several of these types, or nothing is certain. A

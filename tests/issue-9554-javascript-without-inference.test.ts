@@ -88,6 +88,13 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
     `const [x] = new String("ab"); for (const c of new String("cd")) out.push(c);
      out.push(x, size(new String("abc")), Math.max(...new String("12")));`,
   ),
+  "a function that a variable holds until something else": seen(
+    `const one = () => 1;`,
+    `let own = () => 2; const read = () => own; out.push(read()()); own = null; out.push(read());
+     let named = one; const readNamed = () => named; out.push(readNamed()()); named = 5; out.push(readNamed());
+     let either = out.length ? () => 3 : one; const clear = () => { either = null; }; out.push(either()); clear(); out.push(either);
+     let own2 = function () { return 4; }; out.push(own2()); own2 = undefined; out.push(typeof own2);`,
+  ),
   "what a function value answers": seen(
     `function date() { const make = () => new Date(5); return make(); }
      function none() { const make = () => null; return make(); }

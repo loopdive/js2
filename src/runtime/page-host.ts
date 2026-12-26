@@ -14,6 +14,7 @@ import {
   type Wire,
 } from "../shared/contracts/page-abi.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
+import { type ElementDescription, ProgramElements } from "./page-elements.js";
 import { hostError } from "./thrown-value.js";
 import { pageExchange } from "./page-line.js";
 import {
@@ -107,6 +108,9 @@ export class PageHost {
   private readonly numbers = new Map<Holder, number>();
   private readonly functions: Function[] = [];
   private readonly functionNumbers = new Map<Function, number>();
+  /** What stands for the program's objects that listen to events. */
+  private readonly listeners: EventListenerObject[] = [];
+  private readonly elements = new ProgramElements();
   /** The calls the page is making, the innermost last; `args` starts with the call's `this`. */
   private readonly calls: { readonly args: readonly unknown[]; finish(): unknown }[] = [];
   /** How many requests are being answered: the program waits for each. */
@@ -189,6 +193,17 @@ export class PageHost {
         return Object.prototype.propertyIsEnumerable.call(this.receiver(request[1], request[2]), request[2]);
       case "keys":
         return Object.keys(request[1] === WINDOW && !this.isWhole ? this.given : this.object(request[1]));
+      case "class":
+        return { o: this.numberOf(this.receiver(request[1], request[2])[request[2]]) };
+      case "define": {
+        const [, id, name, type, description, options] = request;
+        const made = this.elements.classFor(type, this.window, this.fromProgram(description) as ElementDescription);
+        this.know(made, type);
+        this.object(id).define(name, made, this.fromProgram(options));
+        return null;
+      }
+      case "element":
+        return this.toProgram(this.elements.make(request[1]));
       case "instance": {
         const [, id, member, value] = request;
         return this.fromProgram(value) instanceof this.receiver(id, member)[member];
@@ -295,6 +310,7 @@ export class PageHost {
     if (wire === null || typeof wire !== "object") return wire;
     if ("o" in wire) return this.object(wire.o as number);
     if ("f" in wire) return this.functionOf(wire.f as number);
+    if ("l" in wire) return (this.listeners[wire.l] ??= { handleEvent: this.functionOf(wire.l) as EventListener });
     if ("e" in wire) {
       const [name, message] = wire.e as readonly [string, string, boolean];
       return hostError(name, message);
@@ -307,15 +323,19 @@ export class PageHost {
 
   /** The same function each time, so that `removeEventListener` finds it. */
   private functionOf(number: number): Function {
-    let known = this.functions[number];
-    if (!known) {
-      const call = (args: unknown[]): unknown => this.callProgram(number, args);
-      known = this.functions[number] = function (this: unknown, ...args: unknown[]): unknown {
-        return call([this, ...args]);
-      };
-      this.functionNumbers.set(known, number);
-    }
-    return known;
+    const known = this.functions[number];
+    if (known) return known;
+    const call = (args: unknown[]): unknown => this.callProgram(number, args);
+    return this.know(function (this: unknown, ...args: unknown[]): unknown {
+      return call([this, ...args]);
+    }, number);
+  }
+
+  /** Lets `value` stand for the program's function `number`. */
+  private know(value: Function, number: number): Function {
+    this.functions[number] = value;
+    this.functionNumbers.set(value, number);
+    return value;
   }
 
   private callProgram(number: number, args: readonly unknown[]): unknown {

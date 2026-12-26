@@ -77,6 +77,7 @@ export class ModuleResolver {
    * JS-host lane keeps TypeScript's Node10 `main` resolution unchanged.
    */
   private readonly esmPackageExports: boolean;
+  private readonly conditions: ExportConditions;
   /**
    * Create a resolver rooted at a directory.
    *
@@ -93,6 +94,7 @@ export class ModuleResolver {
     const define = options?.define;
     const target = requestedCompileTarget(options);
     this.esmPackageExports = target === "standalone";
+    this.conditions = options?.platform === "web" ? PAGE_CONDITIONS : NODE_CONDITIONS;
     this.foldEnvironment = (source) => foldStandaloneProcessEnv(source, define);
     this.foldSource =
       target === "standalone"
@@ -415,7 +417,7 @@ export class ModuleResolver {
 
   /**
    * (#6855) Node's PACKAGE_EXPORTS_RESOLVE for an ESM `import` of a bare
-   * specifier: the package's `exports` map under `ESM_EXPORT_CONDITIONS`. TypeScript's Node10 resolver ignores `exports` and answers
+   * specifier: the package's `exports` map under the platform's conditions. TypeScript's Node10 resolver ignores `exports` and answers
    * `main`, which for a dual package is often a UMD/CJS build — stylis's
    * `dist/umd/stylis.js` populates no ESM namespace, so every named import of
    * it read `undefined` (styled-components module init threw "called value is
@@ -440,9 +442,9 @@ export class ModuleResolver {
       !Array.isArray(exportsField) &&
       Object.keys(exportsField).some((key) => key.startsWith("."));
     const target = isSubpathMap
-      ? matchSubpathImports(exportsField as Record<string, unknown>, subpath, ESM_EXPORT_CONDITIONS)
+      ? matchSubpathImports(exportsField as Record<string, unknown>, subpath, this.conditions.exports)
       : subpath === "."
-        ? resolveImportConditions(exportsField, "", ESM_EXPORT_CONDITIONS)
+        ? resolveImportConditions(exportsField, "", this.conditions.exports)
         : null;
     if (target === null || !target.startsWith("./")) return null;
     const targetPath = path.resolve(pkgRoot, target);
@@ -555,7 +557,7 @@ export class ModuleResolver {
     if (scope === null) return null;
     const imports = scope.manifest?.imports;
     if (typeof imports !== "object" || imports === null || Array.isArray(imports)) return null;
-    const target = matchSubpathImports(imports as Record<string, unknown>, specifier);
+    const target = matchSubpathImports(imports as Record<string, unknown>, specifier, this.conditions.imports);
     if (target === null) return null;
     // A relative target names a file inside the declaring package; anything else
     // is an ordinary specifier (`"#deps": "lodash-es"`) and re-enters resolution.
@@ -599,33 +601,31 @@ export class ModuleResolver {
   }
 }
 
-/**
- * Export conditions applied to package-`imports` targets, in Node's ESM order.
- *
- * The dogfood/native comparison lane executes these graphs under Node, so the
- * compiled module must pick the SAME branch Node picks — otherwise a package
- * that ships a `browser` no-op beside its real implementation would silently
- * run different code in the two lanes and mask real defects.
- */
-const SUBPATH_IMPORT_CONDITIONS: ReadonlySet<string> = new Set(["node", "import", "default"]);
+/** Which branch of a package's conditional `exports` and `imports` an ESM `import` takes. */
+interface ExportConditions {
+  readonly exports: ReadonlySet<string>;
+  readonly imports: ReadonlySet<string>;
+}
 
 /**
- * (#6855) Export conditions for a bare-package `import` edge under
- * `--target standalone`: Node's ESM set plus the bundler `module` condition.
- * js2wasm links the whole graph into one module the way a bundler does, and
- * `module` names the package's own ESM build — the file the legacy resolver
- * already picked through `pkg.module` (`findImplementationBody`). Without it,
- * `@emotion/is-prop-valid` would move from its ESM build to Node's
- * `cjs.mjs` → `cjs.js` CommonJS wrapper. Key order inside the package's
- * conditions object still decides, exactly as in Node.
+ * (#6855) Node's ESM set, so that a program picks the branch Node picks: the dogfood lane compares the two. For
+ * `exports` it adds the bundlers' `module`, which names the package's own ESM build. js2wasm links the whole graph into
+ * one module the way a bundler does; without it, `@emotion/is-prop-valid` would move from its ESM build to Node's
+ * `cjs.mjs` → `cjs.js` CommonJS wrapper. Key order inside the package's conditions object decides, as in Node.
  */
-const ESM_EXPORT_CONDITIONS: ReadonlySet<string> = new Set(["module", "node", "import", "default"]);
+const conditionsOf = (platform: "node" | "browser"): ExportConditions => ({
+  exports: new Set(["module", platform, "import", "default"]),
+  imports: new Set([platform, "import", "default"]),
+});
+const NODE_CONDITIONS = conditionsOf("node");
+/** Bundlers' set for a page: lit's build for Node has a `document` of its own. */
+const PAGE_CONDITIONS = conditionsOf("browser");
 
 /** Resolve a conditions value (string | array | conditions object) to a target. */
 function resolveImportConditions(
   value: unknown,
   substitution: string,
-  conditions: ReadonlySet<string> = SUBPATH_IMPORT_CONDITIONS,
+  conditions: ReadonlySet<string>,
   depth = 0,
 ): string | null {
   if (depth > 8) return null;
@@ -654,7 +654,7 @@ function resolveImportConditions(
 function matchSubpathImports(
   imports: Record<string, unknown>,
   specifier: string,
-  conditions: ReadonlySet<string> = SUBPATH_IMPORT_CONDITIONS,
+  conditions: ReadonlySet<string>,
 ): string | null {
   if (Object.hasOwn(imports, specifier)) {
     const exact = resolveImportConditions(imports[specifier], "", conditions);
