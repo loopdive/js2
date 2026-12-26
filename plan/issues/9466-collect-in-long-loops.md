@@ -153,3 +153,27 @@ Against #9441, both with the same tests (x64 cloud box):
   excludes both now. Two tests cover the first two; the third would need more than 2 GB. It follows from the rule on loops.
 - The tests listed above, the parity script (782 the same, 23 refused, 0 different; also with a collector that runs all the time)
   and Acorn's corpus (23 of 23) pass.
+
+## Smaller steps (2026-12-26)
+
+- The heap grows by 1 MB at least before a loop has it collected and by 4 MB before a call does; it was 8 MB for both. Memory
+  grows by 1 MB more than it must, not by 16 MB. A collection before a call reads all that the program keeps: with 1 MB there,
+  too, a small server took 1.91 µs per request instead of 1.79 µs.
+- After a collection a loop tries a region again after half the wait. With the smaller step a collection always came first
+  in a loop that waits for a megabyte or longer, so such a loop never noticed that its passes had stopped building something.
+
+`wasm-opt -O3`, Node 25.9, median of at least 16 runs that take turns; memory after twelve runs:
+
+| Program | before | now |
+|---|---:|---:|
+| 30,000 times `JSON.parse` and `JSON.stringify`, every hundredth object is kept | 46.6 ms, 32.4 MB | 38.1 ms, 5.4 MB |
+| Cache of 1,000 entries, 200,000 reads | 58.3 ms, 57.3 MB | 56.3 ms, 4.1 MB |
+| A state that is copied 100,000 times | 153.1 ms, 58.4 MB | 144.9 ms, 6.6 MB |
+| Queue of 2,000 objects, 300,000 pushes | 5.3 ms, 33.3 MB | 5.2 ms, 3.0 MB |
+| `map`, `filter` and `reduce` over 1,000 objects | 35.7 ms, 16.1 MB | 35.8 ms, 2.1 MB |
+| Binary trees of depth 14 | 13.0 ms, 16.1 MB | 13.1 ms, 2.1 MB |
+| Server, time per request, three processes | 1.74 to 1.81 µs | 1.77 to 1.78 µs |
+| Acorn parses itself, three processes (steps of 1 MB for both) | 30.8 to 31.0 ms | 30.9 to 31.2 ms |
+
+The parity script (782 the same, 23 refused, 0 different) and Acorn's corpus (23 of 23) ran before the step for calls became
+4 MB, the tests listed above after it.

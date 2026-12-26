@@ -88,7 +88,8 @@ lie inside each other; the call from the host is the outermost. Freeing a single
 
 A loop whose memory had to stay closes its region and opens the next one only after twice as many bytes as before, 16 KB at
 first and 256 MB at most. Bytes count from one run of the loop to the next. A region that gives something back brings the
-wait down to 16 KB again.
+wait down to 16 KB again. (#9466) A collection halves the wait: where it comes first each time, no region would ever show that
+the loop has stopped building.
 
 ## Amendment 2026-12-25 (#9441): one collector, only for programs that keep objects
 

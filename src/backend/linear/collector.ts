@@ -26,8 +26,11 @@ import type { WeakRecords } from "./weak-records.js";
 
 type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
-/** The heap doubles before the collector looks at it again, and it grows by this many bytes at least. */
-const LEAST_GROWTH = 1 << 23;
+/**
+ * The heap doubles before the collector looks at it again, and it grows by this many bytes at least. A collection before a
+ * call reads everything the program keeps, one in a loop only what lies in front of the loop and what its passes made.
+ */
+const LEAST_GROWTH = { call: 1 << 22, loop: 1 << 20 } as const;
 /** A loop's limit may stay as high as this, however small the heap is: up to there is always room for the copies. */
 const SAFE_LIMIT = 1 << 30;
 /**
@@ -38,7 +41,7 @@ const LAST_LIMIT = 0x78000000;
 /** In place of a type's number: the block has moved, and the other word of its header is the new address. */
 const MOVED = 0;
 
-const firstLimit = (staticEnd: number): number => staticEnd + Math.max(LEAST_GROWTH, staticEnd);
+const firstLimit = (staticEnd: number, least: number): number => staticEnd + Math.max(least, staticEnd);
 
 /** `[address behind the last byte] -> [address of the next block]`. */
 const blockEnd = (): Instr[] => [i32(7), op("i32.add"), i32(-8), op("i32.and")];
@@ -69,9 +72,9 @@ const START = {
   /** Where the static objects end. */
   base: (staticEnd: number): number => staticEnd,
   /** Behind this address the heap is collected before a call of the host. */
-  callLimit: firstLimit,
+  callLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.call),
   /** Behind this address it is collected before a pass of a loop. */
-  loopLimit: firstLimit,
+  loopLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.loop),
   /** Objects from this address on move. */
   from: (): number => 0,
   /** While objects move, a copy lies so many bytes behind its place. */
@@ -163,7 +166,15 @@ export class Collector {
     const limit = this.loopLimit;
     const body = (): Instr[] => [
       ...[limit, i32(SAFE_LIMIT), op("i32.le_u"), when([op("return")])],
-      ...[this.#nextLimit(), tee(next), i32(SAFE_LIMIT), get(next), i32(SAFE_LIMIT), op("i32.gt_u"), op("select")],
+      ...[
+        ...this.#nextLimit("loop"),
+        tee(next),
+        i32(SAFE_LIMIT),
+        get(next),
+        i32(SAFE_LIMIT),
+        op("i32.gt_u"),
+        op("select"),
+      ],
       ...[tee(next), limit, op("i32.lt_u"), when([get(next), this.#write("loopLimit")])],
     ];
     return call(this.#sink.helper("__lower_loop_limit", [], [], [I32], body));
@@ -204,7 +215,7 @@ export class Collector {
       ...from,
       call(this.#begin()),
       move,
-      limit === "callLimit" ? this.#nextCallLimit() : this.#nextLimit(),
+      ...(limit === "callLimit" ? [this.#nextCallLimit()] : this.#nextLimit("loop")),
       this.#write(limit),
     ];
   }
@@ -242,24 +253,24 @@ export class Collector {
     ]);
   }
   /** `[] -> [address]`: where the heap has doubled, but as much room as it grows by, and more, is left. */
-  #nextLimit(): Instr {
+  #nextLimit(before: keyof typeof LEAST_GROWTH): Instr[] {
     const { top } = this.#allocator;
     const [growth, room] = [0, 1];
     const body = (): Instr[] => [
-      ...[top, i32(LEAST_GROWTH), top, i32(LEAST_GROWTH), op("i32.gt_u"), op("select"), set(growth)],
+      ...[top, get(growth), top, get(growth), op("i32.gt_u"), op("select"), set(growth)],
       ...[...this.#rest(3), set(room)],
       ...[get(growth), get(room), get(growth), get(room), op("i32.lt_u"), op("select"), top, op("i32.add")],
     ];
-    return call(this.#sink.helper("__next_limit", [], [I32], [I32, I32], body));
+    return [i32(LEAST_GROWTH[before]), call(this.#sink.helper("__next_limit", [I32], [I32], [I32], body))];
   }
 
   /** `[] -> [address]`: the same before {@link LAST_LIMIT}, but a little room is left in any case. */
   #nextCallLimit(): Instr {
     const [next, last] = [0, 1];
     const body = (): Instr[] => [
-      ...[this.#allocator.top, i32(LEAST_GROWTH), op("i32.add"), tee(last)],
+      ...[this.#allocator.top, i32(LEAST_GROWTH.call), op("i32.add"), tee(last)],
       ...[i32(LAST_LIMIT), get(last), i32(LAST_LIMIT), op("i32.gt_u"), op("select"), set(last)],
-      ...[this.#nextLimit(), tee(next), get(last), get(next), get(last), op("i32.lt_u"), op("select")],
+      ...[...this.#nextLimit("call"), tee(next), get(last), get(next), get(last), op("i32.lt_u"), op("select")],
     ];
     return call(this.#sink.helper("__next_call_limit", [], [I32], [I32, I32], body));
   }

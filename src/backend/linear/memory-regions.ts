@@ -286,11 +286,24 @@ export class MemoryRegions {
       set(region),
       ...this.#collector.inLoop(start, live),
       ...this.#free.clear(),
+      ...[readGlobal(patience), this.#afterCollection(), writeGlobal(patience), set(limit)],
     ];
     return [
       ...[this.#allocator.top, get(limit), op("i32.gt_u")],
       when([...this.#collector.isDue(start), when(collect, look)]),
     ];
+  }
+  /**
+   * `[patience] -> [limit, patience]`: the loop tries a region sooner than before. A collection comes in the place of one
+   * where the loop would wait longer, and would never show whether its passes still build something.
+   */
+  #afterCollection(): Instr {
+    const patience = 0;
+    const body = (): Instr[] => [
+      ...[get(patience), i32(1), op("i32.shr_u"), i32(BATCH), this.#newer(), set(patience)],
+      ...[this.#allocator.top, get(patience), op("i32.add"), ...this.#beforeCollection(), get(patience)],
+    ];
+    return call(this.#sink.helper("__region_after_collection", [I32], [I32, I32], [], body));
   }
   /**
    * `[region or 0, newest live address, patience] -> [region or 0, limit, due, patience]`: begins a region or tries to

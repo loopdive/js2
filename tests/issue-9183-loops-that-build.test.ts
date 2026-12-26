@@ -209,7 +209,7 @@ describe("#9183 a loop that builds something", () => {
   });
 
   it("waits for 256 MB at most", () => {
-    const { run, patience, due } = instance();
+    const { run, patience, due } = instance(512 * MIB); // Nothing is collected before the region had to stay.
     patience.value = 256 * MIB;
     due.value = 0;
     expect(run(64, 64)).toBe(64);

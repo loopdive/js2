@@ -10,7 +10,7 @@ import type { ModuleSink } from "./module-sink.js";
 
 const PAGE_BITS = 16;
 /** Memory grows by this many pages more than it must, so that growth stays rare. */
-const SPARE_PAGES = 256;
+const SPARE_PAGES = 16;
 
 export class BumpAllocator {
   readonly #sink: ModuleSink;
