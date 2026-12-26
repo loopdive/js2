@@ -19,10 +19,8 @@
 import {
   mayReadGlobalBindingWriter,
   sourceConstructorMembers,
-  sourceMayPatchPrototype,
-  sourceMayWriteGlobalObject,
-  sourceNamesReflectiveRoute,
   sourceOnlyReadsMember,
+  sourcePrototypeRoutes,
   sourceRunsDynamicCode,
   sourceWritesMemberNamed,
 } from "../../shared/intrinsic-prototype-writes.js";
@@ -44,11 +42,15 @@ const REALM_STATICS: Readonly<Record<"Array" | "Function" | "Object" | "String",
   String: NATIVE_STRING_STATICS,
 };
 
-export function prototypesArePristine(
+export const prototypesArePristine = (...program: Parameters<typeof prototypeRoutes>): boolean =>
+  prototypeRoutes(...program).length === 0;
+
+/** (#9864) The places of the program for which the prototype of `intrinsic` may not be what the realm gave it. */
+export function prototypeRoutes(
   intrinsic: "Array" | "String",
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
-): boolean {
+): readonly ts.Node[] {
   const programFiles = sourceFiles.filter((file) => !isValueBridgeFile(file.fileName));
   const readsPrototype = (key: ts.Expression): boolean => {
     const values = keyValues(key);
@@ -59,32 +61,28 @@ export function prototypesArePristine(
             typeof value === "string" && (mayReadGlobalBindingWriter(value) || Object.hasOwn(REALM_STATICS, value)),
         );
   };
-  const handsOutPrototype = (node: ts.Node): boolean => {
-    let found = false;
+  const addKeys = (node: ts.Node, places: ts.Node[]): void => {
     memberWrites(node, (write) => {
-      found ||= "computedKey" in write && readsPrototype(write.computedKey);
+      if ("computedKey" in write && readsPrototype(write.computedKey)) places.push(node);
     });
-    return found || ts.forEachChild(node, handsOutPrototype) === true;
+    ts.forEachChild(node, (child) => addKeys(child, places));
   };
   const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string | undefined): boolean =>
     member !== undefined &&
     REALM_STATICS[owner].includes(member) &&
     !programFiles.some((file) => sourceWritesMemberNamed(file, member));
-  const mayPatch = (file: ts.SourceFile, owner: keyof typeof REALM_STATICS): boolean =>
-    sourceMayPatchPrototype(file, owner) ||
-    [...sourceConstructorMembers(file, owner)].some(
-      (member) => member !== "prototype" && !isRealmStatic(owner, member),
+  const owners = [intrinsic, "Object", "Function"] as const;
+  const constructorRoutes = (file: ts.SourceFile): ts.Node[] =>
+    owners.flatMap((owner) =>
+      [...sourceConstructorMembers(file, owner)].flatMap(([member, at]) =>
+        member !== "prototype" && !isRealmStatic(owner, member) ? [at] : [],
+      ),
     );
-  return programFiles.every(
-    (file) =>
-      !mayPatch(file, intrinsic) &&
-      !mayPatch(file, "Object") &&
-      !mayPatch(file, "Function") &&
-      !sourceNamesReflectiveRoute(file) &&
-      !sourceMayWriteGlobalObject(file) &&
-      !sourceRunsDynamicCode(file) &&
-      !handsOutPrototype(file),
-  );
+  return programFiles.flatMap((file) => {
+    const places = [...sourcePrototypeRoutes(file, owners), ...constructorRoutes(file)];
+    addKeys(file, places);
+    return places;
+  });
 }
 
 /**

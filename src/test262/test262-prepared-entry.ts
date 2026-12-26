@@ -60,6 +60,7 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
+import { type UnknownsOfSources, unknownsOfSources } from "../compiler/program-unknowns.js";
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
@@ -697,7 +698,11 @@ function present(
   // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
   // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
+  const unknowns =
+    options.performanceReport === "unknowns"
+      ? unknownsOfSources(deferringAst.sourceFiles, deferringAst.entryFile, importable.size > 0)
+      : undefined;
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns };
   // (#9218) The texts the Script gives other realms join it at its end, where no place of its own moves.
   const givesTexts = standalone && scriptGoal && options.allowJs === true;
   const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
@@ -888,6 +893,8 @@ interface PresentRequest {
   readonly pipeline: Pipeline;
   /** The discovery's `allowPublication`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
+  /** (#9864) For a compile that asks for them. */
+  readonly unknowns?: UnknownsOfSources;
   /** Hears of the abort sites ({@link AbortBodies}). */
   readonly meetAbort?: (reason: string) => boolean;
   /** Why the program is not on the image it asked for: a warning of the result. */
@@ -932,7 +939,7 @@ function suppliedSourceMap(json: string, files: Record<string, string>): string 
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, meetAbort, misfit }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns, meetAbort, misfit }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -1075,7 +1082,7 @@ function presentAnalyzed(
           }
         : {}),
       ...(reported &&
-        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: result.binary })),
+        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: result.binary }, unknowns)),
       ...(throws && {
         unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
       }),

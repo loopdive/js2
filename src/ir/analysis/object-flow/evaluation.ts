@@ -33,6 +33,7 @@ import {
   ownObjects,
   STRING,
   UNDEFINED,
+  WRITTEN_GLOBAL,
 } from "./known.js";
 import { type AbstractObject, ANY, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
 import { decided } from "./conditions.js";
@@ -344,7 +345,7 @@ export class Evaluation {
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
+    if (isWritten) return join(builtIn ?? NONE, open(WRITTEN_GLOBAL, node));
     return builtIn ?? this.names.undeclared(symbol, node);
   }
 

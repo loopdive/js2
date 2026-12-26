@@ -637,7 +637,7 @@ const compileOptions = {
   ...(packageLinking !== undefined ? { packageLinking } : {}),
   ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
-  ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(emitPerformanceReport ? explainMode && { performanceReport: "unknowns" as const } : { performanceReport: false }),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),

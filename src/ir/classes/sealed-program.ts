@@ -15,7 +15,7 @@ import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { runsOnce } from "../analysis/object-flow/contexts.js";
-import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
+import { type Assumptions, knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import { libraryGlobals, ownSources } from "../realm-library/program-parts.js";
@@ -124,6 +124,26 @@ export interface ProgramObjectFacts {
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
 }
 
+type AnalyzedInput = Pick<
+  IrProgramSourceInput,
+  "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys"
+>;
+
+/** What the object flow starts from for all files of a program; undefined for one that it can not take together. */
+export function analyzedProgram(
+  sourceFiles: readonly ts.SourceFile[],
+  { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys }: AnalyzedInput,
+  exports: ModuleExports,
+): { readonly entry: ts.SourceFile; readonly assumptions: Assumptions } | undefined {
+  const sources = ownSources(sourceFiles);
+  const entry = entrySource ?? sources[0];
+  if (libraryRole || !entry) return undefined;
+  const isScript = entrySourceGoal === "script";
+  const modules = programModules({ sources, entry, isScript }, checker, exports);
+  const suppliedGlobals = libraryGlobals(sourceFiles);
+  return modules && { entry, assumptions: { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals } };
+}
+
 /**
  * What is known of the objects that the program's constructors make; empty where it has none. The sources stand in
  * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
@@ -131,23 +151,15 @@ export interface ProgramObjectFacts {
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
-  input: Pick<
-    IrProgramSourceInput,
-    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
-  >,
+  input: AnalyzedInput & Pick<IrProgramSourceInput, "policy" | "prefer">,
   exports: ModuleExports,
 ): ProgramObjectFacts {
-  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy } = input;
-  if (!nativeDynamicLane(policy)) return {};
-  const sources = ownSources(sourceFiles);
-  const entry = entrySource ?? sources[0];
-  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, input))) return {};
-  const isScript = entrySourceGoal === "script";
-  const modules = programModules({ sources, entry, isScript }, checker, exports);
-  if (!modules) return {};
-  const suppliedGlobals = libraryGlobals(sourceFiles);
-  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
-  const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
+  const { checker, policy } = input;
+  if (!nativeDynamicLane(policy) || !ownSources(sourceFiles).some((source) => mayHaveSealed(source, input))) return {};
+  const program = analyzedProgram(sourceFiles, input, exports);
+  if (!program) return {};
+  const assumptions = { ...program.assumptions, mostCalls: MOST_CALLS };
+  const known = knownTypesWhile(whileLayoutsArePossible(), program.entry, checker, assumptions);
   if (!known) return {};
   const facts = sealedFacts(known);
   return {

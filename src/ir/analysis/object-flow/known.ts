@@ -7,6 +7,9 @@ import type { ShortCircuitOperator } from "../../control-flow/logical-select.js"
 import { ts as api } from "../../../ts-api.js";
 import type { AbstractObject } from "./objects.js";
 
+/** The reason for a global name that some code may store in; what it holds is a built-in all the same in honest code. */
+export const WRITTEN_GLOBAL = "global name that the file writes";
+
 /** Why nothing is known: the kind of value that is open, and the place it comes from. */
 export interface Open {
   readonly reason: string;

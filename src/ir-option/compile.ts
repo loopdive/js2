@@ -395,7 +395,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         joinSources: python.joinSources,
         unsupportedCode: "throw",
         exceptionKindExport: true,
-        performanceReport: options.performanceReport !== false,
+        performanceReport: options.performanceReport ?? true,
         hostServices: true,
         libraryImages,
         realmLibraries: library && [library],
