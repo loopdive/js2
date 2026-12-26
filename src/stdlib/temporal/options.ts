@@ -24,6 +24,7 @@ import {
 import type { ShowOffset, ShowTimeZone } from "./zoned-format.js";
 
 export type Overflow = "constrain" | "reject";
+export type Disambiguation = "compatible" | "earlier" | "later" | "reject";
 export type OffsetOption = "prefer" | "use" | "ignore" | "reject";
 
 export interface RoundSettings<Unit> {
@@ -53,9 +54,10 @@ export function getTemporalOverflowOption(options: PropertyBag): Overflow {
   return getOption(options, "overflow", ["constrain", "reject"], "constrain") as Overflow;
 }
 
-/** GetTemporalDisambiguationOption, only as a check: with UTC and fixed offsets no wall-clock time is ambiguous. */
-export function checkTemporalDisambiguationOption(options: PropertyBag): void {
-  getOption(options, "disambiguation", ["compatible", "earlier", "later", "reject"], "compatible");
+/** GetTemporalDisambiguationOption. */
+export function getTemporalDisambiguationOption(options: PropertyBag): Disambiguation {
+  const values = ["compatible", "earlier", "later", "reject"];
+  return getOption(options, "disambiguation", values, "compatible") as Disambiguation;
 }
 
 /** GetTemporalOffsetOption. */
@@ -83,9 +85,11 @@ export function getTemporalShowOffsetOption(options: PropertyBag): ShowOffset {
   return getOption(options, "offset", ["auto", "never"], "auto") as ShowOffset;
 }
 
-/** GetDirectionOption, only as a check: a zone with a fixed offset has no transition. */
-export function checkDirectionOption(options: PropertyBag): void {
-  if (getOption(options, "direction", ["next", "previous"], "") === "") throw rangeError("direction is required");
+/** GetDirectionOption. */
+export function getDirectionOption(options: PropertyBag): "next" | "previous" {
+  const direction = getOption(options, "direction", ["next", "previous"], "");
+  if (direction === "") throw rangeError("direction is required");
+  return direction as "next" | "previous";
 }
 
 /** GetRoundingIncrementOption. */

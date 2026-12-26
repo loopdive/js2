@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
+import { borrowsSameObjects, type NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import type { NativePromiseResourcePlan } from "../../../ir/program/native-promise-resources.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { IR_NATIVE_PROMISE_DELAY_FN, IR_ASYNC_PROMISE_ALL_NATIVE_FN } from "../../../ir/core/async-callables.js";
@@ -403,37 +403,8 @@ export function assertNativeDelayCombinatorReservationInputFor(
   nativeDelayCombinatorReservationInventory(tx, pack, expectedPlan);
   const owner = owners.get(pack)!;
   same(owner.requirements, expectedRequirements, "reservation source requirements differ from checked inputs");
-  if (
-    owner.requirements.demands.program !== expectedRequirements.demands.program ||
-    owner.requirements.demands.projection !== expectedRequirements.demands.projection
-  )
-    fail("detached reservation source association");
-  const retained = owner.requirements.demands,
-    expected = expectedRequirements.demands;
-  if (
-    retained.allocations !== expected.allocations ||
-    expected.owners.some(
-      (row, index) =>
-        row.programFunction !== retained.owners[index]?.programFunction ||
-        row.projectedFunction !== retained.owners[index]?.projectedFunction,
-    ) ||
-    expected.buffers.some((row, index) => row.instructions !== retained.buffers[index]?.instructions) ||
-    expected.occurrences.some((row, index) => row.instruction !== retained.occurrences[index]?.instruction)
-  )
+  if (!borrowsSameObjects(expectedRequirements.demands, owner.requirements.demands))
     fail("detached borrowed census association");
-  expected.literals.forEach((row, index) => {
-    const prior = retained.literals[index];
-    if (row.kind !== "string.const" || prior?.kind !== "string.const") return;
-    const actual = row.allocation,
-      previous = prior.allocation;
-    if (
-      (actual.metadataRow.present &&
-        (!previous.metadataRow.present || actual.metadataRow.value !== previous.metadataRow.value)) ||
-      (actual.encoding.present &&
-        (!previous.encoding.present || !Object.is(actual.encoding.value, previous.encoding.value)))
-    )
-      fail("detached borrowed census association");
-  });
   for (const key of ["closures", "closurePlan", "promises", "promisePlan", "vectors"] as const)
     if (owner.retainedDependencies[key] !== expectedDependencies[key])
       fail("substituted reservation producer association");

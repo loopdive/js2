@@ -196,6 +196,10 @@ function linearInstrError(instr: IrInstr): string | null {
     // function using the preallocated-push lowering demoted at
     // `illegal:instr-vec.set_length` despite the emitter supporting it.
     case "vec.set_length":
+    case "memory.load":
+    case "memory.store":
+    case "memory.bulk":
+    case "memory.grow":
     case "loop.param":
     case "while.loop":
     case "for.loop":

@@ -773,6 +773,9 @@ const byteShift = (at: number, size: number, little: NeutralInstr[]): NeutralIns
   { op: "i64.extend_i32_u" },
 ];
 
+/** The `little` of the order in which a TypedArray holds its elements. */
+export const LITTLE_ENDIAN = [i32(1)];
+
 /**
  * The raw bits (an i64) of the `size` bytes from the index in the i32 local `start` of the carrier in the local
  * `view`'s byte array, in the order `little` pushes.

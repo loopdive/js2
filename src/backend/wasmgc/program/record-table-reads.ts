@@ -46,14 +46,21 @@ export function guardRecord(d: LiveRecord, receiver: number, owner: number, chec
     ...(checkMap
       ? [tee(owner), recordGet(d.object, O.props), { op: "object.is_null" } as const, eqz, miss, get(owner)]
       : [tee(owner)]),
-    recordGet(d.object, O.flags),
-    miss,
-    { op: "global.get", index: d.state },
-    n(BUILTIN_REALM_INITIALIZED),
-    { op: "i32.ne" },
-    miss,
+    ...extensible(d),
   ];
 }
+
+/** Leaves where the object on the stack is not extensible, or the realm is not complete. */
+const extensible = (d: LiveRecord): NeutralInstr[] => [
+  recordGet(d.object, O.flags),
+  miss,
+  { op: "global.get", index: d.state },
+  n(BUILTIN_REALM_INITIALIZED),
+  { op: "i32.ne" },
+  miss,
+];
+
+export const guardExtensible = (d: LiveRecord, owner: number): NeutralInstr[] => [get(owner), ...extensible(d)];
 
 export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number): NeutralInstr[] {
   return guardRecord(d, receiver, owner, true);

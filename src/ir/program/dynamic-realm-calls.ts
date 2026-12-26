@@ -515,7 +515,7 @@ export const REALM_RESUME_HELPER = "__ir_realm_resume";
 export interface RealmErrorBuilders {
   readonly carrier: IrType;
   readonly fresh: () => IrValueId;
-  readonly text: (value: string, result: IrValueId) => IrInstr;
+  readonly text: (value: string, result: IrValueId, message?: true) => IrInstr;
 }
 
 /**
@@ -571,7 +571,7 @@ function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text:
 function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: RealmErrorMessage): IrInstr[] {
   const text = b.fresh();
   return [
-    ...(typeof message === "string" ? [b.text(message, text)] : message(text)),
+    ...(typeof message === "string" ? [b.text(message, text, true)] : message(text)),
     ...realmErrorOf(b, contract, text),
   ];
 }

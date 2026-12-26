@@ -31,6 +31,7 @@ import { knownPropertyTable } from "../../../runtime/wasmgc/values/known-propert
 import { heldPrototype } from "./native-builtin-functions.js";
 import { denseArrayOperations } from "./native-dense-arrays.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
+import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { NativeRegExpPatternCompiler } from "./native-regexp-pattern-compiler.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
@@ -348,6 +349,8 @@ export function reserveNativeRealmRegExpMatch(
     readonly replace: boolean;
     readonly global: boolean;
   },
+  /** (#9545) Where the realm holds a legacy static of %RegExp%. */
+  record?: NativeRealmRegExpLegacy["record"],
 ) {
   const { layout, types } = flatten.stringPack;
   const text = types.find((type) => type.typeIndex === layout.nativeStrDataTypeIdx);
@@ -423,6 +426,7 @@ export function reserveNativeRealmRegExpMatch(
             array: words.typeIndex,
             search: vm.search.handle,
             undefinedValue: builtinUndefined(kernel),
+            ...(record && { record }),
           },
         ),
       );
@@ -572,6 +576,7 @@ export function reserveNativeRealmRegExpMatch(
           core.push(...captureArray, { op: "local.set", index: captures });
           return captures;
         },
+        ...(record && { matchedFrom: (start) => record({ matcher, subject, start }) }),
         lastIndex: {
           read: () => [{ op: "local.get", index: LAST_INDEX_PARAM }, { op: "f64.const", value: 0 }, { op: "f64.max" }],
           write: (next) => [
@@ -603,7 +608,9 @@ export function reserveNativeRealmRegExpMatch(
       words: words.typeIndex,
       flatString: layout.nativeStrTypeIdx,
       test: indexed.handle,
+      ...(record && { record }),
     },
+    search: vm.search,
     exec,
     split,
     replace,

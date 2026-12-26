@@ -191,9 +191,7 @@ export function mergeNpmCompatPartials(
   const perfRows = npmPerfRows(sortedPackages);
   const perfHistory = mergeNpmPerfHistory(
     existingHistory,
-    newPackages.length > 0
-      ? [npmPerfHistoryPoint(newPackages, generatedAt, sourceRevision, firstMeta.performanceMethodology)]
-      : [],
+    [npmPerfHistoryPoint(newPackages, generatedAt, sourceRevision, firstMeta.performanceMethodology)],
     { preserveDistinctMeasurements: true },
   );
 
