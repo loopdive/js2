@@ -14,12 +14,7 @@ import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/contracts/host-io.js";
-import {
-  SYSTEM_CONTRACTS,
-  hostModule,
-  systemContract,
-  type SystemHostCall,
-} from "../../../shared/contracts/system-calls.js";
+import { SYSTEM_CONTRACTS, hostModule, systemContract } from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
 import {
@@ -34,7 +29,7 @@ import {
 import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
 import { agentNowBody, agentWaitBody, clockNowBody } from "./host-time.js";
-import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, systemBodies } from "./system-calls.js";
+import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, systemBodies, WASI } from "./system-calls.js";
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
 

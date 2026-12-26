@@ -11,13 +11,12 @@
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { identifierIndex } from "../../shared/callee-name-index.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "../program/builtin-prototype-keys.js";
-import { type CallsInSight, type NamedFunction, calledFunction, passedArguments } from "./calls-in-sight.js";
-import { returnedExpressions } from "./function-body-shape.js";
+import type { CallsInSight } from "./calls-in-sight.js";
+import { type FunctionPlace, functionPlaces } from "./function-places.js";
 
 /** What holds a value: a variable, a parameter, or a function for its result. */
-export type TypedArrayPlace = ts.VariableDeclaration | ts.ParameterDeclaration | NamedFunction;
+export type TypedArrayPlace = ts.VariableDeclaration | FunctionPlace;
 
 export interface TypedArrayGroup {
   /** The name of the constructor of every array in it. */
@@ -127,6 +126,8 @@ type FlowSteps = ReturnType<typeof flowSteps>;
 /** The single steps of the flow: where a value comes from and goes to, and what a place takes and hands out. */
 function flowSteps(program: TypedArrayProgram) {
   const { calls: inSight, declarationOf, isBuiltinConstructor, keepsInitializer } = program;
+  const places = functionPlaces(inSight, declarationOf);
+  const { calleeOf, placeOf } = places;
   const readsOf = new Map<ts.Declaration, ts.Identifier[]>();
   const sortedNames = new Map<ts.SourceFile, Set<string>>();
 
@@ -145,29 +146,18 @@ function flowSteps(program: TypedArrayProgram) {
       ? declaration
       : undefined;
   };
-  const calleeOf = (call: ts.CallExpression): NamedFunction | undefined =>
-    calledFunction(call, inSight(), declarationOf);
   /** The place the value goes to; `null` where it is dropped, and `undefined` where something else is done with it. */
   const receiverOf = (value: ts.Expression): TypedArrayPlace | null | undefined => {
-    const passed = outermostParenthesized(value);
-    const user = passed.parent;
+    const user = outermostParenthesized(value).parent;
     if (ts.isExpressionStatement(user)) return null;
-    if (ts.isVariableDeclaration(user)) return user;
-    if (ts.isCallExpression(user)) return calleeOf(user)?.parameters[user.arguments.indexOf(passed)];
-    const fn = ts.isReturnStatement(user) ? ts.findAncestor(user, ts.isFunctionLike) : undefined;
-    return fn && inSight().has(fn) ? (fn as NamedFunction) : undefined;
+    return ts.isVariableDeclaration(user) ? user : placeOf(value);
   };
   /** Every value the place ever holds, if the sources show them all. */
   const storedInto = (place: TypedArrayPlace): readonly ts.Expression[] | undefined => {
-    if (ts.isFunctionDeclaration(place)) {
-      const isCalledDirectly = inSight()
-        .get(place)!
-        .every((call) => !call.arguments.some(ts.isSpreadElement));
-      return isCalledDirectly ? returnedExpressions(place) : undefined;
-    }
-    if (!ts.isIdentifier(place.name)) return undefined;
-    if (ts.isParameter(place)) return parameterIsWritten(place) ? undefined : passedArguments(place, inSight());
-    return place.initializer && keepsInitializer(place) ? [place.initializer] : undefined;
+    if (!ts.isVariableDeclaration(place)) return places.storedInto(place);
+    return ts.isIdentifier(place.name) && place.initializer && keepsInitializer(place)
+      ? [place.initializer]
+      : undefined;
   };
   const valuesHeldBy = (place: TypedArrayPlace): readonly ts.Expression[] => {
     if (ts.isFunctionDeclaration(place)) return inSight().get(place)!;

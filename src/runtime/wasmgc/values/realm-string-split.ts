@@ -3,23 +3,19 @@ import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instr
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
 import { type DenseArrayTypes, gatherFreshArray, nullable } from "./dense-array-bodies.js";
-import {
-  RE_FIELD_CLASS_TABLE,
-  RE_FIELD_FLAGS,
-  RE_FIELD_NGROUPS,
-  RE_FIELD_NSCRATCH,
-  RE_FIELD_PROG,
-} from "./regexp-carrier-layouts.js";
-import { advanceStringIndexInstrs } from "./regexp-shared-instrs.js";
+import { RE_FIELD_FLAGS, RE_FIELD_NGROUPS, RE_FIELD_NSCRATCH } from "./regexp-carrier-layouts.js";
+import { advanceStringIndexInstrs, regExpSearchCall } from "./regexp-shared-instrs.js";
 import {
   i32Const as i32,
   i32If,
   i32Local,
+  ifEmpty,
   increment,
   localGet as get,
   localSet as put,
   localSlotTable,
 } from "./emit-idioms.js";
+import type { RegExpMatchLocals } from "./regexp-legacy-bodies.js";
 import { search } from "./sequence-scans.js";
 import { type SplitMemo, splitMemo } from "./string-split-memo.js";
 import { flatStringStart, NATIVE_STR_FIELD_LEN, type NativeStringLayout } from "./string-layouts.js";
@@ -38,6 +34,8 @@ export interface RegExpSplitOperands {
   readonly array: TypeHandle;
   readonly search: FuncHandle;
   readonly undefinedValue: NeutralInstr[];
+  /** (#9545) Records the match of the matcher and in the subject of these locals, which a search from `start` on finds. */
+  readonly record?: (match: RegExpMatchLocals) => readonly NeutralInstr[];
 }
 
 /** A string separator needs nothing but the string itself. */
@@ -277,10 +275,24 @@ function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, rang
     get(SEPARATOR),
     { op: "record.get", type: d.matcher, field: fieldIdx },
   ];
-  const flat = (fieldIdx: number): NeutralInstr[] => [
-    get(SUBJECT),
-    { op: "record.get", type: strings.nativeStrTypeIdx, field: fieldIdx },
-  ];
+  const searched = {
+    regexp: SEPARATOR,
+    subject: SUBJECT,
+    carrier: d.matcher,
+    flatString: strings.nativeStrTypeIdx,
+    search: d.search,
+  };
+  // A match at the end of the subject splits nothing: §22.2.6.14 never tries that position, but in an empty subject.
+  const recorded: NeutralInstr[] = d.record
+    ? [
+        get(START),
+        get(SIZE),
+        i32(1),
+        { op: "i32.sub" },
+        { op: "i32.le_u" },
+        ifEmpty([...d.record({ matcher: SEPARATOR, subject: SUBJECT, start: [get(START)] })]),
+      ]
+    : [];
   const at = (index: NeutralInstr[]): NeutralInstr[] => [get(offsets), ...index, { op: "sequence.get", type: d.array }];
   return {
     locals,
@@ -309,20 +321,11 @@ function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, rang
     // The first match from the cursor on is what trying one position after the other finds. Only a Unicode pattern
     // tries them here, because its positions are code points.
     find: [
-      ...matcher(RE_FIELD_PROG),
-      ...matcher(RE_FIELD_CLASS_TABLE),
-      get(slots),
-      ...flat(2),
-      ...flat(1),
-      ...flat(0),
-      get(CURSOR),
-      get(unicode),
-      get(offsets),
-      call(d.search),
+      ...regExpSearchCall(searched, slots, [get(CURSOR)], [get(unicode)], [get(offsets)]),
       {
         op: "if",
         blockType: empty,
-        then: [...at([i32(0)]), put(START), ...at([i32(1)]), put(END)],
+        then: [...at([i32(0)]), put(START), ...at([i32(1)]), put(END), ...recorded],
         else: [get(CURSOR), get(SIZE), get(unicode), { op: "select" }, put(START), i32(-1), put(END)],
       },
     ],
