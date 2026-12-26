@@ -9,13 +9,14 @@ import { startupSnapshot } from "node:v8";
 import { preloadLibFiles } from "../src/checker/index.ts";
 import { HOST_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
-import { compileProgram, runProgram } from "../src/run/run-program.ts";
+import { buildProgram, compileProgram, runProgram } from "../src/run/run-program.ts";
+import { withStoredBuilds } from "../src/run/stored-builds.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
 import { isBuildPreference } from "../src/shared/contracts/build-preference.ts";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
 import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 
-const USAGE = `Usage: js2 [--module] [--prefer <p>] [--keep-warm <s>] [--times] <file.js>
+const USAGE = `Usage: js2 [--module] [--prefer <p>] [--keep-warm <s>] [--cache] [--times] <file.js>
 
 Compiles a JavaScript file to WebAssembly and runs it.
 
@@ -24,6 +25,7 @@ Compiles a JavaScript file to WebAssembly and runs it.
   --keep-warm <s>
                  Compile in a process that stays in the background until it had nothing to do for s seconds, so that
                  the next call with this option finds a warm compiler; the program itself runs in a new process
+  --cache        Keep compiled programs in ~/.cache/js2, and compile only a program whose files have changed
   --times        Print at the end, on stderr, how long compiling and running took
   --version      Print the version
   -h, --help     Show this help`;
@@ -32,6 +34,7 @@ const OPTIONS = {
   module: { type: "boolean" },
   prefer: { type: "string" },
   "keep-warm": { type: "string" },
+  cache: { type: "boolean" },
   times: { type: "boolean" },
   version: { type: "boolean" },
   help: { type: "boolean", short: "h" },
@@ -43,11 +46,12 @@ const SERVE = "--serve-builds";
 /** What the command line asks for; an Error's message says what is wrong with it. */
 function readArguments(args) {
   const { values, positionals } = parseArgs({ args, options: OPTIONS, allowPositionals: true });
-  const { module = false, prefer, "keep-warm": keepWarm, times, version, help } = values;
+  const { module = false, prefer, "keep-warm": keepWarm, cache, times, version, help } = values;
   if (prefer !== undefined && !isBuildPreference(prefer)) throw new Error(`unknown preference ${prefer}`);
   if (keepWarm !== undefined && !(Number(keepWarm) > 0)) throw new Error("--keep-warm needs a number of seconds");
   if (!version && !help && positionals.length !== 1) throw new Error("one file is needed");
-  const build = keepWarm === undefined ? undefined : (request) => buildOnWarmCompiler(request, [SERVE, keepWarm]);
+  const compile = keepWarm === undefined ? buildProgram : (request) => buildOnWarmCompiler(request, [SERVE, keepWarm]);
+  const build = cache ? withStoredBuilds(compile) : compile;
   return { version, help, build, request: { file: positionals[0], module, prefer, times, ...supplies } };
 }
 
