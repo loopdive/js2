@@ -120,3 +120,12 @@ what it has allocated since it began. Only its results, globals and older object
 has allocated 1 MB, and four times as much as the work costs: to read what is older, and to copy twice what the last such
 function kept. The functions that have ended since the last collection must have allocated as much as the work, too: on the
 way up of a chain of calls nobody needs the memory. Recursion through function values is not covered, because such a call may reach every function.
+
+## Amendment 2026-12-27 (#10157): and where a function ends that may have built much
+
+What a function had built stayed until the host's next call when the function ran outside a loop. So the collector also
+runs where a function ends that has an allocating loop, and where one ends that gets an object from such a function. It
+collects when the function has allocated 32 MB and when what is new is at least half of the work. What the last such
+collection kept counts as new once more, but not again, so that data in use is not copied at each end. The threshold is higher
+than the one in a recursion, because such a function may have built what the program goes on using, and then the copy is in
+vain. `memory-at-end.ts` decides which functions look.
