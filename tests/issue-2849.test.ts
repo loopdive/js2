@@ -29,7 +29,7 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 // Host-mode harness (buildImports + setExports — the canonical host runtime
 // glue; without setExports a struct-sidecar read returns undefined, which is the
@@ -38,9 +38,9 @@ async function runHost(source: string, arg: number, fn = "run"): Promise<unknown
   const result = await compile(source);
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn](arg);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>)[fn](arg);
 }
 
 // Standalone harness — compiles with `--target standalone` and instantiates
@@ -55,9 +55,9 @@ async function runHost(source: string, arg: number, fn = "run"): Promise<unknown
 async function compileStandalonePureRuns(source: string, arg: number, fn = "run"): Promise<void> {
   const r = await compile(source, { target: "standalone" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   // Must not trap (invalid Wasm / null-deref) — result value is out of scope here.
-  (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn](arg);
+  (wrapCompiledExports(r, instance) as Record<string, (...a: unknown[]) => unknown>)[fn](arg);
 }
 
 const FORIN_COPY = `// @ts-nocheck

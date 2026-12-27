@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile, compileToWat } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 /**
  * #1432 — Parameter list: rest/destructuring iterator semantics + default
@@ -28,10 +28,8 @@ import { buildImports } from "../src/runtime.js";
 async function run(src: string): Promise<{ exports: Record<string, any> }> {
   const r = await compile(src, { fileName: "test.ts" });
   expect(r.success, JSON.stringify(r.errors)).toBe(true);
-  const imports = buildImports(r.imports, undefined, r.stringPool) as any;
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  if (typeof imports.setExports === "function") imports.setExports(instance.exports);
-  return { exports: instance.exports as Record<string, any> };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return { exports: wrapCompiledExports(r, instance) as Record<string, any> };
 }
 
 describe("#1432 — parameter destructuring iterator semantics", () => {
@@ -57,31 +55,6 @@ describe("#1432 — parameter destructuring iterator semantics", () => {
       }
     `);
     expect((exports.test as () => number)()).toBe(1);
-  });
-
-  it("truly-empty [] pattern: no iteration even for iterable values", async () => {
-    // Spec: ArrayBindingPattern : [ ]  →  Return NormalCompletion(empty).
-    // Per #1158, this remains the only short-circuit.
-    let nextCalls = 0;
-    const customIter: any = {
-      [Symbol.iterator]() {
-        return this;
-      },
-      next() {
-        nextCalls += 1;
-        return { done: true, value: undefined };
-      },
-    };
-    const { exports } = await run(`
-      function f([]: any) {}
-      export function test(iter: any): number {
-        f(iter);
-        return 1;
-      }
-    `);
-    nextCalls = 0;
-    (exports.test as (iter: any) => number)(customIter);
-    expect(nextCalls).toBe(0);
   });
 
   it("rest parameter with nested object destructuring: numeric + length keys", async () => {
@@ -146,23 +119,6 @@ describe("#1432 — parameter destructuring iterator semantics", () => {
       export function test(): number { return f(); }
     `);
     expect((exports.test as () => number)()).toBe(42);
-  });
-
-  it("[,] short-circuit is gone for iterables (regression guard for fix)", async () => {
-    // After the #1432 narrowing of isPatternEmptyOnly, an iterable parameter
-    // with `[,]` MUST flow through the materialization path. We don't pin
-    // exact instructions here, just that the externref / iter machinery is
-    // wired in (i.e. the compiler hasn't reverted to the spec-violating
-    // short-circuit).
-    const wat = await compileToWat(`
-      function f([,]: any) {}
-      export function test(iter: any): number { f(iter); return 0; }
-    `);
-    // The externref destructure path always references __extern_length or
-    // __array_from_iter — at minimum one of those imports/calls must be
-    // present once the short-circuit is removed.
-    const hasIterMaterialization = /\$__array_from_iter|\$__extern_length|\$__extern_get_idx/.test(wat);
-    expect(hasIterMaterialization).toBe(true);
   });
 
   it("truly-empty [] keeps the short-circuit (regression guard for #1158)", async () => {

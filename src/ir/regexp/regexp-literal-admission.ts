@@ -62,9 +62,6 @@ export function nativeStaticRegExpBuilt(expr: ts.Expression, lane: RegExpBuildAn
   return methodReceiver || additionOperand || ts.isExpressionStatement(consumer);
 }
 
-export const regExpLiteralBuilt = (expr: ts.Expression, lane: RegExpBuildAnswers | undefined): boolean =>
-  nativeStaticRegExpBuilt(expr, lane);
-
 /** Whether `expr` is a static construction whose evaluation makes the realm's RegExp object. */
 export const makesRealmRegExp = (expr: ts.Expression, lane: RegExpBuildAnswers | undefined): boolean =>
   realmRegExpLane(lane) && nativeStaticRegExpBuilt(expr, lane);

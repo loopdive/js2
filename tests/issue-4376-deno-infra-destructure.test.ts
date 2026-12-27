@@ -5,6 +5,7 @@
  * that global object in a later script. Keep both the dynamic property carrier
  * and the destructured callable alive across the compileMulti boundary.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
@@ -254,9 +255,9 @@ describe("#4376 — Deno infra cross-source destructuring", () => {
     for (const descriptor of WebAssembly.Module.imports(module)) {
       (imports[descriptor.module] ??= {})[descriptor.name] = () => null;
     }
-    const instance = new WebAssembly.Instance(module, imports);
-    (instance.exports.__module_init as () => void)();
-    expect((instance.exports.probe as () => number)()).toBe(236);
+    const instance = new WebAssembly.Instance(module, result.importObject);
+    (wrapCompiledExports(result, instance).__module_init as () => void)();
+    expect((wrapCompiledExports(result, instance).probe as () => number)()).toBe(236);
   }, 120_000);
 
   it("keeps any-string indexing ahead of zero-length dynamic TypedArrays and rejects fractional view indexes", async () => {
@@ -290,7 +291,7 @@ describe("#4376 — Deno infra cross-source destructuring", () => {
     for (const descriptor of WebAssembly.Module.imports(module)) {
       (imports[descriptor.module] ??= {})[descriptor.name] = () => null;
     }
-    const instance = new WebAssembly.Instance(module, imports);
-    expect((instance.exports.probe as () => number)()).toBe(11);
+    const instance = new WebAssembly.Instance(module, result.importObject);
+    expect((wrapCompiledExports(result, instance).probe as () => number)()).toBe(11);
   }, 120_000);
 });

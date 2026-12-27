@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runStandaloneWasi(src: string): Promise<{ standalone: number; wasi: number }> {
   const out: Record<string, number> = {};
@@ -24,7 +25,7 @@ async function runStandaloneWasi(src: string): Promise<{ standalone: number; was
     expect(hard, `${target}: ${hard[0]?.message ?? ""}`).toEqual([]);
     expect(r.success, `${target} compile`).toBe(true);
     // Host-free: instantiates with an EMPTY import object (no JS host).
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     out[target] = (instance.exports as { test?: () => number }).test!();
   }
   return { standalone: out.standalone!, wasi: out.wasi! };

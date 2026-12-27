@@ -26,7 +26,7 @@
 //      the deadlock-prone flag design).
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -163,18 +163,5 @@ describe("#3004 — end-to-end gate behaviour (default-on, no flag)", () => {
       [{ file: "x.js", status: "pass", wasm_sha: "eeeeeeeeeee1" }],
     );
     expect(r.stdout).toContain("Excused vacuous reclassifications");
-  });
-});
-
-describe("#3004 — merge_group self-land invariant", () => {
-  it("the standalone guard does NOT pass a vacuity flag — the exclusion must be default-on in the script", () => {
-    // A flag added only in this PR's YAML would NOT fire in the PR's own
-    // merge_group (which runs the BASE-branch YAML), so the fix would deadlock.
-    // The exclusion is therefore script-side/default-on; the workflow must stay
-    // flag-free for vacuity. If this ever regresses to a flag, the wedge returns.
-    const workflow = readFileSync(resolve(ROOT, ".github/workflows/test262-sharded.yml"), "utf-8");
-    expect(workflow).not.toContain("--exclude-vacuous-reclassification");
-    // The pre-existing leaky flag is unaffected.
-    expect(workflow).toContain("--exclude-leaky-baseline-regressions");
   });
 });

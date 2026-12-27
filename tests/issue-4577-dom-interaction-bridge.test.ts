@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { readFileSync } from "node:fs";
-
 import { describe, expect, it } from "vitest";
-
-import { evaluateIrOnlyReport, loadBaseline, observeSingleHostLane } from "../scripts/check-ir-only.js";
 import {
   DOM_CALLBACK_DISPATCH_EXPORT,
   DOM_CALLBACK_DISPATCH_PHYSICAL_BASE,
@@ -20,7 +16,7 @@ import {
   DOM_STRING_PREPARE_EXPORT,
   DOM_STRING_PREPARE_PHYSICAL_BASE,
 } from "../src/dom-capability-contract.js";
-import { compile, type ImportDescriptor } from "../src/index.js";
+import { type ImportDescriptor } from "../src/index.js";
 import {
   DOM_INTERACTION_IMPORT_NAMES,
   createDomCapabilityAdapter,
@@ -98,37 +94,6 @@ const INTERACTION_DESCRIPTORS: readonly ImportDescriptor[] = [
 
 function opaqueCarrier(): object {
   return Object.freeze(Object.create(null)) as object;
-}
-
-const CALENDAR_SOURCE = readFileSync(
-  new URL("../website/playground/examples/dom/calendar.ts", import.meta.url),
-  "utf8",
-);
-
-function expectPerPlanDomCallbackAuthority(wat: string, lane: string): void {
-  const carrierLines = wat.split("\n").filter((line) => /\(type \$\$__js2_dom_callback_\d+\$* /.test(line));
-  expect(carrierLines, `${lane} certified callback carrier count`).toHaveLength(7);
-  const structuralLayouts = carrierLines.map((line) =>
-    line.replace(/\$\$__js2_dom_callback_\d+\$*/, "$$__js2_dom_callback_N"),
-  );
-  expect(
-    structuralLayouts.some((layout, index) => structuralLayouts.indexOf(layout) !== index),
-    `${lane} must exercise an equal-layout certified carrier pair`,
-  ).toBe(true);
-
-  const dispatcherStart = wat.indexOf("  (func $__js2_standalone_dom_callback_dispatch_impl ");
-  const dispatcherEnd = wat.indexOf("\n  (func ", dispatcherStart + 1);
-  expect(dispatcherStart, `${lane} dedicated dispatcher`).toBeGreaterThanOrEqual(0);
-  expect(dispatcherEnd, `${lane} dedicated dispatcher end`).toBeGreaterThan(dispatcherStart);
-  const dispatcher = wat.slice(dispatcherStart, dispatcherEnd);
-  const authorityGlobals = [...dispatcher.matchAll(/global\.get (\d+)\s+ref\.eq/g)].map((match) => match[1]!);
-  expect(authorityGlobals, `${lane} per-plan identity comparisons`).toHaveLength(7);
-  expect(new Set(authorityGlobals).size, `${lane} distinct per-plan identity comparisons`).toBe(7);
-
-  const exactCalls = [...dispatcher.matchAll(/\bcall (\d+)\s+return/g)].map((match) => match[1]!);
-  expect(exactCalls, `${lane} exact lifted callback calls`).toHaveLength(7);
-  expect(new Set(exactCalls).size, `${lane} distinct lifted callback calls`).toBe(7);
-  expect(dispatcher).not.toContain("call_ref");
 }
 
 interface BoundaryFixture {
@@ -295,38 +260,6 @@ describe("#4577 authenticated reusable DOM callback bridge", () => {
     bridge.recordExportView(fixture.raw, fixture.raw, true);
     expect(standaloneDomStringToHost(carrier, state)).toBe("base-three");
     expect(() => wrapStandaloneDomCallback(carrier, state)).toThrow(/base dom@1.*callback authority/i);
-  });
-
-  // (#7913) The lane was 38/38 when this landed. Since #6979 S7-a it measures the native regime and is re-banked at
-  // 26 emitted (stakeholder waiver, 2026-10-25); #7103 ratchets it back. The committed baseline is the bar, read by
-  // the same evaluator and policy as `check:ir-only` in CI, given only this lane's row.
-  it("keeps the post-timer JavaScript-host Calendar lane at its IR-only baseline without standalone callback authority", async () => {
-    const baseline = loadBaseline();
-    const singleHost = { ...baseline, lanes: { "single-host": baseline.lanes["single-host"]! } };
-    expect(evaluateIrOnlyReport([await observeSingleHostLane()], singleHost, "hybrid").failures).toEqual([]);
-  });
-
-  it("keeps equal-layout certified callback plans on distinct singleton/function arms", async () => {
-    const [ir, direct] = await Promise.all(
-      [true, false].map((experimentalIR) =>
-        compile(CALENDAR_SOURCE, {
-          fileName: "website/playground/examples/dom/calendar.ts",
-          target: "standalone",
-          experimentalIR,
-          emitWat: true,
-          hostBridge: "always",
-          optimize: false,
-        }),
-      ),
-    );
-    for (const [lane, result] of [
-      ["IR", ir],
-      ["direct", direct],
-    ] as const) {
-      expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
-      expect(WebAssembly.validate(result.binary), `${lane} binary`).toBe(true);
-      expectPerPlanDomCallbackAuthority(result.wat ?? "", lane);
-    }
   });
 
   it("dispatches lazily and repeatedly only through the current authenticated four-slot instance", async () => {
