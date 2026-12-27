@@ -7,7 +7,7 @@
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
+import { handedOnOperands } from "../analysis/carrier-expression.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 
 /** A function's own variable that no read sees before its initializer is stored. */
@@ -65,9 +65,8 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
     if (readsNumber(node)) return true;
     if (!isNumberFact(oracle.typeFactOf(node))) return false;
     if (isMemberRead(node)) return false;
-    if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
-    if (yieldsRight(node)) return isNumber(node.right);
-    if (yieldsOperandOrSum(node)) return isNumber(node.left) && isNumber(node.right);
+    const operands = handedOnOperands(node);
+    if (operands.length > 0) return operands.every(isNumber);
     const local = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node) : undefined;
     return local && isInitializedLocal(local) ? onlyHoldsNumbers(local) : isTypedNumber(node);
   };

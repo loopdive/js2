@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The two modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
+/** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
 import { dictOf } from "./dicts.js";
 import { collected } from "./loops.js";
 import { refuse } from "../diagnostics.js";
@@ -25,10 +25,17 @@ import {
   type Value,
 } from "./values.js";
 
-const KERNEL = /^(int |float |double |void \*)kernel_(\w+)/gm;
+const KERNEL = /^(int |float |double |void \*)(\w+)\(/gm;
 
-/** Any name is a kernel: the translation of the program that is left finds out whether there is one. */
-export function kernelModule(run: () => Evaluator, texts: ReadonlySet<string>): ModuleObject {
+/**
+ * The kernels whose names in C begin with `prefix`. Any name is one: the translation of the program that is left finds
+ * out whether it exists.
+ */
+export function kernelModule(
+  prefix: "kernel_" | "webgpu_",
+  run: () => Evaluator,
+  texts: ReadonlySet<string>,
+): ModuleObject {
   /** What each kernel gives, as its declaration in C says: an address is an integer here. */
   const results = new Map<string, "int" | "float">();
   const read = new Set<string>();
@@ -43,14 +50,12 @@ export function kernelModule(run: () => Evaluator, texts: ReadonlySet<string>): 
   };
   const cells = new (class extends Cells {
     override get(name: string): Value {
-      return { kind: "builtin", name, call: ({ values }, at) => called(run(), name, resultOf(name), values, at) };
+      const kernel = prefix + name;
+      return { kind: "builtin", name, call: ({ values }, at) => called(run(), kernel, resultOf(kernel), values, at) };
     }
   })();
-  return new ModuleObject("_kernels", cells, "library");
+  return new ModuleObject(prefix, cells, "library");
 }
-
-/** The name of a kernel in the program that is left. */
-const KERNEL_PREFIX = "kernel_";
 
 const called = (
   run: Evaluator,
@@ -65,17 +70,20 @@ const called = (
       isScalar(value) && isNumber(value) ? value : refuse(`a kernel takes numbers, not ${typeName(value)}`, at),
     ),
   );
-  residual.kernels.add(KERNEL_PREFIX + name);
-  const call = residual.call(KERNEL_PREFIX + name, args);
+  residual.kernels.add(name);
+  const call = residual.call(name, args);
   if (type) return residual.hold(type, call);
   residual.emit({ kind: "expression", value: call });
   return NONE;
 };
 
+/** What `torch.accelerator` can stand for. */
+export type Accelerator = "webgpu";
+
 const nameIn = (value: Value | undefined, at: Node): string =>
   value?.kind === "str" ? value.value : refuse("this takes a name", at);
 
-export function stagedModule(run: () => Evaluator): ModuleObject {
+export function stagedModule(run: () => Evaluator, accelerator: Accelerator | undefined): ModuleObject {
   const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
     /** The decorator of a class whose instances never change: see `ClassObject.isValue`. */
     value: ({ values: [type] }) => {
@@ -84,6 +92,8 @@ export function stagedModule(run: () => Evaluator): ModuleObject {
     },
     /** What the object itself has, without its class. */
     attributes: ({ values: [object] }) => dictOf((object as Instance).cells),
+    /** What the program can calculate on besides the processor; None if there is nothing. */
+    accelerator: () => (accelerator === undefined ? NONE : str(accelerator)),
     annotations: ({ values: [type] }) => new ListObject((type as ClassObject).annotated.map(str)),
     defines: ({ values: [type, name] }, at) => bool((type as ClassObject).cells.has(nameIn(name, at))),
     /** The tuple as a `torch.Size`. */

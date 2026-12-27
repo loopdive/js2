@@ -168,5 +168,5 @@ export function literalEqualities(mod: LiteralEqualityModule, flat: FlatTypes) {
     out.push({ ...op, funcIdx: helper(length === 0) });
     return true;
   };
-  return { types, functions, fuse };
+  return { types, functions, strict: plan.strict, fuse };
 }

@@ -1,5 +1,10 @@
 # Octane harness (#874)
 
+The [worker](worker-js2.mjs) uses the Prepared entry for the `ir` lane.
+The other js2 lanes load [the direct-path default](../../scripts/lib/direct-path.mjs).
+The historical lane name `gc` leaves the target unspecified, which now selects
+standalone. It does not select the retired JavaScript-host target.
+
 Runs a DOM-free subset of [Octane v9](https://github.com/chromium/octane)
 on node (V8, the 1× reference) and on js2wasm's lanes, with Octane's own
 reference constants and validation checks, so a js2 Richards score is directly
