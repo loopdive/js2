@@ -60,8 +60,9 @@ total = total + area() * 2;                                    // a number made 
 | An operator that the flow finds no value for, since an operand only throws, counts as a number like any other numeric operator, and so does a variable that starts with one | `givesOther` in `src/ir/functions/found-types.ts` |
 | The three tests touched here share how a program is compared with the JS engine; at least 12 other files still write it out | `expectSameNumber` in `tests/helpers/number-programs.ts` |
 
-Two tests expected what is no longer so: a nested function that answers a Boolean is not proven, whatever type it
-declares (`issue-8378-function-results`), and `o.x **= 2` runs (`issue-7354-o7-compound-member`).
+Three tests expected what is no longer so: a nested function that answers a Boolean is not proven, whatever type it
+declares (`issue-8378-function-results`), `o.x **= 2` runs (`issue-7354-o7-compound-member`), and so does a function that
+writes a parameter with a text (`issue-8933-written-closure-parameter`). The programs of the last two are run now.
 
 The branch contains #9946 (PR 9760), whose rule for numeric operators the last fault needs.
 
@@ -87,6 +88,8 @@ Best of six runs, 3,000,000 calls, WasmGC, Node 25.9 on a cloud machine with fou
   they are there for what the change could break. The two faults of #9554 and the size of the module fail there.
 - About 700 programs answer as in Node: 100 written ones and 60 random programs of 12 functions each before the review,
   300 written and 210 random ones by the reviewer, most of them on both backends.
+- 31 test files with number programs, run with all their functions moved into a function (1,602 cases): every answer is
+  right, and what fails, since it asks for sizes, proven signatures or the realm, fails on main in the same way.
 - Simplified: one step "what this expression hands on" for the two questions about operands in `found-types.ts`; one
   name, `form`, for what a known closure gets and gives.
 
