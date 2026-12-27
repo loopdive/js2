@@ -19,6 +19,9 @@ const script = `
   // Request the shared property-read normalizer and the receiver layout.
   note(read(new Number(1))); note(read(new Boolean(false))); note(read(new String("s")));
   function C(o) { this.options = o; }
+  // The tests of fields are for programs with compact records; those with wide records read fields another way (#9685).
+  function Small() { this.a = 1; this.b = 2; this.c = 3; this.d = 4; }
+  new Small();
   ${Array.from({ length: 132 }, (_, i) => `C.prototype.f${i} = ${i};`).join("\n")}
   C.prototype.touch = function() {
     note(this.f0); note(this.f1); note(this.f2); note(this.f3); note(this.f4); note(this.f5);
