@@ -33,6 +33,7 @@ import {
 } from "../analysis/ast-scope.js";
 import {
   bindingDeclarationList,
+  isBindingLeaf,
   patternLeaves,
   patternRootDeclaration,
   type BindingLeaf,
@@ -116,12 +117,12 @@ export function executableStatements(
 }
 
 /**
- * Whether the `var` declarator `d` makes no binding of its own, so that its initializer is an assignment. On the Prepared
+ * Whether the `var` declarator or leaf `d` makes no binding of its own, so that its value is an assignment. On the Prepared
  * lane that is also (#8232, #8300) one of a Script function's or an undeletable global's name, and (#8952) one of a
  * formal's.
  */
 export function writesExistingBinding(
-  d: ts.VariableDeclaration,
+  d: ts.VariableDeclaration | BindingLeaf,
   { scope, resolver }: { readonly scope: ReadonlyMap<string, ScopeBinding>; readonly resolver?: LaneResolver },
 ): boolean {
   if (matchingVarBinding(d, scope)) return true;
@@ -129,13 +130,13 @@ export function writesExistingBinding(
 }
 
 /**
- * A formal and a same-named var share the incoming binding (§10.2.11); a var that stands apart from it
+ * Whether the `var` has the name of a formal, whose binding it shares (§10.2.11); a var that stands apart from it
  * (`functionEntry`) has a binding of the body's own.
  */
-function sharesParameter(d: ts.VariableDeclaration): d is ts.VariableDeclaration & { readonly name: ts.Identifier } {
-  const name = d.name;
-  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(d.parent) || !isVarDeclarationList(d.parent))
-    return false;
+function sharesParameter(d: ts.VariableDeclaration | BindingLeaf): d is typeof d & { readonly name: ts.Identifier } {
+  const { name } = d;
+  const list = bindingDeclarationList(d);
+  if (!ts.isIdentifier(name) || !list || !isVarDeclarationList(list)) return false;
   const fn = enclosingFunctionBody(d)?.parent;
   return !!fn && ts.isFunctionLike(fn) && parameterNames(fn.parameters).has(name.text);
 }
@@ -443,6 +444,10 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
     : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
+/** Whether `node` declares a name together with a value for it: a declarator with an initializer, or a pattern's leaf. */
+const declaresValue = (node: ts.Node): node is ts.VariableDeclaration | BindingLeaf =>
+  ts.isBindingElement(node) ? isBindingLeaf(node) : ts.isVariableDeclaration(node) && node.initializer !== undefined;
+
 /**
  * Locals and parameters explicitly assigned within this body, excluding nested functions but (#8537) for those lowered
  * in place. (#7377, #8113) On the Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's
@@ -474,8 +479,7 @@ export function collectMutatedLetNames(
     }
     if (prepared && ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
       writes.add(node.text);
-    if (prepared && ts.isVariableDeclaration(node) && node.initializer && sharesParameter(node))
-      writes.add(node.name.text);
+    if (prepared && declaresValue(node) && sharesParameter(node)) writes.add(node.name.text);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (

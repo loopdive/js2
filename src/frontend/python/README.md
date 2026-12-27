@@ -65,7 +65,10 @@ Supported: `int`, `float`, `bool`, `str`, lists of numbers,
 strings, lists and instances; functions with constant defaults, module variables;
 classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`, `for` over `range`, lists and strings;
 `raise` of a built-in exception; f-strings without a format; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`; from `math`
+`sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan`.
+The angle functions are those of js2's own math library, so their last digit can
+differ from CPython's, which takes them from the operating system.
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
 generators, slices, and everything else.
