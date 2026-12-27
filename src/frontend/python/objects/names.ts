@@ -10,7 +10,7 @@ const ITERATORS: ReadonlySet<string> = new Set(["enumerate", "reversed", "zip"])
 
 /** Whether a program can call `name`. */
 export const isBuiltin = (body: PythonBody, name: string): boolean =>
-  TYPES.has(name) || ITERATORS.has(name) || body.objects!.library.functions.has(name);
+  TYPES.has(name) || ITERATORS.has(name) || body.runtime!.library.functions.has(name);
 
 export const typeNamed = (body: PythonBody, name: string): PythonValue | undefined =>
   body.objects && TYPES.has(name) ? body.objects.builtin(body, name) : undefined;

@@ -1,6 +1,9 @@
-import { figuresTable, load, pressesOf, sourcePanes } from "../../shared/demo.js";
-import { askWorker } from "../../shared/measure.js";
-import { printed, startBuild } from "./builds.js";
+import "../../components/site-nav.js";
+import { figuresTable, load, pressesOf, sourcePanes } from "../../public/shared/demo.js";
+import { askWorker } from "../../public/shared/measure.js";
+import mainText from "../../playground/programs/python/readings/main.ts?raw";
+import readingsText from "../../playground/programs/python/readings/readings.py?raw";
+import { Snippet } from "../../playground/snippet.ts";
 
 const BUILDS = [
   { id: "javascript", title: "JavaScript", about: "no js2, readings.py rewritten in TypeScript" },
@@ -12,8 +15,8 @@ const BUILDS = [
 
 /** Ways to run the Python file with the list kept in Python, measured outside the browser. */
 const SOLUTIONS = [
-  { id: "inside", title: "js2", about: "compiles typed Python" },
-  { id: "waspy", title: "Waspy 1.0", about: "compiles typed Python" },
+  { id: "inside", title: "js2", about: "compiles Python, with or without type annotations" },
+  { id: "waspy", title: "Waspy 1.0", about: "compiles Python with type annotations" },
   { id: "py2wasm", title: "py2wasm 2.6", about: "compiles with Nuitka, brings CPython 3.11 along" },
   { id: "pyodide", title: "Pyodide 314", about: "CPython 3.14, interpreted" },
   {
@@ -27,31 +30,22 @@ const SOLUTIONS = [
 ];
 
 const PROGRAM = [
-  { title: "main.ts", about: "TypeScript: collects the readings and prints the report" },
-  { title: "readings.py", about: "Python: does the statistics" },
+  { title: "main.ts", about: "TypeScript: has the readings and prints the report", text: mainText },
+  { title: "readings.py", about: "Python without type annotations: does the statistics", text: readingsText },
 ];
 
 const byId = (id) => document.getElementById(id);
 
-/** The numbers of a text, whatever stands between them. */
-const numbersIn = (text) => (text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+function showProgram() {
+  const panes = sourcePanes(PROGRAM);
+  panes.querySelectorAll("pre").forEach((code, at) => (code.dataset.snippet = PROGRAM[at].title));
+  byId("program").append(panes);
+  void new Snippet(byId("program")).edit();
+}
 
 async function main() {
   const index = await (await load("./index.json")).json();
-  const texts = await Promise.all(PROGRAM.map(async ({ title }) => (await load(`./program/${title}`)).text()));
-  byId("program").replaceChildren(sourcePanes(PROGRAM.map((file, i) => ({ ...file, text: texts[i] }))));
-
-  const onPress = pressesOf(byId("run"), byId("measure"));
-  onPress(byId("run"), byId("run-status"), async () => {
-    const read = async (file) => (await load(`./builds/${file}`)).arrayBuffer();
-    const program = await startBuild("python", index, read);
-    for (const reading of numbersIn(byId("readings").value)) program.add(reading);
-    program.report(byId("width").valueAsNumber);
-    byId("output").textContent = printed(program);
-    return "";
-  });
-
-  const [method] = / {4}def spread[\s\S]*?\n(?=\n)/.exec(texts[1]);
+  const [method] = / {4}def spread[\s\S]*?\n(?=\n)/.exec(readingsText);
   byId("function").append(
     sourcePanes([
       { title: "Python", language: "py", about: "A method of the class Summary", text: method.replace(/^ {4}/gm, "") },
@@ -69,7 +63,7 @@ async function main() {
   byId("measure-status").textContent = figures.source;
   const solutions = figuresTable(SOLUTIONS, index, { id: "cpython", name: "regular Python" });
   byId("solutions").append(solutions.node);
-  onPress(byId("measure"), byId("measure-status"), async (status) => {
+  pressesOf(byId("measure"))(byId("measure"), byId("measure-status"), async (status) => {
     const times = {};
     for (const { id, title } of BUILDS) {
       status.textContent = `Measuring: ${title} …`;
@@ -80,6 +74,7 @@ async function main() {
   });
 }
 
+showProgram();
 main().catch((error) => {
-  byId("program").textContent = error.message;
+  byId("measure-status").textContent = error.message;
 });

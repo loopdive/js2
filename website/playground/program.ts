@@ -5,25 +5,19 @@ import * as monaco from "monaco-editor/esm/vs/editor/editor.api.js";
 import { typescriptDefaults } from "monaco-editor/esm/vs/language/typescript/monaco.contribution.js";
 import { isPythonFile } from "../../src/compiler/python-files.js";
 import { withPythonModules } from "../../src/compiler/python-modules.js";
-import { compile, compileMulti, type CompileError, type CompileOptions, type CompileResult } from "../../src/index.js";
+import type { CompileError, CompileOptions, CompileResult } from "../../src/index.js";
+import { compileProgram, isLoneScript } from "./compile-program.js";
+import { fileLanguage } from "./file-language.js";
 
 const MARKER_OWNER = "js2-python";
 
 const fileName = (path: string): string => path.split("/").pop()!;
 
-function languageOf(path: string): string {
-  if (isPythonFile(path)) return "python";
-  if (/\.(?:m?js|cjs|jsx|tsx)$/i.test(path)) return "javascript";
-  if (/\.json$/i.test(path)) return "json";
-  if (/\.(?:md|markdown|txt|log)$/i.test(path)) return "plaintext";
-  return "typescript";
-}
-
 /** The model for the file, which holds `text` afterwards. */
 function modelWith(path: string, text: string): monaco.editor.ITextModel {
   const uri = monaco.Uri.parse(`file:///${path}`);
   const known = monaco.editor.getModel(uri);
-  if (!known) return monaco.editor.createModel(text, languageOf(path), uri);
+  if (!known) return monaco.editor.createModel(text, fileLanguage(path), uri);
   if (known.getValue() !== text) known.setValue(text);
   return known;
 }
@@ -81,10 +75,9 @@ export class EditorProgram {
   async compile(options: CompileOptions): Promise<CompileResult> {
     const sources = this.sources();
     const { entry } = this;
-    const isLoneScript = this.models.size === 1 && !isPythonFile(entry);
-    const result = await (isLoneScript ? compile(sources[entry]!, options) : compileMulti(sources, entry, options));
+    const result = await compileProgram(sources, entry, options);
     this.showErrors(result.errors);
-    if (!isLoneScript) await this.updatePythonTypes(sources);
+    if (!isLoneScript(sources, entry)) await this.updatePythonTypes(sources);
     return result;
   }
 

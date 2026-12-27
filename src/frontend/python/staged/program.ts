@@ -9,6 +9,7 @@ import type { Node, Statement } from "../syntax.js";
 import { builtins, mathModule } from "./builtins.js";
 import { Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
+import { type FindForeign, foreignModule } from "./foreign.js";
 import { libraryWith } from "./libraries.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { type Accelerator, kernelModule, stagedModule } from "./support.js";
@@ -31,7 +32,12 @@ export interface ResidualProgram {
   readonly callsKernels: boolean;
 }
 
-export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+export function residualProgram(
+  main: SourceFile,
+  find: FindModule,
+  accelerator?: Accelerator,
+  findForeign?: FindForeign,
+): ResidualProgram {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
   const start = { position: { line: 1, column: 1 } };
@@ -54,11 +60,16 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     if (library?.kernels) kernels.add(library.kernels);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
-    if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
-    const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
+    const definitionOf = own ? undefined : findForeign?.(name);
+    if (!own && !definitionOf && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    const module = own
+      ? load(name, own, library !== undefined, at)
+      : definitionOf
+        ? foreignModule(name, definitionOf, () => run)
+        : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
     if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
-    if (module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
+    if (library && module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
     return module;
   };
 
