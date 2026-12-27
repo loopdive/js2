@@ -58,7 +58,6 @@ const SUBJECT = 3,
   ELEMENTS = 13,
   LARGER = 14,
   FIRST_OWN = 15;
-const I32 = { kind: "i32" } as const;
 
 type Span = (start: number, end: number) => NeutralInstr[];
 type Append = (value: NeutralInstr[]) => NeutralInstr[];

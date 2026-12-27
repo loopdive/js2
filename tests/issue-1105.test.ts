@@ -22,14 +22,9 @@ function envStringMethodImports(imports: Array<{ module: string; name: string }>
   return imports.filter((imp) => imp.module === "env" && imp.name.startsWith("string_")).map((imp) => imp.name);
 }
 
-async function compileNativeRuntime(
-  source: string,
-  options: { fast?: boolean } = {},
-): Promise<Record<string, unknown>> {
+async function compileNativeRuntime(source: string): Promise<Record<string, unknown>> {
   const result = await compile(source, {
-    fast: options.fast ?? true,
     nativeStrings: true,
-    testRuntime: true,
     fileName: "issue-1105.ts",
   });
   expect(result.success, result.errors.map((err) => err.message).join("\n")).toBe(true);
@@ -104,7 +99,7 @@ describe("#1105 native String method helpers", () => {
         return "abc".codePointAt(9)!;
       }
       `,
-      { fast: false },
+      {},
     );
 
     expect(Number.isNaN((exports.codePointOutOfRange as () => number)())).toBe(true);

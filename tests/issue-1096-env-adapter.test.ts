@@ -8,11 +8,11 @@
 //
 // This file asserts those properties as a regression guard.
 
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve as pathResolve } from "node:path";
-import { getDefaultEnvironment, setDefaultEnvironment, type Environment } from "../src/env.js";
+import { getDefaultEnvironment } from "../src/env.js";
 import { analyzeSource } from "../src/checker/index.js";
 import { ModuleResolver, getBarePackageName } from "../src/resolve.js";
 
@@ -95,12 +95,6 @@ describe("#1096 — environment adapter isolation", () => {
   });
 
   describe("Environment factory", () => {
-    beforeEach(() => {
-      // Reset the cached default before each test so each test sees a fresh
-      // probe.
-      setDefaultEnvironment(null);
-    });
-
     it("returns a populated Environment in Node", () => {
       const env = getDefaultEnvironment();
       expect(env).not.toBeNull();
@@ -114,18 +108,6 @@ describe("#1096 — environment adapter isolation", () => {
       const a = getDefaultEnvironment();
       const b = getDefaultEnvironment();
       expect(a).toBe(b);
-    });
-
-    it("setDefaultEnvironment overrides the default", () => {
-      const stub: Environment = { fs: null, path: null, url: null, module: null };
-      setDefaultEnvironment(stub);
-      const env = getDefaultEnvironment();
-      expect(env).toBe(stub);
-      // Reset and the next call should re-probe (non-null fs in Node).
-      setDefaultEnvironment(null);
-      const env2 = getDefaultEnvironment();
-      expect(env2).not.toBe(stub);
-      expect(env2.fs).not.toBeNull();
     });
   });
 

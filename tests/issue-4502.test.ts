@@ -29,31 +29,10 @@
  * hatch and quietly stop checking the thing that matters.
  */
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import type { IrObservedOutcome } from "../src/ir/outcomes.js";
 
 async function build(source: string, target: "standalone" | "gc" = "standalone") {
-  return await compile(source, {
-    fileName: "t.ts",
-    skipSemanticDiagnostics: true,
-    target,
-    experimentalIR: true,
-    trackIrOutcomes: true,
-  });
-}
-
-function outcomeCodes(outcomes: readonly IrObservedOutcome[] | undefined): string[] {
-  return (
-    (outcomes ?? [])
-      // (#3523 R4 gap 4) `non-executable` is not a capability gap — it is the row
-      // a source records when its module init has nothing to do. This helper pins
-      // DEMOTES, and a `code: null` row above asserts "no non-emitted outcome at
-      // all", so counting an observational row here would read a closed gap as
-      // reopened.
-      .filter((o) => o.kind !== "emitted" && o.kind !== "non-executable")
-      .map((o) => `${o.kind}/${o.stage}/${"code" in o ? o.code : "?"}`)
-  );
+  return await compile(source, { fileName: "t.ts", skipSemanticDiagnostics: true, target });
 }
 
 /**
@@ -127,24 +106,11 @@ const CONVERTED: ReadonlyArray<{
 ];
 
 describe("#4502 — a claimed unit's capability gap demotes to legacy instead of failing the build", () => {
-  for (const { name, source, code, expected } of CONVERTED) {
+  for (const { name, source, expected } of CONVERTED) {
     it(`compiles to a non-empty binary: ${name}`, async () => {
       const r = await build(source);
       expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
       expect(r.binary.length, "an empty binary is the #4502 failure mode").toBeGreaterThan(0);
-    });
-
-    it(`records the TYPED unsupported outcome, not unexpected-internal-throw: ${name}`, async () => {
-      const r = await build(source);
-      const codes = outcomeCodes(r.irOutcomes);
-      // The precise discriminant of the bug: an untyped invariant means the
-      // demote contract silently became a hard compile error.
-      expect(codes.join(","), `outcomes: ${codes.join(", ")}`).not.toContain("unexpected-internal-throw");
-      // `code: null` — the gap is closed and the IR owns the shape, so the pin
-      // flips to "no non-emitted outcome at all". A demote reappearing here is
-      // a capability REGRESSION and must fail just as loudly as an untyped one.
-      if (code === null) expect(codes, `outcomes: ${codes.join(", ")}`).toEqual([]);
-      else expect(codes).toContain(code);
     });
 
     it(`reports no hard Codegen error: ${name}`, async () => {

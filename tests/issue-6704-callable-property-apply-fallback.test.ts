@@ -7,6 +7,7 @@
 // generic `__apply_closure` bridge with the receiver as `this`. The
 // non-wrapper-value half is issue-6704-callable-property-non-wrapper-value.test.ts.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compileMulti } from "../src/index.js";
@@ -19,9 +20,9 @@ async function runStandalone(lib: string, main: string): Promise<number> {
     runtimeEvalProvider: false,
   });
   expect(result.success, result.errors.map((error) => error.message).join(" | ")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return (instance.exports.run as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
+  return (wrapCompiledExports(result, instance).run as () => number)();
 }
 
 const COMPOUNDER = `

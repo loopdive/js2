@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const hostPath = join(here, "..", "examples", "native-messaging", "nm_js2wasm_node_fs.ts");
@@ -56,7 +57,7 @@ function runWasiCaptureStdout(binary: Uint8Array): Uint8Array {
     },
   };
   const instance = new WebAssembly.Instance(new WebAssembly.Module(binary), {
-    wasi_snapshot_preview1: wasi,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
     env: {},
   });
   ref.mem = instance.exports.memory as WebAssembly.Memory;

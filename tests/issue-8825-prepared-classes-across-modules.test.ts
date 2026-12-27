@@ -3,6 +3,7 @@
 // #8825 — on the Prepared whole-program path a class is a value in a program of several modules: exported in every form,
 // imported, constructed, extended, tested with `instanceof` and read through a namespace. Its binding has a TDZ slot
 // where a read may come before its statement, on an import cycle too, so such a read throws a ReferenceError as in Node.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,9 +61,9 @@ async function agreesWithNode(main: string, modules: Files): Promise<void> {
   const files = { ...modules, "main.mjs": ATTEMPT + main + DRIVER };
   const built = await build(files);
   if (!built.ok) throw new Error(`${built.stage}: ${built.error}`);
-  const { instance } = await WebAssembly.instantiate(built.binary as BufferSource, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  expect(text(instance.exports as unknown as Exports)).toBe(nodeRun(files));
+  const { instance } = await WebAssembly.instantiate(built.binary as BufferSource, built.importObject);
+  (wrapCompiledExports(built, instance).__module_init as (() => void) | undefined)?.();
+  expect(text(wrapCompiledExports(built, instance) as unknown as Exports)).toBe(nodeRun(files));
 }
 
 async function refusal(main: string, modules: Files): Promise<string> {
@@ -408,7 +409,10 @@ export function get() { return seen; }`,
       const source = `export class A {}\nclass B { m() {} }\nexport { B as C };\nexport default class { m() {} }`;
       const result = await compile(source, { ...preparedOptions(), fileName: "entry.mjs" });
       expect(result.errors).toEqual([]);
-      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
+      const { exports } = new WebAssembly.Instance(
+        new WebAssembly.Module(result.binary as BufferSource),
+        result.importObject,
+      );
       for (const name of ["A", "C", "default"]) {
         const exported = exports[name] as WebAssembly.Global;
         expect(exported.constructor.name).toBe("Global");

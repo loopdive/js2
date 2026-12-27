@@ -12,7 +12,6 @@ import {
 import { hasOtherBindingOrWrite, isNumericLoopIndex } from "./shared/numeric-loop-index.js";
 import { outermostTransparent } from "./shared/transparent-expressions.js";
 import { isInertFunctionMention } from "./shared/function-mention.js";
-import type { CompileTargetProfile } from "./target-profile.js";
 
 export interface DeadBindingElisionResult {
   source: string;
@@ -274,24 +273,6 @@ function mayRecoverUnspelledCapability(node: ts.Node): boolean {
     ts.isElementAccessExpression(node) &&
     !ts.isStringLiteralLike(node.argumentExpression) &&
     !isNumericLoopIndex(node.argumentExpression)
-  );
-}
-
-/**
- * The ordinary compiles that run this pass; the Prepared front door runs it on every target. Host-free
- * targets elide so unreachable bodies do not register host imports (#3418). (#6898) The native regime in a
- * JS environment elides too: which bindings are dead is a question of the implementation, not of the
- * embedder; without it the unused test262 `$262.evalScript` shim kept a live direct `eval` and put every
- * regime row into runtime-eval mode. Context-owned Script vars (`standaloneScriptVarBindings`) stay
- * observable from later Scripts even when this source never reads them, so their programs keep every binding.
- */
-export function deadBindingElisionApplies(
-  profile: Pick<CompileTargetProfile, "environment" | "nativeRegime">,
-  standaloneScriptVarBindings: boolean | undefined,
-): boolean {
-  return (
-    !standaloneScriptVarBindings &&
-    (profile.environment === "none" || profile.environment === "wasi" || profile.nativeRegime)
   );
 }
 

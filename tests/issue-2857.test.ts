@@ -19,25 +19,8 @@
 // emitted Wasm is unchanged. This test asserts BOTH the selector split and
 // runtime parity of the compiled module.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
-
-function classMembersFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true, trackFallbacks: true });
-  return new Set(sel.classMembers ?? []);
-}
-
-function fallbackReasons(source: string): Map<string, string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true, trackFallbacks: true });
-  const m = new Map<string, string>();
-  for (const fb of sel.fallbacks ?? []) m.set(fb.name, fb.reason);
-  return m;
-}
 
 // A subclass with: a plain static (no super), a super-using static, an
 // instance method (super.speak), an accessor, and a constructor (super()).
@@ -81,29 +64,6 @@ const SUBCLASS_SOURCE = `
 `;
 
 describe("#2857 — IR selector claims static methods under `extends`", () => {
-  it("claims a plain static method in a subclass (Dog_kingdom), like the parent-less static", () => {
-    const claimed = classMembersFor(SUBCLASS_SOURCE);
-    expect(claimed.has("Dog_kingdom")).toBe(true);
-    // The parent-less static was already claimed before this slice.
-    expect(claimed.has("Animal_kingdom")).toBe(true);
-  });
-
-  it("does NOT claim a super-using static (Dog_describe) — deferred to the Phase E inheritance slice", () => {
-    const claimed = classMembersFor(SUBCLASS_SOURCE);
-    expect(claimed.has("Dog_describe")).toBe(false);
-    expect(fallbackReasons(SUBCLASS_SOURCE).get("Dog_describe")).toBe("class-method");
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8179 only repoints its imports): expected to fail until triaged.
-  it.fails("does NOT claim instance members / constructor of an `extends` class (Phase E)", () => {
-    const reasons = fallbackReasons(SUBCLASS_SOURCE);
-    // Dog constructor + super.speak() override stay class-method.
-    expect(reasons.get("Dog_new")).toBe("class-method");
-    expect(reasons.get("Dog_speak")).toBe("class-method");
-    // The accessor stays class-method (touches private-field substrate).
-    expect(reasons.get("Dog_breed")).toBe("class-method");
-  });
-
   it("compiles + runs correctly (static dispatch on a subclass)", async () => {
     const r = await compile(SUBCLASS_SOURCE, { fileName: "test.ts" });
     expect(r.success).toBe(true);

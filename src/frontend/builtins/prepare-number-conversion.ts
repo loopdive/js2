@@ -81,15 +81,6 @@ function ambientConversionCalls(
   return (call) => calls.has(call) && canonical() && pristine(call.expression as ts.Identifier);
 }
 
-/** Source binding evidence only; native Number semantics require their own provider. */
-export function prepareNumberConversionResolver(
-  checker: ts.TypeChecker,
-  sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
-): { readonly preparedNumberCall: (call: ts.CallExpression) => boolean } {
-  return { preparedNumberCall: ambientConversionCalls(checker, sourceFiles, declaration, "Number", "unaliased") };
-}
-
 /**
  * (#7354 Str2) The Prepared program's conversion plans: `Number(v)`, `String(v)`, (#7350 B3a) `Boolean(v)` and
  * (#7354 T) `isNaN(v)`, `Number(v)`'s ToNumber and a NaN test (§19.2.3). from-ast asks the `String` question of the

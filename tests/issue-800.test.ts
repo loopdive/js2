@@ -1,22 +1,13 @@
 import { describe, test, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileAndRun(code: string): Promise<number> {
   const result = await compile(code);
   expect(result.success).toBe(true);
   const wasmModule = new WebAssembly.Module(result.binary);
-  const imports = buildImports(
-    WebAssembly.Module.imports(wasmModule).map((i) => ({
-      module: i.module,
-      name: i.name,
-      kind: i.kind as any,
-    })),
-    undefined,
-    result.stringPool,
-  );
-  const instance = new WebAssembly.Instance(wasmModule, imports);
-  return (instance.exports as any).test();
+  const instance = new WebAssembly.Instance(wasmModule, result.importObject);
+  return (wrapCompiledExports(result, instance) as any).test();
 }
 
 describe("Static TDZ optimization (#800)", () => {
