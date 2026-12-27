@@ -180,9 +180,10 @@ of a parameter, what operators, `int()` and `round()` give can have any length, 
 Where it differs from CPython:
 
 - An object given to a declared type has to be of exactly that type. An `int` where a `float` is declared raises
-  `TypeError`, for otherwise `2` would print as `2.0`.
-- A number or a text of a known type is a new object each time it becomes one. `is` between them is refused, and a NaN is
-  not found in the list it was put into.
+  `TypeError`, for otherwise `2` would print as `2.0`. A text given to a `str` cannot have characters beyond U+FFFF or
+  halves of a surrogate pair.
+- A number or a text of a known type is a new object each time it becomes one. `is` between them is refused, but behind a
+  call it answers `False` for what was one variable, and a NaN is not found in the list it was put into.
 - Complex numbers, `list[int]` as a value, codecs other than UTF-8, ASCII and Latin-1, and divisions of integers with
   thousands of digits raise `NotImplementedError`.
 - Endless recursion and lists nested thousands deep end with the engine's own stack error.

@@ -54,5 +54,8 @@ types keep their bytes, with and without the library; a program holds only what 
 - Smallest untyped program: 684 KB, 182 KB with Brotli. With types it is 21 KB, as before.
 - Speed: 1.3 to 3 times the time of CPython. Tables in the ADR.
 - Same bytes as main for all 84 modules that the tests of #9491 and #9504 compile, on both backends.
+- Two independent reviews compared 474 small programs with CPython 3.14. Fixed: the text of large floats, assignments to
+  several targets, halves of surrogate pairs, unpacking into more than 64 targets, conversions that changed the type. No
+  leak was found. What still differs is in the README's list.
 - Next: types found from the calls of a function, objects in fields (the question of two heaps), comprehensions, `try` around
   errors of CPython's code, the linear backend, NumPy's part of the C API.

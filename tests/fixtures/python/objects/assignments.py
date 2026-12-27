@@ -66,6 +66,9 @@ texts("a\ud800b")
 
 def integers(q):
     print(int(q * 1e17), round(q * 1e17), "end", sep=None, end=None)
+    s = None
+    print(1, 2, sep=s, end=s)
+    print(1, 2, sep="-" if q else s, end="!")
 
 
 integers(1.5)

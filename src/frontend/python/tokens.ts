@@ -43,8 +43,13 @@ const ESCAPES: Readonly<Record<string, string>> = {
   v: "\v",
 };
 
+/** Two characters in Python, but one in the UTF-16 of the tree. */
+const ESCAPED_PAIR = /\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F]/;
+
 /** The text that a string literal's `source` stands for. */
 export function unescaped(source: string, position: PythonPosition): string {
+  if (ESCAPED_PAIR.test(source))
+    refuse("the two halves of a surrogate pair as escapes are not supported", { position });
   return source.replace(
     /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([0-7]{1,3})|([\s\S]))/g,
     (all, hex, unit, octal, single) => {

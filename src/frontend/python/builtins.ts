@@ -6,7 +6,6 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.js";
-import { unboxed } from "./objects/conversions.js";
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
 import type { Expression, NumberComparison } from "./syntax.js";
@@ -113,13 +112,14 @@ export function print(body: PythonBody, args: Args, keywords: ReadonlyMap<string
   for (const [name, { type }] of keywords)
     if ((name !== "sep" && name !== "end") || (type !== "str" && type !== OBJECT))
       refuse(`print with '${name}' is not supported`, at);
-  const text = (name: string): IrValueId | undefined => {
+  const text = (name: string, standard: string): IrValueId => {
     const value = keywords.get(name);
-    if (value?.source?.kind === "none") return undefined;
-    return value?.type === OBJECT ? unboxed(body, value, "str", at).id : value?.id;
+    if (value && value.type !== OBJECT) return value.id;
+    const id = builder.emitStringConst(standard);
+    return value ? body.callPrelude("_str_or", value, { type: "str", id }).id : id;
   };
-  const separator = text("sep") ?? builder.emitStringConst(" ");
-  const end = text("end") ?? builder.emitStringConst("\n");
+  const separator = text("sep", " ");
+  const end = text("end", "\n");
   const parts = args.flatMap((value, index) => {
     const shown = (): IrValueId => textOf(body, value, at);
     return index ? [() => separator, shown] : [shown];

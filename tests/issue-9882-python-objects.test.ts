@@ -90,6 +90,7 @@ describe("Python values without a known type", () => {
     ["def f(x):\n    return x.__class__", "the attribute '__class__' is not supported"],
     ["def f(x):\n    return x.__len__()", "the attribute '__len__' is not supported"],
     [`def f(x):\n    ${"a, ".repeat(64)} = x`, "more than 63 targets are not supported here"],
+    ["def f(x):\n    return x + '\\ud83d\\ude00'", "the two halves of a surrogate pair as escapes are not supported"],
     ["def f(x):\n    return x is 5", "'is' between numbers or texts is not supported"],
     ["def f(x):\n    return hash(x)", "the function 'hash' is not defined or not supported"],
     ["def g(xs: list[int]):\n    return sorted(xs)", "a value of type list[int] cannot be used as an object yet"],

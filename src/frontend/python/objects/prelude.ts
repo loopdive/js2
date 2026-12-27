@@ -41,6 +41,9 @@ def _str_of_object(value: object) -> str:
             raise ValueError("characters beyond U+FFFF are not supported in a value of type str")
     return text
 
+def _str_or(value: object, standard: str) -> str:
+    return standard if value is None else _str_of_object(value)
+
 def _int_of_object(value: object) -> int:
     number = _as_int(value)
     if number != number:

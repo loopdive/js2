@@ -29,9 +29,10 @@ all of it, and C compiles to Wasm.
 ### Crossing the boundary
 
 A number, a truth value or a text of a known type is copied into an object where an object is needed, and back where
-the program declares a type (`n: int = value`). These values never change, so only their identity tells a copy: `is` between
-them is refused. An object of another type raises `TypeError` there, where Python itself would go on, also an `int` where
-a `float` is declared: converted, it would print as another text. Constants are made once.
+the program declares a type (`n: int = value`). These values never change, so only their identity tells a copy:
+`is` between them is refused where the types are known. An object of another type raises `TypeError` there, where Python
+itself would go on, also an `int` where a `float` is declared: converted, it would print as another text. Constants are
+made once.
 
 A list can change, so a copy would be wrong. If a list has to be an object somewhere, the variable and the literal behind
 it are objects from the start: the program is translated again with that knowledge. A list whose type is declared
