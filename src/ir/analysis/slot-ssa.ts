@@ -35,6 +35,7 @@ import {
 } from "../core/nodes.js";
 import { successorsOf } from "../core/node-questions.js";
 import { effectsOf, stateSlotsOf } from "./effects.js";
+import { rememberedByFunction } from "./function-answers.js";
 import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
@@ -101,9 +102,11 @@ export function hidesSlotUses(fn: IrFunction, effects: EffectsCache = new Map())
  * The SSA view of `fn`, or `undefined` when the function keeps slot state the
  * walk cannot see: a block that branches back, a suspension plan, or an
  * instruction that touches slots it does not name (`raw.wasm`, generator ops).
- * With the definitions of the values, it says what the branches in front of a read tested.
  */
-export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>): SlotSsa | undefined {
+export const slotSsaOf = rememberedByFunction((fn) => computeSlotSsa(fn));
+
+/** The same view. With the definitions of the values, it also says what the branches in front of a read tested. */
+export function computeSlotSsa(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>): SlotSsa | undefined {
   const effects: EffectsCache = new Map();
   if (fn.asyncPlan || hidesSlotUses(fn, effects)) return undefined;
 

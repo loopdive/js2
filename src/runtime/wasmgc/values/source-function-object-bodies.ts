@@ -10,6 +10,7 @@ import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./o
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
+import { noteLinkedProxy } from "./proxy-link-bodies.js";
 import {
   buildFunctionLengthNameSeed,
   builtinUndefined,
@@ -275,6 +276,7 @@ export function buildLinkConstructorHeritageDefinition(
       { op: "record.new", type: bagType },
       { op: "value.from_object" },
       { op: "record.set", type: kernel.rootTypeIdx, field: CLOSURE_BAG_FIELD_IDX },
+      ...(kernel.proxyLink ? noteLinkedProxy(kernel.proxyLink, 1) : []),
     ],
   };
 }
