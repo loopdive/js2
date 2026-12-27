@@ -3,10 +3,12 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "../../ir/core/async-callables.js";
+import { HOST_RANDOM } from "../../shared/contracts/host-random.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { BORDERS } from "./characters.js";
 import { isOwnCode } from "./library.js";
+import { OBJECT_CALLS } from "./objects/prelude.js";
 import { refuse } from "./diagnostics.js";
 import type { Node } from "./syntax.js";
 import { EXTERNREF, F64, I32, I64, irTypeOf, STRING } from "./types.js";
@@ -40,6 +42,10 @@ const unary =
     type,
     id: body.builder.emitUnary(operation, value!, F64),
   });
+
+const ofMath =
+  (name: "acos" | "exp" | "log" | "log2" | "pow"): RuntimeCall =>
+  ({ builder }, args) => ({ type: "float", id: builder.emitIntrinsic(`math.${name}`, args)! });
 
 const searched =
   (callee: "js.object.string-index-of" | "js.object.string-last-index-of"): RuntimeCall =>
@@ -138,8 +144,15 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
   _lower: changed("js.object.string-to-lower"),
   _upper: changed("js.object.string-to-upper"),
   _size: unary("float", "f64.abs"),
+  _log: ofMath("log"),
+  _log2: ofMath("log2"),
+  _exp: ofMath("exp"),
+  _acos: ofMath("acos"),
+  _pow: ofMath("pow"),
   _floor: unary("float", "f64.floor"),
   _whole: unary("int", "f64.trunc"),
+  // 32 random bits of the host, or nan if it has none.
+  _random_bits: ({ builder }) => ({ type: "float", id: builder.emitCall(irIntrinsicFuncRef(HOST_RANDOM), [], F64)! }),
   _with_sign: (body, [size, sign]) => ({
     type: "float",
     id: body.builder.emitBinary("f64.copysign", size!, sign!, F64),
@@ -171,13 +184,12 @@ export function runtimeCall(
   args: readonly PythonValue[],
   at: Node,
 ): PythonValue | undefined {
+  const ids = args.map(({ id }) => id);
+  if (body.module.isPrelude && Object.hasOwn(OBJECT_CALLS, name)) return OBJECT_CALLS[name]!(body, ids);
   if (!(body.module.isPrelude || isOwnCode(body.module.name)) || !Object.hasOwn(RUNTIME_CALLS, name)) return undefined;
   args.forEach(({ type }, index) => {
     const isWanted = index < (TEXTS[name] ?? 0) ? type === "str" : type === "int" || type === "float";
     if (!isWanted) refuse(`${name}() with a value of type ${type} is not supported`, at);
   });
-  return RUNTIME_CALLS[name]!(
-    body,
-    args.map(({ id }) => id),
-  );
+  return RUNTIME_CALLS[name]!(body, ids);
 }

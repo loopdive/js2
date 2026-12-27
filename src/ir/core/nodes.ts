@@ -412,9 +412,7 @@ export type IrUnop =
   | "i64.trunc_f64_s"
   // (#3168) boolean → f64 ToNumber for unary `+`/`-` (§7.1.4: false/true →
   // 0/1). Same pass-through footprint as the #1371 Math family below: the
-  // WasmGC/linear emitters push the op tag verbatim (a valid `Instr` op); the
-  // bytecode backend's `unopToOpcode` throws loudly for it (not in the #1584
-  // production subset), exactly like `f64.abs` et al.
+  // emitters push the op tag verbatim (a valid `Instr` op).
   | "f64.convert_i32_s"
   | "f64.convert_i64_s"
   | "i32.wrap_i64"
@@ -2316,9 +2314,8 @@ export function mapNestedBuffers(
 /**
  * The direct SSA-value operands of `instr` — the values it reads at its own
  * level, NOT including operands buried in nested buffers (`collectUses` with
- * `{ deep: true }` surfaces those). Each operand is listed once; the lowering
- * use-counter's intentional double-count for Wasm-local materialisation stays
- * local to `lowering/buffer-walks.ts`.
+ * `{ deep: true }` surfaces those). Each operand is listed once, also the
+ * closure of a call, which the emission reads twice (`analysis/value-places.ts`).
  *
  * Three kinds list operands that their own buffers define, their {@link regionResults}.
  */

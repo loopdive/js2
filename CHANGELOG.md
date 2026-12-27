@@ -29,7 +29,8 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
 - **What js2 does not support yet is an error** that names it and its place in the source,
   for example a function of the host that a program declares and calls, or an exported function
   that takes or returns a function. With `--ir` (`ir: true`) such a program compiles, and the
-  code that needs what is missing throws when it is reached. [`docs/cli.md`](docs/cli.md#--ir)
+  code that needs what is missing throws when it is reached. In the code of an installed package
+  it is always a warning. [`docs/cli.md`](docs/cli.md#--ir)
   has the list.
 - **What gets worse:**
   - @@SIZES@@
@@ -100,7 +101,9 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
   for 23 locales; any other language gives English, with a warning. A program that uses one of them
   grows by 1 to 3 MB before the optimizer, and its build takes 10 to 30 seconds longer, on linear
   memory about a minute.
-- **Node modules**, compiled from Node's own source: @@NODE@@. With `--target wasi` also `node:fs`.
+- **Node modules**, compiled from Node's own source: `assert`, `buffer`, `crypto`, `events`, `os`,
+  `path`, `process`, `querystring`, `stream`, `string_decoder`, `timers`, `url`, `util` and `zlib`. They take 20 seconds to
+  2 minutes to compile, less with a build for development (`-O0`). With `--target wasi` also `node:fs`.
   `Buffer` and `process` are there in programs made for Node.
 - **Timers**, `queueMicrotask`, `performance.now()` and `setImmediate` in real time. Outside
   WASI the program returns to its host, which calls it again when the next timer is due:
@@ -119,7 +122,14 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
   and slower, `fast` made them 4 % to 7 % faster. `quick-build` leaves the optimizers out.
 - **Threads:** with `--target linear --threads`, several threads run the iterations of a long
   loop where none needs what another one stores ([`docs/cli.md`](docs/cli.md#--threads)).
-- `--beside-linear` writes the program for WasmGC and for linear memory in one build.
+- **Precompiled libraries:** `--library-link` builds a program against a compiled library, which is
+  faster to build and slower to run ([`docs/cli.md`](docs/cli.md)).
+- `--beside-linear` writes the program for WasmGC and for linear memory in one build, and
+  `--beside-native` adds the program for the machine you are on.
+- `--reach` lists what each npm package in the program can reach, such as network, files and
+  environment, and `--check-reach` stops a build when that grows
+  ([`docs/package-reach.md`](docs/package-reach.md)).
+- `--cache-dir` also keeps finished builds: an unchanged program is there in less than a second.
 - `--omit-function-source` leaves the texts of functions out of the module, and
   `--regexp-link separate` puts the regular expression engine into a file of its own.
 - `--hide-time` keeps a program you do not trust from measuring how long its code runs
@@ -149,10 +159,11 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
 
 ### Known limits
 
-- `eval` and `new Function` with a text made at run time throw `Not supported by js2`.
+- `eval` and `new Function` with a text made at run time throw, unless the
+  compiler can work the text out.
 - An error that the top level of a module throws reaches JavaScript as a
   `WebAssembly.Exception` without its text.
-- @@LIMITS@@
+- `fetch` without a web page, and the Node modules `http`, `child_process` and `worker_threads` are not supported.
 - Exported values that are no functions are left out, with a warning.
 - With `--target wasi` a module is a program: its exports do not take or return
   strings, arrays or objects.

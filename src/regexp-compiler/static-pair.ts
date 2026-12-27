@@ -17,6 +17,7 @@ import {
   RE_FLAG_V,
   RE_FLAG_Y,
 } from "../runtime/contracts/regexp-bytecode.js";
+import { hostRegExpPattern } from "../shared/contracts/regexp-host-pattern.js";
 import { compilePattern, RepeatTooLargeError } from "./compile.js";
 
 // g/i/y from Phase 2a, m/s from 2c, d/u/v from 2d (#1911 — `d` does not
@@ -38,7 +39,7 @@ const REGEXP_ENGINE_FLAGS =
 export function staticRegExpPairSyntaxError(pattern: string, flags: string): string | null {
   try {
     // eslint-disable-next-line no-new
-    new RegExp(pattern, flags);
+    new RegExp(hostRegExpPattern(pattern, flags), flags);
     return null;
   } catch (e) {
     if (e instanceof SyntaxError) return e.message;
@@ -78,9 +79,12 @@ function withEngineFlags(flags: string, build: (flagBits: number) => StaticRegEx
   }
 }
 
-/** Whether the engine compiles the pair, silently: a `false` leaves no diagnostic behind. */
+/**
+ * Whether the engine compiles the pair, silently: a `false` leaves no diagnostic behind. (#10082) Not a pair that
+ * throws a SyntaxError when it evaluates, some of which the engine takes (`x{1}{1,}`).
+ */
 export function staticRegExpPairEngineCompiles(pattern: string, flags: string): boolean {
-  return builds(compileStaticRegExpPair, pattern, flags);
+  return staticRegExpPairSyntaxError(pattern, flags) === null && builds(compileStaticRegExpPair, pattern, flags);
 }
 
 /** Whether `build` yields a program; any error, the engine's or a foreign one, counts as no. */

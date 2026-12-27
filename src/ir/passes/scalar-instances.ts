@@ -7,7 +7,7 @@
  * that list is the whole proof: what can hand the instance on, compare it or run code with it is not in the list.
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { usesOf } from "../analysis/function-uses.js";
+import { instructionsUsing } from "../analysis/function-uses.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { isA, isKindQuestion, suspendsFunction } from "../core/node-questions.js";
@@ -22,6 +22,7 @@ import {
 } from "../core/nodes.js";
 import { readSlot, writeSlot } from "../core/statements.js";
 import { irTypeEquals, type IrClassShape } from "../core/types.js";
+import { usersIn } from "../packed/reading.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { foldInstanceTests } from "./fold-instance-tests.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
@@ -58,13 +59,14 @@ function localHolders(creation: IrInstrClassNew, fn: IrFunction): ReadonlySet<Ir
   const prototype = definitionsOf(fn).get(args[0]!);
   // With a target it runs a constructor. Without a prototype it stands for undefined (`sealed-values.ts`).
   if (target || (prototype?.kind === "const" && prototype.value.kind === "null")) return undefined;
-  const { users, passedOn } = usesOf(fn);
+  const usersOf = instructionsUsing(fn);
+  const { isPassedOn } = usersIn(fn);
   const holders = new Set([creation.result!]);
   const uses: IrInstr[] = [];
   // The set grows while it is walked.
   for (const holder of holders) {
-    if (passedOn.has(holder)) return undefined;
-    for (const user of users.get(holder) ?? []) {
+    if (isPassedOn[holder]) return undefined;
+    for (const user of usersOf(holder)) {
       if (user.kind === "coerce.to_externref" || isCastWithin(shape, user)) holders.add(user.result!);
       else uses.push(user);
     }
@@ -103,10 +105,10 @@ function fieldsOf(
   fn: IrFunction,
   slots: IrSlotDef[],
 ): Fields {
-  const { users } = usesOf(fn);
+  const usersOf = instructionsUsing(fn);
   const written = new Set<string>();
   for (const holder of holders)
-    for (const use of users.get(holder) ?? []) if (use.kind === "class.set") written.add(use.fieldName);
+    for (const use of usersOf(holder)) if (use.kind === "class.set") written.add(use.fieldName);
   return new Map(
     shape.fields.map(({ name, type }, index) => {
       const value = args[index]!;

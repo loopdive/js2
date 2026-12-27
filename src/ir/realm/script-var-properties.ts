@@ -11,6 +11,7 @@ import {
   isAssignmentOperator,
   isExpandoSymbol,
   isNonReferenceName,
+  isStoreTarget,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -23,8 +24,8 @@ import {
 } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
+import { isUpdate } from "../analysis/operand-admissibility.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
-import { isUpdate } from "../dynamic/number-consumers.js";
 import { globalObjectEscapesAt, globalFunctionThisBinder, KEYED_OBJECT_STATICS } from "./global-object-escape.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
@@ -119,6 +120,7 @@ export function scriptVarProperties({
     const tested = new Set<string>();
     const receiverWrites = new Map<string, Set<ts.Node>>();
     const otherMemberUses = new Set<string>();
+    const writtenMembers = new Set<string>();
     // (#9033) The keys a write through `globalThis` creates: a name nothing binds reads such a property.
     const created = new Set<string>();
     let dynamicScope = false;
@@ -176,17 +178,11 @@ export function scriptVarProperties({
         const key = literalFieldName(node);
         if (key !== undefined) {
           if (mayBeGlobalObject(receiver)) spell(key);
-          const target = outermostParenthesized(node);
-          const site = target.parent;
-          if (
-            scriptReceiverWrites &&
-            receiver.kind === ts.SyntaxKind.ThisKeyword &&
-            ts.isBinaryExpression(site) &&
-            site.left === target &&
-            site.operatorToken.kind === ts.SyntaxKind.EqualsToken
-          ) {
+          if (isStoreTarget(node)) writtenMembers.add(key);
+          const site = scriptReceiverWrites ? thisAssignment(node) : undefined;
+          if (site) {
             receiverWrites.set(key, (receiverWrites.get(key) ?? new Set()).add(site));
-          } else if (scriptReceiverWrites) otherMemberUses.add(key);
+          } else otherMemberUses.add(key);
         }
       } else if (name) {
         if (holdsLiveFunction(name)) {
@@ -259,10 +255,13 @@ export function scriptVarProperties({
           createdSymbols.add(symbol);
           continue;
         }
-        const isRead = bindsEveryVar || observed.has(name.text);
+        const isRead =
+          bindsEveryVar ||
+          observed.has(name.text) ||
+          (globalEscapes && writtenMembers.has(name.text) && !ts.isForStatement(declaration.parent.parent));
         if (!isRead && !globalEscapes) continue;
         // Where the object only escapes, a `var` of a block or loop stays a binding, since a loop counter as a
-        // property is slow: reading its key aborts.
+        // property is slow, but (#9795) one in no `for` head that a write to a member may mean. Reading its key aborts.
         if (
           (!isRead && !isTopLevelStatementDeclaration(declaration)) ||
           !canBeProperty(script, name.text, declaration) ||
@@ -439,6 +438,18 @@ const functionsNeverWritten = (script: ts.SourceFile, written: ReadonlySet<strin
       (name) => !written.has(name) && !annexBWritesScriptBinding(script, name),
     ),
   );
+
+/** The assignment `this.key = value` that writes the member `node`. */
+function thisAssignment(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): ts.Expression | undefined {
+  const target = outermostParenthesized(node);
+  const site = target.parent;
+  return skipOuterExpressions(node.expression).kind === ts.SyntaxKind.ThisKeyword &&
+    ts.isBinaryExpression(site) &&
+    site.left === target &&
+    site.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ? site
+    : undefined;
+}
 
 /** Whether a call may be `Object.freeze(x)` or `Object.seal(x)`: by the name of the method, whatever object has it. */
 const setsIntegrity = ({ expression, arguments: { length } }: ts.CallExpression): boolean =>

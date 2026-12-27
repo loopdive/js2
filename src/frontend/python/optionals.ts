@@ -10,7 +10,7 @@ import { isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
 import type { Expression } from "./syntax.js";
 import { elementsOf, newTuple, type TupleType } from "./tuples.js";
-import { keyOf, ReferenceType, unique, type ValueType } from "./types.js";
+import { keyOf, OBJECT, ReferenceType, unique, type ValueType } from "./types.js";
 
 /** What stands for the missing value: None, or the name of the one `object()` that a function has made for it. */
 type Nothing = string;
@@ -30,6 +30,10 @@ export class OptionalType extends ReferenceType {
 
   get irType(): IrType {
     return this.box.irType;
+  }
+
+  override get inside(): readonly ValueType[] {
+    return [this.element];
   }
 
   override get key(): string {
@@ -93,8 +97,10 @@ export const mapped = (
   missing: () => IrValueId,
 ): PythonValue => body.choose(type, isMissing(body, value), missing, () => lower(unboxed(body, value)));
 
-/** Whether `value` is the nothing `other`; undefined for an instance, which has None by itself. */
+/** Whether `value` is the nothing `other`; undefined for an instance or an object, which has None by itself. */
 export function isNothing(body: PythonBody, value: PythonValue, other: Nothing): IrValueId | undefined {
   if (isOptionalValue(value) && value.type.nothing === other) return isMissing(body, value);
-  return isInstance(value.type) && other === NONE ? undefined : truthConstant(body, false).id;
+  return value.type === OBJECT || (isInstance(value.type) && other === NONE)
+    ? undefined
+    : truthConstant(body, false).id;
 }

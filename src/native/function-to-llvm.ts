@@ -6,6 +6,7 @@
 // An exception is a value in the global `thrown`. A call that may throw is followed by a test that jumps to the
 // innermost handler, or returns to a caller that tests in turn. Entering a `try` costs nothing.
 
+import type { BranchHint } from "../emit/branch-hint-section.js";
 import { OP, SIMD } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import {
@@ -20,7 +21,9 @@ import {
 import { EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
 import { number, zero } from "./llvm-constants.js";
-import { RARELY, type Trap, trap, VECTOR } from "./llvm-library.js";
+import type { LlvmFunction } from "./llvm-definitions.js";
+import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
+import type { StableGlobalNames } from "./stable-names.js";
 import {
   LLVM_NUMBERS,
   MEMORY_OPERATIONS,
@@ -50,6 +53,7 @@ export interface ModuleNames {
   readonly convention: (type: number) => "fastcc" | "tailcc";
   /** With the `@` in front. */
   readonly functionName: (index: number) => string;
+  readonly globals: StableGlobalNames;
   /** Equal signatures have equal ids, from 1; a call through a table compares them. */
   readonly signatureId: (type: number) => number;
   /** The value of a global that never changes. */
@@ -66,6 +70,8 @@ interface Operand {
   readonly value: string;
   readonly test?: true;
 }
+/** What a condition usually is, where that is known. */
+type Usually = BranchHint["usually"] | undefined;
 interface Incoming {
   readonly from: string;
   readonly values: readonly string[];
@@ -94,8 +100,8 @@ export function parameters({ params }: Signature): string {
   return params.map((type, i) => `${LLVM_TYPES[type]} %p${i}`).join(", ");
 }
 
-export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): string {
-  return new FunctionTranslation(names, index, fn).text();
+export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): LlvmFunction {
+  return new FunctionTranslation(names, index, fn).translate();
 }
 
 class FunctionTranslation {
@@ -105,6 +111,7 @@ class FunctionTranslation {
   readonly #signature: Signature;
   readonly #localTypes: readonly ValueType[];
   readonly #code: CodeReader;
+  readonly #usually: DecodedFunction["usually"];
   readonly #lines: string[] = [];
   readonly #handlers: string[] = [];
   readonly #memories = new Set<number>();
@@ -124,9 +131,10 @@ class FunctionTranslation {
     this.#signature = names.module.types[fn.type]!;
     this.#localTypes = [...this.#signature.params, ...fn.locals];
     this.#code = new CodeReader(names.module.bytes, fn.start);
+    this.#usually = fn.usually;
   }
 
-  text(): string {
+  translate(): LlvmFunction {
     const { params, results } = this.#signature;
     this.#labels.push({
       kind: "function",
@@ -152,10 +160,10 @@ class FunctionTranslation {
     ]);
     const type = resultType(this.#signature);
     const unwind = this.#unwinds ? ["unwind:", `  ret ${type}${type === "void" ? "" : " zeroinitializer"}`] : [];
-    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters(this.#signature)}) nounwind {`;
-    return [head, "entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops, "}"].join(
-      "\n",
-    );
+    return {
+      head: `${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters(this.#signature)})`,
+      body: ["entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops].join("\n"),
+    };
   }
 
   // Values
@@ -231,15 +239,23 @@ class FunctionTranslation {
   #fresh(): string {
     return `n${this.#next++}`;
   }
+  /** What the module says about the condition of the instruction whose first byte was read last. */
+  #hint(): Usually {
+    return this.#usually.get(this.#code.pos - 1);
+  }
+  #fork(condition: string, holds: string, fails: string, usually: Usually): void {
+    const weights = usually === undefined ? "" : `, ${usually ? USUALLY : RARELY}`;
+    this.#emit(`br i1 ${condition}, label %${holds}, label %${fails}${weights}`);
+  }
   /** Leaves for `target` when the `i1` holds, and carries on here otherwise. */
-  #leaveIf(condition: string, target: string, rare = false): void {
+  #leaveIf(condition: string, target: string, usually: Usually): void {
     const next = this.#fresh();
-    this.#emit(`br i1 ${condition}, label %${target}, label %${next}${rare ? `, ${RARELY}` : ""}`);
+    this.#fork(condition, target, next, usually);
     this.#start(next, false);
   }
   #trapIf(condition: string, reason: Trap): void {
     this.#traps.add(reason);
-    this.#leaveIf(condition, trapLabel(reason), true);
+    this.#leaveIf(condition, trapLabel(reason), 0);
   }
   #arrive(target: Label, values: readonly string[], from = this.#block): void {
     if (target.carried.length) target.incoming.push({ from, values });
@@ -434,7 +450,7 @@ class FunctionTranslation {
     else this.#emit(call);
     if (throws) {
       const tag = this.#define("load i32, ptr @thrown");
-      this.#leaveIf(this.#define(`icmp ne i32 ${tag}, 0`), this.#unwind(), true);
+      this.#leaveIf(this.#define(`icmp ne i32 ${tag}, 0`), this.#unwind(), 0);
     }
     if (results.length === 1) {
       this.#push(results[0]!, result);
@@ -509,10 +525,11 @@ class FunctionTranslation {
         this.#enter("loop", blockType(this.#code, module.types));
         return;
       case OP.if: {
+        const usually = this.#hint();
         const type = blockType(this.#code, module.types);
         const condition = this.#condition();
         const { name } = this.#enter("if", type);
-        this.#emit(`br i1 ${condition}, label %T${name}, label %E${name}`);
+        this.#fork(condition, `T${name}`, `E${name}`, usually);
         this.#start(`T${name}`, false);
         return;
       }
@@ -550,13 +567,14 @@ class FunctionTranslation {
         return;
       }
       case OP.br_if: {
+        const usually = this.#hint();
         const target = this.#label(this.#code.u32());
         const condition = this.#condition();
         // They stay on the stack for the case that the branch is not taken.
         const kept = this.#popMany(target.carried.length);
         kept.forEach((value, i) => this.#push(target.carried[i]!, value));
         this.#arrive(target, kept);
-        this.#leaveIf(condition, target.name);
+        this.#leaveIf(condition, target.name, usually);
         return;
       }
       case OP.br_table: {
@@ -625,12 +643,14 @@ class FunctionTranslation {
           this.#push(type, constant);
           return;
         }
-        this.#pushNew(type, `load ${LLVM_TYPES[type]}, ptr @g${index}`);
+        this.#pushNew(type, `load ${LLVM_TYPES[type]}, ptr ${this.#names.globals.usedBy(this.#index, index)}`);
         return;
       }
       case OP.global_set: {
         const index = this.#code.u32();
-        this.#emit(`store ${LLVM_TYPES[module.globals[index]!.type]} ${this.#pop()}, ptr @g${index}`);
+        this.#emit(
+          `store ${LLVM_TYPES[module.globals[index]!.type]} ${this.#pop()}, ptr ${this.#names.globals.usedBy(this.#index, index)}`,
+        );
         return;
       }
       case OP.table_get:

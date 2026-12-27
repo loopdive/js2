@@ -24,11 +24,20 @@ it("refuses what it would not run as Python does", () => {
     "print((x for x in [1]))": /a generator expression is only supported in a call/,
     "next([1])": /next takes an iterator/,
     "print(sum(['a']))": /'\+=?' between int and str/,
-    "print([1, 2][::2])": /a step in a slice/,
     "zip([1], strict=True)": /has no parameter 'strict'/,
     "for x in 5:\n    pass": /a loop over int is not supported/,
   };
   for (const [source, reason] of Object.entries(refused)) expect(() => pythonProgram(source, "m.py")).toThrow(reason);
+});
+
+it("starts a generator without types only when asked for its first value", async () => {
+  const source = {
+    name: "m.py",
+    text: "def f():\n    print(1)\n    return\n    yield\ng = f()\nprint(0)\nprint(list(g))",
+  };
+  const { output, error } = await runPython(compileEvaluatedPython(source, () => undefined));
+  expect(error).toBeUndefined();
+  expect(output).toBe("0\n1\n[]\n");
 });
 
 it("runs a generator in a program without types", async () => {

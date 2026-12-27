@@ -72,7 +72,30 @@ function generateDts(
 
 // ── Imports helper generation ────────────────────────────────────────
 
-function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, separateRegExp = false): string {
+/** How a helper instantiates the module: `[from bytes, from a response]`. A program beside its library needs both files. */
+function instantiation(libraryName: string | undefined): readonly [string, string] {
+  if (libraryName === undefined) {
+    const constants = "imports.env, imports.string_constants, imports.string_constants16";
+    return [`await instantiateWasm(wasmBytes, ${constants})`, `await instantiateWasmStreaming(response, ${constants})`];
+  }
+  const name = JSON.stringify(libraryName);
+  const withLibrary = (program: string, library: string) =>
+    `{ instance: await instantiateBesideLibrary(${program}, ${library}, ${name}, imports, adapterManifest.imports) }`;
+  return [
+    withLibrary("wasmBytes", "options?.libraryModule"),
+    withLibrary(
+      "await (await response).arrayBuffer()",
+      `options?.libraryModule ?? (await libraryBeside(await response, ${name}))`,
+    ),
+  ];
+}
+
+function generateImportsHelper(
+  adapterManifest: JavaScriptAdapterManifestV1,
+  separateRegExp = false,
+  libraryName?: string,
+): string {
+  const [fromBytes, fromResponse] = instantiation(libraryName);
   const link = separateRegExp ? ["  linkRegExpModule(result.instance, options?.regExpModule);"] : [];
   const manifestJson = JSON.stringify(adapterManifest, null, 2);
   const hasOwnProtoKey =
@@ -91,6 +114,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, sep
     "// when you want the opaque WasmGC handles.",
     "",
     ...(separateRegExp ? ['import { linkRegExpModule } from "@loopdive/js2/runtime";'] : []),
+    ...(libraryName ? ['import { instantiateBesideLibrary, libraryBeside } from "@loopdive/js2/runtime";'] : []),
     'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "@loopdive/js2/runtime";',
     "",
     `const adapterManifest = ${manifestExpression};`,
@@ -115,7 +139,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, sep
     "",
     "export async function instantiateBytes(wasmBytes, deps, options) {",
     "  const imports = createImports(deps, options);",
-    "  const result = await instantiateWasm(wasmBytes, imports.env, imports.string_constants, imports.string_constants16);",
+    `  const result = ${fromBytes};`,
     ...link,
     "  if (imports.setInstance) imports.setInstance(result.instance);",
     "  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };",
@@ -123,7 +147,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, sep
     "",
     "export async function instantiateFromResponse(response, deps, options) {",
     "  const imports = createImports(deps, options);",
-    "  const result = await instantiateWasmStreaming(response, imports.env, imports.string_constants, imports.string_constants16);",
+    `  const result = ${fromResponse};`,
     ...link,
     "  if (imports.setInstance) imports.setInstance(result.instance);",
     "  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };",

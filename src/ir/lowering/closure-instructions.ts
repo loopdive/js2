@@ -87,8 +87,8 @@ export function emitClosureInstr<S>(instr: ClosureInstr, ctx: IrBodyLoweringCont
 
       // Push root __self, then user args, then the callee value AGAIN to
       // extract field 0. The double-emit is the reason
-      // `collectIrUses` returns `callee` twice — it forces the SSA value
-      // into a Wasm local instead of re-emitting its producing tree.
+      // `ValuePlaces` counts `callee` twice — it forces the SSA value into a
+      // Wasm local instead of re-emitting its producing tree.
       emitRootSelf();
       for (const a of instr.args) emitValue(a, out);
       const made = ctx.definitionOf(instr.callee);
@@ -107,7 +107,7 @@ export function emitClosureInstr<S>(instr: ClosureInstr, ctx: IrBodyLoweringCont
       // The function-field read routes through the closure-family hook and
       // the narrowing cast through the ref-coercion hook. The terminal
       // call_ref is the (a1) call family → typed emitCallRef
-      // (byte-identical {op:"call_ref"} on WasmGC, OP.CALL_REF on bytecode).
+      // (byte-identical {op:"call_ref"} on WasmGC).
       emitter.emitDowncast({ typeIdx: cl.funcTypeIdx }, out);
       emitter.emitCallRef(cl.funcTypeIdx, out);
       return;

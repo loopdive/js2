@@ -43,6 +43,8 @@ export interface SubTypeDef {
 export interface FieldDef {
   /** An immutable pending function argument that can carry the stored source text until it reaches the function bag. */
   keepsSourceText?: true;
+  /** A collection size slot identifies the carrier and the location of its private list for evaluated startup. */
+  weakCollectionList?: number;
   name: string;
   type: ValType;
   mutable: boolean;
@@ -199,6 +201,8 @@ export interface WasmFunction<I = Instr> {
   locals: LocalDef[];
   body: I[];
   exported: boolean;
+  /** The locals and the body in their final encoding, in place of the other two. */
+  code?: Uint8Array;
   /** (#10017) Lowered from source: a function of the program, or one that the runtime has in JavaScript. */
   ofProgram?: true;
   /** (#9566) It runs the passes of a loop from its first parameter to its second. Several threads may each run some. */
