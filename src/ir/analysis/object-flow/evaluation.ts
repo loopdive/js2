@@ -362,7 +362,7 @@ export class Evaluation {
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    if (isWritten) return join(builtIn ?? NONE, this.names.inherited(node), open(Reason.writtenGlobal, node));
+    if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node), this.names.inherited(node));
     return builtIn ?? this.names.undeclared(symbol, node);
   }
 
@@ -536,7 +536,7 @@ export class Evaluation {
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
     } else {
       this.expression(node);
-      if (api.isIdentifier(node)) this.names.changeGlobal(node.text);
+      if (api.isIdentifier(node)) this.names.deleteGlobal(node.text);
     }
     return BOOLEAN;
   }

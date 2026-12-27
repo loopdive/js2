@@ -153,7 +153,7 @@ export class Outside {
     return isSloppy ? builtIns.globalByMistake : UNDEFINED;
   }
 
-  /** What the file does to an object that it does not know, as the global one can be, shows in this one. */
+  /** What the file does to an object that it does not know shows in this one. */
   get anyObject(): Known {
     return only(this.#anyHandedOut);
   }
@@ -173,8 +173,8 @@ export class Outside {
 
   /** (#9417) Whether the global object can have got another property `name`, or lost it. */
   mayChangeGlobal(name: string): boolean {
-    const [object] = objectsOf(this.flow.builtIns.globalObject);
-    return this.flow.audit === undefined && !this.#isUntouched(object!, name);
+    const objects = objectsOf(this.flow.builtIns.globalObject);
+    return this.flow.audit === undefined && objects.some((object) => !this.#isUntouched(object, name));
   }
 
   /** (#10174) Whether nothing can have changed the property `name` that the language gives the built-in `object`. */

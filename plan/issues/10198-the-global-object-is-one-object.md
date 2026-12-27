@@ -29,13 +29,15 @@ One such line in the build of Acorn that the comparison page runs ended every pr
 
 - `object-flow/built-ins.ts`: `globalObject` is the object `globalThis` with and without an audit. Nothing uses the node
   that it took for the open value, so it is a getter.
-- `object-flow/program-flow.ts`: what a store puts in the global object goes to code outside the file at once, as before.
+- `object-flow/program-flow.ts`: what a store puts in the global object goes to code outside the file at once. A store
+  by name (`program = f`) did so before, also in an audit.
 - `object-flow/outside.ts`: `mayChangeGlobal` asks that object. It shares `#isUntouched` with `leaves` (#10174).
 - `object-flow/objects.ts`: `gained` is `added` without what the object inherits: a new property of `Object.prototype`
   replaces neither `parseInt` nor `String.prototype.trim`. A name that even the global object need not have can be one of
   `Object.prototype`, so a read goes on there.
-- `object-flow/names.ts`: `inherited`, what `Object.prototype` gives for a name. A name that the file stores in the global
-  object can also find that, once the property is deleted.
+- `object-flow/names.ts`: `inherited`, what the prototypes of the global object give for a name. A name that the file
+  stores in the global object can also find that, once the property is deleted, and `delete name` is such a deletion. A
+  `var` or a function of a script can take the place of a property of the language, so a read finds an open value too.
 - `classes/sealed-facts.ts`: a sloppy function that is called without an object has the global object as `this`, which a
   direct call does not pass. It took such a `this` for bound, now that it is an object.
 
@@ -62,4 +64,5 @@ Acorn itself does not get faster yet: 250 parses took 7.02 s before and 7.05 s a
 memory (minimum of alternating runs, the noise is larger than the difference).
 
 A replaced function of the language under a key that is not spelled (`globalThis[k] = f` with `k` = "parseInt") still stops
-at run time, as before.
+at run time, as before. So does `function parseInt() {}` of a script that is read as `globalThis.parseInt`, and a `var`
+of a script that is read as `this.x` in a function which also instances have as a method.

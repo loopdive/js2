@@ -5,8 +5,9 @@
  */
 import { describe, expect, it } from "vitest";
 import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
+import { objectsOf } from "../src/ir/analysis/object-flow/known.js";
 import { ts } from "../src/ts-api.js";
-import { exportsInNode } from "./helpers/answers-as-node.js";
+import { exportsInNode, expectScriptCompletes } from "./helpers/answers-as-node.js";
 import { runAll } from "./helpers/number-vector-programs.js";
 
 const FILE = "/program.js";
@@ -61,6 +62,17 @@ describe("#10198 String.prototype and the global object", () => {
   });
 });
 
+it("#10198 a function of the script can take the place of one of the language", () => {
+  const { known, last } = flowOver("function parseInt() {}\n(globalThis.parseInt);");
+  expect(known.expression(last).open).toBeDefined();
+});
+
+it("#10198 a deleted name gives what Object.prototype has", () => {
+  const stores = "function P() {} Object.prototype.above = new P(); globalThis.above = 1; delete globalThis.above;";
+  const { known, last } = flowOver(`${stores}\n(above);`);
+  expect(objectsOf(known.expression(last)).map(({ name }) => name)).toEqual(["P"]);
+});
+
 /** What changes the global object, or what it inherits, and then a value that shows it. */
 const PROGRAMS = {
   "a function of the language replaced": "globalThis.parseInt = () => 5; return parseInt('8') + new Point(1).x;",
@@ -78,6 +90,12 @@ const PROGRAMS = {
     "((o, k) => { o[k] = new Point(5); })(globalThis, 'fresh'); return fresh.x + globalThis.fresh.x;",
   "a new name by assign": "Object.assign(globalThis, { fresh: new Point(5) }); return fresh.x;",
   "a new name by a descriptor": "Object.defineProperty(globalThis, 'fresh', { value: new Point(5) }); return fresh.x;",
+  "an instance in a function that its prototype has":
+    "Object.setPrototypeOf(globalThis, { above(p) { return p.x; } }); return above(new Point(6));",
+  "an instance in a function that its prototype gets later":
+    "const o = {}; globalThis.__proto__ = o; o.above = (p) => p.x; return above(new Point(6));",
+  "a constructor from a getter of its prototype":
+    "Object.setPrototypeOf(globalThis, { get Above() { return Point; } }); return new Above(4).x;",
   "a prototype of its own": "Object.setPrototypeOf(globalThis, { above: 9 }); return above + globalThis.above;",
   "a prototype by __proto__": "globalThis.__proto__ = { above: 9 }; return above + globalThis.above;",
   "a store into an instance that it holds":
@@ -97,4 +115,23 @@ describe.each(["standalone", "linear"] as const)("#10198 on %s", (target) => {
     const { values } = await runAll(source, ["run"], target);
     expect(values).toEqual([exportsInNode(source).run!()]);
   });
+});
+
+/** Scripts, which end with an error where the answer is another one. */
+const SCRIPTS = {
+  "a deleted function of the language that Object.prototype has": `delete parseInt;
+    Object.prototype.parseInt = function (p) { p.x = "abc"; };
+    var p = new Point(1); globalThis.parseInt(p); check(p.x.length === 3);`,
+  "a stored name that is deleted": `Object.prototype.above = new Point(8); globalThis.above = new Point(9);
+    check(above.x === 9); delete globalThis.above; check(above.x === 8);`,
+  "a sloppy constructor called without new": `Point(7); check(x + new Point(1).x === 8);`,
+  "a sloppy method called without an object": `Point.prototype.get = function () { return this.x; };
+    globalThis.x = "abc"; const get = Point.prototype.get; check(get().length + new Point(1).get() === 4);`,
+  "a sloppy function called with and without an object": `function get() { return this.x; }
+    globalThis.x = 5; check(get() + get.call(new Point(1)) === 6);`,
+};
+
+it.each(Object.entries(SCRIPTS))("#10198 in a script: %s", async (_, code) => {
+  await expectScriptCompletes(`function Point(x) { this.x = x; }
+    function check(isRight) { if (!isRight) throw new Error("wrong"); }\n${code}`);
 });
