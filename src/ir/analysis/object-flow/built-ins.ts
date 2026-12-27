@@ -130,6 +130,8 @@ export class BuiltIns {
   readonly #running: ts.Node[] = [];
   /** Those where one of them called another, or itself. */
   readonly #reentered = new Set<ts.Node>();
+  /** The paths of the objects that a key was read off that the source does not spell. */
+  readonly #unspelled = new Set<string>();
   readonly #isReentered: Fact;
   readonly #anyFunctions = new AnyFunctions(this);
   /** The iterators, with the generator behind each that has one. */
@@ -339,6 +341,7 @@ export class BuiltIns {
       isByMistake: role === "by mistake",
       inherent: (name) => this.#property(path, name),
       unspelled: () => {
+        this.#unspelled.add(path);
         const { audit } = this.machine;
         if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
         return NOTHING_OF_ITS_OWN.test(path) ? undefined : open(Reason.unspelledKey, this.source);
@@ -404,6 +407,15 @@ export class BuiltIns {
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
       },
     };
+  }
+
+  /** (#9999) Whether the method `name` of `owner` may run where the source does not say so. */
+  mayRunUnseen(owner: string, name: string): boolean {
+    const isHandedOut = (path: string): boolean => {
+      const made = this.machine.madeAt(path, "built-in");
+      return made !== undefined && this.machine.outside.has(made);
+    };
+    return this.#unspelled.has(owner) || isHandedOut(owner) || isHandedOut(`${owner}.${name}`);
   }
 
   /** (#9765) Code outside the file gets the object: it can shorten a buffer, also that of a view. */
