@@ -31,7 +31,7 @@ type AsyncExport = () => Promise<unknown>;
 
 describe("#6846 — a nested await that is its statement's first observable step", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("delivers the settled value at every replay-safe nested position", async () => {
+  it("delivers the settled value at every replay-safe nested position", async () => {
     const exports = await compileEntry();
     const call = (name: string) => (exports[name] as AsyncExport)();
     // Parent: `object:[object Promise]`, `x[object Promise]`,

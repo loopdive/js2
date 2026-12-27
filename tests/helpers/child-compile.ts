@@ -25,3 +25,11 @@ export const answerOf = async (source: string): Promise<string> => `${await outp
 /** (#9387) The result of `compile`, without `importObject`, whose functions cannot leave a process. */
 export const compileApart = async (source: string, options: CompileOptions): Promise<CompileResult> =>
   deserialize(await outputOf("./compile-apart.mjs", source, JSON.stringify(options)));
+
+/** (#10188) {@link compileApart} of several files, by their name (`compileMulti`). */
+export const compileFilesApart = async (
+  files: Readonly<Record<string, string>>,
+  entry: string,
+  options: CompileOptions,
+): Promise<CompileResult> =>
+  deserialize(await outputOf("./compile-apart.mjs", JSON.stringify(files), JSON.stringify(options), entry));

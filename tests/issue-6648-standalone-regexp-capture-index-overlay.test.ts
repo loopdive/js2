@@ -13,7 +13,7 @@ async function runStandalone(source: string): Promise<number> {
   return (wrapCompiledExports(result, instance) as unknown as { run: () => number }).run();
 }
 
-type Control = { name: string; source: string; expected: number; expectedFailure?: true };
+type Control = { name: string; source: string; expected: number };
 
 // Keep each source independent: the descriptor/prototype companion state is
 // module-local, and a failed control must not suppress the later precedence
@@ -95,10 +95,6 @@ const CONTROLS: readonly Control[] = [
       }
     `,
     expected: 111,
-    // Matched clean and candidate behavior still returns undefined here. Keep
-    // the raw A/B receipts in #6648; this pin prevents that pre-existing
-    // prototype-overlay defect from being counted as a semantic pass.
-    expectedFailure: true,
   },
   {
     name: "keeps an inherited canonical index above the signed capture parser domain",
@@ -160,7 +156,7 @@ describe("#6648 standalone RegExp capture indexed-read overlay precedence", () =
     const run = async () => {
       expect(await runStandalone(control.source)).toBe(control.expected);
     };
-    control.expectedFailure ? it.fails(control.name, run) : it(control.name, run);
+    it(control.name, run);
   }
 });
 

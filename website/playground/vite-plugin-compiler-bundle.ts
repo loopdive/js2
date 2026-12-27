@@ -35,6 +35,7 @@ const REDIRECTED_SOURCES = new Set([
   "../../src/runtime.js",
   "../../src/runtime/console-output.js",
   "../../src/compiler/python-modules.js",
+  "../../src/compiler/python-session.js",
 ]);
 
 /** The values that the playground's files import from the compiler. */

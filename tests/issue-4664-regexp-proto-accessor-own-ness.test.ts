@@ -27,8 +27,7 @@ async function runNumber(source: string): Promise<number> {
 }
 
 describe("#4664 RegExp.prototype accessor companion authority", () => {
-  // #8896 gap: `Object.getOwnPropertyNames(RegExp.prototype)` traps after a `delete` of one of its accessors.
-  it.fails.each(["global", "ignoreCase", "multiline"])(
+  it.each(["global", "ignoreCase", "multiline"])(
     "keeps every own-property view coherent after deleting and redefining %s",
     { timeout: 30_000 },
     async (member) => {
