@@ -38,5 +38,5 @@ export function compileSourceProgram(
   widenNonDefaultableTypes(module);
   if (memorySize !== undefined) module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
   const profile = resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "standalone" });
-  return lowerPreparedProgram(module, profile, {}).module;
+  return lowerPreparedProgram(module, profile, { hostServices: true }).module;
 }

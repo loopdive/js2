@@ -151,6 +151,7 @@ const WASMTIME = {
 };
 const RUNTIMES = [
   ["WasmGC", "wasmUs", "AOT compiled"],
+  ["Linear memory", "linearUs", "Linear memory"],
   ["Interpreter", "javyUs", "Interpreter"],
   ["Engine", "starlingMonkeyUs", "Engine"],
 ];
