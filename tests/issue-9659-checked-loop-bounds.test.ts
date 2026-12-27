@@ -147,8 +147,8 @@ describe("#9659 a loop is checked in front", () => {
   it.each<[string, string]>([
     ["a number that the counter only differs from", `for (let i = 0; i < n && i !== m; i++) s += a[i & 7];`],
     [
-      "the limit of a variable that is no counter",
-      `let k = m; if (s > 1) k = 3; for (let i = 0; i < n && k > m - 1; i++) s += a[i & 7];`,
+      "the limit of a variable that the loop does not write",
+      `let k = 0; while (k < m) k++; for (let i = 0; i < n && k > m - 1; i++) s += a[i & 7];`,
     ],
     [
       "a bound that takes many steps to compute",
