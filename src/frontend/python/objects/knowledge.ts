@@ -17,6 +17,9 @@ export const TRANSLATE_AGAIN: unique symbol = Symbol("translate again");
 /** What the variables of a module are known under, beside those of its functions. */
 export const MODULE = "module";
 
+/** More copies of one empty literal than any program needs whose types do not grow without end. */
+const MAX_COPIES = 50;
+
 export class ObjectKnowledge {
   /** The support code, whose expressions are the same in each translation. */
   readonly prelude = parsePython(PRELUDE + OBJECT_PRELUDE);
@@ -38,6 +41,8 @@ export class ObjectKnowledge {
   private isDropped = false;
   /** The types inside of the empty literals (`../open-types.ts`). */
   private readonly inside = new Map<Node, readonly OpenType[]>();
+  /** How many versions of functions have a copy of the empty literal at a place of the program. */
+  private readonly copies = new Map<string, number>();
   private readonly found = new Map<OpenType, ValueType>();
   /** The parts of types of containers that hold integers of any length. */
   private readonly long = new Map<string, Set<number>>();
@@ -87,13 +92,17 @@ export class ObjectKnowledge {
     return true;
   }
 
-  /** The types of the `count` parts of the empty literal `at`. */
-  openTypes(at: Node, count: number): readonly OpenType[] {
+  /** The types of the `count` parts of the empty literal `at`; undefined if its types grow with every translation. */
+  openTypes(at: Node, count: number): readonly OpenType[] | undefined {
     let types = this.inside.get(at);
     if (!types) {
+      const place = `${at.position.line}:${at.position.column}`;
+      const copies = this.copies.get(place) ?? 0;
+      if (copies === MAX_COPIES) return undefined;
+      this.copies.set(place, copies + 1);
       const first = this.inside.size;
       types = Array.from({ length: count }, (_, index): OpenType => {
-        const open = new OpenType(`?${first}.${index}`, (type) => {
+        const open = new OpenType(first + index / 2, (type) => {
           this.found.set(open, type);
           return this.restart();
         });
@@ -101,8 +110,12 @@ export class ObjectKnowledge {
       });
       this.inside.set(at, types);
     }
-    for (const open of types) if (!this.found.has(open)) this.missing.add(open);
     return types;
+  }
+
+  /** The translation needs the type that `open` stands for, which nothing has told yet. */
+  miss(open: OpenType): void {
+    this.missing.add(open);
   }
 
   typeFor(open: OpenType): ValueType | undefined {

@@ -35,6 +35,8 @@ describe("Python values without a known type", () => {
     "integers",
     "integers-everywhere",
     "empty-containers",
+    "empty-arguments",
+    "missing-keys",
     "long-integers-in-containers",
     "long-literals",
     "steps",

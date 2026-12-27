@@ -30,7 +30,7 @@ def index(items, value, start=0, stop=9007199254740991) -> int:
         if items[place] == value:
             return place
         place += 1
-    raise ValueError(repr(value) + " is not in list")
+    raise ValueError("list.index(x): x not in list")
 
 def count(items, value) -> int:
     number = 0

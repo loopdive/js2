@@ -96,7 +96,8 @@ whose answer is known from the types decides at compile time, and the code that 
 where the annotation says `C | int` without `None` ends the program at once.
 
 The values that a list or a dictionary is written with can be of several types: `[1, "a", None]` is a `list[int | str | None]`, and lists in a list have one
-type for all of them (`literals.ts`). None or an empty literal without another value beside it counts as `Any`.
+type for all of them (`literals.ts`). None or an empty literal without another value beside it counts as `Any`. This and the empty literals of the next sections are
+as they are here without the option `objects`; with it, the program tells the type ("Values without a known type").
 
 ## Texts
 
@@ -352,7 +353,8 @@ is not translated, so its errors are not reported.
 A list, a dictionary or a set that starts empty has the type of what the program first puts into it
 ([#10150](../../../plan/issues/10150-python-types-of-empty-containers.md)). `open-types.ts` gives it an `OpenType` until two types meet and
 one of them says what is open in the other (`match`). In the same way a list, a dictionary, a set or a tuple holds integers of any length as
-soon as the program puts one into any container of the same type, also where that type is declared. Known limit: Wasm's
+soon as the program puts one into any container of the same type, also where that type is declared. Not in a generator, where an
+empty literal needs a declaration, nor in a union or with None: a `list[int | None]` refuses an integer without a bound. Known limit: Wasm's
 garbage collector tells nobody when a container dies, so the integers beyond 2^53 − 1 in it are never freed. One whose
 place in a list another value takes is.
 

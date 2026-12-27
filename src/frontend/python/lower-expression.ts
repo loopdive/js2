@@ -81,6 +81,8 @@ import {
   partsOf,
 } from "./types.js";
 
+const BEYOND_INT = "an integer beyond 2**53 - 1 is not supported";
+
 type Lower<K extends Expression["kind"]> = (
   body: PythonBody,
   expression: ExpressionOf<K>,
@@ -117,10 +119,9 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   lambda: unsupported("lambda is"),
   yield: unsupported("'yield' as a value or outside of a function is"),
   formatted: unsupported("a format outside of an f-string is"),
-  int: (body, at, expected) => {
+  int: (body, at) => {
     if (at.value <= MAX_INT) return intConstant(body, at.value);
-    if (!body.objects || expected === "int" || !at.text)
-      return refuse("an integer beyond 2**53 - 1 is not supported", at);
+    if (!body.objects || !at.text) return refuse(BEYOND_INT, at);
     return integerConstant(body, BigInt(at.text));
   },
   float: (body, { value }) => ({
@@ -335,6 +336,7 @@ function declared(
   isForeign = false,
 ): PythonValue {
   if (given.type === OBJECT) return type === OBJECT ? given : unboxed(body, given, type, expression);
+  if (isInteger(given) && type === "int" && expression.kind === "int") refuse(BEYOND_INT, expression);
   // The declaration has the bound of `int`.
   const short = isInteger(given) && type !== INTEGER ? adapted(body, shortInteger(body, given), type) : given;
   const value = isForeign ? forTypeScript(short, type) : short;

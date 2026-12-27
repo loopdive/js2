@@ -112,6 +112,12 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
   return places.map((place) => elementAt(body, value, i32(body, place)));
 }
 
+/** `value` as a bound of a slice, which can lie anywhere behind the end. */
+export function sliceBound(body: PythonBody, value: PythonValue, at: Node): PythonValue {
+  const bound = clampedInteger(body, adapted(body, value, "int"), at);
+  return bound.type === "int" ? bound : refuse(`an index has to be an int, not ${bound.type}`, at);
+}
+
 /** The part of `of` from the first of the `given` bounds to the second one, by the step that the third one says. */
 export function sliced(
   body: PythonBody,
@@ -119,23 +125,21 @@ export function sliced(
   given: readonly (PythonValue | undefined)[],
   at: Node,
 ): PythonValue {
-  const bounds = given.map((bound) => bound && clampedInteger(body, adapted(body, bound, "int"), at));
-  for (const bound of bounds)
-    if (bound && bound.type !== "int") refuse(`an index has to be an int, not ${bound.type}`, at);
-  const [start = intConstant(body, 0), stop, step] = bounds;
+  const [start, stop, step] = given.map((bound) => bound && sliceBound(body, bound, at));
+  const first = start ?? intConstant(body, 0);
   if (hasAny(of)) {
     if (step) refuse("a slice of an Any with a step is not supported", at);
-    return askAny(body, "_part", [of, start, stop ?? intConstant(body, MAX_INT)], at);
+    return askAny(body, "_part", [of, first, stop ?? intConstant(body, MAX_INT)], at);
   }
   if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);
   if (step) {
-    const args = [bounds[0], stop].map((bound) => bound ?? ({ kind: "none" } as const));
+    const args = [start, stop].map((bound) => bound ?? ({ kind: "none" } as const));
     return body.callLibrary(LISTS_MODULE, "_stepped", [of, ...args, step], at)!;
   }
   const last = stop ?? lengthOf(body, of, at);
   return isListValue(of)
-    ? body.callListPrelude("_slice", of, start, last)
-    : body.callPrelude("_text_slice", of, start, last);
+    ? body.callListPrelude("_slice", of, first, last)
+    : body.callPrelude("_text_slice", of, first, last);
 }
 
 export function storeElement(

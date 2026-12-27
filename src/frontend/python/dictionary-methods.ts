@@ -26,15 +26,15 @@ export function callDictMethod(
     return { type: type.view(name as ViewKind), id: dict.id };
   }
   if (!METHODS.has(name)) refuse(`the method '${name}' of ${type} is not supported`, at);
-  const [key, standard] = at.args;
+  const [key] = at.args;
   const generic = body.module.library(DICTIONARIES_MODULE)!.generic(name)!;
   const most = generic.definition.parameters.length - 1;
   if (at.args.length > most) refuse(`${name}() takes at most ${most} arguments, not ${at.args.length}`, at);
   return callGeneric(body, generic, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return dict;
-    if (name === "update")
-      return arg === key ? body.valueAs(arg, type, "the argument of update()") : body.value(arg, type);
-    if (arg === standard && name !== "setdefault") return body.value(arg, type.value);
-    return body.partOf(arg, type, arg === key ? 0 : 1, `the argument of ${name}()`);
+    const what = `the argument of ${name}()`;
+    if (name === "update") return body.valueAs(arg, type, what);
+    if (arg === key) return body.partOf(arg, type, 0, what);
+    return name === "setdefault" ? body.partOf(arg, type, 1, what) : body.value(arg, type.value);
   });
 }

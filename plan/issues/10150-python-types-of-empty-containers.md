@@ -40,11 +40,12 @@ that holds an integer without a bound, which `counts[word] += 1` gives. Word cou
 3. What generated programs showed to be refused most often: `xs[a:b:c]`, comparing lists, powers up to 1024, integer literals of
    any length, functions without a type for the result, `%d` of a long integer.
 
-Structure: `lengthened` is the one place that makes a container type longer, `heldBy` the one that puts a value into a
-part of a container. `lowerPart` is `lowerAs` for a part. `sliced` has one bound check for all slices.
+Structure: `lengthened` decides whether a container type is longer, and every place that makes a type for the program without a
+wanted one asks it; `empty-literals.ts` has the types of the three empty literals; `heldBy` puts a value into a part of a container. `lowerPart` is `lowerAs` for a part. `sliced` has one bound check for all slices.
 
 Acceptance: programs with empty containers print what CPython prints; programs with types keep their bytes; no leak
-beyond the one above; the word count at least twice as fast.
+beyond the one above; the word count at least twice as fast; no new import cycle, each rule in one place (`inside` and
+`containing` belong to the types, so `type-parts.ts` goes away).
 
 ## Result
 
@@ -60,5 +61,7 @@ The word count is still slower than CPython, whose strings know their hash.
 
 Compared with CPython 3.14: 1,150 generated programs with lists, dictionaries, sets and tuples, of which 1,149 print the
 same, and one shows a set of integers beyond 2^53 − 1 in another order (a known limit of #9708). Of 908 programs
-of earlier reviews 696 instead of 694, none worse. Tests: `tests/issue-9882-python-objects.test.ts` with the fixtures `empty-containers`,
-`long-integers-in-containers`, `long-literals`, `steps` and `integers-in-lists`.
+of earlier reviews 701 instead of 694, none worse. An independent review ran 1,700 more and found no wrong value, but an endless
+translation (`unique([])`), a crash (`[[]]` from two empty lists), a refused join of lists and a wrong `OverflowError` for a
+long literal in `d.get()`. All are fixed, and `MAX_COPIES` ends any translation whose types grow. Tests: `tests/issue-9882-python-objects.test.ts` with the fixtures `empty-containers`,
+`empty-arguments`, `missing-keys`, `long-integers-in-containers`, `long-literals`, `steps` and `integers-in-lists`.

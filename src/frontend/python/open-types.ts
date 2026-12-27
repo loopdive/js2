@@ -15,11 +15,16 @@ export class OpenType extends ReferenceType {
   readonly irType = F64;
 
   constructor(
-    readonly key: string,
+    /** Those of literals that the translation meets later have a higher one. */
+    readonly order: number,
     /** Let the type be `type` in the next translation. */
     readonly decide: (type: ValueType) => never,
   ) {
     super();
+  }
+
+  get key(): string {
+    return `?${this.order}`;
   }
 
   override get canBeKey(): boolean {
@@ -42,6 +47,8 @@ const holds = (type: ValueType, inside: ValueType): boolean =>
  */
 export function match(knowledge: ObjectKnowledge | undefined, one: ValueType, other: ValueType): void {
   if (!knowledge || one === other) return;
+  // The older one can be an argument of the function with the newer one, which gets a new copy whenever an argument changes.
+  if (isOpen(one) && isOpen(other) && one.order < other.order) match(knowledge, other, one);
   if (isOpen(one)) one.decide(holds(other, one) ? OBJECT : other);
   if (isOpen(other)) other.decide(holds(one, other) ? OBJECT : one);
   if (isOptional(one)) match(knowledge, one.element, isOptional(other) ? other.element : other);

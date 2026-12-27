@@ -52,7 +52,7 @@ export class Inference {
   get type(): ResultType {
     const { found, nothing, empty } = this;
     const isUnknown = empty && !(found && isList(found));
-    const isObject = found === OBJECT || (found === INTEGER && nothing !== undefined);
+    const isObject = found === OBJECT || (this.takesObjects && found === INTEGER && nothing !== undefined);
     if (this.isMixed || isObject || (isUnknown && this.takesObjects)) return OBJECT;
     if (isUnknown) refuse("nothing says of what the returned empty list is", empty);
     if (!found) {

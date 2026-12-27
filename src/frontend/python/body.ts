@@ -74,6 +74,7 @@ export interface Lowering {
   value(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue;
   /** The value of `expression`, which has to be of the type `type`; `what` names it. */
   valueAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue;
+  /** The value of `expression` for the place `index` in `container` (`partsOf`), which gets room for long integers if it needs that. */
   partOf(body: PythonBody, expression: Expression, container: ValueType, index: number, what: string): PythonValue;
   /** Call a function without types with a value for each parameter. */
   call(body: PythonBody, callee: GenericFunction, args: readonly Argument[], at: Node): PythonValue | undefined;
@@ -131,11 +132,12 @@ export class PythonBody {
     return type === undefined || type === OBJECT || isInstance(type) || isOptional(type) ? undefined : false;
   }
 
-  /** What the program needs of CPython; undefined where the code here has to do without. */
+  /** CPython, where the code here can have values of unknown types: no library and no generator can. */
   get objects(): ObjectRuntime | undefined {
     return this.suspension ? undefined : this.module.objects;
   }
 
+  /** CPython, wherever the program has it: any code can meet an integer that no number holds. */
   get runtime(): ObjectRuntime | undefined {
     return this.module.runtime;
   }
@@ -184,7 +186,9 @@ export class PythonBody {
 
   private get scope(): string {
     const { module, owner } = this;
-    return owner ? `${module.origin === "program" ? "" : `${module.name} `}${owner.name}()` : "start";
+    if (!owner) return "start";
+    const { name, element } = owner;
+    return `${module.origin === "program" ? "" : `${module.name} `}${name}(${element ? keyOf(element) : ""})`;
   }
 
   /** Whether a name is a variable here, whatever else it could mean. */
@@ -298,8 +302,8 @@ export class PythonBody {
   }
 
   /**
-   * `value` as a variable, a field or a list of the type `storage` holds it. Nobody tells when these die, so a long
-   * integer in them stays for good.
+   * `value` as a variable, a field or a list of the type `storage` holds it. Nobody tells when a field or a list dies, so
+   * a long integer in them stays until another value takes its place.
    */
   intoStorage(value: PythonValue, storage: IrType): IrValueId {
     const { type, id } = value;

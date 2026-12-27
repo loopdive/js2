@@ -388,18 +388,17 @@ function conditionOf(
 export function lowerStatements(body: PythonBody, statements: readonly Statement[], nested: boolean): void {
   const lower = (statement: Statement): void =>
     body.ownership.within(() =>
-      unlessUnfinished(body, statement, () =>
-        (LOWER[statement.kind] as Lower<Statement["kind"]>)(body, statement, nested),
+      unlessOpen(body, statement, () =>
+        unlessUnfinished(body, statement, () =>
+          (LOWER[statement.kind] as Lower<Statement["kind"]>)(body, statement, nested),
+        ),
       ),
     );
   if (body.suspension?.isIn(statements)) body.suspension.lower(statements, lower);
   else for (const statement of statements) if (body.bound) lower(statement);
 }
 
-/**
- * Go on behind a `statement` that needs a type which is not known yet: while only types are looked for, if it gives no
- * variable its type, and wherever the type inside of an empty literal is missing, which the rest of the code can tell.
- */
+/** While only types are looked for, go on behind a `statement` that needs one not known yet, if it gives no variable its type. */
 function unlessUnfinished(body: PythonBody, statement: Statement, lower: () => void): void {
   const { bound } = body;
   try {
@@ -409,10 +408,20 @@ function unlessUnfinished(body: PythonBody, statement: Statement, lower: () => v
       statement.kind === "expression" ||
       statement.kind === "augmented" ||
       (statement.kind === "assign" && statement.target.kind === "name" && bound?.has(statement.target.name));
-    const missesTypes = thrown instanceof PythonCompileError && body.objects?.knowledge.missesTypes;
-    if (!missesTypes && (thrown !== UNFINISHED || !body.inferred || !isKnown)) throw thrown;
+    if (thrown !== UNFINISHED || !body.inferred || !isKnown) throw thrown;
     body.bound = bound;
-    if (missesTypes) for (const block of blocksOf(statement)) lowerStatements(body, block, true);
+  }
+}
+
+/** Go on behind a `statement` that fails while the type inside of an empty literal is missing: the rest of the code can tell it. */
+function unlessOpen(body: PythonBody, statement: Statement, lower: () => void): void {
+  const { bound } = body;
+  try {
+    lower();
+  } catch (thrown) {
+    if (!(thrown instanceof PythonCompileError) || !body.objects?.knowledge.missesTypes) throw thrown;
+    body.bound = bound;
+    for (const block of blocksOf(statement)) lowerStatements(body, block, true);
   }
 }
 

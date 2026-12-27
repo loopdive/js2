@@ -47,7 +47,7 @@ const OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "/" | "**" | "@">,
 };
 
 /** Each further one needs more code. */
-const MAX_EXPONENT = 1024;
+const MAX_LONG_EXPONENT = 1024;
 
 export const isInteger = ({ type }: PythonValue): boolean => type === INTEGER;
 export const isNumber = (value: PythonValue): boolean => isInteger(value) || isNumeric(value.type);
@@ -104,7 +104,7 @@ export function calculatedExactly(
     case "@":
       return undefined;
     case "**":
-      return power(body, left, constantExponent(right, MAX_EXPONENT), at);
+      return power(body, left, constantExponent(right, MAX_LONG_EXPONENT), at);
     case "/":
       return split(
         body,
@@ -210,7 +210,7 @@ export function integerConstant(body: PythonBody, value: bigint): PythonValue {
         : calculate("+", calculate("*", made(rest / LIMB), LIMB), rest % LIMB);
     return start.ownership.claim(made(value));
   };
-  return body.objects!.constant(body, `int ${value}`, make, INTEGER);
+  return body.runtime!.constant(body, `int ${value}`, make, INTEGER);
 }
 
 /** The comparison of two numbers, one of which can be a long integer. */
