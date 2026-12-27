@@ -33,3 +33,7 @@ Acceptance: the 109 files of `built-ins/Atomics/{notify,wait,waitAsync}` that st
 `tests/issue-10124-agents-on-worker.test.ts` runs two of them on each.
 
 Depends on #10123.
+
+## Result (2026-12-27)
+
+All 109 files pass on WasmGC, linear memory and native, measured before the last merges of main.
