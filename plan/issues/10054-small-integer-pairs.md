@@ -61,6 +61,6 @@ better: big.js 1.07 to 1.10, is-number 1.05 to 1.27, is-glob and base64-js up to
 graphemer was not built: its optimization takes more than ten minutes, before as after.
 
 Two reviews with fresh context found no wrong result (8 million bit patterns of the box, 53 programs against node). Fixed
-from them: the arm of `undefined` must hold constants only, a needless opcode in the search, a stale comment in
-`registry/imports.ts`. Not covered by a test of the generated code: a comparison and the read of a hole; their results are.
+from them: the arm of `undefined` must hold constants only, a needless opcode in the search.
+Not covered by a test of the generated code: a comparison and the read of a hole; their results are.
 Test262 was not run locally.
