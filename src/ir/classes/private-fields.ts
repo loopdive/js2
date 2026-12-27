@@ -66,7 +66,7 @@ export function addPrivateField(
   const fields = privateFieldsBeside(field);
   const operands = [
     receiver,
-    b.emitCoerceToExternref(privateElementsKey(b, record, placementOf(field))),
+    b.emitCoerceToExternref(privateElementsKey(b, record, field)),
     indexConst(b, fields.get(field)!),
     indexConst(b, fields.size),
     b.emitCoerceToExternref(value),
@@ -84,7 +84,7 @@ export function findPrivateField(
   value: IrValueId,
 ): FoundPrivateElement {
   const operands = [
-    ...[value, privateElementsKey(b, record, placementOf(field))].map((each) => b.emitCoerceToExternref(each)),
+    ...[value, privateElementsKey(b, record, field)].map((each) => b.emitCoerceToExternref(each)),
     indexConst(b, privateFieldsBeside(field).get(field)!),
   ];
   const found = b.emitCall(irIntrinsicFuncRef("js.object.private-field-find"), operands, EXTERNAL)!;

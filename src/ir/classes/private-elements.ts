@@ -15,12 +15,13 @@ import { ts } from "../../ts-api.js";
 import {
   isPrivateField,
   isPrivateMethod,
-  placementOf,
+  isStaticElement,
   type PrivateMethodDeclaration,
 } from "../../shared/class-syntax.js";
 import { privateNameDeclaration } from "../../shared/private-names.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import { not } from "../dynamic/value-tests.js";
 import { callFunctionObject } from "../functions/function-object-lowering.js";
 import { lowerReferenceForm, type CallableReference, type ReferenceFormHost } from "../lowering/reference-forms.js";
 import type { IrValueId } from "../nodes.js";
@@ -45,10 +46,10 @@ function findPrivateMethod(
   members: readonly PrivateMethodDeclaration[],
   value: IrValueId,
 ): FoundPrivateElement {
-  const placement = placementOf(members[0]!);
-  const name = members[0]!.name.text;
-  const test = placement === "static" ? "js.object.same-value" : "js.object.private-elements-find";
-  const operands = [value, privateElementsKey(b, record, placement)].map((each) => b.emitCoerceToExternref(each));
+  const [element] = members;
+  const name = element!.name.text;
+  const test = isStaticElement(element!) ? "js.object.same-value" : "js.object.private-elements-find";
+  const operands = [value, privateElementsKey(b, record, element!)].map((each) => b.emitCoerceToExternref(each));
   const functionObject = (kind: (member: ts.ClassElement) => boolean): IrValueId | undefined => {
     const member = members.find(kind);
     return member && recordSlot(b, record, privateMethodSlot(member));
@@ -80,7 +81,7 @@ export function addPrivateMethods(b: IrFunctionBuilder, receiver: IrValueId, rec
   const added = b.emitCall(irIntrinsicFuncRef("js.object.private-elements-add"), operands, irBool())!;
   emitThrowTypeErrorIf(
     b,
-    b.emitUnary("i32.eqz", added, irBool()),
+    not(b, added),
     "Cannot add private methods to an object that has them already or is not extensible",
     REALM_TYPE_ERROR,
   );
@@ -121,7 +122,7 @@ export function privateMember(
   /** The element of `base`, a TypeError without it. */
   const element = (): FoundPrivateElement => {
     const found = find(base);
-    emitThrowTypeErrorIf(builder, builder.emitUnary("i32.eqz", found.present, irBool()), message, REALM_TYPE_ERROR);
+    emitThrowTypeErrorIf(builder, not(builder, found.present), message, REALM_TYPE_ERROR);
     return found;
   };
   // §7.3.30 PrivateGet and §7.3.31 PrivateSet.
@@ -138,19 +139,22 @@ export const privateReference = (operand: ts.Expression, host: PrivateReferenceH
     ? privateMember(operand.name, () => host.operand(operand.expression), host)
     : undefined;
 
-/** `#x in o` (§13.10.1): whether the object `o` has the private name, a TypeError for a value that is no object. */
-function privateNameIn(
+/**
+ * `#x in o` (§13.10.1): whether the object `lowerValue` evaluates has the private name, a TypeError for a value that is
+ * no object.
+ */
+export function privateNameIn(
   name: ts.PrivateIdentifier,
-  right: ts.Expression,
-  host: PrivateReferenceHost,
+  lowerValue: () => IrValueId,
+  host: PrivateNameHost,
 ): IrValueId | undefined {
   const find = resolvePrivateName(name, host);
   if (!find) return undefined;
   const { builder } = host;
-  const value = host.operand(right);
+  const value = lowerValue();
   const message = `Cannot use 'in' operator to search for '${name.text}' in a non-object`;
   const isObject = builder.emitCall(irRuntimeFuncRef(IS_OBJECT_HELPER), [value], irBool())!;
-  emitThrowTypeErrorIf(builder, builder.emitUnary("i32.eqz", isObject, irBool()), message, REALM_TYPE_ERROR);
+  emitThrowTypeErrorIf(builder, not(builder, isObject), message, REALM_TYPE_ERROR);
   return find(value).present;
 }
 
@@ -159,6 +163,6 @@ export function lowerPrivateReferenceForm(expr: ts.Expression, host: PrivateRefe
   // `o.#m?.()`: the reference is the first link of the chain.
   if (ts.isOptionalChain(expr)) return undefined;
   if (ts.isBinaryExpression(expr) && ts.isPrivateIdentifier(expr.left))
-    return privateNameIn(expr.left, expr.right, host);
+    return privateNameIn(expr.left, () => host.operand(expr.right), host);
   return lowerReferenceForm(expr, (operand) => privateReference(operand, host), host);
 }

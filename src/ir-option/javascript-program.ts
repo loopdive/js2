@@ -7,7 +7,6 @@ import { isNodeLibraryFile, moduleFile } from "../shared/contracts/node-library-
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import type { SourceEdits } from "../checker/source-edits.js";
-import { withSourceEdits } from "./source-edit-texts.js";
 import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";
 
@@ -81,13 +80,18 @@ export function runsAtStart(source: ts.SourceFile): boolean {
 
 /** The source as JavaScript, with a statement for a module that has none; every line that is left stays as it is. */
 function javaScriptText(source: ts.SourceFile, program: TypeErasure, stores?: SourceEdits): EditedText {
-  const isTypeScript = isTypeScriptName(source.fileName);
-  const erasure: readonly TextEdit[] = isTypeScript ? typeErasure(source, program) : [];
-  const edits = isTypeScript && stores ? withSourceEdits(source, stores, erasure) : [...erasure];
+  const edits: TextEdit[] = isTypeScriptName(source.fileName) ? [...typeErasure(source, program, stores)] : [];
   const startsNothing =
     !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);
   return editText(source.text, edits);
+}
+
+/** What the caller says about the JavaScript form of a program. */
+export interface JavaScriptForm {
+  readonly resolutions?: ProjectModuleResolutions;
+  /** (#10162) Whether the decorators of its TypeScript files are the older ones (`experimentalDecorators`). */
+  readonly olderDecorators?: boolean;
 }
 
 export function javaScriptProgram(
@@ -96,7 +100,7 @@ export function javaScriptProgram(
   ast: MultiTypedAST,
   /** (#8930) What the stores into fixed-width number types convert. */
   stores: ReadonlyMap<ts.SourceFile, SourceEdits>,
-  resolutions?: ProjectModuleResolutions,
+  { resolutions, olderDecorators = false }: JavaScriptForm = {},
 ): JavaScriptProgram {
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
   const keys = Object.keys(files);
@@ -107,6 +111,7 @@ export function javaScriptProgram(
     javaScriptName: rename,
     hasEnum: ast.sourceFiles.some(({ text }) => /\benum\b/.test(text)),
     hasJavaScript: ownSources(ast).some(({ fileName }) => !isTypeScriptName(fileName)),
+    olderDecorators,
   };
   const placed = new Map<string, PlacedSource>();
   const output: Record<string, string> = {};

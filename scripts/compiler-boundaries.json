@@ -3276,6 +3276,22 @@
       "nextBoundary": "Frontend lowering of the decorators of a class and its elements (#9161); moves with class-values.ts."
     },
     {
+      "path": "src/ir/classes/decorator-context.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of the context object a decorator gets (#10131); moves with class-values.ts."
+    },
+    {
+      "path": "src/ir/classes/extra-initializers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of the initializers decorators add (#10131); moves with class-values.ts."
+    },
+    {
       "path": "src/ir/classes/class-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3864,6 +3880,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "New #8930 leaf of src/checker/index.ts (turns the annotations of fixed-width number types into conversions); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/checker/older-decorators.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #10131 leaf of src/ir-option/compile.ts (errors for TypeScript's older decorators); it moves with fixed-width-types.ts."
     },
     {
       "path": "src/checker/js-collection-inference.ts",
@@ -7377,6 +7401,14 @@
       "nextBoundary": "Separate benchmark entry generation and TypeScript source analysis from Prepared compilation, binary optimization and host import validation before compiler-layer activation."
     },
     {
+      "path": "src/test262/realm-texts-in-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10175",
+      "nextBoundary": "The code for other realms in the files of a program (#10175); moves with test262-prepared-entry.ts, its one caller."
+    },
+    {
       "path": "src/test262/test262-prepared-entry.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7751,6 +7783,14 @@
       "destination": "frontend-ts",
       "owner": "8993",
       "nextBoundary": "Checker-and-source answer what the NaN in a number may be (#8993); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/value-tests.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Tests of dynamic values written with the IR builder (#10131); moves with the lowerings that ask them."
     },
     {
       "path": "src/ir/dynamic/vector-index-proof.ts",
@@ -8403,6 +8443,14 @@
       "nextBoundary": "Source-and-checker proof that an identifier reads the unchanged global built-in (#7354 O1); moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/functions/built-in-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The shared CreateBuiltinFunction of a closure whose steps are IR (#10131); moves with lifted-helper-function.ts."
+    },
+    {
       "path": "src/ir/functions/lifted-helper-function.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8602,6 +8650,14 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "Syntax rule for the keys that are numbers by the names a program binds (#9092), asked by realm-member-writes.ts; moves with it under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/realm-module-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10175",
+      "nextBoundary": "The code of a module that a ShadowRealm imports (#10175), asked by realm-code-text.ts; moves with it under frontend/ts."
     },
     {
       "path": "src/ir/realm/realm-library-text.ts",
@@ -8852,6 +8908,11 @@
     },
     {
       "path": "src/shared/contracts/reflect-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/realm-code-file.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -9216,6 +9277,30 @@
       "destination": "compiler",
       "owner": "9729",
       "nextBoundary": "Generated text of src/stdlib/temporal (#9729), written by scripts/build-realm-libraries.mjs; a source join of compiler/temporal-library.ts."
+    },
+    {
+      "path": "src/compiler/shadow-realm-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10175",
+      "nextBoundary": "The library of the proposal ShadowRealm for a program (#10175); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/stdlib/generated/shadow-realm-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10175",
+      "nextBoundary": "Generated text of src/stdlib/shadow-realm (#10175), written by scripts/build-realm-libraries.mjs; a source join of compiler/shadow-realm-library.ts."
+    },
+    {
+      "path": "src/stdlib/shadow-realm/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10175",
+      "nextBoundary": "ShadowRealm library source (#10175), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory."
     },
     {
       "path": "src/compiler/temporal-library.ts",
