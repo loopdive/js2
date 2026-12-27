@@ -98,11 +98,14 @@ it("preserves numeric carriers through aliases, loop backedges, calls and signed
     "-Infinity",
     "NaN",
   ];
+  // The key of `keep` is not known, so the program has the runtime of ordinary objects, which tells the pass its boxer.
   const source = `
+var keep={};
  function choose(i){ switch(i){ ${numbers.map((x, i) => "case " + i + ": return " + x + ";").join("\n")} default:return undefined; } }
  function update(box,v){box.x=v;}
  export function probe(i,mode){
    var box={x:choose(i)};
+   keep["k"+mode]=box.x;
    var value=box.x,alias=value;
    for(var j=0;j<mode;j++){
      update(box,choose((i+j+1)%${numbers.length}));
