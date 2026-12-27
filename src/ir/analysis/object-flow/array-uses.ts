@@ -8,6 +8,7 @@ import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-sh
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
+import { isSpelled, onlyBuiltIn } from "./only-built-in.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 /** The methods that such an array answers. */
@@ -19,24 +20,6 @@ const METHODS = {
 export type ArrayMethod = (typeof METHODS)[keyof typeof METHODS];
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
-
-/** The path of the built-in object that the value is, where it can be no other. */
-export const onlyBuiltIn = ({ types, open }: Known): string | undefined => {
-  const [type, ...others] = types;
-  if (open || others.length > 0 || typeof type !== "object" || !type.isBuiltIn) return undefined;
-  return typeof type.origin.at === "string" ? type.origin.at : undefined;
-};
-
-/**
- * Whether `node` spells the function `path` of the language, as in `Array.from`, by a name that the file does not declare.
- * Reading it has no effect then, so nobody has to.
- */
-export function isSpelled(node: ts.Expression, path: string, known: KnownTypes): boolean {
-  if (onlyBuiltIn(known.expression(node)) !== path) return false;
-  const [owner, name] = path.split(".");
-  if (name === undefined) return api.isIdentifier(node) && node.text === owner && !known.declarationOf(node);
-  return api.isPropertyAccessExpression(node) && node.name.text === name && isSpelled(node.expression, owner!, known);
-}
 
 /** The method that the call runs on its receiver, where it can be nothing but one of `METHODS`. */
 export function methodOf(call: ts.CallExpression, known: KnownTypes): ArrayMethod | undefined {

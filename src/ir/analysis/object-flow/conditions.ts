@@ -2,11 +2,12 @@
 //
 // (#9067) Conditions that the types of their operands decide, such as `typeof module === "undefined"`. What only
 // another environment runs counts for nothing in an audit, (#9999) and in a compiled program where a name or a property
-// decides it that nothing declares or stores.
+// decides it that nothing declares or stores, (#10051) or a function of the language that nothing replaces.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
+import { onlyBuiltIn } from "./only-built-in.js";
 import { isNullish, isPrimitive, type Known, type Type } from "./known.js";
 
 const { SyntaxKind } = api;
@@ -30,6 +31,10 @@ function common(known: Known, test: (type: Type) => boolean | undefined): boolea
 const truthOf = (type: Type): boolean | undefined =>
   typeof type !== "string" ? true : isNullish(type) ? false : undefined;
 
+/** (#10051) A function of the language that has kept its prototype. */
+const isPlainFunction = (type: Type): boolean =>
+  typeof type !== "string" && type.isBuiltIn && onlyBuiltIn(type.prototypes) === "Function.prototype";
+
 /** Whether the condition holds each time that it is asked, or never does, going by what `valueAt` gives so far. */
 export function decided(condition: ts.Expression, valueAt: (node: ts.Expression) => Known): boolean | undefined {
   const node = skipOuterExpressions(condition);
@@ -49,6 +54,10 @@ export function decided(condition: ts.Expression, valueAt: (node: ts.Expression)
     return isEqual === undefined ? undefined : isEqual !== test.isNegated;
   }
   const kind = api.isBinaryExpression(node) ? node.operatorToken.kind : undefined;
+  if (api.isBinaryExpression(node) && kind === SyntaxKind.InstanceOfKeyword)
+    return onlyBuiltIn(valueAt(node.right)) === "Function" && common(valueAt(node.left), isPlainFunction)
+      ? true
+      : undefined;
   if (
     api.isBinaryExpression(node) &&
     (kind === SyntaxKind.AmpersandAmpersandToken || kind === SyntaxKind.BarBarToken)

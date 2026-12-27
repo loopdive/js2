@@ -7,7 +7,7 @@ import type { FoundType, FoundTypes } from "../../shared/found-types.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
-import { onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
+import { onlyBuiltIn } from "../analysis/object-flow/only-built-in.js";
 import { isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";

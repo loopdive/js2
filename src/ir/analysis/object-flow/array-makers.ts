@@ -5,9 +5,10 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { areFunctions, isNumberOrHole, isSpelled } from "./array-uses.js";
+import { areFunctions, isNumberOrHole } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNumber, type Known, type Type } from "./known.js";
+import { isSpelled } from "./only-built-in.js";
 
 /** (#9848) `Array.from({ length }, element)`. */
 export interface CountedArray {

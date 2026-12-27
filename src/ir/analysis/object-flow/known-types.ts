@@ -171,10 +171,7 @@ export function knownTypesWhile(
       };
       return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
     },
-    declarationOf(name) {
-      const symbol = evaluation.symbolOf(name);
-      return symbol && evaluation.isOwn(symbol) ? symbol.valueDeclaration : undefined;
-    },
+    declarationOf: evaluation.declarationOf,
     isAtTop: index.isAtTop,
     isInitialized: (name) => names.isInitialized(name),
     onlyValue(name) {
