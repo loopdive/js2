@@ -30,8 +30,8 @@ export class Heap {
   private writes: Write[] = [];
 
   /** The program cannot use what is under `name`; `at` is what made it so. */
-  blur(cells: Cells, name: string, detail: string, at: Node): void {
-    this.set(cells, name, { kind: "unclear", detail, at });
+  blur(cells: Cells, name: string, detail: string, at: Node, loop?: Node): void {
+    this.set(cells, name, { kind: "unclear", detail, at, loop });
   }
 
   set(cells: Cells, name: string, value: Stored): void {
