@@ -149,9 +149,26 @@ export function withBody<F extends { body: AnyInstr[] }>(fn: F, next: F["body"])
   return body === fn.body ? fn : { ...fn, body };
 }
 
+/** Whether instructions of this kind hold nested lists. Most do not, and a pass asks for each of them. */
+export function nests({ op }: AnyInstr): boolean {
+  switch (op) {
+    case "block":
+    case "loop":
+    case "if":
+    case "try":
+    case "try_table":
+    case "sequence.scan":
+      return true;
+    default:
+      op satisfies LeafInstr["op"];
+      return false;
+  }
+}
+
 /** Map the immediate instruction buffers without changing the producer. An instruction whose buffers stay is itself.
  * `rewrite` must give back finished buffers: a pass that fills them later needs `replaceChildren`. */
 export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instructions: I[]) => I[]): I {
+  if (!nests(op)) return op;
   let kept = true;
   const next = replaceChildren(op, (body) => {
     const mapped = keptList(body, rewrite(body));
@@ -159,6 +176,25 @@ export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instruction
     return mapped;
   });
   return kept ? op : next;
+}
+
+/**
+ * Rewrites code: `replace` answers what stands for `body[at]`, or nothing where only what is inside it may change.
+ * Lists that share a buffer share its new one.
+ */
+export function rewriteInstructions<I extends AnyInstr>(
+  replace: (body: readonly I[], at: number) => readonly I[] | undefined,
+): (body: I[]) => I[] {
+  const lists = new Map<I[], I[]>();
+  const rewrite = (body: I[]): I[] => {
+    let next = lists.get(body);
+    if (!next) {
+      next = body.flatMap((instr, at) => replace(body, at) ?? [rewriteChildren(instr, rewrite)]);
+      lists.set(body, next);
+    }
+    return next;
+  };
+  return rewrite;
 }
 
 /**

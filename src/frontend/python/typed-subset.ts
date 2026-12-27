@@ -3,14 +3,9 @@
 import { refuse } from "./diagnostics.js";
 import type { ClassDefinition, Expression, FunctionDefinition, Node, Parameter, Statement } from "./syntax.js";
 
-/** The variable that `target` is. */
-export const nameOf = (target: Expression): string =>
-  target.kind === "name" ? target.name : refuse("only a name is supported here", target);
-
 export function requireTypedFunction(definition: FunctionDefinition): void {
   refuseDecorators(definition);
-  for (const { rest, only, standard, annotation, name, position } of definition.parameters) {
-    if (only) refuse(`a parameter that takes arguments only by ${only} is not supported`, { position });
+  for (const { rest, standard, annotation, name, position } of definition.parameters) {
     if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
     if (!annotation) refuse(`the parameter '${name}' needs a type`, { position });
     if (standard && !isConstant(standard))
@@ -24,6 +19,18 @@ export function requireTypedClass(definition: ClassDefinition): void {
   const [base] = definition.bases ?? [];
   if (base) refuse("a class that extends another one is not supported", base);
   for (const statement of definition.body ?? []) requireMember(statement);
+}
+
+/** A class without code of its own, whose base is an exception. */
+export function requireExceptionClass(definition: ClassDefinition): void {
+  refuseDecorators(definition);
+  const [, second] = definition.bases ?? [];
+  if (second) refuse("a class that extends two others is not supported", second);
+  const isEmpty = (statement: Statement): boolean =>
+    statement.kind === "pass" ||
+    (statement.kind === "expression" && ["str", "ellipsis"].includes(statement.value.kind));
+  const code = definition.body?.find((statement) => !isEmpty(statement));
+  if (code) refuse("an exception with code of its own is not supported", code);
 }
 
 function requireMember(statement: Statement): void {

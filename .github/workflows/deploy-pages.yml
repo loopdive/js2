@@ -241,3 +241,16 @@ jobs:
         id: deployment
         timeout-minutes: 15
         uses: actions/deploy-pages@v5
+
+      # After GitHub Pages, so a failure here never holds that site back.
+      - name: Deploy to runboxed.org on Cloudflare
+        timeout-minutes: 10
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN is not configured; skipping runboxed.org."
+            exit 0
+          fi
+          cp website/cloudflare/assetsignore dist/pages/.assetsignore
+          npx --yes wrangler@4.177.0 deploy --config website/cloudflare/wrangler.jsonc

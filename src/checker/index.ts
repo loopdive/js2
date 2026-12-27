@@ -14,7 +14,6 @@ import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
-import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredTypes } from "./declared-types.js";
 import { nodePartOf } from "./node-library.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
@@ -507,12 +506,8 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   jsDocIsComment?: boolean;
-  /**
-   * (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
-   *
-   * Only consumed by `analyzeMultiSource`.
-   */
-  requireIsOrdinary?: boolean;
+  /** Called for each file before it is bound and after its syntax is checked. Only consumed by `analyzeMultiSource`. */
+  prepareSource?: (source: ts.SourceFile, isEntry: boolean) => void;
   /**
    * (#8894) Each of these files is a Module (§16.2), even one that imports and exports nothing: its top level is
    * strict, its bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
@@ -1277,7 +1272,7 @@ export function analyzeMultiSource(
   const syntacticDiagnostics = written.getSyntacticDiagnostics();
   // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).
   const prepare = (source: ts.SourceFile): ts.SourceFile => {
-    if (analyzeOptions?.requireIsOrdinary) bindRequireResultsAsVariables(source);
+    analyzeOptions?.prepareSource?.(source, source.fileName === normalizedEntry);
     return source;
   };
   written.getSourceFiles().forEach(prepare);

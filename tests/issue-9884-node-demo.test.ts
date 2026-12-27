@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
+import { nodeExample } from "../website/playground/node-programs.js";
 import { loadBuild, runProgram } from "../website/public/demos/node/builds.js";
 
 const DEMO = resolve(import.meta.dirname, "../website/public/demos/node");
@@ -29,9 +30,18 @@ describe("#9884 the page with programs for Node", () => {
     expect(text).toContain("unpacks to the same");
   });
 
+  it("lists every file of the programs in the playground", () => {
+    const list = readFileSync(resolve(import.meta.dirname, "../website/playground/examples.ts"), "utf8");
+    for (const { id, files } of programs) {
+      const paths = Object.keys(files);
+      expect(list).toContain(`nodeExample(${[id, ...paths].map((name) => JSON.stringify(name)).join(", ")})`);
+      expect(nodeExample(id, ...paths).files).toEqual(paths.map((path) => `programs/node/${id}/${path}`));
+    }
+  });
+
   it("takes what a visitor changes", async () => {
     const { text } = await start("report", { "src/deep/a.txt": "one\ntwo // TODO: é\n" });
     expect(text).toContain("src/deep/a.txt:2  é");
-    expect((await start("server", { requests: "DELETE /tasks/1" })).text).toContain("HTTP/1.1 404 Not Found");
+    expect((await start("server", { "requests.txt": "DELETE /tasks/1" })).text).toContain("HTTP/1.1 404 Not Found");
   });
 });

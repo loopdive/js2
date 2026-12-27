@@ -14,7 +14,7 @@ import {
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, contains, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -212,18 +212,18 @@ export function populateLiteralTables<M extends Module>(mod: M, d: LiteralTableS
       : undefined;
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
-  const makesLiterals = callersOf(mod, [literal]);
   const setsElements = callersOf(mod, [d.element]);
+  const made = seek([], mod, { calls: [literal, d.element] });
   const functions = mod.functions.map((fn, index) => {
     if (!program.has(index)) return fn;
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return fn;
     const fields = setsElements(fn.body);
-    if (!fields && !makesLiterals(fn.body)) return fn;
+    if (!contains(fn.body, made)) return fn;
     const first = sig.params.length + fn.locals.length;
     let temps = 0;
     const callEnd = privateCallEnd(mod, types, fn.body);
-    const rewrite = projectionRewriter((ops, child) => {
+    const rewrite = projectionRewriter(made, (ops, child) => {
       const result: NeutralInstr[] = [];
       for (let i = 0; i < ops.length; ) {
         const op = ops[i++]!;
