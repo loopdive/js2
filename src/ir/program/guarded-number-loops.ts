@@ -9,9 +9,10 @@
  * known to begin with Numbers has the first copy alone.
  *
  * (#9074) A loop that only reads takes the elements of its arrays as Numbers too. It has one more copy in front, which
- * is left at the first element that is none, and the loop begins again as if that copy had never run:
+ * is left at the first element that is none, and the loop begins again as if that copy had never run. (#10125) The copy
+ * writes to variables of its own, so its counter may be an i32 where the general loop's may not:
  *
- *     if (a is dense) { copy, with `a[i]` as f64; done = 1 }  if (!done) { the variables as they were; the loop }
+ *     if (a is dense) { copy, with `a[i]` as f64; done = 1 }  if (done) { other variables = the copy's } else { the loop }
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { CopyBudget, LabelRanges, LoopCopy } from "../analysis/loop-copies.js";
@@ -132,21 +133,24 @@ class LoopCopies {
     const tests = new NumberLoopTests(this, plan);
     const held = new Map([...arrays.sources].map(([array, source]) => [array, tests.dense(source)]));
     const all = tests.all();
-    const attempt = new NumberCopy(this, plan, held).leavable([i32Const(1, yes), writeSlot(done, yes)]);
-    const { saves, restores } = this.savedSlots(plan);
+    const { own, taken, handedBack } = this.ownVariables(plan);
+    const attempt = new NumberCopy(this, plan, held, own).leavable([i32Const(1, yes), writeSlot(done, yes)]);
     return [
       i32Const(0, no),
       writeSlot(done, no),
       ...tests.instrs,
-      ...saves,
+      ...taken,
       statementIf(all, [attempt]),
       readSlot(done, isDone, I32),
-      statementIf(isDone, [], [...restores, ...general()]),
+      statementIf(isDone, handedBack, general()),
     ];
   }
 
-  /** What brings back the variables that the copy of `plan` writes in place, for the loop that starts over. */
-  private savedSlots({ loop, slots }: NumberLoop) {
+  /**
+   * Variables for what the copy of `plan` writes beside its Numbers. The ones of the function keep what they hold for
+   * the loop that starts over, and what that loop does to them says nothing about the copy.
+   */
+  private ownVariables({ loop, slots }: NumberLoop) {
     const written = new Map<number, IrType>();
     forEachInstrDeep(loop, (instr) => {
       if (instr.kind === "slot.write" && !slots.has(instr.slotIndex))
@@ -156,14 +160,16 @@ class LoopCopies {
       const value = this.fresh();
       return [readSlot(from, value, type), writeSlot(to, value)];
     };
-    const [saves, restores]: [IrInstr[], IrInstr[]] = [[], []];
+    const own = new Map<number, number>();
+    const [taken, handedBack]: [IrInstr[], IrInstr[]] = [[], []];
     for (const [slot, type] of written) {
       const { name, type: slotType } = this.slots[slot]!;
-      const saved = this.newSlot(`${name}#before`, slotType);
-      saves.push(...moved(slot, saved, type));
-      restores.push(...moved(saved, slot, type));
+      const copy = this.newSlot(`${name}#copy`, slotType);
+      own.set(slot, copy);
+      taken.push(...moved(slot, copy, type));
+      handedBack.push(...moved(copy, slot, type));
     }
-    return { saves, restores };
+    return { own, taken, handedBack };
   }
 
   fresh(): IrValueId {
@@ -242,6 +248,8 @@ class NumberCopy extends LoopCopy {
     private readonly copies: LoopCopies,
     private readonly plan: NumberLoop,
     private readonly held: ReadonlyMap<IrValueId, HeldArray> = new Map(),
+    /** What the copy calls the variables that are no Numbers and that it writes. */
+    private readonly variables: ReadonlyMap<number, number> = new Map(),
   ) {
     super(copies.labels.next(), () => copies.fresh());
   }
@@ -364,7 +372,9 @@ class NumberCopy extends LoopCopy {
   }
 
   protected override renamed(instr: IrInstr): IrInstr {
-    return this.copies.withOwnAllocation(super.renamed(instr));
+    const own = this.copies.withOwnAllocation(super.renamed(instr));
+    if (own.kind !== "slot.read" && own.kind !== "slot.write") return own;
+    return { ...own, slotIndex: this.variables.get(own.slotIndex) ?? own.slotIndex };
   }
 
   /** The instruction that `make` builds answers the Number that `instr` does. */
