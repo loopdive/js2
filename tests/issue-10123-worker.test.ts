@@ -1,14 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #10123: `Worker` of `node:worker_threads`. The programs print what they print in Node.
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { threadedProgram, threadedSource } from "../src/compiler/worker-programs.js";
-import type { CompileOptions } from "../src/index.js";
-import { compileApart } from "./helpers/child-compile.js";
-import { unoptimizedNativeProgram } from "./native-helpers.js";
+import { commands, printed, printedNatively } from "./helpers/commands-with-threads.js";
 
 const SLOW = 600_000;
 const MESSAGES = readFileSync(new URL("./fixtures/worker-messages.cjs", import.meta.url), "utf8");
@@ -37,38 +32,6 @@ const FAILING = `
     long.on("message", () => long.terminate());
   });`;
 
-/** What `program` prints: the text of a script for Node, or a WASI command. */
-function printed(program: string | Uint8Array): string {
-  const folder = mkdtempSync(join(tmpdir(), "js2-worker-test-"));
-  try {
-    const file = join(folder, typeof program === "string" ? "program.cjs" : "program.wasm");
-    writeFileSync(file, program);
-    // In a process of its own: a command writes to the output itself.
-    const run = `import { runCommand } from ${JSON.stringify(new URL("../src/threads.ts", import.meta.url).href)};
-      import { readFileSync } from "node:fs";
-      process.exitCode = runCommand(readFileSync(${JSON.stringify(file)}));`;
-    const args = typeof program === "string" ? [file] : ["--import", "tsx", "--input-type=module", "--eval", run];
-    const { stdout, stderr, status } = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 60_000 });
-    if (status !== 0) throw new Error(`exit code ${status}: ${stderr}`);
-    return stdout;
-  } finally {
-    rmSync(folder, { recursive: true });
-  }
-}
-
-async function commands(source: string, options: CompileOptions) {
-  const own = {
-    fileName: "program.cjs",
-    allowJs: true,
-    environment: "wasi",
-    prefer: "quick-build",
-    ...options,
-  } as const;
-  const result = await compileApart(source, own);
-  expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
-  return result;
-}
-
 it(
   "copies every kind of message, and starts workers in workers, on linear memory",
   async () => {
@@ -84,13 +47,7 @@ it(
     const expected = printed(FAILING);
     const { binary, linear } = await commands(FAILING, { target: "standalone", besideLinear: true });
     expect(printed(binary)).toBe(expected);
-    const program = unoptimizedNativeProgram(linear!.binary);
-    try {
-      const { stdout, stderr, status } = program.run();
-      expect([String(stdout), stderr, status]).toEqual([expected, "", 0]);
-    } finally {
-      program.remove();
-    }
+    expect(printedNatively(linear!.binary)).toBe(expected);
   },
   SLOW,
 );
