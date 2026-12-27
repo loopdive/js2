@@ -33,8 +33,8 @@ Measured on 2026-12-27 on `52480f737`, a bundle of 1 MB that exports one functio
 
 - `ConsoleAborts` (`src/compiler/console-library.ts`) says whether the first compile is worth a try: not for a program of
   250,000 characters or more whose first compile could not be kept at an abort (it exports something, starts later or
-  prints objects for sure). `presentWithTexts` asks it. If the compile with the library fails, the one without it follows
-  as before. Programs with Node's library already skip the first compile for the same reason.
+  prints objects for sure). `presentWithTexts` asks it. If the compile with the library is refused, the one without it
+  follows as before. Programs with Node's library already skip the first compile for the same reason.
 - `tryRewriteStatement` (`src/cjs-rewrite.ts`) had one loop for `const` and one for `var` and `let`. One is left. It asks
   whether the binding is written to only once the declarator is known to be a `require`.
 
@@ -45,4 +45,6 @@ Acceptance: `tests/issue-9942-large-programs-compile-once.test.ts`; same bytes f
 
 ## Result
 
-RESULT
+Measured on 2026-12-27, the 1 MB bundle with its driver, Node 24, one run each: main `831b99785` 846 s and 9.0 GB, this
+change with #9931 697 s and 8.1 GB. On the bundle cut to 618 KB #9931 alone brings 10 of 217 s, so most of the
+difference comes from here. The binary is the same (20.8 MB). The 805 proving programs and Acorn give the same bytes.

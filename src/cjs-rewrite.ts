@@ -67,7 +67,7 @@ export interface CjsRewriteOptions {
  * | `const { a, b: c } = require("Y")`             | `tryRenderRequireImport` (named import)   | `require\s*\(`   |
  * | `const X = require("Y").member`                | `tryRenderRequireImport` (member import)  | `require\s*\(`   |
  * | `const X = require("Y")(args)`                 | `tryRenderRequireImport` (factory call)   | `require\s*\(`   |
- * | `var`/`let` forms of all of the above          | `tryRewriteStatement` (non-const branch)  | `require\s*\(`   |
+ * | `var`/`let` forms of all of the above          | `tryRewriteStatement` (not `const`)       | `require\s*\(`   |
  * | `module.exports = <expr>` (single assignment)  | `tryRewriteSingleModuleExportsAssignment` | `module\s*\.\s*exports` |
  * | `module.exports = require("Y")`                | same, re-exported default                 | `require\s*\(`   |
  * | `module.exports` / `exports.foo` wrapping      | `shouldWrapModuleExports` + its visitor   | `module\s*\.\s*exports`, `exports\s*\.` |
@@ -399,7 +399,7 @@ function moduleIsAliased(sf: ts.SourceFile): boolean {
  */
 function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile): RequireRewrite | null {
   if (!ts.isVariableStatement(stmt)) return null;
-  const isConst = (stmt.declarationList.flags & ts.NodeFlags.BlockScoped & ts.NodeFlags.Const) !== 0;
+  const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
 
   const imports: string[] = [];
   for (const decl of stmt.declarationList.declarations) {

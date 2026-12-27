@@ -1,19 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9942 — a large program that exports something is not compiled first without the console library, only to learn that it
-// needs it. A small one still is, and does without the library where it can.
+// #9942 — a program that may print objects is compiled without the console library first. A large one that exports
+// something is not: that compile takes long, and an object that reaches the console ends it.
 import { beforeEach, expect, it, vi } from "vitest";
-import * as preparation from "../src/ir/prepared-program/program-prepare-ir.js";
-import { compile } from "../src/test262/test262-prepared-entry.js";
+import * as sources from "../src/ir/prepared-program/program-source.js";
+import { compile, requiredPreparedAbortSites } from "../src/test262/test262-prepared-entry.js";
 
-vi.mock("../src/ir/prepared-program/program-prepare-ir.js", { spy: true });
+vi.mock("../src/ir/prepared-program/program-source.js", { spy: true });
 beforeEach(() => vi.clearAllMocks());
 
 const SLOW = 120_000;
-/** The library alone takes more. */
-const WITHOUT_LIBRARY = 200_000;
 /** Text that makes a program large, and no code. */
-const PADDING = `/*${"x".repeat(250_000)}*/`;
+const LARGE = `/*${"x".repeat(250_000)}*/`;
+/** The type of what it prints is unknown, so it may be an object. */
+const PRINTS_ANY = "console.log(JSON.parse('1'));";
 
 async function build(source: string) {
   const result = await compile(source, {
@@ -24,23 +24,24 @@ async function build(source: string) {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   expect(result.errors).toEqual([]);
-  return result.binary.length;
+  return result;
 }
+const compiles = () => vi.mocked(sources.prepareIrProgramSources).mock.calls.length;
 
-// Its type is unknown, so an object may reach the console.
-const PRINTS_A_NUMBER = "export function run() { console.log(JSON.parse('1')); }";
-const PRINTS_A_TEXT = "function text(value) { return String(value); } export function run() { console.log(text(1)); }";
-
-it("compiles a large program once, with the library", { timeout: SLOW }, async () => {
-  expect(await build(PADDING + PRINTS_A_NUMBER)).toBeGreaterThan(WITHOUT_LIBRARY);
-  expect(preparation.prepareTypedIrProgram).toHaveBeenCalledTimes(1);
+it.each([
+  ["a small program twice", "", 2],
+  ["a large program once", LARGE, 1],
+])("compiles %s", { timeout: SLOW }, async (_name, padding, times) => {
+  await build(`${padding}export function run() { ${PRINTS_ANY} }`);
+  expect(compiles()).toBe(times);
 });
 
-it("leaves the library out of a large program that prints no object", { timeout: SLOW }, async () => {
-  expect(await build(PADDING + PRINTS_A_TEXT)).toBeLessThan(WITHOUT_LIBRARY);
-  expect(preparation.prepareTypedIrProgram).toHaveBeenCalledTimes(1);
+it("leaves the library out of a large program that ends while compiling", { timeout: SLOW }, async () => {
+  expect((await build(LARGE + PRINTS_ANY)).startedWhileCompiling).toBe(true);
+  expect(compiles()).toBe(1);
 });
 
 it("compiles a large program without the library where the two do not fit", { timeout: SLOW }, async () => {
-  await build(`${PADDING}var Object = 1; var value = JSON.parse("1"); export function run() { console.log(value); }`);
+  const sites = requiredPreparedAbortSites(await build(`${LARGE}var Object = 1; console.log({ a: 1 });`)) || [];
+  expect(sites.map(({ detail }) => detail)).toContain("console output of an object: node prints it by inspection");
 });
