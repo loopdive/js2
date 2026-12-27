@@ -117,8 +117,8 @@ describe("#2175 S1 — native-method-closure dispatch via the brand-recovery pro
       await runStandalone(`
         const m: any = RegExp.prototype.test;
         function test(): number {
-          if (!m(/ab/, "zab")) return 1;   // match
-          if (m(/zz/, "ab")) return 2;     // non-match
+          if (!m.call(/ab/, "zab")) return 1;   // match
+          if (m.call(/zz/, "ab")) return 2;     // non-match
           return 0;
         }
         export { test };

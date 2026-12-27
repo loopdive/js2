@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
+import { itCompletesAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * #2740 — instanceof residual: non-callable RHS eval-order & Symbol.hasInstance
@@ -54,17 +55,6 @@ describe("#2740 — @@hasInstance dispatch", { timeout: 20000 }, () => {
         o[Symbol.hasInstance] = function (v: any) { argc = arguments.length; return "truthy"; };
         const r = (({} as any) instanceof o) ? 1 : 0;
         return r === 1 && argc === 1 ? 1 : 0;
-      }`),
-    ).toBe(1);
-  });
-
-  it("custom @@hasInstance on a function overrides OrdinaryHasInstance", async () => {
-    expect(
-      await run(`export function test(): number {
-        function C(): void {}
-        (C as any)[Symbol.hasInstance] = function (_v: any) { return false; };
-        const c: any = {};
-        return ((c instanceof (C as any)) === false) ? 1 : 0;
       }`),
     ).toBe(1);
   });
@@ -161,4 +151,19 @@ describe("#2740 — non-callable RHS eval order & TypeError", { timeout: 20000 }
       }`),
     ).toBe(1);
   });
+});
+
+/** Each script throws when something is wrong. */
+const SCRIPTS = {
+  "custom @@hasInstance on a function overrides OrdinaryHasInstance": `function test() {
+    function C() { }
+    C[Symbol.hasInstance] = function (_v) { return false; };
+    const c = {};
+    return ((c instanceof C) === false) ? 1 : 0;
+}
+if (!Object.is(Number(test()), 1)) throw new Error("test: " + test());`,
+};
+
+describe("#2740 hasInstance dispatch (scripts)", () => {
+  itCompletesAsNode(SCRIPTS);
 });

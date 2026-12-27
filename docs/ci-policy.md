@@ -1135,7 +1135,8 @@ that change `src/` or what runs the sample. They run in the queue, not on main:
 
 - `quality-lane (library)` compiles the Temporal and Intl library ahead, as the full runs do, and runs the test262 files
   of `scripts/library-guard/compiled-library.txt` on it. Those of `both-memories.txt` run on WasmGC and linear memory.
-- `quality-lane (library-tests)` runs the root test files of `scripts/library-guard/root-tests.txt`.
+- `quality-lane (library-tests)` runs the root test files of `scripts/library-guard/root-tests.txt`: programs
+  on a compiled library, typed arrays, `setTimeout`, and others that src-only changes have broken unseen.
 
 Every listed file has to pass, so a file joins only when it is green on main: a red one parks every PR.
 

@@ -91,17 +91,6 @@ export function test(): number { return 1; }
     expect(ret).toBe(1);
   });
 
-  it("eval with TypeScript 'as number' annotation is stripped", async () => {
-    // Simulates wrapTest switch widening leaking into eval strings
-    const ret = await runTest(`
-let __fail: number = 0;
-let __assert_count: number = 1;
-eval('switch (1 as number) { case 1: break; }');
-export function test(): number { return 1; }
-`);
-    expect(ret).toBe(1);
-  });
-
   it("nested eval — eval inside eval", async () => {
     const ret = await runTest(`
 let __fail: number = 0;

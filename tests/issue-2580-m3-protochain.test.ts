@@ -31,6 +31,7 @@
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
@@ -102,14 +103,6 @@ describe("#2580 M3 Stage A — inline-literal proto link (standalone)", () => {
     ).toBe(1);
   });
 
-  it("Object.create(Foo.prototype) class fast path unaffected", async () => {
-    expect(
-      await runStandalone(
-        `class Foo{x:number=5;} export function test():number{ const c:any=Object.create(Foo.prototype); return (c.x===0)?1:0; }`,
-      ),
-    ).toBe(1);
-  });
-
   it("Object.setPrototypeOf(o,null) clears proto, own props intact", async () => {
     expect(
       await runStandalone(
@@ -121,4 +114,14 @@ describe("#2580 M3 Stage A — inline-literal proto link (standalone)", () => {
   it("array .length stays numeric (hot path byte-identical)", async () => {
     expect(await runStandalone(`export function test():number{ const a=[1,2,3]; return a.length; }`)).toBe(3);
   });
+});
+
+describe("#2580 M3 Stage A — inline-literal proto link (standalone)", () => {
+  itAnswersAsNode([
+    [
+      "Object.create(Foo.prototype) class fast path unaffected",
+      "class Foo{x:number=5;} export function test():number{ const c:any=Object.create(Foo.prototype); return (c.x===0)?1:0; }",
+      { test: [] },
+    ],
+  ]);
 });

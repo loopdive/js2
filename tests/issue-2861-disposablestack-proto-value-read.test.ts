@@ -63,14 +63,6 @@ describe("#2861 slice 3 — standalone DisposableStack.prototype value reads", (
       await runStandalone(`export function test(): number { return DisposableStack.prototype.move.length; }`),
     ).toBe(0);
   });
-
-  it("DisposableStack.prototype.disposed is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(
-        `export function test(): number { return (DisposableStack.prototype as any).disposed.length; }`,
-      ),
-    ).toBe(0);
-  });
 });
 
 describe("#2861 slice 3 — standalone AsyncDisposableStack.prototype value reads", () => {

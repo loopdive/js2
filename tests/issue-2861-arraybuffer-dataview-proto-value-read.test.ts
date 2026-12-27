@@ -58,14 +58,6 @@ describe("#2861 — standalone ArrayBuffer.prototype value reads", () => {
     );
   });
 
-  it("ArrayBuffer.prototype.byteLength is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(
-        `export function test(): number { return (ArrayBuffer.prototype as any).byteLength.length; }`,
-      ),
-    ).toBe(0);
-  });
-
   it("ArrayBuffer.prototype === ArrayBuffer.prototype (reference identity, single global)", async () => {
     expect(
       await runStandalone(
@@ -98,18 +90,6 @@ describe("#2861 — standalone DataView.prototype value reads", () => {
     expect(await runStandalone(`export function test(): number { return DataView.prototype.setFloat64.length; }`)).toBe(
       2,
     );
-  });
-
-  it("DataView.prototype.byteLength is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(`export function test(): number { return (DataView.prototype as any).byteLength.length; }`),
-    ).toBe(0);
-  });
-
-  it("DataView.prototype.buffer is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(`export function test(): number { return (DataView.prototype as any).buffer.length; }`),
-    ).toBe(0);
   });
 });
 

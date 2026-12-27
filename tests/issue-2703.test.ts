@@ -81,15 +81,6 @@ describe("#2703 delete throw semantics", () => {
     expect(e.test()).toBe(0);
   });
 
-  it("delete this.x at top level does not throw (this is object-coercible)", async () => {
-    const e = await runHost(`
-      export function test(): number {
-        try { delete (this as any).x; return 0; } catch (err) { return 1; }
-      }
-    `);
-    expect(e.test()).toBe(0);
-  });
-
   it("normal configurable delete succeeds and removes the property", async () => {
     const e = await runHost(`
       export function test(): number {

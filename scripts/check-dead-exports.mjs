@@ -26,8 +26,14 @@ const PACKAGE_ENTRIES = ["src/index.ts", "src/cli.ts", "src/runtime.ts", "src/op
  * - `test262`: what the tests of the Prepared path are allowed to use.
  */
 const ROOT_FOLDERS = /^src\/(?:interp|stdlib|experimental|link|test262)\//;
-/** The one place where a test watches a Prepared compile from inside; the compile itself publishes to it. */
-const TEST_SEAMS = [["src/ir/prepared-program/program-observation.ts", "subscribePreparedIrProgram"]];
+/**
+ * What runs below `tests/` alone and stays: where a test watches a Prepared compile from inside, which the compile itself
+ * publishes to, and the ranking that the training run of a profile (tests/dogfood/) hands to the optimizer.
+ */
+const TEST_SEAMS = [
+  ["src/ir/prepared-program/program-observation.ts", "subscribePreparedIrProgram"],
+  ["src/emit/hot-calls.ts", "hottestOutlinedCalls"],
+];
 const USER_FOLDERS = ["scripts", "benchmarks", "examples", "website", "packages", "bench"];
 const CODE = /\.(?:m?ts|mjs|js)$/;
 const MODULE = "<module>";

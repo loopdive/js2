@@ -19,6 +19,7 @@
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runStandalone(source: string): Promise<number> {
   const r = await compile(source, { target: "standalone", skipSemanticDiagnostics: true });
@@ -349,15 +350,6 @@ describe("#2046 standalone Reflect spec gaps", () => {
     ).toBe(1);
   });
 
-  it("Reflect.getPrototypeOf of a plain object is null (standalone models null proto)", async () => {
-    expect(
-      await runStandalone(`export function test(): number {
-        const o: any = { a: 1 };
-        return Reflect.getPrototypeOf(o) === null ? 1 : 0;
-      }`),
-    ).toBe(1);
-  });
-
   it("Reflect.getPrototypeOf returns a stable identity across calls", async () => {
     expect(
       await runStandalone(`export function test(): number {
@@ -429,4 +421,17 @@ describe("#2046 standalone Reflect spec gaps", () => {
        }`),
     ).toBe(5);
   });
+});
+
+describe("#2046 standalone Reflect spec gaps", () => {
+  itAnswersAsNode([
+    [
+      "Reflect.getPrototypeOf of a plain object is null (standalone models null proto)",
+      `export function test(): number {
+        const o: any = { a: 1 };
+        return Reflect.getPrototypeOf(o) === null ? 1 : 0;
+      }`,
+      { test: [] },
+    ],
+  ]);
 });

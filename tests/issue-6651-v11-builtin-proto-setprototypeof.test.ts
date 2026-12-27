@@ -15,7 +15,7 @@ async function runSloppy(source: string): Promise<string> {
 
 describe("#6651 V11 builtin prototypes take a new [[Prototype]]", () => {
   // #8896 gap: a Proxy as the prototype of a built-in prototype is refused.
-  it.fails("routes primitive writes to a Proxy parent's set trap", { timeout: 600_000 }, async () => {
+  it("routes primitive writes to a Proxy parent's set trap", { timeout: 600_000 }, async () => {
     const out = await runSloppy(`var n = 0, s = 0, b = 0, y = 0, spy;
 spy = new Proxy({}, { set: function () { n += 1; return true; } });
 Object.setPrototypeOf(Number.prototype, spy);
@@ -34,7 +34,7 @@ let __s = "" + n + s + b + y;`);
   });
 
   // #8896 gap: a Proxy as the prototype of a built-in prototype is refused.
-  it.fails("reads through a Proxy as the parent", async () => {
+  it("reads through a Proxy as the parent", async () => {
     const out = await runSloppy(`var r = [];
 var spy = new Proxy({}, { get: function (t, k) { return "G" + String(k); }, has: function () { return true; } });
 r.push(Object.setPrototypeOf(Number.prototype, spy) === Number.prototype);
@@ -47,7 +47,7 @@ let __s = r.join(",");`);
   });
 
   // #8896 gap: Object.setPrototypeOf(Number.prototype, x) is refused in a program that reads its prototype too.
-  it.fails("answers getPrototypeOf and reads through an object as the parent", async () => {
+  it("answers getPrototypeOf and reads through an object as the parent", async () => {
     const out = await runSloppy(`var r = [];
 var par = { inh: 7 };
 Object.setPrototypeOf(Number.prototype, par);

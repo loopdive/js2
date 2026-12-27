@@ -80,7 +80,7 @@ async function runWasi(binary: Uint8Array, stdin: number[] = []): Promise<number
   });
   const exports = instance.exports as Record<string, unknown>;
   memRef.value = exports.memory as WebAssembly.Memory;
-  const entry = (exports.main ?? exports._start) as undefined | (() => void);
+  const entry = (exports._start ?? exports.main) as undefined | (() => void);
   if (!entry) throw new Error("no main/_start export");
   entry();
   return out;

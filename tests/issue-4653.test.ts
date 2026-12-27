@@ -32,7 +32,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { readThrownValue } from "../scripts/lib/wasm-exn-render.mjs";
 import { runTest262File } from "./test262-runner.js";
-import { expectScriptCompletes, itCompletesAsNode, TEST262_ASSERT } from "./helpers/answers-as-node.js";
+import { itCompletesAsNode, TEST262_ASSERT } from "./helpers/answers-as-node.js";
 
 /**
  * Compile `source` as a standalone SCRIPT and run its top-level initializer.
@@ -1207,17 +1207,13 @@ A = function () {};
 A.prototype = { shape: "cube" };
 var a = new A();
 if (!(a instanceof A)) throw new Error("a instanceof A === false");`,
+  "with(o) in a function reads the object that a script wrote to `this.o`": `function C() { this.m = 1; }
+new C();
+this.o = { p: 1, g: function () {} };
+function read() { with (o) { return p; } }
+if (read() !== 1) throw new Error("p");`,
 };
 
 describe("#4653 E — the for-in shadow set is written OWN-ONLY (scripts)", () => {
   itCompletesAsNode(SCRIPTS, TEST262_ASSERT);
-
-  // #8896 gap: `this.o = { p: 1, g: function () {} }` in a script with a constructor traps when `o` is read
-  it.fails("with(o) in a function reads the object that a script wrote to `this.o`", () =>
-    expectScriptCompletes(`function C() { this.m = 1; }
-new C();
-this.o = { p: 1, g: function () {} };
-function read() { with (o) { return p; } }
-if (read() !== 1) throw new Error("p");`),
-  );
 });

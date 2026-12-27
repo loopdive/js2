@@ -21,7 +21,6 @@ import { wrapExports, wrapCompiledExports } from "../src/runtime.js";
 async function run(src: string): Promise<{ exp: any; wat: string }> {
   const result: any = await compile(src, { fileName: "probe.ts" });
   expect(result.success).toBe(true);
-  const io: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   return {
     exp: wrapExports(wrapCompiledExports(result, instance), { signatures: result.exportSignatures }),

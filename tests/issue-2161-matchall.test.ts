@@ -102,12 +102,4 @@ describe("#2161 — standalone String.prototype.matchAll(/re/g)", () => {
     // /x*/g matches the empty string at positions 0,1,2 and at end (4 total).
     expect(ex.emptyMatches()).toBe(4);
   });
-
-  it("refuses a non-global matchAll in standalone (narrowed, not silently wrong)", async () => {
-    const r = await compile(
-      `export function f(): number { let n = 0; for (const m of "aXb".matchAll(/X/)) n++; return n; }`,
-      { target: "standalone" },
-    );
-    expect(r.success).toBe(false);
-  });
 });

@@ -16,6 +16,7 @@ import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } fro
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredTypes } from "./declared-types.js";
+import { nodePartOf } from "./node-library.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
 import { type FindTypes, flowChecker } from "./flow-checker.js";
@@ -293,10 +294,8 @@ function getLibSource(name: string): string | undefined {
   //   - `lib.d.ts` (DOM_LIB_NAME)   → ES base + DOM (the historical default;
   //                                   web/browser ambient surface — `window`,
   //                                   `document`, … in scope).
-  //   - `lib.no-dom.d.ts`           → ES base, NO DOM (the `--platform node`
-  //     (DOM_FREE_LIB_NAME)           ambient surface — DOM-only globals are NOT
-  //                                   in scope, so `window.stop` in a node host
-  //                                   is a clear type error).
+  //   - `lib.no-dom.d.ts`           → ES base and Node's globals, NO DOM: in a node
+  //     (DOM_FREE_LIB_NAME)           host `window.stop` is a clear type error.
   //   - `lib.no-host.d.ts`          → ES base and `console`, the one host object a
   //     (HOSTLESS_LIB_NAME)           standalone realm has (#8467).
   // They are distinct cache keys / default-lib names so a single process can
@@ -305,6 +304,7 @@ function getLibSource(name: string): string | undefined {
     const parts = ES_BASE_LIB_NAMES.map((n) => getLibSource(n) ?? "");
     // DOM (decorators loaded via /// <reference> in lib.es5.d.ts).
     if (name === DOM_LIB_NAME) parts.push(getLibSource("lib.dom.d.ts") ?? "");
+    if (name === DOM_FREE_LIB_NAME) parts.push(nodePartOf(getLibSource("lib.dom.d.ts") ?? ""));
     if (name === HOSTLESS_LIB_NAME) parts.push(REALM_CONSOLE_DTS);
     const content = parts.join("\n");
     LIB_FILES[name] = content;

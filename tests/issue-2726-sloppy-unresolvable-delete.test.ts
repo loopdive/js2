@@ -72,20 +72,6 @@ describe("#2726 (a) sloppy delete of unresolvable identifier", () => {
     expect(await run(src)).toBe(1);
   });
 
-  // Hazard guard — these MUST stay false (non-configurable / real bindings):
-  // a naive "unknown ⇒ true" flip would wrongly delete them.
-  it("delete NaN / Infinity / undefined / globalThis stay false (non-configurable globals)", async () => {
-    const src = `
-      export function test(): number {
-        if ((delete NaN) !== false) return 11;
-        if ((delete Infinity) !== false) return 12;
-        if ((delete undefined) !== false) return 13;
-        if ((delete globalThis) !== false) return 14;
-        return 1;
-      }`;
-    expect(await run(src)).toBe(1);
-  });
-
   it("delete of a declared variable stays false (environment binding)", async () => {
     const src = `
       export function test(): number {

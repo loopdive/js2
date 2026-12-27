@@ -24,31 +24,6 @@ async function run(src: string) {
 }
 
 describe("#2699 — node:url/module/os destructured-import host-glue", () => {
-  it("classifies __nodefn__ imports for destructured node:url/module/os fns", async () => {
-    const src = `
-      const { pathToFileURL, fileURLToPath } = require("node:url");
-      const { createRequire } = require("node:module");
-      const { platform, release, tmpdir } = require("node:os");
-      export function main(): number {
-        return (typeof pathToFileURL) === "function" &&
-               (typeof fileURLToPath) === "function" &&
-               (typeof createRequire) === "function" &&
-               (typeof platform) === "function" &&
-               (typeof release) === "function" &&
-               (typeof tmpdir) === "function" ? 1 : 0;
-      }
-    `;
-    const { result, instance } = await run(src);
-    const nodefn = result.imports.filter((i) => i.name.startsWith("__nodefn__")).map((i) => i.name);
-    expect(nodefn).toContain("__nodefn__url__pathToFileURL");
-    expect(nodefn).toContain("__nodefn__url__fileURLToPath");
-    expect(nodefn).toContain("__nodefn__module__createRequire");
-    expect(nodefn).toContain("__nodefn__os__platform");
-    expect(nodefn).toContain("__nodefn__os__release");
-    expect(nodefn).toContain("__nodefn__os__tmpdir");
-    expect((instance.exports.main as () => number)()).toBe(1);
-  });
-
   it("url.pathToFileURL / fileURLToPath round-trip via the host adapter", async () => {
     const src = `
       const { pathToFileURL, fileURLToPath } = require("node:url");

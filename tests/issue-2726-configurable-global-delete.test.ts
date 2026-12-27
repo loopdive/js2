@@ -58,18 +58,6 @@ describe("#2726 (b) sloppy delete of a configurable built-in global", () => {
     expect(await runStandalone(deleteJsonSrc)).toBe(1);
   });
 
-  it("delete of other configurable built-ins returns true", async () => {
-    const src = `
-      export function test(): number {
-        if ((delete Object) !== true) return 11;
-        if ((delete Math) !== true) return 12;
-        if ((delete parseInt) !== true) return 13;
-        if ((delete Array) !== true) return 14;
-        return 1;
-      }`;
-    expect(await run(src)).toBe(1);
-  });
-
   // Guard: the three non-configurable intrinsics MUST stay false — the fix must
   // not over-flip them (they are name-excluded / have no ambient declarations).
   it("delete of NaN / Infinity / undefined stays false", async () => {

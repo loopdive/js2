@@ -85,18 +85,19 @@ let pool: CompilerPool | null = null;
 // ── Compile-timeout retry (#1589) ──────────────────────────────────
 // CI fork-pool contention makes tests show `compile_timeout` when in isolation they pass in <300 ms. Per the #1589 investigation,
 // 95/100 baseline timeouts are this kind of flake. On a `compile_timeout`
-// result, we re-run the test serially with a tighter ceiling. If it
+// result, we re-run the test serially (`retryTimeoutMs`). If it
 // passes, we record `pass` with `retried: true`. If it still times out or
 // fails, we record the (new) failure. A per-shard counter caps retries at
 // MAX_RETRIES_PER_SHARD so a systemically broken pool doesn't add
-// MAX_RETRIES * RETRY_TIMEOUT_MS of wall time.
+// MAX_RETRIES times the ceiling of wall time.
 const MAX_RETRIES_PER_SHARD = 10;
-// #8908 — a worker compiles the Temporal library into every program that
-// names Temporal: 43 s at most beside three other workers, 22 s alone.
-const RETRY_TIMEOUT_MS = 40_000;
 // #7537 — the per-compile ceiling. The single-worker re-check of a watched
 // compile_timeout sets its own (scripts/test262-recheck.sh).
 const COMPILE_TIMEOUT_MS = Number(process.env.TEST262_COMPILE_TIMEOUT_MS) || 120_000;
+// #9837 — a program can need more than a tighter ceiling: `Intl.DateTimeFormat` in a program with a
+// second realm takes 51 s alone, and beside linear memory its first run shares one ceiling with that compile. Linear
+// memory keeps the tighter one: hundreds of its files time out, and each retry would hold up its shard.
+const retryTimeoutMs = ({ target }: Lane): number => (target === "linear" ? 40_000 : COMPILE_TIMEOUT_MS);
 // Mutex (serial Promise chain) — only one retry runs at a time so retries
 // are truly isolated from each other on the fork pool.
 let retryMutex: Promise<void> = Promise.resolve();
@@ -351,7 +352,9 @@ async function runTest262File({
   if (retried) {
     if (poisoned) lane.poisonRetriesUsed++;
     else lane.retriesUsed++;
-    r = await runRetrySerial(() => runSource(`${relPath} [${poisoned ? "poison retry" : "retry"}]`, RETRY_TIMEOUT_MS));
+    r = await runRetrySerial(() =>
+      runSource(`${relPath} [${poisoned ? "poison retry" : "retry"}]`, retryTimeoutMs(lane)),
+    );
   }
 
   let error: string | undefined;

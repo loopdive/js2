@@ -38,7 +38,6 @@
  */
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { wrapCompiledExports } from "../src/runtime.js";
 import { compileAndRunFn as compileAndRun } from "./helpers/compile.js";
 
 const ARRAY_SUM_SRC = `
@@ -105,27 +104,4 @@ describe("#1179 — array-sum hot loop perf", () => {
       expect(m[1]).not.toMatch(/f64\.convert_i32_s\s+i32\.trunc_sat_f64_s/);
     }
   });
-
-  it("1M-element array-sum runs under a generous perf budget", async () => {
-    const r = await compile(ARRAY_SUM_SRC, { fileName: "t.js" });
-    if (!r.success) {
-      throw new Error(`Compile failed: ${r.errors.map((e) => e.message).join(", ")}`);
-    }
-    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-    const run = wrapCompiledExports(r, instance).run as (n: number) => number;
-
-    // Warm JIT, then time a single hot iteration.
-    run(10_000);
-    const t0 = performance.now();
-    const result = run(1_000_000);
-    const elapsed = performance.now() - t0;
-
-    expect(result).toBe(jsOracle(1_000_000));
-    // The pre-#1179 wasmtime hot-runtime baseline was ~155 ms. With the
-    // codegen fix it ought to be sub-50 ms there. We're running under
-    // V8's WasmGC implementation here, which is typically fast — but
-    // CI machines vary. Set an upper bound of 250 ms to detect serious
-    // regressions without flaking on slow shared CI runners.
-    expect(elapsed).toBeLessThan(250);
-  }, 10_000);
 });

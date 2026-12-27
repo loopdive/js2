@@ -35,7 +35,7 @@ export const pageGlobal = (name: string): string => `${B}page_${name}`;
 function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
   if (kind === "method") return `  ${name}(...args) { return run(${operation("call")}, this, ${key}, args); }`;
-  return `  get ${name}() { return ask(${operation("get")}, this.${B}id, ${key}, []); }
+  return `  get ${name}() { return askEmpty(${operation("get")}, this.${B}id, ${key}); }
   set ${name}(value) { assign(this, ${key}, value); }`;
 }
 
@@ -124,7 +124,7 @@ class Tagged {
 /** The numbers of the texts that the page has read. */
 const sentTexts = new Map();
 /** The texts of the current request that get a number once the page has read them, each before its number. */
-let newTexts = [];
+let newTexts;
 let textCount = 0;
 const receivedTexts = [];
 
@@ -136,7 +136,7 @@ function writeText(text) {
   const known = sentTexts.get(text);
   if (known !== undefined) return writeHead(${TAG.knownText}, known);
   if (text.length <= ${KEPT_TEXT.longest} && textCount < ${KEPT_TEXT.most}) {
-    newTexts.push(text, textCount);
+    (newTexts ??= []).push(text, textCount);
     writeHead(${TAG.keptText}, textCount++);
     ${EXCHANGE_CALL}(+text.length);
   } else writeHead(${TAG.text}, text.length);
@@ -265,7 +265,7 @@ const isKept = (target, key) =>
 /** Whether the program gave \`key\` to the object${isExtended ? " or to the class it wrote for it" : ""}. */
 ${isExtended ? ADDED_BY_CLASS : "const isAdded = Object.hasOwn;"}
 
-const askAbout = (operation, target, key) => ask(operation, target.${B}id, key, []);
+const askAbout = (operation, target, key) => askEmpty(operation, target.${B}id, key);
 
 /** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
 const stores = [];
@@ -280,7 +280,7 @@ const traps = {
   set(target, key, value, receiver) {
     const isOfPage = !isKept(target, key) && ((written.get(key) === false && !isOwn(value)) || askAbout(${operation("takes")}, target, key));
     if (!isOfPage) return Reflect.set(target, key, value, receiver);
-    ask(${operation("set")}, target.${B}id, key, [toPage(value)]);
+    askOne(${operation("set")}, target.${B}id, key, toPage(value));
     return true;
   },
   has: (target, key) => (isKept(target, key) ? key in target : askAbout(${operation("has")}, target, key)),
@@ -337,7 +337,10 @@ const functions = [];
 const numbers = new Map();
 
 function run(operation, object, name, args) {
-${when("listeners", LISTENERS.options)}  const value = exchange(operation, object.${B}id, name, args.map(toPage));
+${when("listeners", LISTENERS.options)}  const id = object.${B}id;
+  // Each caller supplies its private rest array. Byte views keep their identity for copy-back.
+  for (let index = 0; index < args.length; index++) args[index] = toPage(args[index]);
+  const value = exchange(operation, id, name, args);
 ${when("bytes", BYTES.written)}  return fromPage(value);
 }
 
@@ -347,8 +350,8 @@ const isOwn = (value) => typeof value === "object" && value !== null && !(value 
 /** An object under a name that the page's object does not have stays the program's own, and the same. */
 function assign(object, name, value) {
   const id = object.${B}id;
-  const isOfPage = id !== undefined && (!isOwn(value) || ask(${operation("takes")}, id, name, []));
-  if (isOfPage) ask(${operation("set")}, id, name, [toPage(value)]);
+  const isOfPage = id !== undefined && (!isOwn(value) || askEmpty(${operation("takes")}, id, name));
+  if (isOfPage) askOne(${operation("set")}, id, name, toPage(value));
   else Object.defineProperty(object, name, { value, writable: true, enumerable: true, configurable: true });
 }
 
@@ -419,12 +422,32 @@ let lastReply = ${REPLY.none};
 
 const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
 
-/** Sends a request and reads the value of its reply, or throws it. */
+/** Convert arguments before starting the request. Conversion can itself call the page. */
+function askEmpty(operation, object, name) {
+  beginRequest(operation, object, name);
+  return fromPage(finishRequest());
+}
+
+function askOne(operation, object, name, value) {
+  beginRequest(operation, object, name);
+  write(value);
+  return fromPage(finishRequest());
+}
+
 function exchange(operation, object, name, values) {
-  if (newTexts.length > 0) newTexts = [];
+  beginRequest(operation, object, name);
+  for (let index = 0; index < values.length; index++) write(values[index]);
+  return finishRequest();
+}
+
+function beginRequest(operation, object, name) {
+  newTexts = undefined;
   ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply));
   writeText(name);
-  for (let index = 0; index < values.length; index++) write(values[index]);
+}
+
+/** Send the request and read the value of its reply, or throw it. */
+function finishRequest() {
   const texts = newTexts;
   lastReply = ${REPLY.lost};
   waiting++;
@@ -432,7 +455,9 @@ function exchange(operation, object, name, values) {
   waiting--;
   // The page may have called the program, whose requests are over.
   lastReply = ${REPLY.lost};
-  for (let index = 0; index < texts.length; index += 2) sentTexts.set(texts[index], texts[index + 1]);
+  if (texts !== undefined) {
+    for (let index = 0; index < texts.length; index += 2) sentTexts.set(texts[index], texts[index + 1]);
+  }
   const value = head === ${TAG.thrown} ? read() : valueFrom(head);
   lastReply = ${REPLY.read};
   if (head === ${TAG.thrown}) throw fromPage(value);
@@ -447,13 +472,13 @@ function ${RUN_REALM_JOBS}() {}
 /** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${CALLED_BY_PAGE}(number) {
   try {
-    const [self, ...args] = ask(${operation("arguments")}, 0, "", []);
+    const [self, ...args] = askEmpty(${operation("arguments")}, 0, "");
     const called = functions[number];
     const answer = ${when("listeners", LISTENERS.called, "called.apply(self, args)")};
     // The page takes no object of the program as an answer.
-    ask(${operation("answer")}, 0, "", [toPage(typeof answer === "object" ? undefined : answer)]);
+    askOne(${operation("answer")}, 0, "", toPage(typeof answer === "object" ? undefined : answer));
   } catch (error) {
-    ask(${operation("throw")}, 0, "", [toPage(error)]);
+    askOne(${operation("throw")}, 0, "", toPage(error));
   } finally {
     if (waiting === 0) ${RUN_REALM_JOBS}();
   }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const OPTIONS = { target: "standalone", skipSemanticDiagnostics: true, deferTopLevelInit: true } as const;
 
@@ -55,7 +56,7 @@ export function over(): number { return count(1, 2, 3, 4); }
     expect(result.errors).toEqual([]);
     const module = new WebAssembly.Module(result.binary);
     if (target === "standalone") expect(WebAssembly.Module.imports(module)).toEqual([]);
-    const instance = new WebAssembly.Instance(module, result.importObject);
+    const { instance } = await instantiateOnWasi(result.binary);
     const exports = instance.exports as {
       under: () => number;
       exact: () => number;

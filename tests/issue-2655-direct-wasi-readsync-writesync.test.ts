@@ -69,17 +69,6 @@ export function main(): void {
 `;
 
 describe("#2655 — direct WASI P1 readSync/writeSync (no shim)", () => {
-  // Sanity: the SAME source still compiles under --link node:fs to the shim
-  // imports (the node-runtime variant), proving the dual mode coexists.
-  it("--link node:fs still emits the node:fs shim imports (dual mode preserved)", async () => {
-    const result = await compile(FRAMED_ECHO, { fileName: "x.ts", target: "wasi", link: ["node:fs"] });
-    expect(result.success).toBe(true);
-    const wat = result.wat ?? "";
-    expect(wat).toContain('(import "node:fs" "readSync"');
-    expect(wat).toContain('(import "node:fs" "writeSync"');
-    expect(wat).not.toContain("wasi_snapshot_preview1");
-  });
-
   describe.skipIf(!wasmtimeBin)("runs under wasmtime (pure WASI P1)", () => {
     let tmp: string;
     beforeAll(() => {

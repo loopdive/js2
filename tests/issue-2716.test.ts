@@ -1,6 +1,7 @@
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // #2716 — The linear backend inlined a `try { … } finally { … }` as
 // try-body-then-finally, so an early `return` / `break` / `continue` in the try
@@ -13,10 +14,6 @@ async function runLinear(src: string): Promise<number> {
   if (!r.success) throw new Error("compile failed: " + (r.errors[0]?.message ?? "unknown"));
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   return (wrapCompiledExports(r, instance) as { test: () => number }).test();
-}
-
-async function compileLinear(src: string) {
-  return compile(src, { target: "linear" });
 }
 
 describe("#2716 linear try/finally runs finally on early exit", () => {
@@ -98,13 +95,13 @@ describe("#2716 linear try/finally runs finally on early exit", () => {
   });
 });
 
-describe("#2716 linear try/finally refuses loudly for finally with its own early exit", () => {
-  it("finally with its own return is rejected (not silently miscompiled)", async () => {
-    const r = await compileLinear(`
-      function f(): number { try { return 1; } finally { return 2; } }
-      export function test(): number { return f(); }
-    `);
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toMatch(/finally/i);
-  });
+describe("#2716 linear try/finally runs finally on early exit", () => {
+  itAnswersAsNode([
+    [
+      "finally with its own return is rejected (not silently miscompiled)",
+      `function f(): number { try { return 1; } finally { return 2; } }
+export function test(): number { return f(); }`,
+      { test: [] },
+    ],
+  ]);
 });

@@ -23,6 +23,7 @@
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
@@ -105,15 +106,6 @@ describe("#2660 S2 — per-fnctor prototype $Object (standalone)", () => {
     ).toBe(1);
   });
 
-  // ── Regression guards: existing working paths stay byte-correct ─────────────
-  it("class fast path Object.create(Foo.prototype) unaffected", async () => {
-    expect(
-      await runStandalone(
-        `class Foo{x:number=5;} export function test():number{ const c:any=Object.create(Foo.prototype); return (c.x===0)?1:0; }`,
-      ),
-    ).toBe(1);
-  });
-
   it("named-variable proto Object.create(p) unaffected", async () => {
     expect(
       await runStandalone(
@@ -125,4 +117,14 @@ describe("#2660 S2 — per-fnctor prototype $Object (standalone)", () => {
   it("typed array .length hot path unaffected", async () => {
     expect(await runStandalone(`export function test():number{ const a:any=[1,2,3]; return a.length; }`)).toBe(3);
   });
+});
+
+describe("#2660 S2 — per-fnctor prototype $Object (standalone)", () => {
+  itAnswersAsNode([
+    [
+      "class fast path Object.create(Foo.prototype) unaffected",
+      "class Foo{x:number=5;} export function test():number{ const c:any=Object.create(Foo.prototype); return (c.x===0)?1:0; }",
+      { test: [] },
+    ],
+  ]);
 });

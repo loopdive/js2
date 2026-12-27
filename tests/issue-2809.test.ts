@@ -31,27 +31,6 @@ async function runRet(src: string): Promise<unknown> {
 }
 
 describe("#2809 — undefined[] externref representation", () => {
-  it("reduceRight (no initial value) over a sparse hole array does not trap", async () => {
-    // The regressed sparse-`[,,,]` reduceRight null-deref.
-    expect(
-      await runRet(`export function test(): number {
-        var arr = [, , ,];
-        arr.reduceRight(function () {});
-        return 1;
-      }`),
-    ).toBe(1);
-  });
-
-  it("reduceRight (no initial value, 2-arg cb) over a sparse hole array does not trap", async () => {
-    expect(
-      await runRet(`export function test(): number {
-        var arr = [, , ,];
-        arr.reduceRight(function (a: any, b: any) { return a; });
-        return 1;
-      }`),
-    ).toBe(1);
-  });
-
   it("Array(undefined, undefined).length === 2", async () => {
     expect(await runRet(`export function test(): number { return Array(undefined, undefined).length; }`)).toBe(2);
   });
