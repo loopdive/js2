@@ -46,16 +46,22 @@ export const tagOf = (value: Holder): string => Object.prototype.toString.call(v
 /** Objects that keep a value under any name. */
 const STORES = new Set(["Storage", "DOMStringMap"]);
 
-/** Whether `holder` has the method `member`, and no property such as `onclick` that holds a function. */
-function hasMethod(holder: Holder, member: string): boolean {
-  let at = holder;
-  while (!Object.hasOwn(at, member)) at = Object.getPrototypeOf(at);
-  return typeof Object.getOwnPropertyDescriptor(at, member)!.value === "function";
+/** Inspect a property without running the getter of the member or of Symbol.toStringTag. */
+function descriptorOf(holder: Holder, key: PropertyKey): PropertyDescriptor | undefined {
+  for (let at: Holder | null = holder; at !== null; at = Object.getPrototypeOf(at)) {
+    const found = Object.getOwnPropertyDescriptor(at, key);
+    if (found) return found;
+  }
+  return undefined;
 }
 
-/** Whether a value written to `member` is the page's. Under a new name or a method's only the program sees it. */
-export const takesValue = (holder: Holder, member: string): boolean =>
-  STORES.has(tagOf(holder)) || (member in holder && !hasMethod(holder, member));
+/** Only shadow a method where an ordinary write can succeed. Let the host invoke setters or reject the write. */
+export function takesValue(holder: Holder, member: string): boolean {
+  const descriptor = descriptorOf(holder, member);
+  if (descriptor && (!descriptor.writable || typeof descriptor.value !== "function")) return true;
+  if (!Object.hasOwn(holder, member) && !Object.isExtensible(holder)) return true;
+  return STORES.has(descriptorOf(holder, Symbol.toStringTag)?.value);
+}
 
 const isBytes = (tag: string): boolean => tag === "ArrayBuffer" || tag === "Uint8Array";
 
