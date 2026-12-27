@@ -4,11 +4,11 @@
 // instruction read/write/keep-alive", consumed by every pass that makes a
 // decision based on effects:
 //
-//   - the emission scheduler (`lower.ts` anchor pass) — may a single-use def
+//   - the emission scheduler (`emission-schedule.ts`) — may a single-use def
 //     be deferred to its use site, or must it anchor at def position?
 //   - dead-code elimination (`passes/dead-code.ts`) — may an unused result's
 //     instruction be dropped?
-//   - the schedule verifier (#2134 slice 2, `verifyEmissionSchedule` below) —
+//   - the schedule verifier (#2134 slice 2, `emission-schedule-check.ts`) —
 //     did the scheduler's output preserve program order for conflicting ops?
 //   - future consumers: the #2135 capability table and the #2856 selector
 //     arms may consult effect facets; neither imports this file's consumers
@@ -78,16 +78,16 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
   return fx;
 }
 
-/** `into` stands for `more` as well from now on. */
-export function addEffects(into: IrEffects, more: IrEffects): void {
-  into.reads = joinMemory(into.reads, more.reads);
-  into.writes = joinMemory(into.writes, more.writes);
-  into.control ||= more.control;
-  into.throws ||= more.throws;
-  into.creates ||= more.creates;
-  into.allSlots ||= more.allSlots;
-  for (const slot of more.readSlots) into.readSlots.add(slot);
-  for (const slot of more.writeSlots) into.writeSlots.add(slot);
+/** Adds to `fx` what `more` does. */
+export function addEffects(fx: IrEffects, more: IrEffects): void {
+  fx.reads = joinMemory(fx.reads, more.reads);
+  fx.writes = joinMemory(fx.writes, more.writes);
+  fx.control ||= more.control;
+  fx.throws ||= more.throws;
+  fx.creates ||= more.creates;
+  fx.allSlots ||= more.allSlots;
+  for (const slot of more.readSlots) fx.readSlots.add(slot);
+  for (const slot of more.writeSlots) fx.writeSlots.add(slot);
 }
 
 /**
@@ -428,113 +428,6 @@ export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
  */
 export function canRunInside(operand: IrEffects, consumer: IrInstr): boolean {
   return !writesMemory(operand) || (consumer.kind !== "vec.get" && consumer.kind !== "vec.set");
-}
-
-// ── #2134 slice 2 — emission-schedule verification ──────────────────────────
-
-/** One program-order violation found in a computed emission schedule. */
-export interface EmissionScheduleViolation {
-  /** Program-order index of the instruction that was moved. */
-  readonly defIndex: number;
-  /** Program-order index of the conflicting instruction it crossed. */
-  readonly pastIndex: number;
-  readonly reason: string;
-}
-
-/**
- * Independent post-hoc check of the scheduler's output (#2134 acceptance
- * criterion 2). The anchor pass in `lower.ts` DECIDES which single-use defs
- * may defer to their use site; this function RE-DERIVES legality from first
- * principles — pairwise over the emitted effectful instructions, not a re-run
- * of the anchor loop — so a bug in the pass cannot hide itself:
- *
- *   For every pair `i < k` (program order) of emitted instructions whose
- *   effects conflict, `i` must execute no later than `k`. Execution point is
- *   `emissionIdx[]`; an equal index means both execute within one lazy tree,
- *   which is legal only when `k`'s tree transitively consumes `i`'s result
- *   (operands execute before their consumer, unless `canRunInside` says that
- *   it reads before them; `i` can never consume `k` — SSA def-before-use).
- *
- * `emissionIdx[i] === Infinity` marks a never-emitted instruction (dead pure
- * value, or a read consumed only by dead chains) — it executes nowhere and
- * constrains nothing. `usesOf` is injected by the caller so this leaf module
- * mirrors the scheduler's exact operand-surface semantics (`collectIrUses`)
- * without importing `lower.ts`.
- */
-export function verifyEmissionSchedule(
-  instrs: readonly IrInstr[],
-  emissionIdx: readonly number[],
-  isLazyAt: readonly boolean[],
-  usesOf: (instr: IrInstr) => readonly IrValueId[],
-  cache: Map<IrInstr, IrEffects> = new Map(),
-): EmissionScheduleViolation[] {
-  const out: EmissionScheduleViolation[] = [];
-  const n = instrs.length;
-
-  // Only emitted, non-pure instructions participate — a pure effect summary
-  // conflicts with nothing (`effectsConflict` is false against it).
-  const effectful: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if (!Number.isFinite(emissionIdx[i])) continue; // never emitted
-    if (!effectsArePure(effectsOf(instrs[i], cache))) effectful.push(i);
-  }
-  if (effectful.length < 2) return out;
-
-  const defIdxOf = new Map<IrValueId, number>();
-  instrs.forEach((instr, i) => {
-    if (instr.result !== null) defIdxOf.set(instr.result, i);
-  });
-  /** Does the lazy tree rooted at `k` transitively consume `target`? */
-  const treeConsumes = (k: number, target: IrValueId): boolean => {
-    const seen = new Set<number>();
-    const stack = [k];
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      if (seen.has(cur)) continue;
-      seen.add(cur);
-      for (const u of usesOf(instrs[cur])) {
-        if (u === target) return true;
-        const d = defIdxOf.get(u);
-        if (d !== undefined && isLazyAt[d]) stack.push(d);
-      }
-    }
-    return false;
-  };
-
-  // (#8962) The earliest execution from each effectful instruction on: past the last one that executes no later than
-  // `i`, every pair keeps program order.
-  const earliest = effectful.map((i) => emissionIdx[i]!);
-  for (let b = earliest.length - 2; b >= 0; b--) earliest[b] = Math.min(earliest[b]!, earliest[b + 1]!);
-
-  for (let a = 0; a < effectful.length; a++) {
-    const i = effectful[a]!;
-    const ei = emissionIdx[i]!;
-    for (let b = a + 1; b < effectful.length && earliest[b]! <= ei; b++) {
-      const k = effectful[b]!;
-      const ek = emissionIdx[k]!;
-      if (ei < ek) continue; // program order preserved
-      const fi = effectsOf(instrs[i]!, cache);
-      if (!effectsConflict(fi, effectsOf(instrs[k]!, cache))) continue;
-      if (ei === ek) {
-        const r = instrs[i]!.result;
-        if (r !== null && treeConsumes(k, r) && canRunInside(fi, instrs[k]!)) continue; // operand-before-consumer
-        out.push({
-          defIndex: i,
-          pastIndex: k,
-          reason:
-            `conflicting ${instrs[i]!.kind}@${i} and ${instrs[k]!.kind}@${k} emitted in the same ` +
-            `tree (idx ${ei}) out of program order`,
-        });
-        continue;
-      }
-      out.push({
-        defIndex: i,
-        pastIndex: k,
-        reason: `deferred ${instrs[i]!.kind}@${i} (emits at ${ei}) crosses conflicting ${instrs[k]!.kind}@${k} (emits at ${ek})`,
-      });
-    }
-  }
-  return out;
 }
 
 /**

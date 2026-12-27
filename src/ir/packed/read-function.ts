@@ -1,26 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forEachBodyInstruction, successorsOf } from "../core/node-questions.js";
-import { collectTerminatorUses, nestedBuffers, type IrBlock, type IrFunction } from "../core/nodes.js";
+import { successorsOf } from "../core/node-questions.js";
+import { collectTerminatorUses, type IrBlock, type IrFunction } from "../core/nodes.js";
 import { readBuffer } from "./buffer-writer.js";
 import type { FixedParts } from "./fixed-parts.js";
-import { PackedFunction, type Room } from "./packed-function.js";
+import { PackedFunction } from "./packed-function.js";
 
 /** (#9853) `fn` as columns of numbers. */
 export function readFunction(fn: IrFunction, parts: FixedParts): PackedFunction {
-  const packed = new PackedFunction(fn, parts, roomFor(fn));
+  // Those inside of others make the columns grow, which is cheaper than counting them first.
+  const rows = fn.blocks.reduce((count, { instrs }) => count + instrs.length, 0);
+  const room = { instructions: rows, operands: rows, buffers: 0, blocks: fn.blocks.length };
+  const packed = new PackedFunction(fn, parts, room);
   for (const block of fn.blocks) readBlock(packed, block);
   return packed;
-}
-
-/** Few instructions have more than two operands, and most functions have many with fewer. */
-function roomFor(fn: IrFunction): Room {
-  let instructions = 0;
-  let buffers = 0;
-  forEachBodyInstruction(fn, (instr) => {
-    instructions++;
-    buffers += nestedBuffers(instr).length;
-  });
-  return { instructions, operands: instructions * 2, buffers, blocks: fn.blocks.length };
 }
 
 function readBlock(packed: PackedFunction, block: IrBlock): void {

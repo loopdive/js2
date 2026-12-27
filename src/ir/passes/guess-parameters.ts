@@ -14,7 +14,7 @@ import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../cor
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
-import { operation } from "../packed/operations.js";
+import { Kind } from "../packed/codes.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { KIND_ORDER } from "../program/dynamic-value-kinds.js";
@@ -40,8 +40,6 @@ import { PackedNewValues } from "./new-values.js";
 
 /** The instructions of the greatest function worth a second version. */
 const MAX_INSTRUCTIONS = 600;
-
-const RAW_CODE = operation("raw.wasm");
 
 type Versions = ReadonlyMap<IrUnitId, Version>;
 
@@ -108,7 +106,7 @@ function canHaveVersions(fn: IrFunction): boolean {
   const packed = readingOf(fn);
   const instructions = packed.inOrder();
   if (instructions.length > MAX_INSTRUCTIONS) return false;
-  for (const instr of instructions) if (packed.operationOf(instr) === RAW_CODE) return false;
+  for (const instr of instructions) if (packed.operationOf(instr) === Kind["raw.wasm"]) return false;
   return true;
 }
 

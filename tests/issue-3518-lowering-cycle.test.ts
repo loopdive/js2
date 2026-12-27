@@ -9,7 +9,6 @@ import { compile } from "../src/index.js";
 import * as compatibility from "../src/ir/lower.js";
 import * as generic from "../src/ir/lower-generic.js";
 import { bufferHasBrLabel } from "../src/ir/core/labels.js";
-import { collectBufferUses } from "../src/ir/lowering/buffer-walks.js";
 import { lowerIrTypeToValType } from "../src/ir/lowering/value-types.js";
 import * as wasm from "../src/ir/backend/wasm-lowering.js";
 import { emitConstInstr } from "../src/ir/backend/wasm-constants.js";
@@ -152,12 +151,11 @@ function resolver(events: string[] = []): IrLowerResolver {
 }
 
 describe("lowering cycle separation", () => {
-  it("forwards all eight public function objects from their owners", () => {
+  it("forwards all seven public function objects from their owners", () => {
     const owners = {
       lowerIrFunctionBody: generic.lowerIrFunctionBody,
       lowerIrTypeToValType,
       bufferHasBrLabel,
-      collectBufferUses,
       wasmValueTypeConverter: wasm.wasmValueTypeConverter,
       projectIrFunctionSignature: wasm.projectIrFunctionSignature,
       lowerIrFunctionToWasm: wasm.lowerIrFunctionToWasm,

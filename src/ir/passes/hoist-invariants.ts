@@ -23,16 +23,13 @@ import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
 import { dropInstruction, rewriteInstructions } from "../packed/edits.js";
-import { operation } from "../packed/operations.js";
+import { Op } from "../packed/codes.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { conditionBuffer } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
-import { effectsIn } from "../packed/row-effects.js";
+import { RowEffects } from "../packed/row-effects.js";
 import { renameDirectOperands } from "./inline-small.js";
 import { flattenChoice, reuseStringBounds } from "./read-flat-strings.js";
-
-/** An unsigned comparison, which is how a string's bound is tested. */
-const IS_BELOW = operation("i32.lt_u");
 
 function zeroOf(type: IrType): IrConst {
   // A string from the skipped arm has no readers. A typed null needs no new allocation site in a stored function.
@@ -48,11 +45,13 @@ export function hoistInvariants(fn: IrFunction, nativeStrings = false): IrFuncti
   const reading = readingOf(fn);
   const rows = reading.inOrder();
   if (!rows.some((instr) => isIrLoop(reading.sources[instr]!))) return fn;
-  // Only the test of a string's bound needs the definitions of the whole function.
+  // Only the test of a string's bound, an unsigned comparison, needs the definitions of the whole function.
   const definitions =
-    nativeStrings && rows.some((instr) => reading.operationOf(instr) === IS_BELOW) ? definitionsOf(fn) : undefined;
+    nativeStrings && rows.some((instr) => reading.operationOf(instr) === Op["i32.lt_u"])
+      ? definitionsOf(fn)
+      : undefined;
   return onPacked(fn, (packed) => {
-    const effects = new Map<number, IrEffects>();
+    const effects = new RowEffects(packed);
     let changed = false;
     // Inner loops first: what leaves one may leave the next one too.
     rewriteInstructions(packed, (instr, out) => {
@@ -130,11 +129,11 @@ class LoopInvariants {
     private readonly packed: PackedFunction,
     private readonly row: number,
     private readonly loop: IrLoop,
-    private readonly effects: Map<number, IrEffects>,
+    private readonly effects: RowEffects,
     private readonly nativeStrings: boolean,
   ) {
     this.scanning = nativeStrings && loop.kind === "for.loop" && !!loop.params?.length;
-    this.written = effectsIn(packed, row, effects);
+    this.written = effects.of(row);
     packed.forEachBuffer(row, (first) =>
       packed.forEach(first, (instr) => {
         const result = packed.result[instr]!;
@@ -156,7 +155,7 @@ class LoopInvariants {
     if (this.moved.size === 0) return false;
     for (const object of this.front) out.push(object);
     packed.mapBuffers(this.row, this.withoutMoved);
-    this.effects.delete(this.row);
+    this.effects.forget(this.row);
     return true;
   }
 
@@ -172,7 +171,7 @@ class LoopInvariants {
         if (isCheap(instr, this.nativeStrings)) this.copyable.add(instr.result!);
         else this.move(instr, row);
       }
-      const own = effectsIn(packed, row, this.effects);
+      const own = this.effects.of(row);
       this.mayHaveLeft ||= own.control || own.throws;
       const canContinue = !this.mayHaveLeft && !writesMemory(own);
       this.certain &&= canContinue;
@@ -211,7 +210,7 @@ class LoopInvariants {
     )
       return true;
     if (!this.mayRunEarly(instr)) return false;
-    const { reads, readSlots } = effectsIn(this.packed, row, this.effects);
+    const { reads, readSlots } = this.effects.of(row);
     const { writes, writeSlots, allSlots } = this.written;
     if (memoryOverlaps(writes, reads) || (readSlots.size > 0 && allSlots)) return false;
     for (const slot of readSlots) if (writeSlots.has(slot)) return false;
@@ -293,7 +292,7 @@ class LoopInvariants {
       else {
         if (packed.sources[row]!.kind === "labeled.block") {
           packed.mapBuffers(row, this.withoutMoved);
-          this.effects.delete(row);
+          this.effects.forget(row);
         }
         out.add(row);
       }

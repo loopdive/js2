@@ -34,8 +34,8 @@ as objects (24 ms) and would cause a reading wherever it does change one.
   changed. `reuseStringBounds` changes the test of a bound in place.
 - **`hoist-invariants.ts`**: a function without a loop is left at once. What moves, and which instruction gives a value,
   are rows. What leaves a loop goes to the buffer around it while that one is written.
-- **`packed/row-effects.ts` (new)**: `effectsIn` tells for a row what `effectsOf` tells for an object. Both add up with
-  `addEffects`, which `effectsOf` had inside.
+- **`packed/row-effects.ts`**: `RowEffects`, which the checks before output brought (issue 9921), tells the effects of a row.
+  `forget` is new: something left the row.
 
 Acceptance: the 805 programs of `scripts/prepared-byte-identity.mts` and Acorn on both backends give the same bytes, and
 the tests of 9120, 9133 and 9906 stay as they are.

@@ -111,7 +111,7 @@ import type { IrUnitId } from "../identity.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { dropInstruction, followed, renameEverywhere, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { operation } from "../packed/operations.js";
+import { Kind } from "../packed/codes.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { BodyCopier, type CopiedCall } from "./copy-body.js";
@@ -126,9 +126,6 @@ import {
   type IntegerTarget,
 } from "../analysis/prepared-integer-contexts.js";
 import type { preparedCallPlan } from "../analysis/prepared-call-plan.js";
-
-const CALL = operation("call");
-const THROW = operation("throw");
 
 const MAX_CALLEE_INSTRS = 10;
 /** For a callee with few calls (#9138), because such a copy is larger than the call it replaces. */
@@ -304,7 +301,7 @@ function placesIn(packed: PackedFunction): Uint8Array {
 function placeBuffer(packed: PackedFunction, first: number, around: number, places: Uint8Array): void {
   let place = around;
   for (let instr = first; instr !== NONE; instr = packed.next[instr]!)
-    if (packed.operationOf(instr) === THROW) place |= Place.throws;
+    if (packed.operationOf(instr) === Kind.throw) place |= Place.throws;
   const nested = (around & ~Place.throws) | Place.nested;
   for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
     places[instr] = place;
@@ -403,7 +400,7 @@ function planCopies(
   const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_RARE_CALLEE_INSTRS);
   let currentSize = originalSize;
   for (const instr of packed.inOrder()) {
-    if (packed.operationOf(instr) !== CALL) continue;
+    if (packed.operationOf(instr) !== Kind.call) continue;
     const original = packed.sources[instr] as IrInstrCall;
     const place = places[instr]!;
     const isHot = sites.isHot(original);

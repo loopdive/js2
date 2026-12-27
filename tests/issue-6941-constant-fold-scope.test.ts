@@ -99,9 +99,8 @@ function mapWrites(fn: IrFunction): number {
 }
 
 it("writes no table for a buffer, however many constants stand in front of it", () => {
-  // The first program gives the operations and the branches their numbers.
+  // The first run gives numbers to the names, types and operations; behind it, only each new constant takes an entry.
   mapWrites(pairs(1));
-  // One entry for each new constant: the numbers of the fixed parts are kept for the next function.
   expect(mapWrites(pairs(50))).toBe(49);
   expect(mapWrites(pairs(400))).toBe(350);
 });
