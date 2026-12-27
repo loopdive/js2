@@ -1,7 +1,8 @@
 ---
 id: 10218
 title: "Run the texts of eval and Function that only run time knows in QuickJS, linked on demand"
-status: in-progress
+status: done
+completed: 2026-12-27
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
@@ -60,4 +61,14 @@ needs a second way: WasmGC, linear memory, WASI and native programs take the sam
 
 ## Result
 
-See `docs/run-time-code.md` for what works and the limits.
+`docs/run-time-code.md` says what works and what the limits are. Measured on 2026-12-27 on this branch:
+
+| What | Result |
+| --- | --- |
+| `export const b = (text) => eval(text)`, WasmGC | 1,773,865 bytes; 1,483,212 with `optimize`; 2,092,847 as a quick build |
+| Eight programs without a run-time text, both targets, against main b8c3063893 | the same bytes, but for one with `Proxy`: 22 to 26 bytes more for the fix below |
+| 20,000 calls across the border, 10,000,000 turns of a loop inside | 1.7 s, 0.5 s |
+| test262 on the IR path: `language/eval-code`, `built-ins/{eval,Function,Reflect/construct}`, `new.target`, subclasses | 999 of 999 |
+
+Also fixed: the fields of a class whose object has a proxy as prototype threw; `getSymbolsInScope` of js2's own checker
+listed only globals.
