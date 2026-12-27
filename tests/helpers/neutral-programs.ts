@@ -40,7 +40,7 @@ export function withNewBodies(mod: NeutralModule): NeutralModule {
 type ColumnStep = (mod: Packed<NeutralModule>) => Packed<NeutralModule>;
 /** `mod` after a pass over code in columns. */
 export const onColumns = (pass: ColumnStep, mod: NeutralModule): NeutralModule =>
-  unpackModule(pass(packModule(mod, false, "neutral")));
+  unpackModule(pass(packModule(mod, true, "neutral")));
 /** Whether the pass answers the module that it gets, with the same code. */
 export function declines(pass: ColumnStep, mod: NeutralModule): boolean {
   const packed = packModule(mod, false, "neutral");

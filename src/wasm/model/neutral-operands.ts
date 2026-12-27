@@ -37,6 +37,7 @@ const VARIED = {
 
 const KNOWLEDGE = {
   "record.new": { marks: ["isTemporary"], apart: ["sourceClosure", "factory", "methodTag"] },
+  "record.set": { apart: ["storedKey"] },
   "sequence.get": ofElement,
   "sequence.get_unsigned": ofElement,
   "sequence.set": ofElement,

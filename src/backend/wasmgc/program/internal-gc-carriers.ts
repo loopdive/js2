@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { forgetCode, seek } from "../../../wasm/physical/code-columns.js";
-import { type Packed, packModule, unpackModule } from "../../../wasm/physical/packed-code.js";
+import { inColumns, type Packed, packModule, unpackModule } from "../../../wasm/physical/packed-code.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -16,13 +16,14 @@ import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
-import { outlineFailureArms, outlineRelationalMissArms, outlineTypeErrorThrows } from "./cold-branches.js";
+import { outlineFailureArms, outlineRelationalMissArms } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
 import { functionValues, keepsTypeIdentities } from "./type-identities.js";
 import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
+import { outlineTypeErrorThrows } from "./type-error-throws.js";
 import { registeredI31Difference } from "./number-projection.js";
 import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile, hasTruthinessProfile } from "./truthiness-profile.js";
@@ -93,14 +94,11 @@ function runPasses<M extends ClosedProjection>(
     liftInvocationContext(closed, targetProfile),
     training,
     (fused, onProject) =>
-      outlineRelationalMissArms(
-        specializeNumberRegions(
-          mod,
-          keepSmallIntegers(mod, outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError)),
-          onProject,
-        ),
-        registeredI31Difference(mod.types),
-      ),
+      inColumns(fused, (packed) => {
+        const cold = outlineTypeErrorThrows(outlineFailureArms(packed), mod.invocationContext?.typeError);
+        const numbers = specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
+        return outlineRelationalMissArms(numbers, registeredI31Difference(mod.types));
+      }),
     compactRecordParentCache,
     targetProfile?.size ? targetProfile : undefined,
     preparedGuardedCallHeat(mod.types),

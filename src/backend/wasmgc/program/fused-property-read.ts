@@ -36,6 +36,7 @@ import { outlineBackwardArrayScans } from "./outline-backward-array-scan.js";
 import { outlineCursorSliceMisses, outlineScannerDispatchMisses } from "./outline-cursor-slice-miss.js";
 import { specializeScopeScanGuards } from "./scope-scan-guards.js";
 import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
+import { inColumns } from "../../../wasm/physical/packed-code.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSite } from "./inline-guarded-methods.js";
@@ -503,7 +504,8 @@ export function fusePropertyReads<
     const proven = inlineHeat && new WeakMap<NeutralInstr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    const complete = specializeArrayReads(outlineBuiltinArms(inlined, builtinIdentity), layout, {
+    const withBuiltins = inColumns(inlined, (packed) => outlineBuiltinArms(packed, builtinIdentity));
+    const complete = specializeArrayReads(withBuiltins, layout, {
       get: slots.get,
       fused: helper,
     });
