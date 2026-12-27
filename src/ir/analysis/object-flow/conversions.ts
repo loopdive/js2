@@ -105,7 +105,8 @@ const HAS_OWN_TEXT: ReadonlySet<unknown> = new Set(["Object.prototype", "Functio
 export class Conversions {
   readonly #roots: Cell;
   readonly #addends: Cell;
-  /** What built-ins get that can also convert what it holds. */
+  /** Those of them that a built-in gets, and those of these that can also convert what it holds. */
+  readonly #given: Cell;
   readonly #unpacked: Cell;
   /** The function that a bound one calls. */
   readonly #targets = new Map<AbstractObject, Known>();
@@ -113,13 +114,16 @@ export class Conversions {
   constructor(private readonly flow: ProgramFlow) {
     this.#roots = new Cell(flow.growth);
     this.#addends = new Cell(flow.growth);
+    this.#given = new Cell(flow.growth);
     this.#unpacked = new Cell(flow.growth);
   }
 
   /** `builtIn`: the path of the built-in function that gets them. */
   add(values: Known, builtIn?: string): void {
     this.#roots.add(values);
-    if (builtIn !== undefined && !LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
+    if (builtIn === undefined) return;
+    this.#given.add(values);
+    if (!LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
   }
 
   /** Each of the functions gives what `target` gives. */
@@ -137,13 +141,13 @@ export class Conversions {
   }
 
   /**
-   * What is converted, with all that a built-in could take out of it: what it holds, and what its functions give.
+   * What is converted, and all that a built-in could take out of what it gets: what that holds, and what its functions
+   * give. (#10050) An operator or a key only calls the conversion methods, and takes out nothing else.
    * `isApart`: leaves out such an object as long as only `+` converts it.
    */
   reached(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
-    const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));
-    for (const object of this.addends) if (!isApart(object)) found.add(object);
-    return this.#withHeld(found);
+    const given = this.#withHeld(new Set(objectsOf(join(this.#given, this.flow.thrown))));
+    return new Set([...this.#becomeText(isApart), ...given]);
   }
 
   /** What each of them holds and what its functions give is among them too. */
@@ -152,8 +156,9 @@ export class Conversions {
   }
 
   /** (#9902) The objects that become text, with those that others among them hold and take theirs from. */
-  #becomeText(): ReadonlySet<AbstractObject> {
-    const found = new Set(objectsOf(join(this.#roots, this.#addends, this.flow.thrown)));
+  #becomeText(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
+    const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));
+    for (const object of this.addends) if (!isApart(object)) found.add(object);
     return closure(found, (object) => (convertsHeld(object) ? heldByChain(object) : NONE));
   }
 
