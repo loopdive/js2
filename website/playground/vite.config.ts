@@ -74,11 +74,16 @@ export default defineConfig(async () => {
       rollupOptions: {
         input: {
           index: resolve(import.meta.dirname, "../index.html"),
+          gettingStarted: resolve(websiteRoot, "getting-started/index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
           pythonScene: resolve(websiteRoot, "demos/python-scene/index.html"),
         },
         output: {
           manualChunks(id) {
+            // Vite's own loader of chunks would otherwise end up in the editor's, and every page would load the editor.
+            if (id.includes("vite/preload-helper")) return "preload";
+            // The website's snippets have the editor without its TypeScript service.
+            if (id.includes("node_modules/monaco-editor/esm/vs/language")) return "monaco-typescript";
             if (id.includes("node_modules/monaco-editor")) return "monaco";
             if (id.includes("node_modules/typescript")) return "typescript";
           },

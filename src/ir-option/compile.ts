@@ -101,12 +101,14 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
 }
 
 /**
- * The checker's errors in the sources `judged` names, as a compile grades them. A name that only the checker
- * misses is none: `setImmediate` is Node's, but here, and the `libraries` of a command bring `process` and WebGPU.
+ * TypeScript's errors in the sources `judged` names, those of types only with `checkTypes` (#9870), as a compile grades
+ * them. A name that only the checker misses is none: `setImmediate` is Node's, but here, and the `libraries` of a
+ * command bring `process` and WebGPU.
  */
 function checkerErrors(
-  { diagnostics, checker }: MultiTypedAST,
+  { diagnostics, syntacticDiagnostics, checker }: MultiTypedAST,
   judged: (source: ts.SourceFile) => boolean,
+  { checkTypes }: CompileOptions,
   libraries: CommandLibraries,
 ): CompileError[] {
   const { system, webgpu } = libraries;
@@ -114,7 +116,7 @@ function checkerErrors(
     missesLibraryName(GLOBAL_LIBRARIES, diagnostic) ||
     (system !== undefined && missesSystem(diagnostic)) ||
     (webgpu !== undefined && missesWebgpu(diagnostic));
-  return diagnostics
+  return (checkTypes ? diagnostics : syntacticDiagnostics)
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && judged(file))
     .filter((diagnostic) => !isServed(diagnostic))
     .map((diagnostic) => errorOf(diagnostic, diagnosticSeverity(diagnostic, checker)));
@@ -138,9 +140,9 @@ const judgesLostTypes = ({ code, file }: CompileError): boolean =>
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
 
 /**
- * (#9363) The errors of a program that is no JavaScript, or undefined. The gates: syntax and types of each TypeScript
- * source, syntax alone of JavaScript. (#9929) That holds for each file of a graph, too, but CommonJS, which may be any
- * file there that is no Module, may return at its top level.
+ * (#9363) The errors of a program that is no JavaScript, or undefined. The gates: the syntax of each source, and with
+ * `checkTypes` (#9870) TypeScript's types. (#9929) CommonJS, which may be any JavaScript file of a graph that is no
+ * Module, may return at its top level.
  */
 function sourceErrors(
   ast: MultiTypedAST,
@@ -151,12 +153,13 @@ function sourceErrors(
   const isLone = isLoneText(program);
   // TypeScript takes every `.cjs` file for a Module.
   const isCommonJs = (source: ts.SourceFile): boolean =>
-    !isLone && (source.fileName.endsWith(".cjs") || !ts.isExternalModule(source));
+    !isLone && isInJavaScriptFile(source) && (source.fileName.endsWith(".cjs") || !ts.isExternalModule(source));
   const fails = (source: ts.SourceFile): boolean =>
-    isTypeScriptSource(source)
+    options.checkTypes && isTypeScriptSource(source)
       ? sourceFailsCompileGates(source, ast, options)
-      : isInJavaScriptFile(source) && sourceFailsToParse(source, ast, options, isCommonJs(source));
-  const failed = new Set(ast.sourceFiles.filter(fails));
+      : sourceFailsToParse(source, ast, options, isCommonJs(source));
+  const judged = (source: ts.SourceFile): boolean => isTypeScriptSource(source) || isInJavaScriptFile(source);
+  const failed = new Set(ast.sourceFiles.filter((source) => judged(source) && fails(source)));
   if (failed.size === 0) return undefined;
   const reported = (source: ts.SourceFile): boolean => failed.has(source) || isTypeScriptSource(source);
   const early = ast.sourceFiles
@@ -164,20 +167,38 @@ function sourceErrors(
     .flatMap((source) =>
       sourceEarlyErrors(source, options, isCommonJs(source)).map((error) => ({ ...error, file: source.fileName })),
     );
-  return [...checkerErrors(ast, reported, libraries), ...early];
+  return [...checkerErrors(ast, reported, options, libraries), ...early];
 }
 
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
+/**
+ * Errors that say nothing about the type of a value: an unknown name or module, a value used where it may be missing,
+ * a case that cannot match, a type used as a value.
+ */
+const NO_WRONG_TYPE = new Set([2304, 2307, 2531, 2532, 2533, 2571, 2580, 2678, 2693, 18046, 18047, 18048, 18049]);
+const isNoWrongType = ({ code }: ts.Diagnostic): boolean => NO_WRONG_TYPE.has(code) || (code >= 7000 && code < 8000);
+
+/** (#9870) Whether TypeScript finds a value of another type than a source declares: then a declared result is a guess. */
+const wrongTypes = ({ diagnostics }: MultiTypedAST): boolean =>
+  diagnostics.some(
+    (found) =>
+      found.category === ts.DiagnosticCategory.Error &&
+      found.file !== undefined &&
+      isTypeScriptSource(found.file) &&
+      !isNoWrongType(found),
+  );
+
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+  const { entryFile, checker, sourceFiles } = ast;
   const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
     ...target,
     localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
   }));
   if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
-  const mayAnswerOther = otherResults(checker, sourceFiles);
+  const mayAnswerOther = wrongTypes(ast) ? () => true : otherResults(checker, sourceFiles);
   return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
 
@@ -469,7 +490,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
-      ...checkerErrors(ast, isTypeScriptSource, libraries).map(undefine),
+      ...checkerErrors(ast, isTypeScriptSource, options, libraries).map(undefine),
       ...lost.map((symbol) => ({
         ...entryRow(
           program.entry,

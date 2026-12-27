@@ -90,6 +90,13 @@ describe("#9929 — syntax errors of imported JavaScript", () => {
     SLOW,
   );
 
+  it("a TypeScript file may not", async () => {
+    const files = { "./main.ts": 'import "./dep.ts"; export const run = () => 1;', "./dep.ts": "let a = 1;\nreturn;" };
+    const { success, errors } = await compileMulti(files, "./main.ts", { ir: true });
+    expect(success).toBe(false);
+    expect(errors).toContainEqual(expect.objectContaining({ file: "./dep.ts", line: 2, severity: "error" }));
+  });
+
   it.each([
     "async function f(a, n, x) { a ? n = await x : 1; }",
     "async function f(a, x) { switch (a) { case await x: } }",

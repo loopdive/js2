@@ -1674,6 +1674,8 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "buffer.value": "checked",
   "buffer.get": "checked",
   "buffer.set": "checked",
+  "buffer.fill": "checked",
+  "buffer.copy": "checked",
   "buffer.matches": "checked",
   "memory.load": "checked",
   "memory.store": "checked",
@@ -2666,6 +2668,8 @@ function verifyInstrTypeRules(
       case "buffer.value":
       case "buffer.get":
       case "buffer.set":
+      case "buffer.fill":
+      case "buffer.copy":
       case "buffer.matches": {
         for (const message of vectorProblems(instr, typeOf)) errors.push({ message, func: func.name, block: blockId });
         break;

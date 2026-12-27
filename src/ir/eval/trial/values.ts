@@ -8,7 +8,10 @@ export const UNKNOWN: unique symbol = Symbol("unknown");
 export type Unknown = typeof UNKNOWN;
 
 export type Primitive = string | number | bigint | boolean | null | undefined;
-export type Value = Primitive | Unknown | List | Obj | Fn | BuiltIn | Bound;
+export type Value = Primitive | Unknown | List | Obj | Regex | Fn | BuiltIn | Bound;
+
+/** The name of a member; the well-known symbols are those of the compiler itself. */
+export type Key = string | symbol;
 
 /** An array. */
 export class List {
@@ -17,10 +20,20 @@ export class List {
 
 /** An object, or the members of a function. */
 export class Obj {
-  readonly members = new Map<string, Value>();
+  readonly members = new Map<Key, Value>();
 
   /** `maker`: the function whose `new` made it. */
   constructor(readonly maker?: Fn) {}
+
+  /** The members whose keys are strings. */
+  named(): [string, Value][] {
+    return [...this.members].flatMap(([key, value]) => (typeof key === "string" ? [[key, value]] : []));
+  }
+}
+
+/** The RegExp of the literal `text`. */
+export class Regex {
+  constructor(readonly text: string) {}
 }
 
 /** A function of the source. */
