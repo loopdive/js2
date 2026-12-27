@@ -70,7 +70,7 @@ describe("#7014 issue-tests gate — crash-safe per-test reduction", () => {
   });
 
   it("the population leaves out the test262 corpus entry points", () => {
-    for (const f of ["test262-chunk1.test.ts", "test262-chunk-dynamic.test.ts", "linear-foo.test.ts"]) {
+    for (const f of ["test262-local-shard1.test.ts", "test262-chunk-dynamic.test.ts", "linear-foo.test.ts"]) {
       expect(ROOT_EXCLUDE.test(f)).toBe(true);
     }
     expect(ROOT_EXCLUDE.test("issue-7014.test.ts")).toBe(false);

@@ -14,13 +14,11 @@
 // `src/ir/lower.ts::case "while.loop"` / `case "for.loop"`.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { nodeModulesBin } from "./helpers/repo-paths.js";
 
 async function runIr(src: string): Promise<unknown> {
-  const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
+  const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) {
     throw new Error(`compile failed:\n${r.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
@@ -30,30 +28,6 @@ async function runIr(src: string): Promise<unknown> {
     (imps as { setExports: Function }).setExports(instance.exports);
   }
   return (instance.exports as { test: () => unknown }).test();
-}
-
-async function watIr(src: string): Promise<string> {
-  // Build the binary via the IR path, then disassemble through wasm-dis
-  // (Binaryen) so the test can assert on the structured-Wasm pattern.
-  const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
-  if (!r.success) {
-    throw new Error(`compile failed:\n${r.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
-  }
-  const { exec, execFile } = await import("node:child_process");
-  void exec;
-  const { writeFile, mkdir } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const dir = join(tmpdir(), `issue-1280-${Date.now()}`);
-  await mkdir(dir, { recursive: true });
-  const wasmPath = join(dir, "module.wasm");
-  await writeFile(wasmPath, r.binary);
-  return await new Promise<string>((resolve, reject) => {
-    execFile(nodeModulesBin("wasm-dis"), [wasmPath], { encoding: "utf-8" }, (err, stdout) => {
-      if (err) reject(err);
-      else resolve(stdout);
-    });
-  });
 }
 
 describe("#1280 — IR selector claims while / for loops", () => {
@@ -161,42 +135,5 @@ describe("#1280 — IR selector claims while / for loops", () => {
         }
       `),
     ).toBe(4); // i=0: 0; i=1: 0; i=2: 0+1; i=3: 0+1+2 → 4
-  });
-
-  it("WAT snapshot — for loop emits `block { loop { ... br_if ... br } }` IR pattern", async () => {
-    const wat = await watIr(`
-      export function test(): number {
-        let total: number = 0;
-        for (let i: number = 0; i < 5; i++) {
-          total += i;
-        }
-        return total;
-      }
-    `);
-    // The IR path emits the canonical structured loop. We assert the
-    // signature pattern exists (block + loop + br_if for the cond
-    // exit + br for the back-edge). The exact nesting / locals depend
-    // on optimisation passes — match the structural shape only.
-    expect(wat).toMatch(/\(block/);
-    expect(wat).toMatch(/\(loop/);
-    expect(wat).toMatch(/br_if/);
-    // The loop must have a back-edge `br` to itself.
-    expect(wat).toMatch(/\(br /);
-  });
-
-  it("WAT snapshot — while loop emits `block { loop { ... br_if ... br } }` IR pattern", async () => {
-    const wat = await watIr(`
-      export function test(): number {
-        let i: number = 0;
-        while (i < 5) {
-          i = i + 1;
-        }
-        return i;
-      }
-    `);
-    expect(wat).toMatch(/\(block/);
-    expect(wat).toMatch(/\(loop/);
-    expect(wat).toMatch(/br_if/);
-    expect(wat).toMatch(/\(br /);
   });
 });

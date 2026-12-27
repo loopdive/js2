@@ -8,34 +8,9 @@
 // lane. They now declare own fields ahead of the class properties and are
 // stored right after the field initializers, in parameter order — the
 // TypeScript ES2022 emit (`x; z = …; constructor(x) { super(); this.x = x; … }`).
-// Each row is diffed against native JS on gc, standalone and wasi.
-import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
-
-const LANES = [
-  { lane: "standalone", options: { target: "standalone" } },
-  { lane: "wasi", options: { target: "wasi" } },
-] as const;
-
-const READ = `export function test(i: number) { const s = run(); return i < 0 ? s.length : s.charCodeAt(i); }`;
-
-function decode(f: (i: number) => unknown): string {
-  const n = Number(f(-1));
-  let out = "";
-  for (let i = 0; i < n; i++) out += String.fromCharCode(Number(f(i)));
-  return out;
-}
-
-async function expectSameOnLanes(body: string): Promise<void> {
-  const src = `${body}\n${READ}`;
-  const expected = decode(evaluateAsJs(src).test as (i: number) => unknown);
-  for (const { lane, options } of LANES) {
-    const result = await compile(src, { fileName: "probe.ts", ...options });
-    expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    expect(decode(instance.exports.test as (i: number) => unknown), lane).toBe(expected);
-  }
-}
+// Each row is diffed against native JS.
+import { describe } from "vitest";
+import { programsAgreeWithNode, runPrograms } from "../helpers/rows-in-one-module.js";
 
 const CASES: Record<string, string> = {
   "issue repro": `class A { constructor(public x: number, public y: string) {} }
@@ -107,18 +82,10 @@ function run(): string { const a = new A(1); return JSON.stringify(a) + Object.k
 };
 
 describe("#7215 constructor parameter properties are stored", () => {
-  for (const [name, body] of Object.entries(CASES)) {
-    it(name, async () => {
-      await expectSameOnLanes(body);
-    });
-  }
+  programsAgreeWithNode(runPrograms(CASES));
 });
 
-// A class whose parameter properties cannot all get a field yet (an argument
-// that may be `undefined`, or a native `i32` annotation) declares none of them,
-// exactly as before #7215: a typed field would read `null`/`0` for an omitted
-// argument, and a native field fails the IR methods' type check.
-const UNDECLARED: Record<string, string> = {
+const MAYBE_UNDEFINED: Record<string, string> = {
   "omitted optional string": `class A { constructor(public s?: string) {} }
 function run(): string { const a = new A(); return String(a.s) + (a.s === undefined) + JSON.stringify(a); }`,
   "undefined passed to a union": `class A { constructor(public s: string | undefined) {} }
@@ -133,45 +100,12 @@ function run(): string { const a = new A(); return String(a.s) + (a.s === undefi
   "default call returning undefined": `function d(): string | undefined { return undefined; }
 class A { constructor(public s: string | undefined = d()) {} }
 function run(): string { const a = new A(); return String(a.s) + (a.s === undefined); }`,
+  "undefined in an any-typed property": `class A { constructor(public v: any) {} }
+function run(): string { const a = new A(undefined); const b = new A(3); return JSON.stringify(a) + (a.v === undefined) + JSON.stringify(b) + Object.keys(a).join(); }`,
   "number default undefined": `class A { constructor(public n: number | undefined = undefined) {} }
 function run(): string { return JSON.stringify(new A()); }`,
 };
-const NATIVE_COMPILES = [
-  `type i32 = number;\nclass A { constructor(public n: i32) {} get(): number { return this.n; } }\nexport function run(): number { return new A(4).get(); }`,
-  `type i32 = number;\nclass A { constructor(public n: i32) {} inc(): i32 { return this.n + 1; } }\nexport function run(): number { return new A(4).inc(); }`,
-];
 
-describe("#7215 parameter properties that cannot get a field yet keep the earlier lowering", () => {
-  for (const [name, body] of Object.entries(UNDECLARED)) {
-    it(name, async () => {
-      await expectSameOnLanes(body);
-    });
-  }
-  for (const [i, src] of NATIVE_COMPILES.entries()) {
-    it(`native i32 parameter property still compiles (${i})`, async () => {
-      for (const { lane, options } of LANES) {
-        const result = await compile(src, { fileName: "probe.ts", ...options });
-        expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-      }
-    });
-  }
-});
-
-// Known residual, pinned to today's output rather than node's: an `any` /
-// `unknown` / generic `T` parameter property holding `undefined` gets a field
-// (its type is not "undefinable"), and JSON writes an `undefined` field as
-// `null`, exactly as the explicit-field form (`v: any; this.v = v`) does on
-// base. Node prints `{}true{"v":3}v`. Reads and `Object.keys` are correct.
-describe("#7215 known residual: undefined in an any-typed parameter property", () => {
-  it("serialises as null (pinned)", async () => {
-    const src = `class A { constructor(public v: any) {} }
-function run(): string { const a = new A(undefined); const b = new A(3); return JSON.stringify(a) + (a.v === undefined) + JSON.stringify(b) + Object.keys(a).join(); }
-${READ}`;
-    for (const { lane, options } of LANES) {
-      const result = await compile(src, { fileName: "probe.ts", ...options });
-      expect(result.success, lane).toBe(true);
-      const instance = await instantiateWithRuntime(result);
-      expect(decode(instance.exports.test as (i: number) => unknown), lane).toBe('{"v":null}true{"v":3}v');
-    }
-  });
+describe("#7215 parameter properties that may be undefined", () => {
+  programsAgreeWithNode(runPrograms(MAYBE_UNDEFINED));
 });

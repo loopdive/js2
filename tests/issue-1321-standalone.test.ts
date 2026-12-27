@@ -19,6 +19,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const FMT_IMPORT_RE = /^number_(toFixed|toPrecision|toExponential)$/;
 
@@ -32,7 +33,7 @@ export function at(i: number): number { return (${expr}).charCodeAt(i); }`;
     .filter((i) => FMT_IMPORT_RE.test(i.name))
     .map((i) => `${i.module}::${i.name}`);
   expect(fmtImports, "no number_to* host import should be emitted in standalone").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   const exports = instance.exports as { len(): number; at(i: number): number };
   const len = exports.len();
   let out = "";

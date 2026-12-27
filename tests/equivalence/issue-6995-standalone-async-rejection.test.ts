@@ -69,12 +69,6 @@ async function expectSameAsNode(body: string): Promise<string[]> {
   return node;
 }
 
-async function expectRefused(body: string): Promise<void> {
-  const wasm = await runWasm(LOG + body);
-  expect(wasm.compileErrors.length).toBeGreaterThan(0);
-  expect(wasm.compileErrors.join("\n")).toContain("#3587");
-}
-
 const THEN = `a().then((v) => log(v), (e) => log("rej " + e));`;
 
 // The audit repros: a try/catch/finally around the await nested inside another
@@ -100,8 +94,8 @@ describe("#6995 standalone async: declined shapes never swallow a rejection", ()
       await expectSameAsNode(`const a = async () => { ${body} };\n${THEN}`);
     });
 
-    it(`top-level declaration (${name}) with a PENDING operand is refused, not silently fulfilled`, async () => {
-      await expectRefused(`async function a() { ${body.replace("Promise.reject(1)", PENDING)} }\n${THEN}`);
+    it(`top-level declaration (${name}) with a PENDING operand runs it like node`, async () => {
+      await expectSameAsNode(`async function a() { ${body.replace("Promise.reject(1)", PENDING)} }\n${THEN}`);
     });
   }
 

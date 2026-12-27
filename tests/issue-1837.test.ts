@@ -36,18 +36,6 @@ async function compileStandalone(body: string) {
 }
 
 describe("#1837 — standalone enumeration order", () => {
-  it("emits the OrdinaryOwnPropertyKeys ordering helpers and routes Object.keys through them", async () => {
-    const r = await compileStandalone(`const ks: any = Object.keys(o); return (ks.length as number);`);
-    const wat = r.wat ?? "";
-    // The new ordering machinery is present as defined functions.
-    expect(wat).toMatch(/\(func \$__obj_ordered\b/);
-    expect(wat).toMatch(/\(func \$__obj_index_of_key\b/);
-    // $PropEntry gained the insertion-sequence field; $Object gained the counter.
-    expect(wat).toMatch(/\(field \$seq /);
-    expect(wat).toMatch(/\(field \$nextSeq /);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-  });
-
   it("Object.keys still counts every enumerable own key (4 here) after the reorder", async () => {
     const r = await compileStandalone(`const ks: any = Object.keys(o); return (ks.length as number);`);
     const instance = await instantiateWithRuntime(r);

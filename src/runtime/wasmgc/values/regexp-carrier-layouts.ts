@@ -6,9 +6,8 @@
  * constant arrays a carrier holds are built by {@link regExpI32ArrayInstrs}.
  */
 import { REGEXP_I32_ARRAY_CHUNK } from "../../contracts/regexp-bytecode.js";
-import type { TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { ArrayTypeDef, StructTypeDef } from "../../../wasm/model/module-records.js";
 
 export const NATIVE_REGEXP_STRUCT_NAME = "__StandaloneRegExp";
 export const REGEXP_FRAME_STRUCT_NAME = "__ReFrame";
@@ -34,22 +33,6 @@ export const RE_FIELD_PROG = 2;
 export const RE_FIELD_CLASS_TABLE = 3;
 export const RE_FIELD_SOURCE = 4;
 export const RE_FIELD_NSCRATCH = 5; // #1959 — scratch slots for PROGRESS guards
-// (#4439) Exported for the reflective `String.prototype.match` body, which must
-// resolve the `g` flag and reset `lastIndex` at RUNTIME — the borrowed form has
-// no regex EXPRESSION for `staticRegExpFlags` to read.
-export const RE_FIELD_LASTINDEX = 6;
-// Keep the legacy f64 slot for the common numeric fast path, but preserve a
-// non-numeric assignment opaquely until g/y exec applies ToLength. This mirrors
-// the host lane's deferred-lastIndex contract without widening every existing
-// numeric reflection site.
-export const RE_FIELD_LASTINDEX_RAW = 7;
-export const RE_FIELD_LASTINDEX_RAW_PRESENT = 8;
-// (#6651 B6) [[Writable]] of the own `lastIndex` data property, inverted so a
-// fresh carrier's default `0` is the spec's `writable: true` (§22.2.3.3). Set
-// only by `Object.defineProperty(re, "lastIndex", {writable: false})`; read by
-// the runtime `[[Set]]` arms in `regexp-lastindex-carrier.ts`. `$`-prefixed so
-// the closed-struct ladders never expose it as a property.
-export const RE_FIELD_LASTINDEX_NONWRITABLE = 9;
 
 /**
  * @param i32ArrayTypeIdx `array (mut i32)`: the program and the class table.
@@ -83,13 +66,6 @@ function nativeRegExpShape<Ref>(i32Array: Ref, source: Ref) {
       { name: "$lastIndexNonWritable", type: { kind: "i32" as const }, mutable: true },
     ],
   };
-}
-
-export function buildNativeRegExpType(i32ArrayTypeIdx: TypeHandle, anyStringTypeIdx: TypeHandle): StructTypeDef {
-  return nativeRegExpShape(
-    { kind: "ref" as const, typeIdx: i32ArrayTypeIdx },
-    { kind: "ref" as const, typeIdx: anyStringTypeIdx },
-  );
 }
 
 export const REGEXP_PREPARED_NAMES_FIELD = 10;
@@ -150,10 +126,6 @@ function regExpFrameShape<Ref>(caps: Ref) {
   };
 }
 
-export function buildRegExpFrameType(i32ArrayTypeIdx: TypeHandle): StructTypeDef {
-  return regExpFrameShape({ kind: "ref" as const, typeIdx: i32ArrayTypeIdx });
-}
-
 export function declareRegExpFrameType(i32ArrayTypeKey: string) {
   const shape = regExpFrameShape({ kind: "ref" as const, typeKey: i32ArrayTypeKey });
   return { ...shape, fields: [...shape.fields, { name: "first", type: { kind: "i32" as const }, mutable: true }] };
@@ -162,10 +134,6 @@ export function declareRegExpFrameType(i32ArrayTypeKey: string) {
 /** The backtrack stack is nullable so a grown stack's tail can stay unallocated. */
 function regExpFrameArrayShape<Ref>(element: Ref) {
   return { kind: "array" as const, name: REGEXP_FRAME_ARRAY_NAME, element, mutable: true };
-}
-
-export function buildRegExpFrameArrayType(frameTypeIdx: TypeHandle): ArrayTypeDef {
-  return regExpFrameArrayShape({ kind: "ref_null" as const, typeIdx: frameTypeIdx });
 }
 
 export function declareRegExpFrameArrayType(frameTypeKey: string) {

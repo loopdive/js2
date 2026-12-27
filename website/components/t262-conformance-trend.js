@@ -51,7 +51,7 @@ const BACKGROUND_LABEL = {
 };
 
 // The JS-host test262 lane's last measurement day. Its frozen snapshot is
-// still published (scripts/preserve-frozen-host-baseline.mjs), but no run
+// still published, but no run
 // after this date measured it, so the background series stops here instead of
 // being carried forward to "now" as if it were still being measured.
 export const T262_HOST_LANE_RETIRED_AT = new Date("2026-10-12T23:59:59Z");
