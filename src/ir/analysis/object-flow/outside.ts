@@ -247,7 +247,7 @@ export class Outside {
   /** The language itself may call the functions, as it does `toString`; what they give stays in the file. */
   callUnseen(functions: Known, key: Key): void {
     for (const object of objectsOf(functions)) {
-      if (object.isBuiltIn || !object.code) continue;
+      if (!object.code) continue;
       this.#give(object, this.#unseen, () => this.#unseen.add(object));
       if (!CONVERSIONS.has(key)) this.#give(object, this.#unspelled, () => this.#unspelled.add(object));
     }
@@ -268,7 +268,12 @@ export class Outside {
     runEach(this.#unseen, (object) => {
       const self = holdersOf(object) ?? this.anything;
       if (!this.#unspelled.has(object) && !self.open && !objectsOf(self).some(canConvert)) return;
-      this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
+      // `toJSON: Date.prototype.toJSON` calls `toISOString`, another method of the object.
+      if (object.isBuiltIn) return this.handOut(self);
+      const result = object.code!.call(self, { listed: [], more: this.anything }, this.source);
+      // What `exec` gives is taken apart by the built-in methods of a regular expression.
+      if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
+      else this.touch(result);
     });
     runEach(this.#exported, (object) =>
       this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.anything), this.source)),
@@ -352,3 +357,5 @@ export class Outside {
     };
   }
 }
+
+const isOfRegExp = ({ origin }: AbstractObject): boolean => origin.at === "RegExp.prototype";

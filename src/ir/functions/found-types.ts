@@ -10,7 +10,7 @@ import { ts } from "../../ts-api.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
 import { onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
-import { isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
+import { isNothing, isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
@@ -87,15 +87,42 @@ export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker
     const { types } = flow.expression(node);
     if (!types.has("bigint")) return false;
     if (isToNumericOperation(node)) return types.size === 1;
-    const operands = handedOnOperands(node);
-    if (operands.length > 0) return operands.some(givesOwnBigInt);
-    const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
-    return !declaration || holdsOwnBigInt(declaration);
+    return handsOn(node, givesOwnBigInt, holdsOwnBigInt);
   });
+  /**
+   * (#9987) Whether the expression may give anything but a number, or would: an operand that only throws leaves the flow
+   * with nothing.
+   */
+  const givesOther = solved((expression: ts.Expression): boolean => {
+    const node = skipOuterExpressions(expression);
+    const known = flow.expression(node);
+    if (!isNothing(known)) return !onlyHolds(known, isNumber);
+    return !isToNumericOperation(node) && handsOn(node, givesOther, holdsOther);
+  });
+  const holdsOther = (declaration: ts.Declaration): boolean => {
+    if (!ts.isVariableDeclaration(declaration)) return true;
+    const known = flow.declared(declaration);
+    if (!isNothing(known)) return !onlyHolds(known, isNumber);
+    return !declaration.initializer || givesOther(declaration.initializer);
+  };
+  /** Whether `gives` holds for an operand that is the value of `node`, or `holds` for the variable that it reads. */
+  const handsOn = (
+    node: ts.Expression,
+    gives: (operand: ts.Expression) => boolean,
+    holds: (declaration: ts.Declaration) => boolean,
+  ): boolean => {
+    const operands = handedOnOperands(node);
+    if (operands.length > 0) return operands.some(gives);
+    const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
+    return !declaration || holds(declaration);
+  };
   return {
-    ofValue: (node) => oneType(flow.expression(node), givesUndefined(node), givesOwnBigInt(node)),
+    ofValue: (node) =>
+      givesOther(node) ? oneType(flow.expression(node), givesUndefined(node), givesOwnBigInt(node)) : "number",
     ofDeclaration: (declaration) =>
-      oneType(flow.declared(declaration), startsUndefined(declaration), holdsOwnBigInt(declaration)),
+      holdsOther(declaration)
+        ? oneType(flow.declared(declaration), startsUndefined(declaration), holdsOwnBigInt(declaration))
+        : "number",
     ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), answersUndefined(fn), true) : undefined),
   };
 }
