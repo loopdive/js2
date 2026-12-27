@@ -16,7 +16,7 @@ import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/mod
 import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import type { AllocatingCode } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
-import { call, get, I32, i64, op, set, when, writeGlobal } from "./emit.js";
+import { call, get, I32, i64, op, set, tee, when, writeGlobal } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import { type FieldOfLocal, keyOfField, type LoopFields } from "./loop-fields.js";
@@ -310,12 +310,10 @@ class FunctionLowering implements FunctionLocals {
     if (instr.op === "f64.reinterpret_i64")
       return [...canonicalNan(this.#module.types.encoding, this.scratch("i64")), instr];
     if (instr.op !== "f64.promote_f32") return [instr];
-    return [
-      instr,
-      op("i64.reinterpret_f64"),
-      ...canonicalNan(this.#module.types.encoding, this.scratch("i64")),
-      op("f64.reinterpret_i64"),
-    ];
+    const number = this.scratch("f64");
+    // (#10028) Two instructions of an f64 instead of ten of its bits, in each pass of a loop over a Float32Array.
+    const isNumber = [get(number), get(number), op("f64.eq")];
+    return [instr, tee(number), { op: "f64.const", value: NaN }, ...isNumber, op("select")];
   }
 
   #plain(instr: PlainInstr, stack: OperandStack): boolean {
