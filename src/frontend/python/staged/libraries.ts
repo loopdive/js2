@@ -8,6 +8,8 @@ export interface StagedLibrary {
   readonly modules: ReadonlyMap<string, string>;
   /** What its modules ask of `_kernels` besides the memory, in the C that `src/frontend/c` translates. */
   readonly kernels?: string;
+  /** The same for `_webgpu`, which a program can use that is compiled for it. */
+  readonly webgpuKernels?: string;
 }
 
 const LIBRARIES: readonly StagedLibrary[] = [STANDARD, TORCH];

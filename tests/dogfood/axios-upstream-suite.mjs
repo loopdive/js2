@@ -76,7 +76,13 @@ export async function runHarness({ quiet = false } = {}) {
       packageSetup.root,
     );
     const source = `${UPSTREAM_TEST_SHIM}\n${transformed}\n${UPSTREAM_TEST_EXPORTS}`;
-    const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
+    // Axios runs tests/unit in Node. The pinned estimator uses Buffer for its input and expected byte count.
+    const result = await compileAndRunUpstreamModule({
+      generatedPath,
+      source,
+      timeoutMs: 240_000,
+      workerEnv: suite.pin.nodePlatformFiles.includes(file) ? { DOGFOOD_PLATFORM: "node" } : undefined,
+    });
     runs.push({ file, result });
     log(
       `[dogfood] ${file}: ${result.native.statuses.filter(Boolean).length}/${result.native.count} native; ` +

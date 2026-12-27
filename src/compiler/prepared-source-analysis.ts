@@ -29,7 +29,7 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
       const isScript = goal.isScript ?? !ts.isExternalModule(entry);
       const exports = createModuleExports(checker, sourceFiles);
       const whole = programTypes({ sourceFiles, entry, isScript, guardsKeys }, checker, exports);
-      if (whole?.handsOutVariable(source) === false) return whole.types;
+      if (whole?.hasLayouts && !whole.handsOutVariable(source)) return whole.types;
     }
     return declaredFlow(source, checker, { isScript: source === entry ? goal.isScript : undefined, guardsKeys });
   };

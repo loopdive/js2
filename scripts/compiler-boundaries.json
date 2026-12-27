@@ -183,6 +183,7 @@
         "src/ir/analysis/slot-ssa.ts",
         "src/ir/analysis/inline-cfg.ts",
         "src/ir/analysis/prepared-call-effects.ts",
+        "src/ir/analysis/program-effects.ts",
         "src/ir/analysis/prepared-integer-contexts.ts",
         "src/ir/analysis/prepared-trial-cost.ts",
         "src/ir/analysis/prepared-call-frequency.ts",
@@ -10064,6 +10065,22 @@
       "destination": "compiler",
       "owner": "9482",
       "nextBoundary": "The libraries compiled as one for quick builds (#9482); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/compiler/node-image.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9294",
+      "nextBoundary": "Node's modules compiled as one for quick builds (#9294); moves with library-image.ts."
+    },
+    {
+      "path": "src/compiler/node-image-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9294",
+      "nextBoundary": "The text of node-image.ts (#9294), apart because only the build of the library needs it; moves with it."
     },
     {
       "path": "src/compiler/timer-libraries.ts",
