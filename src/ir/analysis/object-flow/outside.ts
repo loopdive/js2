@@ -22,6 +22,7 @@ import {
   open,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import {
   AbstractObject,
@@ -42,7 +43,7 @@ import { Fact } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { handedTo, reachable, sharedPart } from "./provenance.js";
 
-const fromOutside = (at: ts.Node): Known => open("value from outside the file", at, From.given);
+const fromOutside = (at: ts.Node): Known => open(Reason.unseenCaller, at, From.given);
 
 /**
  * What the language looks up by name on objects that it did not get for that purpose, such as `Object.prototype`. Any
@@ -142,7 +143,7 @@ export class Outside {
     // It calls a function by itself with any `this`, and not only as a method.
     for (const object of objectsOf(argumentsFrom(args, 0)))
       if (object.code) this.handOut(only(object), join(this.anything, this.#plainThis(object)));
-    this.flow.thrown.add(open("error from outside the file", this.source, From.given));
+    this.flow.thrown.add(open(Reason.caught, this.source, From.given));
   }
 
   /** What an audit takes `this` for in a call without an object. */

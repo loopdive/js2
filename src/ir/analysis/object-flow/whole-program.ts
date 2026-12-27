@@ -6,6 +6,7 @@
  */
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
@@ -91,6 +92,19 @@ function lastRun(
   return found;
 }
 
+/** (#9864) The types for a report, which wants them also where neither a layout nor a shorter program comes of them. */
+export const reportedTypes = (
+  { sourceFiles, entry, isScript, guardsKeys = false }: WholeProgram,
+  checker: ts.TypeChecker,
+  exports: ModuleExports,
+): KnownTypes | undefined =>
+  lastRun(
+    { sources: ownSources(sourceFiles), sourceFiles, entry, isScript, guardsKeys },
+    checker,
+    exports,
+    new GivenUp(),
+  )?.types;
+
 const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean =>
   one.length === other.length && one.every((item, index) => item === other[index]);
 
@@ -101,7 +115,7 @@ const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean
  */
 function mayHaveLayouts(source: ts.SourceFile, checker: ts.TypeChecker, prefer: BuildPreference | undefined): boolean {
   const { optimizes } = buildLimits(prefer);
-  return contains(source, (node) =>
+  return anyNode(source, (node) =>
     api.isNewExpression(node)
       ? !isGlobalName(node.expression, source, checker)
       : optimizes && isPlainLiteral(node) && !runsOnce(node),
@@ -120,9 +134,6 @@ function hasLongFunctions(source: ts.SourceFile): boolean {
   };
   return (source.flags & api.NodeFlags.JavaScriptFile) !== 0 && isLong(source);
 }
-
-const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
-  isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
 
 /** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
 const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
