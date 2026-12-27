@@ -3,7 +3,8 @@
  * (#9600) The functions a program's sites share per property name: a method's call whose name a built-in has too
  * (`list.slice(from, to)`, one function per argument count), and a named member's read off a receiver that is no
  * ordinary object. A site holds every kind its receiver may have, and a call each built-in's algorithm, which was
- * most of a large bundle's code. `objects/shared-names.ts` says from how many uses of a name on.
+ * most of a large bundle's code. `objects/shared-names.ts` says from how many uses of a name on. (#10031) A call through a
+ * value that is probably a built-in method (`has.call(object, key)`) always has one: `analysis/borrowed-methods.ts`.
  */
 import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
@@ -16,6 +17,7 @@ import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 /** The parameters of each access's functions, before a call's arguments. */
 const PARAMETERS = {
   call: ["receiver", "callee"],
+  borrowed: ["receiver", "callee"],
   read: ["receiver"],
 } as const;
 
@@ -26,7 +28,7 @@ export interface NamedAccess {
   readonly arity?: number;
 }
 
-const HELPER = /^__ir_named_(call|read):(\d+):(.*)$/s;
+const HELPER = /^__ir_named_(call|borrowed|read):(\d+):(.*)$/s;
 
 /** The call at the site `instr` of the shared function of `access` on `args`, into `result`. */
 export const sharedNamedCall = (
