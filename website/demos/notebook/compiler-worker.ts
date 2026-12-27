@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** js2 in a thread of its own, so that the page answers while it compiles. */
 import { compileMulti, type CompileOptions, type CompileResult } from "../../../src/index.js";
-import { loadLibFiles } from "../../playground/lib-loader.js";
 
 export interface CompileRequest {
   readonly files: Readonly<Record<string, string>>;
@@ -12,8 +11,6 @@ export interface CompileRequest {
 export type CompileAnswer =
   | { readonly result: CompileResult; readonly milliseconds: number }
   | { readonly failure: string };
-
-loadLibFiles();
 
 self.addEventListener("message", async ({ data }: MessageEvent<CompileRequest>) => {
   const start = performance.now();
