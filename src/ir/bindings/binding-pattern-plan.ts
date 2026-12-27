@@ -10,7 +10,6 @@
 //     (`literal-pattern-plan.ts`).
 
 import { ts } from "../../ts-api.js";
-import { collectPatternBindingNames } from "../analysis/ast-scope.js";
 
 /** A destructuring declaration: its name is a binding pattern. */
 export type PatternDeclaration = ts.VariableDeclaration & { readonly name: ts.BindingPattern };
@@ -104,18 +103,6 @@ export function planElementReads(pattern: ts.ArrayBindingPattern): SourceReadPla
 /** The typed readers' plan of `pattern`: its keys or its indices. */
 export const planFlatPatternReads = (pattern: ts.BindingPattern): SourceReadPlan<string | number> | null =>
   ts.isObjectBindingPattern(pattern) ? planPropertyReads(pattern) : planElementReads(pattern);
-
-/**
- * A flat pattern the typed readers lower as one `object.get` / `vec.get` per
- * leaf: identifier leaves (no default, rest or nesting), at least one element,
- * no leaf bound twice or already in `scope`.
- */
-export function isPhase1BindingPattern(pattern: ts.BindingPattern, scope: ReadonlySet<string>): boolean {
-  if (pattern.elements.length === 0) return false;
-  if (planFlatPatternReads(pattern) === null) return false;
-  const names = [...collectPatternBindingNames(pattern)];
-  return new Set(names).size === names.length && !names.some((name) => scope.has(name));
-}
 
 function planFlatReads<Read>(
   pattern: ts.BindingPattern,

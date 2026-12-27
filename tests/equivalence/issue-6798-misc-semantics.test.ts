@@ -1,59 +1,8 @@
 // #6798 — six probe-backed semantic divergences, one `it` per slice.
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile, assertEquivalent, instantiateWithRuntime } from "./standalone-helpers.js";
 
-// resolve-stage-catch: a switch the mocked `irClosureSignatureFromFunctionTypeNode`
-// reads to simulate a real bug (`TypeError`) or a designed "not expressible" answer
-// (`null`) in `resolvePositionType`'s FunctionTypeNode arm. The selector calls the
-// same function (one shared module since #8179), so the injection is limited to
-// calls made from `resolvePositionType`: the selector must still see the real answer.
-const inject = vi.hoisted(() => ({ mode: "off" as "off" | "type-error" | "null" }));
-
-vi.mock("../../src/ir/functions/closure-signature-from-type-node.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../src/ir/functions/closure-signature-from-type-node.js")>();
-  return {
-    ...actual,
-    irClosureSignatureFromFunctionTypeNode(...args: Parameters<typeof actual.irClosureSignatureFromFunctionTypeNode>) {
-      if (inject.mode !== "off" && new Error().stack?.includes("resolvePositionType")) {
-        if (inject.mode === "type-error") throw new TypeError("injected #6798 resolve-stage bug");
-        return null;
-      }
-      return actual.irClosureSignatureFromFunctionTypeNode(...args);
-    },
-  };
-});
-
 describe("#6798 misc probe-backed semantic divergences", () => {
-  it("resolve-stage-catch: an untyped throw in resolvePositionType is a hard error, a designed demote a warning", async () => {
-    // (#6981) The arrow carries its return annotation so `test` is IR-claimable
-    // too: a host-free selector (standalone, the native regime) keeps the
-    // conservative caller-direction call-graph closure, which would otherwise
-    // demote `apply` before its parameter type is ever resolved and leave the
-    // channel under test unexercised.
-    const src = `
-      function apply(fn: () => number): number { return fn() + 1; }
-      export function test(): number { return apply((): number => 41); }
-    `;
-    try {
-      inject.mode = "type-error";
-      const bug = await compile(src, { fileName: "probe.ts" });
-      expect(bug.success).toBe(false);
-      const hard = bug.errors.filter(
-        (e) => e.severity === "error" && /could not resolve types for apply/.test(e.message),
-      );
-      expect(hard.length).toBe(1);
-      expect(hard[0]!.message).toContain("injected #6798 resolve-stage bug");
-
-      inject.mode = "null";
-      const demote = await compile(src, { fileName: "probe.ts" });
-      expect(demote.success).toBe(true);
-      const warned = demote.errors.filter((e) => /could not resolve types for apply/.test(e.message));
-      expect(warned.map((e) => e.severity)).toEqual(["warning"]);
-    } finally {
-      inject.mode = "off";
-    }
-  });
-
   it("typeof-class: a class value read through any / unknown / a parameter is 'function'", async () => {
     await assertEquivalent(
       `

@@ -4,6 +4,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import { holdsNodeLibrary } from "../compiler/console-library.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
 import { DEFERRING_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
+import { intlLibrary } from "../compiler/intl-library.js";
 import { CONSOLE_IMAGE, INTL_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
 import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
 import { obtainableGlobals } from "../compiler/run-time-names.js";
@@ -24,7 +25,12 @@ const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): bo
 /** The smallest image that holds the libraries a program needs, if any, or prints its objects. */
 function imageFor(ast: MultiTypedAST): LibraryImageSource | undefined {
   const { sourceFiles, checker, entryFile } = ast;
-  const { sources } = demandedLibraries(suppliesOf({}, ast, [], false), ast, !ts.isExternalModule(entryFile), []);
+  const { sources } = demandedLibraries(
+    suppliesOf({}, intlLibrary(ast, []), false),
+    ast,
+    !ts.isExternalModule(entryFile),
+    [],
+  );
   if (sources.length === 0) return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
   if (hidesTimers(ownSources(ast), checker)) return undefined;
   return [WEB_IMAGE, INTL_IMAGE].find(({ holds }) => sources.every(({ library }) => holds.includes(library.name)));

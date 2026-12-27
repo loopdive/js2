@@ -33,7 +33,7 @@ export function foldIntoArms(fn: IrFunction): IrFunction {
 
 class ArmFolding {
   private readonly defs: Map<IrValueId, IrInstr>;
-  private readonly useCounts: ReadonlyMap<IrValueId, number>;
+  private readonly useCounts: Uint32Array;
   private readonly effects = new Map<IrInstr, IrEffects>();
   private valueCount: number;
 
@@ -82,7 +82,7 @@ class ArmFolding {
 
   /** The branch in `before` that gives `operand` to its one user, if it can run right before that. */
   private branchOf(operand: IrValueId, before: readonly IrInstr[]): IrInstrIf | undefined {
-    return this.useCounts.get(operand) === 1 ? movableBranch(operand, before, this.effects) : undefined;
+    return this.useCounts[operand] === 1 ? movableBranch(operand, before, this.effects) : undefined;
   }
 
   /** The branches that give `operator` its other operands, if nobody notices where they do not run. */

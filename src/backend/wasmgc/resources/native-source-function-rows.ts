@@ -6,7 +6,10 @@ import {
   buildSourceObjectInheritsDefinition,
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
-import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  buildBuiltInNameDefinition,
+  hasSourceClosureLayout,
+} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildLinkConstructorHeritageDefinition,
   buildSourceFunctionIsConstructorDefinition,
@@ -60,6 +63,12 @@ export function sourceFunctionRows(
     "js.object.source-text": {
       signature: { params: [EXTERNREF], results: [EXTERNREF] },
       body: (d, tx) => sourceTextBody(nativeBuiltinFunctionOperands(tx, d.kernel), sourceBag(d, tx), false),
+    },
+    // (#9741) The name a built-in function was made with, which a store to its `name` keeps; null for any other value.
+    "js.object.built-in-name": {
+      signature: { params: [EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) =>
+        buildBuiltInNameDefinition(nativeBuiltinFunctionOperands(tx, kernel), kernel.functions.initialName.handle),
     },
     "js.object.link-function-prototype": {
       signature: { params: [EXTERNREF], results: [] },

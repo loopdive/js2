@@ -6,6 +6,8 @@ import { laneOptions } from "./backend-parity.js";
 import type { Backend } from "./neutral-programs.js";
 import { yieldToRpc } from "./prepared-compile-after-rpc.js";
 
+export type { Backend };
+
 /** Compiles `source` on the Prepared path and runs it, as test262 does where its exceptions have a kind. */
 export async function buildNumberProgram(source: string, backend: Backend, exceptionKindExport = false) {
   await yieldToRpc();
@@ -19,9 +21,11 @@ export async function buildNumberProgram(source: string, backend: Backend, excep
   if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
   (exports.__module_init as (() => void) | undefined)?.();
+  const run = exports.run as () => number;
   // Only a realm that makes a typed array or an array has its methods.
   return {
-    value: (exports.run as () => number)(),
+    run,
+    value: run(),
     bytes: result.binary.length,
     realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
     // A store into an object.

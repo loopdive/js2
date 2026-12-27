@@ -50,9 +50,9 @@ describe("#9222 writes of a global function's name", () => {
 });
 
 describe("#9222 an invalid eval text in a module", () => {
-  const thrown = async (call: string): Promise<unknown> => {
-    const source = `let name = 0; try { ${call}; } catch (e) { name = e instanceof SyntaxError ? 1 : 2; } export { name };`;
-    const result = await compile(`${source}\nexport function answer() { return name; }`, {
+  const throwsSyntaxError = async (call: string): Promise<void> => {
+    const source = `let name = 0; try { ${call}; } catch (e) { name = e instanceof SyntaxError ? 1 : 2; } if (name !== 1) throw new Error("" + name); export {};`;
+    const result = await compile(source, {
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       target: "standalone",
       allowJs: true,
@@ -64,8 +64,7 @@ describe("#9222 an invalid eval text in a module", () => {
     expect(result.errors.filter(({ severity }) => severity !== "warning").map(({ message }) => message)).toEqual([]);
     const exports = instantiatePreparedArtifact(result).instance.exports as Record<string, () => unknown>;
     exports.__module_init!();
-    return exports.answer!();
   };
   for (const call of ['eval("export default 1")', "(0, eval)(\"import v from './x.js'\")", 'eval("import.meta")'])
-    it(call, async () => expect(await thrown(call)).toBe(1), 120_000);
+    it(call, () => throwsSyntaxError(call), 120_000);
 });

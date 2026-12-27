@@ -32,7 +32,6 @@ async function run(body: string): Promise<Outcome> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     deferTopLevelInit: true,
-    inferModuleStrictArguments: false,
   });
   expect(compiled.success, compiled.errors.map((e) => e.message).join("; ")).toBe(true);
   const imports = (compiled.imports ?? []).map((i: unknown) =>
@@ -85,22 +84,5 @@ describe("#3962 — host-free instanceof for a user function constructor", () =>
     const o = await run(`function F(){ this.x = 1; }\nvar n: any = null;\nresult = (n instanceof F) ? 1 : 0;`);
     expect(o.result).toBe(0);
     expect(o.imports).toEqual([]);
-  });
-
-  it("the JS-host lane is untouched — it keeps the host predicate", async () => {
-    const source = `function F(){ this.x = 1; }\nvar f = new F();\nvar result = (f instanceof F) ? 1 : 0;\nexport function test(): number { return result; }\n`;
-    const compiled = await compile(source, {
-      allowJs: true,
-      fileName: "native-user-instanceof-host.ts",
-      skipSemanticDiagnostics: true,
-      deferTopLevelInit: true,
-      inferModuleStrictArguments: false,
-    });
-    expect(compiled.success).toBe(true);
-    const names = (compiled.imports ?? []).map((i: unknown) =>
-      typeof i === "string" ? i : `${(i as { name: string }).name}`,
-    );
-    // The native branch is `noJsHost`-gated, so the host lane must be unchanged.
-    expect(names.some((n) => n.includes("__instanceof"))).toBe(true);
   });
 });

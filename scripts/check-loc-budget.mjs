@@ -6,8 +6,8 @@
 // ---------------
 // Splitting the codegen god-files never sticks: every past split regrew because
 // nothing structurally stops new code from landing in the biggest file.
-// `src/codegen/index.ts` went 14,344 (#1013 split, Apr 10) → 6,368 (#1172 audit,
-// Apr 25) → 16,565 (Jul 9). In the 12 days to 2026-07-09 four files absorbed
+// The old compiler's `src/codegen/index.ts` went 14,344 (#1013 split, Apr 10) →
+// 6,368 (#1172 audit, Apr 25) → 16,565 (Jul 9). In the 12 days to 2026-07-09 four files absorbed
 // +7.1k LOC. See plan/log/compiler-consolidation-plan.md §1.2.
 //
 // CHANGE-SCOPED AND SELF-CONTAINED (merge-queue AND merge-conflict safe).
@@ -20,7 +20,7 @@
 // per-PR `--update` bump: because that bump was a whole-tree snapshot, every
 // merge to main re-conflicted every open PR on the one shared file (the churn
 // that held the #2835 stack — 4 re-merges for a +12 LOC PR). The baseline is
-// refreshed post-merge on main only (promote-baseline / baseline-summary-sync
+// refreshed post-merge on main only (baseline-summary-sync
 // are the sole writers) and serves the `--all` audit plus the no-git fallback.
 //
 //   - FAILS when the change-set grows a file that was over the threshold at
@@ -173,7 +173,7 @@ function failWith({ regrown, newGiants, totalNote }) {
       `\`loc-budget-allow:\` key in the YAML frontmatter of this PR's own issue\n` +
       `file (any plan/issues/*.md the PR adds or modifies), e.g.\n\n` +
       `  loc-budget-allow:\n` +
-      `    - src/codegen/expressions/calls.ts\n\n` +
+      `    - src/ir/from-ast.ts\n\n` +
       `Do NOT commit changes to scripts/loc-budget-baseline.json in a PR — the\n` +
       `baseline is refreshed post-merge on main only (#3131; the per-PR bump\n` +
       `made every open PR merge-conflict on that file).\n`,
@@ -243,7 +243,7 @@ function gateScoped(measured, base, how, mode) {
 /**
  * Legacy whole-tree gate against the committed baseline — used by `--all`
  * and when no git base is resolvable at all. The baseline is kept fresh by
- * the post-merge writers (promote-baseline / baseline-summary-sync).
+ * the post-merge writer (baseline-summary-sync).
  */
 function gateLegacy(measured, mode, auditAll) {
   const baseline = loadBaseline();
