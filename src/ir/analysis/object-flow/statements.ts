@@ -5,7 +5,7 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isGlobalObject } from "./built-ins.js";
 import type { Evaluation } from "./evaluation.js";
-import { join, type Known, objectsOf, STRING, UNDEFINED } from "./known.js";
+import { join, type Known, objectsOf, open, STRING, UNDEFINED } from "./known.js";
 import { enumerated, listedNames } from "./listed-names.js";
 import type { Key } from "./objects.js";
 import { storeWhereMissing } from "./store-where-missing.js";

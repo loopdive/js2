@@ -39,6 +39,8 @@ import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { exportTypes } from "./export-types.js";
 import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupported } from "./options.js";
+import { requestedOptimization } from "../optimize.js";
+import { optimizedLibrary } from "./compiled-library-store.js";
 import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -344,6 +346,18 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
   return JSON.stringify(map);
 }
 
+const WHOLE_ANYWAY =
+  "This program is one file: it needs none of js2's compiled libraries, or cannot be on one (docs/cli.md, --library-link).";
+
+/** The library beside a program, optimized as the program is. */
+async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
+  const requested = requestedOptimization(options);
+  if (!requested || !result.success || !result.libraryModule) return result;
+  const { library, warning } = await optimizedLibrary(result.libraryModule, requested);
+  if (warning) result.errors.push({ message: `Library: ${warning}`, line: 0, column: 0, severity: "warning" });
+  return { ...result, libraryModule: library };
+}
+
 /**
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
  * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
@@ -371,10 +385,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
   }
   const isCommand = isWasiCommand(options);
+  const nodeLacks: Lack[] = [];
   const program = await withNodeModules(python.program, {
+    unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
   });
+  if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
   const ast = analyzeMultiSource(
@@ -453,13 +470,21 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, and
-  // leaves a program neither the host's strings nor a source map.
-  const { freezeBuiltIns = false, guardKeys = false, hideTime = false, jsStringBuiltins = false } = options;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, no
+  // text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
+  const { freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap, libraryLink } = options;
   const isOther =
-    library !== undefined || freezeBuiltIns || guardKeys || hideTime || jsStringBuiltins || !!options.sourceMap;
+    [library, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
+    options.regExpLink === "separate";
   const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
+  const { result, warnings: libraryWarnings } = await compileOnStoredImage(
+    ast,
+    isOther || usesHost,
+    libraryLink,
+    compileWith,
+  );
+  const isWhole = libraryLink === "dynamic" && result.success && !result.libraryModule;
+  const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   const present = (result: CompileResult): CompileResult => ({
@@ -475,7 +500,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ),
         ...placeOf(declarationOf(symbol, ast)),
       })),
-      ...libraryWarnings.map(undefine),
+      ...[...libraryWarnings, ...wholeWarnings].map(undefine),
       // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
       ...result.errors
         .filter(({ code }) => !result.success || code === undefined)
@@ -493,7 +518,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   });
-  const compiled = await applyOptimize(present(result), options, ast.entryFile);
+  const compiled = await withOptimizedLibrary(await applyOptimize(present(result), options, ast.entryFile), options);
   if (!options.besideLinear || !compiled.success) return compiled;
   const linearOptions: CompileOptions = { ...options, target: "linear", besideLinear: false };
   const shared = linearResult(result);
