@@ -140,7 +140,7 @@ export const specializePreparedKindTests = (
     });
   });
 
-/** Replaces the kind test or the truth test at `instr` by its answer, where that is known. */
+/** Replaces the kind test, the truth test or the realm's question at `instr` by its answer, where that is known. */
 function foldKindTest(
   values: PreparedValues,
   packed: PackedFunction,
@@ -188,12 +188,12 @@ function foldObjectQuestion(
   const asked = calledIntrinsic(call);
   const [value, key] = call.args as readonly [IrValueId, IrValueId?];
   const { result, resultType } = call;
+  const isPrimitive = () => scope.kindsOf(value).every((kind) => PLAIN_PRIMITIVES.has(kind));
   if (asked === "js.object.is-ordinary-carrier") {
-    if (!scope.kindsOf(value).every((kind) => PLAIN_PRIMITIVES.has(kind))) return false;
+    if (!isPrimitive()) return false;
     replaceInstruction(packed, instr, booleanConst(false, result!));
   } else if (asked === "js.object.try-read-own-data") {
-    if (!scope.kindsOf(value).every((kind) => PLAIN_PRIMITIVES.has(kind)) && scope.kindsOf(key!).includes("string"))
-      return false;
+    if (!isPrimitive() && scope.kindsOf(key!).includes("string")) return false;
     replaceInstruction(packed, instr, { kind: "const", value: { kind: "null", ty: resultType! }, result, resultType });
   } else return false;
   out.add(instr);

@@ -33,6 +33,13 @@ var long = join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bcccccccccccccccccc
   "abc".replace("a", "").replace("c", ""), join(join("a", "b").slice(1), "") ].forEach(function (v) { out += isB(v) + ";"; });`,
   ],
   [
+    "values that are known to be texts",
+    `function kind(v) { var t = "" + v; return t === "" ? 0 : t === "*" ? 1 : t.slice(1) === "" ? 2 : t.slice(1) === "*" ? 3 : t === "ab" ? 4 : 5; }
+["", "*", "a", "a*", "ab", "abc", [], ["*"], null, 7].forEach(function (v) { put(kind(v)); });
+function starts(v) { var t = "" + v; switch (t.charAt(0)) { case "*": return 1; case "": return 2; case "n": return 3; } return 4; }
+["*a", "", null, "b"].forEach(function (v) { put(starts(v)); });`,
+  ],
+  [
     "code units outside of ASCII",
     `function high(v) { return v === "\\ud83d"; }
 function zero(v) { return v === "\\0"; }
@@ -82,6 +89,12 @@ const compiled = async (source: string) => {
   return wat!;
 };
 
+/** The names of the functions that the function `name` calls. */
+function calledFrom(wat: string, name: string): readonly (string | undefined)[] {
+  const names = [...wat.matchAll(/^ {2}\((?:func|import "[^"]*" "[^"]*" \(func) \$(\S+)/gm)].map(([, found]) => found);
+  return [...watFunction(wat, name).matchAll(/call (\d+)/g)].map(([, index]) => names[Number(index)]);
+}
+
 describe("#10168 one character of a text", { timeout: SLOW }, () => {
   it.each(ROWS)("%s", (_name, body) => agreesWithNode(PRELUDE + body));
 
@@ -96,15 +109,21 @@ function isStar(v) { return v === "*"; }
     expect(helper.indexOf("array.get_u")).toBeLessThan(helper.indexOf("call "));
   });
 
+  it("so it is where the value is known to be a text, and the empty text by the length", async () => {
+    const wat = await compiled(`var out = "";
+function kind(v) { var t = "" + v; return t === "" ? 0 : t === "*" ? 1 : 2; }
+["", "*", 1].forEach(function (v) { out += kind(v); });`);
+    const called = calledFrom(wat, "kind");
+    expect(called).toContain("__strict_eq_unit");
+    expect(called).toContain("__strict_eq_empty_string");
+    expect(called).not.toContain("__str_equals");
+  });
+
   it("the read of a text asks no question about objects", async () => {
     const wat = await compiled(`var out = "";
 function stars(s) { var n = 0; for (var i = 0; i < s.length; i++) if (s[i] === "*") n++; return n; }
 ["a*", "*", ["*"]].forEach(function (s) { out += stars(s); });`);
-    const calls = [...watFunction(wat, "__member_get$guessed").matchAll(/call (\d+)/g)].map(([, index]) =>
-      Number(index),
-    );
-    const names = [...wat.matchAll(/^ {2}\((?:func|import "[^"]*" "[^"]*" \(func) \$(\S+)/gm)].map(([, name]) => name!);
-    const called = calls.map((index) => names[index]);
+    const called = calledFrom(wat, "__member_get$guessed");
     expect(called).toContain("native-realm:source-objects:js.object.string-substring");
     expect(called.join()).not.toMatch(/is-ordinary-carrier|try-read-own-data/);
   });

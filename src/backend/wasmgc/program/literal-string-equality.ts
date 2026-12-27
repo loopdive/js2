@@ -127,16 +127,16 @@ function literalEqualityBody(plan: Plan, shape: LiteralShape): NeutralInstr[] {
     get(local),
     { op: "record.get", type, field: index },
   ];
-  const [anyText, flatText] = shape === "empty" ? [1, 1] : [3, 4];
-  const length = field(anyText, string, NATIVE_STR_FIELD_LEN);
-  if (shape === "empty") return whereIs(string, anyText, [...length, { op: "i32.eqz" }], [ZERO]);
+  const lengthOf = (local: number, type: number) => field(local, type, NATIVE_STR_FIELD_LEN);
+  if (shape === "empty") return whereIs(string, 1, [...lengthOf(1, string), { op: "i32.eqz" }], [ZERO]);
+  const [anyText, flatText] = [3, 4];
   const typed = (local: number, argument: number): NeutralInstr[] =>
     plan.nonNull[argument] ? [get(local), { op: "object.non_null" }] : [get(local)];
   const byCall = whereIs(
     string,
     anyText,
     [
-      ...length,
+      ...lengthOf(anyText, string),
       shape === "unit" ? { op: "i32.const", value: 1 } : get(2),
       { op: "i32.eq" },
       {
@@ -157,7 +157,7 @@ function literalEqualityBody(plan: Plan, shape: LiteralShape): NeutralInstr[] {
     { op: "i32.eq" },
   ];
   const oneUnit: NeutralInstr[] = [
-    ...field(flatText, flatString, NATIVE_STR_FIELD_LEN),
+    ...lengthOf(flatText, flatString),
     { op: "i32.const", value: 1 },
     { op: "i32.eq" },
     { op: "if", blockType: RESULT, then: unit, else: [ZERO] },
