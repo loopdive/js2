@@ -10,7 +10,8 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import { type ArrayMethod, askedForArray } from "../analysis/object-flow/array-uses.js";
+import { type ArrayMethod, isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
+import { askedForArray } from "../analysis/object-flow/array-uses.js";
 import { type ArrayKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
@@ -67,8 +68,10 @@ export type SealedArray = ArrayKind & {
 
 export type SealedArrayCall = SealedArray & {
   readonly method: ArrayMethod;
-  /** (#9848) The array that `map` makes, where it is one of these too. */
+  /** (#9848) The array that a copying method makes, where it is one of these too. */
   readonly made: SealedArray | undefined;
+  /** (#9944) How many arguments the function that the method calls can read; 0 for a method that calls none. */
+  readonly read: number;
 };
 
 export interface SealedArrays {
@@ -76,8 +79,8 @@ export interface SealedArrays {
   readonly exist: boolean;
   /** The array that `node` makes, other than by a method. */
   madeAt(node: ts.Expression): SealedArray | undefined;
-  /** (#9848) The array whose elements the loop reads in turn. */
-  iteratedBy(loop: ts.ForOfStatement): SealedArray | undefined;
+  /** The array whose elements a loop (#9848) or a literal (#9888) reads in turn. */
+  iterated(list: ts.Expression): SealedArray | undefined;
   /** What stands before the dot or the bracket of an access, or what the pattern around a part takes apart. */
   readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedArrayCall>;
@@ -273,7 +276,8 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   const arrayCallAt = (call: ts.CallExpression) => {
     const method = arrays.methodAt(call);
     const array = method && arrayAt((call.expression as Access).expression);
-    return array && { ...array, method, made: arrayMadeAt(call) };
+    const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
+    return array && { ...array, method, made: arrayMadeAt(call), read };
   };
   const arrayTestAt = (call: ts.CallExpression) => {
     const asked = askedForArray(call, known);
@@ -337,7 +341,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       arrays: {
         exist: arrays.exist,
         madeAt: here((node) => (api.isCallExpression(node) && arrays.methodAt(node) ? undefined : arrayMadeAt(node))),
-        iteratedBy: here(({ expression }) => arrayAt(expression)),
+        iterated: here(arrayAt),
         accesses: new Map<ts.Node, SealedArray>([
           ...found(
             accesses,

@@ -12,7 +12,6 @@ import {
   type IrUnitInventory,
 } from "../src/ir/identity.js";
 import {
-  LegacyAbiAdapter,
   ProgramAbiInvariantError,
   ProgramAbiMap,
   type ProgramAbiCallableSignature,
@@ -488,57 +487,6 @@ describe("#3520 ProgramAbiMap invariants", () => {
     );
   });
 
-  it("resolves exact callable, global, type, class, and export aliases", () => {
-    const fixture = abiFixture();
-    const callableId = binding(fixture, "callable", "body", fixture.firstUnitId);
-    const callableAliasId = binding(fixture, "callable", "renamed-import");
-    const globalId = binding(fixture, "global", "state");
-    const globalAliasId = binding(fixture, "global", "renamed-state");
-    const typeId = binding(fixture, "type", "record");
-    const typeAliasId = binding(fixture, "type", "record-alias");
-    const classId = binding(fixture, "class", "layout", fixture.firstClassId);
-    const classAliasId = binding(fixture, "class", "layout-alias", fixture.firstClassId);
-    const callableExportId = binding(fixture, "export", "run");
-    const globalExportId = binding(fixture, "export", "state");
-    const abi = new ProgramAbiMap(fixture.inventory);
-    planAll(abi, [
-      requiredCallable(fixture, callableId, "first", 0),
-      callableAlias(fixture, callableAliasId, callableId, "renamed", 1),
-      requiredGlobal(fixture, globalId, "state", 2),
-      globalAlias(fixture, globalAliasId, globalId, "renamedState", 3),
-      requiredType(fixture, typeId, "Record", 4),
-      typeAlias(fixture, typeAliasId, typeId, "RecordAlias", 5),
-      requiredClass(fixture, classId, "First", 6),
-      classAlias(fixture, classAliasId, classId, "FirstAlias", 7),
-      exportAlias(fixture, callableExportId, callableAliasId, "run", 8),
-      exportAlias(fixture, globalExportId, globalAliasId, "exportedState", 9),
-    ]);
-    abi.sealPlan();
-
-    abi.bindFinalIndex(callableId, { space: "function", index: 7 });
-    abi.bindFinalIndex(globalId, { space: "global", index: 7 });
-    abi.bindFinalIndex(typeId, { space: "type", index: 10 });
-    abi.bindFinalIndex(classId, { space: "type", index: 11 });
-    abi.finishBinding();
-
-    expect(abi.canonicalId(callableAliasId)).toBe(callableId);
-    expect(abi.canonicalId(callableExportId)).toBe(callableId);
-    expect(abi.canonicalId(globalAliasId)).toBe(globalId);
-    expect(abi.canonicalId(globalExportId)).toBe(globalId);
-    expect(abi.canonicalId(typeAliasId)).toBe(typeId);
-    expect(abi.canonicalId(classAliasId)).toBe(classId);
-    expect(abi.resolveFinalIndex(callableExportId)).toEqual({ space: "function", index: 7 });
-    expect(abi.resolveFinalIndex(globalExportId)).toEqual({ space: "global", index: 7 });
-    expect(abi.resolveFinalIndex(typeAliasId)).toEqual({ space: "type", index: 10 });
-    expect(abi.resolveFinalIndex(classAliasId)).toEqual({ space: "type", index: 11 });
-
-    const adapter = new LegacyAbiAdapter(abi);
-    expect(adapter.resolveUniqueLegacyName("function", "renamed")).toBe(callableId);
-    expect(adapter.resolveUniqueLegacyName("global", "renamedState")).toBe(globalId);
-    expect(adapter.resolveUniqueLegacyName("export", "run")).toBe(callableId);
-    expect(adapter.resolveFinalIndex("export", "exportedState")).toEqual({ space: "global", index: 7 });
-  });
-
   it("rejects alias cycles and missing targets", () => {
     const fixture = abiFixture();
     const firstAlias = binding(fixture, "callable", "cycle-a");
@@ -695,120 +643,6 @@ describe("#3520 ProgramAbiMap invariants", () => {
         } as ProgramAbiPlanEntry),
       "invalid-slot-policy",
     );
-  });
-
-  it("keeps generic support slotless and rejects support allocation", () => {
-    const fixture = abiFixture();
-    const supportId = binding(fixture, "support", "marker");
-    const abi = new ProgramAbiMap(fixture.inventory);
-    abi.plan(supportPlan(fixture, supportId, "shared", 0));
-    abi.sealPlan();
-    expect(abi.resolveFinalIndex(supportId)).toBeUndefined();
-    expectInvariant(() => abi.bindFinalIndex(supportId, { space: "type", index: 0 }), "slotless-final-binding");
-    abi.finishBinding();
-    expectInvariant(() => new LegacyAbiAdapter(abi).internalWasmName(supportId), "no-internal-wasm-name");
-
-    const allocating = new ProgramAbiMap(fixture.inventory);
-    expectInvariant(
-      () =>
-        allocating.plan({
-          ...supportPlan(fixture, supportId, "shared", 0),
-          slotPolicy: "required",
-          slotSpace: "type",
-        } as ProgramAbiPlanEntry),
-      "invalid-slot-policy",
-    );
-  });
-
-  it("collapses same-name aliases to one canonical owner but rejects two canonical owners", () => {
-    const fixture = abiFixture();
-    const callableId = binding(fixture, "callable", "same-owner", fixture.firstUnitId);
-    const aliasId = binding(fixture, "callable", "same-alias");
-    const globalId = binding(fixture, "global", "same-owner");
-    const exportId = binding(fixture, "export", "same-owner");
-    const oneOwner = new ProgramAbiMap(fixture.inventory);
-    planAll(oneOwner, [
-      requiredCallable(fixture, callableId, "same", 0),
-      callableAlias(fixture, aliasId, callableId, "same", 1),
-      requiredGlobal(fixture, globalId, "same", 2),
-      exportAlias(fixture, exportId, aliasId, "same", 3),
-    ]);
-    oneOwner.sealPlan();
-    oneOwner.bindFinalIndex(callableId, { space: "function", index: 4 });
-    oneOwner.bindFinalIndex(globalId, { space: "global", index: 4 });
-    oneOwner.finishBinding();
-
-    const oneOwnerAdapter = new LegacyAbiAdapter(oneOwner);
-    expect(oneOwnerAdapter.resolveUniqueLegacyName("function", "same")).toBe(callableId);
-    expect(oneOwnerAdapter.resolveUniqueLegacyName("global", "same")).toBe(globalId);
-    expect(oneOwnerAdapter.resolveUniqueLegacyName("export", "same")).toBe(callableId);
-    expect(oneOwnerAdapter.resolveFinalIndex("function", "same")).toEqual({ space: "function", index: 4 });
-    expect(oneOwnerAdapter.internalWasmName(callableId)).toBe("same");
-
-    const secondCallableId = binding(fixture, "callable", "other-owner", fixture.secondUnitId);
-    const twoOwners = new ProgramAbiMap(fixture.inventory);
-    planAll(twoOwners, [
-      requiredCallable(fixture, callableId, "same", 0),
-      callableAlias(fixture, aliasId, callableId, "same", 1),
-      requiredCallable(fixture, secondCallableId, "same", 2, fixture.secondUnitId),
-    ]);
-    twoOwners.sealPlan();
-    expectInvariant(
-      () => new LegacyAbiAdapter(twoOwners).resolveUniqueLegacyName("function", "same"),
-      "ambiguous-legacy-name",
-    );
-  });
-
-  it("requires a sealed plan and separates legacy namespaces from internal-name allocation", () => {
-    const fixture = abiFixture();
-    const firstId = binding(fixture, "callable", "first", fixture.firstUnitId);
-    const secondId = binding(fixture, "callable", "second", fixture.secondUnitId);
-    const globalId = binding(fixture, "global", "shared");
-    const typeId = binding(fixture, "type", "shared");
-    const slotlessTypeId = binding(fixture, "type", "semantic-only");
-    const supportId = binding(fixture, "support", "shared");
-    const exportId = binding(fixture, "export", "shared");
-    const plans: ProgramAbiPlanEntry[] = [
-      requiredCallable(fixture, firstId, "shared", 0),
-      requiredCallable(fixture, secondId, "shared", 1, fixture.secondUnitId),
-      requiredGlobal(fixture, globalId, "shared", 2),
-      requiredType(fixture, typeId, "shared", 3),
-      {
-        id: slotlessTypeId,
-        order: order(fixture, 4),
-        displayName: "shared",
-        slotPolicy: "none",
-        intent: { kind: "type", shapeKey: "semantic-only" },
-      },
-      supportPlan(fixture, supportId, "shared", 5),
-      exportAlias(fixture, exportId, firstId, "shared", 6),
-    ];
-    const preSeal = new ProgramAbiMap(fixture.inventory);
-    planAll(preSeal, plans);
-    expectInvariant(() => new LegacyAbiAdapter(preSeal), "planning-not-sealed");
-    preSeal.sealPlan();
-
-    const adapter = new LegacyAbiAdapter(preSeal);
-    expectInvariant(() => adapter.resolveUniqueLegacyName("function", "shared"), "ambiguous-legacy-name");
-    expect(adapter.resolveUniqueLegacyName("global", "shared")).toBe(globalId);
-    expectInvariant(() => adapter.resolveUniqueLegacyName("type", "shared"), "ambiguous-legacy-name");
-    expect(adapter.resolveUniqueLegacyName("export", "shared")).toBe(firstId);
-    expectInvariant(() => adapter.resolveUniqueLegacyName("global", "missing"), "missing-legacy-name");
-
-    expect(adapter.internalWasmName(firstId)).not.toBe(adapter.internalWasmName(secondId));
-    expect(adapter.internalWasmName(firstId)).toContain("shared__ir_");
-    expect(adapter.internalWasmName(globalId)).toBe("shared");
-    expect(adapter.internalWasmName(typeId)).toBe("shared");
-    expect(adapter.internalWasmName(exportId)).toBe(adapter.internalWasmName(firstId));
-    expectInvariant(() => adapter.internalWasmName(slotlessTypeId), "no-internal-wasm-name");
-    expectInvariant(() => adapter.internalWasmName(supportId), "no-internal-wasm-name");
-
-    const reverseInsertion = new ProgramAbiMap(fixture.inventory);
-    planAll(reverseInsertion, [...plans].reverse());
-    reverseInsertion.sealPlan();
-    const reverseAdapter = new LegacyAbiAdapter(reverseInsertion);
-    expect(reverseAdapter.internalWasmName(firstId)).toBe(adapter.internalWasmName(firstId));
-    expect(reverseAdapter.internalWasmName(secondId)).toBe(adapter.internalWasmName(secondId));
   });
 
   it("binds only allocator-final raw indices and rejects duplicate/colliding/incomplete binding", () => {

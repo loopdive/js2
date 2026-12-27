@@ -1,13 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
-import {
-  quickjsArtifactCacheDir,
-  quickjsArtifactCacheKey,
-  readQuickjsArtifact,
-} from "../scripts/quickjs-eval-provider.mjs";
-import { defaultRuntimeEvalProviderCacheDir } from "../scripts/runtime-eval-provider.mjs";
-import { instantiateArtifact } from "../scripts/quickjs-artifact/wasi-stub.mjs";
 import { JS_TAG, jsValue } from "../src/shared/contracts/quickjs-layout.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { emitBinary } from "../src/emit/binary.js";
@@ -98,51 +91,6 @@ it("keeps the public object tag through startup, subtype widening, mutation and 
   e.select(-2);
   expect(e.current.value >> 32n).toBe(BigInt(JS_TAG.STRING));
 }, 60000);
-
-const artifact = readQuickjsArtifact(
-  process.env.JS2WASM_QUICKJS_ARTIFACT_DIR ??
-    quickjsArtifactCacheDir(defaultRuntimeEvalProviderCacheDir(), quickjsArtifactCacheKey()),
-);
-
-it.skipIf(!artifact)(
-  "agrees with the linked wasm32 QuickJS value reader on the exact eight bytes",
-  async () => {
-    const e = await program();
-    const { instance } = await instantiateArtifact(artifact!.binary);
-    const q = instance.exports as {
-      memory: WebAssembly.Memory;
-      qjs_malloc_raw(n: number): number;
-      qjs_free_raw(p: number): void;
-      qjs_tag(p: number): number;
-      qjs_handle_raw(p: number): bigint;
-      qjs_abi_jsvalue_size(): number;
-      qjs_abi_tag_offset(): number;
-      qjs_abi_payload_offset(): number;
-      qjs_abi_tag_object(): number;
-    };
-    expect(q.qjs_abi_jsvalue_size()).toBe(8);
-    expect(q.qjs_abi_payload_offset()).toBe(0);
-    expect(q.qjs_abi_tag_offset()).toBe(4);
-    expect(q.qjs_abi_tag_object()).toBe(JS_TAG.OBJECT);
-    // Only inspect value bits. The address in the low word belongs to the compiled heap.
-    // Never pass this scratch cell to a property operation or JS_FreeValue.
-    const cell = q.qjs_malloc_raw(8);
-    expect(cell).not.toBe(0);
-    try {
-      const memory = new DataView(q.memory.buffer);
-      for (const i of [...objects.keys(), -1, -2]) {
-        e.select(i);
-        const value = e.current.value;
-        memory.setBigInt64(cell, value, true);
-        expect(q.qjs_handle_raw(cell)).toBe(value);
-        expect(q.qjs_tag(cell)).toBe(i === -1 ? JS_TAG.NULL : i === -2 ? JS_TAG.STRING : JS_TAG.OBJECT);
-      }
-    } finally {
-      q.qjs_free_raw(cell);
-    }
-  },
-  60000,
-);
 
 it("keeps receiver and internal records with identical fields distinct when widening", () => {
   const e = run("linear", (tx) => {

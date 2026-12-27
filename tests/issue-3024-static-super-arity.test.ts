@@ -99,35 +99,15 @@ export function test(): number { return C.m(); }`;
     expect(await compileAndRunTestNumber(src)).toBe(7);
   });
 
-  // NOT FIXED HERE — measured, documented, deliberately left alone.
-  // Static super PROPERTY reads are a distinct root cause from call arity: a
-  // static member is compiled instance-shaped (`Base_get_x (param (ref null
-  // <Base>))`), and a static method has no receiver to pass. Fixing it needs the
-  // CLASS modelled as the receiver. Padding the receiver instead would emit
-  // `ref.null; ref.as_non_null` (a guaranteed runtime TRAP) — i.e. trading loud
-  // invalid Wasm for a trap, so this slice deliberately does not touch it.
-  it("KNOWN-OPEN — static super.<plain field> silently reads 0 (pre-existing)", async () => {
+  it.each([
+    ["field", "static x: number = 13;", 13],
+    ["getter", "static get x(): number { return 9; }", 9],
+  ])("static super.<%s> reads what the base class has", async (_kind, member, expected) => {
     const src = `
-class Base { static x: number = 13; }
+class Base { ${member} }
 class C extends Base { static m(): number { return super.x; } }
 export function test(): number { return C.m(); }`;
-    const v = await validates(src);
-    expect(v.ok, v.msg).toBe(true); // valid Wasm...
-    // ...but WRONG: emits `f64.const 0`. Identical on stock main — this slice
-    // neither causes nor fixes it. Asserted so a future fix flips this loudly.
-    expect(await compileAndRunTestNumber(src)).toBe(0);
-  });
-
-  it("KNOWN-OPEN — static super.<getter> still emits invalid Wasm", async () => {
-    const src = `
-class Base { static get x(): number { return 9; } }
-class C extends Base { static m(): number { return super.x; } }
-export function test(): number { return C.m(); }`;
-    const v = await validates(src);
-    // Same root cause as the plain-field row above. Left invalid ON PURPOSE
-    // rather than padded into a trap; see the comment block above.
-    expect(v.ok).toBe(false);
-    expect(v.msg).toMatch(/not enough arguments on the stack/);
+    expect(await compileAndRunTestNumber(src)).toBe(expected);
   });
 
   it("control — static super.<setter> is unchanged", async () => {

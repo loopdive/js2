@@ -76,12 +76,6 @@ export interface LinearStringLayoutPlan extends LinearLayoutBase {
 /** JS2's current linear address width. Kept here rather than in an emitter. */
 export const LINEAR_POINTER_BYTES = 4;
 
-export const LINEAR_RECORD_ALIGNMENT = 8;
-
-export const LINEAR_RECORD_HEADER_BYTES = 8;
-
-export const LINEAR_RECORD_FIELD_SLOT_BYTES = 8;
-
 export const LINEAR_RECORD_TAG_OFFSET = 0;
 
 export const LINEAR_RECORD_PAYLOAD_SIZE_OFFSET = 4;
@@ -101,96 +95,8 @@ export const LINEAR_ARRAY_FORWARDING = Object.freeze({
   pointerBytes: LINEAR_POINTER_BYTES,
 });
 
-export const LINEAR_VECTOR_LENGTH_OFFSET = 8;
-
-export const LINEAR_VECTOR_CAPACITY_OFFSET = 12;
-
-export const LINEAR_VECTOR_ELEMENTS_OFFSET = 16;
-
-export const LINEAR_VECTOR_MINIMUM_CAPACITY = 16;
-
-export const LINEAR_STRING_LENGTH_OFFSET = 8;
-
-export const LINEAR_STRING_ELEMENTS_OFFSET = 12;
-
-export const LINEAR_STRING_PAYLOAD_SIZE_OFFSET = LINEAR_RECORD_PAYLOAD_SIZE_OFFSET;
-
-/** Bytes between the record header and the first string element (the length field). */
-export const LINEAR_STRING_PAYLOAD_PREFIX_BYTES = LINEAR_STRING_ELEMENTS_OFFSET - LINEAR_RECORD_HEADER_BYTES;
-
-export function storageBytes(storage: LinearStorageKind): number {
-  switch (storage) {
-    case "i8":
-      return 1;
-    case "i16":
-      return 2;
-    case "i32":
-    case "f32":
-    case "pointer":
-      return 4;
-    case "i64":
-    case "f64":
-      return 8;
-    case "bytes16":
-      return 16;
-  }
-}
-
-export function storageAlignment(storage: LinearStorageKind): number {
-  return storageBytes(storage);
-}
-
-/** Shared record-layout primitive consumed by IR and direct linear-Wasm paths. */
-export function planLinearRecordLayout(
-  id: string,
-  fields: readonly { readonly name: string; readonly storage: LinearStorageKind }[],
-): LinearRecordLayoutPlan {
-  const plannedFields = fields.map((field, index): LinearFieldPlan => {
-    const containsPointer = field.storage === "pointer";
-    return {
-      name: field.name,
-      offset: LINEAR_RECORD_HEADER_BYTES + index * LINEAR_RECORD_FIELD_SLOT_BYTES,
-      storage: field.storage,
-      slotBytes: LINEAR_RECORD_FIELD_SLOT_BYTES,
-      alignment: storageAlignment(field.storage),
-      containsPointer,
-    };
-  });
-  const pointerOffsets = plannedFields.filter((field) => field.containsPointer).map((field) => field.offset);
-  return {
-    id,
-    kind: "record",
-    alignment: LINEAR_RECORD_ALIGNMENT,
-    size: {
-      kind: "constant",
-      bytes: LINEAR_RECORD_HEADER_BYTES + plannedFields.length * LINEAR_RECORD_FIELD_SLOT_BYTES,
-    },
-    pointerMap: pointerOffsets.length === 0 ? { kind: "none" } : { kind: "fixed", offsets: pointerOffsets },
-    headerBytes: LINEAR_RECORD_HEADER_BYTES,
-    typeTagOffset: LINEAR_RECORD_TAG_OFFSET,
-    payloadSizeOffset: LINEAR_RECORD_PAYLOAD_SIZE_OFFSET,
-    fields: plannedFields,
-  };
-}
-
 export function linearStringLayoutId(): string {
   return "string:utf8-bytes-v1";
-}
-
-export function planLinearStringLayout(): LinearStringLayoutPlan {
-  return {
-    id: linearStringLayoutId(),
-    kind: "string",
-    alignment: LINEAR_RECORD_ALIGNMENT,
-    size: { kind: "elements", baseBytes: LINEAR_STRING_ELEMENTS_OFFSET, strideBytes: 1, minimumElements: 0 },
-    pointerMap: { kind: "none" },
-    payloadSizeOffset: LINEAR_STRING_PAYLOAD_SIZE_OFFSET,
-    payloadPrefixBytes: LINEAR_STRING_PAYLOAD_PREFIX_BYTES,
-    lengthOffset: LINEAR_STRING_LENGTH_OFFSET,
-    elementsOffset: LINEAR_STRING_ELEMENTS_OFFSET,
-    elementStorage: "i8",
-    elementStride: 1,
-  };
 }
 
 export function linearScalarStorageKey(storage: LinearStorageKind): string {
@@ -199,36 +105,4 @@ export function linearScalarStorageKey(storage: LinearStorageKind): string {
 
 export function linearVectorLayoutIdForElementKey(elementKey: string): string {
   return `vector:${elementKey}`;
-}
-
-export function planLinearVectorStorageLayout(elementKey: string, storage: LinearStorageKind): LinearVectorLayoutPlan {
-  const stride = storageBytes(storage);
-  return {
-    id: linearVectorLayoutIdForElementKey(elementKey),
-    kind: "vector",
-    alignment: Math.max(LINEAR_RECORD_ALIGNMENT, storageAlignment(storage)),
-    size: {
-      kind: "elements",
-      baseBytes: LINEAR_VECTOR_ELEMENTS_OFFSET,
-      strideBytes: stride,
-      minimumElements: LINEAR_VECTOR_MINIMUM_CAPACITY,
-    },
-    pointerMap: {
-      kind: "elements",
-      fixedOffsets: [],
-      elementsOffset: LINEAR_VECTOR_ELEMENTS_OFFSET,
-      elementStride: stride,
-      elementsContainPointers: storage === "pointer",
-    },
-    lengthOffset: LINEAR_VECTOR_LENGTH_OFFSET,
-    capacityOffset: LINEAR_VECTOR_CAPACITY_OFFSET,
-    elementsOffset: LINEAR_VECTOR_ELEMENTS_OFFSET,
-    elementStorage: storage,
-    elementStride: stride,
-    minimumCapacity: LINEAR_VECTOR_MINIMUM_CAPACITY,
-  };
-}
-
-export function planLinearScalarVectorLayout(storage: LinearStorageKind): LinearVectorLayoutPlan {
-  return planLinearVectorStorageLayout(linearScalarStorageKey(storage), storage);
 }

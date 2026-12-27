@@ -21,6 +21,7 @@
 //    `true`: the vec define applier only refused a FRESH INDEX on a
 //    non-extensible array, not a new named key, and the §10.1.9.2 receiver walk
 //    let a define rejection escape as a throw instead of `false`.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,8 +49,8 @@ async function runStandalone(body: string): Promise<number> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const leaked = r.imports.filter((i) => i.module === "env").map((i) => i.name);
   expect(leaked, `--target standalone leaked env imports: ${leaked.join(", ")}`).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   ex.__module_init?.();
   return ex.run!();
 }

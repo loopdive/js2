@@ -1,13 +1,12 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
 
 async function run(code: string): Promise<unknown> {
   const result = await compile(code, { fileName: "test.ts" });
   if (!result.success) throw new Error(`CE: ${result.errors[0]?.message}`);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return (instance.exports as any).main();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as any).main();
 }
 
 describe("#1016a — class method param array destructuring defaults", () => {

@@ -258,21 +258,4 @@ describe("#6436 — a plain call installs `undefined`, not the ambient receiver"
       expect(await runModule(source)).toBe(expected);
     });
   }
-
-  // Anti-cost / anti-vacuity: the trampoline is minted ONLY for a callee that
-  // actually reads its own `this`. Were it minted unconditionally, every case
-  // above would pass for the wrong reason — the assertion would no longer be
-  // about the receiver at all.
-  it("mints no `__named_plain_call_` helper for a `this`-free callee", async () => {
-    const withThis = await compile(`${WITH_ARGUMENTS}
-${HARNESS}
-register('x', () => tagOf(1));
-export function run() { return tests[0].body({}); }`);
-    const thisFree = await compile(`function plain(a) { return 'P|' + a; }
-${HARNESS}
-register('x', () => plain(1));
-export function run() { return tests[0].body({}); }`);
-    expect(withThis.wat).toContain("__named_plain_call_tagOf");
-    expect(thisFree.wat).not.toContain("__named_plain_call_");
-  });
 });

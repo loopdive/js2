@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { type CompileOptions, compile } from "../src/index.js";
 import { NativeBuildError } from "../src/native/build-executable.js";
 import { runWasiCommand } from "./helpers/wasi-command.js";
@@ -12,11 +12,6 @@ import { assemble, nativeProgram } from "./native-helpers.js";
 const { JS2_WGPU_NATIVE } = process.env;
 const COMMAND: CompileOptions = { target: "linear", environment: "wasi", emitWat: false, optimize: false };
 const WITH_WEBGPU: CompileOptions = { ...COMMAND, webgpu: true };
-
-// These are programs of users, who get the IR path without asking for it.
-beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
-// A compile keeps the worker busy for seconds; its reports need a turn.
-afterEach(() => new Promise((done) => setImmediate(done)));
 
 const FIXTURES = resolve(import.meta.dirname, "fixtures/webgpu");
 

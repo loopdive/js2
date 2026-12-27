@@ -10,13 +10,13 @@
 import { foldedEvalDeclarationNames } from "../../../shared/eval-declaration-names.js";
 import { hasUseStrictPrologue } from "../../../shared/is-strict-function.js";
 import { ts } from "../../../ts-api.js";
-import { builtInGlobal, type Caller, iterated } from "./built-ins.js";
+import { builtInGlobal, type Caller, iterated, membersOf } from "./built-ins.js";
 import { type FunctionKeyword, sourceTextOfTexts } from "../function-kinds.js";
 import { validSloppyScript } from "../literal-eval-site.js";
 import { Expressions, type Run } from "./expressions.js";
 import { MAX_DEPTH, MAX_ROUNDS, MAX_STEPS } from "./limits.js";
 import { Scope } from "./scope.js";
-import { type BuiltIn, type Fn, List, Obj, truth, type Unknown, UNKNOWN, type Value } from "./values.js";
+import { type BuiltIn, type Fn, List, truth, type Unknown, UNKNOWN, type Value } from "./values.js";
 
 type DynamicCodeSite = ts.CallExpression | ts.NewExpression;
 
@@ -245,7 +245,7 @@ class TrialRun implements Run {
       const key = ts.isObjectBindingPattern(target)
         ? this.expressions.key(propertyName ?? (name as ts.Identifier), scope)
         : String(index);
-      let part = dotDotDotToken ? this.rest(value, index) : this.expressions.member(value, key, scope);
+      let part = dotDotDotToken ? this.rest(value, index) : this.expressions.memberAt(value, key, scope);
       if (part === undefined && initializer) part = this.expressions.value(initializer, scope);
       this.bind(name, part, scope, isVar);
     });
@@ -312,10 +312,13 @@ class TrialRun implements Run {
     scope: Scope,
     labels: readonly string[],
   ): Ending | undefined {
-    const over = this.expressions.value(node.expression, scope);
-    const list = ts.isForOfStatement(node) ? iterated(over) : keysOf(over);
-    const elements: readonly Value[] = list === UNKNOWN ? [UNKNOWN] : list.elements.slice(0, MAX_ROUNDS);
+    const value = this.expressions.value(node.expression, scope);
+    const over = ts.isForOfStatement(node) ? value : membersOf(value, (key) => key);
+    const values = iterated(over, this.expressions);
+    const elements: Iterable<Value> = values === UNKNOWN ? [UNKNOWN] : values;
+    let round = 0;
     for (const element of elements) {
+      if (++round > MAX_ROUNDS) break;
       const inner = new Scope(scope);
       const { initializer } = node;
       if (ts.isVariableDeclarationList(initializer))
@@ -333,8 +336,3 @@ class TrialRun implements Run {
 const leavesLoop = (ending: Ending | undefined, labels: readonly string[]): ending is Ending =>
   ending !== undefined &&
   (ending.kind !== "continue" || (ending.label !== undefined && !labels.includes(ending.label)));
-
-function keysOf(value: Value): List | Unknown {
-  if (value instanceof List) return new List(value.elements.map((_, index) => String(index)));
-  return value instanceof Obj ? new List([...value.members.keys()]) : UNKNOWN;
-}
