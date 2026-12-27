@@ -867,6 +867,9 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
 
   if (bytes.length < 8) return spans;
 
+  // Of instructions and types that are not in the tables, such as references and exceptions, the bytes are read as
+  // something else. What then looks like a count can be a billion, so each loop also ends with its section or body.
+
   // Header
   span(0, 4, "magic", "\\0asm");
   const version = bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24);
@@ -890,7 +893,7 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
         p = afterName;
         if (p < sectionEnd) span(p, sectionEnd - p, "custom data");
       } else if (sectionId === 1) {
-        // Type section
+        // Type section.
         const { value: count, next: p2 } = readU32Leb(bytes, p);
         span(p, p2 - p, "type count", String(count));
         p = p2;
@@ -900,11 +903,11 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
           const { value: paramCount, next: p3 } = readU32Leb(bytes, p);
           span(p, p3 - p, "param count", String(paramCount));
           p = p3;
-          for (let j = 0; j < paramCount; j++) p = spanValtype(p, `param[${j}]`);
+          for (let j = 0; j < paramCount && p < sectionEnd; j++) p = spanValtype(p, `param[${j}]`);
           const { value: resultCount, next: p4 } = readU32Leb(bytes, p);
           span(p, p4 - p, "result count", String(resultCount));
           p = p4;
-          for (let j = 0; j < resultCount; j++) p = spanValtype(p, `result[${j}]`);
+          for (let j = 0; j < resultCount && p < sectionEnd; j++) p = spanValtype(p, `result[${j}]`);
         }
       } else if (sectionId === 2) {
         // Import section
@@ -1017,7 +1020,7 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
             const { value: ec, next: pe } = readU32Leb(bytes, p);
             span(p, pe - p, "elem count", String(ec));
             p = pe;
-            for (let j = 0; j < ec; j++) p = spanLeb(p, "func index");
+            for (let j = 0; j < ec && p < sectionEnd; j++) p = spanLeb(p, "func index");
           } else {
             // Other element flag variants — skip remaining
             if (p < sectionEnd) span(p, sectionEnd - p, "element data");
@@ -1131,7 +1134,7 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
               case BRT: {
                 const { value: count, next: pc } = readU32Leb(bytes, p);
                 p = pc;
-                for (let j = 0; j <= count; j++) {
+                for (let j = 0; j <= count && p < bodyEnd; j++) {
                   const { next: pl2 } = readU32Leb(bytes, p);
                   p = pl2;
                 }
@@ -1151,6 +1154,7 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
                 break;
             }
           }
+          p = bodyEnd;
         }
       } else if (sectionId === 11) {
         // Data section

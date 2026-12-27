@@ -65,7 +65,7 @@ function placeIn(source: ts.SourceFile, position: number) {
 }
 
 /** What the caller asked for and this path does not have. */
-function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
+function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
@@ -74,7 +74,9 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
   if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
-  if (options.webgpu && !isWasiCommand(options)) reasons.push("'webgpu' for anything but a WASI command");
+  if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
+    reasons.push("'webgpu' for anything but a WASI command or a Python program");
+  }
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
@@ -332,9 +334,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
   ];
   if (refused.length > 0) return failResult(refused);
-  const python = await withPythonModules({ ...provided, files });
+  const python = await withPythonModules({ ...provided, files }, options.webgpu ? "webgpu" : undefined);
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  if (python.withKernels) {
+    const { compileWithKernels } = await import("../compiler/python-program.js");
+    return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
+  }
   const isCommand = isWasiCommand(options);
   const program = await withNodeModules(python.program, {
     isForNode: options.platform === "node",
@@ -361,7 +367,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);
-  const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
+  const isPython = isPythonFile(given.entry);
+  const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
@@ -439,7 +447,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       })),
     ],
     // The bridge adds a statement and exports of its own.
-    hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),
+    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),

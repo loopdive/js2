@@ -116,12 +116,12 @@ export class Residual {
 
   /** All of the code, in a function of its own, so that its variables are local ones. */
   program(): readonly Statement[] {
-    const main = "main_program";
+    const main = "_main_program";
     const { block, position } = this;
     const returns = { kind: "none", position } as const;
     const kernels = [...this.kernels].map((name) => ({ name, local: name, position }));
     return [
-      { kind: "from", module: "_kernels", names: kernels, position },
+      ...(this.kernels.size > 0 ? [{ kind: "from", module: "_kernels", names: kernels, position } as const] : []),
       ...[...this.tables.values()].map(
         ({ name, value }): Statement => ({
           kind: "assign",
