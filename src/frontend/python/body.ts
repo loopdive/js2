@@ -146,14 +146,14 @@ export class PythonBody {
   }
 
   /**
-   * Whether the code here is that of a function with a parameter or a result without a type, or of a class or a module
-   * without any annotation. Its author says nothing about how large integers get, so one that can be too long for a number is an
-   * `INTEGER`.
+   * Whether the code here is that of a function with a parameter or a result without a type, or belongs to a class or a
+   * program without any annotation. Its author says nothing about how large integers get, so one that can be too long
+   * for a number is an `INTEGER`.
    */
   get hasLongIntegers(): boolean {
     const { module, owner } = this;
-    if (!owner) return module.isPlain;
-    return module.origin === "program" && (isUntyped(owner.definition) || !!owner.receiver?.isPlain);
+    if (module.origin !== "program" || !module.runtime) return false;
+    return module.isPlain || (!!owner && (isUntyped(owner.definition) || !!owner.receiver?.isPlain));
   }
 
   /** The variables of the code here that hold objects, as far as that is known. */

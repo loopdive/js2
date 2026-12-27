@@ -9,7 +9,7 @@ import { readField, writeField } from "./instances.js";
 import { boxed } from "./objects/conversions.js";
 import { withoutNothing } from "./optionals.js";
 import { typedOr } from "./objects/fallback.js";
-import { shortInteger } from "./objects/integers.js";
+import { shortInteger } from "./objects/integer-values.js";
 import { item, setItem, unpacked as partsOfObject } from "./objects/operations.js";
 import { foundAt, hasOpenPlaces, placed } from "./places.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";

@@ -91,6 +91,10 @@ export function requireIdentity(values: readonly PythonValue[], at: Node): void 
 export const numberOfObject = (body: PythonBody, value: PythonValue): PythonValue =>
   body.callPrelude("_number_of_object", value);
 
+/** A copy of the object, for code that takes any value and does not change it. */
+export const anyOfObject = (body: PythonBody, value: PythonValue): PythonValue =>
+  body.callPrelude("_any_of_object", value);
+
 /** The object as a value of the type that the program declares for it. Another object raises a TypeError. */
 export function unboxed(body: PythonBody, value: PythonValue, type: ValueType, at: Node): PythonValue {
   if (isAny(type) && body.runtime!.knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;

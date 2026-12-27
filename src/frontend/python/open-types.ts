@@ -65,7 +65,7 @@ export function match(knowledge: ObjectKnowledge | undefined, one: ValueType, ot
 
 /** `type`, of a container of the program, with integers of any length where the program puts such in one of that type. */
 export function lengthened<T extends ValueType>(module: PythonModule, type: T, at: Node): T {
-  if (typeof type === "string" || !type.containing) return type;
+  if (typeof type === "string" || !type.containing || module.isRewritten) return type;
   const long = module.runtime?.knowledge.longParts(keyOf(type));
   const parts = partsOf(type);
   const inside = parts.map((part, index) => (long?.has(index) ? INTEGER : lengthened(module, part, at)));

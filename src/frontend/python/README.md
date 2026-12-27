@@ -345,10 +345,13 @@ that only the run knows.
 With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), the compiler finds types that the program
 does not write. A function with a parameter or a result without a type gets one version for each combination of types that the program
 calls it with, at most 8 ([#10087](../../../plan/issues/10087-python-types-from-calls.md)). `versions.ts` makes them, in the way
-of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. In a version, or
-where a value starts as an integer without a bound, `INTEGER` is an integer of any length: a number up to ±(2^53 − 1), else
-a NaN with the address of CPython's integer in it (`objects/integers.ts`). A function without types that nobody calls
-is not translated, so its errors are not reported.
+of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. A function without types that nobody calls is not translated, so its errors are not reported.
+
+Integers have any length in such a version, and everywhere in a program that declares no type at all
+([#10207](../../../plan/issues/10207-python-top-level-integers.md)). Their type is `INTEGER`: a number up to ±(2^53 − 1), else a NaN with the
+address of CPython's integer in it (`objects/integers.ts`). If the program declares one type somewhere, the code outside of its functions keeps the bound of `int`.
+`json` and `textwrap`, which are our own code, keep that bound too, as does an `Any`: a larger integer that goes there raises `OverflowError`.
+An object that goes there becomes an `Any`.
 
 A list, a dictionary or a set that starts empty has the type of what the program first puts into it
 ([#10150](../../../plan/issues/10150-python-types-of-empty-containers.md)). `open-types.ts` gives it an `OpenType` until two types meet and
@@ -379,7 +382,7 @@ functions of Python's library keep one version for each combination of types and
 | --- | --- |
 | `fallback.ts` | types first, else objects |
 | `knowledge.ts` | which variables and expressions have to be objects. Something new starts the translation of the function again, and then that of the program |
-| `integers.ts` | integers of any length |
+| `integers.ts`, `integer-values.ts` | integers of any length, and which values are these |
 | `runtime.ts` | calls of the library, and the constants of the program |
 | `ownership.ts` | who releases which reference |
 | `conversions.ts` | from a value of a known type to an object and back |

@@ -6,6 +6,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstanceValue, isPresent } from "./instances.js";
 import { floatConstant, numberOf, rangeOf } from "./numbers.js";
+import { isInteger, shortInteger } from "./objects/integer-values.js";
 import { match } from "./open-types.js";
 import { boxed, isMissing, isOptional, isOptionalValue, mapped, nothing, unboxed } from "./optionals.js";
 import { elementsOf, isTuple, newTuple, type TupleType, type TupleValue } from "./tuples.js";
@@ -134,6 +135,9 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
   if (value.type === type) return value;
   match(body.runtime?.knowledge, value.type, type);
   if (type === INTEGER && value.type === "int") return { ...value, type, range: rangeOf(value) };
+  // An `Any` has the bound of `int`, and so has our own `json` for a number that can be something else, too.
+  if (isInteger(value) && type !== "int" && (isAny(type) || (body.module.isRewritten && canHold(type, "int"))))
+    return adapted(body, shortInteger(body, value), type);
   if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
   if (isTuple(type)) {
     const element = elementsOf(body, value as TupleValue);

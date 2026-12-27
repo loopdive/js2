@@ -30,14 +30,8 @@ import { calculated, floatConstant, intConstant, isCalculable, MAX_INT, negated,
 import { boxed, numberOfObject, unboxed } from "./objects/conversions.js";
 import { lowerDisplay, lowerWithObjects, objectArguments } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
-import {
-  calculatedExactly,
-  floatOfInteger,
-  integerConstant,
-  isInteger,
-  isNumber,
-  shortInteger,
-} from "./objects/integers.js";
+import { isInteger, isNumber, shortInteger } from "./objects/integer-values.js";
+import { calculatedExactly, floatOfInteger, integerConstant } from "./objects/integers.js";
 import { typeNamed } from "./objects/names.js";
 import { attribute, callBuiltin, callMethod } from "./objects/operations.js";
 import {

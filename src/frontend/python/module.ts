@@ -163,8 +163,9 @@ export class PythonModule {
     readonly origin: "program" | "prelude" | "library",
     readonly name: string,
   ) {
-    this.knowsAny = isOwnCode(name);
-    this.isPlain = origin === "program" && !hasAnnotation(statements);
+    this.knowsAny = origin === "prelude" || isOwnCode(name);
+    this.isPlain = !hasAnnotation(statements);
+    this.isRewritten = isOwnCode(name) && !name.startsWith("<");
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     this.assigned = new Set(assignedNames(statements).locals);
@@ -182,8 +183,10 @@ export class PythonModule {
   }
 
   private changed: ReadonlySet<string> | undefined;
-  /** The program declares no type here. */
+  /** The code declares no type anywhere. */
   readonly isPlain: boolean;
+  /** A module of Python that is written here. Its code counts with `int` and takes values of all types as an `Any`. */
+  readonly isRewritten: boolean;
   /** Whether `Any` is the type of `typing` here. */
   knowsAny: boolean;
 
