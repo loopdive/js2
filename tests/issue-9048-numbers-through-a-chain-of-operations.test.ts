@@ -2,7 +2,8 @@
 //
 // #9048 — the number that one operation computes reaches the next one without a box.
 import { describe, expect, it } from "vitest";
-import { irVal, verifyIrFunction, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/index.js";
+import { irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";

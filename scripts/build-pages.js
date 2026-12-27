@@ -398,7 +398,7 @@ const test262RunsStandaloneIndexSource = resolvePreferredFileOrNull(
 // Host-free per-edition twin (#4362) — consumed by the landing page's
 // edition-scope trend in standalone mode and report.html. Without this copy
 // the deployed site 404s the file and the standalone edition trend never
-// renders, even though promote-baseline appends it every run.
+// renders.
 const test262RunsStandaloneEditionsIndexSource = resolvePreferredFileOrNull(
   join(BENCHMARKS_RESULTS_DIR, "runs", "standalone-editions-index.json"),
   join(PUBLIC_BENCH, "runs", "standalone-editions-index.json"),

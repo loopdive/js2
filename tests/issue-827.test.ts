@@ -5,16 +5,15 @@
  * properly throw TypeError when passed a non-function as the callback argument,
  * rather than emitting a broken Wasm module with "fn is not a function" validation error.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
 
 async function run(src: string): Promise<unknown> {
   const result = await compile(src, { fileName: "test.ts" });
   if (!result.success) throw new Error("CE: " + (result.errors[0]?.message ?? "unknown"));
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return (instance.exports as Record<string, () => unknown>).test?.();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, () => unknown>).test?.();
 }
 
 describe("issue #827 — Array callback TypeError for non-callable args", () => {

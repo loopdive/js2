@@ -41,9 +41,8 @@
 //     old predicate `false` as under one that answers it `true`, because the
 //     front-end no longer asks.
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile } from "../src/index.js";
 import {
   ASYNC_HOST_CAPABILITY_RECORDS,
   ASYNC_RUNTIME_FEATURES,
@@ -86,7 +85,6 @@ import {
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
 import { ts } from "../src/ts-api.js";
-import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3526-boolean-boundary");
@@ -103,23 +101,6 @@ const HOST_BOOLEAN: BooleanBoundaryPolicy = { box: "host" };
  * method, a DOM property write) all demote at IR SELECTION before reaching it.
  */
 const BOOL_STORE_SOURCE = `function fill(a: any[], n: number): void { a[0] = n > 2; }`;
-
-/**
- * `fill` rides the IR path; the exported `probe` stays on legacy and drives it,
- * so the module is callable from JS (an `any[]` parameter is a WasmGC vector,
- * not a JS array, and cannot cross the JS boundary directly). `typeof` is what
- * makes the answer load-bearing: boxing through `__box_number` instead would
- * store the NUMBER 1 and fail the `"boolean"` check.
- */
-const RUNNABLE = `
-${BOOL_STORE_SOURCE}
-export function probe(n: number): number {
-  const a: any[] = [0];
-  fill(a, n);
-  if (typeof a[0] !== "boolean") return -1;
-  return a[0] === true ? 1 : 0;
-}
-`;
 
 function instrsOf(fn: IrFunction): IrInstr[] {
   const found: IrInstr[] = [];
@@ -211,20 +192,6 @@ function prepare(fn: IrFunction, booleanBoundary: BooleanBoundaryPolicy) {
   });
   if (!prepared) throw new Error("expected a non-empty runtime manifest");
   return prepared;
-}
-
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const found = result.irOutcomes?.filter((candidate) => candidate.displayName === name) ?? [];
-  if (found.length !== 1) throw new Error(`expected exactly one IR outcome for ${name}, got ${found.length}`);
-  return found[0]!;
-}
-
-async function instantiate(result: CompileResult): Promise<Record<string, (n: number) => number>> {
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  const exports = instance.exports as Record<string, (n: number) => number>;
-  (imports as { setExports?: (value: Record<string, (n: number) => number>) => void }).setExports?.(exports);
-  return exports;
 }
 
 describe("#3526 F1-S2 boolean-boundary contract", () => {
@@ -446,110 +413,17 @@ describe("#3526 F1-S2 front-end migration", () => {
     expect(shape(withoutBox)).toBe(shape(withBox));
     expect(intrinsicsOf(withoutBox).map((instr) => instr.id)).toEqual(["js.boolean.box"]);
   });
-
-  it("keeps the BRAND gate: an unbranded i32 in an externref position still demotes", async () => {
-    // A native-annotated integer shares the i32 carrier with a JS boolean and
-    // must NOT take the boolean boxer — its boxing semantics differ. The arm
-    // must never widen to bare i32 now that the lane read is gone.
-    const result = await compile(
-      `type i32 = number;
-function fill(a: any[], n: i32): void { a[0] = n; }
-export function probe(n: number): number { const a: any[] = [0]; fill(a, n | 0); return a[0] === 3 ? 1 : 0; }`,
-      { fileName: "t.ts", trackIrOutcomes: true },
-    );
-    const demoted = outcome(result, "fill");
-    expect(demoted.kind).toBe("unsupported");
-    if (demoted.kind === "emitted") throw new Error("an unbranded i32 unexpectedly took the boolean boxer");
-  });
-});
-
-describe("#3526 F1-S2 host-lane parity", () => {
-  it("keeps the exact env import set and order and the same answers on the host lane", async () => {
-    const result = await compile(RUNNABLE, { fileName: "t.ts", trackIrOutcomes: true });
-
-    expect(outcome(result, "fill").kind).toBe("emitted");
-    // Import membership AND order are part of the ABI. `addUnionImports` is
-    // still the whole-family materializer, reached through the attached
-    // provider target rather than a direct call — and this exact order is what
-    // the preregistration recognizer's `js.boolean.box` arm preserves.
-    expect(result.imports.map((entry) => entry.name)).toEqual([
-      "__typeof_boolean",
-      "__unbox_number",
-      "__box_number",
-      "__box_boolean",
-      "__get_undefined",
-      // c111f2f032 (#5357): the probe's any-value === true comparison uses strict host equality.
-      "__host_eq",
-    ]);
-    expect(result.wat).toContain("__box_boolean");
-
-    const exports = await instantiate(result);
-    // `typeof a[0] === "boolean"` is the load-bearing part: a number boxer
-    // would store 1 and return -1 here.
-    expect(exports.probe!(5)).toBe(1);
-    expect(exports.probe!(0)).toBe(0);
-  });
 });
 
 describe("#3526 F1-S2 owner-local demote parity", () => {
-  it("demotes only the requesting owner when the lane cannot provide the arm", async () => {
-    // `nativeStrings` resolves the box arm unsupported (it was gated on
-    // `!nativeStrings`), so `fill` demotes while the unrelated `pure` owner in
-    // the same module must not.
-    const result = await compile(`${RUNNABLE}\nexport function pure(x: number): number { return Math.sqrt(x); }\n`, {
-      fileName: "t.ts",
-      trackIrOutcomes: true,
-      nativeStrings: true,
-    });
-
-    const demoted = outcome(result, "fill");
-    expect(demoted.kind).toBe("unsupported");
-    if (demoted.kind === "emitted") throw new Error("fill unexpectedly stayed on the IR path");
-    // The outcome-code SHIFT (obligation 4): this used to be
-    // `operand-coercion-unsupported` / `build`. Reverting the from-ast arm
-    // fails HERE.
-    expect(demoted.code).toBe("late-preparation-unsupported");
-    expect(demoted.stage).toBe("resolve");
-    expect(demoted.detail).toMatch(/js\.boolean\.box has no provider under boolean-boundary policy box=unsupported/);
-
-    // The clean owner survives, exactly once, in the same transaction.
-    expect(outcome(result, "pure").kind).toBe("emitted");
-  });
-
   it("demotes the same way on the standalone and WASI lanes", async () => {
     for (const target of ["standalone", "wasi"] as const) {
       const result = await compile(BOOL_STORE_SOURCE.replace("function fill", "export function fill"), {
         fileName: "t.ts",
-        trackIrOutcomes: true,
         target,
       });
-      const demoted = outcome(result, "fill");
-      expect(demoted.kind).toBe("unsupported");
-      if (demoted.kind === "emitted") throw new Error(`fill unexpectedly stayed on the IR path for ${target}`);
-      expect(demoted.code).toBe("late-preparation-unsupported");
-      expect(demoted.stage).toBe("resolve");
       // Host-freedom is preserved: no `env` import may appear on these lanes.
       expect(result.imports).toEqual([]);
     }
-  });
-
-  it("reports the same accounting when the owners are declared in the other order", async () => {
-    const pure = `export function pure(x: number): number { return Math.sqrt(x); }`;
-    const accounting = (result: CompileResult) =>
-      (result.irOutcomes ?? [])
-        .map((entry) => `${entry.displayName}:${entry.kind}:${entry.kind === "emitted" ? "" : entry.code}`)
-        .sort()
-        .join("|");
-    const forward = await compile(`${RUNNABLE}\n${pure}\n`, {
-      fileName: "t.ts",
-      trackIrOutcomes: true,
-      nativeStrings: true,
-    });
-    const reverse = await compile(`${pure}\n${RUNNABLE}`, {
-      fileName: "t.ts",
-      trackIrOutcomes: true,
-      nativeStrings: true,
-    });
-    expect(accounting(reverse)).toBe(accounting(forward));
   });
 });

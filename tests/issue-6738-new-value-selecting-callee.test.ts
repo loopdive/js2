@@ -47,7 +47,7 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
   const module = new WebAssembly.Module(result.binary!);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const exports = new WebAssembly.Instance(module, {}).exports as Record<string, unknown>;
+  const exports = new WebAssembly.Instance(module, result.importObject).exports as Record<string, unknown>;
   (exports.__module_init as (() => void) | undefined)?.();
   return (exports.run as () => number)();
 }
@@ -159,7 +159,7 @@ describe("#6738 — standalone `new (a || B)()` with a value-selecting callee", 
     expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
     const module = new WebAssembly.Module(result.binary!);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
-    const exports = new WebAssembly.Instance(module, {}).exports as Record<string, unknown>;
+    const exports = new WebAssembly.Instance(module, result.importObject).exports as Record<string, unknown>;
     (exports.__module_init as (() => void) | undefined)?.();
     expect((exports.run as () => number)()).toBe(11);
   });

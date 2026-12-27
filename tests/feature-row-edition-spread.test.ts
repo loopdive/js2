@@ -17,7 +17,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { patchFeatureExamples, type ClassifiedTest, type StatusKey } from "../scripts/generate-editions.ts";
+import { patchFeatureExamples, type ClassifiedTest } from "../scripts/generate-editions.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -35,10 +35,10 @@ const COMMA_FILES = [
 ];
 
 /** The real shape: five ES5 files, one ES2015 file, the ES2015 one failing. */
-function commaLane(tcoStatus: StatusKey) {
+function commaLane(tcoStatus: any) {
   const pathTests = COMMA_FILES.map((file) => ({
     file,
-    status: (file.endsWith("tco-final.js") ? tcoStatus : "pass") as StatusKey,
+    status: (file.endsWith("tco-final.js") ? tcoStatus : "pass") as any,
   }));
   const fileEditions: Record<string, string> = {};
   for (const f of COMMA_FILES) {
@@ -92,7 +92,7 @@ describe("per-row edition spread", () => {
     writeCatalog(src);
     // Feed the ES2015 file FIRST so insertion order would be the wrong answer.
     const { fileEditions } = commaLane("pass");
-    const pathTests = [...COMMA_FILES].reverse().map((file) => ({ file, status: "pass" as StatusKey }));
+    const pathTests = [...COMMA_FILES].reverse().map((file) => ({ file, status: "pass" as any }));
 
     patchFeatureExamples(src, [], pathTests, undefined, fileEditions);
 

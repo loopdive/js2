@@ -1,10 +1,7 @@
-// #2906 Gap 3 — try/finally across await, on the general N-state resume machine.
+// #2906 Gap 3 — try/finally across await.
 //
-// Host-free (`--target wasi`, the native-`$Promise` carrier lane). Validates the
-// finally runs on ALL completion paths of a `try { …awaits… } finally { F }`
-// (single, non-nested, await-free F, no catch, no return-in-try — richer shapes
-// fall back to the legacy path). gc/host + standalone byte-inertness is proven by
-// hash in the PR notes; non-try async stays byte-identical to slice 1.
+// Host-free (`--target wasi`). Validates the finally runs on ALL completion paths of a
+// `try { …awaits… } finally { F }`.
 //
 // (#3558) "Host-free" means NO JS-host (`env.*`) imports — asserted from the
 // BINARY's import section, because `r.imports` metadata omits WASI system
@@ -34,11 +31,13 @@ async function instantiateWasi(src: string): Promise<WebAssembly.Exports> {
     // throwing makes an unexpected exit loud instead of silent.
     wasi_snapshot_preview1: {
       fd_write: () => 0,
+      poll_oneoff: () => 0,
       proc_exit: (code: number) => {
         throw new Error(`unexpected proc_exit(${code})`);
       },
     },
   });
+  (instance.exports._start as () => void)(); // runs the top level, then the jobs it left
   return instance.exports;
 }
 
@@ -55,7 +54,8 @@ describe("#2906 Gap 3 — try/finally across await", () => {
           cap = cap + 100;
         }
       }
-      export function test(): number { f() as any; return cap; }
+      f();
+      export function test(): number { return cap; }
     `)) as { test: () => number };
     expect(ex.test()).toBe(105); // x=5 then finally +100
   });
@@ -73,7 +73,8 @@ describe("#2906 Gap 3 — try/finally across await", () => {
           cap = cap + 100;  // must run despite the throw
         }
       }
-      export function test(): number { f() as any; return cap; }
+      f().catch(() => {}); // an unhandled rejection exits with 1
+      export function test(): number { return cap; }
     `)) as { test: () => number };
     expect(ex.test()).toBe(105); // cap=5, finally +100; the throw rejects f()'s promise (ignored)
   });
@@ -92,7 +93,8 @@ describe("#2906 Gap 3 — try/finally across await", () => {
           cap = cap + 100;
         }
       }
-      export function test(): number { f() as any; return cap; }
+      f().catch(() => {}); // an unhandled rejection exits with 1
+      export function test(): number { return cap; }
     `)) as { test: () => number };
     expect(ex.test()).toBe(101); // cap=1, throw, finally +100
   });
@@ -111,11 +113,12 @@ describe("#2906 Gap 3 — try/finally across await", () => {
           ran = 99;
         }
       }
-      export function kick(): number { f() as any; return ran; }
+      f().catch(() => {}); // an unhandled rejection exits with 1
+      const atSuspension = ran;
+      export function kick(): number { return atSuspension; }
       export function getRan(): number { return ran; }
-    `)) as { kick: () => number; getRan: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getRan: () => number };
     expect(ex.kick()).toBe(0); // suspended at the pending await
-    for (let i = 0; i < 8; i++) ex.__drain_microtasks();
     expect(ex.getRan()).toBe(99); // finally ran even though the await rejected
   });
 
@@ -130,11 +133,12 @@ describe("#2906 Gap 3 — try/finally across await", () => {
           cap = cap + 100;
         }
       }
-      export function kick(): number { f() as any; return cap; }
+      f();
+      const atSuspension = cap;
+      export function kick(): number { return atSuspension; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0);
-    for (let i = 0; i < 8; i++) ex.__drain_microtasks();
     expect(ex.getCap()).toBe(105); // x=5 then finally +100
   });
 
@@ -149,11 +153,12 @@ describe("#2906 Gap 3 — try/finally across await", () => {
           cap = cap + 10;
         }
       }
-      export function kick(): number { f() as any; return cap; }
+      f();
+      const atSuspension = cap;
+      export function kick(): number { return atSuspension; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0);
-    for (let i = 0; i < 8; i++) ex.__drain_microtasks();
     expect(ex.getCap()).toBe(12);
   });
 
@@ -170,7 +175,8 @@ describe("#2906 Gap 3 — try/finally across await", () => {
         }
         cap = cap + 1000;   // runs AFTER the finally on the normal path
       }
-      export function test(): number { f() as any; return cap; }
+      f();
+      export function test(): number { return cap; }
     `)) as { test: () => number };
     expect(ex.test()).toBe(1105); // 5 + 100 + 1000
   });

@@ -27,6 +27,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /** Compile to a wasi binary and assert WebAssembly accepts it. */
 async function expectValidWasi(src: string): Promise<Uint8Array> {
@@ -38,38 +39,6 @@ async function expectValidWasi(src: string): Promise<Uint8Array> {
   // `call expected (ref null N), found i32.const` right here.
   await expect(WebAssembly.compile(r.binary)).resolves.toBeDefined();
   return r.binary;
-}
-
-/** Run a compiled WASI module with NO extern imports, capturing fd bytes. */
-function runWasiCaptureFd(binary: Uint8Array, fd: number): Uint8Array {
-  const ref: { mem: WebAssembly.Memory | undefined } = { mem: undefined };
-  const memView = () => new DataView(ref.mem!.buffer);
-  const captured: number[] = [];
-  const wasi = {
-    fd_read: () => 0,
-    fd_write(wfd: number, iovs: number, iovsLen: number, nwritten: number): number {
-      const view = memView();
-      let total = 0;
-      for (let i = 0; i < iovsLen; i++) {
-        const ptr = view.getUint32(iovs + i * 8, true);
-        const len = view.getUint32(iovs + i * 8 + 4, true);
-        if (wfd === fd) for (const b of new Uint8Array(ref.mem!.buffer, ptr, len)) captured.push(b);
-        total += len;
-      }
-      view.setUint32(nwritten, total, true);
-      return 0;
-    },
-    proc_exit: () => {},
-    random_get: () => 0,
-    clock_time_get: () => 0,
-  };
-  const inst = new WebAssembly.Instance(new WebAssembly.Module(binary), {
-    wasi_snapshot_preview1: wasi,
-    env: {},
-  });
-  ref.mem = inst.exports.memory as WebAssembly.Memory;
-  (inst.exports.main as () => void)();
-  return Uint8Array.from(captured);
 }
 
 describe("#2642 stale __wasi_write_string funcIdx across late-import boundary", () => {
@@ -121,19 +90,19 @@ function rd(): string | null { return "x"; }
 export function main(): void { const x = rd(); if (x !== null) { console.warn("w:" + x); } }
 `);
   });
+});
 
-  // ── Negative control: a plain-string console.log inserts NO late import, so
-  //    the fix is byte-neutral for it (#1968). Run it end-to-end (no extern
-  //    imports needed) and assert exact output. ──
-  it("negative control: plain-string console.log emits correctly under wasi", async () => {
-    const binary = await expectValidWasi(`export function main(): void { console.log("hello world"); }`);
-    const out = new TextDecoder().decode(runWasiCaptureFd(binary, 1));
-    expect(out).toBe("hello world\n");
-  });
-
-  it("negative control: multi-arg plain-string console.log emits with separators", async () => {
-    const binary = await expectValidWasi(`export function main(): void { console.log("a", "b", "c"); }`);
-    const out = new TextDecoder().decode(runWasiCaptureFd(binary, 1));
-    expect(out).toBe("a b c\n");
-  });
+describe("#2642 stale __wasi_write_string funcIdx across late-import boundary", () => {
+  itAnswersAsNode([
+    [
+      "negative control: plain-string console.log emits correctly under wasi",
+      `export function main(): void { console.log("hello world"); }`,
+      { main: [] },
+    ],
+    [
+      "negative control: multi-arg plain-string console.log emits with separators",
+      `export function main(): void { console.log("a", "b", "c"); }`,
+      { main: [] },
+    ],
+  ]);
 });

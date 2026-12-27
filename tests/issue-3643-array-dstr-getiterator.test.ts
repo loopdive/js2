@@ -64,17 +64,17 @@ describe("#3643 Slice A — array destructuring performs GetIterator", () => {
   // ---- the defect rows: all bound `undefined` (probe → 0) before the fix ----
 
   // standalone gap #8076: destructuring a non-iterable does not throw TypeError
-  it.fails("var [p] = {a:1} throws TypeError", async () => {
+  it("var [p] = {a:1} throws TypeError", async () => {
     expect(await throwsTypeError("var [p] = { a: 1 }; return p;")).toBe(1);
   });
 
   // standalone gap #8076: destructuring a non-iterable does not throw TypeError
-  it.fails("var [p, q] = {a:1, b:2} throws TypeError", async () => {
+  it("var [p, q] = {a:1, b:2} throws TypeError", async () => {
     expect(await throwsTypeError("var [p, q] = { a: 1, b: 2 }; return p;")).toBe(1);
   });
 
   // standalone gap #8076: destructuring a non-iterable does not throw TypeError
-  it.fails("a parameter array pattern called with a non-iterable throws TypeError", async () => {
+  it("a parameter array pattern called with a non-iterable throws TypeError", async () => {
     // The issue recorded this row as TRAPPING ("dereferencing a null pointer")
     // under bare `compile()` + `wrapExports`. Under the authoritative test262
     // harness it silently bound `undefined`, exactly like the `var` form — one
@@ -91,17 +91,17 @@ describe("#3643 Slice A — array destructuring performs GetIterator", () => {
   });
 
   // standalone gap #8076: destructuring a non-iterable does not throw TypeError
-  it.fails("var [...r] = {a:1} throws TypeError (rest form)", async () => {
+  it("var [...r] = {a:1} throws TypeError (rest form)", async () => {
     expect(await throwsTypeError("var [...r] = { a: 1 }; return r;")).toBe(1);
   });
 
   // standalone gap #8076: destructuring a non-iterable does not throw TypeError
-  it.fails("var [p, ...r] = {a:1} throws TypeError (head + rest)", async () => {
+  it("var [p, ...r] = {a:1} throws TypeError (head + rest)", async () => {
     expect(await throwsTypeError("var [p, ...r] = { a: 1 }; return p;")).toBe(1);
   });
 
   // standalone gap #8076: destructuring a non-iterable does not throw TypeError
-  it.fails("an array-LIKE is not iterable — var [a,b] = {length:2,0:'x',1:'y'} throws", async () => {
+  it("an array-LIKE is not iterable — var [a,b] = {length:2,0:'x',1:'y'} throws", async () => {
     // The distinction that makes this a GetIterator gap and not a length gap:
     // `Array.prototype.slice.call` on the SAME receiver correctly walks it as an
     // array-like, because slice uses LengthOfArrayLike, not GetIterator.
