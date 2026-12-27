@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 
+import { STANDALONE_COMPILE_OVERRIDES } from "./upstream-standalone-lane.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMPILE_PROJECT_PROBE = fileURLToPath(new URL("../helpers/compile-project-probe.ts", import.meta.url));
 const PROBE_MARKER = "__JS2_COMPILE_PROJECT_PROBE__";
@@ -39,7 +41,7 @@ function blockingError(errors) {
  */
 export function packageEntryBlockReason(report) {
   const compile = report?.compile ?? {};
-  const gate = "JS-host package-entry";
+  const gate = "package-entry";
   if (compile.success === false) {
     if (compile.timedOut) {
       return `${gate} compile exceeded the ${compile.timeoutMs ?? "?"}ms harness budget (compile-budget; lane not attempted)`;
@@ -63,13 +65,20 @@ function diagnosticCategories(errors, timedOut, timeoutMs) {
   return { "compiler-diagnostic": { count: errors.length, sample: blockingError(errors).message } };
 }
 
-export function createPackageEntryHarness({
-  name,
-  setup,
-  issue = null,
-  timeoutMs = 120_000,
-  compileOptions = { allowJs: true, skipSemanticDiagnostics: true, target: "standalone" },
-}) {
+// The entry probe validates the binary and reports diagnostics. It never uses the WAT or
+// per-instruction performance report. Avoid building those alongside a large package (#9980).
+export const PACKAGE_ENTRY_COMPILE_OPTIONS = Object.freeze({
+  allowJs: true,
+  skipSemanticDiagnostics: true,
+  ...STANDALONE_COMPILE_OVERRIDES,
+  emitWat: false,
+  performanceReport: false,
+});
+
+/** `hostBridge: "off"` leaves out the exports that JavaScript would call with objects. The suites import them. */
+const NOT_EXPORTED = /^The IR path does not export /;
+
+export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs = 900_000 }) {
   return async function runHarness({ quiet = false } = {}) {
     const log = quiet ? () => {} : (...values) => console.log(...values);
     const { entryModulePath, entryExists = true, version, pin } = setup();
@@ -80,12 +89,14 @@ export function createPackageEntryHarness({
       ? spawnSync(
           process.execPath,
           [
-            "--max-old-space-size=2048",
+            // TypeScript needs 11 GB, and webpack's module graph is deeper than the usual stack.
+            "--max-old-space-size=12288",
+            "--stack-size=4000",
             "--import",
             "tsx",
             COMPILE_PROJECT_PROBE,
             entryModulePath,
-            JSON.stringify(compileOptions),
+            JSON.stringify(PACKAGE_ENTRY_COMPILE_OPTIONS),
           ],
           {
             cwd: join(HERE, "../.."),
@@ -106,7 +117,9 @@ export function createPackageEntryHarness({
           child.stderr?.trim() ??
           `compile probe exited ${child.status ?? "without a status"}${child.signal ? ` (${child.signal})` : ""}`)
         : null;
-    const errors = probe?.errors ?? (processError ? [{ message: processError }] : []);
+    const errors = (probe?.errors ?? (processError ? [{ message: processError }] : [])).filter(
+      ({ message }) => !NOT_EXPORTED.test(message),
+    );
     const compileSuccess = probe?.success === true;
     const validates = compileSuccess && probe.valid === true;
     const blockedReason = timedOut
@@ -136,9 +149,6 @@ export function createPackageEntryHarness({
       validation: {
         validates,
         firstError: validates ? null : blockedReason,
-      },
-      capabilities: {
-        nodeFs: compileOptions.allowFs === true,
       },
       diff: {
         runnable: false,

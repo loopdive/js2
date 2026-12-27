@@ -8,11 +8,13 @@
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   isAwaitUsingDeclarationList,
   isResourceDeclarationList,
+  isResourceStatement,
   isVarDeclarationList,
 } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
@@ -47,7 +49,6 @@ import {
   isStatementPosition,
   isStrictMode,
   LINE_TERMINATOR,
-  isUsingDeclarationStatement,
   STRICT_RESERVED_WORDS,
 } from "./predicates.js";
 import {
@@ -575,8 +576,7 @@ on([ts.SyntaxKind.ForInStatement], (ctx, node) => {
             }
           }
         }
-        // for-in/for-of with multiple lexical bindings is always a SyntaxError
-        if (isLexical && init.declarations.length > 1) {
+        if (init.declarations.length > 1) {
           ctx.addError(node, "Only a single declaration is allowed in a for-in statement");
         }
         // ES spec: It is a Syntax Error if BoundNames of ForDeclaration
@@ -629,7 +629,8 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
     }
     // ES spec: `for (async of ...)` - `async` as LHS before `of` is a SyntaxError; `for await (async of ...)` is none
     if (!node.awaitModifier && !ts.isVariableDeclarationList(node.initializer) && ts.isIdentifier(node.initializer)) {
-      if (node.initializer.text === "async") {
+      // Spelled with an escape it is no `async` token.
+      if (node.initializer.getText(ctx.sourceFile) === "async") {
         ctx.addError(node.initializer, "'async' is not allowed as a left-hand side identifier in for-of");
       }
     }
@@ -766,7 +767,9 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     const parent = node.parent;
     if (parent && !ts.isYieldExpression(parent) && !ts.isAwaitExpression(parent)) {
       if (!isPropertyKeyName(node)) {
-        if (node.text === "await" && isInsideAsyncFunction(node)) {
+        // The name of a declaration is bound outside of its function.
+        const scope = ts.isFunctionDeclaration(parent) && parent.name === node ? parent : node;
+        if (node.text === "await" && isInsideAsyncFunction(scope)) {
           ctx.addError(node, "'await' is not allowed as an identifier in an async function");
         }
         if (node.text === "yield" && isInYieldParamContext(node)) {
@@ -794,7 +797,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
           (ts.isContinueStatement(parent) && parent.label === node));
       if (!isPropertyKeyName(node) && !isLabel && !isBreakContinueTarget) {
         // Flag when used as a binding name (variable, parameter, function name)
-        // or as a shorthand property (IdentifierReference context)
+        // or as a reference, also as a shorthand property (IdentifierReference context)
         const isBinding =
           parent &&
           ((ts.isVariableDeclaration(parent) && parent.name === node) ||
@@ -807,7 +810,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
             isImportedBindingName(node) ||
             // Shorthand property in object literal: {implements} — IdentifierReference
             (ts.isShorthandPropertyAssignment(parent) && parent.name === node));
-        if (isBinding) {
+        if (isBinding || (isValueReference(node) && !ts.isImportOrExportSpecifier(parent))) {
           ctx.addError(node, `'${node.text}' is a reserved word in strict mode and cannot be used as an identifier`);
         }
       }
@@ -974,14 +977,11 @@ on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
 // ── 'let' as binding name in lexical declarations ──────────────
 // ES spec: It is a SyntaxError if BoundNames of LetOrConst contains "let".
 on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
-  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "let") {
-    const declList = node.parent;
-    if (ts.isVariableDeclarationList(declList)) {
-      if (!isVarDeclarationList(declList)) {
-        ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
-      }
-    }
-  }
+  if (!ts.isVariableDeclaration(node) || !ts.isVariableDeclarationList(node.parent)) return;
+  if (isVarDeclarationList(node.parent)) return;
+  const names = new Set<string>();
+  collectBindingNames(node.name, names);
+  if (names.has("let")) ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
 });
 
 // ── for loop head lexical var conflict ─────────────────────────
@@ -1743,37 +1743,6 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
   }
 });
 
-// ── Escaped 'let' keyword ─────────────────────────────────────
-// \u006Cet is not valid as a keyword
-on([ts.SyntaxKind.Identifier], (ctx, node) => {
-  if (ts.isIdentifier(node) && node.text === "let") {
-    // (#5139) A PROPERTY NAME is an IdentifierName, not an Identifier, and
-    // IdentifierName explicitly permits UnicodeEscapeSequence — `class C {
-    // let() {} }` is legal and defines the key "let". Only a keyword-position
-    // `let` may not be escaped.
-    const parent = node.parent;
-    const isPropertyName =
-      parent !== undefined &&
-      ((ts.isMethodDeclaration(parent) && parent.name === node) ||
-        (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-        (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-        (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isShorthandPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isMethodSignature(parent) && parent.name === node) ||
-        (ts.isPropertySignature(parent) && parent.name === node) ||
-        (ts.isEnumMember(parent) && parent.name === node) ||
-        (ts.isBindingElement(parent) && parent.propertyName === node));
-    if (isPropertyName) return;
-    const start = node.getStart(ctx.sourceFile);
-    const rawText = ctx.sourceFile.text.substring(start, start + 10);
-    if (rawText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
-  }
-});
-
 // ── private name escape sequences ─────────────────────────────
 // ES spec: It is a Syntax Error if any code point in the PrivateIdentifier
 // is expressed by a UnicodeEscapeSequence, unless it's for a valid start/part.
@@ -1970,7 +1939,7 @@ on([ts.SyntaxKind.CallExpression], (ctx, node) => {
 
 // ── 'using' / 'await using' placement restrictions ───────────────
 on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
-  if (isUsingDeclarationStatement(node)) {
+  if (isResourceStatement(node)) {
     const parent = node.parent;
     if (parent && (ts.isCaseClause(parent) || ts.isDefaultClause(parent))) {
       ctx.addError(node, "Using declarations cannot appear directly in switch case/default statement lists");

@@ -14,9 +14,10 @@ import {
 
 /**
  * js2's own functions that its part of Node calls (`private-entries.ts`), for a run of the program in Node, which only
- * loads it: no value has an internal slot, no job waits, and nobody hears of a rejection.
+ * loads it: no value has an internal slot, no job waits, no frame is set, and nobody hears of a rejection.
  */
 const OWN_FUNCTIONS = {
+  __js2wasm_async_context: (): undefined => undefined,
   __js2wasm_has_slot: (): boolean => false,
   __js2wasm_run_jobs: (): void => {},
   __js2wasm_slot: (): undefined => undefined,
@@ -40,7 +41,7 @@ function membersOf(library: LibraryFiles, source: string): Record<string, unknow
 function answers(object: object, [name, ...rest]: readonly string[]): boolean {
   if (!(name! in object)) return false;
   // A getter may ask for a module, which is not there yet.
-  if (rest.length === 0) return true;
+  if (rest.length === 0 || Object.getOwnPropertyDescriptor(object, name!)?.get) return true;
   const value = Reflect.get(object, name!) as unknown;
   return value === undefined || answers(Object(value) as object, rest);
 }

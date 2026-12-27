@@ -23,6 +23,8 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   accessor: 8,
   /** (#8162) An exported binding of a module namespace object (`module-namespace-bodies.ts`). */
   moduleBinding: 16,
+  /** (#9262) A built-in's property that the program's start froze: another object may still have its own of the key. */
+  frozenBuiltIn: 32,
   tombstone: 128,
   nonExtensible: 1,
   sealed: 2,
@@ -38,6 +40,12 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   getterSpecified: DESCRIPTOR_WORD.getterSpecified,
   setterSpecified: DESCRIPTOR_WORD.setterSpecified,
 });
+
+/** The object flags of the integrity level frozen, which includes the levels below it. */
+export const FROZEN_OBJECT =
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nonExtensible |
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING.sealed |
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING.frozen;
 
 /** Descriptor bits that can refuse a verified nonnull own data entry. */
 export function maskOwnDataEntryFlags(entryTypeIdx: TypeHandle, entry: number, writable = false): NeutralInstr[] {

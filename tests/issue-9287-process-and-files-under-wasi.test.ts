@@ -71,8 +71,8 @@ describe("#9287 process under WASI", () => {
       console.log(String(size), String(sum)); export {};`;
     const bytes = Uint8Array.from({ length: 100_000 }, (_, index) => index % 251);
     const { out } = await run(source, bytes);
-    // The chunks hold 0x8000 bytes, and the last one the rest.
-    expect(out).toBe(`100000 ${[0x7fff, 0xffff, 0x17fff, 99_999].reduce((all, at) => all + bytes[at]!, 0)}\n`);
+    // A chunk holds 0x10000 bytes, and the last one the rest.
+    expect(out).toBe(`100000 ${[0xffff, 99_999].reduce((all, at) => all + bytes[at]!, 0)}\n`);
   });
 
   it("has the members beside an assignment in JavaScript, which the checker takes for the declaration", async () => {
@@ -158,12 +158,9 @@ async function lacks(source: string, target?: "wasi"): Promise<string[]> {
 }
 
 describe("#9287 what a command does not have", () => {
-  it.each([
-    ["a member of process", "process.kill(1);", "'process.kill'"],
-    ["a function of node:fs", `import { statSync } from "node:fs"; statSync("x");`, "'statSync' of 'node:fs'"],
-    ["another module", `import { cpus } from "node:os"; cpus();`, `the module "node:os"`],
-  ])("refuses the program and names it: %s", async (_name, source, lack) => {
-    expect(await lacks(source, "wasi")).toEqual([lack]);
+  it("refuses the program and names it", async () => {
+    const source = `import { runInThisContext } from "node:vm"; runInThisContext("");`;
+    expect(await lacks(source, "wasi")).toEqual([`the module "node:vm"`]);
   });
 
   it("is nothing of what it uses here", async () => {

@@ -143,6 +143,8 @@ export interface ToBooleanLayout {
   readonly wideBigIntTypeIdx?: number;
   /** `$AnyString` (the length is field 0): `""` is falsy (#2080). */
   readonly anyStringTypeIdx: number | undefined;
+  /** (#9722) `(externref) -> i32`: the object that emulates `undefined`, which is falsy. */
+  readonly emulatesUndefinedIdx?: number;
 }
 
 /** Ordered comparison rejects both signs of zero and every NaN. */
@@ -236,6 +238,14 @@ export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: Loc
       ]),
     );
   if (!booleanFirst) body.push(...string);
-  body.push({ op: "i32.const", value: 1 });
+  body.push(
+    ...(layout.emulatesUndefinedIdx === undefined
+      ? ([{ op: "i32.const", value: 1 }] satisfies NeutralInstr[])
+      : ([
+          { op: "local.get", index: 0 },
+          { op: "call", funcIdx: layout.emulatesUndefinedIdx },
+          { op: "i32.eqz" },
+        ] satisfies NeutralInstr[])),
+  );
   return { locals, body };
 }

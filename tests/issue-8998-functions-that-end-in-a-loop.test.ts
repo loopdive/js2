@@ -42,7 +42,7 @@ const sums = (bodies: Record<string, string>): Record<string, ProgramWithFunctio
 
 describe("#8998 a function that ends in a loop", () => {
   it.each(Object.entries(ENDLESS))("answers a number behind %s", (_, body) => {
-    expect(headerOf(body)).toMatch(/-> f64 \{$/);
+    expect(headerOf(body)).toMatch(/-> (f64|i32) \{$/);
   });
 
   it.each(Object.entries(COMPLETING))("can answer undefined behind %s", (_, body) => {

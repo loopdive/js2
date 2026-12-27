@@ -103,28 +103,24 @@ const MODULE_TIMEOUT_MS = 120_000;
  *
  * `moment` is the load-bearing member: it is the ONLY package in the catalog
  * whose entry module reproduces #5333. Measured on the reverted tree
- * (2026-09-05), redux/react/jest/hono/styled-components all still validated,
+ * (2026-09-05), redux/react/hono/styled-components all still validated,
  * so they contribute breadth against future regressions rather than coverage
  * of this one. They are here because they are cheap.
+ *
+ * jest is not here: on the IR path its entry compiles for more than 15 minutes
+ * (#9596). It joins once it compiles within the time of the others.
  */
 const GATED = [
-  { name: "redux", why: "small ESM project; ~4s" },
-  { name: "react", why: "CJS project with the classic UMD prologue; ~3s" },
-  { name: "jest", why: "ESM re-export surface; ~2s" },
-  { name: "hono", why: "ESM project with heavy generic inference; ~7s" },
-  { name: "styled-components", why: "ESM bundle, large closure graph; ~11s" },
+  { name: "redux", why: "small ESM project" },
+  { name: "react", why: "CJS project with the classic UMD prologue" },
+  { name: "lit", why: "ESM project of minified classes" },
+  { name: "hono", why: "ESM project with heavy generic inference" },
+  { name: "styled-components", why: "ESM bundle, large closure graph" },
   {
     name: "moment",
     why: "CJS project with deep nested-declaration capture graphs — the only catalog package that reproduces #5333",
   },
 ];
-
-/**
- * Compiles but does NOT validate on main today, and has for as long as the
- * committed npm-compat history goes back. Excluded rather than waived so the
- * gate stays a clean invariant; fixing one means moving it into `GATED`.
- */
-const KNOWN_INVALID = [{ name: "lit", issue: 3977, detail: 'local.set[0] in "y_createRenderRoot"' }];
 
 /**
  * Individual SUBPATH modules that compile but do not validate on main today,
@@ -445,11 +441,6 @@ for (const row of rows) {
     `  ${MARK[row.verdict]} ${row.name.padEnd(20)} ${String(Math.round((row.compileMs ?? row.wallMs) / 100) / 10).padStart(6)}s` +
       `${row.verdict === "valid" ? `  ${row.binaryBytes.toLocaleString("en-US")} bytes` : `  ${String(row.detail).split("\n")[0].slice(0, 120)}`}`,
   );
-}
-if (!survey && !only) {
-  for (const entry of KNOWN_INVALID) {
-    log(`  (skipped) ${entry.name.padEnd(18)} known-invalid on main, tracked by #${entry.issue}: ${entry.detail}`);
-  }
 }
 
 const moduleCounts = { valid: 0, invalid: 0, "compile-failed": 0 };

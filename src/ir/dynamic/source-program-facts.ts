@@ -33,9 +33,14 @@ import { usesSuperProperty } from "../objects/super-syntax.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import { WHOLE_RUNTIME_OBJECTS } from "../program/whole-runtime-objects.js";
-import { foldsBuiltinMember, mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import {
+  foldsBuiltinMember,
+  mayWriteGlobalKey,
+  pristineBuiltinGlobal,
+  replacesGlobalFunction,
+} from "../realm/builtin-global-binding.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
-import type { RealmGlobals } from "../realm/realm-static-call.js";
+import type { SurveyedGlobals } from "../realm/realm-static-call.js";
 import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 
 export interface ProgramFacts {
@@ -81,7 +86,7 @@ const WHOLE_RUNTIME_COSTS: ProgramCosts = {
 };
 
 interface ProgramAbsences {
-  readonly globals: RealmGlobals;
+  readonly globals: SurveyedGlobals;
   /** (#7773, #7713) The identifier is the primordial `Symbol` ({@link programIsolatesSymbol}). */
   readonly isolatedSymbolBinding: (node: ts.Identifier) => boolean;
 }
@@ -97,9 +102,10 @@ export function programAbsences(
   functionObjects: boolean,
   repeatedGlobals: RepeatedGlobals,
 ): ProgramAbsences {
-  const globals: RealmGlobals = {
+  const globals: SurveyedGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
+    replacesFunction: (name) => replacesGlobalFunction(checker, sourceFiles, name),
   };
   const symbolIsIsolated = perPart(sourceFiles, (part) => {
     let isolated: boolean | undefined;
@@ -176,7 +182,8 @@ export function programFacts({
   );
   if (wholeRuntime)
     return {
-      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS },
+      // (#9595) The library holds promises that wait, so the host of each program on it is asked to wake that.
+      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS, ...(lane.yieldsToHost ? { yieldsToHost: true } : {}) },
       costs: WHOLE_RUNTIME_COSTS,
       absent: { ...absent, ambientThisMayBeGlobal: true },
     };

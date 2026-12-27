@@ -10,6 +10,7 @@ import {
   sameIrCallableBinding,
 } from "../core/callable-bindings.js";
 import { createIrAsyncPlan } from "../analysis/async-plan.js";
+import { functionContents } from "../analysis/function-contents.js";
 import { createPreparedIrAsyncRuntime } from "./async-attachment.js";
 import { PLAN_FUNC_KIND, type IrAsyncPlan } from "../core/async-plan.js";
 import {
@@ -817,42 +818,37 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
       } else if (fn.asyncRuntime) {
         throw new Error(`IR async runtime attachment for ${fn.name} has no semantic async plan`);
       }
-      const valueTypes = valueTypesOf(fn);
-      const collectBuffer = (buffer: readonly IrInstr[]): void => {
-        for (const root of buffer) {
-          forEachInstrDeep(root, (instr) => {
-            if (instr.kind === "call" || instr.kind === "closure.new") {
-              const declaration = irRuntimeCallableDeclaration(instr.kind === "call" ? instr.target : instr.liftedFunc);
-              if (
-                declaration &&
-                (declaration.feature === "error.reference.construct" ||
-                  declaration.feature === "js.number.from-value" ||
-                  irOrdinaryObjectCallableDeclaration(declaration.ref) ||
-                  irNumberRemainderCallableDeclaration(declaration.ref))
-              )
-                runtimeCallFeatures.add(declaration.feature);
-            }
-            if (instr.kind !== "intrinsic") return;
-            const argumentTypes = instr.args.map((arg) => {
-              const type = valueTypes.get(arg);
-              if (!type) throw new Error(`IR intrinsic ${instr.id} references an untyped SSA value ${arg}`);
-              return type;
-            });
-            uses.push({
-              unitId: fn.unitId,
-              instr,
-              argumentTypes,
-              location: {
-                file: sourceLocation?.file ?? input.sourceFile,
-                line: instr.site?.line ?? sourceLocation?.line ?? 1,
-                column: instr.site?.column ?? sourceLocation?.column ?? 0,
-              },
-            });
-          });
-        }
-      };
-      for (const block of fn.blocks) collectBuffer(block.instrs);
-      for (const state of fn.asyncPlan?.states ?? []) collectBuffer(state.body);
+      const contents = functionContents(fn);
+      for (const { ref } of contents.callables) {
+        const declaration = irRuntimeCallableDeclaration(ref);
+        if (
+          declaration &&
+          (declaration.feature === "error.reference.construct" ||
+            declaration.feature === "js.number.from-value" ||
+            irOrdinaryObjectCallableDeclaration(declaration.ref) ||
+            irNumberRemainderCallableDeclaration(declaration.ref))
+        )
+          runtimeCallFeatures.add(declaration.feature);
+      }
+      const intrinsics = contents.ofKind("intrinsic");
+      const valueTypes = intrinsics.length > 0 ? valueTypesOf(fn) : undefined;
+      for (const instr of intrinsics) {
+        const argumentTypes = instr.args.map((arg) => {
+          const type = valueTypes!.get(arg);
+          if (!type) throw new Error(`IR intrinsic ${instr.id} references an untyped SSA value ${arg}`);
+          return type;
+        });
+        uses.push({
+          unitId: fn.unitId,
+          instr,
+          argumentTypes,
+          location: {
+            file: sourceLocation?.file ?? input.sourceFile,
+            line: instr.site?.line ?? sourceLocation?.line ?? 1,
+            column: instr.site?.column ?? sourceLocation?.column ?? 0,
+          },
+        });
+      }
     } catch (error) {
       if (!input.sourceLocationsByUnit) throw error;
       throw new IrRuntimeFunctionPreparationError(fn.unitId, error);

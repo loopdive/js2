@@ -24,6 +24,13 @@ export const RUN_JOBS = `${VALUE_BRIDGE_PREFIX}run_jobs`;
 export const RESUME_REALM = `${VALUE_BRIDGE_PREFIX}resume_realm`;
 /** (#9257) The export by which its host enters a program with timers again. */
 export const RESUME = `${VALUE_BRIDGE_PREFIX}resume`;
+/** (#9315) And calls of these, in the library behind `lockdown` and `harden`, as operations of the realm. */
+export const BUILT_INS = `${VALUE_BRIDGE_PREFIX}built_ins`;
+export const BUILT_IN_KEYS = `${VALUE_BRIDGE_PREFIX}built_in_keys`;
+export const BUILT_IN_LINK = `${VALUE_BRIDGE_PREFIX}built_in_link`;
+export const FREEZE_BUILT_INS = `${VALUE_BRIDGE_PREFIX}freeze_built_ins`;
+export const MARK_HARDENED = `${VALUE_BRIDGE_PREFIX}mark_hardened`;
+export const UNMARK_HARDENED = `${VALUE_BRIDGE_PREFIX}unmark_hardened`;
 
 /** (#9300) The IR path lowers calls of these names as the realm's operations on the units of a string. */
 export const TEXT_CALLS = {
@@ -36,7 +43,7 @@ export const TEXT_CALLS = {
 } as const;
 
 /**
- * The source that a file of the bridge declares them with. It never runs (`ir/realm/bridge-calls.ts`), but what the
+ * The source that a file of the bridge declares them with. It never runs (`ir/realm/compiler-calls.ts`), but what the
  * functions return is the type of the calls.
  */
 export const TEXT_CALL_TYPES = `function ${TEXT_CALLS.create}(n) { return ""; }
@@ -90,6 +97,7 @@ export const VALUE_KIND = {
  */
 export const VALUE_BRIDGE_WRAPPER = new RegExp(`^${VALUE_BRIDGE_PREFIX}(call|rest|scalar)_([A-Za-z0-9]+)_(.*)$`);
 
+/** `Float16Array` is last: an engine that lacks it gets no further than the type of an array it has. */
 export const TYPED_ARRAY_NAMES = [
   "Uint8Array",
   "Uint8ClampedArray",
@@ -102,5 +110,6 @@ export const TYPED_ARRAY_NAMES = [
   "Float64Array",
   "BigInt64Array",
   "BigUint64Array",
+  "Float16Array",
 ] as const;
 export type TypedArrayName = (typeof TYPED_ARRAY_NAMES)[number];

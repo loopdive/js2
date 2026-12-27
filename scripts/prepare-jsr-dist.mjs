@@ -162,6 +162,8 @@ for (const path of rebuiltClosure) {
 // `minify` leaves indentation and comments in, about a third of the package.
 for (const path of listFiles(distRoot, ".js")) {
   const { code } = await transform(readFileSync(path, "utf8"), {
+    // As it stands and not as `\u4e00`: the languages of Intl are about 0.9 million such characters.
+    charset: "utf8",
     format: "esm",
     legalComments: "none",
     minifyWhitespace: true,

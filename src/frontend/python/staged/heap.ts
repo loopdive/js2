@@ -1,0 +1,91 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Every write to a changeable object of the evaluated program, so that the evaluation can take it back or compare. */
+import type { Node } from "../syntax.js";
+import { Cells, type Unclear, type Value } from "./values.js";
+
+type Stored = Value | Unclear;
+
+interface Write {
+  readonly cells: Cells;
+  readonly name: string;
+  readonly before: Stored | undefined;
+  /** All values before a deletion: their order is that of a dict. */
+  readonly all?: readonly (readonly [string, Stored])[];
+}
+
+export interface Change extends Write {
+  readonly after: Stored | undefined;
+}
+
+/** A point in time. Objects made after it are no part of what it knows, so their writes are neither changes nor undone. */
+export interface Mark {
+  readonly writes: number;
+  readonly nextObject: number;
+}
+
+/** Only the heap puts something else than a value into cells, whose readers never see it. */
+const store = (cells: Cells, name: string, value: Stored): void => {
+  cells.set(name, value as Value);
+};
+
+export class Heap {
+  private writes: Write[] = [];
+
+  /** The program cannot use what is under `name`; `at` is what made it so. */
+  blur(cells: Cells, name: string, detail: string, at: Node): void {
+    this.set(cells, name, { kind: "unclear", detail, at });
+  }
+
+  set(cells: Cells, name: string, value: Stored): void {
+    this.writes.push({ cells, name, before: cells.peek(name) });
+    store(cells, name, value);
+  }
+
+  delete(cells: Cells, name: string): void {
+    this.writes.push({ cells, name, before: cells.peek(name), all: [...cells] });
+    cells.delete(name);
+  }
+
+  /** Give a dict's keys the order of `names`. */
+  reorder(cells: Cells, names: readonly string[]): void {
+    const all = [...cells];
+    if (all.every(([name], index) => name === names[index])) return;
+    this.writes.push({ cells, name: "", before: undefined, all });
+    const values = new Map(all);
+    cells.clear();
+    for (const name of names) store(cells, name, values.get(name)!);
+  }
+
+  /** Whether the keys of a dict are those that it had at `mark`, in the same order. */
+  hasOrderOf(cells: Cells, { writes }: Mark): boolean {
+    const later = this.writes.slice(writes).filter((write) => write.cells === cells);
+    return later.every(({ before, all }) => before && !all);
+  }
+
+  mark(): Mark {
+    return { writes: this.writes.length, nextObject: Cells.next };
+  }
+
+  /** What is different now, each place once. */
+  changesSince({ writes, nextObject }: Mark): readonly Change[] {
+    const seen = new Map<Cells, Set<string>>();
+    return this.writes.slice(writes).flatMap(({ cells, name, before }): Change[] => {
+      const names = seen.get(cells) ?? new Set();
+      if (cells.born >= nextObject || names.has(name)) return [];
+      seen.set(cells, names.add(name));
+      const after = cells.peek(name);
+      return after === before ? [] : [{ cells, name, before, after }];
+    });
+  }
+
+  undoTo({ writes, nextObject }: Mark): void {
+    for (const { cells, name, before, all } of this.writes.splice(writes).reverse()) {
+      if (cells.born >= nextObject) continue;
+      if (all) {
+        cells.clear();
+        for (const [each, value] of all) store(cells, each, value);
+      } else if (before) store(cells, name, before);
+      else cells.delete(name);
+    }
+  }
+}

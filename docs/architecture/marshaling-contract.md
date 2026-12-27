@@ -1,5 +1,9 @@
 # Deep-marshaling contract (wasm ⇄ host boundary)
 
+> This proposal describes the original host bridge. For the default IR path
+> see [passing data to exports](../getting-started.md#pass-strings-arrays-and-objects)
+> and [the implementation](../../src/value-bridge-handles.ts).
+
 > Status: **architecture spec** (#2100). Defines the single conversion contract
 > every wasm↔host bridge must route through. No implementation has landed yet;
 > this is the target the F4 member issues (#1996, #1969, #1998, #2028, #2015,

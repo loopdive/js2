@@ -18,6 +18,7 @@ import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-la
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, TypeDef } from "../../../wasm/model/module-records.js";
@@ -80,7 +81,7 @@ function absenceWindow(body: NeutralInstr[], slots: NativeReceiverSlots) {
     saveProbe?.op !== "local.set" ||
     search?.op !== "block" ||
     search.blockType.kind !== "empty" ||
-    search.body.at(-1)?.op !== "br_if"
+    search.body.at(-1)?.op !== "loop"
   )
     return;
   const start = at - 2,
@@ -226,10 +227,9 @@ function installParentProbe(
     ...suffix.slice(mapAt, -1),
     { ...read, body: [...read.body.slice(0, -4), get(eligible), remember, entry, nonnull, current, ret] },
   ];
-  const [singleton, bagRead, save, object, notObject, noObject, bag, asBag, bagFlags, mask, masked, exotic] =
-    suffix.slice(0, mapAt);
+  const [singleton, bagRead, save, object, notObject, noObject] = suffix.slice(0, mapAt);
   if (
-    mapAt !== 12 ||
+    mapAt !== 6 ||
     singleton?.op !== "global.get" ||
     bagRead?.op !== "record.get" ||
     bagRead.field !== CLOSURE_BAG_FIELD_IDX ||
@@ -238,15 +238,7 @@ function installParentProbe(
     object?.op !== "object.is" ||
     object.type !== slots.object ||
     notObject?.op !== "i32.eqz" ||
-    !isMiss(noObject) ||
-    !isGet(bag, base.index) ||
-    asBag?.op !== "object.as" ||
-    asBag.nullable ||
-    asBag.type !== slots.object ||
-    !objectField(bagFlags, slots, OBJECT_FIELD.flags) ||
-    mask?.op !== "i32.const" ||
-    masked?.op !== "i32.and" ||
-    !isMiss(exotic)
+    !isMiss(noObject)
   )
     return { slow };
   // Publication stores the proven parent before the cell, and retirement
@@ -282,11 +274,6 @@ function installParentProbe(
     set(parentOwner),
     ...sameParent,
     eqz,
-    miss,
-    get(parentOwner),
-    bagFlags!,
-    mask,
-    masked,
     miss,
     ...maskOwnDataEntryFlags(slots.propEntry, parentEntry),
     miss,
@@ -421,13 +408,11 @@ export function installSourceClosureCallProof(
   const bagChecks = prefix.slice(bagRead + 2);
   const sourceFlags: NeutralInstr[] = [];
   let at = 3;
-  let previousMask: { index: number; value: number } | undefined;
   while (at < bagChecks.length) {
     const [base, type, field, mask, masked, decline] = bagChecks.slice(at, at + 6);
     if (!isGet(base, bag)) break;
     if (type?.op === "object.is" && isMiss(field)) {
       sourceFlags.push(base, type, field!);
-      previousMask = undefined;
       at += 3;
     } else if (
       type?.op === "object.as" &&
@@ -438,13 +423,7 @@ export function installSourceClosureCallProof(
       masked?.op === "i32.and" &&
       isMiss(decline)
     ) {
-      if (previousMask) {
-        previousMask.value |= mask.value;
-        sourceFlags[previousMask.index] = { ...mask, value: previousMask.value };
-      } else {
-        previousMask = { index: sourceFlags.length + 3, value: mask.value };
-        sourceFlags.push(base, type, field!, mask, masked, decline!);
-      }
+      sourceFlags.push(base, type, field!, mask, masked, decline!);
       at += 6;
     } else break;
   }
@@ -500,19 +479,7 @@ export function installSourceClosureCallProof(
     },
     eqz,
     ifEmpty([
-      ...slow.map(
-        (op): NeutralInstr =>
-          op.op === "br_if"
-            ? { ...op, depth: 1 }
-            : {
-                ...op,
-                ...(op.op === "block" && {
-                  body: op.body.map(
-                    (step): NeutralInstr => (step.op === "br_if" && step.depth === 1 ? { ...step, depth: 2 } : step),
-                  ),
-                }),
-              },
-      ),
+      ...oneBlockDeeper(slow),
       get(eligible),
       ifEmpty([get(bag), objectAs(typeIdx), n(1), { op: "record.set", type: typeIdx, field: fieldIdx }]),
     ]),

@@ -8,8 +8,8 @@
 //   3. Retire ids on deletion (registry.retire) — and on FOLD-AWAY.
 //
 // `retireAllocsIn` walks an instr (and its nested control-flow bodies) and
-// retires every `alloc` id it carries. It is the workhorse for rule 3 — DCE
-// drops instrs, CF folds them away. `forkAllocsIn` is the inline/monomorphize
+// retires every `alloc` id it carries. It is the workhorse for rule 3; the
+// clean-up passes use `dropInstruction` of the packed form for it. `forkAllocsIn` is the inline/monomorphize
 // path: a statically-duplicated allocation is a genuinely distinct runtime
 // allocation, so a clone gets a FRESH id (kind/type copied from the source
 // site) rather than sharing the original's id.

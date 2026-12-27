@@ -11,7 +11,7 @@ export const KEYS = "@@keys";
 const keysOf = ({ self, at, in: { machine } }: Call): Known => machine.stored(self, KEYS, at);
 
 const set: Row = (call) => {
-  call.in.machine.store(call.self, KEYS, first(call));
+  call.in.machine.define(call.self, KEYS, first(call));
   insert(call, argument(call.args, 1));
   return call.self;
 };
@@ -31,6 +31,9 @@ const pairs =
   (call) =>
     call.in.iterator(call.at, call.in.pair(call.at, key(call), elementsOf(call)));
 
+const iteratesItself = (...owners: string[]): Record<string, Row> =>
+  Object.fromEntries(owners.map((owner) => [`${owner}.prototype.@@symbol`, ({ self }) => self]));
+
 export const COLLECTIONS: Record<string, Row> = {
   "Map.prototype.get": element,
   "Map.prototype.set": set,
@@ -45,6 +48,6 @@ export const COLLECTIONS: Record<string, Row> = {
   "Set.prototype.values": iterates(elementsOf),
   "Set.prototype.entries": pairs(elementsOf),
   "WeakSet.prototype.add": add,
-  "Iterator.prototype.@@symbol": ({ self }) => self,
-  "AsyncIterator.prototype.@@symbol": ({ self }) => self,
+  ...iteratesItself("Iterator", "%Iterator%", "GeneratorFunction.prototype"),
+  ...iteratesItself("AsyncIterator", "AsyncGeneratorFunction.prototype"),
 };

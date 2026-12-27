@@ -38,6 +38,14 @@ export function watFunctionNames(wat: string): readonly string[] {
   return [...imports, ...definitions];
 }
 
+/** (#9569) The WAT of the function `name` with its versions for guessed kinds of its parameters, where it has them. */
+export function watFunctionVersions(wat: string, name: string): string {
+  const names = new Set(watFunctionNames(wat));
+  return [name, ...["$guessed", "$general"].map((version) => name + version).filter((version) => names.has(version))]
+    .map((version) => watFunction(wat, version))
+    .join("\n");
+}
+
 /** Resolve WAT's numeric direct-call operands back to their final function names. */
 export function watCallTargets(wat: string, body: string): readonly string[] {
   const names = watFunctionNames(wat);

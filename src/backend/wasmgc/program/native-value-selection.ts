@@ -3,6 +3,8 @@ import { closureInvocationKind } from "../../../ir/core/closure-invocation-calla
 import type { IrInstr } from "../../../ir/core/nodes.js";
 import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import {
+  occurrenceRows,
+  isProjected,
   nativeStringsReachCarrier,
   type NativeStringValueDemands,
 } from "../../../ir/program/native-string-value-demands.js";
@@ -37,6 +39,8 @@ const REGEXP_MATCHING: ReadonlySet<string> = new Set([
   "js.object.is-regexp",
   "js.object.construct-regexp",
   "js.object.regexp-adopt-matcher",
+  "js.object.regexp-recompiles",
+  "js.object.regexp-disown",
   "js.object.regexp-global",
   ...REGEXP_MATCH_CONTRACTS,
 ]);
@@ -58,10 +62,6 @@ function needsNumbers(instruction: IrInstr): boolean {
   );
 }
 
-/** Whether the demand at `occurrence` is one of the projection, which is what a backend lowers. */
-export const isProjected = (demands: NativeStringValueDemands, occurrence: number): boolean =>
-  demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
-
 /** `invokes`: the program has requirements of invocation, which it can have without calling a closure itself. */
 export function selectNativeValueResources(
   demands: NativeStringValueDemands,
@@ -69,9 +69,9 @@ export function selectNativeValueResources(
   invokes: boolean,
   realm: Pick<NativeRealmDescription, "features" | "intrinsics"> = { features: [], intrinsics: [] },
 ): NativeValueSelection {
-  const executable = demands.occurrences
-    .filter((_, occurrence) => isProjected(demands, occurrence))
-    .map((row) => row.instruction);
+  const executable: IrInstr[] = [];
+  for (const { occurrence, instruction } of occurrenceRows(demands))
+    if (isProjected(demands, occurrence)) executable.push(instruction);
   const performs = (kind: "string.eq" | "string.len") => executable.some((instruction) => instruction.kind === kind);
   const calls = invokes || executable.some(callsClosure);
   const generatorFrames = demandsGeneratorFrames(demands);

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — Node programs</title>
+    <meta
+      name="description"
+      content="Three ordinary Node programs, compiled by js2 to WebAssembly: an HTTP server, a command line tool, and one that compresses and hashes. Run them here and compare with Node."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../../shared/demo.css" />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>Node programs</h1>
+      <p>
+        An HTTP server, a command line tool, and a program that compresses and hashes a file. Each is ordinary code for
+        Node, which runs the same file. js2 compiles it together with Node's own library to one WebAssembly module,
+        which runs here in your browser.
+      </p>
+    </header>
+
+    <main>
+      <section>
+        <h2>Run it</h2>
+        <div id="programs" class="actions">Loading the programs …</div>
+        <p id="about"></p>
+        <div id="files" class="actions"></div>
+        <label for="input">What goes in</label>
+        <textarea id="input" rows="12" spellcheck="false"></textarea>
+        <div class="actions">
+          <button id="run" class="run" type="button" disabled>Run</button>
+          <span id="run-status" class="facts" role="status"></span>
+        </div>
+        <div class="panes">
+          <div>
+            <h3>js2, in this browser</h3>
+            <p class="facts">What the module prints now, with your changes</p>
+            <pre id="output" tabindex="0" aria-live="polite">–</pre>
+            <div id="written" class="actions"></div>
+          </div>
+          <div>
+            <h3 id="node-title">Node</h3>
+            <p class="facts">What Node printed for the text as it was at first</p>
+            <pre id="node-output" tabindex="0"></pre>
+          </div>
+        </div>
+        <p>
+          A page has no files and cannot open a network port. Both are in the memory of the page here: the program gets
+          them by the calls of WASI, as it would outside a browser. Each run starts the program anew.
+        </p>
+      </section>
+
+      <section>
+        <h2>The program</h2>
+        <p><a id="playground" href="../../playground/">Open it in the playground</a></p>
+        <div id="program"></div>
+      </section>
+
+      <section>
+        <h2>What it costs</h2>
+        <p>
+          Times are those of a whole process, from its start until its work is done, except for the single request. The
+          server's first answer comes about as soon as in Node. Everything else is slower in js2, by the factors below:
+          Node's engine learns the shapes of objects while a program runs, and its compression and hashing are written
+          in C, where js2 compiles its own from TypeScript.
+        </p>
+        <div id="figures"></div>
+        <p id="figures-source" class="facts"></p>
+      </section>
+
+      <section>
+        <h2>What this does not show</h2>
+        <ul>
+          <li>
+            Compiling one of these programs takes two to five minutes, because the parts of Node's library that it uses
+            are compiled with it.
+          </li>
+          <li>
+            Outside a browser the server needs a host that hands it an open port. Wasmtime does so up to version 46;
+            later versions no longer offer it to such modules.
+          </li>
+          <li>
+            The packed file is up to a few percent smaller or larger than Node's. js2 packs like the original zlib,
+            while Node has a version of its own that is tuned for speed. Node unpacks js2's file, too.
+          </li>
+          <li>
+            Not all of Node is there: no TLS, no HTTP/2, no child processes, no Brotli. A server cannot see the address
+            of its clients, and a program can connect only to servers of its own.
+          </li>
+        </ul>
+        <p>
+          <a href="https://github.com/loopdive/js2/blob/main/docs/standalone-io.md">What works, and how to run it</a>
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The builds and figures are made by
+        <code>scripts/node-demo/build.mts</code>
+        in the js2 repository.
+      </p>
+    </footer>
+
+    <script type="module" src="../../components/site-nav.js"></script>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, type IrValueId } from "../src/ir/nodes.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
+import { sinkBoxedNumbers } from "../src/ir/passes/sink-boxed-numbers.js";
 import { forwardBoxedNumbers } from "../src/ir/passes/forward-boxed-numbers.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -232,5 +233,27 @@ it("keeps a number proof across identity copies without treating every externref
   expect(block.instrs).toMatchObject([
     { kind: "coerce.to_externref", value: unknown },
     { kind: "intrinsic", id: "js.number.unbox", result: other },
+  ]);
+});
+
+it("sinks a copied carrier into the only arm that needs the number box", () => {
+  const b = new IrFunctionBuilder(ids.next("copiedCarrier"), [ref]);
+  const cond = b.addParam("cond", i32);
+  const x = b.addParam("x", f64);
+  const other = b.addParam("other", ref);
+  b.openBlock();
+  const boxed = b.emitIntrinsic("js.number.box", [x]);
+  const copy = b.emitCoerceToExternref(b.emitCoerceToExternref(boxed));
+  const result = b.emitIfElseValue(
+    cond,
+    () => other,
+    () => copy,
+    ref,
+  );
+  b.terminate({ kind: "return", values: [result] });
+  const moved = sinkBoxedNumbers(deadCode(optimize(b)));
+  expect(verifyIrFunction(moved)).toEqual([]);
+  expect(moved.blocks[0]!.instrs).toMatchObject([
+    { kind: "if", then: [], thenValue: other, else: [{ id: "js.number.box", args: [x] }], elseValue: boxed },
   ]);
 });

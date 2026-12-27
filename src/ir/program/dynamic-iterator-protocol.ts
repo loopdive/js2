@@ -244,13 +244,16 @@ const DEFAULT_ITERATOR_ROOTS: readonly (readonly [holds: (program: LegalizationP
   [(program) => holdsFamily(program, "object"), OBJECT_PROTOTYPE_ID],
 ];
 
+/** (#9598) None where the program leaves the iteration of arrays alone: no method is added to the chain there. */
+const defaultIteratorRoot = (b: ObjectStaticBuilders): string | undefined =>
+  b.program.arrayIterationIsRealms ? undefined : DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
+
 /**
  * GetMethod(`name`) of a default array iterator, which this lowering never builds (it walks the indices in its place):
  * a method the iterator inherits is one on %ArrayIteratorPrototype%'s chain where the program holds (#8119) array
  * iterators, %IteratorPrototype%'s where it holds another iterator family (generators, (#8126) Map and Set iterators),
  * Object.prototype's alone where it holds none, and none where it cannot obtain the root either (it holds no Object
- * family). (#9598) A program that leaves the
- * iteration of arrays alone has none either. Its call needs the iterator object: such a method is the run-time abort `doing`, else there is none.
+ * family). Its call needs the iterator object: such a method is the run-time abort `doing`, else there is none.
  */
 function defaultIteratorMethod(
   b: ObjectStaticBuilders,
@@ -258,8 +261,7 @@ function defaultIteratorMethod(
   name: ProtocolMethod,
   doing: string,
 ): IrInstr[] | undefined {
-  if (b.program.arrayIterationIsRealms) return undefined;
-  const id = DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
+  const id = defaultIteratorRoot(b);
   if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
   const key = namedKey(b, name);
@@ -272,8 +274,18 @@ function defaultIteratorMethod(
 }
 
 /** IteratorClose of a default array iterator: its `return` the program defined is the run-time abort. */
-export const closeDefaultIterator = (b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined =>
+export const defaultCloseInPlace = (b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined =>
   defaultIteratorMethod(b, instr, "return", `${what} closing an iterator whose \`return\` the program defined`);
+
+/**
+ * {@link defaultCloseInPlace}, by the shared function where the program's iterations have one. A site that calls it builds
+ * no close of its own, which would record an abort the program does not hold.
+ */
+export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
+  if (!sharesProtocol(b)) return defaultCloseInPlace(b, instr, what);
+  if (defaultIteratorRoot(b) === undefined) return undefined;
+  return [sharedCall(instr, SHARED_ITERATION.helperOf("close_default"), [], b.fresh(), CARRIER)];
+}
 
 /** `steps` of a default array iterator's step, which close it where they throw ({@link closeDefaultIterator}). */
 export function closingDefaultIterator(

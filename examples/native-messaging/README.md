@@ -15,7 +15,7 @@ examples/native-messaging/
   nm_js2wasm_wasi_p1.ts       ← host via RAW wasi_snapshot_preview1 fd_read/fd_write
   nm_js2wasm_node_fs.ts       ← host via synchronous node:fs readSync/writeSync
   nm_js2wasm_node_process.ts  ← host via async process.stdin Readable + process.stdout.write
-  nm_js2wasm_deno.ts          ← host via the Deno stdio surface (lands separately)
+  nm_js2wasm_deno.ts          ← host via the Deno stdio surface
   bench-wasi.mjs              ← the same host on WASI 0.1, 0.2, 0.3 and in Node, timed
   README.md           ← this file
   nm_js2wasm_node_fs.json     ← Native host manifest template
@@ -23,6 +23,10 @@ examples/native-messaging/
   nm_js2wasm_node_fs.sh       ← wasmtime/wasmer wrapper the browser invokes
   background.js       ← MV3 Web extension background `ServiceWorker` script
 ```
+
+The compilation commands below use the direct compiler (`--no-ir`), including
+the optional `--link node:fs` provider. For the default IR path see
+[standard streams and file operations](../../docs/standalone-io.md).
 
 ## Four hosts, one wire protocol — a comparison
 
@@ -40,10 +44,10 @@ progressively higher-level (and more Node-shaped) surfaces.
 
 | Variant                                                      | Host surface                                    | Source import                                                                              | Sync or async                                                  | Emitted wasm imports                                                                    | Runs natively under                                       | Compiles to                                                         |
 | ------------------------------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------- |
-| [`nm_js2wasm_wasi_p1.ts`](./nm_js2wasm_wasi_p1.ts)           | Raw WASI Preview 1 syscalls over linear memory  | `wasi_snapshot_preview1` (`fd_read`/`fd_write`) + `wasm:memory` (intrinsic, lowers inline) | **sync** — blocking `fd_read`/`fd_write` loop                  | only `wasi_snapshot_preview1`                                                           | `wasmtime` / `wasmer` / `wazero`                          | standalone WASI P1 command module (owns + exports its own `memory`) |
+| [`nm_js2wasm_wasi_p1.ts`](./nm_js2wasm_wasi_p1.ts)           | Raw WASI Preview 1 syscalls over linear memory  | `wasi_snapshot_preview1` (`fd_read`/`fd_write`) + `wasm:memory` (intrinsic, lowers inline) | **sync** — blocking `fd_read`/`fd_write` loop                  | only `wasi_snapshot_preview1`                                                           | a WasmGC-capable WASI runtime                          | standalone WASI P1 command module (owns + exports its own `memory`) |
 | [`nm_js2wasm_node_fs.ts`](./nm_js2wasm_node_fs.ts)           | Node synchronous `node:fs` fd IO                | `node:fs` (`readSync`/`writeSync`)                                                         | **sync** — `readSync`/`writeSync` read-until loop              | only `wasi_snapshot_preview1` (inlined); or a `node:fs` interface with `--link node:fs` | `wasmtime` **and** unmodified under real `node`           | standalone WASI P1 command module (or a `node:fs`-linkable module)  |
 | [`nm_js2wasm_node_process.ts`](./nm_js2wasm_node_process.ts) | Node async streaming stdio                      | `process.stdin` (global) Readable + `process.stdout.write`                                 | **async** — event-driven `'data'`/`'end'`, incremental framing | only `wasi_snapshot_preview1`                                                           | `wasmtime` (drives the injected fd0 reactor / event loop) | standalone WASI P1 command module with an event loop                |
-| [`nm_js2wasm_deno.ts`](./nm_js2wasm_deno.ts)                 | Deno stdio surface (`Deno.stdin`/`Deno.stdout`) | _(lands separately)_                                                                       | sync (`readSync`/`writeSync`)                                  | _(WASI-targeted; filled in when it lands)_                                              | Deno / a WASI runtime                                     | standalone WASI module                                              |
+| [`nm_js2wasm_deno.ts`](./nm_js2wasm_deno.ts)                 | Deno stdio surface (`Deno.stdin`/`Deno.stdout`) | Deno globals                                                                       | sync (`readSync`/`writeSync`)                                  | only `wasi_snapshot_preview1`                                              | Deno / a WASI runtime                                     | standalone WASI module                                              |
 
 The comparison test **discovers** variant files on disk, runs each that lowers to
 a standalone WASI command module and asserts the byte-identical echo. Each of them
@@ -119,22 +123,15 @@ does not need to allocate the full request body at once.
 [`nm_js2wasm_node_fs.ts`](./nm_js2wasm_node_fs.ts) follows the reference-host shape
 guest271314 uses across runtimes:
 
-- **`readMessageLength()` / `readFrameBody()`** — read the 4-byte
-  little-endian length header, then exactly that many body bytes via
-  `readSync(0, buf, { offset, length })` read-until loops (a `readExact` helper
-  handles short reads). Bodies up to 1 MiB stay raw **`Uint8Array`** values and
-  round-trip byte-exactly (#389, #1753, #2631).
-- **`emitRun()` / `writeAll()`** — frame a `Uint8Array` body: the 4-byte LE
-  length prefix + body live in ONE buffer written with a single `writeSync(1, …)`
-  (atomic, no trailing newline). Bodies up to 1 MiB are echoed byte-for-byte.
-- **`sendLargeStringChunks(declaredLen)`** — handles the large single-frame
-  JSON string stress shape by reading the string body incrementally and writing
-  each chunk as its own valid JSON string Native Messaging response frame.
-- **`main()`** — the continuous port loop:
-  read a length, stream large strings when needed, otherwise
-  `sendMessage(readFrameBody(len))`. A full 1 MiB body is a complete Native
-  Messaging frame, so the host writes its response immediately instead of
-  waiting for a possible continuation header.
+- **`nodeFsRead()` / `nodeFsWrite()`**: one `readSync(0, buf, { offset, length })` and a
+  loop over `writeSync(1, …)`, handed to the shared core
+  [`nm_js2wasm_sync_framing.ts`](./nm_js2wasm_sync_framing.ts).
+- **`runNmHost()`** (core): the continuous port loop. It reads the 4-byte
+  little-endian length and the body into one buffer the size of a frame. A body up to
+  1 MiB goes back byte for byte, prefix and body in one write (#389, #1753, #2526).
+- **`splitMessage()`** (core): a larger body leaves as frames of up to 1 MiB, an array
+  split at its commas, a string anywhere. The bytes are read to where they stand in the
+  frame, so nothing but the start of the next frame is copied.
 
 Diagnostics go to **stderr** (so they never corrupt the stdout protocol
 stream). The application logic — here, a byte-exact echo for one request frame
@@ -155,8 +152,8 @@ mkdir -p examples/native-messaging/out
 npx tsx src/cli.ts examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi -o examples/native-messaging/out
 ```
 
-(Once the package is built — `pnpm run build` — or installed from npm, you can
-use the `js2wasm` bin directly: `npx js2wasm nm_js2wasm_node_fs.ts --no-ir --target wasi -o out`.)
+The flags here describe the current checkout. Release 0.72.0 used the direct
+compiler by default and predates `--no-ir`.
 
 This produces `out/nm_js2wasm_node_fs.wasm`, a self-contained WASI Preview-1 command
 module: the `node:fs` `readSync`/`writeSync` calls lower **inline** to
@@ -193,30 +190,10 @@ wasi` alone above.
 
 ### What is `out/nm_js2wasm_node_fs.imports.js`?
 
-Alongside `nm_js2wasm_node_fs.wasm`, js2wasm emits **`nm_js2wasm_node_fs.imports.js`** (plus `nm_js2wasm_node_fs.d.ts`).
-It is the **generated host-imports glue** a compiled module needs when you
-instantiate it from a JavaScript host. It re-exports `createImports`,
-`instantiateBytes`, and `instantiateFromUrl` from the `js2wasm` runtime package,
-wiring up the module's import manifest and string pool:
-
-```js
-import { instantiateBytes } from "./out/nm_js2wasm_node_fs.imports.js";
-const { instance } = await instantiateBytes(wasmBytes, deps, options);
-instance.exports.main();
-```
-
-For **this** example it is **not used at runtime**: the Native Messaging host
-is a fully standalone `--target wasi` module whose only imports are the WASI
-preview1 syscalls (`fd_read`/`fd_write`), which the runtime — `wasmtime`,
-`wasmer`, `wazero`, or Node's WASI — supplies directly. So the `nm_js2wasm_node_fs.sh`
-wrapper launches `nm_js2wasm_node_fs.wasm` under a WASI runtime and `nm_js2wasm_node_fs.imports.js` is
-never imported.
-
-The glue file is emitted unconditionally by the compiler because the **same
-module can also be driven from a JS host** (e.g. instantiated in the browser or
-in Node via `WebAssembly.instantiate`), where the import wiring it provides is
-required. Treat it as the JS-host on-ramp for the module; for the standalone
-WASI path it is a harmless extra artifact you can ignore or delete.
+The CLI also emits a JavaScript loader. The unlinked WASI command runs
+through the runtime's WASI imports and `_start`. The wrapper script uses
+Wasmtime. In Node.js, follow the [WASI loader example](../wasi/README.md#run-with-nodejs)
+with the messaging binary and supply a framed message on stdin.
 
 ### Bundling `nm_js2wasm_wasi_p1.ts`: the `wasm:memory` / `wasi_snapshot_preview1` ghost imports (loopdive/js2wasm#389)
 
@@ -271,11 +248,8 @@ shell-significant in some contexts.
 
 ## Run it under a WASI runtime
 
-`nm_js2wasm_node_fs.sh` wraps the runtime invocation. `wasmtime` is **not bundled** with this
-repo — install it from <https://wasmtime.dev> (or use `wasmer` /
-[wazero](https://github.com/tetratelabs/wazero); see
-[`../wasi/README.md`](../wasi/README.md) for the full runtime matrix and how to
-wrap a `.wasm` as a single self-contained native executable).
+The wrapper uses a WASI runtime with WasmGC support. Install
+[Wasmtime](https://wasmtime.dev) and check the [runtime matrix](../../docs/running-outside-node.md).
 
 Once built, exercise the read → decode → respond loop by piping a framed
 message. The 4-byte prefix below (`\x0d\x00\x00\x00`) declares a 13-byte body

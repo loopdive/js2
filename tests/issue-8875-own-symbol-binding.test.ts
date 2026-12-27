@@ -65,6 +65,8 @@ describe("#8875 — the global `Symbol` beside such a binding never gives the wr
   it.each([
     ["by its name in the script", `var S = Symbol;`],
     ["by its name in evaluated code", `var S = (0, eval)("Symbol");`],
+    ["as a property of globalThis", `var S = globalThis.Symbol;`],
+    ["by a run-time key (#9730)", `var S = this[["Sym", "bol"].join("")];`],
   ])(
     "%s: read as the realm's",
     async (_, read) => agreesWithNode(byGlobalSymbol(read), true, runnerOptions(), scriptRealmOut),
@@ -86,8 +88,6 @@ describe("#8875 — the global `Symbol` beside such a binding never gives the wr
   );
 
   it.each([
-    ["as a property of globalThis", `var S = globalThis.Symbol;`],
-    ["by a run-time key", `var S = this[["Sym", "bol"].join("")];`],
     [
       "through a `with` over the global object",
       `var S = (function () { var Symbol = 1; with (globalThis) { return Symbol; } })();`,

@@ -279,7 +279,7 @@ jobs:
       github.actor != 'github-actions[bot]'
     needs: measure-and-gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 65 # the gate below waits up to 45 of them
     environment: baseline-promote
     permissions:
       actions: write
@@ -353,6 +353,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --last-refresh "$LAST_REFRESH" \
             --stale-after-hours 6 \
+            --wait-minutes 45 \
             --reason "landing benchmark artifacts" || RC=$?
           # (#6799) FAIL CLOSED on a gate malfunction. 0 = proceed, 10 = defer;
           # any other exit means the gate itself broke (an uncaught crash, or the

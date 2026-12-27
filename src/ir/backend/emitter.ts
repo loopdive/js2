@@ -40,7 +40,9 @@
 // generalisation is the #1715 deliverable, not a Phase-1 blocker.
 
 import type { IrBackendKind } from "./legality.js";
+import type { IrMemoryInstr } from "../core/nodes.js";
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../nodes.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { BlockType, ValType } from "../types.js";
@@ -50,16 +52,21 @@ import type {
   IrObjectStructLowering,
   IrRefCellLowering,
   IrUnionLowering,
+  IrVecLayout,
   IrVecLowering,
   LinearVecLowering,
 } from "./handles.js";
 import type { StringBackendEmitter } from "./string-contract.js";
+import type { WordOperation as BackendI32BitwiseOp } from "../core/number-operators.js";
+export type { BackendI32BitwiseOp };
 
 // #1714: the vec primitives accept either backend's vec-layout handle. WasmGc
-// uses IrVecLowering (typeIdx-based); Linear uses LinearVecLowering
+// uses IrVecLayout (typeIdx-based); Linear uses LinearVecLowering
 // (offset-based). Each emitter narrows to its own shape. This is the
 // "widen to a handle union" option from the #1713 spec section 7.
-type VecLayout = IrVecLowering | LinearVecLowering;
+type VecLayout = IrVecLayout | LinearVecLowering;
+/** (#9480) A bare array takes no change. */
+type MutableVecLayout = IrVecLowering | LinearVecLowering;
 
 /**
  * Backend-neutral scalar operations used while expanding composite JS
@@ -74,7 +81,6 @@ export type BackendNumericConversionOp =
   | "f64.convert_i32_s"
   | "f64.convert_i32_u"
   | "f64.promote_f32";
-export type BackendI32BitwiseOp = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" | "i32.shr_s" | "i32.shr_u";
 
 /**
  * #1584: the trait is generic over its SINK type `S`. `NeutralEmitter` /
@@ -124,7 +130,14 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    * `valueScratchLocal` is an element-typed local available to backends whose
    * address calculation must temporarily move the topmost value.
    */
-  emitElemSet(layout: VecLayout, valueScratchLocal: number, out: S, inBounds?: true): void;
+  emitElemSet(layout: MutableVecLayout, valueScratchLocal: number, out: S, inBounds?: true): void;
+  /**
+   * (#8495) As `emitElemGet`, but it reads as many elements from the index on as a `v128` holds. A backend that has no
+   * instruction for that has neither method.
+   */
+  emitLanesGet?(layout: VecLayout, out: S): void;
+  /** data-region handle + i32 index + `v128` on stack -> in-place store of all its elements. */
+  emitLanesSet?(layout: VecLayout, out: S): void;
   /**
    * (#8886) The array of a number buffer + i32 index on stack -> element, zero-extended from a packed one. A backend
    * without number buffers has neither method.
@@ -132,8 +145,16 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitBufferGet?(array: number, packed: boolean, out: S): void;
   /** The array of a number buffer + i32 index + element value on stack -> in-place store. */
   emitBufferSet?(array: number, out: S): void;
+  /** (#10016) The array of a number buffer + i32 index + element value + i32 count on stack -> all elements stored. */
+  emitBufferFill?(array: number, out: S): void;
+  /** (#10016) The array and i32 index of the target + the ones of the source + i32 count on stack -> elements copied. */
+  emitBufferCopy?(array: number, source: number, out: S): void;
+  /** (#9110) The array of a number buffer + i32 index + i32 value on stack -> count of `sequence.matches`. */
+  emitBufferMatches?(array: number, relation: OrderRelation, direction: 1 | -1, out: S): void;
+  /** The operands of a `memory.*` instruction on stack -> its result. Only a backend with a memory to address has it. */
+  emitMemory?(instr: IrMemoryInstr, out: S): void;
   /** vec ref + i32 logical length on stack -> update the vec length field. */
-  emitVecSetLength(layout: VecLayout, out: S): void;
+  emitVecSetLength(layout: MutableVecLayout, out: S): void;
   /**
    * #1804 — N element values on the stack (e0 deepest … eN top) -> a fully
    * built vec ref. When `capacity === N`, WasmGC uses `array.new_fixed`;
@@ -141,9 +162,15 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    * Logical length remains N in both cases. Linear uses
    * `[header][len=N][cap=capacity][e0…eN]`.
    * `dataScratchLocal` is a function-local index of the array's ValType,
-   * allocated lazily by `lower.ts`.
+   * allocated lazily by `lower.ts`. A bare array needs none.
    */
-  emitVecNewFixed(layout: VecLayout, count: number, capacity: number, dataScratchLocal: number, out: S): void;
+  emitVecNewFixed(
+    layout: VecLayout,
+    count: number,
+    capacity: number,
+    dataScratchLocal: number | undefined,
+    out: S,
+  ): void;
 
   // ---- scalars / locals / globals / control flow (Phase-1 stage 1) ----
   /** Emit a `const` IR instr's literal op(s). Delegates to the shared free fn. */
@@ -271,8 +298,9 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // `{op:"record.set"}`; Bytecode realizes `OP.STRUCT_NEW` / `STRUCT_GET` /
   // `STRUCT_SET` over a VM heap (struct ref ≡ f64(heapIndex), null ≡ f64(-1)).
   /** Allocate an aggregate from `fieldCount` values already on the stack
-   * (canonical field order, field0 deepest); leaves the new struct ref. */
-  emitAggregateNew(layout: IrObjectStructLowering, fieldCount: number, out: S): void;
+   * (canonical field order, field0 deepest); leaves the new struct ref.
+   * (#9205) `isTemporary`: nothing reaches it any more when the function ends. */
+  emitAggregateNew(layout: IrObjectStructLowering, fieldCount: number, out: S, isTemporary?: boolean): void;
   /** struct ref on stack -> the named field's value. */
   emitFieldGet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: S): void;
   /** struct ref + value on stack -> writes the named field (void). */

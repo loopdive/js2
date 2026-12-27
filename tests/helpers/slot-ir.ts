@@ -79,7 +79,30 @@ export const forLoop = (cond: IrInstr[], condValue: number, body: IrInstr[], upd
   resultType: null,
 });
 
-export const inTry = (body: IrInstr[]): IrInstr[] => [{ kind: "try", body, result: null, resultType: null } as IrInstr];
+/** A `try`, whose `handler` and `finallyBody` it has only where they are given. */
+export const inTry = (body: IrInstr[], handler?: IrInstr[], finallyBody?: IrInstr[], payloadSlot = -1): IrInstr[] => [
+  {
+    kind: "try",
+    body,
+    ...(handler ? { catchClause: { payloadSlot, body: handler } } : {}),
+    ...(finallyBody ? { finallyBody } : {}),
+    result: null,
+    resultType: null,
+  } as IrInstr,
+];
+/** A loop over the values of an iterator, which the view does not model. Its own state is in the slots 1 to 3. */
+export const inForOf = (body: IrInstr[]): IrInstr[] => [
+  {
+    kind: "forof.iter",
+    iterable: asValueId(90),
+    iterSlot: 1,
+    resultSlot: 2,
+    elementSlot: 3,
+    body,
+    result: null,
+    resultType: null,
+  } as IrInstr,
+];
 /** A `switch` that keeps its discriminant in `discSlot`. */
 export const switchOn = (discSlot: number, body: IrInstr[]): IrInstr =>
   ({

@@ -32,8 +32,12 @@ const GOAL = "Leave it out: a file with an import or export is a module, any oth
 
 export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = {
   ir: "read",
+  guardKeys: "forwarded",
+  freezeBuiltIns: "forwarded",
   target: "forwarded",
+  besideLinear: "read",
   environment: "forwarded",
+  webgpu: "read",
   fileName: "read",
   define: "read",
   platform: "forwarded",
@@ -49,6 +53,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   exceptionKindExport: refused(undefined, false),
   hostServices: refused(INTERNAL),
   jsStringBuiltins: "read",
+  hideTime: "forwarded",
   testRuntime: refused(undefined, false),
   strictNoHostImports: "no effect", // The module imports nothing.
   runtimeEvalProvider: "no effect", // The same: code from a text throws.
@@ -70,6 +75,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // Which programs compile, and as what.
   allowJs: "read",
+  checkTypes: "read",
   skipSemanticDiagnostics: "forwarded",
   enforceJsEarlyErrors: "forwarded",
   strictJsSyntax: refused("Use 'enforceJsEarlyErrors', which stops on every early error.", false),
@@ -86,6 +92,8 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // The output's form.
   prefer: "forwarded",
+  laneWidth: "forwarded",
+  threads: "forwarded",
   optimize: "read",
   preserveDebugNames: "read",
   performanceReport: "read",
@@ -106,6 +114,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   wasmBranchProfile: "read",
   coldRegionProfile: "forwarded",
   fieldOrderProfile: "forwarded",
+  regExpLink: "forwarded",
   experimentalCompactRecordParentCache: "forwarded",
 
   // How the legacy compiler generates code.

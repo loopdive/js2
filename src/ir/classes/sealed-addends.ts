@@ -12,7 +12,7 @@ import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
-import { hasPlainBody } from "./sealed-callables.js";
+import { type CodeFacts, hasPlainBody } from "./sealed-callables.js";
 import { isOneOf, runBody, type SealedBodies } from "./sealed-calls.js";
 import { keepsInherited, valueWhenBorn } from "./sealed-constructors.js";
 import type { SealedTarget } from "./sealed-invocations.js";
@@ -26,7 +26,7 @@ export function hasDirectText(
   instance: AbstractObject,
   known: KnownTypes,
   { functionOf }: Pick<SealedLayouts, "functionOf">,
-  receivesObject: (fn: ts.Node) => boolean,
+  code: CodeFacts,
 ): boolean {
   const { flow } = known;
   const converter = flow.read(only(instance), "valueOf", instance.origin.at as ts.Node);
@@ -40,7 +40,7 @@ export function hasDirectText(
   const { at, context } = text.origin;
   const result = (): Known => known.declared(at as ts.FunctionExpression);
   const { types, open } = flow.contexts.within(context, result);
-  return !open && objectsOf({ types }).length === 0 && hasPlainBody(text, known, receivesObject);
+  return !open && objectsOf({ types }).length === 0 && hasPlainBody(text, known, code);
 }
 
 /** What `+` adds for `value`: the text of an instance, and any other value as it is. */

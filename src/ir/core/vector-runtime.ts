@@ -6,6 +6,7 @@ import type { BufferElementLayout } from "./number-buffers.js";
 
 export const IR_VEC_ELEM_SET_PREFIX = "__ir_vec_elem_set_";
 export const IR_VEC_NEW_SIZED_PREFIX = "__ir_vec_new_sized_";
+export const IR_TYPED_ARRAY_NEW_PREFIX = "__ir_typed_array_new_";
 /** Dedicated sparse `new Array(n)` allocator; never aliases generic vec allocation. */
 export const IR_HOLEY_ARRAY_NEW = "__ir_holey_array_new";
 /** Dedicated grow-and-store provider for the branded sparse carrier. */
@@ -44,7 +45,7 @@ export function irVecNewSizedSymbol(elementType: IrType): string {
 
 /** (#9091) Allocates the zeros of a typed array that is a vector, whose elements lie in memory as `storage`. */
 export function irTypedArrayNewSymbol(storage: BufferElementLayout["storage"]): string {
-  return `__ir_typed_array_new_${storage}`;
+  return `${IR_TYPED_ARRAY_NEW_PREFIX}${storage}`;
 }
 
 /** Decode a backend-neutral vector provider into its final scalar ABI type. */

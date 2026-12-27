@@ -4,7 +4,7 @@ import { MAX_BYTE_LENGTH } from "../../runtime/contracts/realm-buffer-family.js"
 import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
-import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
+import { BUFFER_LAYOUTS, typedArrayType } from "../core/number-buffers.js";
 import { isTable } from "../dynamic/number-memory-allocations.js";
 import type { NumberMemory } from "../dynamic/source-number-buffers.js";
 import { irVal, type IrValueId } from "../nodes.js";
@@ -17,7 +17,7 @@ import {
   toF64,
   toNumber,
 } from "./number-buffer-lowering.js";
-import { typedArrayAccess, typedArrayType } from "./number-memory-access.js";
+import { typedArrayAccess } from "./number-memory-access.js";
 import { I32, i32 } from "./place-loops.js";
 
 const F64 = irVal({ kind: "f64" });

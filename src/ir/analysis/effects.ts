@@ -15,8 +15,8 @@
 //     (this imports only the IR core and its own two tables).
 //
 // One table (`ownEffectsOf`) answers all of them (#9052): a new instruction kind is a compile error there (`never`),
-// and a full barrier that is always kept until it is classified. What the runtime operations behind a `call` do is in
-// `runtime-operations.ts`.
+// and a full barrier that is always kept until it is classified. What a `call` does is what it carries (#9857,
+// `call-effects.ts`); the runtime operations that run no code of the program are in `runtime-operations.ts`.
 //
 // Slots are Wasm locals of the current function: nothing but `slot.write`
 // (and the loop headers that own dedicated slot indices) can modify them —
@@ -33,12 +33,13 @@ import {
   globalMemory,
   joinMemory,
   memoryOf,
+  addressedMemory,
   memoryOverlaps,
   NO_MEMORY,
   touchesMemory,
   type IrMemory,
 } from "./memory-kinds.js";
-import { runtimeOperation } from "./runtime-operations.js";
+import { closedOperation } from "./runtime-operations.js";
 
 /**
  * Per-instruction effect summary. (#1982 introduced this as `SchedFx`,
@@ -117,6 +118,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     // Pure: constants, arithmetic, allocation of fresh objects, immutable
     // string content ops. Re-ordering these is unobservable.
     case "const":
+    case "buffer.value":
     case "string.const":
     case "binary":
     case "unary":
@@ -142,6 +144,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "intrinsic":
       fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
       break;
+    case "object.temporary": // (#9568) It never does, but only an instruction with an effect stays without a result.
     case "string.repeat": // a negative or an infinite count
       fx.throws = true;
       break;
@@ -198,10 +201,29 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       fx.writes = memoryOf("vector elements");
       break;
     case "buffer.get":
+    case "buffer.matches":
       fx.reads = memoryOf(bufferMemory(instr.buffer));
       break;
     case "buffer.set":
+    case "buffer.fill":
       fx.writes = memoryOf(bufferMemory(instr.buffer));
+      break;
+    case "buffer.copy":
+      fx.reads = memoryOf(bufferMemory(instr.source));
+      fx.writes = memoryOf(bufferMemory(instr.buffer));
+      break;
+    case "memory.load":
+      fx.reads = addressedMemory(instr);
+      break;
+    case "memory.store":
+      fx.writes = addressedMemory(instr);
+      break;
+    case "memory.bulk":
+      fx.writes = addressedMemory();
+      if (instr.operation === "copy") fx.reads = fx.writes;
+      break;
+    case "memory.grow":
+      fx.reads = fx.writes = addressedMemory();
       break;
     // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
     // steps 10-11): call-like. Strict `===` (§7.2.15) never enters user code,
@@ -212,9 +234,19 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     // Call-like: may read AND write arbitrary heap state. `extern.prop` can
     // trigger a host getter; iterator ops advance host iterator state.
     case "call": {
-      const operation = runtimeOperation(instr);
-      if (operation) Object.assign(fx, operation);
-      else fx.reads = fx.writes = "any";
+      const { effects } = instr;
+      const operation = effects ? undefined : closedOperation(instr);
+      if (effects) {
+        fx.reads = memoryOf(...effects.reads);
+        fx.writes = memoryOf(...effects.writes);
+        fx.throws = effects.throws;
+        fx.creates = effects.creates;
+      } else if (operation) {
+        fx.reads = operation.reads;
+        fx.writes = operation.writes;
+        fx.throws = operation.throws;
+        fx.creates = operation.creates;
+      } else fx.reads = fx.writes = "any";
       break;
     }
     case "class.call":
@@ -360,9 +392,19 @@ function isOrderedWithControl(fx: IrEffects): boolean {
   return fx.control || fx.throws || writesMemory(fx) || touchesMemory(fx.reads);
 }
 
+/** Whether it writes to memory or to a slot. */
+function writesSomething(fx: IrEffects): boolean {
+  return writesMemory(fx) || fx.allSlots || fx.writeSlots.size > 0;
+}
+
 /** Whether it must stay on its side of an instruction that may throw: a catch sees what was written before. */
 function isOrderedWithThrows(fx: IrEffects): boolean {
-  return fx.throws || writesMemory(fx) || fx.allSlots || fx.writeSlots.size > 0;
+  return fx.throws || writesSomething(fx);
+}
+
+/** Whether it changes nothing that another instruction could see, now or after a `throw`. It may read. */
+export function effectsOnlyRead(fx: IrEffects): boolean {
+  return !fx.control && !isOrderedWithThrows(fx);
 }
 
 /** May re-ordering `a` across `b` change observable behavior? */
@@ -398,7 +440,7 @@ export function movableBranch(
   if (branch?.kind !== "if") return undefined;
   if (position === before.length - 1) return branch;
   const effects = effectsOf(branch, cache);
-  if (writesMemory(effects) || effects.control || effects.allSlots || effects.writeSlots.size > 0) return undefined;
+  if (effects.control || writesSomething(effects)) return undefined;
   for (let behind = position + 1; behind < before.length; behind++) {
     if (effectsConflict(effects, effectsOf(before[behind]!, cache))) return undefined;
   }
@@ -523,13 +565,15 @@ export function verifyEmissionSchedule(
 /**
  * Whether an instruction runs even if nothing reads its result, and so keeps its operands. Its effects say so
  * (`effectsOf`, the nested buffers included); a read may go, also one that would trap. A statement that runs nested
- * buffers stays whatever they hold, because the values they use are found through it.
+ * buffers stays whatever they hold.
  */
 export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new Map()): boolean {
-  const fx = effectsOf(i, cache);
-  if (writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0) return true;
-  return i.result === null && hasNestedBuffers(i);
+  return changesAnything(effectsOf(i, cache)) || (i.result === null && hasNestedBuffers(i));
 }
+
+/** Whether effects are more than an answer that code may do without. */
+export const changesAnything = (fx: IrEffects): boolean =>
+  writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0;
 
 /**
  * The slots an instruction keeps its own state in and writes without a

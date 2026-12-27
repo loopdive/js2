@@ -7,14 +7,14 @@
  * A PromiseCapability record is an argument vector `[promise, resolve, reject]` ({@link CAPABILITY}). %Promise%'s is
  * made in place: a new promise and its resolving functions, which is what its [[Construct]] with the executor
  * yields. Any other constructor is [[Construct]]ed with the executor, a function of the anonymous built-in over the
- * record `[resolve, reject]` it fills; the construction is `new`'s (`constructAnyOr`), whose run-time abort a built-in
- * constructor other than %Promise% is.
+ * record `[resolve, reject]` it fills; the construction is `new`'s (`constructAnyOr`), of a built-in
+ * constructor too.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { getV } from "./dynamic-member-reads.js";
+import { getNamedV } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
@@ -30,7 +30,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { readSpecies } from "./dynamic-symbol.js";
+import { mayDefineUnder, readSpecies } from "./dynamic-symbol.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
@@ -139,9 +139,8 @@ export function capabilityExecutor(
 }
 
 /**
- * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV reads a primitive's `then` off the realm
- * object it reads through ({@link getV}) and throws for `undefined` and `null`; Call throws for a `then` that is
- * no function.
+ * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. Call throws for a `then` that is no
+ * function.
  */
 export function invokeThen(
   b: ObjectStaticBuilders,
@@ -152,11 +151,8 @@ export function invokeThen(
   result: IrValueId,
 ): IrInstr[] {
   const then = b.fresh();
-  const { key, instrs } = namedKey(b, "then");
-  const primitives = b.admitted.filter((kind) => !IS_OBJECT[kind]);
   return [
-    ...instrs,
-    ...getV(b, instr, receiver, { key, name: "then" }, primitives, then),
+    ...getNamedV(b, instr, receiver, "then", then),
     ...callbackCall(b, instr, method, then, receiver, args, result),
   ];
 }
@@ -181,7 +177,7 @@ export function callCapability(
 /**
  * SpeciesConstructor (§7.3.22) into `result`: the default intrinsic where `constructor` is `undefined` or has
  * an `undefined` or `null` @@species; a `constructor` that is no object is a TypeError. The default constructor itself skips
- * the read of its @@species, whose getter answers it, unless the program holds Symbols and so can redefine it.
+ * the read of its @@species, whose getter answers it, unless the program reaches that key (#9842) and so can redefine it.
  */
 export function speciesConstructor(
   b: ObjectStaticBuilders,
@@ -203,7 +199,7 @@ export function speciesConstructor(
       object.cond,
       builtinMethodChain(
         b,
-        b.admitted.includes("symbol") ? [] : [() => identityTest(b, instr, defaultId, ctor, intrinsic)],
+        mayDefineUnder(b, "species") ? [] : [() => identityTest(b, instr, defaultId, ctor, intrinsic)],
         fromSpecies,
         CARRIER,
       ),

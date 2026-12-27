@@ -31,18 +31,31 @@ it("uses the global Symbol in a Script that cannot replace it", async () => {
 }, 240_000);
 
 const GUARDED_WRITE = `var o = {}; if (typeof Symbol !== "undefined") { o[Symbol.iterator] = 1; }`;
-const NOT_IN_SCOPE = 'identifier "Symbol" is not in scope';
 
-it.each([
-  ["function Symbol() {}", NOT_IN_SCOPE],
-  ["if (false) Symbol = 1;", 'assignment to undeclared identifier "Symbol"'],
-  ["if (false) this.Symbol = 1;", NOT_IN_SCOPE],
-  ["if (false) globalThis.Symbol = 1;", NOT_IN_SCOPE],
-  ["var f = function () { this.Symbol = 1; }; if (false) f();", NOT_IN_SCOPE],
-  ["var g = this; if (false) g.Symbol = 1;", NOT_IN_SCOPE],
-])("keeps the refusal where the Script can replace the global Symbol: %s", async (hazard, message) => {
-  expect(await refusal(`${hazard} ${GUARDED_WRITE}`, runnerOptions())).toContain(message);
+it("keeps the refusal where the Script declares its own Symbol", async () => {
+  expect(await refusal(`function Symbol() {} ${GUARDED_WRITE}`, runnerOptions())).toContain(
+    'identifier "Symbol" is not in scope',
+  );
 });
+
+// (#8762, #9342) A write replaces the property of the global object, so the program answers as node.
+it.each([
+  "if (false) Symbol = 1;",
+  "if (false) this.Symbol = 1;",
+  "if (false) globalThis.Symbol = 1;",
+  "var f = function () { this.Symbol = 1; }; if (false) f();",
+  "var g = this; if (false) g.Symbol = 1;",
+])(
+  "uses the global Symbol beside a write that never runs: %s",
+  async (write) => {
+    await agreesWithNode(
+      `${write} ${GUARDED_WRITE} var out = typeof Symbol + o[Symbol.iterator];`,
+      true,
+      runnerOptions(),
+    );
+  },
+  240_000,
+);
 
 // The Script's `this` in code a nested function or class leaves to its enclosing code. (#8813) A body lowers it there.
 const THIS_IN_ENCLOSING_PARTS = [

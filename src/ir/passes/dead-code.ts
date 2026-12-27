@@ -12,237 +12,131 @@
 //   2. Dead values — SSA results produced by pure instructions that are
 //      never referenced by any reachable instruction, terminator, or
 //      side-effecting op. What is side-effecting, and so always live, is
-//      `isSideEffecting` in the effect model.
+//      `hasEffect` of its fixed part.
 //
 // Distinct from the backend `dead-elimination.ts` in `src/codegen/` which
 // operates on Wasm imports / type definitions, not IR values.
 
-import {
-  asBlockId,
-  collectTerminatorUses,
-  collectUses,
-  forEachNestedBuffer,
-  mapNestedBuffers,
-  type IrBlock,
-  type IrBranch,
-  type IrFunction,
-  type IrInstr,
-  type IrTerminator,
-  type IrValueId,
-} from "../nodes.js";
-import { successorsOf } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { retireAllocsIn } from "./alloc-discipline.js";
-import { isSideEffecting, type IrEffects } from "../effects.js";
+import type { IrFunction } from "../nodes.js";
+import { dropBuffer, dropInstruction, keepBlocks, rewriteInstructions } from "../packed/edits.js";
+import { Part } from "../packed/fixed-parts.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { onPacked } from "../packed/reading.js";
 
-/**
- * Run dead-code elimination on an IR function. Returns the same reference
- * when no changes are made (so integration.ts can detect fixpoint via
- * reference equality).
- */
-export function deadCode(fn: IrFunction, registry?: AllocSiteRegistry): IrFunction {
-  // --- Phase 1: compute reachable blocks (BFS from entry). ---------------
-  const reachable = computeReachable(fn);
+/** `fn` without dead code. The same reference when there is none. */
+export const deadCode = (fn: IrFunction, registry?: AllocSiteRegistry): IrFunction =>
+  onPacked(fn, (packed) => dropDeadCode(packed, registry));
 
-  // --- Phase 2: compute live values within reachable blocks. -------------
-  // One `effectsOf` cache per run: a nested chain of value `if`s is classified once (#7359).
-  const effects = new Map<IrInstr, IrEffects>();
-  const live = computeLiveValues(fn, reachable, effects);
-
-  // (#1925) Does this instr or anything inside its nested buffers get removed?
-  // The `live` set is already deep (#1922), so an interior instr's keep-status
-  // is globally correct; we just have to look inside buffers to detect it.
-  const removesAnything = (instr: IrInstr): boolean => {
-    if (!shouldKeep(instr, live, effects)) return true;
-    let found = false;
-    forEachNestedBuffer(instr, (buffer) => {
-      for (const sub of buffer) if (removesAnything(sub)) found = true;
-    });
-    return found;
-  };
-
-  // --- Phase 3: detect whether we actually changed anything. -------------
-  const willRemoveBlocks = reachable.size !== fn.blocks.length;
-  let willRemoveInstrs = false;
-  for (const id of reachable) {
-    const block = fn.blocks[id]!;
-    for (const instr of block.instrs) {
-      if (removesAnything(instr)) {
-        willRemoveInstrs = true;
-        break;
-      }
-    }
-    if (willRemoveInstrs) break;
+/** Whether `packed` had dead code. The registry hears of every allocation that goes (#1586). */
+export function dropDeadCode(packed: PackedFunction, registry?: AllocSiteRegistry): boolean {
+  const reachable = reachableBlocks(packed);
+  const live = new LiveValues(packed, reachable);
+  const unreachable = reachable.indexOf(0) !== -1;
+  if (unreachable) {
+    reachable.forEach((reached, block) => reached || dropBuffer(packed, packed.blockFirst[block]!, registry));
+    keepBlocks(packed, (block) => reachable[block] === 1);
   }
-  if (!willRemoveBlocks && !willRemoveInstrs) return fn;
-
-  // Rule 3 (retire): inform the registry of every allocation we are about to
-  // delete — whole unreachable blocks, and dead instrs at top level OR inside
-  // any nested buffer (#1925) — so downstream passes / the provenance checker
-  // do not see stale ids.
-  if (registry) {
-    const retireDead = (instr: IrInstr): void => {
-      if (!shouldKeep(instr, live, effects)) {
-        retireAllocsIn(instr, registry); // retires the instr + everything nested
-        return;
-      }
-      forEachNestedBuffer(instr, (buffer) => {
-        for (const sub of buffer) retireDead(sub);
-      });
-    };
-    for (let id = 0; id < fn.blocks.length; id++) {
-      const block = fn.blocks[id]!;
-      const blockReachable = reachable.has(id);
-      for (const instr of block.instrs) {
-        if (!blockReachable) {
-          retireAllocsIn(instr, registry);
-        } else {
-          retireDead(instr);
-        }
-      }
-    }
-  }
-
-  // Recursively drop dead instrs inside a buffer, then recurse into the buffers
-  // of the kept instrs. Returns the same array reference when nothing changed
-  // (so mapNestedBuffers preserves instr identity and the fixpoint terminates).
-  const filterBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    let changed = false;
-    const kept: IrInstr[] = [];
-    for (const instr of buffer) {
-      if (!shouldKeep(instr, live, effects)) {
-        changed = true;
-        continue;
-      }
-      const rebuilt = mapNestedBuffers(instr, filterBuffer);
-      if (rebuilt !== instr) changed = true;
-      kept.push(rebuilt);
-    }
-    return changed ? kept : buffer;
-  };
-
-  // --- Phase 4: rebuild blocks. ------------------------------------------
-  // Sort reachable block IDs ascending, then remap old → new index.
-  const sortedReachable = [...reachable].sort((a, b) => a - b);
-  const oldToNew = new Map<number, number>();
-  sortedReachable.forEach((old, idx) => oldToNew.set(old, idx));
-
-  const newBlocks: IrBlock[] = sortedReachable.map((oldId) => {
-    const block = fn.blocks[oldId]!;
-    const newInstrs = filterBuffer(block.instrs);
-    return {
-      id: asBlockId(oldToNew.get(oldId)!),
-      blockArgs: block.blockArgs,
-      blockArgTypes: block.blockArgTypes,
-      instrs: newInstrs,
-      terminator: rewriteTerminatorTargets(block.terminator, oldToNew, fn.name),
-    };
+  let changed = unreachable;
+  rewriteInstructions(packed, (instr, out) => {
+    if (live.stays(instr)) return out.add(instr);
+    dropInstruction(packed, instr, registry);
+    changed = true;
   });
-
-  return {
-    ...fn,
-    blocks: newBlocks,
-  };
+  return changed;
 }
 
-// ---------------------------------------------------------------------------
-// Reachability
-// ---------------------------------------------------------------------------
-
-function computeReachable(fn: IrFunction): Set<number> {
-  const reachable = new Set<number>();
-  const queue: number[] = [0];
-  while (queue.length > 0) {
-    const id = queue.pop()!;
-    if (reachable.has(id)) continue;
-    if (id < 0 || id >= fn.blocks.length) continue;
-    reachable.add(id);
-    const block = fn.blocks[id]!;
-    for (const { target } of successorsOf(block.terminator)) queue.push(target);
+/** 1 for each block that the entry leads to. */
+function reachableBlocks(packed: PackedFunction): Uint8Array {
+  const reachable = new Uint8Array(packed.blockCount);
+  const queue = packed.blockCount > 0 ? [0] : [];
+  for (let block = queue.pop(); block !== undefined; block = queue.pop()) {
+    if (reachable[block]) continue;
+    reachable[block] = 1;
+    for (const target of packed.targetsOf(block)) if (target >= 0 && target < packed.blockCount) queue.push(target);
   }
   return reachable;
 }
 
-// ---------------------------------------------------------------------------
-// Liveness
-// ---------------------------------------------------------------------------
+/** The values that something reads which stays. It runs once per round over every instruction, so it has plain loops. */
+class LiveValues {
+  readonly #live: Uint8Array;
+  /** Whether an instruction or one inside of it has an effect. */
+  readonly #hasEffect: Uint8Array;
+  /** What nothing has asked for yet, by its result. */
+  readonly #unread: Int32Array;
+  /** The values whose definition is still to be asked for its operands. Each one is asked once, so that a chain of values
+   *  costs its length and not its square (#9191). */
+  readonly #pending: number[] = [];
 
-function computeLiveValues(
-  fn: IrFunction,
-  reachable: ReadonlySet<number>,
-  effects: Map<IrInstr, IrEffects>,
-): Set<IrValueId> {
-  const live = new Set<IrValueId>();
-  const defs = new Map<IrValueId, IrInstr>();
-  // The values whose definition is still to be asked for its operands. Each one is asked once, so that a chain of values
-  // costs its length and not its square (#9191).
-  const pending: IrValueId[] = [];
-  const markLive = (value: IrValueId): void => {
-    if (live.has(value)) return;
-    live.add(value);
-    pending.push(value);
-  };
-  // Deep: an instruction with nested buffers keeps what they use, also as a value that is live (an `if` with a result) or
-  // as a side effect (a loop, #1922).
-  const markUses = (instr: IrInstr): void => collectUses(instr, { deep: true }).forEach(markLive);
+  constructor(
+    private readonly packed: PackedFunction,
+    reachable: Uint8Array,
+  ) {
+    this.#live = new Uint8Array(packed.valueRange);
+    this.#hasEffect = new Uint8Array(packed.instrCount);
+    this.#unread = new Int32Array(packed.valueRange).fill(NONE);
+    for (let block = 0; block < packed.blockCount; block++) {
+      if (!reachable[block]) continue;
+      this.#findEffects(packed.blockFirst[block]!);
+      this.#use(packed.blockUses[block]!, packed.blockUseCount[block]!);
+      this.#meet(packed.blockFirst[block]!);
+    }
+    this.#settle();
+  }
 
-  for (const id of reachable) {
-    const block = fn.blocks[id]!;
-    collectTerminatorUses(block).forEach(markLive);
-    for (const instr of block.instrs) {
-      if (instr.result !== null) defs.set(instr.result, instr);
-      if (isSideEffecting(instr, effects)) markUses(instr);
+  /** An instruction without a result stays even if it seems to do nothing, to be safe. */
+  stays(instr: number): boolean {
+    const result = this.packed.result[instr]!;
+    return result === NONE || this.#hasEffect[instr] === 1 || this.#live[result] === 1;
+  }
+
+  #settle(): void {
+    for (let value = this.#pending.pop(); value !== undefined; value = this.#pending.pop()) {
+      const definition = this.#unread[value]!;
+      if (definition !== NONE) this.#keep(definition);
     }
   }
-  for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
-    const def = defs.get(value);
-    if (def) markUses(def);
+
+  #findEffects(first: number): boolean {
+    const { next, firsts, buffers, bufferCount } = this.packed;
+    let any = false;
+    for (let instr = first; instr !== NONE; instr = next[instr]!) {
+      let has = (this.packed.flagsOf(instr) & Part.hasEffect) !== 0;
+      const start = buffers[instr]!;
+      const end = start + bufferCount[instr]!;
+      for (let buffer = start; buffer < end; buffer++) has = this.#findEffects(firsts[buffer]!) || has;
+      if (has) this.#hasEffect[instr] = 1;
+      any ||= has;
+    }
+    return any;
   }
-  return live;
-}
 
-function shouldKeep(i: IrInstr, live: ReadonlySet<IrValueId>, effects: Map<IrInstr, IrEffects>): boolean {
-  if (isSideEffecting(i, effects)) return true;
-  if (i.result === null) return true; // void-producing but not side-effecting — keep to be safe
-  return live.has(i.result);
-}
-
-// ---------------------------------------------------------------------------
-// Terminator rewriting
-// ---------------------------------------------------------------------------
-
-/**
- * Rewrite branch targets through the `oldToNew` map produced by block
- * renumbering. Throws if a terminator references a block that wasn't
- * reachable (which means CF+DCE dropped a successor that still has a live
- * branch pointing to it — a bug upstream).
- */
-function rewriteTerminatorTargets(
-  t: IrTerminator,
-  oldToNew: ReadonlyMap<number, number>,
-  funcName: string,
-): IrTerminator {
-  switch (t.kind) {
-    case "return":
-    case "unreachable":
-      return t;
-    case "br":
-      return { kind: "br", branch: rewriteBranch(t.branch, oldToNew, funcName), site: t.site };
-    case "br_if":
-      return {
-        kind: "br_if",
-        condition: t.condition,
-        ifTrue: rewriteBranch(t.ifTrue, oldToNew, funcName),
-        ifFalse: rewriteBranch(t.ifFalse, oldToNew, funcName),
-        site: t.site,
-      };
+  /** An instruction inside a buffer answers for itself (#1922), but only once the one around it stays: what is dead
+   *  keeps nothing alive, so everything dead goes in one call. */
+  #meet(first: number): void {
+    const { next, result } = this.packed;
+    for (let instr = first; instr !== NONE; instr = next[instr]!) {
+      if (this.stays(instr)) this.#keep(instr);
+      else this.#unread[result[instr]!] = instr;
+    }
   }
-}
 
-function rewriteBranch(br: IrBranch, oldToNew: ReadonlyMap<number, number>, funcName: string): IrBranch {
-  const newTarget = oldToNew.get(br.target as number);
-  if (newTarget === undefined) {
-    throw new Error(`ir/passes/dead-code: branch to unreachable block ${br.target as number} in ${funcName}`);
+  #keep(instr: number): void {
+    const { packed } = this;
+    this.#use(packed.uses[instr]!, packed.useCount[instr]!);
+    const start = packed.buffers[instr]!;
+    const end = start + packed.bufferCount[instr]!;
+    for (let buffer = start; buffer < end; buffer++) this.#meet(packed.firsts[buffer]!);
   }
-  return { target: asBlockId(newTarget), args: br.args };
+
+  #use(start: number, count: number): void {
+    const { operands } = this.packed;
+    for (let use = start; use < start + count; use++) {
+      const value = operands[use]!;
+      if (this.#live[value]) continue;
+      this.#live[value] = 1;
+      this.#pending.push(value);
+    }
+  }
 }

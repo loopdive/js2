@@ -63,8 +63,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    */
   readonly rootToString?: (object: IrValueId, absent: Arm) => Arm;
   /**
-   * Where the program holds Dates and does not look @@toPrimitive up itself: whether `object` inherits
-   * Date.prototype's, into the i32 `result`.
+   * Where the program holds Dates and does not look @@toPrimitive up itself: whether `object` is
+   * Date.prototype or inherits it, into the i32 `result`.
    */
   readonly inheritsDateHint?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
@@ -106,7 +106,7 @@ export function ordinaryToPrimitive(
     const absent = kind === "object" ? rootToString(next) : b.functionWithoutToString;
     return [...named, realmCall("js.object.has", [object, key], held), b.branch(held, method, absent, r, b.carrier)];
   };
-  // (#8297, #8903) An heir of Date.prototype answers the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any
+  // (#8297, #8903) Date.prototype and its heirs answer the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any
   // other object as Number.
   if (hint !== "default" || kind !== "object" || !b.inheritsDateHint) return step(order(hint === "string"), 0, result);
   const date = b.fresh();

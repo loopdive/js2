@@ -1,0 +1,181 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** `object.name`: what an object, its class or a module holds under a name. */
+import { refuse } from "../diagnostics.js";
+import type { Node } from "../syntax.js";
+import type { Evaluator } from "./evaluator.js";
+import { raise } from "./errors.js";
+import { methodOfBuiltin } from "./methods.js";
+import { hasClass } from "./objects.js";
+import {
+  type ClassObject,
+  type FunctionObject,
+  type ModuleObject,
+  NONE,
+  type Super,
+  str,
+  typeName,
+  type Value,
+} from "./values.js";
+
+/** What `self.name` means for `found` in the class of `self`. */
+function bound(run: Evaluator, found: Value, self: Value, type: ClassObject, at: Node): Value {
+  if (found.kind === "function") return { kind: "method", self, callee: found };
+  if (found.kind !== "descriptor") return found;
+  if (found.role === "property") return run.call(found.callee, { values: [self], keywords: new Map() }, at);
+  return found.role === "staticmethod" ? found.callee : { kind: "method", self: type, callee: found.callee };
+}
+
+export function findAttribute(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
+  switch (object.kind) {
+    case "module":
+      if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
+      return object.cells.get(name) ?? (object.origin === "library" ? ofLibrary(run, object, name, at) : undefined);
+    case "class": {
+      if (name === "__name__") return str(object.name);
+      if (name === "__qualname__") return str(object.qualifiedName);
+      if (name === "__class__" && object.metaclass) return object.metaclass;
+      const found = object.find(name);
+      const { metaclass } = object;
+      const ofMetaclass = found ? undefined : metaclass?.find(name);
+      if (ofMetaclass) return bound(run, ofMetaclass, object, metaclass!, at);
+      return found?.kind === "descriptor" && found.role !== "property" ? bound(run, found, object, object, at) : found;
+    }
+    case "builtin":
+      return name === "__name__" ? str(object.name) : undefined;
+    case "function":
+      return object.cells.get(name) ?? ofFunction(object, name);
+    case "method":
+      if (name === "__func__") return object.callee;
+      if (name === "__self__") return object.self;
+      return findAttribute(run, object.callee, name, at);
+    case "descriptor":
+      return name === "setter" && object.role === "property"
+        ? { kind: "builtin", name, call: ({ values: [setter] }) => ({ ...object, setter }) }
+        : undefined;
+    case "dict":
+      return object.attributes?.get(name) ?? methodOfBuiltin(run, object, name);
+    case "instance": {
+      if (name === "__class__") return object.type;
+      if (name === "__dict__") return object.dict;
+      const own = object.cells.get(name);
+      if (own) return own;
+      const found = object.type.find(name);
+      if (found) return bound(run, found, object, object.type, at);
+      const fallback = object.type.find("__getattr__");
+      return fallback && run.call(fallback, { values: [object, str(name)], keywords: new Map() }, at);
+    }
+    case "super":
+      return ofSuper(run, object, name, at);
+    case "slice":
+      return name === "start" || name === "stop" || name === "step" ? object[name] : undefined;
+    default:
+      return methodOfBuiltin(run, object, name);
+  }
+}
+
+/** Another module of the library, or what `__getattr__` in this one gives. */
+function ofLibrary(run: Evaluator, module: ModuleObject, name: string, at: Node): Value | undefined {
+  const part = run.partOf(module, name, at);
+  const fallback = part ? undefined : module.cells.get("__getattr__");
+  return part ?? (fallback && run.call(fallback, { values: [str(name)], keywords: new Map() }, at));
+}
+
+function ofFunction({ name: own, qualifiedName, scope }: FunctionObject, name: string): Value | undefined {
+  if (name === "__name__") return str(own);
+  if (name === "__doc__" && scope.module.isLibrary) return NONE;
+  return name === "__qualname__" ? str(qualifiedName) : undefined;
+}
+
+const nameOf = (object: Value): string => (object.kind === "module" ? object.name : typeName(object));
+
+/** Whether it is known that there is no `name`. Python has more for its own types and modules than there are here. */
+function surelyLacks(object: Value, name: string): boolean {
+  switch (object.kind) {
+    case "module":
+      return object.origin === "program";
+    case "instance":
+      return !object.type.isFromLibrary;
+    case "class":
+      return !object.isFromLibrary;
+    case "super":
+      return !object.owner.isFromLibrary;
+    default:
+      // None of Python's own types has a name with one underscore.
+      return object.kind === "none" || object.kind === "function" || /^_(?!_)/.test(name);
+  }
+}
+
+/** Python's `object` has most names with underscores around; these are only there where a class defines them. */
+const isInherited = (name: string): boolean =>
+  /^__\w+__$/.test(name) && !/^__(post_init|call|len|iter|contains|getitem|setitem|enter|exit)__$/.test(name);
+
+/** Only the library itself can hold what it has not. */
+export function requirePresent(run: Evaluator, found: Value, at: Node): void {
+  if (found.kind === "builtin" && found.isAbsent && !run.isInLibrary) refuse(`'${found.name}' is not supported`, at);
+}
+
+/** Undefined: the object surely has no such attribute. */
+export function attributeIfAny(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
+  const found = findAttribute(run, object, name, at);
+  if (found) requirePresent(run, found, at);
+  if (!found && (!surelyLacks(object, name) || isInherited(name)))
+    refuse(`'${nameOf(object)}.${name}' is not supported`, at);
+  return found;
+}
+
+export const attributeOf = (run: Evaluator, object: Value, name: string, at: Node): Value =>
+  attributeIfAny(run, object, name, at) ??
+  raise(
+    "AttributeError",
+    object.kind === "module"
+      ? `module '${object.name}' has no attribute '${name}'`
+      : `'${typeName(object)}' object has no attribute '${name}'`,
+    at,
+  );
+
+export function setAttribute(run: Evaluator, object: Value, name: string, value: Value, at: Node): void {
+  changeWith(run, "__setattr__", object, [str(name), value], at);
+}
+
+export function deleteAttribute(run: Evaluator, object: Value, name: string, at: Node): void {
+  changeWith(run, "__delattr__", object, [str(name)], at);
+}
+
+/** Call the method of the object's class, or else that of `object`. */
+function changeWith(run: Evaluator, method: string, object: Value, args: readonly Value[], at: Node): void {
+  if (!run.special(object, method, args, at))
+    run.call(run.object.cells.get(method)!, { values: [object, ...args], keywords: new Map() }, at);
+}
+
+/** The names of the classes behind `owner` in the order of `self`'s. */
+function ofSuper(run: Evaluator, { self, owner }: Super, name: string, at: Node): Value | undefined {
+  // `self` is a class in a class method, in `__new__` and in the methods of a metaclass.
+  const type = self.kind === "instance" ? self.type : (self as ClassObject);
+  const { order } = type.order.includes(owner) ? type : type.metaclass!;
+  for (const { cells } of [...order.slice(order.indexOf(owner) + 1), run.object]) {
+    const found = cells.get(name);
+    if (found && name === "__new__") return found;
+    if (found?.kind === "builtin") return { kind: "method", self, callee: found };
+    if (found) return bound(run, found, self, type, at);
+  }
+  return undefined;
+}
+
+export const isInstanceOf = (run: Evaluator, value: Value, type: Value, at: Node): boolean =>
+  type.kind === "tuple" || (type.kind === "annotation" && type.union)
+    ? (type.kind === "tuple" ? type.items : type.union!).some((each) => isInstanceOf(run, value, each, at))
+    : type.kind === "class"
+      ? isKnownInstance(run, value, type, at)
+      : type.kind === "builtin" &&
+        (typeName(value) === type.name ||
+          (type.name === "dict" && value.kind === "dict") ||
+          (type.name === "int" && typeName(value) === "bool") ||
+          (type.name === "type" && value.kind === "class"));
+
+/** The metaclass can have an answer of its own. */
+function isKnownInstance(run: Evaluator, value: Value, type: ClassObject, at: Node): boolean {
+  const check = type.metaclass?.find("__instancecheck__");
+  if (!check) return hasClass(value, type);
+  const answer = run.call(check, { values: [type, value], keywords: new Map() }, at);
+  return answer.kind === "bool" ? answer.value : refuse("this __instancecheck__ is not supported", at);
+}

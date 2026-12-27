@@ -16,30 +16,6 @@ export function firstValue(value: ts.Expression): FirstValue | undefined {
   return first && ts.isExpression(first) ? skipOuterExpressions(first) : first;
 }
 
-/** The elements of the list whose values the variable `name` takes in turn: that of a `for`-`of`, or of a `forEach`. */
-export function listedValues(name: ts.Identifier): readonly ts.Expression[] {
-  const binder = ts.findAncestor(name, (node) => boundInTurn(node) === name.text);
-  if (!binder) return [];
-  const list = ts.isForOfStatement(binder) ? binder.expression : forEachReceiver(binder);
-  const held = list && firstValue(list);
-  return held && ts.isArrayLiteralExpression(held) ? held.elements : [];
-}
-
-/** The name of the variable that `node` gives one value after another, where it may be such a loop. */
-function boundInTurn(node: ts.Node): string | undefined {
-  let binding: ts.BindingName | undefined;
-  if (ts.isForOfStatement(node))
-    binding = ts.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
-  else if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) binding = node.parameters[0]?.name;
-  return binding && ts.isIdentifier(binding) ? binding.text : undefined;
-}
-
-/** `list` of `list.forEach(callback)`. */
-function forEachReceiver({ parent }: ts.Node): ts.Expression | undefined {
-  if (!ts.isCallExpression(parent) || !ts.isPropertyAccessExpression(parent.expression)) return undefined;
-  return parent.expression.name.text === "forEach" ? parent.expression.expression : undefined;
-}
-
 const firstValues = new WeakMap<ts.SourceFile, ReadonlyMap<string, FirstValue>>();
 
 /** The initializer of the first variable, or the first function declaration, of each name in `file`. */

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
+import { ownDataProbe, guardsOrdinaryBase } from "../src/backend/wasmgc/program/inline-own-data-read.js";
 import {
   planBuiltinSingletonReads,
   registerBuiltinSingletonReads,
@@ -152,4 +153,38 @@ it("uses the original initializer during reentry and after failure or a state wr
   failure.state.value = 0;
   checkFailure(failure.readAfterStateChange);
   expect(failure.initializations.value).toBe(3);
+});
+
+it("declines a mismatched object guard or a data probe reading scratch from a previous call", () => {
+  const miss = { op: "br_if", depth: 0 } as const;
+  const empty = { kind: "empty" } as const;
+  const get = (index: number): NeutralInstr => ({ op: "local.get", index });
+  const receiver = (index: number) => ({
+    op: "block" as const,
+    blockType: empty,
+    body: [
+      global(0),
+      n(BUILTIN_REALM_INITIALIZED),
+      { op: "i32.ne" },
+      miss,
+      get(0),
+      { op: "local.tee", index: 3 },
+      { op: "object.is", type: 11 },
+      { op: "i32.eqz" },
+      miss,
+      { op: "block", blockType: empty, body: [get(index), { op: "return" }] },
+    ] satisfies NeutralInstr[],
+  });
+  const getter = {
+    ...fixture().functions[1]!,
+    locals: [
+      { name: "base", type: any },
+      { name: "other", type: any },
+    ],
+  };
+  expect(guardsOrdinaryBase(receiver(3), 11)).toBe(true);
+  expect(guardsOrdinaryBase(receiver(3), 12)).toBe(false);
+  expect(ownDataProbe(receiver(3), getter)?.scratches.size).toBe(1);
+  expect(ownDataProbe(receiver(4), getter)).toBeUndefined();
+  expect(ownDataProbe(receiver(2), getter)).toBeUndefined();
 });

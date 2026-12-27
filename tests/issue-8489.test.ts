@@ -2,10 +2,7 @@
 //
 // #8489 — a local that a function inside its own uses and somebody writes after its declaration is one cell both share;
 // one nobody writes is copied. Each program prints as node does; a shape that is not modelled is refused by name.
-import { afterEach, expect, it, vi } from "vitest";
-import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
-import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -164,20 +161,10 @@ agrees(
   "let k = 1; const g = () => k; const r = g(); k = 'a'; return r + g() + k;",
 );
 
-it.each([
-  [
-    "a closure in the parameter list over a written parameter",
-    "const f = function (p, q = () => p) { p = 5; return q(); }; return f(1);",
-    '"p"',
-  ],
-])(
-  "refuses %s by name",
-  async (_what, body, named) => {
-    const result = await compileAfterRpc(functions([body]).replace(/print\((.*)\);$/, "$1;"), runnerOptions());
-    expect(result.success).toBe(true);
-    expect((requiredPreparedAbortBodies(result) ?? []).some(({ detail }) => detail.includes(named))).toBe(true);
-  },
-  SLOW,
+agrees(
+  "a closure in the parameter list over a written parameter",
+  "const f = function (p, q = () => p) { p = 5; return q(); }; return f(1);",
+  "const f = function (p, q = () => ++p) { q(); p += 5; return q() + p; }; return f(1);",
 );
 
 agrees(
