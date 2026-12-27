@@ -17,13 +17,12 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { insertInFront } from "../packed/edits.js";
-import { operation } from "../packed/operations.js";
+import { Kind } from "../packed/codes.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { RenamedCopy } from "./renamed-copy.js";
 
 const I32: IrType = { kind: "val", val: { kind: "i32" } };
-const FOR_LOOP = operation("for.loop");
 
 /**
  * Puts a loop over groups in front of each `for.loop` for which `planOf` answers a plan, and which stands in no other
@@ -52,7 +51,7 @@ function plansFor<Plan>(
 ): ReadonlyMap<IrInstrForLoop, Plan> {
   const plans = new Map<IrInstrForLoop, Plan>();
   const packed = readingOf(fn);
-  if (!packed.inOrder().some((instr) => packed.operationOf(instr) === FOR_LOOP)) return plans;
+  if (!packed.inOrder().some((instr) => packed.operationOf(instr) === Kind["for.loop"])) return plans;
   const ssa = slotSsaOf(fn);
   if (!ssa) return plans;
   const facts: SlotFacts = { defs: definitionsOf(fn), ssa, passes: loopPassesFactsOf(fn) };
