@@ -1,5 +1,5 @@
 import { compile, type CompileOptions, type CompileResult } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 /**
  * Shared helpers for the `real-world-*.test.ts` suites (#1575-adjacent).
@@ -45,17 +45,9 @@ export function hostImportNames(result: CompileResult): string[] {
   return (result.imports ?? []).filter((i) => i.module === "env").map((i) => i.name);
 }
 
-/** Compile, instantiate with the faithful runtime host imports, and return
- *  the exports. `deps` supplies host globals (e.g. `{ crypto }`, a mock
- *  `document`) that the runtime resolves opaque externref calls against. */
-export async function instantiate(
-  source: string,
-  deps: Record<string, unknown> = {},
-  opts: CompileOptions = {},
-): Promise<Record<string, Function>> {
-  const result = await compileValid(source, opts);
-  const imports = buildImports(result.imports, deps, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  imports.setInstance?.(instance);
-  return instance.exports as Record<string, Function>;
+/** The exports of the compiled program, with strings and objects as JavaScript has them. */
+export async function instantiate(source: string): Promise<Record<string, Function>> {
+  const result = await compileValid(source);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance);
 }

@@ -4,7 +4,7 @@ import { allAnswersWith } from "./helpers/both-answers.js";
 
 const PROGRAMS = [
   `
-Object.defineProperty(Object.prototype, "inheritsFrom", { value: function () { return 1; } });
+Object.defineProperty(Object.prototype, "inheritsFrom", { value: function () { return 1; }, configurable: true });
 export function t_dense_overwrite(): number {
        const a: any = [1, 2, 3];
        for (let i = 0; i < a.length; i++) a[i] = a[i] * 10;
@@ -122,7 +122,7 @@ export function t_string_key_write(): number {
      }
 `,
   `
-Object.defineProperty(Object.prototype, "inheritsFrom", { value: function () { return 1; } });
+Object.defineProperty(Object.prototype, "inheritsFrom", { value: function () { return 1; }, configurable: true });
 export function t_many(): number {
              let sum = 0;
              for (let n = 0; n < 200; n++) {

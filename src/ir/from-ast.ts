@@ -578,7 +578,7 @@ import {
   type ShortCircuitHost,
   type ShortCircuitOperator,
 } from "./control-flow/logical-select.js";
-import { isChainExpression, lowerOptionalChain, type OptionalChainHost } from "./control-flow/optional-chain.js";
+import { isChainExpression, lowerOptionalChain, readsDynamicMember, type OptionalChainHost } from "./control-flow/optional-chain.js";
 import type { CarrierReference, ReferenceFormHost } from "./lowering/reference-forms.js";
 import * as privateElements from "./classes/private-elements.js";
 import { isRepeatedVarBinding } from "./functions/function-local-var.js";
@@ -14248,7 +14248,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const onDynamicLane = functionObjects.onPreparedDynamicLane(cx.resolver);
   if (
     ts.isElementAccessExpression(other) &&
-    !(onDynamicLane && cx.builder.isLastDynamicMemberRead(v)) &&
+    !(onDynamicLane && readsDynamicMember(other, v, cx.builder)) &&
     cx.builder.numberContent(v) === undefined &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&

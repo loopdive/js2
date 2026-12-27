@@ -150,7 +150,7 @@ describe("#7011 SharedArrayBuffer + Atomics on the native regime", () => {
     expect(await runNativeFirst(SEMANTICS)).toBe(runNode(SEMANTICS));
   });
 
-  it("Atomics.wait validates, coerces, then throws: this agent cannot suspend", async () => {
+  it("Atomics.wait validates before it coerces, and gives up after its time, as in Node", async () => {
     const source = `
       export function test(): number {
         let coerced = 0;
@@ -163,7 +163,7 @@ describe("#7011 SharedArrayBuffer + Atomics on the native regime", () => {
         return r + coerced * 100;
       }
     `;
-    expect(await runStandalone(source)).toBe(111);
+    expect(await runNativeFirst(source)).toBe(runNode(source));
   });
 
   it("BigInt64Array / BigUint64Array Atomics operate in i64 and match Node", async () => {

@@ -24,7 +24,12 @@ async function runStandalone(): Promise<number> {
           return Object.prototype.propertyIsEnumerable.call(obj, property);
         }
         function write(obj: any, property: string, value: any): void {
-          obj[property] = value;
+          try {
+            obj[property] = value;
+            throw new Error("a module is strict: the write must throw");
+          } catch (error) {
+            if (!(error instanceof TypeError)) throw error;
+          }
         }
         function remove(obj: any, property: string): boolean {
           return delete obj[property];

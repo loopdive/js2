@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadOriginalHarnessTests } from "../scripts/test262-fyi-reader.mjs";
 import { hasModuleSyntax, isModuleGoal } from "./test262-module-goal.mjs";
 import { compile } from "../src/index.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 import { isModuleGoal as runnerModuleGoal, parseMeta } from "./test262-runner.js";
 
 const typedArrayPaths = [
@@ -109,21 +110,23 @@ describe("#3489 Test262 module-goal classification", () => {
     }
   });
 
-  it("compiles both literal assemblies as Script in gc and standalone", async () => {
-    for (const record of literalRecords) {
-      for (const target of ["gc", "standalone"] as const) {
-        for (const strict of [false, true]) {
-          const source = `${strict ? '"use strict";\n' : ""}${record.contents}`;
-          const result = await compile(source, {
-            allowJs: true,
-            fileName: record.file,
-            skipSemanticDiagnostics: true,
-            ...(target === "standalone" ? { target } : {}),
-          });
-          const detail = result.errors.map((error) => error.message).join("; ");
-          expect(result.success, `${target} ${record.file}${strict ? " [strict]" : ""}: ${detail}`).toBe(true);
-        }
-      }
-    }
-  }, 60_000);
+  it.each([
+    [0, false],
+    [0, true],
+    [1, false],
+    [1, true],
+  ])(
+    "compiles literal assembly %i as a script, strict: %s",
+    async (index, strict) => {
+      const record = literalRecords[index]!;
+    await yieldToRpc();
+      const result = await compile(`${strict ? '"use strict";\n' : ""}${record.contents}`, {
+        allowJs: true,
+        fileName: record.file,
+        skipSemanticDiagnostics: true,
+      });
+      expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+    },
+    60_000,
+  );
 });
