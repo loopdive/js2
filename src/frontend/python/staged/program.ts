@@ -8,9 +8,11 @@ import { PythonCompileError, refuse } from "../diagnostics.js";
 import { libraryCode as typedCode, RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
 import { builtins } from "./builtins.js";
-import { Ended, Raised } from "./errors.js";
-import { Evaluator, type Live, positional } from "./evaluator.js";
+import { Ended, NeedsFirstPass, Raised } from "./errors.js";
+import { isSubclass } from "./attributes.js";
+import { Evaluator, type Live, type LoopMemory, positional } from "./evaluator.js";
 import { type FindForeign, foreignModule } from "./foreign.js";
+import { packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { mathModule } from "./math.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
@@ -18,6 +20,7 @@ import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
+import { isStandard } from "./standard/names.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
 
@@ -60,16 +63,31 @@ interface Setting {
   /** The code runs for good while it is evaluated, and leaves no program. */
   readonly live?: Live;
   readonly hasLaterLists?: boolean;
+  /** The loops that set something in their first pass which is needed behind them. */
+  readonly firstPassAhead?: ReadonlySet<Node>;
+  readonly parse?: (text: string) => readonly Statement[];
 }
 
-export function evaluation({ find, accelerator, findForeign, live, hasLaterLists = false }: Setting): Evaluation {
+export function evaluation({
+  find,
+  accelerator,
+  findForeign,
+  live,
+  hasLaterLists = false,
+  firstPassAhead = new Set(),
+  parse = parsePython,
+}: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
 
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
-    const cells: Cells = new Cells([["__name__", str(name)]]);
-    const module = new ModuleObject(name, cells, isLibrary ? "library" : "program");
-    return { module, scope: new FileScope(cells, fileName, isLibrary) };
+    const packageName = packageOf(name === "__main__" ? "" : name, fileName);
+    const cells: Cells = new Cells([
+      ["__name__", str(name)],
+      ["__package__", str(packageName)],
+    ]);
+    const module = new ModuleObject(name, cells, isLibrary ? "library" : "program", fileName);
+    return { module, scope: new FileScope(cells, fileName, isLibrary, packageName) };
   };
 
   const load: Evaluation["load"] = (name, file, isLibrary, at) => {
@@ -77,35 +95,38 @@ export function evaluation({ find, accelerator, findForeign, live, hasLaterLists
     // Before it runs, because another module that it imports can ask for it.
     run.heap.set(modules, name, module);
     try {
-      run.inFile(scope, at, () =>
-        runStatements(run, scope, isLibrary ? libraryCode(file.text) : parsePython(file.text)),
-      );
+      run.inFile(scope, at, () => runStatements(run, scope, (isLibrary ? libraryCode : parse)(file.text)));
     } catch (error) {
+      // A program that goes on without it finds no half of it.
       run.heap.delete(modules, name);
       throw error;
     }
     return module;
   };
 
-  const importModule = (name: string, at: Node): ModuleObject => {
+  const findModule = (name: string, at: Node): ModuleObject | undefined => {
     const known = modules.get(name) as ModuleObject | undefined;
     if (known) return known;
-    const parent = name.includes(".") ? importModule(name.slice(0, name.lastIndexOf(".")), at) : undefined;
+    const parentName = parentOf(name);
+    const parent = parentName ? run.importModule(parentName, at) : undefined;
     const library = libraryWith(name);
-    if (library?.kernels) kernels.add(library.kernels);
+    for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
     const definitionOf = own ? undefined : findForeign?.(name);
-    if (!own && !definitionOf && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
-    if (!own && live && !run.isInLibrary) return refuse(`the module '${name}' is not supported`, at);
+    if (!own && !definitionOf) {
+      if (parent?.origin === "library") refuse(`cannot import '${name}'`, at);
+      if (parent ? parent.origin === "program" : !isStandard(name)) return undefined;
+      if (live && !run.isInLibrary) refuse(`the module '${name}' is not supported`, at);
+    }
     const module = own
       ? load(name, own, library !== undefined, at)
       : definitionOf
         ? foreignModule(name, definitionOf, () => run)
         : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
-    if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
-    if (library && module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
+    if (parent) run.heap.set(parent.cells, name.slice(parentName.length + 1), module);
+    if (library && module.cells.has("_begin_loop")) run.memories.push(loopMemory(run, module));
     return module;
   };
 
@@ -122,12 +143,15 @@ export function evaluation({ find, accelerator, findForeign, live, hasLaterLists
   const run: Evaluator = new Evaluator(
     hasLaterLists,
     names,
-    importModule,
-    ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
+    findModule,
+    ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? run.importModule(`${name}.${part}`, at) : undefined),
+    firstPassAhead,
     live,
   );
   names.set("object", run.object);
-  for (const [name, value] of importModule("builtins", START).cells) if (value.kind === "class") names.set(name, value);
+  const inPython = run.importModule("builtins", START).cells;
+  for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
+  for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
@@ -175,7 +199,22 @@ export function residualProgram(
   }
 }
 
+/** Starts again with the first pass of a loop ahead of it, where the loop needs that. */
 function evaluatedWith(main: SourceFile, setting: Setting): ResidualProgram {
+  const firstPassAhead = new Set<Node>();
+  // The attempts name loops by their nodes, so they share these.
+  const known = new Map<string, readonly Statement[]>();
+  const parse = (text: string): readonly Statement[] => codeOf(known, text);
+  for (;;)
+    try {
+      return evaluated(main, { ...setting, firstPassAhead, parse });
+    } catch (error) {
+      if (!(error instanceof NeedsFirstPass)) throw error;
+      firstPassAhead.add(error.loop);
+    }
+}
+
+function evaluated(main: SourceFile, setting: Setting): ResidualProgram {
   const { run, kernels, load } = evaluation(setting);
   try {
     load("__main__", main, false, START);
@@ -189,14 +228,17 @@ function evaluatedWith(main: SourceFile, setting: Setting): ResidualProgram {
 const parsed = new Map<string, readonly Statement[]>();
 
 /** The code of a library's module, which is read once however many programs are compiled. */
-function libraryCode(text: string): readonly Statement[] {
-  let code = parsed.get(text);
-  if (!code) parsed.set(text, (code = parsePython(text)));
+const libraryCode = (text: string): readonly Statement[] => codeOf(parsed, text);
+
+function codeOf(known: Map<string, readonly Statement[]>, text: string): readonly Statement[] {
+  let code = known.get(text);
+  if (!code) known.set(text, (code = parsePython(text)));
   return code;
 }
 
-function loopMemory(run: Evaluator, { cells }: ModuleObject): Evaluator["memory"] {
+function loopMemory(run: Evaluator, { cells }: ModuleObject): LoopMemory {
   return {
+    owns: ({ type }) => isSubclass(type, cells.get("_IN_LOOPS")!),
     begin: (at) => run.call(cells.get("_begin_loop")!, positional(), at),
     storageOf: (tensor) => tensor.cells.get("_storage") as Dynamic,
     settle: (start: Value, kept: readonly Instance[], at) =>

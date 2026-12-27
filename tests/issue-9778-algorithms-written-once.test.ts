@@ -58,7 +58,9 @@ var out = [first, thrown, pattern].map(function (f) {
     "shares the close of a default iterator",
     async () => {
       const loop = (name: string) => `function ${name}(o) { for (var v of o) break; return v; }`;
-      const source = `${loop("first")}\n${loop("second")}\nvar out = first([1]) + second(new Set([2])) + first("a");`;
+      // A program that names no iterator method never closes the iterator of an array (#9598).
+      const named = `function own(o, step) { o[Symbol.iterator] = step; }`;
+      const source = `${named}\n${loop("first")}\n${loop("second")}\nvar out = first([1]) + second(new Set([2])) + first("a");`;
       const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
       expect(watFunctionNames(result.wat!).filter((name) => name.startsWith("__iterator_close_default"))).toHaveLength(

@@ -287,6 +287,9 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
 | Kernels in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
 | Matrix products, softmax, GELU and layer norm: PyTorch's own C++ and XNNPACK, compiled by clang, in `torch/generated/`, written by `scripts/build-pytorch-kernels.mts` | the same Wasm module |
+| `numpy`: NumPy's own functions in Python and loops in C (`numpy/generated/sources.ts`, from `third_party/numpy`) on arrays of our own (`numpy/{arrays,shapes,indexing,reductions,creation,types,umath}.ts`) | compile time, down to addresses |
+| The rest of its C: `numpy/kernels.ts`, and the texts of arrays, `numpy/printing.ts` | the same Wasm module |
+| `numpy.random`: `numpy/random/` on NumPy's own distributions in C, with seeds and PCG64 in `numpy/random/kernels.ts` | compile time, and the same Wasm module |
 | The same kernels for the graphics processor: `torch/webgpu/`, in WGSL behind functions in C | the same Wasm module, shaders on the host's WebGPU |
 | The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
 
@@ -299,6 +302,16 @@ prints with CPython, up to the last digit of `log` and `exp`. Without a seed the
 `env.__random_bits`. Refused: a text, a float or `bytes` as the seed, `getstate`, `SystemRandom`, more than 53 bits at once
 (when the program runs), and a random one of several objects. A dict or a set cannot get a new key that only the run knows (`NotImplementedError`
 if only the run finds out), which `sample` needs for a few values of a long range.
+
+**Packages** ([#10094](../../../plan/issues/10094-python-packages.md)). `pnpm run python <file.py> --evaluate --packages <folder>` also
+finds modules in the folder that `pip` or `uv` installs into, such as `.venv/lib/python3.13/site-packages`. `imports.ts` has the rules. A module
+that is in none of the folders raises `ModuleNotFoundError`; one of Python's own that is missing here is refused where the program
+uses it. A part of a package in C counts as not installed.
+
+**What js2 cannot compile** ([#10103](../../../plan/issues/10103-python-interpreter-fallback.md)) runs in CPython's interpreter
+(`src/compiler/python-interpreter/`, [ADR-0026](../../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md)). `pnpm run
+python` says so each time, with the place and the reason; `--no-interpreter` refuses the program instead. `--store <folder>` keeps
+the loaded packages, so the next program with the same ones needs not load them.
 
 **PyTorch's own files** ([#9887](../../../plan/issues/9887-pytorch-own-python-files.md)) give `torch.nn` its modules,
 initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
@@ -345,6 +358,11 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   integers is Python's, that of others is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
+- Arrays of `numpy` hold `bool`, `int64` or `float64`, in rows (order `C`); others are refused, and so is what NumPy
+  would give as another type. NumPy's warnings are not printed.
+- `exp`, `sin`, `**` and the like can differ from NumPy's in the last bit, since it uses vector code of its own.
+  So can numbers drawn from distributions that use them; the bits underneath are the same for a seed.
+  Equal elements may come in another order from `argsort`, unless it is told to be stable.
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.
@@ -416,10 +434,13 @@ such as `del items[0]` in a function, can work once it is compiled. A NaN that c
 With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), the compiler finds types that the program
 does not write. A function with a parameter or a result without a type gets one version for each combination of types that the program
 calls it with, at most 8 ([#10087](../../../plan/issues/10087-python-types-from-calls.md)). `versions.ts` makes them, in the way
-of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. In a version, or
-where a value starts as an integer without a bound, `INTEGER` is an integer of any length: a number up to ±(2^53 − 1), else
-a NaN with the address of CPython's integer in it (`objects/integers.ts`). A function without types that nobody calls
-is not translated, so its errors are not reported.
+of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. A function without types that nobody calls is not translated, so its errors are not reported.
+
+Integers have any length in such a version, and everywhere in a program that declares no type at all
+([#10207](../../../plan/issues/10207-python-top-level-integers.md)). Their type is `INTEGER`: a number up to ±(2^53 − 1), else a NaN with the
+address of CPython's integer in it (`objects/integers.ts`). If the program declares one type somewhere, the code outside of its functions keeps the bound of `int`.
+`json` and `textwrap`, which are our own code, keep that bound too, as does an `Any`: a larger integer that goes there raises `OverflowError`.
+An object that goes there becomes an `Any`.
 
 A list, a dictionary or a set that starts empty has the type of what the program first puts into it
 ([#10150](../../../plan/issues/10150-python-types-of-empty-containers.md)). `open-types.ts` gives it an `OpenType` until two types meet and
@@ -428,6 +449,15 @@ soon as the program puts one into any container of the same type, also where tha
 empty literal needs a declaration, nor in a union or with None: a `list[int | None]` refuses an integer without a bound. Known limit: Wasm's
 garbage collector tells nobody when a container dies, so the integers beyond 2^53 − 1 in it are never freed. One whose
 place in a list another value takes is.
+
+All instances of a class have one layout, so a parameter of `__init__` and a field without a declared type have one type for the whole
+program ([#10177](../../../plan/issues/10177-python-classes-without-types.md)): the one that all values have in common that come to this
+place (`places.ts`), such as `int | None`. If nothing but an object can be all of them, or if an operation needs one, the
+field holds an object. The same goes for a place that would contain itself, as after `self.x = [self.x]`. What a field holds is released when another value takes its place, but not when the instance dies.
+
+A variable that starts with `None`, and a parameter that gets `None`, have the type of what else comes there, or None
+([#10190](../../../plan/issues/10190-python-none-without-a-check.md)). An operation on such a value needs no `is not None` in front: the program asks while it
+runs and raises Python's error (`operands.ts`). Without the option `objects` it has to ask, as type checkers want it.
 
 What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
 [ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,
@@ -441,7 +471,7 @@ functions of Python's library keep one version for each combination of types and
 | --- | --- |
 | `fallback.ts` | types first, else objects |
 | `knowledge.ts` | which variables and expressions have to be objects. Something new starts the translation of the function again, and then that of the program |
-| `integers.ts` | integers of any length |
+| `integers.ts`, `integer-values.ts` | integers of any length, and which values are these |
 | `runtime.ts` | calls of the library, and the constants of the program |
 | `ownership.ts` | who releases which reference |
 | `conversions.ts` | from a value of a known type to an object and back |
@@ -451,13 +481,14 @@ functions of Python's library keep one version for each combination of types and
 | `prelude.ts` | texts and errors on their way across, in Python |
 | `library.ts` | what a program takes from `third_party/cpython/objects.wasm`, or from `integers.wasm` if it has integers and no other objects ([#10166](../../../plan/issues/10166-python-small-integer-library.md)) |
 
-Not supported yet: objects in fields, in generators, in lists with a declared type and as arguments of the library's
+Not supported yet: objects in generators, in lists with a declared type and as arguments of the library's
 functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
 two underscores in front, `hash`, the linear backend.
 
-The module's own code and functions with all their types keep the bound of `int`. In a version of a function, what
+Functions with all their types keep the bound of `int`, and so does the code outside of functions if the program declares a type anywhere
+([#10207](../../../plan/issues/10207-python-top-level-integers.md)). Elsewhere, so in a version of a function and in a class or a program without any annotation, what
 operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables that nobody declared and what
-containers hold. Bounded are fields, what `range()` counts, `math.floor()` and the arguments of the library's other functions:
+containers and fields without a declared type hold. Bounded are what `range()` counts, `math.floor()` and the arguments of the library's other functions:
 beyond the bound they raise `OverflowError`.
 
 Where it differs from CPython:

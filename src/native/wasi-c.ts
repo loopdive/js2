@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// The system calls of `wasi_snapshot_preview1` that a program of js2 uses, over POSIX. A program that imports anything
+// The system calls of `wasi_snapshot_preview1` that a program of js2 uses, over POSIX
+// or what `system/windows-c.ts` gives in its place. A program that imports anything
 // else is refused while it is compiled.
 
 import { HOST_CALL_PARAMETERS, hostParameterType } from "../shared/contracts/system-calls.js";
@@ -17,16 +18,6 @@ export const WASI_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map<st
 
 export const WASI_RUNTIME_C = String.raw`
 /* System calls. Every address comes from the program and is tested. */
-#include <dirent.h>
-#include <poll.h>
-#include <sched.h>
-#include <stdio.h>
-#include <sys/socket.h>
-#include <sys/uio.h>
-#if defined(__APPLE__)
-#include <sys/random.h>
-#endif
-extern char **environ;
 enum { WASI_OK = 0, WASI_BADF = 8, WASI_INVAL = 28, WASI_IO = 29, WASI_NOENT = 44, WASI_NAMETOOLONG = 37 };
 /* The number that WASI gives an error of the system. */
 #define ERRORS(E) E(EACCES, 2) E(EAGAIN, 6) E(EBADF, WASI_BADF) E(EBUSY, 10) E(ECONNABORTED, 13) E(ECONNRESET, 15)      \

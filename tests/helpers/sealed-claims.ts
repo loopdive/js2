@@ -93,7 +93,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     allowJs: true,
   });
   const known = knownTypes(entryFile, checker, { isCompiled: true });
-  const facts = sealedFacts(known);
+  const facts = sealedFacts(known, () => false);
   const { contexts, functions } = known.flow;
   const isReached = (fn: ts.Node): boolean => contexts.each(fn, () => functions.isReached(fn)).some(Boolean);
   const constructorAt = (node: ts.Node, context: Context | undefined): SealedConstructor | undefined =>
@@ -141,7 +141,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     if (value === undefined) return nullable === "undefined" || nullable === "both";
     if (kind === "int32") return Object.is((value as number) | 0, value);
     // Its elements are the business of `array-claims.ts`.
-    if (kind === "array") return Array.isArray(value);
+    if (kind === "array") return Array.isArray(value) || ArrayBuffer.isView(value);
     const maker = made.get(value as object);
     if ("layouts" in type)
       // An object without a struct is not recorded.

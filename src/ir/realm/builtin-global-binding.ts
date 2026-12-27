@@ -69,6 +69,7 @@ import {
   askedMemberKey,
   computedKeys,
   memberKey,
+  describedKeys,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
@@ -310,6 +311,7 @@ function builtinGlobalFacts(
     askedMemberKey,
     patternKeys,
     computedKeys(sourceFiles, replacesByName),
+    describedKeys,
   );
   const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>
     new Set([...rebound].filter((name) => builtIns.has(name) && !lexical.has(name) && !declaredByScript(name)));

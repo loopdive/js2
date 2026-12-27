@@ -76,7 +76,7 @@ describe("the worker of the Python tab", () => {
 
   it("imports the files beside the start of the program", () => {
     expect(enter("import shapes\nshapes.area(3)")).toBe("9\n");
-    expect(enter("import missing")).toContain("!js2: ");
+    expect(enter("import missing")).toContain("ModuleNotFoundError: No module named 'missing'");
   });
 
   it("stops a command when its permit is gone, once, and keeps the state", () => {

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9298) Finds the globals of its page that a program reads. */
-import { isDomDeclaration } from "../checker/index.js";
+import { isDomDeclaration } from "../checker/library-text.js";
 import { LIBRARY_GLOBALS, LIBRARY_GLOBALS_BESIDE_PAGE } from "../compiler/global-libraries.js";
 import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";

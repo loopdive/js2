@@ -59,7 +59,12 @@ import { vectorElements } from "./number-vector-elements.js";
 import type { VectorGroup } from "./vector-uses.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
 import { moduleNumberBuffers, type ModuleVariables } from "./module-number-buffers.js";
-import { NO_NUMBER_BUFFERS, type SourceNumberBuffers, sourceNumberBuffers } from "./source-number-buffers.js";
+import {
+  NO_NUMBER_BUFFERS,
+  type NumberBufferProgram,
+  type SourceNumberBuffers,
+  sourceNumberBuffers,
+} from "./source-number-buffers.js";
 import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 import { elementNameOf, iteratedAs } from "./vector-iteration.js";
 import { sharedVectors, vectorPlaces } from "./vector-places.js";
@@ -106,7 +111,8 @@ export interface NumberVectorProgram
   extends
     Pick<NumberSources, "carries" | "otherWrites">,
     Omit<ModuleVariables, "oracle">,
-    Pick<NumberConsumption, "convertsArguments"> {
+    Pick<NumberConsumption, "convertsArguments">,
+    Pick<NumberBufferProgram, "structMemory"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   /** The functions all of whose calls the source spells. */
@@ -257,6 +263,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isNumber,
     isNumberOrMissing,
     isReadAsNumber: (element) => isConsumedAsNumber(element),
+    structMemory: program.structMemory,
+    otherWrites,
     mayBeMissing,
     mayBeNaN,
     prototypesArePristine: () => !mayInheritElements(sourceFiles),
@@ -396,7 +404,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isVectorCall(node) && vectorMethodCall(node)!.method.result === "boolean";
   const isTypedArray = (expression: ts.Expression): boolean => {
     const memory = buffers.memoryOf(expression);
-    return memory !== undefined && !memory.buffer;
+    return memory !== undefined && !memory.buffer && !memory.struct;
   };
   return {
     isVector,

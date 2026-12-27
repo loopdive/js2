@@ -44,8 +44,15 @@ function holdsUsualTurn(fn: IrFunction): boolean {
   return holds;
 }
 
-/** Answers for the loops of `fn`, or nothing where none has a rare arm or `fn` touches slots that it does not name. */
-export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | undefined) | undefined {
+/**
+ * Answers for the loops of `fn`, or nothing where none has a rare arm or `fn` touches slots that it does not name.
+ * (#10028) `dividesLoops`: a later pass divides loops between threads, which it can't do with a copy that a test leaves. A
+ * loop whose tests all answer the same in each turn stays as it is for that pass, which has them asked in front too.
+ */
+export function usualTurnsIn(
+  fn: IrFunction,
+  dividesLoops: boolean,
+): ((loop: IrLoop) => UsualTurns | undefined) | undefined {
   if (fn.asyncPlan || !holdsUsualTurn(fn) || hidesSlotUses(fn)) return undefined;
   const { endsInWord, slotsOf } = carriedSlotsIn(fn);
   const effects = new Map<IrInstr, IrEffects>();
@@ -61,7 +68,9 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
     if (!slots || [...slots.kept.keys()].some((slot) => fn.slots![slot]!.stringBuilder)) return undefined;
     const parts = usualParts(turn);
     const written = new Set(parts.flatMap((part) => (part.kind === "slot.write" ? part.slotIndex : [])));
-    const steady = steadyStepsOf(usualSteps(turn), { parts, written, testsAnswer }, effects);
+    const steps = usualSteps(turn);
+    const steady = steadyStepsOf(steps, { parts, written, testsAnswer }, effects);
+    if (dividesLoops && steps.filter(hasRareArm).every((test) => steady.has(test))) return undefined;
     return { ...slots, body, size: parts.length, behindTests, steady, testsAnswer };
   };
 }

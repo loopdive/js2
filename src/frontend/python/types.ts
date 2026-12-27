@@ -126,8 +126,6 @@ export const INTEGER = new IntegerType();
 
 /** Whether values of `type` are Python's `int`, short or not. */
 export const isInt = (type: ValueType): boolean => type === "int" || type === INTEGER;
-/** The type where nothing can hold a reference to an object: an integer has to be a short one there. */
-export const shortType = (type: ValueType): ValueType => (type === INTEGER ? "int" : type);
 
 export const partsOf = (type: ValueType): readonly ValueType[] => (typeof type === "string" ? [] : type.inside);
 

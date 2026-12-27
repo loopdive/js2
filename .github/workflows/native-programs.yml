@@ -1,0 +1,62 @@
+name: native programs (Linux, macOS, Windows)
+
+# Programs that `js2 app.js --native` makes with the clang of each system (#10195). Every other check runs on Linux
+# alone, so this one also runs on a pull request, but only on one that changes how native programs are made.
+
+on:
+  pull_request:
+    paths: &paths
+      - "src/native/**"
+      - "src/link/**"
+      - "src/shared/contracts/system-calls.ts"
+      - "tests/native-helpers.ts"
+      - "tests/*-native-*.test.ts"
+      - "tests/issue-10170-llvm-optimizer.test.ts"
+      - ".github/workflows/native-programs.yml"
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-programs-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    name: native programs (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux and Windows on x64, macOS on ARM.
+        system: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    steps:
+      # The C runtime and the tests are texts with one kind of line end.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-node-pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: clang --version
+
+      - name: Instructions, control flow, traps and system calls
+        run: >-
+          pnpm exec vitest run tests/issue-9357-native-programs.test.ts tests/issue-9357-native-instructions.test.ts
+          tests/issue-9511-native-files.test.ts
+
+      - name: A program beside Node
+        if: always()
+        run: pnpm exec vitest run tests/issue-10195-native-on-every-system.test.ts
+
+      # Apple's clang cannot make WebAssembly.
+      - name: LLVM as an optimizer of modules (#10170)
+        if: always() && runner.os != 'macOS'
+        run: pnpm exec vitest run tests/issue-10170-llvm-optimizer.test.ts

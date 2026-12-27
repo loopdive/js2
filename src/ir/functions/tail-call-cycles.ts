@@ -13,7 +13,7 @@ import type { ProvenType } from "../../shared/proven-types.js";
 import { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { objectsOf } from "../analysis/object-flow/known.js";
-import { tailCallsOf } from "./function-returns.js";
+import { tailCallsOf } from "../../shared/function-returns.js";
 
 /** Functions that give their results in one form, since a call can reach each of them. */
 export interface TypedResults {

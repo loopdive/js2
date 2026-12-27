@@ -3,6 +3,7 @@
 // (#9059) A host sees the objects of a WasmGC module as opaque references, but it can hand them back to functions of the
 // module. These are the functions that a module needs so that its state can be read.
 
+import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -26,7 +27,10 @@ const globalReader = (index: number): string => `global ${index}`;
 const functionExport = (index: number): string => `function ${index}`;
 
 /** `module` with functions that read its objects and globals, and with only what {@link stateReader} needs exported. */
-export function withStateReaders(module: PhysicalModuleStorage, objects: ObjectTypes): PhysicalModuleStorage {
+export function withStateReaders(
+  module: PhysicalModuleStorage<LoweredInstr>,
+  objects: ObjectTypes,
+): PhysicalModuleStorage<LoweredInstr> {
   const firstType = indexPhysicalTypes(module.types).entries.length;
   const types: FuncTypeDef[] = [];
   const functions: WasmFunction[] = [];

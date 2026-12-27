@@ -16,6 +16,7 @@ import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // (#9025) Every read off an unknown value shares its base selector. Only this version runs its primitive arms.
 const receivers = `
@@ -121,7 +122,7 @@ it("preserves numeric results, coercion order and throws with and without reads 
       expect(requiredPreparedAbortBodies(result)).toEqual([]);
       const binary = new WebAssembly.Module(Uint8Array.from(result.binary));
       expect(WebAssembly.Module.imports(binary)).toEqual([]);
-      const captured = spy.mock.calls.at(-1)?.[0];
+      const captured = lastEmitted(spy);
       if (!captured) throw new Error("Missing Prepared emission");
       expect(captured.functions.some((fn) => fn.name === "__property_read_base")).toBe(true);
       const counted = instrument(captured);

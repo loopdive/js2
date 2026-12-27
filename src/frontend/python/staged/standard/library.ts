@@ -23,5 +23,5 @@ export const STANDARD: StagedLibrary = {
     ...TOOLS,
     ...RANDOM,
   ]),
-  kernels: CLOCKS,
+  kernels: [CLOCKS],
 };

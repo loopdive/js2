@@ -791,6 +791,11 @@ export function fillNativeInvocationResources(
       ...(pack.argumentsLength ? [pack.argumentsLength.handle] : []),
       ...pack.callerCallables.map((c) => c.function.handle),
     ],
+    publishers: [
+      ...(pack.publishArgc ? [pack.publishArgc.handle] : []),
+      ...pack.publishExtras.map((row) => row.function.handle),
+    ],
+    extrasReaders: [pack.argumentExtra, pack.extrasVector].flatMap((reader) => (reader ? [reader.handle] : [])),
     adapters: [
       ...pack.methods.map((method) => method.function.handle),
       ...(pack.applyVector ? [pack.applyVector.handle] : []),

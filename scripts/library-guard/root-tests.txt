@@ -8,6 +8,8 @@ tests/issue-8495-widen-loops.test.ts
 tests/issue-8635-program-on-compiled-library.test.ts
 tests/issue-9554-javascript-without-inference.test.ts
 tests/issue-10010-threads-for-objects.test.ts
+tests/issue-10028-indexes-past-int32.test.ts
+tests/issue-10028-threads-for-typed-arrays-in-objects.test.ts
 tests/issue-9339-text-encoding.test.ts
 tests/issue-7363-prepared-eval-refusal.test.ts
 tests/issue-9765-typed-arrays.test.ts
@@ -18,4 +20,5 @@ tests/issue-9946-numbers-from-values-of-any-type.test.ts
 tests/issue-9987-functions-in-functions.test.ts
 tests/issue-9268-stores-into-parameters.test.ts
 tests/issue-10147-stores-into-proven-parameters.test.ts
+tests/issue-10170-llvm-optimizer.test.ts
 tests/issue-9659-checked-loop-bounds.test.ts

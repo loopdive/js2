@@ -22,7 +22,7 @@ import { boxed } from "./objects/conversions.js";
 import { callWithObjects } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
 import { arithmetic, deleteItem } from "./objects/operations.js";
-import { nothingOf } from "./optionals.js";
+import { nothingOf, withoutNothing } from "./optionals.js";
 import { isDict, isDictValue, removeItem } from "./dictionaries.js";
 import { raise } from "./raising.js";
 import type {
@@ -34,13 +34,23 @@ import type {
   Statement,
   StatementOf,
 } from "./syntax.js";
-import { isForeignField, isPattern, objectTargetOf, store, type Target, targetOf, targetType } from "./targets.js";
+import { expectedFor, hasOpenPlaces } from "./places.js";
+import {
+  isForeignField,
+  isPattern,
+  objectTargetOf,
+  isOpenField,
+  store,
+  type Target,
+  targetOf,
+  targetType,
+} from "./targets.js";
 import { INTEGER, isList, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
 import { resultTypes, UNFINISHED } from "./versions.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
-import { changesSet, isSetValue } from "./sets.js";
+import { changesSet, isSet, isSetValue } from "./sets.js";
 
 /** The functions of `any-code.ts` for the operators that change a list in place. */
 const IN_PLACE: Readonly<Partial<Record<ArithmeticOperator, string>>> = { "+": "_add_to", "*": "_multiply_by" };
@@ -311,7 +321,9 @@ function augment(body: PythonBody, statement: StatementOf<"augmented">): void {
     written.write(askAny(body, inPlace, [old, lowerExpression(body, value)], target));
     return;
   }
-  written.write(operated(body, operator, old, lowerExpression(body, value), target));
+  const inside = withoutNothing(old.type);
+  if (isList(inside) || isSet(inside)) refuse(`'${operator}=' on a ${old.type} is not supported`, target);
+  written.write(operated(body, operator, old, lowerExpression(body, value), target, `${operator}=`));
 }
 
 /** The same by CPython, whose objects can change in place. */
@@ -338,14 +350,20 @@ function assignEach(body: PythonBody, target: ExpressionOf<"tuple" | "list">, va
 /** The value of `value`, which is assigned to `target`. */
 function valueFor(body: PythonBody, target: Expression, value: Expression): PythonValue {
   const known = targetType(body, target);
-  if (target.kind === "name" && (body.canChangeType(target.name) || (body.objects && body.isInferred(target.name))))
-    return lowerExpression(body, value, known);
+  if (target.kind === "name") {
+    const isInferred = body.objects && body.isInferred(target.name);
+    if (!known && body.objects && hasOpenPlaces(body.module))
+      return lowerExpression(body, value, expectedFor(body, value, known));
+    if (body.canChangeType(target.name) || isInferred) return lowerExpression(body, value, known);
+  }
+  if (isOpenField(body, target)) return lowerExpression(body, value, expectedFor(body, value, known));
   if (!known) return lowerExpression(body, value);
   return typedOr(
     body,
     target,
     () => {
-      const container = target.kind === "index" && targetType(body, target.object);
+      const held = target.kind === "index" ? targetType(body, target.object) : undefined;
+      const container = held && withoutNothing(held);
       if (!container || isAny(container)) return lowerAs(body, value, known, "the value", isForeignField(body, target));
       return body.objects && isInferredList(body, target as ExpressionOf<"index">)
         ? lowerExpression(body, value, known)

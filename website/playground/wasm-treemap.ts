@@ -867,6 +867,9 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
 
   if (bytes.length < 8) return spans;
 
+  // Of instructions and types that are not in the tables, such as references and exceptions, the bytes are read as
+  // something else. What then looks like a count can be a billion, so each loop also ends with its section or body.
+
   // Header
   span(0, 4, "magic", "\\0asm");
   const version = bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24);
@@ -890,7 +893,7 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
         p = afterName;
         if (p < sectionEnd) span(p, sectionEnd - p, "custom data");
       } else if (sectionId === 1) {
-        // Type section
+        // Type section.
         const { value: count, next: p2 } = readU32Leb(bytes, p);
         span(p, p2 - p, "type count", String(count));
         p = p2;
@@ -900,11 +903,11 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
           const { value: paramCount, next: p3 } = readU32Leb(bytes, p);
           span(p, p3 - p, "param count", String(paramCount));
           p = p3;
-          for (let j = 0; j < paramCount; j++) p = spanValtype(p, `param[${j}]`);
+          for (let j = 0; j < paramCount && p < sectionEnd; j++) p = spanValtype(p, `param[${j}]`);
           const { value: resultCount, next: p4 } = readU32Leb(bytes, p);
           span(p, p4 - p, "result count", String(resultCount));
           p = p4;
-          for (let j = 0; j < resultCount; j++) p = spanValtype(p, `result[${j}]`);
+          for (let j = 0; j < resultCount && p < sectionEnd; j++) p = spanValtype(p, `result[${j}]`);
         }
       } else if (sectionId === 2) {
         // Import section
@@ -1017,7 +1020,7 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
             const { value: ec, next: pe } = readU32Leb(bytes, p);
             span(p, pe - p, "elem count", String(ec));
             p = pe;
-            for (let j = 0; j < ec; j++) p = spanLeb(p, "func index");
+            for (let j = 0; j < ec && p < sectionEnd; j++) p = spanLeb(p, "func index");
           } else {
             // Other element flag variants — skip remaining
             if (p < sectionEnd) span(p, sectionEnd - p, "element data");
@@ -1131,7 +1134,7 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
               case BRT: {
                 const { value: count, next: pc } = readU32Leb(bytes, p);
                 p = pc;
-                for (let j = 0; j <= count; j++) {
+                for (let j = 0; j <= count && p < bodyEnd; j++) {
                   const { next: pl2 } = readU32Leb(bytes, p);
                   p = pl2;
                 }
@@ -1151,6 +1154,7 @@ export function parseWasmSpans(buffer: ArrayBuffer): ByteSpan[] {
                 break;
             }
           }
+          p = bodyEnd;
         }
       } else if (sectionId === 11) {
         // Data section
@@ -1198,6 +1202,8 @@ export class WasmTreemap {
   private tooltip: HTMLElement;
   private treemapEl: HTMLElement;
   private infoBar: HTMLElement;
+  /** What the info bar says about the optimized build of the binary. */
+  private optimizedNote = "";
   private breadcrumbsBar: HTMLElement;
   private controlsBar: HTMLElement;
 
@@ -1354,25 +1360,35 @@ export class WasmTreemap {
     this.rebuild();
   }
 
+  /** Say `note` about the optimized build beside the size of the binary; an empty one takes it away. */
+  showOptimizedNote(note: string) {
+    this.optimizedNote = note;
+    if (this.wasmData) this.renderInfoBar(this.wasmData);
+  }
+
   private rebuild() {
     const data = this.wasmData!;
     this.totalFileSize = data.fileSize;
     this.treeRoot = this.viewMode === "functions" ? this.buildFunctionsTree(data) : this.buildSectionsTree(data);
 
+    this.renderInfoBar(data);
+    this.zoomStack = [];
+    this.renderCurrentView();
+  }
+
+  private renderInfoBar(data: WasmData) {
     // Info bar \u2014 for components, aggregate stats across embedded core modules.
     const stats = aggregateStats(data);
     this.infoBar.style.display = "flex";
     this.infoBar.textContent = [
       `${formatSize(data.fileSize)}${data.isComponent ? " (component)" : ""}`,
+      ...(this.optimizedNote ? [this.optimizedNote] : []),
       `Code: ${formatSize(stats.codeSize)}`,
       `${stats.funcs} funcs`,
       `${stats.imports} imports`,
       `${stats.exports} exports`,
       ...(data.isComponent ? [`${stats.modules} core modules`] : []),
     ].join("  \u00b7  ");
-
-    this.zoomStack = [];
-    this.renderCurrentView();
   }
 
   // ─── Tree building ────────────────────────────────────────────────────
@@ -2092,7 +2108,7 @@ function aggregateStats(data: WasmData): ModuleStats {
   return acc;
 }
 
-function formatSize(bytes: number): string {
+export function formatSize(bytes: number): string {
   if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
   if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";
   return bytes + " B";
