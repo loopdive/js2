@@ -177,6 +177,12 @@ function layoutOf(kind: IrInstrKind): FieldNames {
   return layout;
 }
 
+/** Every kind, in the order of its number. */
+export const INSTRUCTION_KINDS = [...LAYOUTS.keys()] as readonly IrInstrKind[];
+const KIND_NUMBERS: ReadonlyMap<string, number> = new Map(INSTRUCTION_KINDS.map((kind, number) => [kind, number]));
+/** (#9921) A small number for a column of kinds. */
+export const kindNumber = (kind: IrInstrKind): number => KIND_NUMBERS.get(kind)!;
+
 export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;
 export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers;
 
