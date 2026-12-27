@@ -62,7 +62,7 @@ export class Cell extends Fact implements Known {
 /** A property the file names, or one it does not: an array index, a name that ends in a digit, or any key at all. */
 export type Key = string | typeof INDEX | typeof NUMBERED | typeof ANY;
 export const INDEX: unique symbol = Symbol("index");
-/** (#10154) What `text + 5` spells. The language calls no method of such a name by itself. */
+/** (#10154) What `text + i` spells, where `i` is an int32. The language calls no method of such a name by itself. */
 export const NUMBERED: unique symbol = Symbol("name that ends in a digit");
 /** Taken to be no property that the language gives every object, such as `constructor`. */
 export const ANY: unique symbol = Symbol("any key");
@@ -91,12 +91,14 @@ export function oneObject({ types, open }: Known): AbstractObject | undefined {
 
 /** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
 export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !key.startsWith("#");
+/** Whether it can be the key of an element. */
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 function spells(key: Key, name: string): boolean {
   if (typeof key === "string") return key === name;
   if (key === INDEX) return isIndexName(name);
-  return !name.startsWith("@@") && (key === ANY || /\d$/.test(name));
+  // `i` can be undefined where the analysis does not say so.
+  return !name.startsWith("@@") && (key === ANY || /(\d|undefined)$/.test(name));
 }
 
 /** Whether code that spells the one and code that spells the other can mean the same property. */
