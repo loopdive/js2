@@ -3,9 +3,11 @@
 import { refuse } from "../diagnostics.js";
 import { percentParts } from "../percent.js";
 import type { Node } from "../syntax.js";
+import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { calledLater } from "./scalars.js";
 import {
+  type Arguments,
   type Dynamic,
   int,
   isConstant,
@@ -75,17 +77,22 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       return value.known
         ? several(value.known, "[", "]")
         : run.residual.hold("str", run.residual.call("str", [run.residual.of(value.content as LaterList)]));
-    case "dict":
+    case "dict": {
+      const [open, close] = value.attributes ? ["OrderedDict(", ")"] : ["", ""];
+      if (open && !value.cells.size) return str(open + close);
       return joined(run, [
-        str("{"),
-        ...[...value.cells].flatMap(([key, item], index) => [
-          str(index ? ", " : ""),
-          reprOf(run, value.keys.get(key)!, at),
-          str(": "),
-          reprOf(run, item, at),
-        ]),
-        str("}"),
+        str(`${open}{`),
+        ...value
+          .entries()
+          .flatMap(([key, item], index) => [
+            str(index ? ", " : ""),
+            reprOf(run, key, at),
+            str(": "),
+            reprOf(run, item, at),
+          ]),
+        str(`}${close}`),
       ]);
+    }
     case "dynamic":
       if (value.type === "int" || value.type === "float" || value.type === "bool") return laterText(run, value);
       if (value.type === "str") return calledLater(run.residual, "str", "repr", [value]);
@@ -218,6 +225,31 @@ function roundedHalfEven(value: number, digits: number): string {
   if (!TIE.test(tail)) return rounded;
   const shorter = exact.slice(0, exact.length - 50).replace(/\.$/, "");
   return /[02468]$/.test(shorter) ? shorter : rounded;
+}
+
+const FIELD = /\{\{|\}\}|\{(\w*)(?:!([rs]))?(?::([^{}]*))?\}|[{}]/g;
+
+/** `text.format(...)` with fields that are a name, a number or nothing. */
+export function filled(run: Evaluator, text: string, { values, keywords }: Arguments, at: Node): Scalar {
+  const parts: Scalar[] = [];
+  let [end, next] = [0, 0];
+  for (const match of text.matchAll(FIELD)) {
+    const [all, name, conversion, spec = ""] = match;
+    parts.push(str(text.slice(end, match.index)));
+    end = match.index + all.length;
+    if (all === "{{" || all === "}}") parts.push(str(all[0]!));
+    else if (name === undefined) refuse("this field in a text for format() is not supported", at);
+    else {
+      const isNumber = /^\d*$/.test(name);
+      const value = isNumber ? values[name ? Number(name) : next++] : keywords.get(name);
+      if (!value && !isNumber) return run.raiseText("KeyError", str(quoted(name)), at, { args: [str(name)] });
+      if (!value)
+        return raise("IndexError", `Replacement index ${name || next - 1} out of range for positional args tuple`, at);
+      const shown = conversion === "r" ? reprOf(run, value, at) : conversion === "s" ? textOf(run, value, at) : value;
+      parts.push(formatted(run, shown, spec, at));
+    }
+  }
+  return joined(run, [...parts, str(text.slice(end))]);
 }
 
 /** `text % values` */

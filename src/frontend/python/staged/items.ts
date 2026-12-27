@@ -5,7 +5,7 @@ import type { Expression, Node } from "../syntax.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, keyName, keysOf, missingKey } from "./dicts.js";
+import { enter, keyName, missingKey } from "./dicts.js";
 import {
   asItem,
   commonType,
@@ -24,6 +24,7 @@ import {
   type DictObject,
   type Dynamic,
   int,
+  isType,
   ListObject,
   type Scalar,
   type ScalarType,
@@ -51,6 +52,13 @@ export function itemOf(run: Evaluator, object: Value, index: Value, at: Node): V
     case "dict":
       if (index.kind === "dynamic") return fromDict(run, object, index, at);
       return object.cells.get(keyName(index, at)) ?? missingKey(run, index, at);
+    case "annotation":
+      return object;
+    case "builtin":
+      if (isType(object)) return { kind: "annotation", name: object.name };
+      break;
+    case "class":
+      return { kind: "annotation", name: object.name };
     case "instance": {
       const own = run.special(object, "__getitem__", [index], at);
       if (own) return own;
@@ -133,7 +141,8 @@ export function setItem(run: Evaluator, object: Value, index: Value, value: Valu
     refuse(`an assignment to '${typeName(object)}[${typeName(index)}]' is not supported`, at);
 }
 
-function position(index: Value, length: number, what: string, at: Node): number {
+/** The index in a list or text with `length` parts that `index` means. */
+export function position(index: Value, length: number, what: string, at: Node): number {
   if (index.kind !== "int" && index.kind !== "bool") {
     const [kinds, given] =
       what === "string" ? ["integers", `'${typeName(index)}'`] : ["integers or slices", typeName(index)];
@@ -166,7 +175,7 @@ const isConsecutive = (keys: readonly Value[]): boolean =>
 
 /** Whether `dict` has a key that only the run knows. */
 export function hasKey(run: Evaluator, dict: DictObject, key: Dynamic, at: Node): Scalar {
-  const keys = keysOf(dict);
+  const keys = dict.inOrder();
   if (!keys.length) return bool(false);
   if (typeName(key) !== "float" && commonType(keys) === typeName(key))
     return comparedLater(run, "in", key, tuple(keys), at);
@@ -179,7 +188,7 @@ function requireKey(run: Evaluator, dict: DictObject, key: Dynamic, at: Node): v
 
 function fromDict(run: Evaluator, dict: DictObject, key: Dynamic, at: Node): Value {
   requireKey(run, dict, key, at);
-  const keys = keysOf(dict);
+  const keys = dict.inOrder();
   const place = isConsecutive(keys) ? key : placeLater(run, tuple(keys), key, at);
   return pickedLater(run, tuple([...dict.cells.values()]), place, at);
 }
@@ -190,7 +199,7 @@ function setInDict(run: Evaluator, dict: DictObject, key: Dynamic, value: Value,
   const detail = "a new key of a dict known only at run time is not supported";
   if (isThere.kind === "bool") refuse(detail, at);
   run.assert(isThere, "NotImplementedError", str(detail), at);
-  for (const each of keysOf(dict)) {
+  for (const each of dict.inOrder()) {
     const name = keyName(each, at);
     const isIt = compared(run.residual, "==", key, each)!;
     const next = chosen(

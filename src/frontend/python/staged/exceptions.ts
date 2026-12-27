@@ -45,10 +45,11 @@ export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Co
 }
 
 function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">): Completion {
-  const { end, raised } = contained(run, () => runStatements(run, scope, at.body), LATER, at);
+  const reaches = (name: string): boolean => at.last.length > 0 || isCaught(run, scope, at, name);
+  const { end, raised } = contained(run, () => runStatements(run, scope, at.body), LATER, at, reaches);
   if (!raised) return resumed(run, end, "end", () => runStatements(run, scope, at.otherwise), at);
   const value = exceptionOf(run, raised);
-  const handler = at.handlers.find(({ type }) => !type || isInstanceOf(value, evaluate(run, scope, type)));
+  const handler = at.handlers.find(({ type }) => !type || isInstanceOf(run, value, evaluate(run, scope, type), type));
   if (!handler) throw raised;
   const { name, body } = handler;
   if (name !== undefined) run.heap.set(scope.target(name), name, value);
@@ -61,6 +62,16 @@ function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">): Complet
   }
 }
 
+/** Whether one of the handlers takes an exception of the built-in class `name`, as far as that is known. */
+function isCaught(run: Evaluator, scope: Scope, { handlers }: StatementOf<"try">, name: string): boolean {
+  const type = run.builtins.get(name);
+  return handlers.some((handler) => {
+    const caught = handler.type && evaluate(run, scope, handler.type);
+    const types = caught?.kind === "tuple" ? caught.items : [caught];
+    return types.some((each) => each?.kind !== "class" || type?.kind !== "class" || type.order.includes(each));
+  });
+}
+
 function exceptionOf(run: Evaluator, { value, args, exception, text, at }: Raised): Instance {
   if (value) return value;
   const type = run.builtins.get(exception) ?? refuse(`Python raises ${exception} here`, at);
@@ -69,12 +80,16 @@ function exceptionOf(run: Evaluator, { value, args, exception, text, at }: Raise
 
 const LATER = "a 'try' around code that can raise an exception only when it runs is not supported";
 
-/** Run `make`, whose code must not raise when the residual program runs it: there nothing can catch an exception. */
+/**
+ * Run `make`, whose code must not raise when the residual program runs it: there nothing can catch an exception. One
+ * that `reaches` nothing that would catch it does no harm.
+ */
 export function contained(
   run: Evaluator,
   make: () => Completion,
   refusal: string,
   at: Node,
+  reaches: (exception: string) => boolean = () => true,
 ): { readonly end?: Completion; readonly raised?: Raised } {
   let end: Completion;
   let raised: Raised | undefined;
@@ -87,17 +102,17 @@ export function contained(
       raised = error;
     }
   });
-  if (mayRaise(code)) refuse(refusal, at);
+  if (mayRaise(code, reaches)) refuse(refusal, at);
   run.residual.append(code);
   return raised ? { raised } : { end };
 }
 
-const HARMLESS_CALLS = /^(kernel_\w+|print|str|len|range|float|abs|min|max|append)$/;
+const HARMLESS_CALLS = /^((?:kernel|webgpu)_\w+|print|str|len|range|float|abs|min|max|append)$/;
 
 /** Whether some of this code of a residual program can raise what Python would raise there, too. */
-function mayRaise(code: unknown): boolean {
+function mayRaise(code: unknown, reaches: (exception: string) => boolean): boolean {
   if (typeof code !== "object" || code === null) return false;
-  if (Array.isArray(code)) return code.some(mayRaise);
+  if (Array.isArray(code)) return code.some((part) => mayRaise(part, reaches));
   const node = code as Statement | Expression;
   if (node.kind === "index") return true;
   if ((node.kind === "arithmetic" || node.kind === "augmented") && !"+-*".includes(node.operator)) return true;
@@ -108,8 +123,11 @@ function mayRaise(code: unknown): boolean {
     if (/^m(ax|in)$/.test(callee.name) && node.args.length === 1) return true;
   }
   // The limits of a library, which Python does not know.
-  if (node.kind === "raise") return nameRaised(node.error!) !== "NotImplementedError";
-  return Object.values(node).some(mayRaise);
+  if (node.kind === "raise") {
+    const name = nameRaised(node.error!);
+    return !name || (name !== "NotImplementedError" && reaches(name));
+  }
+  return Object.values(node).some((part) => mayRaise(part, reaches));
 }
 
 const nameRaised = (error: Expression): string | undefined =>

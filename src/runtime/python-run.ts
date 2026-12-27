@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Runs a compiled Python program as its host. A page can load it without the compiler. */
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
+import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { printedText, reportedText } from "../shared/contracts/native-output.js";
 import type { WebgpuKernelHost } from "../shared/contracts/webgpu-kernels-abi.js";
 import { createRandomHost } from "./random-host.js";
@@ -19,7 +20,11 @@ export type PythonOutcome = Omit<PythonRun, "exports">;
 
 let randomBits: (() => number) | undefined;
 
-const SERVICES = { [EMBEDDER_RANDOM.name]: () => (randomBits ??= createRandomHost())() };
+const SERVICES = {
+  [EMBEDDER_CLOCK.name]: Date.now,
+  [EMBEDDER_MONOTONIC_CLOCK.name]: () => performance.now(),
+  [EMBEDDER_RANDOM.name]: () => (randomBits ??= createRandomHost())(),
+};
 
 /** With a `device` the program can use kernels for the graphics processor, for whose results it waits. */
 export async function runPython(module: Uint8Array, device?: GPUDevice): Promise<PythonRun> {

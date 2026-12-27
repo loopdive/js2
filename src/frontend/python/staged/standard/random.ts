@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What CPython's own `random.py` stands on. */
 import { pythonLibrary } from "../../../../stdlib/generated/python-library.js";
+import { COLLECTIONS_ABC } from "./collections.js";
 
 /** The class of `Modules/_randommodule.c`, around the functions of `random-code.ts` that the run calls. */
 const RANDOM_CORE = `
@@ -41,28 +42,6 @@ def urandom(size):
     assert False, "os.urandom() is not supported"
 `;
 
-const SEQUENCE = `
-Sequence = (list, tuple, str, range)
-`;
-
-const OPERATOR = `
-def index(value):
-    if isinstance(value, int):
-        return value + 0
-    raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
-`;
-
-const ITERTOOLS = `
-def accumulate(iterable):
-    result = []
-    for value in iterable:
-        result.append(result[-1] + value if result else value)
-    return iter(result)
-
-def repeat(value, times):
-    return iter([value] * times)
-`;
-
 const SHA2 = `
 assert False, "a text as the seed of random numbers is not supported"
 `;
@@ -74,8 +53,6 @@ export const RANDOM: readonly (readonly [string, string])[] = [
   ["string", pythonLibrary("string")!.split("\n####")[0]!],
   ["_random", RANDOM_CORE],
   ["_sha2", SHA2],
-  ["_collections_abc", SEQUENCE],
-  ["itertools", ITERTOOLS],
-  ["operator", OPERATOR],
+  ["_collections_abc", COLLECTIONS_ABC],
   ["os", OS],
 ];

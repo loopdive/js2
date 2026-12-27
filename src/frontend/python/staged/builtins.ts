@@ -2,14 +2,14 @@
 /** Python's built-in functions and the modules of its library that evaluated programs use. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { attributeOf, attributeIfAny, isInstanceOf, setAttribute } from "./attributes.js";
+import { attributeOf, attributeIfAny, deleteAttribute, isInstanceOf, setAttribute } from "./attributes.js";
 import { chosen } from "./branches.js";
 import { exact, type NumberConstant, summed, toInteger } from "./arithmetic.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
-import { dictOf, enter, entriesOf } from "./dicts.js";
+import { dictOf, enter, enterAll } from "./dicts.js";
 import { counting, gathered, iteratorOf, membersOf, valuesOf } from "./iteration.js";
-import { comparison, lengthOf, operated, truth } from "./operators.js";
+import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
@@ -26,6 +26,7 @@ import {
   isConstant,
   isNumber,
   isScalar,
+  type IteratorObject,
   ListObject,
   NONE,
   type Scalar,
@@ -137,6 +138,7 @@ function overAll(
   args: readonly Value[],
   at: Node,
   make: (values: readonly Value[], at: Node) => Value,
+  isStrict = false,
 ): Value {
   const iterators = args.map((values) => iteratorOf(run, values, at));
   const next = (_: number, node: Node): Value | undefined => {
@@ -144,7 +146,10 @@ function overAll(
     const values: Value[] = [];
     for (const iterator of iterators) {
       const value = iterator.next(node);
-      if (!value) return undefined;
+      if (!value) {
+        if (isStrict) requireEnd(iterators, values.length, node);
+        return undefined;
+      }
       values.push(value);
     }
     return make(values, node);
@@ -173,6 +178,16 @@ function overAll(
       ),
     take: (node) => all.forEach(({ take }) => take(node)),
   });
+}
+
+/** `zip(strict=True)` when the iterator with the number `ended` has no value any more. */
+function requireEnd(iterators: readonly IteratorObject[], ended: number, at: Node): void {
+  const before = ended > 1 ? `arguments 1-${ended}` : "argument 1";
+  if (ended) raise("ValueError", `zip() argument ${ended + 1} is shorter than ${before}`, at);
+  const longer = iterators.findIndex((iterator, index) => index > 0 && iterator.next(at));
+  if (longer < 0) return;
+  const others = longer > 1 ? `arguments 1-${longer}` : "argument 1";
+  raise("ValueError", `zip() argument ${longer + 1} is longer than ${others}`, at);
 }
 
 const FLOAT = /^-?([0-9]+(_[0-9]+)*\.?([0-9]+(_[0-9]+)*)?|\.[0-9]+(_[0-9]+)*)(e[-+]?[0-9]+(_[0-9]+)*)?$/;
@@ -289,6 +304,11 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   }),
   tuple: takes([0, 1], (run, [values], at) => tuple(values ? run.iterate(values, at) : [])),
   iter: takes(1, (run, [values], at) => iteratorOf(run, values!, at)),
+  next: takes([1, 2], (run, [iterator, otherwise], at) => {
+    if (iterator?.kind !== "iterator")
+      return raise("TypeError", `'${typeName(iterator!)}' object is not an iterator`, at);
+    return iterator.next(at) ?? otherwise ?? run.raiseText("StopIteration", str(""), at, { args: [] });
+  }),
   sorted: takes(
     1,
     (run, [values], at, keywords) => sorted(run, gathered(run, values!, at), keywords, at),
@@ -322,7 +342,12 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     },
     "start",
   ),
-  zip: takes([0, Infinity], (run, args, at) => overAll(run, "zip", args, at, tuple)),
+  zip: takes(
+    [0, Infinity],
+    (run, args, at, keywords) =>
+      overAll(run, "zip", args, at, tuple, isKnownTrue(run, keywords.get("strict") ?? bool(false), at)),
+    "strict",
+  ),
   map: takes([2, Infinity], (run, [callee, ...args], at) =>
     overAll(run, "map", args, at, (values, node) => run.call(callee!, positional(...values), node)),
   ),
@@ -330,13 +355,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     [0, 1],
     (run, [values], at, keywords) => {
       const dict = dictOf([]);
-      if (values?.kind === "dict") {
-        for (const [key, value] of entriesOf(values)) enter(dict, key, value, at);
-      } else
-        for (const entry of values ? run.iterate(values, at) : []) {
-          const [key, value] = run.iterate(entry, at);
-          enter(dict, key!, value!, at);
-        }
+      if (values) enterAll(run, dict, values, at);
       for (const [key, value] of keywords) enter(dict, str(key), value, at);
       return dict;
     },
@@ -351,7 +370,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     const [start = NONE, stop = NONE, step = NONE] = args.length === 1 ? [NONE, args[0]!] : args;
     return { kind: "slice", start, stop, step };
   }),
-  isinstance: takes(2, (_, [value, type]) => bool(isInstanceOf(value!, type!))),
+  isinstance: takes(2, (run, [value, type], at) => bool(isInstanceOf(run, value!, type!, at))),
   hasattr: takes(2, (run, [object, attribute], at) =>
     bool(attributeOrNone(run, object!, name(attribute, at), at) !== undefined),
   ),
@@ -362,6 +381,10 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   ),
   setattr: takes(3, (run, [object, attribute, value], at) => {
     setAttribute(run, object!, name(attribute, at), value!, at);
+    return NONE;
+  }),
+  delattr: takes(2, (run, [object, attribute], at) => {
+    deleteAttribute(run, object!, name(attribute, at), at);
     return NONE;
   }),
   callable: takes(1, (_, [value]) =>

@@ -64,7 +64,7 @@ function evaluatedWith(
     // Before it runs, because another module that it imports can ask for it.
     run.heap.set(modules, name, module);
     const scope = new FileScope(cells, file.name, isLibrary);
-    run.inFile(scope, at, () => runStatements(run, scope, parsePython(file.text)));
+    run.inFile(scope, at, () => runStatements(run, scope, isLibrary ? libraryCode(file.text) : parsePython(file.text)));
     return module;
   };
 
@@ -88,6 +88,7 @@ function evaluatedWith(
   const run: Evaluator = new Evaluator(hasLaterLists, names, importModule, ({ name }, part, at) =>
     libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined,
   );
+  names.set("object", run.object);
   for (const [name, value] of importModule("builtins", start).cells) if (value.kind === "class") names.set(name, value);
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
@@ -113,6 +114,15 @@ function evaluatedWith(
     else if (!(error instanceof Ended)) throw error;
   }
   return { statements: run.residual.program(), kernels, callsKernels: run.residual.uses(KERNELS) };
+}
+
+const parsed = new Map<string, readonly Statement[]>();
+
+/** The code of a library's module, which is read once however many programs are compiled. */
+function libraryCode(text: string): readonly Statement[] {
+  let code = parsed.get(text);
+  if (!code) parsed.set(text, (code = parsePython(text)));
+  return code;
 }
 
 function loopMemory(run: Evaluator, { cells }: ModuleObject): Evaluator["memory"] {

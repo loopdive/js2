@@ -10,7 +10,7 @@ import type { Evaluator } from "./evaluator.js";
 import { keyName } from "./dicts.js";
 import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
-import { enter, entriesOf } from "./dicts.js";
+import { enter } from "./dicts.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
 import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
 import { calculated, negated } from "./scalars.js";
@@ -69,18 +69,23 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       const name = key && evaluate(run, scope, key);
       const given = evaluate(run, scope, value);
       if (name) enter(dict, name, given, key!);
-      else if (given.kind === "dict") for (const [name, one] of entriesOf(given)) enter(dict, name, one, at);
+      else if (given.kind === "dict") for (const [name, one] of given.entries()) enter(dict, name, one, at);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
     return dict;
   },
+  named: (run, scope, { target, value }) => {
+    const given = evaluate(run, scope, value);
+    assign(run, scope.function, target, given);
+    return given;
+  },
+  yield: (_, __, at) => refuse("'yield' is not supported here", at),
   starred: (_, __, at) => refuse("'*' is not supported here", at),
   slice: (run, scope, { start, stop, step }) => {
     const bound = (value: Expression | undefined): Value => (value ? evaluate(run, scope, value) : NONE);
     return { kind: "slice", start: bound(start), stop: bound(stop), step: bound(step) };
   },
   comprehension: (run, scope, at) => comprehended(run, scope, at),
-  yield: (_, __, at) => refuse("'yield' is not supported", at),
   lambda: (run, scope, { parameters, body, position }) =>
     functionOf(run, scope, "<lambda>", parameters, [{ kind: "return", value: body, position }], body),
   format: (run, scope, { parts }) =>
@@ -168,7 +173,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       };
       if (name !== undefined) named(name, given);
       else if (given.kind === "dict")
-        for (const [key, one] of entriesOf(given))
+        for (const [key, one] of given.entries())
           named(key.kind === "str" ? key.value : refuse("keywords must be strings", value), one);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
