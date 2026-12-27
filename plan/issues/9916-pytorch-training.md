@@ -1,7 +1,8 @@
 ---
 id: 9916
 title: "PyTorch programs train: autograd and optimizers in evaluated Python"
-status: in-progress
+status: done
+completed: 2026-12-27
 created: 2026-12-27
 updated: 2026-12-27
 priority: medium
