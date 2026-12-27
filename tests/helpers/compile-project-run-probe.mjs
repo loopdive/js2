@@ -44,11 +44,12 @@ if (result.success) {
   try {
     const module = new WebAssembly.Module(result.binary);
     valid = true;
-    // The adapter binds dateNow only for programs that request the embedder clock.
-    const imports = buildCompiledImports(result, { dateNow: Date.now });
+    // A numeric Prepared driver has no adapter manifest or host imports.
+    // Regular projects still bind the capabilities declared by their adapter.
+    const imports = observed ? undefined : buildCompiledImports(result, { dateNow: Date.now });
     instance = await WebAssembly.instantiate(module, imports);
-    imports.setInstance(instance);
-    if (observed) instance.exports.__module_init?.();
+    if (imports) imports.setInstance(instance);
+    else instance.exports.__module_init?.();
     const workload = instance.exports[exportName];
     if (typeof workload !== "function") {
       runtimeError = `compiled module does not export ${JSON.stringify(exportName)}`;

@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#10041) Dynamic function bodies in an imported package are predictions only.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
@@ -115,3 +120,31 @@ describe("#10041 module Function candidates", () => {
     90000,
   );
 });
+
+it("starts the observed package probe without an adapter manifest", () => {
+  const dir = mkdtempSync(join(tmpdir(), "observed-package-"));
+  try {
+    const probe = fileURLToPath(new URL("./helpers/compile-project-run-probe.mjs", import.meta.url));
+    const entry = join(dir, "driver.mjs");
+    writeFileSync(join(dir, "make.mjs"), 'export function apply(body,x) { return new Function("x",body)(x); }');
+    writeFileSync(
+      entry,
+      'import {apply} from "./make.mjs"; const initial = 7; export function runCase() { return apply("return x + 12",initial); }',
+    );
+    const output = execFileSync(
+      process.execPath,
+      ["--import", "tsx", probe, entry, "{}", "runCase", "--observe-functions"],
+      {
+        encoding: "utf8",
+        timeout: 45_000,
+      },
+    );
+    expect(JSON.parse(output.split("__JS2_COMPILE_PROJECT_RUN_PROBE__").at(-1)!)).toMatchObject({
+      success: true,
+      valid: true,
+      runtime: { ran: true, value: 19, error: null },
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

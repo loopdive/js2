@@ -86,3 +86,10 @@ literal retry, bounded profile and cross-module controls. Three earlier
 35-second timeouts in the module tests passed on an isolated rerun and
 again in the combined run with a 120-second local test timeout. No
 repository test timeout was changed.
+
+After integrating c6ae3daf, the regular probe needed its compiled adapter
+and the numeric Prepared driver had no import manifest. A real child process
+reproduced the resulting TypeError. Instantiating that driver without host
+imports and calling its initializer now returns 19 from an imported dynamic
+function. The project clock, package performance and observed function
+suites pass all 19 controls. Earlier full graph timings remain separate.
