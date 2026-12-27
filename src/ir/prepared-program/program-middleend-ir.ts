@@ -32,7 +32,7 @@ import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { separateUsualTurns } from "../passes/usual-turns.js";
-import { buildLimits } from "../../shared/contracts/build-preference.js";
+import { type BuildLimits, buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
@@ -43,6 +43,7 @@ import {
   type PreparedIrProgramProducerInput,
 } from "./program.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
+import type { IrDerivedUnitProvenance } from "../identity.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrPreparationControls } from "../program/controls.js";
 export type { IrPreparationControls } from "../program/controls.js";
@@ -50,6 +51,20 @@ export type { IrPreparationControls } from "../program/controls.js";
 export interface IrProgramOptimizationResult {
   readonly ir: IrModule;
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
+}
+
+/** What the stages below know beside the functions. */
+interface Pipeline {
+  readonly input: PreparedIrProgramProducerInput;
+  readonly allocations: AllocSiteRegistry;
+  readonly controls: IrPreparationControls;
+  readonly limits: BuildLimits;
+  readonly passes: ReturnType<typeof functionPasses>;
+  readonly standalone: boolean;
+  readonly nativeNumbers: boolean;
+  readonly unboxesBooleans: boolean;
+  readonly exported: ReadonlySet<string>;
+  readonly inlineHeat?: PreparedCallHeat;
 }
 
 export function optimizePreparedIrProgramIr(
@@ -65,34 +80,17 @@ export function optimizePreparedIrProgramIr(
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && target === "standalone";
   const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
-  // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
-  const nativeBoolean = input.policy.booleanBoundary?.box === "native";
-  // A number stored into a field of a record that is gone needs no box.
-  const withoutLocalRecords = (fn: IrFunction): IrFunction => {
-    const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks);
-    return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
-  };
-  const { optimizes, groupsIterations, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
+  const limits = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const {
-    hygiene,
-    foldAnswers,
-    validate,
-    validateStep,
-    withoutBoxes,
-    withKnownNumbers,
-    beforeInlining,
-    unrolled,
-    afterInlining,
-    finished,
-  } = functionPasses(
+  const passes = functionPasses(
     {
       standalone,
       nativeNumbers,
-      nativeBoolean,
+      // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
+      nativeBoolean: input.policy.booleanBoundary?.box === "native",
       gvnMode,
-      groupsIterations,
-      widensLoops: groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
+      groupsIterations: limits.groupsIterations,
+      widensLoops: limits.groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
       searchesInRuns: backend === "linear",
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
@@ -100,97 +98,178 @@ export function optimizePreparedIrProgramIr(
       // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
       validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
     },
-    { allocations, counters, finished: new Set() },
+    { allocations, counters, finished: new WeakSet() },
   );
   // New lists: the caller froze its own ones, but not yet what they hold.
-  if (!optimizes)
+  if (!limits.optimizes)
     return finishOptimization(
       { ...input, derivedUnits: [...input.derivedUnits] },
-      withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(validate) }),
+      withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(passes.validate) }),
       allocations,
       controls,
     );
   const exported = new Set<string>(
     (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
   );
-  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, foldAnswers);
-  for (const fn of hygienic) analyzeEncoding(fn, allocations);
-  const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
-  const inlined = {
-    ...input.ir,
-    ...inlineSmall({ ...input.ir, functions: hygienic }, allocations, {
-      cfg: true,
-      hotCalls,
-      // Preserve the call identity used for fused WasmGC property reads.
-      sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
-      integerPredicates: standalone,
-    }),
+  const pipeline: Pipeline = {
+    input,
+    allocations,
+    controls,
+    limits,
+    passes,
+    standalone,
+    nativeNumbers,
+    unboxesBooleans: input.policy.booleanBoundary?.unbox === "native",
+    exported,
+    inlineHeat,
   };
-  assertPreparedIrProgramPopulation({ ...input, ir: inlined });
-  const expanded = standalone ? localCallbacks(inlined.functions, allocations) : undefined;
-  const mono = monomorphize(
-    {
-      ...inlined,
-      functions: (expanded?.functions ?? inlined.functions).map((fn, index) => {
-        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
-        const next = hygiene(withoutLocalRecords(whole));
-        return next === hygienic[index] ? next : validateStep(next);
-      }),
-    },
+  // (#9931) One list, in which every stage puts its functions in the place of those it got. A list for each stage would
+  // hold all versions of the program until the last one is done, which was more than half of a large compile's memory.
+  const functions = [...input.ir.functions];
+  const { versions, truthTells } = specializeFunctions(functions, pipeline);
+  const derivedUnits = [...input.derivedUnits, ...withOwners(versions, input)];
+  const ir = withCheckedUnions({ ...input.ir, functions });
+  replaceFunctions(functions, ir.functions);
+  if (standalone && truthTells)
+    replaceFunctions(functions, specializePreparedKindTests(functions, pipeline.unboxesBooleans));
+  const reentryOf = reentryIn(functions);
+  // The tests of a copy bound its variables too, so it is made before the tested values are split.
+  replaceEach(functions, (fn) =>
+    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
+  );
+  const ranges = narrowNumbers(functions, pipeline);
+  finishFunctions(functions, ranges, reentryOf, pipeline);
+  return finishOptimization({ ...input, derivedUnits }, { ...ir, functions }, allocations, controls);
+}
+
+/** Puts `next` into `functions` in the place of what it holds. */
+function replaceFunctions(functions: IrFunction[], next: readonly IrFunction[]): void {
+  functions.length = next.length;
+  next.forEach((fn, index) => (functions[index] = fn));
+}
+
+/** Copies functions into their callers and gives them versions for what they are called with. */
+function specializeFunctions(
+  functions: IrFunction[],
+  pipeline: Pipeline,
+): { readonly versions: readonly IrDerivedUnitProvenance[]; readonly truthTells: boolean } {
+  const { input, allocations, limits, passes, nativeNumbers, unboxesBooleans, exported } = pipeline;
+  replaceFunctions(functions, foldProgramConstants(functions.map(passes.beforeInlining), exported, passes.foldAnswers));
+  for (const fn of functions) analyzeEncoding(fn, allocations);
+  replaceFunctions(functions, withInlinedCalls(functions, pipeline));
+  const { module, cloneUnitProvenance, cloneOrigins, cloneSignatures } = monomorphize(
+    { ...input.ir, functions },
     allocations,
   );
-  // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
-  const truthTells = !mono.module.functions.some(makesUndefinedEmulation);
-  const unboxBoolean = input.policy.booleanBoundary?.unbox === "native";
-  const guessed =
-    nativeNumbers && guessesParameters && truthTells
-      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(functions, unboxBoolean), allocations)
-      : { functions: mono.module.functions, derivedUnits: [] };
-  const derivedUnits = [...input.derivedUnits];
-  const ownerOf = preparedIrProgramOwners(input);
-  const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
-  for (const [unitId, record] of mono.cloneUnitProvenance)
-    if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))
+  for (const [unitId, record] of cloneUnitProvenance)
+    if (record.id !== unitId || cloneOrigins.get(unitId) !== record.parentId || !cloneSignatures.has(unitId))
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
-  for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) {
-    const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
+  replaceFunctions(functions, module.functions);
+  const versions = [...cloneUnitProvenance.values()];
+  // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
+  const truthTells = !functions.some(makesUndefinedEmulation);
+  if (nativeNumbers && limits.guessesParameters && truthTells) {
+    const tidy = (made: readonly IrFunction[]) => passes.withKnownNumbers(made, unboxesBooleans);
+    const guessed = guessParameters(functions, tidy, allocations);
+    replaceFunctions(functions, guessed.functions);
+    versions.push(...guessed.derivedUnits);
+  }
+  return { versions, truthTells };
+}
+
+/** `functions` with small ones copied into their callers, without the records and boxes that nobody needs then. */
+function withInlinedCalls(
+  functions: readonly IrFunction[],
+  { input, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
+): readonly IrFunction[] {
+  const inlined = inlineSmall({ ...input.ir, functions }, allocations, {
+    cfg: true,
+    hotCalls: standalone && inlineHeat ? preparedCallPlan(functions, inlineHeat) : undefined,
+    // Preserve the call identity used for fused WasmGC property reads.
+    sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
+    integerPredicates: standalone,
+  });
+  assertPreparedIrProgramPopulation({ ...input, ir: { ...input.ir, ...inlined } });
+  const expanded = standalone ? localCallbacks(inlined.functions, allocations) : undefined;
+  // A number stored into a field of a record that is gone needs no box.
+  const withoutLocalRecords = (fn: IrFunction): IrFunction => {
+    const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks);
+    return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
+  };
+  return (expanded?.functions ?? inlined.functions).map((fn, index) => {
+    const whole = fn === functions[index] ? fn : passes.withoutBoxes(fn, joinsInSlots);
+    const next = passes.hygiene(withoutLocalRecords(whole));
+    return next === functions[index] ? next : passes.validateStep(next);
+  });
+}
+
+/** The records of new `versions` of functions, each in the source of the function it was made from. */
+function withOwners(
+  versions: readonly IrDerivedUnitProvenance[],
+  input: PreparedIrProgramProducerInput,
+): readonly ProgramAbiDerivedUnitRecord[] {
+  const ownerOf = preparedIrProgramOwners(input);
+  const ownersOfVersions = new Map<IrUnitId, PreparedIrProgramOwner>();
+  return versions.map((record) => {
+    const owner = ownersOfVersions.get(record.parentId) ?? ownerOf(record.parentId);
     if (!owner)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `the version ${record.id} of a function has no original owner`,
       );
-    cloneOwners.set(record.id, owner);
-    derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
-  }
-  const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
-  const planned =
-    standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions;
-  const reentryOf = reentryIn(planned);
-  const folded = planned.map((fn) =>
-    // The tests of a copy bound its variables too, so it is made before the tested values are split.
-    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
-  );
-  const foldedRanges = new ProgramRanges(folded, exported);
-  // A checked program computes with f64.
-  const { checkProofs: checked } = controls;
-  const divided = (fn: IrFunction): IrFunction => {
-    const integers = foldedRanges.rangesOf(fn);
+    ownersOfVersions.set(record.id, owner);
+    return { ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId };
+  });
+}
+
+/** Gives each function its successor. The old one is free before the next is made. */
+function replaceEach(functions: IrFunction[], next: (fn: IrFunction) => IrFunction): void {
+  functions.forEach((fn, index) => (functions[index] = next(fn)));
+}
+
+/**
+ * Computes numbers that are proven to be integers as such, or checks the proofs in a program that is to keep f64. Answers
+ * what is known of the places of the program.
+ */
+function narrowNumbers(functions: IrFunction[], pipeline: Pipeline): ProgramRanges {
+  const { controls, exported } = pipeline;
+  const isChecked = controls.checkProofs;
+  const ranges = (isChecked ? undefined : divideNumbers(functions, pipeline)) ?? new ProgramRanges(functions, exported);
+  replaceFunctions(functions, (isChecked ? checkProofs : narrowIntegers)(functions, ranges));
+  return ranges;
+}
+
+/** Uses integer division and integer math where a quotient is proven. Answers the ranges if they still hold. */
+function divideNumbers(functions: IrFunction[], { passes, exported }: Pipeline): ProgramRanges | undefined {
+  const ranges = new ProgramRanges(functions, exported);
+  let holds = true;
+  replaceEach(functions, (fn) => {
+    const integers = ranges.rangesOf(fn);
     const next = divideIntegers(mathOfIntegers(fn, integers), integers);
-    return next === fn ? fn : hygiene(next);
-  };
-  const functions = checked ? folded : mapArray(folded, divided);
-  const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions, exported);
-  const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
-  const numbered = checked ? checkProofs : narrowIntegers;
-  const optimized = numbered(functions, ranges).map((fn) => {
+    if (next === fn) return fn;
+    holds = false;
+    return passes.hygiene(next);
+  });
+  return holds ? ranges : undefined;
+}
+
+/** The passes that need no other function of the program, but for what `ranges` and `reentryOf` know of it. */
+function finishFunctions(
+  functions: IrFunction[],
+  ranges: ProgramRanges,
+  reentryOf: ReturnType<typeof reentryIn>,
+  { allocations, controls, limits, passes }: Pipeline,
+): void {
+  const { hygiene, unrolled, afterInlining, finished } = passes;
+  const widened = (fn: IrFunction) => (controls.checkProofs ? fn : hygiene(widenIntegers(fn, ranges)));
+  replaceEach(functions, (fn) => {
     const leadsBack = reentryOf(fn);
     const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
-    return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
+    return finished(unfoldRecursion(single, limits.recursionLevels, leadsBack, allocations));
   });
-  return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions: optimized }, allocations, controls);
 }
 
 /** `ir`, unless it unites types that no backend can hold in one value. */

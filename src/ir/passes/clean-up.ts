@@ -17,7 +17,7 @@ export interface CleanUpChoices {
   /** Puts one value in the place of others like it, and answers whether it did. */
   readonly reuseValues?: (packed: PackedFunction) => boolean;
   /** Collects the functions with nothing left to clean up, which a later call returns at once. */
-  readonly finished?: Set<IrFunction>;
+  readonly finished?: WeakSet<IrFunction>;
   /** Kept by a caller with many functions, whose instructions have their parts in common. */
   readonly parts?: FixedParts;
 }

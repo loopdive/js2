@@ -8,27 +8,21 @@ import { leastFixpoint } from "./least-fixpoint.js";
 
 /** `functions` are all of the program. The answer tells for one of them whether an instruction of it can start it again. */
 export function reentryIn(functions: readonly IrFunction[]): (fn: IrFunction) => (instr: IrInstr) => boolean {
-  const program = new Map(functions.map((fn) => [fn.unitId, fn]));
-  const known = new Map<IrUnitId, Calls>();
-  const callsOf = (unitId: IrUnitId): Calls => {
-    let calls = known.get(unitId);
-    if (calls === undefined) {
-      const fn = program.get(unitId)!;
-      // The result of an async function is a promise, which looks for a `then` in the value it gets.
-      calls = suspendsFunction(fn) ? "unknown" : callsIn(fn.blocks.flatMap(({ instrs }) => instrs));
-      known.set(unitId, calls);
-    }
-    return calls;
-  };
+  // Read at once: the answer outlives the functions, which later passes replace.
+  const calls = new Map(functions.map((fn) => [fn.unitId, callsOf(fn)]));
   return ({ unitId: own }) => {
-    const leadsBack = (calls: Calls): boolean => calls === "unknown" || [...calls].some(startsAgain);
-    const startsAgain = leastFixpoint((unitId: IrUnitId): boolean => unitId === own || leadsBack(callsOf(unitId)));
+    const leadsBack = (called: Calls): boolean => called === "unknown" || [...called].some(startsAgain);
+    const startsAgain = leastFixpoint((unitId: IrUnitId): boolean => unitId === own || leadsBack(calls.get(unitId)!));
     return (instr) => leadsBack(callsIn([instr]));
   };
 }
 
 /** The functions that instructions call, or that they can run code which they do not name. */
 type Calls = ReadonlySet<IrUnitId> | "unknown";
+
+/** The result of an async function is a promise, which looks for a `then` in the value it gets. */
+const callsOf = (fn: IrFunction): Calls =>
+  suspendsFunction(fn) ? "unknown" : callsIn(fn.blocks.flatMap(({ instrs }) => instrs));
 
 function callsIn(instrs: readonly IrInstr[]): Calls {
   const called = new Set<IrUnitId>();
