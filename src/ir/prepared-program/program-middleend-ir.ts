@@ -17,6 +17,7 @@ import { scalarizeRecords } from "../passes/scalar-records.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
+import { projectStringLengths } from "../passes/project-string-length.js";
 import { guessParameters } from "../passes/guess-parameters.js";
 import { localCallbacks } from "../passes/inline-callbacks.js";
 import { inlineSmall } from "../passes/inline-small.js";
@@ -68,7 +69,9 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const { optimizes, groupsIterations, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
+  const { optimizes, groupsIterations, recursionLevels, guessesParameters, lengthVersionValues } = buildLimits(
+    controls.prefer,
+  );
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const {
     hygiene,
@@ -173,11 +176,18 @@ export function optimizePreparedIrProgramIr(
     controls.threads && backend === "linear" && standalone
       ? divideLoops(numbered, (unit) => derived.add(unit))
       : numbered;
+  const ready = shared.map((fn) => widened(unrolled(fn)));
+  // Folding the kind tests exposes the length read. Do this before batching appends hides their individual uses.
+  const projected =
+    standalone && nativeBoolean && lengthVersionValues
+      ? projectStringLengths(ready, allocations, lengthVersionValues)
+      : { functions: ready, derivedUnits: [] };
+  for (const record of projected.derivedUnits) derived.add(record);
   // Of a function in both lists the later one counts, so that new functions change no answer about the others.
-  const reentryOf = reentryIn([...shared, ...planned]);
-  const optimized = shared.map((fn) => {
+  const reentryOf = reentryIn(projected.functions === ready ? [...shared, ...planned] : projected.functions);
+  const optimized = projected.functions.map((fn) => {
     const leadsBack = reentryOf(fn);
-    const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
+    const single = afterInlining(staticArrays(fn, leadsBack, allocations));
     return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
   });
   return finishOptimization(

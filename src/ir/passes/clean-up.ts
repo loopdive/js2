@@ -4,8 +4,7 @@
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrFunction } from "../nodes.js";
-import type { FixedParts } from "../packed/fixed-parts.js";
-import { onPacked } from "../packed/on-packed.js";
+import { onPacked } from "../packed/reading.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { foldConstants, type DecidedBranches, type ProgramAnswers } from "./constant-fold.js";
 import { dropDeadCode } from "./dead-code.js";
@@ -18,8 +17,6 @@ export interface CleanUpChoices {
   readonly reuseValues?: (packed: PackedFunction) => boolean;
   /** Collects the functions with nothing left to clean up, which a later call returns at once. */
   readonly finished?: Set<IrFunction>;
-  /** Kept by a caller with many functions, whose instructions have their parts in common. */
-  readonly parts?: FixedParts;
 }
 
 const MAX_ROUNDS = 10;
@@ -29,18 +26,14 @@ const MAX_ROUNDS = 10;
  * function that they change is cleaned up, in the same reading.
  */
 export function cleanUp(fn: IrFunction, choices: CleanUpChoices = {}, answers?: ProgramAnswers): IrFunction {
-  const { finished, parts } = choices;
+  const { finished } = choices;
   if (answers === undefined && finished?.has(fn)) return fn;
   let rounds = MAX_ROUNDS;
-  const clean = onPacked(
-    fn,
-    (packed) => {
-      if (answers !== undefined && !foldConstants(packed, { ...choices, answers })) return false;
-      rounds = cleanUpRounds(packed, choices);
-      return answers !== undefined || rounds > 0;
-    },
-    parts,
-  );
+  const clean = onPacked(fn, (packed) => {
+    if (answers !== undefined && !foldConstants(packed, { ...choices, answers })) return false;
+    rounds = cleanUpRounds(packed, choices);
+    return answers !== undefined || rounds > 0;
+  });
   if (rounds < MAX_ROUNDS) finished?.add(clean);
   return clean;
 }

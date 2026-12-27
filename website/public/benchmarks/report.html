@@ -547,7 +547,7 @@
       .table-scroll .cat-table {
         min-width: 540px;
       }
-      /* WasmGC / linear memory, filled by t262ViewState.renderBackendSwitch. */
+      /* WasmGC, linear memory or native, filled by t262ViewState.renderBackendSwitch. */
       .backend-switch {
         display: inline-flex;
         gap: 0.25rem;
@@ -620,7 +620,7 @@
       <a href="./spec-compliance.html" style="color: #6db3ff">Section-by-section spec compliance audit</a>
       — per-§ status (conforming / partial / not implemented) with linked gap issues.
     </p>
-    <nav class="backend-switch" id="backend-switch" aria-label="Memory model of the compiled program"></nav>
+    <nav class="backend-switch" id="backend-switch" aria-label="What the program is compiled to"></nav>
     <p id="conformance-provenance" role="status" style="color: var(--text-muted); font-size: 0.75rem"></p>
     <a id="conformance-overview-link" href="../../#goals" style="color: #6db3ff">Conformance overview</a>
     <div id="app"><div class="no-data">Loading report data…</div></div>

@@ -92,9 +92,11 @@ describe("#9154 — the trend graph's default view", () => {
     expect(note("host")).toBe("81.0% · commit bbbbbbbb · 2026-10-11");
   });
 
-  it("marks linear memory as not measured, and links no lane (#9212)", () => {
-    expect(note("otherBackend")).toBe("not measured yet");
-    expect(points.every((point) => point.otherBackend === null)).toBe(true);
+  it("marks linear memory and native programs as not measured, and links no lane (#9212, #9904)", () => {
+    for (const lane of ["otherBackend", "thirdBackend"]) {
+      expect(note(lane)).toBe("not measured yet");
+      expect(points.every((point) => point[lane] === null)).toBe(true);
+    }
     expect(root.querySelector(".legend a")).toBeNull();
   });
 });
