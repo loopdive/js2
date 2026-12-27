@@ -15,8 +15,7 @@ import { fileURLToPath } from "node:url";
 import { buildGraph } from "./check-import-cycles.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ABOVE_IR =
-  /^((compiler|experimental|interp|ir-option|isolate|link|native|run|test262)\/|(index|compiler|runtime|cli)\.ts$|cli-)/;
+const ABOVE_IR = /^((compiler|ir-option|isolate|link|native|run|test262)\/|(index|compiler|runtime|cli)\.ts$|cli-)/;
 
 const argv = process.argv.slice(2);
 const at = argv.indexOf("--src");

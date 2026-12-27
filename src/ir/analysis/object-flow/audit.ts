@@ -8,7 +8,7 @@
 // value keeps its provenance.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
-import { From, isNullish, join, keep, type Known, NONE, objectsOf, open } from "./known.js";
+import { From, isNullish, join, keep, type Known, NONE, objectsOf, open, Reason } from "./known.js";
 import { ANY, type AbstractObject, type Arguments, argumentsFrom, type Key, SYMBOL } from "./objects.js";
 import { handedTo, propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
 
@@ -135,11 +135,7 @@ export class Audit {
     // Among what a key leads to is `Function`, which gives a function for a text.
     const isText = from & (From.reached | From.code | From.made);
     const isShared = handedTo(callee, argumentsFrom(args, 0)) !== NONE;
-    return open(
-      "result of a function that the file does not create",
-      at,
-      isText ? From.code : isShared ? From.reached : From.given,
-    );
+    return open(Reason.answer, at, isText ? From.code : isShared ? From.reached : From.given);
   }
 
   /** What `new` on `callee`, of which nothing is known, gives. */
@@ -150,7 +146,7 @@ export class Audit {
     const isPlain = !(from & (From.reached | From.code | From.made)) || (args.listed.length === 0 && !args.more);
     const isShared = handedTo(callee, argumentsFrom(args, 0)) !== NONE;
     const own = isPlain ? From.given : From.made;
-    return open("object that a function outside the file makes", at, isShared ? own | From.reached : own);
+    return open(Reason.made, at, isShared ? own | From.reached : own);
   }
 
   #reportRun(callee: Known, self: Known, args: Arguments, at: tsTypes.Node): number {
@@ -187,7 +183,7 @@ export class Audit {
   /** A text that is not known to be harmless runs as code. */
   runText(at: tsTypes.Node): Known {
     this.#add({ kind: "code", at });
-    return open("what a text gives as code", at, From.code);
+    return open(Reason.codeOfText, at, From.code);
   }
 
   /** `require(…)` or `import(…)`. */

@@ -579,7 +579,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...(plan.kernels && (await kernelOptions(plan.kernels, options))),
         unsupportedCode: "throw",
         exceptionKindExport: true,
-        performanceReport: options.performanceReport !== false,
+        performanceReport: options.performanceReport ?? true,
         hostServices: true,
         realmLibraries: plan.library && [plan.library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
