@@ -22,7 +22,7 @@ import {
   type Unsupported,
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { holdsFamily, reachesSymbol } from "./dynamic-value-kinds.js";
 import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import { callsReplacers, functionReplacement } from "./regexp-function-replace.js";
 import { regexpSymbolReplace, replaceMatches } from "./regexp-symbol-replace.js";
@@ -68,7 +68,7 @@ function bySearchValue(
   const byString: Arm = (r) => searchString(b, call, method, r);
   if (search === undefined) return byString(result);
   const symbolic: Arm = (r) => bySymbolMethod(b, instr, "replace", search, [receiver, replacement], byString, r);
-  const replaceable = mayReplaceSymbolMethod(b.program.objects, "replace");
+  const replaceable = reachesSymbol(b.program.objects, "replace");
   if (!holdsFamily(b.program, "regexp")) return (replaceable ? symbolic : byString)(result);
   const inherited: Arm = (r) => {
     const object = b.holds(instr, search, ["object"]);

@@ -248,6 +248,33 @@ describe("source-free typed program preparation, standalone WasmGC", () => {
     );
   });
 
+  it("rejects ambiguous global owners and declarations even when duplicate records are identical", () => {
+    const { packet } = sourcePacket(startupFiles);
+    const { inventory, startup } = packet;
+    const { sourceId, storageOwnerUnitId } = packet.globals[0]!.identity;
+    const duplicate = <T>(records: readonly T[], matches: (record: T) => boolean) => {
+      const record = records.find(matches)!;
+      expect(record).toBeDefined();
+      return [...records, record, record];
+    };
+    const sources = duplicate(inventory.sources, (source) => source.id === sourceId);
+    const allUnits = duplicate(inventory.allUnits, (unit) => unit.id === storageOwnerUnitId);
+    const terminalUnits = duplicate(inventory.terminalUnits, (unit) => unit.id === storageOwnerUnitId);
+    for (const change of [{ sources }, { allUnits }, { terminalUnits }]) {
+      expect(() => admitTypedIrProgramInput({ ...packet, inventory: { ...inventory, ...change } })).toThrow(
+        /typed global/,
+      );
+    }
+    const repeated = duplicate(startup, (plan) => plan.sourceId === sourceId);
+    expect(() => admitTypedIrProgramInput({ ...packet, startup: repeated })).toThrow(/typed global/);
+    const declarations = startup.map((plan) =>
+      plan.sourceId === sourceId
+        ? { ...plan, bindings: duplicate(plan.bindings, (entry) => entry.globalBindingId !== null) }
+        : plan,
+    );
+    expect(() => admitTypedIrProgramInput({ ...packet, startup: declarations })).toThrow(/typed global/);
+  });
+
   it.each([
     "foreign owner",
     "cross-source owner",

@@ -37,9 +37,22 @@ const FUNCTIONS: readonly [body: string, borrows: boolean, givesAway: boolean][]
   ["return same(a)", false, false],
   ["b = [1.0]\n    c = [b]\n    return b if c else [2.0]", true, false],
   ["for b in [[1.0]]:\n        return b\n    return [1.0]", true, false],
+  ["for i, x in enumerate(a):\n        print(i, x)\n    return list(reversed(a))", true, false],
+  ["for x, y in zip(a, enumerate(a)):\n        print(x, y)\n    return [sum(a), max(a)]", true, true],
+  ["global seen\n    seen = iter(a)\n    return [1.0]", false, true],
+  ["global seen\n    seen = each(a)\n    return [1.0]", false, true],
+  ["global seen\n    seen = (a[0] for i in range(3))\n    return [1.0]", false, true],
+  ["global seen\n    seen = lambda: a[0]\n    return [1.0]", false, true],
+  ["heapify(a)\n    return [1.0]", false, true],
+  ["n, a[0] = 1, 2.0\n    return [1.0]", false, true],
+  ["n = a[0] = 2.0\n    return [1.0]", false, true],
+  ["for a[0] in [1.0]:\n        pass\n    return [1.0]", false, true],
+  ["del a[0]\n    return [1.0]", false, true],
+  ["yield a[0]", false, false],
 ];
 
-const moduleWith = (body: string): string => `kept = [1.0]
+const moduleWith = (body: string): string => `from heapq import heapify
+kept = [1.0]
 class Box:
     def __init__(self, items: list[float]) -> None:
         self.items = items
@@ -48,6 +61,9 @@ def keep(items: list[float]) -> None:
     kept = items
 def same(items: list[float]) -> list[float]:
     return items
+def each(items: list[float]) -> Iterator[float]:
+    for item in items:
+        yield item
 def new(items: list[float]) -> list[float]:
     return [items[0], 2.0]
 def f(a: list[float], n: int = 0) -> list[float]:
