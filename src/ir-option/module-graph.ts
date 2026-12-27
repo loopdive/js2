@@ -41,8 +41,8 @@ export interface ExportedBinding {
   readonly changes: boolean;
 }
 
-/** Why the files of a program cannot be told apart by the order they run in. */
-export class NoFixedOrder extends Error {}
+/** Why the packages of a program cannot be linked. */
+export class NotLinkable extends Error {}
 
 const nameText = (name: ts.ModuleExportName | undefined): string | undefined => name?.text;
 
@@ -76,7 +76,7 @@ export class ProgramModule {
     names: ModuleRequest["names"],
   ): ProgramModule {
     const module = moduleSpecifier && ts.isStringLiteralLike(moduleSpecifier) ? find(moduleSpecifier) : undefined;
-    if (!module || attributes) throw new NoFixedOrder(`${this.file} imports something other than a module of its own`);
+    if (!module || attributes) throw new NotLinkable(`${this.file} imports something other than a module of its own`);
     this.requests.push({ module, names });
     return module;
   }
@@ -179,11 +179,11 @@ function assertRunsAtOnce(
 ): void {
   const visit = (node: ts.Node, later: boolean): void => {
     const waits = ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier !== undefined);
-    if (waits && !later) throw new NoFixedOrder(`${source.fileName} awaits at its top level`);
+    if (waits && !later) throw new NotLinkable(`${source.fileName} awaits at its top level`);
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const [specifier] = node.arguments;
       if (!specifier || !ts.isStringLiteralLike(specifier) || find(specifier))
-        throw new NoFixedOrder(`${source.fileName} loads a module by import()`);
+        throw new NotLinkable(`${source.fileName} loads a module by import()`);
     }
     ts.forEachChild(node, (child) => visit(child, later || runsLater(node)));
   };

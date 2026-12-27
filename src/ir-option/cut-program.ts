@@ -5,13 +5,7 @@
 // value taken then is the one an import would read, unless the exporting module changes it later.
 
 import { evaluationOrder } from "../ir/modules/module-evaluation-order.js";
-import {
-  type ModuleRequest,
-  moduleGraph,
-  NoFixedOrder,
-  type ProgramFiles,
-  type ProgramModule,
-} from "./module-graph.js";
+import { type ModuleRequest, moduleGraph, NotLinkable, type ProgramFiles, type ProgramModule } from "./module-graph.js";
 
 /** The global by which the parts of a program hand each other their exports. It is gone before the entry's own code. */
 export const PARTS_GLOBAL = "__js2ProgramParts";
@@ -136,9 +130,10 @@ class PartWriter {
     return Object.fromEntries([...own, ...others]);
   }
 
-  #resolutionsOf(files: Record<string, string>): Record<string, Record<string, string>> {
+  /** A stand-in imports nothing. */
+  #resolutionsOf(part: Stretch): Record<string, Record<string, string>> {
     const all = this.program.resolutions ?? {};
-    return Object.fromEntries(Object.entries(all).filter(([file]) => file in files));
+    return Object.fromEntries(part.modules.flatMap(({ file }) => (all[file] ? [[file, all[file]]] : [])));
   }
 
   /** A part before the last: its entry runs its modules and hands on those that later parts import. */
@@ -153,20 +148,29 @@ class PartWriter {
     );
     files[PART_ENTRY] = ["// @ts-nocheck", ...lines, `const parts = ${PARTS_GLOBAL};`, ...gives, ""].join("\n");
     const entryImports = Object.fromEntries(modules.map(({ file }, index) => [`m${index}`, file]));
-    return { files, entry: PART_ENTRY, resolutions: { ...this.#resolutionsOf(files), [PART_ENTRY]: entryImports } };
+    return { files, entry: PART_ENTRY, resolutions: { ...this.#resolutionsOf(part), [PART_ENTRY]: entryImports } };
   }
 
-  /** The last part, whose entry is the program's: what it exports is the program's. */
+  /**
+   * The last part, whose entry is the program's: what it exports is the program's. The first of its modules to run
+   * requests the end of the global, which first runs all that read it.
+   */
   last(part: Stretch): ProgramFiles {
     const files = this.#filesOf(part);
-    const { entry } = this.program;
-    files[entry] += `\nimport ${quoted(PARTS_END)};\n`;
-    files[PARTS_END] = `// @ts-nocheck\ndelete globalThis.${PARTS_GLOBAL};\nexport {};\n`;
-    const resolutions = this.#resolutionsOf(files);
+    const first = part.modules[0]!.file;
+    const readers = Array.from(this.#asked.get(part)!.keys(), ({ file }, index) => [`m${index}`, file] as const);
+    const lines = readers.map(([name]) => `import "${name}";`);
+    files[first] += `\nimport ${quoted(PARTS_END)};\n`;
+    files[PARTS_END] = ["// @ts-nocheck", ...lines, `delete globalThis.${PARTS_GLOBAL};`, "export {};", ""].join("\n");
+    const resolutions = this.#resolutionsOf(part);
     return {
       files,
-      entry,
-      resolutions: { ...resolutions, [entry]: { ...resolutions[entry], [PARTS_END]: PARTS_END } },
+      entry: this.program.entry,
+      resolutions: {
+        ...resolutions,
+        [first]: { ...resolutions[first], [PARTS_END]: PARTS_END },
+        [PARTS_END]: Object.fromEntries(readers),
+      },
     };
   }
 
@@ -179,19 +183,14 @@ class PartWriter {
   }
 }
 
-/** The parts of `program` in the order they run in, or why it is compiled as one. */
-export function cutProgram(program: ProgramFiles): readonly ProgramFiles[] | string {
-  let entry: ProgramModule;
-  try {
-    entry = moduleGraph(program);
-  } catch (error) {
-    if (error instanceof NoFixedOrder) return error.message;
-    throw error;
-  }
+/** The parts of `program` in the order they run in. */
+export function cutProgram(program: ProgramFiles): readonly ProgramFiles[] {
+  const entry = moduleGraph(program);
   const order = evaluationOrder([entry], ({ requests }) => requests.map(({ module }) => module));
   const stretches = stretchesOf(order);
-  if (stretches.length === 1) return "it has no package whose code runs before the program's own";
+  if (stretches.length === 1) throw new NotLinkable("it has no package that can be compiled apart from its own code");
   const writer = new PartWriter(program, stretches, visitOrder(entry));
-  if (!stretches.every((part) => writer.keepsOrder(part))) return "its modules import each other in a circle";
+  if (!stretches.every((part) => writer.keepsOrder(part)))
+    throw new NotLinkable("its modules import each other in a circle");
   return stretches.map((part, index) => (index < stretches.length - 1 ? writer.early(part) : writer.last(part)));
 }

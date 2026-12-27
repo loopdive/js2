@@ -3451,6 +3451,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/package-link.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/agent-entries.ts",
       "state": "clean",
       "layer": "foundation"
@@ -9140,6 +9145,14 @@
       "nextBoundary": "What a program on a compiled library can reach (#9366); moves with program-library.ts."
     },
     {
+      "path": "src/compiler/linked-parts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "A part of a program on a compiled library (#10129); moves with program-library.ts."
+    },
+    {
       "path": "src/compiler/run-time-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9507,6 +9520,30 @@
       "destination": "compiler",
       "owner": "9263",
       "nextBoundary": "Moves with the strict Test262 frontend analysis the library is compiled through (#8759)."
+    },
+    {
+      "path": "src/ir-option/module-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose files it reads: holds the TypeScript graph (#10129)."
+    },
+    {
+      "path": "src/ir-option/cut-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
+    },
+    {
+      "path": "src/ir-option/linked-packages.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls (#10129)."
     },
     {
       "path": "src/ir-option/on-stored-image.ts",

@@ -123,6 +123,31 @@ compiled whole. With `dynamic`, a warning says so.
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
 
+### `--package-link <whole-program|static>`
+
+How a program gets its npm packages. `--package-link=<m>` also works.
+
+| Value | Build after an edit | File |
+|-------|---------------------|------|
+| `whole-program` (default) | Compiles and optimizes the packages again, with the program. | The smallest. |
+| `static` | Compiles only the part that has the edit, and joins it with the finished others. | Several megabytes larger. |
+
+```sh
+js2wasm example.js --package-link static -O0
+```
+
+js2 cuts the program where its packages begin and end, in the order the files run. Each part is
+compiled on js2's compiled libraries (`--library-link static`), kept in the directory of `--cache-dir`,
+or without that option in the cache directory of the system, and used by every program that has the
+same part. Imports keep their meaning. Between two parts js2 optimizes nothing: a call from one
+to the other is as slow as a call of an unknown function. `-O0` leaves out Binaryen, which would
+optimize the joined program as a whole and take most of the time that linking saves.
+
+A program is compiled whole, with a warning that names the reason, where a module awaits at its top
+level or loads another by `import()`, and where the program needs what a compiled library does not
+have. Parts stay together where modules import each other, or where a package assigns an exported
+variable after it started. With the compiler API, pass `packageLink: "static"` to `compileProject`.
+
 ### `--wat`
 
 Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /

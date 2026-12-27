@@ -6,8 +6,7 @@ import { WasmEncoder } from "./encoder.js";
 import { SECTION } from "./opcodes.js";
 
 const NAME = new TextDecoder("utf-8", { fatal: true });
-const HEADER = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
-export const MODULE_HEADER_LENGTH = HEADER.length;
+export const MODULE_HEADER = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 
 export interface WasmSection {
   readonly id: number;
@@ -36,11 +35,11 @@ export function readU32(bytes: Uint8Array, offset: number, label: string): { val
 
 /** `artifact` names the module in an error. */
 export function readSections(module: Uint8Array, artifact: string): WasmSection[] {
-  const differs = HEADER.findIndex((byte, index) => module[index] !== byte);
+  const differs = MODULE_HEADER.findIndex((byte, index) => module[index] !== byte);
   if (differs >= 0)
     throw new Error(`${artifact} ${differs < 4 ? "is not a Wasm binary" : "has an unsupported Wasm version"}`);
   const sections: WasmSection[] = [];
-  for (let start = HEADER.length; start < module.length; ) {
+  for (let start = MODULE_HEADER.length; start < module.length; ) {
     const { value, next } = readU32(module, start + 1, "section");
     const end = next + value;
     if (end > module.length) throw new Error("malformed Wasm section length");

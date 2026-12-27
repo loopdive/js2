@@ -27,10 +27,8 @@ export function useLibraryStore(next: LibraryStore | undefined): void {
   store = next;
 }
 
-/** From here on each library is kept, at least in memory. */
-export function ensureLibraryStore(): void {
-  store ??= inMemory();
-}
+/** The store of this process, at least one in memory. */
+export const libraryStore = (): LibraryStore => (store ??= inMemory());
 
 /** (#9862) `library` as Binaryen makes it with `options`, once: every program that imports it gets the same file. */
 export async function optimizedLibrary(

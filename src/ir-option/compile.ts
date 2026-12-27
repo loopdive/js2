@@ -42,6 +42,8 @@ import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupporte
 import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
 import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
+import { compileLinked } from "./linked-packages.js";
+import type { ProgramFiles } from "./module-graph.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -94,6 +96,9 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
+  }
+  if (options.packageLink === "static" && options.libraryLink && options.libraryLink !== "static") {
+    reasons.push(`'packageLink' with 'libraryLink: "${options.libraryLink}"'`);
   }
   if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
   if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
@@ -472,15 +477,20 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
-  const compileWith = ({ files, waits, ...onImage }: OnImage) =>
+  const wholeProgram = (waits = exportsJobs): ProgramFiles => ({
+    files: { ...javaScript.files, [entry]: javaScript.files[entry]! + (waits ? JOBS_EXPORTS : "") },
+    entry,
+    resolutions: javaScript.resolutions,
+  });
+  const compileWith = ({ files, waits, ...onImage }: OnImage, compiled = wholeProgram(waits || exportsJobs)) =>
     compileMulti(
-      { ...javaScript.files, ...files, [entry]: javaScript.files[entry]! + (exportsJobs || waits ? JOBS_EXPORTS : "") },
-      entry,
+      { ...compiled.files, ...files },
+      compiled.entry,
       {
         allowJs: true,
         enforceJsEarlyErrors: isLoneText(program),
         ...forwardedOptions(options),
-        ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
+        ...(compiled.resolutions ? { projectResolutions: compiled.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
         ...(opened?.globalNames && { globalNames: opened.globalNames }),
         joinSources: python.joinSources?.(plain.nameOf),
@@ -502,12 +512,36 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     [library, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
     options.regExpLink === "separate";
   const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(
-    ast,
-    isOther || usesHost,
-    libraryLink,
-    compileWith,
-  );
+  // The types of a program in JavaScript say nothing, and those of its TypeScript are judged by the checker.
+  const warningsOf = (result: CompileResult): CompileError[] => [
+    ...result.errors
+      .filter(({ code }) => !result.success || code === undefined)
+      .map(locate)
+      .filter((row) => !judgesLostTypes(row)),
+    ...unsupportedWarnings(result, program.entry),
+  ];
+  const compileWhole = () => compileOnStoredImage(ast, isOther || usesHost, libraryLink, compileWith);
+  const {
+    result,
+    warnings: libraryWarnings,
+    partWarnings = [],
+  } = options.packageLink === "static"
+    ? await compileLinked(ast, isOther || usesHost, {
+        program: wholeProgram(),
+        // What stands in the texts of the user moves the places that warnings and errors name.
+        settings: ({ files }) =>
+          JSON.stringify([
+            forwardedOptions(options),
+            Object.entries(given.files).filter(([name, text]) => {
+              const compiled = plain.nameOf(name);
+              return compiled in files && files[compiled] !== text;
+            }),
+          ]),
+        compile: compileWith,
+        warningsOf,
+        compileWhole,
+      })
+    : await compileWhole();
   const isWhole = libraryLink === "dynamic" && result.success && !result.libraryModule;
   const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
@@ -526,12 +560,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...placeOf(declarationOf(symbol, ast)),
       })),
       ...[...libraryWarnings, ...wholeWarnings].map(undefine),
-      // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
-      ...result.errors
-        .filter(({ code }) => !result.success || code === undefined)
-        .map(locate)
-        .filter((row) => !judgesLostTypes(row)),
-      ...unsupportedWarnings(result, program.entry),
+      ...partWarnings,
+      ...warningsOf(result),
       ...[...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
         ...entryRow(program.entry, message, "warning"),
         ...placeOf(at),

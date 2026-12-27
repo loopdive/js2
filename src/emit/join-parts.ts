@@ -9,10 +9,10 @@ import type { ModuleStart } from "./binary.js";
 import { WasmEncoder } from "./encoder.js";
 import { type MovedEntries, movedEntries, typeCount } from "./moved-entries.js";
 import { OP, SECTION } from "./opcodes.js";
-import { MODULE_HEADER_LENGTH, readCustomSections, readSections, readU32 } from "./wasm-sections.js";
+import { MODULE_HEADER, readCustomSections, readSections, readU32 } from "./wasm-sections.js";
 
-/** The sections whose entries are joined, in their order in a module. */
-const JOINED = [
+/** The sections of a program part, in their order in a module. */
+const ORDER = [
   SECTION.type,
   SECTION.import,
   SECTION.function,
@@ -31,8 +31,6 @@ const KINDS: readonly (readonly [ImmediateKind, number])[] = [
   ["global", SECTION.global],
   ["tag", SECTION.tag],
 ];
-
-type Counts = Record<ImmediateKind, number>;
 
 class JoinedSections {
   readonly #entries = new Map<number, MovedEntries[]>();
@@ -87,11 +85,8 @@ function writeNames(names: ReadonlyMap<number, Uint8Array>, enc: WasmEncoder): v
   });
 }
 
-/** Adds the function that starts the parts, in their order. It gets the type of theirs. */
-function addStart(sections: JoinedSections, starts: readonly number[], typeIndex: number): void {
-  const type = new WasmEncoder();
-  type.u32(typeIndex);
-  sections.add(SECTION.function, { count: 1, bytes: type.finish() });
+/** The function that calls `starts` in their order, as an entry of the code section. */
+function startBody(starts: readonly number[]): MovedEntries {
   const body = new WasmEncoder();
   body.u32(0); // no locals
   for (const start of starts) {
@@ -102,8 +97,10 @@ function addStart(sections: JoinedSections, starts: readonly number[], typeIndex
   const code = new WasmEncoder();
   code.u32(body.length);
   code.bytes(body.finish());
-  sections.add(SECTION.code, { count: 1, bytes: code.finish() });
+  return { count: 1, bytes: code.finish() };
 }
+
+const lengthOf = (vector: Uint8Array): number => readU32(vector, 0, "vector").value;
 
 /** The type of the function at `position` in the content of a function section. */
 function typeAt(functions: Uint8Array, position: number): number {
@@ -112,53 +109,79 @@ function typeAt(functions: Uint8Array, position: number): number {
   return type;
 }
 
+class PartJoiner {
+  readonly #sections = new JoinedSections();
+  readonly #names = new Map<number, Uint8Array>();
+  readonly #starts: number[] = [];
+  /** The type of a start function; those of all parts have it. */
+  #startType: number | undefined;
+  #imports: Uint8Array | undefined;
+  readonly #first: Readonly<Record<ImmediateKind, number>>;
+  /** How far the entries of the next part move. */
+  readonly #distance: Record<ImmediateKind, number> = { type: 0, func: 0, global: 0, tag: 0 };
+
+  constructor(start: ModuleStart) {
+    this.#first = { type: start.types, func: start.functions, global: start.globals, tag: start.tags };
+  }
+
+  readonly #move = (kind: ImmediateKind, index: number): number =>
+    index < this.#first[kind] ? index : index + this.#distance[kind];
+
+  add(part: Uint8Array, isLast: boolean): void {
+    const contents = new Map(readSections(part, "a program part").map(({ id, content }) => [id, content]));
+    this.#takeImports(contents.get(SECTION.import));
+    this.#takeStart(contents.get(SECTION.start), contents.get(SECTION.function));
+    for (const id of [SECTION.import, SECTION.start, SECTION.custom]) contents.delete(id);
+    if (!isLast) contents.delete(SECTION.export);
+    for (const [id, content] of contents) this.#sections.add(id, movedEntries(id, content, this.#move));
+    for (const [index, name] of functionNames(part)) this.#names.set(this.#move("func", index), name);
+    for (const [kind, id] of KINDS) {
+      const content = contents.get(id);
+      if (content) this.#distance[kind] += kind === "type" ? typeCount(content) : lengthOf(content);
+    }
+  }
+
+  /** Each part imports a number of the library's first functions, always the same ones: the longest list serves all. */
+  #takeImports(content: Uint8Array | undefined): void {
+    if (content && (!this.#imports || lengthOf(content) > lengthOf(this.#imports))) this.#imports = content;
+  }
+
+  #takeStart(content: Uint8Array | undefined, functions: Uint8Array | undefined): void {
+    if (!content) return;
+    const index = readU32(content, 0, "start").value;
+    this.#starts.push(this.#move("func", index));
+    this.#startType ??= this.#move("type", typeAt(functions!, index - this.#first.func));
+  }
+
+  finish(): Uint8Array {
+    const start = this.#first.func + this.#distance.func;
+    if (this.#startType !== undefined) {
+      const type = new WasmEncoder();
+      type.u32(this.#startType);
+      this.#sections.add(SECTION.function, { count: 1, bytes: type.finish() });
+      this.#sections.add(SECTION.code, startBody(this.#starts));
+    }
+    const enc = new WasmEncoder();
+    enc.bytes(MODULE_HEADER);
+    for (const id of ORDER) {
+      if (id === SECTION.import) {
+        if (this.#imports) enc.section(id, (section) => section.bytes(this.#imports!));
+      } else if (id === SECTION.start) {
+        if (this.#startType !== undefined) enc.section(id, (section) => section.u32(start));
+      } else this.#sections.write(id, enc);
+    }
+    writeNames(this.#names, enc);
+    return enc.finish();
+  }
+}
+
 /**
  * The parts as one, which `appendModule` puts on the library. `start` says how many entries the library has, its
  * functions counted with its imports. The host sees the exports of the last part only: the others are for the parts
- * behind them. Each part may import a number of the library's first functions, always the same ones, so the longest list
- * serves all.
+ * behind them.
  */
 export function joinParts(parts: readonly Uint8Array[], start: ModuleStart): Uint8Array {
-  const own: Counts = { type: start.types, func: start.functions, global: start.globals, tag: start.tags };
-  const moves: Counts = { type: 0, func: 0, global: 0, tag: 0 };
-  const joined = new JoinedSections();
-  const names = new Map<number, Uint8Array>();
-  const starts: number[] = [];
-  let startType: number | undefined;
-  let imports: Uint8Array | undefined;
-  for (const [position, part] of parts.entries()) {
-    const sections = new Map(readSections(part, "a program part").map(({ id, content }) => [id, content]));
-    sections.delete(SECTION.custom);
-    const move = (kind: ImmediateKind, index: number): number => (index < own[kind] ? index : index + moves[kind]);
-    const asked = sections.get(SECTION.import);
-    if (asked && (!imports || readU32(asked, 0, "vector").value > readU32(imports, 0, "vector").value)) imports = asked;
-    sections.delete(SECTION.import);
-    const startSection = sections.get(SECTION.start);
-    if (startSection) {
-      const index = readU32(startSection, 0, "start").value;
-      starts.push(move("func", index));
-      startType ??= move("type", typeAt(sections.get(SECTION.function)!, index - own.func));
-    }
-    sections.delete(SECTION.start);
-    if (position < parts.length - 1) sections.delete(SECTION.export);
-    for (const [id, content] of sections) joined.add(id, movedEntries(id, content, move));
-    for (const [index, name] of functionNames(part)) names.set(move("func", index), name);
-    for (const [kind, id] of KINDS) {
-      const content = sections.get(id);
-      if (content) moves[kind] += kind === "type" ? typeCount(content) : readU32(content, 0, "vector").value;
-    }
-  }
-  if (startType !== undefined) addStart(joined, starts, startType);
-
-  const enc = new WasmEncoder();
-  enc.bytes(parts[0]!.subarray(0, MODULE_HEADER_LENGTH));
-  for (const id of JOINED) {
-    if (id === SECTION.import) {
-      if (imports) enc.section(id, (section) => section.bytes(imports!));
-    } else if (id === SECTION.start) {
-      if (startType !== undefined) enc.section(id, (section) => section.u32(own.func + moves.func));
-    } else joined.write(id, enc);
-  }
-  writeNames(names, enc);
-  return enc.finish();
+  const joiner = new PartJoiner(start);
+  for (const [position, part] of parts.entries()) joiner.add(part, position === parts.length - 1);
+  return joiner.finish();
 }

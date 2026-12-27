@@ -10,7 +10,7 @@ import { obtainableGlobals, spelledNames } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { compiledLibrary, ensureLibraryStore, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
+import { compiledLibrary, hasLibraryStore, libraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
 import type { LibraryLink } from "../shared/contracts/library-link.js";
 
@@ -24,14 +24,14 @@ const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.inclu
 const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean =>
   !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
 
-/** The smallest image a program can use, if any: by the names it has, and by whether it may print objects. */
-function imageFor(ast: MultiTypedAST): LibraryImageSource | undefined {
-  const { sourceFiles, checker } = ast;
+/** The smallest image a program can use, if any: by the names it has. */
+export function imageFor(ast: MultiTypedAST): LibraryImageSource | undefined {
+  const { checker } = ast;
   const own = ownSources(ast);
   const names = spelledNames(own);
   if (NEED_MORE.some((name) => names.has(name))) return undefined;
   if (WEB_IMAGE.globals.some((name) => names.has(name))) return hidesTimers(own, checker) ? undefined : WEB_IMAGE;
-  return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
+  return CONSOLE_IMAGE;
 }
 
 /** What the compile of a program on images has beside that of any other. */
@@ -42,13 +42,16 @@ export type OnImage = Pick<Test262CompileOptions, "libraryImages" | "realmLibrar
   readonly waits?: boolean;
 };
 
-interface QuickCompile {
+export interface QuickCompile {
   readonly result: CompileResult;
+  /** Of the build itself, by the names that the checker gives the files. */
   readonly warnings: readonly CompileError[];
+  /** (#10129) What the compiles of the program's parts before the last warned of, at the places in the user's files. */
+  readonly partWarnings?: readonly CompileError[];
 }
 type CompileWith = (onImage: OnImage) => Promise<CompileResult>;
 
-const slowerBuild = ({ entryFile }: MultiTypedAST, message: string): CompileError[] => [
+export const slowerBuild = ({ entryFile }: MultiTypedAST, message: string): CompileError[] => [
   { message, line: 1, column: 1, severity: "warning", file: entryFile.fileName },
 ];
 
@@ -100,11 +103,13 @@ export async function compileOnStoredImage(
 ): Promise<QuickCompile> {
   // (#9862) Who asks for a link gets it without a store too.
   if (!fitsNone && libraryLink !== "whole-program") {
-    if (libraryLink) ensureLibraryStore();
+    if (libraryLink) libraryStore();
     if (hasLibraryStore()) {
       if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
       const source = imageFor(ast);
-      if (source) return compileOn(source, ast, compileWith);
+      // The console's library alone pays only for a program that may print objects.
+      if (source && (source !== CONSOLE_IMAGE || mayPrintObjects(ast.sourceFiles, ast.checker)))
+        return compileOn(source, ast, compileWith);
     }
   }
   return { result: await compileWith({}), warnings: [] };
