@@ -92,20 +92,8 @@ export class CodeWriter {
   }
 }
 
-/** Encode one instruction: its opcode, then its immediates. */
-export function encodeInstr(instr: LoweredInstr, enc: WasmEncoder): void {
-  const code = new PackedCode(false, "gc", 1);
-  new CodeWriter(code, enc).write(code.pack([instr]));
-}
-
-/** The lists of an instruction, in the order of `walkChildren`. */
-interface NestedLists {
-  write(at: number): void;
-  isEmpty(at: number): boolean;
-}
-
-/** Encodes an instruction that its row does not hold, from its fixed part. */
-function encodeKept(instr: LoweredInstr, nested: NestedLists, enc: WasmEncoder): void {
+/** Encodes an instruction that its row does not hold. `encodeNested` writes one of its lists. */
+function encodeKept(instr: LoweredInstr, encodeNested: (at: number) => void, enc: WasmEncoder): void {
   switch (instr.op) {
     case "block":
     case "loop":

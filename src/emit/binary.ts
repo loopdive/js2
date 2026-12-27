@@ -33,7 +33,6 @@ import { encodeTypeDef, encodeValType, groupLocals } from "./type-encoding.js";
 import { readEnv } from "../env.js";
 
 export type { CodeRelocation } from "./index-resolution.js";
-export { encodeInstr } from "./instr-encoding.js";
 export { encodeValType } from "./type-encoding.js";
 
 /** A source map entry: from this wasm byte offset on, the code comes from `sourcePos`, or from no source. */
@@ -74,7 +73,7 @@ export function emitBinary(mod: FinishedModule, start?: ModuleStart): Uint8Array
  *
  * Arms the #2043 always-on index validation (see `index-validation.ts`)
  * for the duration of this emit and disarms it in a finally, so direct
- * `encodeInstr` callers run unchecked.
+ * `CodeWriter` users run unchecked.
  * JS2WASM_SKIP_INDEX_VALIDATION=1 is an escape hatch only.
  */
 export function emitBinaryWithSourceMap(mod: FinishedModule): EmitResult {
