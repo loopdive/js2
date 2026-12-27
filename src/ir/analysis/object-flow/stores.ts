@@ -42,6 +42,8 @@ export class Stores {
     } else if (api.isObjectLiteralExpression(node)) this.#assignObject(node, value);
     else if (api.isArrayLiteralExpression(node)) this.#assignArray(node, value);
     else if (api.isBinaryExpression(node)) this.assign(node.left, this.orDefault(value, node.right));
+    // `f() = 1` runs `f`, and then throws.
+    else this.evaluation.expression(node);
   }
 
   #storeField(node: ts.PropertyAccessExpression, value: Known): void {

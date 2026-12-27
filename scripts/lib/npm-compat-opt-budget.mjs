@@ -28,7 +28,8 @@
  * artifact under an O4 label.
  */
 
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import { O4_BR_ON_FLATTEN_OMISSION, O4_TRY_TABLE_FLATTEN_OMISSION } from "./npm-compat-perf.mjs";
 
@@ -186,6 +187,8 @@ export function lanePhasePath(partialOutputPath) {
 
 export function writeLanePhase(partialOutputPath, phase, atMs) {
   try {
+    // A worker can time out before the partial report creates its directory.
+    mkdirSync(dirname(partialOutputPath), { recursive: true });
     writeFileSync(lanePhasePath(partialOutputPath), JSON.stringify({ phase, atMs: Math.round(atMs) }));
   } catch {
     // A missing marker only makes the overrun text less specific.

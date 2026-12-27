@@ -17,12 +17,15 @@ export type StartModule = (
   module: PhysicalModuleStorage<LoweredInstr>,
 ) => { readonly exports: WebAssembly.Exports; readonly size: number } | undefined;
 
-/** Instructions a start may take: about a second, at most a few. */
-const MAX_STEPS = 400_000_000n;
-/** What the engine does for a new object, in instructions. */
-const OBJECT_STEPS = 64;
+/** Simple instructions a start may take: a few tenths of a second, at most a few seconds. */
+const MAX_STEPS = 3_200_000_000n;
+/** What the engine does for a new object, which can stay in use, in instructions. */
+const OBJECT_STEPS = 512;
+/** What other instructions take that are much slower than the rest. */
+const SLOW_STEPS: Partial<Record<LoweredInstr["op"], number>> = { "f64.div": 16, "f64.sqrt": 16 };
+const THROW_STEPS = 2048n;
 /** So much may a start that is done already add to a module: a third of its size, within these bounds. */
-const ROOM = { least: 1 << 16, most: 1 << 20 };
+const ROOM = { least: 3 << 16, most: 1 << 20 };
 export const roomIn = (size: number): number => Math.min(ROOM.most, Math.max(ROOM.least, size / 3));
 
 /** Instructions whose operand on top is a number of elements or bytes, and the steps for that many. */
@@ -30,10 +33,10 @@ const COUNTED: readonly { readonly ops: ReadonlySet<LoweredInstr["op"]>; readonl
   // An element can take eight bytes that stay in use.
   {
     ops: new Set(["sequence.new", "sequence.new_default"]),
-    steps: [{ op: "i64.const", value: 2n }, { op: "i64.shl" }],
+    steps: [{ op: "i64.const", value: 5n }, { op: "i64.shl" }],
   },
-  { ops: new Set(["sequence.copy", "sequence.fill"]), steps: [{ op: "i64.const", value: 3n }, { op: "i64.shr_u" }] },
-  { ops: new Set(["memory.copy", "memory.fill"]), steps: [{ op: "i64.const", value: 6n }, { op: "i64.shr_u" }] },
+  { ops: new Set(["sequence.copy", "sequence.fill"]), steps: [] },
+  { ops: new Set(["memory.copy", "memory.fill"]), steps: [{ op: "i64.const", value: 3n }, { op: "i64.shr_u" }] },
 ];
 
 /** `module` with a limit on the steps it takes. */
@@ -68,6 +71,8 @@ export function withStepLimit(module: PhysicalModuleStorage<LoweredInstr>): Phys
     body.flatMap((instr): LoweredInstr[] => {
       const charge = COUNTED.findIndex(({ ops }) => ops.has(instr.op));
       if (charge >= 0) return [{ op: "call", funcIdx: module.functions.length + charge }, instr];
+      // Paid where it happens: most code that can throw does not.
+      if (instr.op === "throw") return [...spend([{ op: "i64.const", value: THROW_STEPS }]), instr];
       const inner = rewriteChildren(instr, limited);
       return [
         instr.op === "loop" && inner.op === "loop" ? { ...inner, body: [...payFor(instr.body), ...inner.body] } : inner,
@@ -120,6 +125,7 @@ function stepsOf(body: readonly LoweredInstr[]): number {
   let steps = body.length;
   for (const instr of body) {
     if (instr.op === "record.new" || instr.op === "sequence.new_fixed") steps += OBJECT_STEPS;
+    steps += SLOW_STEPS[instr.op] ?? 0;
     if (instr.op !== "loop") walkChildren(instr, (children) => void (steps += stepsOf(children)));
   }
   return steps;
