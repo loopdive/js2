@@ -4023,7 +4023,6 @@ function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId |
 function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
   if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
   return cx.resolver?.sealedSites?.array(expr, cx.builder, {
-    lower: (element) => lowerExpr(element, cx, irDynamic()),
     value: (element) => lowerDynamicStoreOperand(element, cx),
     callFunction: (callee, args) => functionObjects.callWithoutThis(cx.builder, callee, args),
     makeOrdinary: (length) =>
