@@ -28,13 +28,15 @@
 // `raw.wasm` is opaque — CF never rewrites it and never reads through it.
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { forEachStateUse } from "../analysis/function-uses.js";
+import { useCountsIn } from "../analysis/function-uses.js";
 import { foldNumberFunction, foldOperator, isFoldable, truthOf, type Foldable } from "../analysis/operator-results.js";
 import type { IrConst, IrFunction, IrInstr, IrInstrStringConcat, IrInstrStringConst, IrValueId } from "../nodes.js";
-import { dropInstruction, lastOf, renameOperands } from "../packed/edits.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { dropInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
 import { onPacked } from "../packed/reading.js";
-import { NONE, type PackedBlock, type PackedFunction } from "../packed/packed-function.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { objectOf } from "../packed/unpack-function.js";
 
 /** What becomes of an `if` whose condition is constant. */
 export type DecidedBranches = "keep" | "take-arm";
@@ -85,17 +87,17 @@ class ConstantFolding {
     private readonly choices: FoldChoices,
   ) {
     this.#definitions = new Int32Array(packed.valueRange).fill(NONE);
-    if (choices.decidedBranches === "take-arm") this.#useCounts = useCounts(packed);
+    if (choices.decidedBranches === "take-arm") this.#useCounts = useCountsIn(packed);
   }
 
   run(): boolean {
     const { packed } = this;
     // Every top-level constant is seen from the start, in every block: inter-block constant references are valid in
     // Phase 2+ IR.
-    for (const { first } of packed.blocks)
-      for (let instr = first; instr !== NONE; instr = packed.next.at[instr]!) this.#record(instr);
-    for (const block of packed.blocks) {
-      block.first = this.#list(block.first);
+    for (let block = 0; block < packed.blockCount; block++)
+      for (let instr = packed.blockFirst[block]!; instr !== NONE; instr = packed.next[instr]!) this.#record(instr);
+    for (let block = 0; block < packed.blockCount; block++) {
+      packed.blockFirst[block] = this.#list(packed.blockFirst[block]!);
       this.#foldTerminator(block);
     }
     if (this.#taken.size > 0) this.#renameTaken();
@@ -105,14 +107,13 @@ class ConstantFolding {
   #renameTaken(): void {
     const { packed } = this;
     const rename = (start: number, count: number): unknown => renameOperands(packed, start, count, this.#taken);
-    for (const { first, uses, useCount } of packed.blocks) {
-      packed.forEach(first, (instr) => rename(packed.uses.at[instr]!, packed.useCount.at[instr]!));
-      rename(uses, useCount);
-    }
+    packed.forEachInstruction((instr) => rename(packed.uses[instr]!, packed.useCount[instr]!));
+    for (let block = 0; block < packed.blockCount; block++)
+      rename(packed.blockUses[block]!, packed.blockUseCount[block]!);
   }
 
   #record(instr: number): void {
-    const result = this.packed.result.at[instr]!;
+    const result = this.packed.result[instr]!;
     if (!(this.packed.flagsOf(instr) & Part.isLiteral) || this.#definitions[result] !== NONE) return;
     this.#definitions[result] = instr;
     this.#recorded.push(result);
@@ -121,7 +122,7 @@ class ConstantFolding {
   /** What gives `value`, if that is an instruction of `kind`. */
   #definitionOf<Kind extends "const" | "string.const">(value: number, kind: Kind) {
     const definition = this.#definitions[value]!;
-    const source = definition === NONE ? undefined : this.packed.sourceOf(definition);
+    const source = definition === NONE ? undefined : this.packed.sources[definition]!;
     return source?.kind === kind ? (source as Extract<IrInstr, { readonly kind: Kind }>) : undefined;
   }
 
@@ -142,18 +143,14 @@ class ConstantFolding {
 
   #list(first: number): number {
     const { next } = this.packed;
-    let head = NONE;
-    let last = NONE;
+    const out = new BufferWriter(this.packed);
     for (let instr = first; instr !== NONE; ) {
-      const following = next.at[instr]!;
-      next.at[instr] = NONE;
-      const folded = this.#instruction(instr);
-      if (last === NONE) head = folded;
-      else next.at[last] = folded;
-      if (folded !== NONE) last = lastOf(this.packed, folded);
+      const following = next[instr]!;
+      next[instr] = NONE;
+      out.append(this.#instruction(instr));
       instr = following;
     }
-    return head;
+    return out.first;
   }
 
   /** Folds one instruction and what is inside of it, and answers the first of those in its place. */
@@ -162,7 +159,7 @@ class ConstantFolding {
     const flags = packed.flagsOf(instr);
     this.#tryFold(instr, flags);
     this.#record(instr);
-    if (!packed.bufferCount.at[instr]) return instr;
+    if (!packed.bufferCount[instr]) return instr;
     if (choices.decidedBranches !== "take-arm" || !(flags & Part.isBranch)) {
       packed.mapBuffers(instr, (first) => this.#buffer(first));
       return instr;
@@ -175,7 +172,7 @@ class ConstantFolding {
     const asks = choices.answers !== undefined && !(flags & Part.holdsBuffers);
     const mayFold = flags & Part.isFoldable && this.#usesDefinition(instr);
     if (!asks && !mayFold) return;
-    const object = packed.objectOf(instr);
+    const object = objectOf(packed, instr);
     const folded = tryFoldInstr(
       object,
       this.#constantOf,
@@ -184,34 +181,34 @@ class ConstantFolding {
     );
     if (folded === object) return;
     if (object.alloc !== undefined && folded.alloc === undefined) choices.registry?.retire(object.alloc);
-    packed.replace(instr, folded);
+    replaceInstruction(packed, instr, folded);
     this.#changed = true;
   }
 
   #usesDefinition(instr: number): boolean {
     const { uses, useCount, operands } = this.packed;
-    const start = uses.at[instr]!;
-    const end = start + useCount.at[instr]!;
-    for (let use = start; use < end; use++) if (this.#definitions[operands.at[use]!] !== NONE) return true;
+    const start = uses[instr]!;
+    const end = start + useCount[instr]!;
+    for (let use = start; use < end; use++) if (this.#definitions[operands[use]!] !== NONE) return true;
     return false;
   }
 
   #branch(branch: number): number {
     const { packed, choices } = this;
-    const start = packed.uses.at[branch]!;
-    const condition = packed.operands.at[start]!;
+    const start = packed.uses[branch]!;
+    const condition = packed.operands[start]!;
     const truthy = this.#decided.get(condition) ?? truthOf(this.#constantOf(condition as IrValueId));
     const isDecided = truthy !== undefined && this.#leadsOn(branch, truthy) && this.#isClosed(branch, !truthy);
     if (!isDecided) return this.#arms(branch, condition);
     const arm = this.#armOf(branch, truthy);
-    const first = packed.firsts.at[arm]!;
-    packed.firsts.at[arm] = NONE;
+    const first = packed.firsts[arm]!;
+    packed.firsts[arm] = NONE;
     dropInstruction(packed, branch, choices.registry);
     this.#changed = true;
     const folded = this.#list(first);
-    if (packed.useCount.at[branch]! > 1) {
-      const value = packed.operands.at[start + (truthy ? 1 : 2)]!;
-      this.#taken.set(packed.result.at[branch]!, this.#taken.get(value) ?? value);
+    if (packed.useCount[branch]! > 1) {
+      const value = packed.operands[start + (truthy ? 1 : 2)]!;
+      this.#taken.set(packed.result[branch]!, this.#taken.get(value) ?? value);
     }
     return folded;
   }
@@ -231,12 +228,12 @@ class ConstantFolding {
 
   /** Where the arm for `truthy` stands in `firsts`. */
   #armOf(branch: number, truthy: boolean): number {
-    return this.packed.buffers.at[branch]! + (truthy ? 0 : 1);
+    return this.packed.buffers[branch]! + (truthy ? 0 : 1);
   }
 
   /** Whether the arm for `truthy` goes on behind the branch. */
   #leadsOn(branch: number, truthy: boolean): boolean {
-    const last = lastOf(this.packed, this.packed.firsts.at[this.#armOf(branch, truthy)]!);
+    const last = this.packed.lastOf(this.packed.firsts[this.#armOf(branch, truthy)]!);
     return last === NONE || !(this.packed.flagsOf(last) & Part.isJump);
   }
 
@@ -249,40 +246,31 @@ class ConstantFolding {
     const defined: number[] = [];
     const inside = new Map<number, number>();
     const count = (value: number): unknown => inside.set(value, (inside.get(value) ?? 0) + 1);
-    if (packed.useCount.at[branch]! > 1) packed.forEachUse(packed.uses.at[branch]! + (truthy ? 1 : 2), 1, count);
-    packed.forEach(packed.firsts.at[this.#armOf(branch, truthy)]!, (instr) => {
-      if (packed.result.at[instr] !== NONE) defined.push(packed.result.at[instr]!);
+    if (packed.useCount[branch]! > 1) packed.forEachUse(packed.uses[branch]! + (truthy ? 1 : 2), 1, count);
+    packed.forEach(packed.firsts[this.#armOf(branch, truthy)]!, (instr) => {
+      if (packed.result[instr] !== NONE) defined.push(packed.result[instr]!);
       packed.forEachOperand(instr, count);
     });
     return defined.every((value) => (inside.get(value) ?? 0) >= this.#useCounts![value]!);
   }
 
   /** A constant condition leaves one way to go on. */
-  #foldTerminator(block: PackedBlock): void {
-    const { terminator, uses, targets } = block;
+  #foldTerminator(block: number): void {
+    const { packed } = this;
+    const terminator = packed.terminators[block]!;
     if (terminator.kind !== "br_if") return;
-    const truthy = truthOf(this.#constantOf(this.packed.operands.at[uses] as IrValueId));
+    const uses = packed.blockUses[block]!;
+    const truthy = truthOf(this.#constantOf(packed.operands[uses] as IrValueId));
     if (truthy === undefined) return;
     const { ifTrue, ifFalse, site } = terminator;
     const branch = truthy ? ifTrue : ifFalse;
-    block.terminator = { kind: "br", branch, site };
-    block.uses = uses + 1 + (truthy ? 0 : ifTrue.args.length);
-    block.useCount = branch.args.length;
-    block.targets = [targets[truthy ? 0 : 1]!];
+    packed.terminators[block] = { kind: "br", branch, site };
+    packed.blockUses[block] = uses + 1 + (truthy ? 0 : ifTrue.args.length);
+    packed.blockUseCount[block] = branch.args.length;
+    packed.blockTargets[block]! += truthy ? 0 : 1;
+    packed.blockTargetCount[block] = 1;
     this.#changed = true;
   }
-}
-
-/** How often each value is used, by the states of a suspended function too. */
-function useCounts(packed: PackedFunction): Uint32Array {
-  const counts = new Uint32Array(packed.valueRange);
-  const count = (value: number): unknown => counts[value]!++;
-  for (const { first, uses, useCount } of packed.blocks) {
-    packed.forEach(first, (instr) => packed.forEachOperand(instr, count));
-    packed.forEachUse(uses, useCount, count);
-  }
-  forEachStateUse(packed.fn, count);
-  return counts;
 }
 
 // ---------------------------------------------------------------------------
