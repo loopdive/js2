@@ -21,6 +21,10 @@ import { movePredicate, predicateShape, predicateUndefinedSource, type Predicate
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { scopeScanGuardTargets } from "../../../shared/contracts/scope-scan-guard.js";
 import { CLOSURE_CAPTURE_FIELD_BASE } from "../../../runtime/wasmgc/values/closure-layouts.js";
+import { mayContain, seek } from "../../../wasm/physical/code-columns.js";
+
+/** The method objects and the calls that may enter one. */
+const SITES = seek(["record.new", "call"]);
 
 type Resources = NonNullable<InvocationContextSlots["sourceMethods"]>;
 type Allocation = Extract<NeutralInstr, { op: "record.new" }>;
@@ -375,6 +379,7 @@ export function guardSourceEntries<
   });
   const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(ops, SITES)) return ops;
     const previous = cache.get(ops);
     if (previous) return previous;
     const out: NeutralInstr[] = [];

@@ -31,6 +31,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { registerReceiverFactory } from "./realm-state.js";
 import type { ModuleFieldStorage } from "./module-field-storage.js";
 import { sameObject } from "./receiver-paths.js";
+import { seek } from "../../../wasm/physical/code-columns.js";
 
 export interface ReceiverReadTargets {
   readonly get: number;
@@ -366,8 +367,9 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
   fields?: ModuleFieldStorage,
 ): M {
   if (!binders.size) return mod;
+  const bindings = seek([], mod, { calls: binders });
   const lower = (leftLocal: () => number | undefined) =>
-    projectionRewriter((current, child) => {
+    projectionRewriter(bindings, (current, child) => {
       const out: NeutralInstr[] = [];
       for (let i = 0; i < current.length; i++) {
         const op = current[i]!;

@@ -544,7 +544,8 @@ const spelledValueRungs = (program: LegalizationProgram): BuiltinRung[] =>
  * descriptor, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds
  * the Function family.
  */
-export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
+export function heldBuiltinRungs(program: LegalizationProgram): readonly BuiltinRung[] {
+  if (program.sourceBuiltins) return program.sourceBuiltins().rungs;
   const { objects } = program;
   // An algorithm that converts objects is refused in a program that names `Symbol` without holding the realm's: such a
   // program has no rung for it, whose refusal in the realm's built-in caller no function would own.

@@ -14,7 +14,7 @@ import { rewriteChildren, walkChildren, walkInstructionDag, withBody } from "../
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, seek, sharedIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -24,6 +24,9 @@ import { guardedBridge, type ReceiverPairTransfers, type passReceiverArguments }
 import { MIN_TYPED_HITS, type preparedGuardedCallHeat } from "./call-target-profile.js";
 import { boundDescriptorRead, boundRead, literalCodeUnits } from "./receiver-written-values.js";
 import { receiverViewLength, receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+/** What each shared hit holds. */
+const CALLS = seek(["call"]);
 
 type Call = (op: NeutralInstr | undefined, fn: number) => boolean;
 type Bridges = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
@@ -490,14 +493,7 @@ function proveGroup(
 
 // A child buffer can be shared by paths not covered by the same prefix.
 function sharedBranches(body: NeutralInstr[]) {
-  const shared = new Set<NeutralInstr[]>();
-  const seen = new Set([body]);
-  for (const ops of seen)
-    for (const op of ops)
-      walkChildren(op, (child) => {
-        if (seen.has(child)) shared.add(child);
-        seen.add(child);
-      });
+  const shared = sharedIn(body);
   for (const ops of shared) for (const op of ops) walkChildren(op, (child) => shared.add(child));
   return shared;
 }
@@ -808,7 +804,10 @@ export function groupGuardedFieldMisses(
         ...(guard.boxed ? [call(box)] : []),
       ]);
     }
-    const rewrite = projectionRewriter((ops, child) => sharing.get(ops) ?? ops.map((op) => rewriteChildren(op, child)));
+    const rewrite = projectionRewriter(
+      CALLS,
+      (ops, child) => sharing.get(ops) ?? ops.map((op) => rewriteChildren(op, child)),
+    );
     // The calls of the guards may be gone by now: `inlineReceiverPredicates` runs before this.
     if (sharing.size > 0)
       for (const [index, fn] of mod.functions.entries()) mod.functions[index] = withBody(fn, rewrite(fn.body));
