@@ -11,8 +11,9 @@ import { counter } from "./helpers/prepared-wasm-counter.js";
 import { lastEmitted } from "./helpers/emitted-module.js";
 
 const indexed = (size: number) => "^(?:" + Array.from({ length: size }, (_, i) => "w" + i + "z").join("|") + ")$";
+// (#10082) A text that is no argument of its own is compiled by the constructor when it runs.
 const pattern = (source: string, flags = "") =>
-  "new RegExp(" + JSON.stringify(source) + "," + JSON.stringify(flags) + ")";
+  "new RegExp((0, " + JSON.stringify(source) + ")," + JSON.stringify(flags) + ")";
 const cases = {
   below: "return +" + pattern(indexed(7)) + '.test("w0z");',
   minimum: "return +" + pattern(indexed(8)) + '.test("w0z");',

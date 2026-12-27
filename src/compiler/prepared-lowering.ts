@@ -11,7 +11,7 @@ import { askedPosition } from "../runtime/platform/host-functions.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
-import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
+import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { artifactHash } from "./artifact-hash.js";
@@ -129,9 +129,10 @@ export function lowerPreparedProgram(
     optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
+    const module = finish(finalizeWithoutPasses(program));
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
-    if (backend === "linear") return { module: finish(program), started: false };
-    const lowered = gcProgram(finish(program));
+    if (backend === "linear") return { module, started: false };
+    const lowered = gcProgram(module);
     const asksHost = options.hostServices === true;
     if (options.libraryLink === "dynamic") {
       // The library serves programs that reach other functions, too.
@@ -143,7 +144,7 @@ export function lowerPreparedProgram(
   }
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
-  const passed = passes ? optimizeProgram(program, backend, options, finish) : program;
+  const passed = passes ? optimizeProgram(program, backend, options, finish) : finalizeWithoutPasses(program);
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return { module: toWasiCommand(gcProgram(finish(passed)), hidesTime), started: false };
