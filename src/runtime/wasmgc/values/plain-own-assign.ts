@@ -37,6 +37,7 @@ import {
   entryField,
   entryValue,
   objectField,
+  passedObject,
   type PlainObjectOperands,
   refuseUnlessName,
 } from "./plain-own-entries.js";
@@ -93,12 +94,12 @@ export function buildPlainOwnAssign(d: PlainObjectOperands): Definition {
         op: "block",
         blockType: { kind: "empty" },
         body: [
-          ...admitPlainObject(d, owner, SOURCE),
+          ...admitPlainObject(d, owner, passedObject(SOURCE)),
           // Where there is nothing to store, a target that is a record stays one.
           ...objectField(d, owner, OBJECT_FIELD.count),
           { op: "i32.eqz" },
           ifEmpty(done),
-          ...admitPlainObject(d, target, TARGET, flags.nullPrototype),
+          ...admitPlainObject(d, target, passedObject(TARGET), flags.nullPrototype),
           // A record becomes an ordinary object by this (`record-table-reads.ts`).
           ...objectField(d, target, OBJECT_FIELD.props),
           { op: "object.is_null" },

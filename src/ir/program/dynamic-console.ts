@@ -17,7 +17,11 @@ import { TO_STRING_ARM, article } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachArgument, readSlot } from "./dynamic-index-loop.js";
 import { appendText, emptyText } from "./slot-instrs.js";
-import type { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import {
+  type CONSOLE_METHODS,
+  FORMAT_DIRECTIVES,
+  holdsFormatDirective,
+} from "../../shared/contracts/console-output.js";
 import { STREAM, type Stream } from "../../shared/contracts/host-io.js";
 import { printLine } from "./dynamic-console-line.js";
 
@@ -78,7 +82,7 @@ function consoleWrite(b: ObjectStaticBuilders, stream: Stream, call: BuiltinCall
 function formatsFirst(b: ObjectStaticBuilders, args: readonly IrValueId[]): boolean {
   if (args.length < 2) return false;
   const text = constantArgumentOf(b.definitions, args[0]!);
-  return text === undefined || FORMAT_DIRECTIVES.some((directive) => text.includes(directive));
+  return text === undefined || holdsFormatDirective(text);
 }
 
 /** Every argument the built-in caller's `vector` holds, through `append`, `separate` before all but the first. */
@@ -131,9 +135,6 @@ function consoleText(
     b.kinds.kindsOf(value),
   );
 }
-
-/** The directives node's `util.format` replaces; any other `%` prints as it is. */
-const FORMAT_DIRECTIVES = ["%s", "%d", "%i", "%f", "%j", "%o", "%O", "%c", "%%"];
 
 /**
  * The string `value`, unless `formats` and it holds a directive. `formats` is tested first, so only the first of several

@@ -95,6 +95,8 @@ export interface ProgramObjectFacts {
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
+  /** (#9943) Whether nothing ever runs this function, so that its body needs no code. */
+  readonly neverRuns?: (fn: ts.Node) => boolean;
 }
 
 /**
@@ -119,8 +121,13 @@ export function programObjectFacts(
   if (!known) return {};
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
-  const text = { becomesText: (fn: ts.Node) => !own.has(fn.getSourceFile()) || becomesText(fn) };
-  if (!known.hasLayouts) return text;
+  const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
+  const { functions } = known.types.flow;
+  const uses = {
+    becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
+    neverRuns: (fn: ts.Node) => isOwn(fn) && !functions.isEverReached(fn),
+  };
+  if (!known.hasLayouts) return uses;
   // `provenTypes` asked the same with an older checker. Where the two disagree, `source-number-buffers.ts` takes the struct.
   let typedArrays: TypedArrayFlow | undefined;
   const isVector = (allocation: ts.NewExpression): boolean => {
@@ -129,7 +136,7 @@ export function programObjectFacts(
   };
   const facts = sealedFacts(known.types, isVector);
   return {
-    ...text,
+    ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
     temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
   };
