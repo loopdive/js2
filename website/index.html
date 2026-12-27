@@ -1266,7 +1266,7 @@
       }
       .feat-row {
         display: grid;
-        grid-template-columns: 30px 1fr 24px;
+        grid-template-columns: 30px minmax(0, 1fr) 24px;
         align-items: center;
         column-gap: 10px;
         row-gap: 0;
@@ -1568,7 +1568,7 @@
         .feat-row details pre,
         .how-code {
           white-space: pre-wrap;
-          max-width: 40ch;
+          max-width: min(40ch, 100%);
         }
       }
     </style>
