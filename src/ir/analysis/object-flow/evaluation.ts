@@ -222,6 +222,7 @@ export class Evaluation {
     const node = skipOuterExpressions(outer);
     const around = this.flow.at;
     this.flow.at = node;
+    this.flow.work?.evaluates(node);
     const value = this.#record(node, this.#evaluate(node));
     this.flow.at = around;
     return value;

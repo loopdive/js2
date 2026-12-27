@@ -6,6 +6,7 @@
 import type ts from "typescript";
 import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
+import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Evaluation } from "./evaluation.js";
@@ -44,6 +45,8 @@ export interface Assumptions {
   readonly audit?: Audit;
   /** How many calls the analysis follows before it gives up. */
   readonly mostCalls?: number;
+  /** Counts what the analysis does, for a report. */
+  readonly work?: AnalysisWork;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
@@ -93,6 +96,7 @@ export function knownTypesWhile(
     suppliedGlobals = [],
     audit,
     mostCalls = Number.POSITIVE_INFINITY,
+    work,
   }: Assumptions = {},
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, audit !== undefined);
@@ -116,6 +120,7 @@ export function knownTypesWhile(
   );
   const { flow, names } = evaluation;
   flow.callsLeft = mostCalls;
+  flow.work = work;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
   let hasRunFromOutside = false;
