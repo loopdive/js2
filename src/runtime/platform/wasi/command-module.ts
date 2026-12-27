@@ -25,8 +25,9 @@ import { HOST_RANDOM } from "../../../shared/contracts/host-random.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
 import {
   START_UP,
-  defineFunction,
   contractPosition,
+  defineFunction,
+  fillSlots,
   forwardedCall,
   importHostFunctions,
   openModule,
@@ -68,6 +69,13 @@ const HOST_CALLS = {
 } satisfies Record<string, Pick<FuncTypeDef, "params" | "results">>;
 type HostCall = keyof typeof HOST_CALLS;
 
+/**
+ * (#10012) The calls that the first functions of a compiled library stand for: it is finished before its programs are
+ * known, and a program on it imports these in their place, so that no other index moves.
+ */
+const SLOTS = (Object.keys(HOST_CALLS) as HostCall[]).filter((name) => hostModule(name) === WASI);
+export const COMMAND_SLOTS = SLOTS.length;
+
 /** Where the memory ends that `program` shares with its host: on linear memory its objects start there. */
 export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): number {
   const { end, system } = HOST_AREA;
@@ -76,10 +84,27 @@ export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): nu
 }
 
 /** `program` belongs to its command afterwards: the functions its instructions name are renumbered in place. */
-export function toWasiCommand<M extends PhysicalModuleStorage>(program: M, hidesTime: boolean): M {
+export const toWasiCommand = <M extends PhysicalModuleStorage>(program: M, hidesTime: boolean): M =>
+  commandOf(program, hidesTime);
+
+/** The command of `program` on a library that {@link withCommandSlots} made. Also what that holds is in its memory. */
+export const onCommandSlots = <M extends PhysicalModuleStorage>(program: M): M => commandOf(program, false, SLOTS);
+
+function commandOf<M extends PhysicalModuleStorage>(program: M, hidesTime: boolean, slots?: readonly HostCall[]): M {
   const module = openModule(program);
   if (!module.memories.length) module.memories = [{ min: Math.ceil(hostAreaEnd(module) / PAGE_BYTES) }];
-  new CommandModule(module, hidesTime).build();
+  new CommandModule(module, hidesTime, slots).build();
+  return module;
+}
+
+/**
+ * The finished `library` for commands, behind its {@link COMMAND_SLOTS}: what it asks its host is connected already. It
+ * works in the memory of its program and has none itself.
+ */
+export function withCommandSlots<M extends PhysicalModuleStorage>(library: M): M {
+  const module = openModule(library);
+  new CommandModule(module, false, SLOTS).connectLibrary();
+  fillSlots(module, 0);
   return module;
 }
 
@@ -96,12 +121,15 @@ class CommandModule {
   readonly #hostRandom: number | undefined;
   readonly #randomState: number | undefined;
   readonly #prints: boolean;
+  readonly #calls: readonly HostCall[];
   /** What the program's one exception tag carries; absent where nothing throws. */
   readonly #thrown: ValType[] | undefined;
 
   constructor(
     module: PhysicalModuleStorage,
     private readonly hidesTime: boolean,
+    /** Of a library and of a program on one: the calls it imports, in this order. Any other imports those it needs. */
+    private readonly slots?: readonly HostCall[],
   ) {
     if (module.imports.length || module.startFuncIdx !== undefined)
       throw new Error("wasi command: the program must be closed and export its start-up");
@@ -123,13 +151,23 @@ class CommandModule {
     );
     // The realm it belongs to starts its name.
     this.#randomState = position(globals, MATH_RANDOM_STATE, (name) => name.endsWith(MATH_RANDOM_STATE));
-    this.#prints = this.#exported(PREPARE) !== undefined;
+    this.#prints = position(module.functions, PREPARE) !== undefined;
     if (module.tags.length > 1) throw new Error("wasi command: the program must throw all its values with one tag");
     const [tag] = module.tags;
     this.#thrown = tag && signatureAt(module, tag.typeIdx).params;
+    this.#calls = slots ?? this.#neededCalls();
   }
 
-  build(): void {
+  connectLibrary(): void {
+    this.#connect();
+    if (this.#hostStatus !== undefined) this.#connectStatus();
+  }
+
+  /**
+   * Connects the functions that ask the host with its calls. A program on a library does that too: what the library holds
+   * of it stays as it is there, for the program has no code of those functions.
+   */
+  #connect() {
     const module = this.#module;
     const call = this.#importHostCalls();
     const writeBytes = this.#prints || this.#thrown ? this.#writeBytes(call) : undefined;
@@ -138,6 +176,12 @@ class CommandModule {
     const time = this.hidesTime && this.#asksTime ? new StillTime(module, hostTime(call("clock_time_get"))) : undefined;
     this.#connectTime(call, flushed, time);
     this.#connectHost(call, flush, flushed, time);
+    return { call, writeBytes, flushed, time };
+  }
+
+  build(): void {
+    const module = this.#module;
+    const { call, writeBytes, flushed, time } = this.#connect();
     const reported = this.#thrown && this.#reported(call, writeBytes!, this.#thrown);
     const start = this.#start([...this.#seedRandom(call), ...(time?.begin() ?? [])]);
     // The clock first: the first call starts the program, whose work it must not show.
@@ -169,10 +213,12 @@ class CommandModule {
     return [{ op: "call", funcIdx: start }];
   }
 
-  /** `[] -> []`: (#9287) ends the program with the status it set, if any. */
-  #endWithStatus(call: (name: HostCall) => FuncHandle, flushed: Instr[]): Instr[] {
-    if (this.#hostStatus === undefined) return [];
-    const status = this.#module.globals.push({ name: "__status", type: I32, mutable: true, init: [i32Const(0)] }) - 1;
+  /** Answers the global with the status that the program set. */
+  #connectStatus(): number {
+    const { globals } = this.#module;
+    const status =
+      this.#ofLibrary(globals, "__status") ??
+      globals.push({ name: "__status", type: I32, mutable: true, init: [i32Const(0)] }) - 1;
     replaceBody(this.#module, this.#hostStatus, {
       locals: [],
       body: [
@@ -182,6 +228,13 @@ class CommandModule {
         { op: "f64.const", value: 0 },
       ],
     });
+    return status;
+  }
+
+  /** `[] -> []`: (#9287) ends the program with the status it set, if any. */
+  #endWithStatus(call: (name: HostCall) => FuncHandle, flushed: Instr[]): Instr[] {
+    if (this.#hostStatus === undefined) return [];
+    const status = this.#connectStatus();
     return [
       { op: "global.get", index: status },
       ifEmpty<Instr>([
@@ -207,6 +260,15 @@ class CommandModule {
 
   /** Imports the calls the program needs, in front of its own functions, and answers where each is. */
   #importHostCalls(): (name: HostCall) => FuncHandle {
+    const calls = this.#calls;
+    importHostFunctions(
+      this.#module,
+      calls.map((name) => ({ module: hostModule(name), name, ...HOST_CALLS[name] })),
+    );
+    return (name) => calls.indexOf(name);
+  }
+
+  #neededCalls(): HostCall[] {
     const [waits, throws] = [this.#waits, this.#thrown !== undefined];
     const needed: Partial<Record<HostCall, boolean>> = {
       fd_write: this.#prints || throws,
@@ -218,12 +280,7 @@ class CommandModule {
     const asked = new Set<HostCall>(
       SYSTEM_HOST_CALLS.filter((name) => contractPosition(this.#module, systemContract(name)) !== undefined),
     );
-    const calls = (Object.keys(HOST_CALLS) as HostCall[]).filter((name) => needed[name] || asked.has(name));
-    importHostFunctions(
-      this.#module,
-      calls.map((name) => ({ module: hostModule(name), name, ...HOST_CALLS[name] })),
-    );
-    return (name) => calls.indexOf(name);
+    return (Object.keys(HOST_CALLS) as HostCall[]).filter((name) => needed[name] || asked.has(name));
   }
 
   /** Gives the program's functions that ask for the time the host's, or `time` where that stands still. */
@@ -247,7 +304,7 @@ class CommandModule {
   ): void {
     const module = this.#module;
     replaceBody(module, this.#hostRandom, { locals: [], body: hostRandomBody(call("random_get")) });
-    for (const [contract, body] of systemBodies(call, flushed, time?.passBy()))
+    for (const [contract, body] of systemBodies(this.#calls, call, flushed, time?.passBy()))
       replaceBody(module, contractPosition(module, contract), { locals: [], body });
     this.#connectCopies();
     // Who hands text over has printed some, so there is a flush.
@@ -299,9 +356,27 @@ class CommandModule {
     ];
   }
 
+  /**
+   * Where the library of the program has the entry `name` of a command. It stands before all of the program, which may use
+   * the name too.
+   */
+  #ofLibrary(entries: readonly { readonly name: string }[], name: string): number | undefined {
+    const at = this.slots ? entries.findIndex((entry) => entry.name === name) : -1;
+    return at < 0 ? undefined : at;
+  }
+
+  #functionOfLibrary(name: string): FuncHandle | undefined {
+    const { imports, functions } = this.#module;
+    const at = this.#ofLibrary(functions, name);
+    return at === undefined ? undefined : imports.length + at;
+  }
+
   #writeBytes(call: (name: HostCall) => FuncHandle): FuncHandle {
+    const name = "__write_bytes";
+    const held = this.#functionOfLibrary(name);
+    if (held !== undefined) return held;
     return this.#define(
-      "__write_bytes",
+      name,
       { params: [I32, I32], results: [I32] },
       writeBytesBody({ fdWrite: call("fd_write"), pollOneoff: call("poll_oneoff") }),
     );
@@ -313,6 +388,9 @@ class CommandModule {
   }
 
   #flush(writeBytes: FuncHandle): FuncHandle {
+    const name = "__stdout_flush";
+    const held = this.#functionOfLibrary(name);
+    if (held !== undefined) return held;
     const { globals } = this.#module;
     const forget = TEXT.flatMap((name): Instr[] => {
       const index = position(globals, name)!;
@@ -320,7 +398,7 @@ class CommandModule {
     });
     const writeText = this.#writeText("__write_printed", CHAR, writeBytes);
     return this.#define(
-      "__stdout_flush",
+      name,
       { params: [I32], results: [] },
       flushBody({ prepare: this.#own(PREPARE), writeText }, forget),
     );

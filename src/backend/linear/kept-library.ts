@@ -6,6 +6,7 @@
 // functions go to a program only if it would get the same ones, down to each number in them.
 
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
+import { PackedCode } from "../../wasm/physical/packed-code.js";
 import type { FuncTypeDef, GlobalDef, WasmFunction } from "../../wasm/model/module-records.js";
 import type { LoopFields, WriterAnswers } from "./loop-fields.js";
 import type { TagAnswers, TypeTests } from "./type-tests.js";
@@ -48,20 +49,30 @@ export interface LibraryTarget {
 /** What is left of the last program on a library. */
 export class KeptLibrary {
   #kept: Kept | undefined;
+  /** The functions that a second program got, packed once. */
+  #code: PackedCode | undefined;
 
   /** The functions of `source` for `target`, from the last program where they fit. */
   functions(source: LibrarySource, tests: TypeTests, fields: LoopFields, target: LibraryTarget): WasmFunction[] {
     const before = this.#for(source, tests, fields);
-    if (before)
+    if (before) {
+      this.#code ??= packedOnce(before);
       return before.map((fn, place) => {
         if (!fn) return target.lower(place).lowered;
         target.take(fn);
         return fn.lowered;
       });
+    }
+    this.#code = undefined;
     const made = source.functions.map((_, place) => target.lower(place));
     const lowered = made.map((fn) => (fn.isShared ? undefined : fn));
     this.#kept = { ...source, lowered, tags: tests.answers, writers: fields.answers };
     return made.map((fn) => fn.lowered);
+  }
+
+  /** For the bodies of a program that was just lowered: code that has those of the functions it got from the last one. */
+  code(keepsPositions: boolean): PackedCode {
+    return this.#code?.continued(keepsPositions) ?? new PackedCode(keepsPositions);
   }
 
   /** By the places of the functions; nothing where `source` would not become the same. */
@@ -70,6 +81,12 @@ export class KeptLibrary {
     if (kept?.answers !== source.answers || !tests.agrees(kept.tags) || !fields.agrees(kept.writers)) return undefined;
     return isSameSource(kept, source) ? kept.lowered : undefined;
   }
+}
+
+function packedOnce(functions: Kept["lowered"]): PackedCode {
+  const code = new PackedCode(false);
+  for (const fn of functions) if (fn) code.pack(fn.lowered.body);
+  return code;
 }
 
 /** Passes before the backend write some functions anew for each program, with the same content. */

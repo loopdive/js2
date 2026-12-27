@@ -11,6 +11,7 @@ import { KeptLibrary } from "../backend/linear/kept-library.js";
 import type { WasmModule } from "../ir/types.js";
 import { replaceChildren, walkChildren } from "../wasm/model/instruction-walk.js";
 import type { ValType } from "../wasm/model/instructions.js";
+import { PackedCode } from "../wasm/physical/packed-code.js";
 import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { neutralProgram } from "../wasm/physical/neutral-program.js";
 
@@ -81,6 +82,7 @@ function restore(text: string): RestoredBodies {
 
 export class LibraryBodies {
   #restored: RestoredBodies | undefined;
+  #packed: PackedCode | undefined;
   /** What the linear backend made of them for the last program. */
   readonly kept = new KeptLibrary();
 
@@ -91,9 +93,22 @@ export class LibraryBodies {
     return new LibraryBodies(store(library));
   }
 
+  get #bodies(): RestoredBodies {
+    return (this.#restored ??= restore(this.text));
+  }
+
+  /** Code that has them, for a program on the library. What the program leaves as it is stays the same objects. */
+  code(keepsPositions: boolean): PackedCode {
+    if (!this.#packed) {
+      this.#packed = new PackedCode(false, "neutral", undefined, true);
+      for (const { body } of this.#bodies.functions) this.#packed.pack(body);
+    }
+    return this.#packed.continued(keepsPositions);
+  }
+
   /** `program` with the bodies of the library it is on, whose entries come first. */
   putInto(program: NeutralProgram): NeutralProgram {
-    const { functions, globals } = (this.#restored ??= restore(this.text));
+    const { functions, globals } = this.#bodies;
     return {
       ...program,
       functions: program.functions.map((fn, index) => ({ ...fn, ...functions[index] })),

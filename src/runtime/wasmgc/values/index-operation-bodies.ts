@@ -3,7 +3,8 @@
  * (#8552) The property operations that take an integer index as an f64 (`js.object.get-index` and its siblings): the
  * index becomes its key, then the function of the general operation answers, so every kind of object keeps the one
  * implementation it has. (#8536) A dense array answers first for its elements and the place behind the last one, then
- * (#8946) a filling one for its elements, and (#9036) then a TypedArray for its own (`realm-typed-array-access.ts`).
+ * (#8946) a filling one for its elements. (#9602) A hole of either is read here while no prototype has an index. (#9036)
+ * Then a TypedArray answers for its own (`realm-typed-array-access.ts`).
  */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import type { IndexOperation } from "../../../shared/contracts/index-operations.js";
@@ -19,12 +20,14 @@ import {
   requireFillingElement,
 } from "./dense-array-bodies.js";
 import {
+  block,
   f64Const as f64,
   i32Const,
   ifEmpty,
   localGet as get,
   localSet as set,
   localTee as tee,
+  miss,
 } from "./emit-idioms.js";
 
 const [OBJECT, INDEX, VALUE] = [0, 1, 2];
@@ -46,9 +49,15 @@ export function buildIndexOperationDefinition(
     numberKey,
     general,
     arrays,
-  }: { readonly numberKey: FuncHandle; readonly general: FuncHandle; readonly arrays?: DenseArrayOperations },
+    undefinedValue,
+  }: {
+    readonly numberKey: FuncHandle;
+    readonly general: FuncHandle;
+    readonly arrays?: DenseArrayOperations;
+    readonly undefinedValue: readonly NeutralInstr[];
+  },
 ): { locals: LocalDef[]; body: NeutralInstr[]; ordinaryHits: number } {
-  const dense = arrays && denseIndexOperation(operation, arrays);
+  const dense = arrays && denseIndexOperation(operation, arrays, undefinedValue);
   return {
     locals: dense?.locals ?? [],
     // A dense array is no TypedArray.
@@ -68,6 +77,7 @@ export function buildIndexOperationDefinition(
 function denseIndexOperation(
   operation: IndexOperation,
   d: DenseArrayOperations,
+  undefinedValue: readonly NeutralInstr[],
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { at, locals } = denseLocals(d, PARAMETERS[operation]);
   const index = at.elements + 1;
@@ -138,29 +148,63 @@ function denseIndexOperation(
           ...arms[operation](),
         ],
       },
-      ...fillingArms(operation, d, at, index),
+      ...fillingArms(operation, d, at, index, undefinedValue),
     ],
   };
 }
 
-/** The same for an array that is filling, and the write that begins to fill one. */
+/** The read of a hole of a dense or filling array, unless the elements are in the table. */
+function readHole(
+  d: DenseArrayOperations,
+  array: readonly NeutralInstr[],
+  undefinedValue: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const isAbsent = (field: "elements" | "filling"): NeutralInstr[] => [
+    ...array,
+    denseArrayField(d, field),
+    { op: "object.is_null" },
+  ];
+  return [
+    ...isAbsent("elements"),
+    ...isAbsent("filling"),
+    { op: "i32.and" },
+    miss,
+    // The table can hold a property for a larger key, which is no element from 2 ** 32 - 1 on.
+    get(INDEX),
+    f64(LARGEST_DENSE_LENGTH),
+    { op: "f64.lt" },
+    { op: "i32.eqz" },
+    miss,
+    ...array,
+    { op: "object.non_null" },
+    { op: "call", funcIdx: d.indexFreeChain },
+    ifEmpty([...undefinedValue, { op: "return" }]),
+  ];
+}
+
+/** The same for an array that is filling, the write that begins to fill one, and the read of a hole of either. */
 function fillingArms(
   operation: IndexOperation,
   d: DenseArrayOperations,
   { array, elements }: { readonly array: number; readonly elements: number },
   index: number,
+  undefinedValue: readonly NeutralInstr[],
 ): NeutralInstr[] {
+  const requireElement = requireFillingElement(d, { array, filling: elements, index }, [{ op: "br", depth: 1 }]);
   const arms: Partial<Record<IndexOperation, NeutralInstr[]>> = {
     get: [
-      denseArrayField(d, "filling"),
-      set(elements),
-      ...requireFillingElement(d, { filling: elements, index }, [{ op: "br", depth: 1 }]),
-      get(elements),
-      get(index),
-      { op: "sequence.get", type: d.elementsTypeIdx },
-      { op: "return" },
+      block([
+        ...requireElement,
+        get(elements),
+        get(index),
+        { op: "sequence.get", type: d.elementsTypeIdx },
+        { op: "return" },
+      ]),
+      ...readHole(d, [get(array)], undefinedValue),
     ],
+    has: [...requireElement, i32Const(1), { op: "return" }],
     set: [
+      get(array),
       { op: "object.non_null" },
       get(index),
       get(VALUE),
@@ -172,22 +216,18 @@ function fillingArms(
   if (!arm) return [];
   const object: NeutralInstr[] = [get(OBJECT), { op: "value.to_object" }];
   return [
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        ...object,
-        { op: "object.is", type: d.arrayTypeIdx },
-        { op: "i32.eqz" },
-        { op: "br_if", depth: 0 },
-        get(INDEX),
-        { op: "i32.trunc_sat_f64_u" },
-        set(index),
-        ...object,
-        { op: "object.as", type: d.arrayTypeIdx },
-        tee(array),
-        ...arm,
-      ],
-    },
+    block([
+      ...object,
+      { op: "object.is", type: d.arrayTypeIdx },
+      { op: "i32.eqz" },
+      miss,
+      get(INDEX),
+      { op: "i32.trunc_sat_f64_u" },
+      set(index),
+      ...object,
+      { op: "object.as", type: d.arrayTypeIdx },
+      set(array),
+      ...arm,
+    ]),
   ];
 }

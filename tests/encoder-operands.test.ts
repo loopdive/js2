@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { WasmEncoder } from "../src/emit/encoder.js";
 import { type EmitValidationCtx, setValidationCtx } from "../src/emit/index-validation.js";
-import { encodeInstr } from "../src/emit/instr-encoding.js";
+import { encodeInstr } from "./helpers/encode-instruction.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
 import { GC_FORMS, gcInstruction } from "../src/wasm/physical/neutral-to-gc.js";

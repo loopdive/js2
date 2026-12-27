@@ -13,7 +13,7 @@ import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Fact } from "./facts.js";
-import { From, join, type Known, NONE, open, UNDEFINED, Reason } from "./known.js";
+import { From, join, type Known, NONE, objectsOf, open, UNDEFINED, Reason } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
@@ -69,7 +69,12 @@ export class Names {
       this.#declared.add(symbol.name);
       if (index.isAtTop(declaration) && !api.isExternalModule(declaration.getSourceFile()))
         this.#atTop.set(symbol.name, symbol);
-      if (index.isGlobalProperty(declaration)) this.#properties.set(symbol.name, symbol);
+      if (index.isGlobalProperty(declaration)) {
+        this.#properties.set(symbol.name, symbol);
+        // It can take the place of a property that the language gives, as `function parseInt() {}` does.
+        for (const object of objectsOf(flow.builtIns.globalObject))
+          object.store(symbol.name, open(Reason.writtenGlobal, declaration), () => NONE);
+      }
       const hidden = index.hiddenName(declaration);
       if (hidden) {
         this.#hidden.set(symbol, BEFORE_THE_FILE);
@@ -242,13 +247,17 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
-    this.flow.store(this.flow.builtIns.globalObject(this.flow.at), name, value);
-    this.flow.outside.handOut(value);
-    this.changeGlobal(name);
+    this.flow.store(this.flow.builtIns.globalObject, name, value);
+    this.#changeGlobal(name);
+  }
+
+  deleteGlobal(name: string): void {
+    this.flow.remove(this.flow.builtIns.globalObject, name);
+    this.#changeGlobal(name);
   }
 
   /** The file stores in the global `name`, or deletes it. */
-  changeGlobal(name: string): void {
+  #changeGlobal(name: string): void {
     if (this.#globalWrites.has(name)) return;
     this.#globalWrites.add(name);
     this.#writing.changed();
@@ -264,11 +273,17 @@ export class Names {
    * and nothing creates such a global either, a read throws, unless the global object inherits it from `Object.prototype`.
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
-    const { outside, builtIns } = this.flow;
-    const above = join(outside.anyObject, builtIns.prototype("Object"));
-    const inherited = this.flow.stored(above, at.text, at, builtIns.globalObject(at));
-    if (this.isCompiled && this.isMissing(symbol, at.text) && !this.suppliedGlobals.has(at.text)) return inherited;
+    if (this.isCompiled && this.isMissing(symbol, at.text) && !this.suppliedGlobals.has(at.text))
+      return this.inherited(at);
     return open(Reason.name, at, at.text === "require" ? From.loader : From.host);
+  }
+
+  /** What the global object gives for a name that it does not have itself. */
+  inherited(at: ts.Identifier): Known {
+    const { outside, builtIns } = this.flow;
+    const self = builtIns.globalObject;
+    const above = objectsOf(self).map(({ prototypes }) => prototypes);
+    return this.flow.stored(join(outside.anyObject, ...above), at.text, at, self);
   }
 
   isGlobalWritten(name: string): boolean {

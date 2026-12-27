@@ -339,6 +339,17 @@ export function unwrittenBindingOf(identifier: ts.Identifier): ts.Node | undefin
   return found?.stores?.length === 0 ? found.binding : undefined;
 }
 
+/**
+ * (#9360) Whether nothing stores into the function that a declaration at the top of the function body `body` binds to
+ * `name`: no write, no `var` and no other function declaration of the name. One below another function has a binding of
+ * its own.
+ */
+export function isUnwrittenFunction(name: ts.Identifier, body: ts.Node): boolean {
+  const isOther = (node: ts.Node): boolean =>
+    ts.isFunctionDeclaration(node) && ts.findAncestor(node.parent, opensVarScope) !== body.parent;
+  return storesInto(body, name.text, name.parent)?.every((node) => node === name.parent || isOther(node)) === true;
+}
+
 const identifiersByName = new WeakMap<ts.Node, ReadonlyMap<string, readonly ts.Identifier[]>>();
 
 /**

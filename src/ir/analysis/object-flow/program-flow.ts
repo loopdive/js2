@@ -7,6 +7,7 @@ import { isStrictContext } from "../../../shared/is-strict-function.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
+import type { PrototypeKeySource } from "./keys.js";
 import type { Machine } from "./machine.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
@@ -87,10 +88,6 @@ const isElsewhere = (callee: Known): boolean => callee.open !== undefined || cal
 const hasOwnIterator = (list: AbstractObject, found: Known): boolean =>
   ownObjects(found).length > 0 || ownObjects(list.added(SYMBOL)).length > 0;
 
-/** Whether the file has given `list` a step of its own: a generator is its own iterator, which then runs that one. */
-const hasOwnStep = (list: AbstractObject): boolean =>
-  ["next", "return"].some((step) => ownObjects(list.added(step)).length > 0);
-
 export class ProgramFlow implements Machine {
   readonly growth = new Growth();
   readonly builtIns: BuiltIns;
@@ -112,8 +109,8 @@ export class ProgramFlow implements Machine {
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
-  /** (#9943) Whether the file has `__proto__` as a text or an own name, which a key it does not spell can then be. */
-  #hasPrototypeKey = false;
+  /** (#9943, #10163) Where a key that the file does not spell can be `__proto__` from. */
+  readonly #prototypeKeySources = new Set<PrototypeKeySource>();
   readonly #prototypeKey = new Fact(this.growth);
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
@@ -197,16 +194,21 @@ export class ProgramFlow implements Machine {
     return this.#hasPrototypeKey;
   }
 
-  usePrototypeKey(): void {
+  get #hasPrototypeKey(): boolean {
+    const sources = this.#prototypeKeySources;
+    return sources.has("text") || (sources.has("JSON text") && sources.has("JSON.parse"));
+  }
+
+  usePrototypeKey(source: PrototypeKeySource): void {
     if (this.#hasPrototypeKey) return;
-    this.#hasPrototypeKey = true;
-    this.#prototypeKey.changed();
+    this.#prototypeKeySources.add(source);
+    if (this.#hasPrototypeKey) this.#prototypeKey.changed();
   }
 
   /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
   ownKey(key: Key): Key {
     if (key !== "__proto__") return key;
-    this.usePrototypeKey();
+    this.usePrototypeKey("text");
     return ANY;
   }
 
@@ -346,7 +348,8 @@ export class ProgramFlow implements Machine {
       else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
-      if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOutLoose(value);
+      if (isGlobalObject(object)) this.outside.handOut(value);
+      else if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOutLoose(value);
     }
   }
 
@@ -402,7 +405,7 @@ export class ProgramFlow implements Machine {
         const method = this.read(iterable, SYMBOL, at);
         const known = objectsOf(method);
         const isOwn = hasOwnIterator(type, method);
-        if (type.isIterable && !isOwn && !hasOwnStep(type) && !delegate) continue;
+        if (type.isIterable && !isOwn && !this.#hasStepOfFile(type) && !delegate) continue;
         // Next to the method that iterates a built-in, the open part stands for other symbols.
         const isBuiltIn = known.length > 0 && !isOwn;
         const iterator = this.call(isBuiltIn ? only(...known) : method, iterable, { listed: [] }, at);
@@ -421,11 +424,18 @@ export class ProgramFlow implements Machine {
     return join(...values);
   }
 
+  /** Whether `list`, which can be its own iterator, runs another step than the one that it was made with. */
+  #hasStepOfFile(list: AbstractObject): boolean {
+    return ["next", "return"].some((step) =>
+      ownObjects(list.added(step)).some((fn) => fn !== this.madeWith(list, step)),
+    );
+  }
+
   /** Whether what `iterate` gives for these lists are their elements in turn, as no code of the file iterates them. */
   givesElements(lists: Known, at: ts.Node): boolean {
     return objectsOf(lists).every((list) => {
       const method = this.read(only(list), SYMBOL, at);
-      if (!list.isIterable || hasOwnIterator(list, method) || hasOwnStep(list)) return false;
+      if (!list.isIterable || hasOwnIterator(list, method) || this.#hasStepOfFile(list)) return false;
       const iterators = objectsOf(this.call(only(...objectsOf(method)), only(list), { listed: [] }, at));
       // The analysis gives each iterator a `next` of its own; the file would replace the one above.
       return iterators.every(({ prototypes }) =>
@@ -444,6 +454,8 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
+      // As in `globalThis.JSON.parse(text)`.
+      this.usePrototypeKey("JSON.parse");
       this.outside.call(selfOutside, args);
       this.outside.passTo(callee, join(selfOutside, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));

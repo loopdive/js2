@@ -25,6 +25,9 @@ export const DIRECT_CALLS: Bodies = {
   "a string or a number": `var a = ["5", 5], n = 0, c = 0; for (var i = 0; i < 2; i++) { try { n = n + a[i].charCodeAt(0); } catch (e) { c = c + 10; } } if (n > 52) c = c + 1; return c;`,
 };
 
+/** In a module that finds what String.prototype holds under a name when it runs. */
+export const LOOKUP = "js.object.try-read-string-prototype-data";
+
 /** Programs that change a method: each is a program of its own. */
 export const CHANGED_METHODS: Bodies = {
   "before the calls": `String.prototype.charCodeAt = function () { return "p"; }; var a = ["ab"]; return h(a[0].charCodeAt(0));`,

@@ -2,20 +2,26 @@
 //
 // (#9597) Finds the assignments of literal keys that a constructor starts with, `this.a = a; this.b = 0;`, and tries them
 // as one step (`wide-record-fills.ts`). Their values must be free of effects, so that all can be computed first.
-import { globalGet, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { globalGet, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { FRESH_RECORD_OPERANDS } from "../../../shared/contracts/ordinary-record-layout.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import {
+  type CodeEntry,
+  type Packed,
+  type PackedCode,
+  type PackedFunction,
+  type PackedStorage,
+  packFunction,
+} from "../../../wasm/physical/packed-code.js";
+import { rowsBetween, writtenLocal } from "../../../wasm/physical/packed-lists.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { calleeIn } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { predicateUndefinedSource } from "./predicate-entries.js";
+import { undefinedRows } from "./predicate-entries.js";
 import { fillerType, fillGlobal, learnerType, wideFiller, wideFillLearner } from "./wide-record-fills.js";
 import type { WideLayout } from "./wide-record-layout.js";
-
-type Ops = readonly NeutralInstr[];
 
 /** One or two assignments gain nothing over the writer of single keys. */
 const MIN_WRITES = 3;
@@ -30,17 +36,19 @@ export interface AssignmentCalls {
   readonly undefinedGlobal: number;
 }
 
+/** `start` and `end` are the first row and the row behind the last one. */
 export interface Run {
   readonly start: number;
   readonly end: number;
   readonly receiver: number;
   readonly keys: readonly number[];
-  readonly values: readonly Ops[];
+  /** The rows that compute each value. */
+  readonly values: readonly (readonly number[])[];
   /** The definitions of locals between the assignments, which also run when the assignments do not. */
-  readonly definitions: Ops;
+  readonly definitions: readonly number[];
 }
 
-const PURE: ReadonlySet<string | undefined> = new Set([
+const PURE: ReadonlySet<string> = new Set([
   "local.get",
   "global.get",
   "i32.const",
@@ -50,131 +58,146 @@ const PURE: ReadonlySet<string | undefined> = new Set([
   "value.null",
 ]);
 
-const isLocalWrite = (op: NeutralInstr): op is Extract<NeutralInstr, { op: "local.set" | "local.tee" }> =>
-  op.op === "local.set" || op.op === "local.tee";
-
-/** Whether `ops` can read what a local of `written` had before them. */
-function mayRead(ops: Ops, written: ReadonlySet<number>): boolean {
+/** Whether the rows from `start` to `end` can read what a local of `written` had before them. */
+function mayRead(code: PackedCode, start: number, end: number, written: ReadonlySet<number>): boolean {
   const stale = new Set(written);
-  for (const op of ops) {
-    let reads = false;
-    walkInstructionDag([op], (inner) => {
-      reads ||= inner.op === "local.get" && stale.has(inner.index);
-    });
-    if (reads) return true;
-    if (op.op === "local.set") stale.delete(op.index);
+  const readsStale = (row: number) => code.is(row, "local.get") && stale.has(code.word(row, 0));
+  for (let row = start; row < end; row++) {
+    if (code.someBelow([row], readsStale)) return true;
+    if (code.is(row, "local.set")) stale.delete(code.word(row, 0));
   }
   return false;
 }
 
-/** Reads a function from an instruction on for as long as it finds assignments to one receiver and pure definitions. */
+/** What a {@link RunReader} has to know about the module. */
+interface RunFacts {
+  readonly code: PackedCode;
+  readonly calls: AssignmentCalls;
+  readonly calleeOf: (row: number) => number | undefined;
+  readonly isKey: (global: number) => boolean;
+  readonly isPure: (row: number) => boolean;
+}
+
+/**
+ * Reads a function from a row on for as long as it finds assignments to one receiver and pure definitions. Each step
+ * looks at rows before `end`.
+ */
 class RunReader {
   readonly keys: number[] = [];
-  readonly values: Ops[] = [];
+  readonly values: (readonly number[])[] = [];
   receiver: number | undefined;
-  readonly definitions: NeutralInstr[] = [];
+  readonly definitions: number[] = [];
   /** What a local has, in terms of the locals at the start. */
-  private readonly known = new Map<number, Ops>();
+  private readonly known = new Map<number, readonly number[]>();
   /** The locals that the assignments use for themselves. */
   readonly scratch = new Set<number>();
 
-  constructor(
-    private readonly targetOf: (op: NeutralInstr | undefined) => number | undefined,
-    private readonly isKey: (global: number) => boolean,
-    private readonly isPure: (op: NeutralInstr | undefined) => boolean,
-    private readonly calls: AssignmentCalls,
-  ) {}
+  constructor(private readonly facts: RunFacts) {}
 
-  /** The position behind what starts at `i`, undefined where the run ends. */
-  next(ops: Ops, i: number): number | undefined {
-    return this.group(ops, i) ?? this.assignment(ops, i) ?? this.definition(ops, i);
+  /** The row behind what starts at `row`, undefined where the run ends. */
+  next(row: number, end: number): number | undefined {
+    return this.group(row, end) ?? this.assignment(row, end) ?? this.definition(row, end);
   }
 
-  /** `ops` as values at the start of the run. */
-  private atStart(ops: Ops): Ops | undefined {
-    const out: NeutralInstr[] = [];
-    for (const op of ops) {
-      if (!this.isPure(op) || (op.op === "local.get" && this.scratch.has(op.index))) return;
-      out.push(...((op.op === "local.get" && this.known.get(op.index)) || [op]));
+  /** `rows` as values at the start of the run. */
+  private atStart(rows: readonly number[]): readonly number[] | undefined {
+    const { code, isPure } = this.facts;
+    const out: number[] = [];
+    for (const row of rows) {
+      const local = code.is(row, "local.get") ? code.word(row, 0) : undefined;
+      if (!isPure(row) || (local !== undefined && this.scratch.has(local))) return;
+      out.push(...((local !== undefined && this.known.get(local)) || [row]));
     }
     return out;
   }
 
-  private definition(ops: Ops, start: number): number | undefined {
-    let end = start;
-    while (this.isPure(ops[end])) end++;
-    const write = ops[end];
+  private definition(start: number, end: number): number | undefined {
+    const { code, isPure } = this.facts;
+    let write = start;
+    while (write < end && isPure(write)) write++;
+    if (write === end || !code.is(write, "local.set")) return;
     // Two instructions make one value only as a constant and its box.
-    const single = end === start + 1 || (end === start + 2 && ops[end - 1]!.op === "integer.box");
-    const value = single && write?.op === "local.set" ? this.atStart(ops.slice(start, end)) : undefined;
-    if (!value || write?.op !== "local.set" || write.index === this.receiver) return;
-    this.definitions.push(...ops.slice(start, end + 1));
-    this.known.set(write.index, value);
-    this.scratch.delete(write.index);
-    return end + 1;
+    const single = write === start + 1 || (write === start + 2 && code.is(write - 1, "integer.box"));
+    const value = single ? this.atStart(rowsBetween(start, write)) : undefined;
+    const local = code.word(write, 0);
+    if (!value || local === this.receiver) return;
+    this.definitions.push(...rowsBetween(start, write + 1));
+    this.known.set(local, value);
+    this.scratch.delete(local);
+    return write + 1;
   }
 
   /** The try of several keys at once, with the single assignments in its other arm. */
-  private group(ops: Ops, start: number): number | undefined {
+  private group(start: number, end: number): number | undefined {
+    const { code, calls, calleeOf, isPure } = this.facts;
     const at = start + FRESH_RECORD_OPERANDS + 2;
-    const target = this.targetOf(ops[at]);
-    const branch = ops[at + 1];
-    if (target === undefined || !this.calls.initializers.has(target)) return;
-    if (branch?.op !== "if" || branch.then.length || !branch.else) return;
+    if (at + 1 >= end || !code.is(at + 1, "if")) return;
+    const target = calleeOf(at);
+    if (target === undefined || !calls.initializers.has(target)) return;
+    const [then, otherwise] = code.nestedIn(at + 1) as Iterable<number>;
+    if (!code.isEmpty(then!) || otherwise === undefined) return;
     // Each operand is one instruction, so that nothing else is skipped with the call.
-    if (!ops.slice(start, at).every((op) => op.op !== "integer.box" && this.isPure(op))) return;
-    for (let i = 0; i < branch.else.length; ) {
-      const end = this.assignment(branch.else, i);
-      if (end === undefined) return;
-      i = end;
+    if (!rowsBetween(start, at).every((row) => !code.is(row, "integer.box") && isPure(row))) return;
+    for (let row = code.start(otherwise); row < code.end(otherwise); ) {
+      const next = this.assignment(row, code.end(otherwise));
+      if (next === undefined) return;
+      row = next;
     }
     return at + 2;
   }
 
   /** `receiver[key] = value`: a type test, the call of the writer or an error, and a result that nobody takes. */
-  private assignment(ops: Ops, start: number): number | undefined {
-    const end = start + 4;
-    const [receiver, test, write, drop] = ops.slice(start, end);
-    if (receiver?.op !== "local.get" || this.targetOf(test) !== this.calls.isOrdinary) return;
-    if (write?.op !== "if" || drop?.op !== "drop" || receiver.index !== (this.receiver ?? receiver.index)) return;
-    if (this.known.has(receiver.index) || this.scratch.has(receiver.index)) return;
-    const call = write.then.findIndex((op) => this.targetOf(op) === this.calls.write);
-    const [object, key] = write.then;
-    if (call < 4 || object?.op !== "local.get" || object.index !== receiver.index || !key) return;
-    const [literal] = this.atStart([key]) ?? [];
+  private assignment(start: number, end: number): number | undefined {
+    const { code, calls, calleeOf, isKey } = this.facts;
+    const [test, write, drop] = [start + 1, start + 2, start + 3];
+    if (drop >= end || !code.is(start, "local.get") || calleeOf(test) !== calls.isOrdinary) return;
+    const receiver = code.word(start, 0);
+    if (!code.is(write, "if") || !code.is(drop, "drop") || receiver !== (this.receiver ?? receiver)) return;
+    if (this.known.has(receiver) || this.scratch.has(receiver)) return;
+    const rows = code.rowsOf(code.nestedIn(write)[0]!);
+    const call = rows.findIndex((row) => calleeOf(row) === calls.write);
+    if (call < 4 || !code.is(rows[0]!, "local.get", receiver)) return;
+    const [literal] = this.atStart([rows[1]!]) ?? [];
     // The last operand is the place of the key.
-    const value = this.atStart(write.then.slice(2, call - 1));
-    if (!value || literal?.op !== "global.get" || !this.isKey(literal.index)) return;
-    if (!this.answersOnly(write.then.slice(call + 1)) || this.keys.includes(literal.index)) return;
-    this.receiver = receiver.index;
-    this.keys.push(literal.index);
+    const value = this.atStart(rows.slice(2, call - 1));
+    if (!value || literal === undefined || !code.is(literal, "global.get")) return;
+    const key = code.word(literal, 0);
+    if (!isKey(key) || !this.answersOnly(rows.slice(call + 1)) || this.keys.includes(key)) return;
+    this.receiver = receiver;
+    this.keys.push(key);
     this.values.push(value);
-    walkInstructionDag(ops.slice(start, end), (op) => {
-      if (!isLocalWrite(op)) return;
-      this.scratch.add(op.index);
-      this.known.delete(op.index);
-    });
-    return end;
+    // Nothing but the branch has code below it.
+    for (const list of code.nestedIn(write))
+      code.walk(list, (row) => {
+        const local = writtenLocal(code, row);
+        if (local === undefined) return;
+        this.scratch.add(local);
+        this.known.delete(local);
+      });
+    return drop + 1;
   }
 
   /** What follows a successful write only makes the result of the expression. */
-  private answersOnly([branch, ...rest]: Ops): boolean {
-    return (
-      branch?.op === "if" && branch.then.length === 1 && rest.every((op) => isLocalWrite(op) || op.op === "local.get")
-    );
+  private answersOnly([branch, ...rest]: readonly number[]): boolean {
+    const { code } = this.facts;
+    if (branch === undefined || !code.is(branch, "if")) return false;
+    const [then] = code.nestedIn(branch) as Iterable<number>;
+    return code.rowsOf(then!).length === 1 && rest.every((row) => code.isLocalAccess(row));
   }
 }
 
 /** The first run of a function that is worth a step of its own. */
-function findRun(body: Ops, reader: () => RunReader): Run | undefined {
-  for (let start = 0; start < body.length; start++) {
-    const run = reader();
+function findRun(facts: RunFacts, { list }: PackedFunction): Run | undefined {
+  const { code } = facts;
+  const last = code.end(list);
+  for (let start = code.start(list); start < last; start++) {
+    const run = new RunReader(facts);
     let end = start;
-    let next = run.next(body, end);
-    while (next !== undefined && run.keys.length < FULL) next = run.next(body, (end = next));
+    let next = run.next(end, last);
+    while (next !== undefined && run.keys.length < FULL) next = run.next((end = next), last);
     if (run.receiver === undefined) continue;
     const { keys, values, receiver, definitions } = run;
-    if (keys.length < MIN_WRITES || mayRead(body.slice(end), run.scratch)) return;
+    if (keys.length < MIN_WRITES || mayRead(code, end, last, run.scratch)) return;
     return { start, end, receiver, keys, values, definitions };
   }
   return;
@@ -182,27 +205,28 @@ function findRun(body: Ops, reader: () => RunReader): Run | undefined {
 
 /** The run of each function that has one. */
 export function assignmentRuns(
-  mod: PhysicalModuleStorage<NeutralInstr>,
+  mod: PackedStorage,
   d: WideLayout,
   calls: AssignmentCalls,
 ): readonly (Run | undefined)[] {
   if (calls.isOrdinary === undefined) return [];
-  const targetOf = (op: NeutralInstr | undefined) =>
-    op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
-  const isKey = (global: number) => literalPropertyKey(mod.globals[global], d.hashedString);
-  const isUndefined = predicateUndefinedSource(mod, calls.undefinedGlobal);
-  const isPure = (op: NeutralInstr | undefined) => PURE.has(op?.op) || isUndefined(op);
-  const reader = () => new RunReader(targetOf, isKey, isPure, calls);
-  return mod.functions.map(({ body }) => findRun(body, reader));
+  const isUndefined = undefinedRows(mod, calls.undefinedGlobal);
+  const { code } = mod;
+  const facts: RunFacts = {
+    ...{ code, calls, calleeOf: calleeIn(mod) },
+    isKey: (global) => literalPropertyKey(mod.globals[global] as GlobalDef<NeutralInstr>, d.hashedString),
+    isPure: (row) => PURE.has(code.name(row)) || isUndefined(row),
+  };
+  return mod.functions.map((fn) => findRun(facts, fn));
 }
 
 /** Tries the run of every function as one step. `fixed` has the slots of the fixed keys. */
 export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   d: WideLayout,
   runs: readonly (Run | undefined)[],
   fixed: ReadonlyMap<number, number>,
-): M {
+): Packed<M> {
   /** The fillers by the slots that they fill. */
   const fillers = new Map<string, { readonly slots: readonly (number | undefined)[]; readonly index: number }>();
   const slotsOf = (run: Run) => run.keys.map((key) => fixed.get(key));
@@ -225,26 +249,25 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   ];
   const call = (helper: number): NeutralInstr => ({ op: "call", funcIdx: firstFunction + helper });
   const globals = [...mod.globals];
-  const functions = mod.functions.map((fn, index): WasmFunction<NeutralInstr> => {
+  const { code } = mod;
+  const functions = mod.functions.map((fn, index) => {
     const run = runs[index];
     if (!run) return fn;
     const { start, end, receiver, keys, values, definitions } = run;
     const fill = globalGet(globals.push(fillGlobal(d, keys)) - 1);
-    const attempt: NeutralInstr[] = [
+    const general = code.add([...rowsBetween(start, end), get(receiver), fill, call(learner)]);
+    const list = code.add([
+      ...rowsBetween(code.start(fn.list), start),
       ...[get(receiver), ...values.flat(), fill, call(fillers.get(slotsOf(run).join())!.index)],
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [...definitions],
-        else: [...fn.body.slice(start, end), get(receiver), fill, call(learner)],
-      },
-    ];
-    return { ...fn, body: [...fn.body.slice(0, start), ...attempt, ...fn.body.slice(end)] };
+      { of: ifEmpty<NeutralInstr>([], []), nested: [code.add(definitions), general] } satisfies CodeEntry,
+      ...rowsBetween(end, code.end(fn.list)),
+    ]);
+    return { ...fn, list };
   });
   return {
     ...mod,
     types: [...mod.types, ...[...widths].map((width) => fillerType(d, width)), learnerType(d)],
     globals,
-    functions: [...functions, ...helpers],
+    functions: [...functions, ...helpers.map((fn) => packFunction(code, fn))],
   };
 }

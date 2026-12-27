@@ -26,6 +26,7 @@ import {
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { Import, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
 import {
   askedPosition,
@@ -34,6 +35,7 @@ import {
   contractPosition,
   defineFunction,
   ensureGlobal,
+  fillSlots,
   type HostFunction,
   importHostFunctions,
   openModule,
@@ -297,18 +299,6 @@ export const slotImports = (slots: number): readonly Pick<Import, "module" | "na
 export const DATE_SLOTS = 1;
 export const TIME_SLOTS = 3;
 
-/** Turns the imports of the open `module` from the one at `first` into functions of its own, which keep their indices. */
-function fillSlots(module: Module, first: number): void {
-  const slots = module.imports.splice(first).map(({ name, desc }): WasmFunction => {
-    if (desc.kind !== "func") throw new Error("host services: a slot is a function");
-    // Nobody asks: so no answer looks like one.
-    const body = signatureAt(module, desc.typeIdx).results.map((): Instr => ({ op: "f64.const", value: NaN }));
-    return { name, typeIdx: desc.typeIdx, locals: [], body, exported: false };
-  });
-  module.functions.unshift(...slots);
-  module.funcOrdinalToPosition = module.funcOrdinalToPosition.map((position) => position + slots.length);
-}
-
 /**
  * The finished `library`, whose functions call those at `called`, behind its {@link HOST_SLOTS}, and how many of these it
  * asks. Its instructions are used up.
@@ -361,9 +351,11 @@ function startBehind(module: Module, readClock: Instr[]): void {
 }
 
 /** `program` that traps where it asks its embedder: what depends on the answer cannot run while compiling. */
-export function trappingOnServices<M extends PhysicalModuleStorage>(program: M): M {
-  const module = { ...program, functions: [...program.functions] };
-  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of [...RUNNING_TIME, ...OTHER_SERVICES])
-    replaceBody(module, contractPosition(program, contract), bodyOnly(...whileCompiling));
-  return module;
+export function trappingOnServices(program: PackedStorage): PackedStorage {
+  const functions = [...program.functions];
+  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of [...RUNNING_TIME, ...OTHER_SERVICES]) {
+    const at = contractPosition(program, contract);
+    if (at !== undefined) functions[at] = { ...functions[at]!, locals: [], list: program.code.pack(whileCompiling) };
+  }
+  return { ...program, functions };
 }

@@ -1,17 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8055, #9494) A sequence whose beginning is repeated until it fills a range, by copies of what is written already. */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { i32Const, localGet, localSet, whileLoopInstrs } from "./emit-idioms.js";
-
-/** min(a, b) of two i32 values pushed by `a` and `b`. */
-export const minimum = (a: NeutralInstr[], b: NeutralInstr[]): NeutralInstr[] => [
-  ...a,
-  ...b,
-  ...a,
-  ...b,
-  { op: "i32.lt_s" },
-  { op: "select" },
-];
+import { i32Const, localGet, localSet, minimum, whileLoopInstrs } from "./emit-idioms.js";
 
 /**
  * The first `filled` elements (at least one, unless `total` is 0 or less) of the range of `total` elements in the

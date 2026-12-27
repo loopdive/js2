@@ -14,17 +14,16 @@ import {
   miss,
   block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { seek } from "../../../wasm/physical/code-columns.js";
-import { projectionRewriter } from "./closed-projection.js";
+import { type Packed, packFunction } from "../../../wasm/physical/packed-code.js";
+import { listRewriter, rowsBetween } from "../../../wasm/physical/packed-lists.js";
+import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { FIXED, type WideLayout } from "./wide-record-layout.js";
-import { setFixed } from "./wide-record-values.js";
 import type { PlacedAccess, PlacedKey } from "./wide-record-places.js";
 import { fixedKeysGlobal } from "./wide-record-shapes.js";
+import { setFixed } from "./wide-record-values.js";
 
 const [OBJECT, VALUE] = [0, 2];
 
@@ -32,7 +31,7 @@ const [OBJECT, VALUE] = [0, 2];
 function fixedAccess(
   d: WideLayout,
   { kind, withPlace }: PlacedAccess,
-  general: WasmFunction<NeutralInstr>,
+  { typeIdx }: { readonly typeIdx: number },
   fixed: number,
 ): WasmFunction<NeutralInstr> {
   // (object, key, place) or (object, key, value, place)
@@ -52,7 +51,7 @@ function fixedAccess(
       : [tee(arity), load, { op: "object.is_null" }, miss, ...setFixed(d, arity, fixed, get(VALUE)), n(1)];
   return {
     name: `__${kind}_fixed_field_${fixed}`,
-    typeIdx: general.typeIdx,
+    typeIdx,
     exported: false,
     locals: [
       kind === "read" ? { name: "value", type: { kind: "anyref" } } : { name: "record", type: nullableRef(d.record) },
@@ -85,14 +84,15 @@ export function chooseFixedKeys(
 
 /** Every access of a fixed key asks its field first. */
 export function useFixedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   d: WideLayout,
   accesses: readonly PlacedAccess[],
   keys: ReadonlyMap<number, PlacedKey>,
   fixed: ReadonlyMap<number, number>,
   list: number,
-): M {
-  const isCall = directCallMatcher(mod);
+): Packed<M> {
+  const { code } = mod;
+  const calls = rowCallMatcher(mod);
   const slots = new Map([...fixed].map(([key, slot]) => [keys.get(key)!.place, slot]));
   const added: WasmFunction<NeutralInstr>[] = [];
   const known = new Map<string, number>();
@@ -104,16 +104,20 @@ export function useFixedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
     added.push(fixedAccess(d, access, mod.functions[access.withPlace]!, slot));
     return mod.functions.length + added.length - 1;
   };
-  const calls = seek([], mod, { calls: accesses.map(({ withPlace }) => withPlace) });
-  const rewrite = projectionRewriter(calls, (ops, child) =>
-    ops.map((op, i) => {
-      const place = ops[i - 1];
-      const slot = place?.op === "global.get" ? slots.get(place.index) : undefined;
-      const access = slot === undefined ? undefined : accesses.find(({ withPlace }) => isCall(op, withPlace));
-      return access ? ({ ...op, funcIdx: accessOf(access, slot!) } as NeutralInstr) : rewriteChildren(op, child);
-    }),
+  const accessAt = (row: number) => accesses.find(({ withPlace }) => calls(row, withPlace));
+  const rewrite = listRewriter(
+    code,
+    (row) => accessAt(row) !== undefined,
+    (list, child) => {
+      const start = code.start(list);
+      return rowsBetween(start, code.end(list)).map((row) => {
+        const slot = row > start && code.is(row - 1, "global.get") ? slots.get(code.word(row - 1, 0)) : undefined;
+        const access = slot === undefined ? undefined : accessAt(row);
+        return access ? { of: row, first: accessOf(access, slot!) } : code.withNested(row, child);
+      });
+    },
   );
-  const functions = mod.functions.map((fn) => withBody(fn, rewrite(fn.body)));
+  const functions = mod.functions.map((fn) => ({ ...fn, list: rewrite(fn.list) }));
   const globals = mod.globals.map((global, i) => (i === list ? fixedKeysGlobal(d, [...fixed.keys()]) : global));
-  return { ...mod, globals, functions: [...functions, ...added] };
+  return { ...mod, globals, functions: [...functions, ...added.map((fn) => packFunction(code, fn))] };
 }

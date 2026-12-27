@@ -38,7 +38,7 @@ import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { localVarStores } from "../analysis/ast-scope.js";
 import { asksOnlyTruth, isStrictEqualityOperand } from "../analysis/condition-position.js";
 import { keyValues } from "../objects/key-values.js";
-import { isCompiledAhead, leavesBuiltIns } from "../realm-library/program-parts.js";
+import { isCompiledAhead, leavesBuiltIns, ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { makesRealms } from "./realm-entry.js";
 import { computedReadKey } from "./realm-member-writes.js";
 
@@ -123,6 +123,25 @@ export function prototypeRoutes(
     addKeys(file, places);
     return places;
   });
+}
+
+/** Why the program's own files change no method of a string, whatever their syntax says. */
+export interface OwnCode {
+  /** (#9262) The realm's built-ins are frozen before the program's own code runs. */
+  readonly freezesBuiltIns?: boolean;
+  /** (#10174) `ProgramObjectFacts.keepsStringMethods`: the flow follows values through computed keys and calls. */
+  readonly keepsStringMethods?: boolean;
+}
+
+/** (#8624) The places where a method of a string may change. The flow does not see code that is made of a text. */
+export function stringMethodRoutes(
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+  { freezesBuiltIns = false, keepsStringMethods = false }: OwnCode,
+): readonly ts.Node[] {
+  const isHarmless =
+    freezesBuiltIns || (keepsStringMethods && !ownSources(sourceFiles).some((file) => sourceRunsDynamicCode(file)));
+  return prototypeRoutes("String", isHarmless ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber);
 }
 
 /**
