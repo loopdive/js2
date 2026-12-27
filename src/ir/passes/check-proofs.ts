@@ -19,53 +19,60 @@ import {
   type IrInstrVecGet,
   type IrInstrVecSet,
   type IrValueId,
-  mapArray,
-  mapNestedBuffers,
 } from "../core/nodes.js";
 import { NOTHING, statementIf } from "../core/statements.js";
 import { asVal } from "../core/types.js";
-import { NewValues } from "./new-values.js";
+import { Op } from "../packed/codes.js";
+import type { BufferWriter } from "../packed/buffer-writer.js";
+import { rewriteInstructions } from "../packed/edits.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import { onPacked } from "../packed/reading.js";
+import { PackedNewValues } from "./new-values.js";
 
 type ElementAccess = IrInstrBufferGet | IrInstrBufferSet | IrInstrVecGet | IrInstrVecSet;
 
 /** Takes what `narrowIntegers` takes. */
 export function checkProofs(functions: readonly IrFunction[], program: ProgramRanges): readonly IrFunction[] {
-  return functions.map((fn) => (fn.asyncPlan ? fn : new ProofChecks(fn, program.rangesOf(fn)).apply()));
+  return functions.map((fn) => {
+    if (fn.asyncPlan) return fn;
+    const ranges = program.rangesOf(fn);
+    return onPacked(fn, (packed) => new ProofChecks(packed, ranges).run());
+  });
 }
 
 class ProofChecks {
-  private readonly added: NewValues;
+  private readonly added: PackedNewValues;
 
   constructor(
-    private readonly fn: IrFunction,
+    private readonly packed: PackedFunction,
     private readonly ranges: IntegerRanges,
   ) {
-    this.added = new NewValues(fn.valueCount);
+    this.added = new PackedNewValues(packed);
   }
 
-  apply(): IrFunction {
-    const blocks = mapArray(this.fn.blocks, (block) => ({ ...block, instrs: this.rewrite(block.instrs) }));
-    return { ...this.fn, blocks, valueCount: this.added.valueCount };
+  /** Answers whether anything is checked, which takes a new value each. */
+  run(): boolean {
+    const { packed } = this;
+    const before = packed.valueCount;
+    rewriteInstructions(packed, this.rewrite);
+    return packed.valueCount !== before;
   }
 
-  private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    for (const instr of buffer) {
-      if (skipsIndexTest(instr)) this.checkIndex(instr, out);
-      out.push(mapNestedBuffers(instr, this.rewrite));
-      if (instr.result !== null && instr.kind !== "const") this.checkRange(instr, instr.result, out);
-    }
-    return out;
+  private readonly rewrite = (row: number, out: BufferWriter): void => {
+    const instr = this.packed.sources[row]!;
+    if (skipsIndexTest(instr)) this.checkIndex(instr, out);
+    out.add(row);
+    if (instr.result !== null && instr.kind !== "const") this.checkRange(instr, instr.result, out);
   };
 
   /** The index names an element, and was an integer before it became an i32. */
-  private checkIndex(access: ElementAccess, out: IrInstr[]): void {
+  private checkIndex(access: ElementAccess, out: BufferWriter): void {
     const { added } = this;
     const { index } = access;
-    const def = this.ranges.defs.get(index);
-    if (def?.kind === "unary" && def.op === "i32.trunc_sat_f64_s") {
+    const number = this.ranges.defs.operandUnder(Op["i32.trunc_sat_f64_s"], index);
+    if (number !== undefined) {
       const whole = added.number({ kind: "unary", op: "f64.convert_i32_s", rand: index }, access, out);
-      this.trapUnless("f64.eq", def.rand, whole, access, out);
+      this.trapUnless("f64.eq", number, whole, access, out);
     }
     const length =
       "buffer" in access
@@ -74,7 +81,7 @@ class ProofChecks {
     this.trapUnless("i32.lt_u", index, length, access, out);
   }
 
-  private checkRange(instr: IrInstr, value: IrValueId, out: IrInstr[]): void {
+  private checkRange(instr: IrInstr, value: IrValueId, out: BufferWriter): void {
     const range = this.ranges.rangeOf(value);
     if (!range) return;
     const type = asVal(instr.resultType!)?.kind;
@@ -88,13 +95,13 @@ class ProofChecks {
     this.checkNumber(instr, number, range, out);
   }
 
-  private checkWord(instr: IrInstr, value: IrValueId, { min, max }: IntegerRange, out: IrInstr[]): void {
+  private checkWord(instr: IrInstr, value: IrValueId, { min, max }: IntegerRange, out: BufferWriter): void {
     this.trapUnless("i32.ge_s", value, this.added.constantWord(min, instr, out), instr, out);
     this.trapUnless("i32.le_s", value, this.added.constantWord(max, instr, out), instr, out);
   }
 
   /** A range holds integers without negative zero, whose inverse is -Infinity, but where nothing tells it from 0. */
-  private checkNumber(instr: IrInstr, value: IrValueId, { min, max }: IntegerRange, out: IrInstr[]): void {
+  private checkNumber(instr: IrInstr, value: IrValueId, { min, max }: IntegerRange, out: BufferWriter): void {
     const { added } = this;
     const constant = (number: number): IrValueId => added.constantNumber(number, instr, out);
     this.trapUnless("f64.ge", value, constant(min), instr, out);
@@ -106,7 +113,7 @@ class ProofChecks {
     this.trapUnless("f64.gt", inverse, constant(-Infinity), instr, out);
   }
 
-  private trapUnless(op: IrBinop, lhs: IrValueId, rhs: IrValueId, checked: IrInstr, out: IrInstr[]): void {
+  private trapUnless(op: IrBinop, lhs: IrValueId, rhs: IrValueId, checked: IrInstr, out: BufferWriter): void {
     const { site } = checked;
     const cond = this.added.word({ kind: "binary", op, lhs, rhs }, checked, out);
     const trap: IrInstr = { kind: "raw.wasm", ops: [{ op: "unreachable" }], stackDelta: 0, ...NOTHING, site };

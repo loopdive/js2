@@ -11,26 +11,23 @@
  * of a branch needs stays there. Cheap arithmetic is copied for what moves, and stays otherwise: engines move it on their
  * own, and in front of the loop each result would need a local.
  */
-import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js";
+import { writesMemory, type IrEffects } from "../analysis/effects.js";
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
-import { mayTrap, neverFails, receiverOf } from "../analysis/speculation.js";
+import { mayTrap, neverFails, receiverOf, type Definitions } from "../analysis/speculation.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
 import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
-import {
-  asValueId,
-  directUses,
-  flatMapArray,
-  forEachInstrDeep,
-  forEachNestedBuffer,
-  mapNestedBuffers,
-  type IrConst,
-  type IrFunction,
-  type IrInstr,
-  type IrValueId,
-} from "../core/nodes.js";
+import { asValueId, directUses, type IrConst, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { dropInstruction, rewriteInstructions } from "../packed/edits.js";
+import { Op } from "../packed/codes.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { conditionBuffer } from "../packed/places.js";
+import { onPacked, readingOf } from "../packed/reading.js";
+import { RowEffects } from "../packed/row-effects.js";
 import { renameDirectOperands } from "./inline-small.js";
 import { flattenChoice, reuseStringBounds } from "./read-flat-strings.js";
 
@@ -45,22 +42,28 @@ function zeroOf(type: IrType): IrConst {
 export function hoistInvariants(fn: IrFunction, nativeStrings = false): IrFunction {
   // Its locals live in its frame, and only those that the split into states has listed.
   if (suspendsFunction(fn)) return fn;
-  const effects = new Map<IrInstr, IrEffects>();
-  let { valueCount } = fn;
-  const freshValue = (): IrValueId => asValueId(valueCount++);
-  /** Inner loops first: what leaves one may leave the next one too. */
-  const visit = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => {
-      const visited = mapNestedBuffers(instr, visit);
-      if (!isIrLoop(visited)) return visited;
-      const loop = nativeStrings ? reuseStringBounds(visited, fn) : visited;
-      return new LoopInvariants(loop, effects, freshValue, nativeStrings).hoisted();
+  const reading = readingOf(fn);
+  const rows = reading.inOrder();
+  if (!rows.some((instr) => isIrLoop(reading.sources[instr]!))) return fn;
+  // Only the test of a string's bound, an unsigned comparison, needs the definitions of the whole function.
+  const definitions =
+    nativeStrings && rows.some((instr) => reading.operationOf(instr) === Op["i32.lt_u"])
+      ? definitionsOf(fn)
+      : undefined;
+  return onPacked(fn, (packed) => {
+    const effects = new RowEffects(packed);
+    let changed = false;
+    // Inner loops first: what leaves one may leave the next one too.
+    rewriteInstructions(packed, (instr, out) => {
+      const loop = packed.sources[instr]!;
+      if (isIrLoop(loop)) {
+        if (definitions && reuseStringBounds(packed, instr, definitions)) changed = true;
+        if (new LoopInvariants(packed, instr, loop, effects, nativeStrings).hoistTo(out)) changed = true;
+      }
+      out.add(instr);
     });
-  const blocks = fn.blocks.map((block) => {
-    const instrs = visit(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
+    return changed;
   });
-  return blocks.some((block, index) => block !== fn.blocks[index]) ? { ...fn, blocks, valueCount } : fn;
 }
 
 /** Operators that take several machine instructions, or a slow one. */
@@ -97,9 +100,15 @@ const needsFirstPass = ({ kind }: IrInstr): boolean =>
 
 class LoopInvariants {
   private readonly front: IrInstr[] = [];
-  private readonly moved = new Set<IrInstr>();
+  private readonly moved = new Set<number>();
   /** What defines each value of the loop, in program order. */
-  private readonly definitions = new Map<IrValueId, IrInstr>();
+  private readonly rows = new Map<IrValueId, number>();
+  private readonly definitions: Definitions = {
+    get: (value) => {
+      const row = this.rows.get(value);
+      return row === undefined ? undefined : this.packed.sources[row];
+    },
+  };
   /** The cheap results that are the same in every pass. */
   private readonly copyable = new Set<IrValueId>();
   /** The copies in front of the loop. */
@@ -117,46 +126,52 @@ class LoopInvariants {
   private firstTest: IrValueId | undefined;
 
   constructor(
+    private readonly packed: PackedFunction,
+    private readonly row: number,
     private readonly loop: IrLoop,
-    private readonly effects: Map<IrInstr, IrEffects>,
-    private readonly freshValue: () => IrValueId,
+    private readonly effects: RowEffects,
     private readonly nativeStrings: boolean,
   ) {
     this.scanning = nativeStrings && loop.kind === "for.loop" && !!loop.params?.length;
-    this.written = effectsOf(loop, effects);
-    forEachNestedBuffer(loop, (buffer) => {
-      for (const root of buffer)
-        forEachInstrDeep(root, (instr) => {
-          if (instr.result !== null) this.definitions.set(instr.result, instr);
-        });
-    });
+    this.written = effects.of(row);
+    packed.forEachBuffer(row, (first) =>
+      packed.forEach(first, (instr) => {
+        const result = packed.result[instr]!;
+        if (result !== NONE) this.rows.set(asValueId(result), instr);
+      }),
+    );
   }
 
-  hoisted(): readonly IrInstr[] {
-    const { loop } = this;
-    const [first, ...rest] =
-      loop.kind === "for.loop"
-        ? [loop.cond, loop.body, loop.update]
-        : loop.postCond
-          ? [loop.body, loop.cond]
-          : [loop.cond, loop.body];
-    this.collect(first);
+  /** Puts what moves at the end of `out`. Answers whether anything does. */
+  hoistTo(out: BufferWriter): boolean {
+    const { packed, loop } = this;
+    const condition = conditionBuffer(packed, this.row);
+    const end = packed.buffers[this.row]! + packed.bufferCount[this.row]!;
+    // The body runs in front of the condition.
+    const first = loop.kind === "while.loop" && loop.postCond ? condition + 1 : condition;
+    this.collect(packed.firsts[first]!);
     this.certain = false;
-    for (const buffer of rest) this.collect(buffer);
-    return this.moved.size > 0 ? [...this.front, mapNestedBuffers(loop, this.withoutMoved)] : [loop];
+    for (let buffer = condition; buffer < end; buffer++) if (buffer !== first) this.collect(packed.firsts[buffer]!);
+    if (this.moved.size === 0) return false;
+    for (const object of this.front) out.push(object);
+    packed.mapBuffers(this.row, this.withoutMoved);
+    this.effects.forget(this.row);
+    return true;
   }
 
-  private collect(buffer: readonly IrInstr[]): void {
-    for (const instr of buffer) {
-      if (instr.kind === "labeled.block") this.collect(instr.body);
+  private collect(first: number): void {
+    const { packed } = this;
+    for (let row = first; row !== NONE; row = packed.next[row]!) {
+      const instr = packed.sources[row]!;
+      if (instr.kind === "labeled.block") this.collect(packed.bufferOf(row, 0));
       else if (this.scanning && instr.kind === "if") {
         const join = flattenChoice(instr, this.definitions);
-        if (join && this.isInvariant(join)) this.move(join, instr);
-      } else if (this.isInvariant(instr)) {
+        if (join && this.isInvariant(join, row)) this.move(join, row);
+      } else if (this.isInvariant(instr, row)) {
         if (isCheap(instr, this.nativeStrings)) this.copyable.add(instr.result!);
-        else this.move(instr);
+        else this.move(instr, row);
       }
-      const own = effectsOf(instr, this.effects);
+      const own = this.effects.of(row);
       this.mayHaveLeft ||= own.control || own.throws;
       const canContinue = !this.mayHaveLeft && !writesMemory(own);
       this.certain &&= canContinue;
@@ -166,18 +181,19 @@ class LoopInvariants {
     }
   }
 
-  private isInvariant(instr: IrInstr): boolean {
+  /** Whether `instr`, which stands for what the loop has at `row`, answers the same in every pass. */
+  private isInvariant(instr: IrInstr, row: number): boolean {
     return (
       instr.result !== null &&
-      this.canLeaveLoop(instr) &&
+      this.canLeaveLoop(instr, row) &&
       directUses(instr).every((use) => {
-        const definition = this.definitions.get(use);
-        return !definition || this.copyable.has(use) || this.moved.has(definition);
+        const definition = this.rows.get(use);
+        return definition === undefined || this.copyable.has(use) || this.moved.has(definition);
       })
     );
   }
 
-  private canLeaveLoop(instr: IrInstr): boolean {
+  private canLeaveLoop(instr: IrInstr, row: number): boolean {
     // The native formatter takes an f64 and returns an immutable primitive. Its private cache is invisible to JS.
     // The same binding can be a host import outside standalone, where a call remains a full barrier.
     if (instr.kind === "call") {
@@ -194,7 +210,7 @@ class LoopInvariants {
     )
       return true;
     if (!this.mayRunEarly(instr)) return false;
-    const { reads, readSlots } = effectsOf(instr, this.effects);
+    const { reads, readSlots } = this.effects.of(row);
     const { writes, writeSlots, allSlots } = this.written;
     if (memoryOverlaps(writes, reads) || (readSlots.size > 0 && allSlots)) return false;
     for (const slot of readSlots) if (writeSlots.has(slot)) return false;
@@ -207,11 +223,11 @@ class LoopInvariants {
     return receiver !== undefined && (this.certain || this.present.has(receiver));
   }
 
-  private move(instr: IrInstr, original = instr): void {
+  private move(instr: IrInstr, row: number): void {
     const always = this.certain || !needsFirstPass(instr);
     const test = always ? undefined : this.testOfFirstPass();
     if (!always && test === undefined) return;
-    this.moved.add(original);
+    this.moved.add(row);
     this.copyOperands(instr);
     const early = renameDirectOperands(instr, this.copies);
     this.front.push(test === undefined ? early : this.onlyIf(test, early));
@@ -230,17 +246,19 @@ class LoopInvariants {
   }
 
   private copy(instr: IrInstr, copies: Map<IrValueId, IrValueId>): void {
-    const result = this.freshValue();
+    const result = asValueId(this.packed.newValue());
     this.front.push({ ...renameDirectOperands(instr, copies), result });
     copies.set(instr.result!, result);
   }
 
   /** The condition of the loop as its first pass finds it, unless that pass may end before the walk's instruction. */
   private testOfFirstPass(): IrValueId | undefined {
-    const { loop } = this;
+    const { loop, packed } = this;
     if (this.mayHaveLeft || (loop.kind === "while.loop" && loop.postCond)) return undefined;
     if (this.firstTest !== undefined) return this.firstTest;
-    const stays = loop.cond.filter((instr) => !this.moved.has(instr));
+    const stays: IrInstr[] = [];
+    for (let row = packed.firsts[conditionBuffer(packed, this.row)]!; row !== NONE; row = packed.next[row]!)
+      if (!this.moved.has(row)) stays.push(packed.sources[row]!);
     if (stays.some((instr) => !isCheap(instr, this.nativeStrings))) return undefined;
     const values = new Map(loop.params?.map(({ result }, index) => [result!, loop.inits![index]!]));
     for (const instr of stays) this.copy(instr, values);
@@ -248,7 +266,8 @@ class LoopInvariants {
   }
 
   private onlyIf(cond: IrValueId, instr: IrInstr): IrInstr {
-    const [thenValue, elseValue] = [this.freshValue(), this.freshValue()];
+    const thenValue = asValueId(this.packed.newValue());
+    const elseValue = asValueId(this.packed.newValue());
     const { result, resultType, site } = instr;
     return {
       kind: "if",
@@ -263,8 +282,22 @@ class LoopInvariants {
     };
   }
 
-  private readonly withoutMoved = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) =>
-      this.moved.has(instr) ? [] : instr.kind === "labeled.block" ? mapNestedBuffers(instr, this.withoutMoved) : instr,
-    );
+  /** The buffer that starts with `first` without what moves, which stands there or in a labeled block of it. */
+  private readonly withoutMoved = (first: number): number => {
+    const { packed } = this;
+    const out = new BufferWriter(packed);
+    for (let row = first; row !== NONE; ) {
+      const following = packed.next[row]!;
+      if (this.moved.has(row)) dropInstruction(packed, row, undefined);
+      else {
+        if (packed.sources[row]!.kind === "labeled.block") {
+          packed.mapBuffers(row, this.withoutMoved);
+          this.effects.forget(row);
+        }
+        out.add(row);
+      }
+      row = following;
+    }
+    return out.first;
+  };
 }

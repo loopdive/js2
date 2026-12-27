@@ -10,34 +10,25 @@
  * `a[i * n + k]`, the same in all four, is read once. `loop-dependence.ts` proves that the iterations are independent.
  */
 import { type JammableNest, jammableNest } from "../analysis/loop-dependence.js";
-import {
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrForLoop,
-  type IrSlotDef,
-  type IrValueId,
-} from "../nodes.js";
+import type { IrFunction, IrInstr, IrInstrForLoop, IrValueId } from "../nodes.js";
+import { changeFunction } from "../packed/edits.js";
+import type { PackedFunction } from "../packed/packed-function.js";
 import { groupIterations, groupLoop, IterationCopy } from "./iteration-groups.js";
 
 const COPIES = 4;
 
 export function unrollAndJam(fn: IrFunction): IrFunction {
-  const slots = [...(fn.slots ?? [])];
-  const grouped = groupIterations(fn, (loop, facts, fresh) => {
-    const nest = jammableNest(loop, COPIES, facts);
-    return nest && jam(loop, nest, slots, fresh);
-  });
-  return grouped === fn ? fn : { ...grouped, slots };
+  return groupIterations(fn, (loop, facts) => jammableNest(loop, COPIES, facts), jam);
 }
 
-/** The loop over full groups. It adds the slots it needs to `slots`. */
+/** The loop over full groups. It adds the slots it needs to `packed`. */
 function jam(
   outer: IrInstrForLoop,
   { counter, inner, ownSlots, varies }: JammableNest,
-  slots: IrSlotDef[],
   fresh: () => IrValueId,
+  packed: PackedFunction,
 ): IrInstrForLoop {
+  const slots = [...(packed.fn.slots ?? [])];
   const last = COPIES - 1;
   const copies = Array.from({ length: COPIES }, (_, copy) => {
     const ownSlot = new Map<number, number>();
@@ -48,6 +39,7 @@ function jam(
     }
     return new IterationCopy(counter, copy, fresh, ownSlot);
   });
+  changeFunction(packed, { slots });
 
   /** Instruction by instruction: a slot the copies share holds the right value for each of them. */
   const copyForAll = (buffer: readonly IrInstr[]): IrInstr[] =>
