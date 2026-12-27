@@ -11,7 +11,13 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type {
+  FuncTypeDef,
+  ProgramTextSlots,
+  StructTypeDef,
+  TypeDef,
+  WasmFunction,
+} from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
@@ -50,10 +56,9 @@ interface Pending {
   readonly make: number;
 }
 
-export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
-  { closureRoot, initializers, builtinTypes }: FunctionObjectSlots,
-): M {
+export function postponeFunctionObjects<
+  M extends PhysicalModuleStorage<NeutralInstr> & { readonly programTexts?: ProgramTextSlots },
+>(mod: M, { closureRoot, initializers, builtinTypes }: FunctionObjectSlots): M {
   const table = indexPhysicalTypes(mod.types).entries;
   const bag = (table[closureRoot]!.definition as StructTypeDef).fields[CLOSURE_BAG_FIELD_IDX]!.type;
   const types: TypeDef[] = [...mod.types];
@@ -68,13 +73,20 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
       exported: false,
     }) - 1;
 
+  const keeper = mod.programTexts?.keepSourceText;
+  const sourceInitializer = keeper === undefined ? undefined : physicalFunctionIndex(mod, keeper);
   const pending = initializers.map((index): Pending => {
     const fn = mod.functions[index]!;
     const [closure, ...held] = (table[fn.typeIdx]!.definition as FuncTypeDef).params;
     const type = addType({
       kind: "struct",
       name: "$PendingFunctionObject",
-      fields: held.map((value, i) => ({ name: `held${i}`, type: value, mutable: false })),
+      fields: held.map((value, i) => ({
+        name: `held${i}`,
+        type: value,
+        mutable: false,
+        ...(index === sourceInitializer && i === held.length - 1 && { keepsSourceText: true as const }),
+      })),
     });
     functions[index] = {
       ...fn,
