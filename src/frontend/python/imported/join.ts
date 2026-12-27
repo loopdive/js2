@@ -186,8 +186,8 @@ function entryBody(
   const body = code.bodyAfterStart(builder);
   code.atBorder(body, () => {
     const result = lower(body, args);
-    const [value] = resultTypes.map((wanted) => toJavaScript(builder, result, returns, wanted));
-    builder.emitEarlyReturn(value ?? null);
+    const [wanted] = resultTypes;
+    builder.emitEarlyReturn(wanted ? toJavaScript(builder, result, returns, wanted) : null);
   });
   builder.terminate({ kind: "unreachable" });
   return builder.finish();

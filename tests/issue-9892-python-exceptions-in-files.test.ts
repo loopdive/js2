@@ -102,6 +102,35 @@ print(grown(2 ** 30))
     expect(more).toEqual([]);
   });
 
+  it("tells the host of a limit once, and shows no report among what the program prints", async () => {
+    const main = `import { grown, hello, large } from "./limits.py";
+export function grow(n: number): number { return grown(n); }
+export function greet(): void { hello(); }
+export function trap(n: number): number { return large(n); }
+`;
+    const python = `def grown(n: int) -> int:
+    try:
+        print("before", end="")
+        return n * n
+    finally:
+        pass
+def hello() -> None:
+    print("hello")
+def large(n: int) -> int:
+    return len("abcdefgh" * n)
+`;
+    const files = { "main.ts": main, "limits.py": python };
+    const result = await compileMulti(files, "main.ts", { target, ir: true, deferTopLevelInit: true });
+    const lines: string[] = [];
+    const { exports } = await instantiateStandalone(result, { onStdout: (line) => void lines.push(line) });
+    const { grow, greet, trap } = exports as Record<string, (n?: number) => unknown>;
+    expect(() => grow!(2 ** 30)).toThrow("an int beyond");
+    greet!();
+    expect(() => grow!(2 ** 30)).toThrow("an int beyond");
+    expect(() => trap!(2e8)).toThrow(WebAssembly.RuntimeError);
+    expect(lines).toEqual(["before", "hello", "before"]);
+  });
+
   it("is refused where TypeScript's code can throw inside of it", async () => {
     const files = {
       "main.py": "from other import f\ntry:\n    f()\nexcept ValueError:\n    pass\n",

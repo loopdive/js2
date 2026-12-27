@@ -175,7 +175,8 @@ code and no fields of its own, no second base, and is no type for an annotation.
 
 A file that TypeScript imports can handle exceptions too ([#9892](../../../plan/issues/9892-python-standard-modules-in-the-playground.md)); one that
 nothing in Python handles becomes an `Error`. Only a file that imports from another one cannot use `try` yet: what the
-other language throws is no object of ours. What takes, returns or holds a tuple, an iterator or a value
+other language throws is no object of ours. In a file with `try`, a limit of this frontend, such as an `int` beyond
+2**53 - 1, ends the program, and TypeScript cannot catch it; without `try` it is an `Error` like others. What takes, returns or holds a tuple, an iterator or a value
 like `int | None` or `int | str`, a dictionary, a set or a list of `bool` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## A Python file as a program

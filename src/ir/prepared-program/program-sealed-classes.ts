@@ -129,7 +129,7 @@ export function reserveSealedClasses(
     return index;
   };
   const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? (empty ??= reserveEmpty());
-  // Signatures ask before the bodies are filled, which is too late for a new type.
+  // Without any class, a signature can be the first to ask, which is too late for a new type; else a field is.
   if (!shapes.length && hasReferences(functions)) empty = reserveEmpty();
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;

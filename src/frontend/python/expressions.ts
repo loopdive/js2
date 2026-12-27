@@ -17,7 +17,11 @@ import { type Token, tokenize, unescaped } from "./tokens.js";
 const ARITHMETIC: readonly ReadonlySet<string>[] = ["|", "^", "&", "<< >>", "+ -", "* / // % @"].map(
   (operators) => new Set(operators.split(" ")),
 );
-const SIGNS = { "-": "negate", "+": "plus", "~": "invert" } as const;
+const SIGNS = [
+  ["-", "negate"],
+  ["+", "plus"],
+  ["~", "invert"],
+] as const;
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<", "<=", ">", ">=", "is", "in", "not"]);
 const KEYWORDS: ReadonlySet<string> = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield True False None".split(
@@ -165,6 +169,7 @@ export class ExpressionParser {
     let only: Parameter["only"];
     this.listUntil(close, () => {
       const { token } = this;
+      if (parameters.at(-1)?.rest === "**") refuse("arguments cannot follow var-keyword argument", token);
       if (this.accept("/")) {
         if (!parameters.length || only || parameters.some((each) => each.only))
           refuse("'/' is not possible here", token);
@@ -176,6 +181,7 @@ export class ExpressionParser {
         only = "keyword";
       } else {
         const parameter = item();
+        if (only && parameter.rest === "*") refuse("* argument may appear only once", token);
         parameters.push(only && !parameter.rest ? { ...parameter, only } : parameter);
         if (parameter.rest === "*") only = "keyword";
       }
@@ -248,8 +254,7 @@ export class ExpressionParser {
 
   private sign(): Expression {
     const { position } = this.token;
-    for (const sign of ["-", "+", "~"] as const)
-      if (this.accept(sign)) return { kind: SIGNS[sign], operand: this.sign(), position };
+    for (const [sign, kind] of SIGNS) if (this.accept(sign)) return { kind, operand: this.sign(), position };
     const base = this.postfix();
     // The exponent takes a sign of its own, and `**` groups to the right.
     return this.accept("**")

@@ -2020,7 +2020,7 @@ export class IrFunctionBuilder {
     return buffer;
   }
 
-  /** Run `emit` for what it answers alone: neither its instructions nor their allocation sites stay (#9669). */
+  /** Run `emit` for what it answers alone: its slots stay, its instructions and allocation sites do not (#9669). */
   dryRun<T>(emit: () => T): T {
     const { allocRegistry } = this;
     this.allocRegistry = undefined;
