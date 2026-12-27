@@ -5,7 +5,7 @@ import type ts from "typescript";
 import { decoratorsOf } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
-import { From, join, type Known, NONE, OBJECT, objectsOf, only, open, openPart, UNDEFINED } from "./known.js";
+import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
 import type { Key } from "./objects.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
@@ -29,13 +29,6 @@ export class Definitions {
     this.#places.set(this.evaluation.flow.contexts.copy(node, node), this.evaluation.place);
   }
 
-  /** What callers pass for the parameter, one of them outside the file. That one may omit what its type does not ask for. */
-  #fromOutside(parameter: ts.ParameterDeclaration, given: Known): Known {
-    const passed = this.evaluation.refine(parameter.name, openPart(given));
-    const mayBeOmitted = parameter.questionToken ?? parameter.initializer ?? passed.open;
-    return join({ types: given.types }, passed, mayBeOmitted ? UNDEFINED : NONE);
-  }
-
   body(fn: FunctionNode): void {
     const { clock, contexts, functions } = this.evaluation.flow;
     const { statement } = this.evaluation.statements;
@@ -45,10 +38,9 @@ export class Definitions {
     this.evaluation.within({ ...around, fn: activation, own }, () => {
       fn.parameters.forEach((parameter, index) => {
         const passed = activation.parameters[index]!;
-        const given = this.evaluation.names.isAliased(fn)
+        const value = this.evaluation.names.isAliased(fn)
           ? join(passed, this.evaluation.flow.elements(only(activation.all), fn))
           : passed;
-        const value = given.open?.from === From.given ? this.#fromOutside(parameter, given) : given;
         this.evaluation.stores.assign(parameter.name, this.evaluation.stores.orDefault(value, parameter.initializer));
         // In sloppy code a store in a parameter shows in `arguments`.
         const held = !this.evaluation.flow.isStrict(fn) && this.evaluation.names.declared(parameter);

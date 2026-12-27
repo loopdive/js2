@@ -93,6 +93,33 @@ describe.each(["standalone", "linear"] as const)("#9910 exports of TypeScript fi
     ]);
   });
 
+  it("do not take what the program passes on for what JavaScript passes", { timeout: 120_000 }, async () => {
+    const { api } = await load(
+      `let last: any = 0;
+       export function keep(x: number): number { last = x; return 1; }
+       export function pass(x: any): number { return keep(x); }
+       export function seen(): number { return last; }`,
+      target,
+    );
+    expect([api.pass!("abc"), api.seen!()]).toEqual([1, "abc"]);
+  });
+
+  it("see what a namespace and a store add to an object", { timeout: 120_000 }, async () => {
+    const { api } = await load(
+      {
+        "./main.ts": `import { Size } from "./size"; import * as all from "./size";
+          class Vector { x = 1; }
+          namespace Vector { export const dimensions = 3; }
+          (all.Size as any).Small = "s";
+          export function dimensions(): number { return Vector.dimensions; }
+          export function small(): number { return Size.Small; }`,
+        "./size.ts": `export enum Size { Small = 1, Large = 4 }`,
+      },
+      target,
+    );
+    expect([api.dimensions!(), api.small!()]).toEqual([3, "s"]);
+  });
+
   it("know the enums of other modules", { timeout: 120_000 }, async () => {
     const { api, bytes } = await load(
       {

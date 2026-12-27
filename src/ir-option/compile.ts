@@ -143,14 +143,13 @@ const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
 function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
   const { entryFile, checker } = ast;
-  const types = exportTypes(ast);
   const isJavaScript = !isTypeScriptName(entryFile.fileName);
-  const targets = callableExports(entryFile, checker, isJavaScript, undefined, types.typesOf).map((target, index) => ({
-    ...target,
-    localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
-  }));
-  if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
-  return targets.map((target) => ({ ...target, ...types.doubtsAbout(target) }));
+  const targets = callableExports(entryFile, checker, isJavaScript, undefined, exportTypes(ast)).map(
+    (target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }),
+  );
+  if (hasBridge(options)) return targets;
+  // Nothing carries another value to JavaScript there.
+  return targets.filter(takesOnlyNumbers).map((target) => ({ ...target, mayAnswerOther: false }));
 }
 
 const declarationOf = (symbol: ts.Symbol, { entryFile }: MultiTypedAST): ts.Node =>

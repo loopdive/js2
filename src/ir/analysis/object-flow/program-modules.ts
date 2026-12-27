@@ -63,7 +63,7 @@ export function programModules(
     const resolution = exports.importBinding(binding);
     return resolution !== undefined && isResolvedBinding(resolution) ? resolution : undefined;
   };
-  /** (#9910) An `enum` holds nothing that the analysis follows: it takes a member for unknown. */
+  /** (#9910) An `enum` is no reason to give up: what its members hold counts as unknown, unless the caller proves it. */
   const isEnum = (symbol: ts.Symbol | undefined): boolean =>
     symbol !== undefined && ((aliasedSymbol(checker, symbol)?.flags ?? 0) & api.SymbolFlags.Enum) !== 0;
   /** Marks all exports of the module as handed out; false where one of them is not known. */

@@ -99,11 +99,15 @@ export function scalarOf(type: ts.Type, optional = false): Scalar | undefined {
   return every(ts.TypeFlags.VoidLike) ? "void" : undefined;
 }
 
+export type ResultDoubts = Pick<BridgedExport, "mayAnswerOther" | "mayBeAbsent">;
+
 /** What an exported function takes and returns. */
 export interface ExportedFunction {
   readonly signatures: readonly ts.Signature[];
   readonly typeOf: (parameter: ts.Symbol) => ts.Type;
   readonly resultOf: (signature: ts.Signature) => ts.Type;
+  /** What the result may be besides. */
+  readonly doubtsOf?: (signature: ts.Signature) => ResultDoubts;
 }
 
 /** What an export is as a function; without signatures where it is none. */
@@ -237,6 +241,7 @@ export function callableExports(
       unaided: isExport && types.every(crossesUnaided),
       ...describeCall(fn, oracle, js, localName === undefined ? undefined : claims?.get(localName)),
       result: resultTypedArray(checker, resultOf(signatures[0]!)) ?? "any",
+      ...fn.doubtsOf?.(signatures[0]!),
     });
   }
   return exports;

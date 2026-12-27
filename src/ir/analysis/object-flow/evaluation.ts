@@ -92,7 +92,7 @@ export class Evaluation {
     private readonly modules: ProgramModules,
     private readonly checker: ts.TypeChecker,
     /** Narrows what flows to `node` to what the compiler proves. */
-    readonly refine: (node: ts.Node, value: Known) => Known,
+    private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
     private readonly isScript: boolean,
     /** A key counts as known only where the source spells it. */
@@ -101,7 +101,7 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
-    this.flow = new ProgramFlow(entry, modules.sources, this.valueOf, keysAt, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules.sources, this.valueOf, keysAt, refine, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);

@@ -43,12 +43,6 @@ import { isFunction } from "./source-index.js";
 
 const fromOutside = (at: ts.Node): Known => open("value from outside the file", at, From.given);
 
-/** A call from outside with any values. Which parameters it may leave out, the definition of the function says. */
-const argumentsOf = ({ origin: { at } }: AbstractObject, any: Known): Arguments => ({
-  listed: typeof at === "object" && isFunction(at) ? at.parameters.map(() => any) : [],
-  more: any,
-});
-
 /**
  * What the language looks up by name on objects that it did not get for that purpose, such as `Object.prototype`. Any
  * other property that a file adds to a built-in object, as in `Object.prototype.inheritsFrom = …`, only the file reads.
@@ -96,6 +90,7 @@ export class Outside {
   constructor(
     private readonly flow: ProgramFlow,
     private readonly source: ts.SourceFile,
+    private readonly refine: (node: ts.Node, value: Known) => Known,
   ) {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
@@ -257,9 +252,19 @@ export class Outside {
       this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
     });
     runEach(this.#exported, (object) =>
-      this.handOut(object.code!.call(UNDEFINED, argumentsOf(object, this.anything), this.source)),
+      this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.anything), this.source)),
     );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
+  }
+
+  /** What code outside the file passes to the function: values of the types that are proven for its parameters, or any. */
+  #argumentsFor({ origin: { at } }: AbstractObject, any: Known): Arguments {
+    const passed = (parameter: ts.ParameterDeclaration): Known => {
+      const value = this.refine(parameter.name, any);
+      const mayBeOmitted = parameter.questionToken ?? parameter.initializer ?? value.open;
+      return mayBeOmitted ? join(value, UNDEFINED) : value;
+    };
+    return { listed: typeof at === "object" && isFunction(at) ? at.parameters.map(passed) : [], more: any };
   }
 
   #runAccessors(object: AbstractObject): void {
@@ -278,7 +283,7 @@ export class Outside {
     const { code, origin } = object;
     if (!code) return;
     const any = this.given(fromOutside(typeof origin.at === "string" ? this.source : origin.at));
-    const args = argumentsOf(object, any);
+    const args = this.#argumentsFor(object, any);
     const isConstructor = this.#isConstructor(object);
     if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
     if (isConstructor && !self.open) return;
