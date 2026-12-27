@@ -4,10 +4,10 @@
  * goes by the source: the element of a typed array makes a number of any sum. The lowering has that number as a dynamic
  * value where the array is an object of the realm.
  */
-import { checkerOracleOf } from "../../checker/oracle.js";
 import { takesProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 import { asVal, type IrType, type IrValueId } from "../nodes.js";
 
 /** `value` as `target`, a variable of `type`, takes it. */
