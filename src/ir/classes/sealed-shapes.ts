@@ -174,6 +174,10 @@ interface Target {
   shape(): StructShape;
 }
 
+/** `parentId`: the unit of the first constructor. */
+export const headerShape = (parentId: IrUnitId): IrClassShape =>
+  shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [HEADER]);
+
 /** The shapes of the sealed constructors, of which there is at least one. */
 export function sealedShapes(
   facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
@@ -184,9 +188,7 @@ export function sealedShapes(
     arrays: { exist },
   } = facts;
   const parentId = unitOf(constructors[0]!);
-  const header = shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [
-    HEADER,
-  ]);
+  const header = headerShape(parentId);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
   const growingArrays = {
     number: growingArrayShape(arrayId(0), ELEMENT_TYPES.number, header),

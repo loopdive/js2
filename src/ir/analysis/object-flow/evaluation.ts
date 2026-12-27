@@ -193,7 +193,7 @@ export class Evaluation {
   /** The keys an expression can spell: none while no value reaches it. */
   keysOf(node: ts.Expression): readonly Key[] {
     const value = this.expression(node);
-    this.flow.conversions.add(value);
+    this.flow.conversions.addOperands(value);
     return this.#keys(node, value);
   }
 
@@ -269,7 +269,7 @@ export class Evaluation {
       return this.flow.builtIns.array(node, ...listed, more ?? NONE);
     }
     if (api.isTemplateExpression(node)) {
-      for (const { expression } of node.templateSpans) this.flow.conversions.add(this.expression(expression));
+      for (const { expression } of node.templateSpans) this.flow.conversions.addOperands(this.expression(expression));
       return STRING;
     }
     if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
@@ -438,8 +438,7 @@ export class Evaluation {
     const b = this.expression(right);
     if (holds !== undefined) return b;
     if (kind === api.SyntaxKind.CommaToken) return b;
-    if (kind === api.SyntaxKind.PlusToken) this.flow.conversions.addAddends(join(a, b));
-    else if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
+    if (convertsOperands(node, a, b)) this.flow.conversions.addOperands(join(a, b));
     if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
     if (kind === api.SyntaxKind.InstanceOfKeyword) {
       this.read(b, ["prototype"], node);
@@ -464,7 +463,7 @@ export class Evaluation {
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {
     const value = this.expression(node.operand);
     if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
-    this.flow.conversions.add(value);
+    this.flow.conversions.addOperands(value);
     if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
     if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
     if (isNegativeInt32(node)) return INT32;

@@ -8,6 +8,7 @@
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
 import {
   From,
   isPrimitive,
@@ -64,6 +65,16 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
   ),
   ..."getPrototypeOf isExtensible ownKeys preventExtensions setPrototypeOf".split(" "),
 ]);
+
+/** Whether the compiled function gets a number for every parameter, whatever the caller passes. */
+const takesOnlyNumbers = ({ code, origin: { at } }: AbstractObject): boolean =>
+  code !== undefined &&
+  typeof at !== "string" &&
+  api.isFunctionDeclaration(at) &&
+  at.parameters.every(
+    ({ type, dotDotDotToken, questionToken, initializer }) =>
+      type?.kind === api.SyntaxKind.NumberKeyword && !dotDotDotToken && !questionToken && !initializer,
+  );
 
 export class Outside {
   readonly anything: Known;
@@ -149,6 +160,14 @@ export class Outside {
     const functions = only(...objectsOf(argumentsFrom(args, 0)).filter(({ code }) => code !== undefined));
     this.handOut(functions, this.flow.audit ? join(this.anything, UNDEFINED) : this.anything);
     this.flow.thrown.add(open("error from outside the file", this.source, From.given));
+  }
+
+  /**
+   * (#10199) Whether code outside the file can hand an object to it, as one that it caught. A program that only exports
+   * functions of numbers gets none.
+   */
+  get canHandIn(): boolean {
+    return this.#isCalled || this.#handedOut.size > 0 || ![...this.#exported].every(takesOnlyNumbers);
   }
 
   /** What the file does to an object that it does not know, as the global one can be, shows in this one. */

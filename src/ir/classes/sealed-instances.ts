@@ -155,6 +155,8 @@ export interface SealedSites {
   readonly call: SealedCallLowering;
   readonly addend: SealedAddendLowering;
   member(access: ts.Node): MemberSite | undefined;
+  /** (#10199) Whether `receiver` is a struct, where the call also reaches values with a built-in method. */
+  isStructInCall(call: ts.CallExpression, builder: IrFunctionBuilder, receiver: IrValueId): IrValueId | undefined;
   /** (#9115) The array that `expr` makes, where it is a proven one. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
   /** (#9848) The elements that the loop reads of `iterated`, where that is a proven array. */
@@ -227,6 +229,8 @@ export function sealedSites(
       if (array) return new ProvenArrayMember(node, array, shapes);
       return facts.indexed.has(node) ? new IndexedInstance(shapes.header) : undefined;
     },
+    isStructInCall: (call, builder, receiver) =>
+      facts.mixedCalls.has(call) ? isInstance(builder, receiver, shapes.header) : undefined,
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
       return array && makeProvenArray(builder, expr, array, shapes, source);

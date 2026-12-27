@@ -36,7 +36,7 @@ import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
 import type { SealedHomes } from "./sealed-members.js";
-import { sealedShapes } from "./sealed-shapes.js";
+import { headerShape, sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
@@ -132,6 +132,22 @@ export function programObjectFacts(
   };
 }
 
+/** The unit of the constructor, or the one around the literal. */
+const unitOfMaker =
+  (identity: IrPlanningIdentityContext) =>
+  ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
+    const unit = isLiteral
+      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
+      : codeOf(declaration);
+    return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
+  };
+
+/** (#10199) `LegalizationProgram.convertedStructs`. */
+export const convertedStructs = (
+  { constructors, convertsStructs }: SealedFacts,
+  identity: IrPlanningIdentityContext,
+): IrClassShape | undefined => (convertsStructs ? headerShape(unitOfMaker(identity)(constructors[0]!)) : undefined);
+
 /** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */
 export function prepareSealedProgram(
   facts: SealedFacts,
@@ -142,13 +158,7 @@ export function prepareSealedProgram(
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   const isOperator = (call: ts.CallExpression): boolean =>
     realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
-  /** The unit of the constructor, or the one around the literal. */
-  const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = isLiteral
-      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
-      : codeOf(declaration);
-    return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
-  };
+  const unitOf = unitOfMaker(identity);
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {

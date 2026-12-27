@@ -29,6 +29,7 @@
  */
 import type { RealmNeeds } from "../analysis/object-flow/realm-needs.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
+import { convertedStructs } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
@@ -783,6 +784,9 @@ function declarationReceivers(
   };
 }
 
+/** The shared function that a property read starts with, and the functions that call it. */
+const sharedReadBase = (id: IrFunctionIdentity) => ({ ref: irUnitFuncRef(id), usedBy: new WeakSet<IrFunction>() });
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -822,13 +826,13 @@ export function programDynamicContracts(
     readonly numberFormatOwner: IrSourceId;
     readonly sharedFunctionInitializer?: IrUnitId;
     readonly sharedFunctionFallback?: IrUnitId;
-    readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
+    readonly identity: IrPlanningIdentityContext;
     readonly propertyReadBase?: IrFunctionIdentity;
     /** (#9218) `LegalizationProgram.realmCode`. */
     readonly realmCode?: IrFuncRef;
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
-    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "bodies">;
+    readonly sealedFacts?: SealedFacts;
     /** (#9999) The same of what the program needs of the realm. */
     readonly needs?: RealmNeeds;
   },
@@ -965,10 +969,7 @@ export function programDynamicContracts(
   // (#8720) The realm's caller exists only where module-init installs it.
   const builtinCaller =
     costs.valueCallsReachBuiltins && startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file));
-  const readBase =
-    propertyReadBase && nativeDynamicLane(policy)
-      ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
-      : undefined;
+  const readBase = propertyReadBase && nativeDynamicLane(policy) ? sharedReadBase(propertyReadBase) : undefined;
   const codeStrictness = boundCodeStrictness(
     input.codeStrictness,
     functionObjects && objects.functions,
@@ -995,6 +996,7 @@ export function programDynamicContracts(
       omitsFunctionSource: input.omitsFunctionSource,
       makesRealms: makesRealms(sourceFiles),
       realmCode,
+      convertedStructs: sealedFacts && convertedStructs(sealedFacts, identity),
       guardsKeys: input.guardsKeys,
       freezesBuiltIns: input.freezesBuiltIns || libraryFreezesBuiltIns(sourceFiles),
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).

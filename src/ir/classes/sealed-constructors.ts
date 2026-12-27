@@ -199,7 +199,7 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
 
 /** The settled prototypes where no instance has its own property under `key`, and no accessor runs. */
 const prototypesWith = (instance: AbstractObject, key: string): readonly AbstractObject[] | undefined =>
-  fieldNames(instance)!.includes(key) || isBesideFields(instance, key) || instance.runsCode(key)
+  fieldNames(instance)?.includes(key) !== false || isBesideFields(instance, key) || instance.runsCode(key)
     ? undefined
     : settledPrototypes(instance, key);
 
@@ -208,7 +208,7 @@ export const keepsInherited = (instance: AbstractObject, key: string): boolean =
   prototypesWith(instance, key)?.every((each) => !each.offers(key) || each.lastStore(key) < instance.born) === true;
 
 /** What every instance finds under a key that is kept, or undefined where it is not. */
-function inheritedValue(instance: AbstractObject, key: string, known: KnownTypes): Known | undefined {
+export function inheritedValue(instance: AbstractObject, key: string, known: KnownTypes): Known | undefined {
   if (keepsInherited(instance, key)) return valueWhenBorn(instance, key, known);
   const later = valueFromLater(instance, key);
   return later && join(only(later), UNDEFINED);

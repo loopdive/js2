@@ -8,7 +8,7 @@ import type { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
-import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { isBesideFields, type SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
@@ -20,6 +20,28 @@ import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed } from "./sealed-values.js";
 
 const VALUE_OF = "Object.prototype.valueOf";
+/** The conversion methods that do not look into the object they get. */
+const BUILT_IN: ReadonlySet<unknown> = new Set([VALUE_OF, "Object.prototype.toString"]);
+
+/** Whether neither the instance nor a prototype can have a `Symbol.toPrimitive`. */
+const hasNoSymbol = (instance: AbstractObject): boolean =>
+  [...instance.chain()].every((above) => above.namesBesideElements()?.includes(SYMBOL) === false);
+
+/**
+ * (#10199) Whether a conversion finds its methods from the prototype on (`program/sealed-method-holder.ts`): the
+ * instance has none of its own, and no built-in one reads the properties of the instance.
+ */
+export function convertsByPrototype(instance: AbstractObject, { flow }: KnownTypes): boolean {
+  const own = instance.names();
+  const isInherited = (name: string): boolean => {
+    const { types, open } = flow.read(only(instance), name, instance.origin.at as ts.Node);
+    const isKnown = [...types].every(
+      (type) => typeof type === "string" || !type.isBuiltIn || BUILT_IN.has(type.origin.at),
+    );
+    return isKnown && !open && !own?.includes(name) && !isBesideFields(instance, name);
+  };
+  return hasNoSymbol(instance) && ["toString", "valueOf"].every(isInherited);
+}
 
 /** Whether `+` on the instance runs one known function, which has a body for direct calls and gives a primitive. */
 export function hasDirectText(
@@ -33,7 +55,7 @@ export function hasDirectText(
   const isPlain =
     !converter.open &&
     [...converter.types].every((type) => typeof type === "object" && type.origin.at === VALUE_OF) &&
-    [...instance.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+    hasNoSymbol(instance);
   const text =
     isPlain && keepsInherited(instance, "toString") && functionOf(valueWhenBorn(instance, "toString", known));
   if (!text) return false;

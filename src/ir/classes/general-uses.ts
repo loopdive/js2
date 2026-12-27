@@ -9,11 +9,12 @@ import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isPrimitive, join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
+import { isNullish, isPrimitive, join, type Known, objectsOf, only, onlyHolds } from "../analysis/object-flow/known.js";
 import { type AbstractObject, isIndex, SYMBOL } from "../analysis/object-flow/objects.js";
 import { partKey, spelledName, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
+import { inheritedValue } from "./sealed-constructors.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -69,18 +70,18 @@ function hasInnerPattern(pattern: ts.Expression): boolean {
 
 export interface GeneralUses {
   has(object: AbstractObject): boolean;
-  /** Whether it is an instance or the object of a literal that `+` converts, which `has` does not count. */
-  isAddend(object: AbstractObject): boolean;
+  /** Whether it is an instance or the object of a literal that an operator, a key or a template converts: `has` does not count that. */
+  isOperand(object: AbstractObject): boolean;
 }
 
 export function generalUses(known: KnownTypes, privateNames: Pick<PrivateNames, "isFixed">): GeneralUses {
   const uses = new Uses(known, privateNames);
   uses.ofObjects();
   for (const source of known.sources) uses.visit(source);
-  const { addends } = known.flow.conversions;
+  const converted = known.flow.conversions.becomeText();
   return {
     has: (object) => uses.areAll || uses.found.has(object),
-    isAddend: (object) => addends.has(object),
+    isOperand: (object) => converted.has(object),
   };
 }
 
@@ -90,11 +91,30 @@ const canBeSealed = (object: AbstractObject, flow: KnownTypes["flow"]): boolean 
 
 /** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
 export function comparesPrototypes({ types, open }: Known, { flow }: KnownTypes): boolean {
+  // (#10199) No store makes a `Symbol.hasInstance`, since `Function.prototype` has one that is read-only. A definition does,
+  // and one whose key is not spelled counts as one of every property.
+  const isUndefined = (object: AbstractObject): boolean =>
+    !object.isFixed(SYMBOL) && onlyHolds(object.own(SYMBOL), isNullish);
+  const hasNoTest = (above: AbstractObject): boolean =>
+    above.isBuiltIn
+      ? [above, ...flow.outside.alsoIn(above)].every(isUndefined)
+      : above.names()?.includes(SYMBOL) === false;
   const isPlain = (object: AbstractObject): boolean =>
-    (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
-    [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+    (object.isBuiltIn || flow.madeWith(object, "function") === object) && [...object.chain()].every(hasNoTest);
   return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
 }
+
+/**
+ * (#10199) Whether code can hold the call twice, for structs and for what has a built-in method: its arguments run no
+ * code and make nothing.
+ */
+const canStandTwice = (call: ts.Node): boolean =>
+  api.isCallExpression(call) &&
+  !api.isOptionalChain(call) &&
+  call.arguments.every((argument) => api.isIdentifier(argument) || api.isLiteralExpression(argument));
+
+/** Whether the call reaches functions of the language, or ones that the file does not show. */
+export const mayCallBuiltIn = (called: Known): boolean => called.open !== undefined || pathsOf(called).length > 0;
 
 class Uses {
   readonly found = new Set<AbstractObject>();
@@ -172,6 +192,17 @@ class Uses {
       this.#add(value);
   }
 
+  /** (#10199) Those of the receivers that do not find a function of the file as their method. */
+  #givenToBuiltIn(callee: Access, receivers: Known): Known {
+    const key = spelledKey(callee);
+    if (key === undefined || !canStandTwice(callee.parent)) return receivers;
+    const isGiven = (object: AbstractObject): boolean => {
+      const method = inheritedValue(object, key, this.known) ?? this.known.flow.read(only(object), key, callee);
+      return mayCallBuiltIn(method);
+    };
+    return only(...objectsOf(receivers).filter(isGiven));
+  }
+
   #call(node: ts.CallExpression | ts.NewExpression): void {
     const callee = skipOuterExpressions(node.expression);
     const args = (node.arguments ?? []).map((argument) =>
@@ -180,10 +211,10 @@ class Uses {
     if (callee.kind === api.SyntaxKind.ImportKeyword) args.forEach((value) => this.#add(value));
     const called = this.known.expression(callee);
     const paths = pathsOf(called);
-    if (paths.length === 0 && !called.open) return;
+    if (!mayCallBuiltIn(called)) return;
     const self = api.isPropertyAccessExpression(callee) || api.isElementAccessExpression(callee);
     const receiver = self ? this.known.expression(callee.expression) : only();
-    this.#add(receiver);
+    this.#add(self ? this.#givenToBuiltIn(callee, receiver) : receiver);
     // What a built-in calls back gets values that no expression has.
     this.areAll ||= args.some(looksInto) || (paths.includes("Function.prototype.bind") && looksInto(receiver));
     const isPassedOn = paths.some((path) => CALL_OR_APPLY.test(path)) && pathsOf(receiver).length > 0;

@@ -17,15 +17,15 @@ import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/o
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
-import { generalUses, spelledKey } from "./general-uses.js";
+import { generalUses, mayCallBuiltIn, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
-import { hasDirectText } from "./sealed-addends.js";
+import { convertsByPrototype, hasDirectText } from "./sealed-addends.js";
 import { codeOf, fieldKey, type SealedCallable, sealedCallables, type SealedFunction } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
-import { type Access, type Places, placesIn } from "./sealed-places.js";
+import { isAccess, type Access, type Places, placesIn } from "./sealed-places.js";
 import { PrivateNames } from "./sealed-private-names.js";
 
 export type Running = ReadonlyMap<SealedConstructor, SealedCallable>;
@@ -91,6 +91,8 @@ export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   /** (#10187) The accesses of elements that instances reach (`indexed-instances.ts`). */
   readonly indexed: ReadonlySet<ts.Node>;
+  /** (#10199) The method calls that instances reach, and other values that can have a built-in method there. */
+  readonly mixedCalls: ReadonlySet<ts.CallExpression>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
   /** (#9433) The object literals that make a struct. */
   readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
@@ -126,6 +128,8 @@ export interface SealedFacts extends SealedView {
    * seven), cost more than they gain.
    */
   readonly areWorthStructs: boolean;
+  /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
+  readonly convertsStructs: boolean;
   /**
    * (#9568) Each `new` whose object nothing reaches any more when the function around it ends. It is a general one, unless
    * the structs are worth it and there is one for it.
@@ -204,7 +208,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     (instance) =>
       !madeOtherwise.has(instance) &&
       !uses.has(instance) &&
-      !(uses.isAddend(instance) && !hasDirectText(instance, known, layouts, code)) &&
+      !(uses.isOperand(instance) && !convertsByPrototype(instance, known)) &&
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
 
@@ -248,6 +252,8 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   const isIndexed = (node: Access): boolean =>
     spelledKey(node) === undefined &&
     objectsOf(known.expression(node.expression)).some((object) => constructors.of(object));
+  const isMixed = ({ expression: callee }: ts.CallExpression): boolean =>
+    isAccess(callee) && accessAt(callee) !== undefined && mayCallBuiltIn(known.expression(callee));
   const partAt = (node: ts.BindingElement): SealedAccess | undefined => {
     const key = partKey(node);
     const whole = key === undefined ? undefined : takenApart(node.parent, known);
@@ -297,7 +303,9 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     return calls.get(here);
   };
   const callables = sealedCallables(known, layouts, code, callAt);
-  const invocations = sealedInvocations(known, layouts, constructors, accessAt, callables);
+  const invocations = sealedInvocations(known, layouts, constructors, accessAt, callables, (instance) =>
+    hasDirectText(instance, known, layouts, code),
+  );
 
   const constructionAt = (node: ts.NewExpression): SealedConstruction | undefined => {
     const instance = instanceAt(node);
@@ -337,6 +345,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
         ...found(fields, here(fieldAt)),
       ]),
       indexed: new Set(accesses.filter(here(isIndexed))),
+      mixedCalls: new Set(calls.filter(here(isMixed))),
       isFixed: privateNames.isFixed,
       constructions: found(constructions, here(constructionAt)),
       literals: found(literals, here(makerAt)),
@@ -403,6 +412,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     },
     receivesObject,
     areWorthStructs: constructors.all.length > 0 && general.length <= MOST_GENERAL * all.accesses.size,
+    convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };
 }
