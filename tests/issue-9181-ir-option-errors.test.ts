@@ -38,14 +38,14 @@ describe.each(["standalone", "linear"] as const)("#9181, #9543 what a function t
     expect(String(error)).toMatch(text);
   });
 
-  it("throws a string as itself, and an error for what JavaScript cannot read", async () => {
-    const { api } = await load(
-      'export function f(a: number): void { if (a > 0) throw "text"; if (a < 0) throw ""; throw { a }; }',
-      { target },
-    );
+  it("throws a string or an object as itself, and an error for what JavaScript cannot read", async () => {
+    const source = 'export function f(a: number): void { if (a > 0) throw "text"; if (a < 0) throw ""; throw { a }; }';
+    const { api } = await load(source, { target });
     expect(thrownBy(() => api.f(1))).toBe("text");
     expect(thrownBy(() => api.f(-1))).toBe("");
-    expect(String(thrownBy(() => api.f(0)))).toBe("Error: The program threw a value that JavaScript cannot read");
+    expect(thrownBy(() => api.f(0))).toEqual({ a: 0 });
+    const { api: bare } = await load(source, { target, hostBridge: "off" });
+    expect(String(thrownBy(() => bare.f(0)))).toBe("Error: The program threw a value that JavaScript cannot read");
   });
 
   it("exports no reader where nothing can throw", async () => {
