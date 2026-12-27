@@ -264,6 +264,7 @@ async function buildPrepared(
         ...requestedOptimization({ optimize: level, prefer, target }),
         passes: options.optimizePasses,
         preserveNames: options.preserveNames,
+        isWholeProgram: true,
         wasmBranchProfile: target === "standalone" ? requested : undefined,
       })
     : { binary: result.binary, optimized: false, warning: undefined, branchHints: undefined };

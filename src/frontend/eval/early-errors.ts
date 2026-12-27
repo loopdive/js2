@@ -7,6 +7,7 @@
  */
 import { callerOfText } from "../../shared/eval-text-callers.js";
 import { ts } from "../typescript.js";
+import { unlabelled } from "../../shared/function-labels.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isImportMeta, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import { containsArguments, isLabelName, isPropertyKeyName } from "../../shared/identifier-positions.js";
@@ -345,19 +346,13 @@ function isEvalFunctionBoundary(node: ts.Node): boolean {
   return isFunctionLikeWithParameters(node) || ts.isClassStaticBlockDeclaration(node);
 }
 
-function labelTargetsIteration(statement: ts.Statement): boolean {
-  let target = statement;
-  while (ts.isLabeledStatement(target)) target = target.statement;
-  return isEvalIterationStatement(target);
-}
-
 function evalContinueTargetExists(node: ts.ContinueStatement): boolean {
   const label = node.label?.text;
   for (let current: ts.Node | undefined = node.parent; current && !ts.isSourceFile(current); current = current.parent) {
     if (isEvalFunctionBoundary(current)) return false;
     if (label !== undefined) {
       if (ts.isLabeledStatement(current) && current.label.text === label) {
-        return labelTargetsIteration(current.statement);
+        return isEvalIterationStatement(unlabelled(current));
       }
     } else if (isEvalIterationStatement(current)) {
       return true;
