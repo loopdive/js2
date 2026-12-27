@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#ISSUE) Where the functions of a program are in the module: those of its library, the helpers of the backend that these
+// (#10183) Where the functions of a program are in the module: those of its library, the helpers of the backend that these
 // call, the other functions of the program, and the other helpers. So what a library names has the same number in every
 // program. Without a library the program's functions keep their indices, and all helpers follow.
 
@@ -15,19 +15,18 @@ export class FunctionPlaces {
   readonly added = new Map<number, number>();
   /** The functions of the library's part, in their order. */
   readonly ofLibrary: readonly number[];
-  /** By their index in the program; the ones of the program itself are not there yet while the library is lowered. */
-  readonly #places: number[] = [];
+  /** By their index: where the functions of the program itself are, once the library is lowered. */
+  readonly #rest: number[] = [];
 
   constructor(library: number, functions: number, calls: CallGraph) {
     this.#library = library;
-    for (let index = 0; index < library; index++) this.#places.push(index);
-    for (let before = -1; before < this.added.size && library; ) {
-      before = this.added.size;
-      for (let index = library; index < functions; index++)
-        if (!this.added.has(index) && calls.callersOf(index).some((caller) => this.isOfLibrary(caller))) {
-          this.added.set(index, library + this.added.size);
-          this.#places[index] = library + this.added.size - 1;
-        }
+    const isAdded = (index: number): boolean =>
+      !this.isOfLibrary(index) && calls.callersOf(index).some((caller) => this.isOfLibrary(caller));
+    // An added function may call another one.
+    for (let more = library > 0; more; ) {
+      const found = Array.from({ length: functions - library }, (_, position) => library + position).filter(isAdded);
+      for (const index of found) this.added.set(index, library + this.added.size);
+      more = found.length > 0;
     }
     this.ofLibrary = [...Array(library).keys(), ...this.added.keys()];
   }
@@ -38,10 +37,10 @@ export class FunctionPlaces {
   /** The `rest` follows behind so many helpers. */
   placeRest(rest: readonly number[], helpers: number): void {
     const first = this.#library + this.added.size + helpers;
-    rest.forEach((index, position) => (this.#places[index] = first + position));
+    rest.forEach((index, position) => (this.#rest[index] = first + position));
   }
   of(index: number): number {
-    const place = this.#places[index];
+    const place = index < this.#library ? index : (this.added.get(index) ?? this.#rest[index]);
     if (place === undefined) throw new Error(`linear backend: library code names function ${index} of the program`);
     return place;
   }

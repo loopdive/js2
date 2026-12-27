@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8381) The linear backend's last step, the counterpart of the WasmGC backend's program finalization: the sealed
-// neutral program gets addresses in linear memory and `JSValue`s for its references. Its functions keep their indices;
-// the ones the backend adds follow behind them.
+// neutral program gets addresses in linear memory and `JSValue`s for its references. `function-places.ts`
+// says where its functions are.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, GlobalDef, MemoryDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
@@ -25,13 +25,13 @@ import { DeclaredTypes } from "./declared-types.js";
 import { handOutPasses, helperModule } from "./divided-loops.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { FreeRecords } from "./free-records.js";
-import { I32, i32, readGlobal } from "./emit.js";
+import { I32, i32, readGlobal, textOf } from "./emit.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionPlaces } from "./function-places.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import { HostRegions } from "./host-regions.js";
-import type { KeptFunction, LibrarySource } from "./kept-library.js";
+import type { LibraryTarget } from "./kept-library.js";
 import { keepsObjects } from "./kept-objects.js";
 import { type LibraryPart, NO_LIBRARY } from "./library-part.js";
 import { LiveHeap } from "./live-heap.js";
@@ -245,34 +245,21 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     return { ...this.#function(fn.name, signature, locals, body), exported, runsLoopPasses };
   }
 
-  /** The library's functions, from the last program where they fit. */
   #lowerLibrary(): WasmFunction[] {
     const { ofLibrary, added } = this.#places;
     const { kept } = this.#library;
     if (!kept) return ofLibrary.map((index) => this.#lowerFunction(index));
-    const source: LibrarySource = {
-      functions: ofLibrary.map((index) => this.#program.functions[index]!),
-      placeOf: added,
-      answers: this.#answers(ofLibrary),
-    };
-    const before = kept.for(source, this.tests, this.loopFields);
-    if (before) return ofLibrary.map((index, place) => this.#take(before[place]) ?? this.#lowerFunction(index));
-    const lowered = ofLibrary.map((index) => this.#lowerKept(index));
-    kept.keep(
-      source,
-      this.tests,
-      this.loopFields,
-      lowered.map((fn) => (fn.isShared ? undefined : fn)),
-    );
-    return lowered.map((fn) => fn.lowered);
+    const functions = ofLibrary.map((index) => this.#program.functions[index]!);
+    const source = { functions, placeOf: added, answers: this.#answers(ofLibrary) };
+    return kept.functions(source, this.tests, this.loopFields, {
+      lower: (place) => this.#lowerRecorded(ofLibrary[place]!),
+      take: ({ types, globals }) => {
+        types.forEach((type) => this.signature(type));
+        this.#output.globals.push(...globals);
+      },
+    });
   }
-  #take(fn: KeptFunction | undefined): WasmFunction | undefined {
-    fn?.types.forEach((type) => this.signature(type));
-    if (fn) this.#output.globals.push(...fn.globals);
-    return fn?.lowered;
-  }
-  /** `isShared`: it was the first to ask for something that all code shares and that each program writes itself. */
-  #lowerKept(index: number): KeptFunction & { readonly isShared: boolean } {
+  #lowerRecorded(index: number): ReturnType<LibraryTarget["lower"]> {
     const { types, globals } = this.#output;
     const before = { types: types.length, globals: globals.length, shared: this.#added.length + this.#variables.size };
     const lowered = this.#lowerFunction(index);
@@ -292,7 +279,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       ...[this.heap.reusedObject, this.types.answers(types), this.functions.answers, this.allocating.answers(indices)],
       ...[indices.filter((index) => this.#exportedFunctions.has(index)), indices.length - functions],
     ];
-    return JSON.stringify(answers, (_, value: unknown) => (typeof value === "bigint" ? `${value}n` : value));
+    return textOf(answers);
   }
 
   /** The regions of the started program have ended: their globals are not among these and begin anew. */
@@ -325,9 +312,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number {
     let index = this.#helpers.get(name);
     if (index === undefined) {
-      const fn = this.#function(name, { kind: "func", params, results }, locals, this.#waiting ? [] : body());
-      this.#waiting?.push(() => (fn.body = body()));
-      index = (this.#waiting ? this.#places.ofLibrary : this.#program.functions).length + this.#added.push(fn) - 1;
+      const waiting = this.#waiting;
+      const fn = this.#function(name, { kind: "func", params, results }, locals, waiting ? [] : body());
+      waiting?.push(() => (fn.body = body()));
+      index = (waiting ? this.#places.ofLibrary : this.#program.functions).length + this.#added.push(fn) - 1;
       this.#helpers.set(name, index);
     }
     return index;
@@ -383,7 +371,11 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       const ofLibrary = position < this.#library.globals;
       const definition = { name, type: this.types.carrier(type), mutable, init: [value] };
       (ofLibrary ? this.#output.globals : this.#ownGlobals).push(definition);
-      const place = (): number => (ofLibrary ? position : position + this.#globalsBehindLibrary);
+      const place = (): number => {
+        if (ofLibrary) return position;
+        if (this.#waiting) throw new Error(`linear backend: library code names the program's variable ${name}`);
+        return position + this.#globalsBehindLibrary;
+      };
       return {
         type,
         mutable,

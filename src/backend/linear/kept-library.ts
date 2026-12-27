@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#ISSUE) The finished functions of a compiled library, handed from one program on it to the next. A library with
+// (#10183) The finished functions of a compiled library, handed from one program on it to the next. A library with
 // Temporal and Intl has 7,000 functions, a test on it a hundred. The code of a library names nothing of the program
 // (`library-part.ts`), but the backend finds out some things about all of a program, such as who writes a field. The
 // functions go to a program only if it would get the same ones, down to each number in them.
@@ -35,24 +35,47 @@ interface Kept extends LibrarySource {
   readonly lowered: readonly (KeptFunction | undefined)[];
 }
 
+/** The module that gets the functions, by their places. */
+export interface LibraryTarget {
+  lower(place: number): KeptFunction & {
+    /** It was the first to ask for something that all code shares and that each program writes itself. */
+    readonly isShared: boolean;
+  };
+  /** Adds what the function added to the module that it was lowered for. */
+  take(fn: KeptFunction): void;
+}
+
 /** What is left of the last program on a library. */
 export class KeptLibrary {
   #kept: Kept | undefined;
 
+  /** The functions of `source` for `target`, from the last program where they fit. */
+  functions(source: LibrarySource, tests: TypeTests, fields: LoopFields, target: LibraryTarget): WasmFunction[] {
+    const before = this.#for(source, tests, fields);
+    if (before)
+      return before.map((fn, place) => {
+        if (!fn) return target.lower(place).lowered;
+        target.take(fn);
+        return fn.lowered;
+      });
+    const made = source.functions.map((_, place) => target.lower(place));
+    const lowered = made.map((fn) => (fn.isShared ? undefined : fn));
+    this.#kept = { ...source, lowered, tags: tests.answers, writers: fields.answers };
+    return made.map((fn) => fn.lowered);
+  }
+
   /** By the places of the functions; nothing where `source` would not become the same. */
-  for(source: LibrarySource, tests: TypeTests, fields: LoopFields): Kept["lowered"] | undefined {
+  #for(source: LibrarySource, tests: TypeTests, fields: LoopFields): Kept["lowered"] | undefined {
     const kept = this.#kept;
     if (kept?.answers !== source.answers || !tests.agrees(kept.tags) || !fields.agrees(kept.writers)) return undefined;
     return isSameSource(kept, source) ? kept.lowered : undefined;
-  }
-
-  keep(source: LibrarySource, tests: TypeTests, fields: LoopFields, lowered: Kept["lowered"]): void {
-    this.#kept = { ...source, lowered, tags: tests.answers, writers: fields.answers };
   }
 }
 
 /** Passes before the backend write some functions anew for each program, with the same content. */
 function isSameSource(left: LibrarySource, right: LibrarySource): boolean {
+  // A function that was not added is of the library itself and has its index as its place.
+  const placeIn = ({ placeOf }: LibrarySource, index: number): number => placeOf.get(index) ?? index;
   const isSame = (a: unknown, b: unknown): boolean => {
     if (Object.is(a, b)) return true;
     if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
@@ -61,19 +84,9 @@ function isSameSource(left: LibrarySource, right: LibrarySource): boolean {
       keys.length === Object.keys(b).length &&
       keys.every((key) => {
         const [x, y] = [a[key as keyof typeof a], b[key as keyof typeof b]];
-        return isSame(x, y) || (key === "funcIdx" && isSamePlace(x, y));
+        return key === "funcIdx" ? placeIn(left, x) === placeIn(right, y) : key in b && isSame(x, y);
       })
     );
   };
-  const isSamePlace = (a: number, b: number): boolean => {
-    const place = left.placeOf.get(a);
-    return place !== undefined && place === right.placeOf.get(b);
-  };
-  return (
-    left.functions.length === right.functions.length &&
-    left.functions.every((fn, place) => {
-      const other = right.functions[place]!;
-      return isSame(fn.body, other.body) && isSame(fn.locals, other.locals);
-    })
-  );
+  return isSame(left.functions, right.functions);
 }

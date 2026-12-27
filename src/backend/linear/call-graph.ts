@@ -11,7 +11,7 @@ import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 type DirectCall = Extract<NeutralInstr, { op: "call" }>;
 
 const callsIn = rememberedByCode((code: readonly NeutralInstr[]) => {
-  const direct: Extract<NeutralInstr, { op: "call" | "return_call" }>[] = [];
+  const direct: (DirectCall | Extract<NeutralInstr, { op: "return_call" }>)[] = [];
   let any = false;
   walkInstructionDag(code, (instr) => {
     if (instr.op === "call" || instr.op === "return_call") direct.push(instr);

@@ -156,6 +156,23 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     expect(await tableOf(1)).toEqual(await tableOf(20));
   });
 
+  it("gives linear memory the same program after others as alone (#10183)", async () => {
+    const strict = "function down(n) { 'use strict'; return n ? L.call(down, n - 1) : 0 } if (down(9)) throw down;";
+    const named = "function __call_fn_method_1__tail(a) { return a } __call_fn_method_1__tail(1);";
+    const sources = [
+      "throw 1;",
+      program("L.record();"),
+      program(strict),
+      program("L.record().a = {};"),
+      named,
+      "throw 1;",
+    ];
+    for (const source of sources)
+      expect(await moduleOf(source, library, FOR_LINEAR_MEMORY)).toEqual(
+        await moduleOf(source, decodeLibrary(stored), FOR_LINEAR_MEMORY),
+      );
+  });
+
   it("is lowered for linear memory beside WasmGC, on a library that has the bodies (#9840)", async () => {
     const grows = 'var text = ""; for (var i = 0; i < 99; i++) text += "part" + i; if (text.length < 99) throw text;';
     const both = await compileOnLibrary(grows, library, { besideLinear: true });
