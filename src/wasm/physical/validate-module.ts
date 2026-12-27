@@ -193,13 +193,19 @@ export function directCallMatcher(module: PhysicalModuleStorage<unknown>) {
     op?.op === "call" && physicalFunctionIndex(module, op.funcIdx) === target;
 }
 
-/** Whether a row of the module's code calls the function `target`, if there is one. */
-export const rowCallMatcher =
+/** The function that a plain call in a row leads to, also through a stable handle. */
+export const calleeIn =
   (module: PackedStorage) =>
-  (row: number, target: number | undefined): boolean => {
-    const callee = target === undefined ? undefined : module.code.callee(row);
-    return callee !== undefined && physicalFunctionIndex(module, callee) === target;
+  (row: number): number | undefined => {
+    const callee = module.code.callee(row);
+    return callee === undefined ? undefined : physicalFunctionIndex(module, callee);
   };
+
+/** Whether a row of the module's code calls the function `target`, if there is one. */
+export const rowCallMatcher = (module: PackedStorage) => {
+  const callee = calleeIn(module);
+  return (row: number, target: number | undefined): boolean => target !== undefined && callee(row) === target;
+};
 
 /** Every object operation names a declared type of its kind. */
 function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: LoweredInstr): void {

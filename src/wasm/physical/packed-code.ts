@@ -10,7 +10,7 @@
 
 import { claimWords, NO_WORDS, withRoomFor, withRows } from "../../shared/contracts/word-memory.js";
 import { isStructured } from "../model/instruction-operands.js";
-import { nests, replaceChildren, walkChildren } from "../model/instruction-walk.js";
+import { keptList, nests, replaceChildren, rewriteChildren, walkChildren } from "../model/instruction-walk.js";
 import { type Instr, SOURCE_POS, type SourcePos } from "../model/instructions.js";
 import type { WasmFunction } from "../model/module-records.js";
 import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
@@ -37,6 +37,12 @@ export type CodeEntry =
   | LoweredInstr
   | { readonly of: number | LoweredInstr; readonly nested?: readonly number[]; readonly first?: number };
 
+/** The objects that code was packed from, for as long as a later step still recognizes instructions and lists by them. */
+interface Originals {
+  readonly instrs: (LoweredInstr | undefined)[];
+  readonly bodies: (readonly LoweredInstr[] | undefined)[];
+}
+
 const words = new DataView(new ArrayBuffer(8));
 const isWord = (value: unknown): value is number => typeof value === "number" && (value | 0) === value;
 
@@ -55,12 +61,18 @@ export class PackedCode {
   #nestedWords = 0;
   readonly #listOf = new Map<readonly LoweredInstr[], number>();
   readonly #positions: (SourcePos | undefined)[] | undefined;
+  #originals: Originals | undefined;
   #rows = 0;
   #form: CodeForm;
   #shapes: Shapes;
 
-  /** `keepsPositions`: whether each row says where in the source it comes from. */
-  constructor(keepsPositions: boolean, form: CodeForm = "gc", room = 1 << 12) {
+  /**
+   * `keepsPositions`: whether each row says where in the source it comes from.
+   * `keepsObjects`: whether code that no step changed is unpacked as the objects that it was packed from. A step that
+   * writes to the columns itself is not for such code.
+   */
+  constructor(keepsPositions: boolean, form: CodeForm = "gc", room = 1 << 12, keepsObjects = false) {
+    this.#originals = keepsObjects ? { instrs: [], bodies: [] } : undefined;
     this.#form = form;
     this.#shapes = SHAPES[form];
     this.#positions = keepsPositions ? [] : undefined;
@@ -137,12 +149,14 @@ export class PackedCode {
   }
   /** Changes an operand that {@link word} answers. */
   setWord(row: number, at: 0 | 1, value: number): void {
+    this.#forget(row);
     const part = this.part(row);
     if (!part) (at ? this.second : this.first)[row] = value;
     else this.first[row] = this.#parts.numberOf({ ...part, [this.#shapes.of(part.op).fields[at]!]: value });
   }
   /** Puts `change(part)` in the place of each part that rows have. */
   changeParts(change: (part: LoweredInstr) => LoweredInstr): void {
+    this.#originals = undefined;
     const numbers = Int32Array.from({ length: this.#parts.size }, (_, at) => {
       const [part, next] = [this.#parts.at(at), change(this.#parts.at(at))];
       return next === part ? at : this.#parts.numberOf(next);
@@ -178,6 +192,7 @@ export class PackedCode {
     const start = this.#claimRows(body.length);
     for (let at = 0; at < body.length; at++) this.#write(start + at, body[at]!);
     this.#end[list] = start + body.length;
+    if (this.#originals) this.#originals.bodies[list] = body;
     return list;
   }
 
@@ -265,6 +280,7 @@ export class PackedCode {
 
   #write(row: number, instr: LoweredInstr, position = instr[SOURCE_POS]): void {
     if (this.#positions) this.#positions[row] = position;
+    if (this.#originals) this.#originals.instrs[row] = position === instr[SOURCE_POS] ? instr : undefined;
     const form = this.#form;
     const written = form === "neutral" || GC_FORMS.has(instr.op) ? instr : gcInstruction(instr);
     if (!nests(written) && !isStructured(written.op)) {
@@ -275,15 +291,27 @@ export class PackedCode {
       }
     }
     const kept = form === "neutral" ? written : gcInstruction(written);
+    const children: LoweredInstr[][] = [];
+    walkChildren(kept, (child) => void children.push(child));
     const nested: number[] = [];
-    walkChildren(kept, (child) => void nested.push(this.pack(child)));
+    // Few frames per level: code can be nested deeply.
+    for (const child of children) nested.push(this.pack(child));
     this.op[row] = KEPT;
     this.first[row] = this.#parts.numberOf(kept);
-    this.setNested(row, nested);
+    this.#putNested(row, nested);
+  }
+
+  #forget(row: number): void {
+    if (this.#originals) this.#originals.instrs[row] = undefined;
   }
 
   /** Puts `nested` in the place of the lists in `row`, which has as many. */
   setNested(row: number, nested: ArrayLike<number>): void {
+    this.#forget(row);
+    this.#putNested(row, nested);
+  }
+
+  #putNested(row: number, nested: ArrayLike<number>): void {
     const place = this.#nestedWords;
     this.#nestedWords += 1 + nested.length;
     [this.#nested] = withRoomFor([this.#nested], this.#nestedWords);
@@ -355,7 +383,7 @@ export class PackedCode {
   }
 
   /** The row as it is, but with what `change` makes of the lists nested in it. */
-  withNested(row: number, change: (list: number) => number): CodeEntry {
+  withNested(row: number, change: (list: number, at: number) => number): CodeEntry {
     const before = Array.from(this.nestedIn(row));
     const nested = before.map(change);
     return nested.every((list, at) => list === before[at]) ? row : { of: row, nested };
@@ -402,6 +430,7 @@ export class PackedCode {
   #copyRow(from: number, to: number): void {
     for (const column of [this.op, this.first, this.second]) column[to] = column[from]!;
     if (this.#positions) this.#positions[to] = this.#positions[from];
+    if (this.#originals) this.#originals.instrs[to] = this.#originals.instrs[from];
   }
 
   /** A copy of `list` and of all that is nested in it, a shared list once, to change apart from them. */
@@ -427,6 +456,7 @@ export class PackedCode {
   /** Makes a GC instruction of each object operation, and drops what only the steps before had to know. */
   toGcForm(): void {
     if (this.#form === "gc") return;
+    this.#originals = undefined;
     /** The rows whose operation depends on more than the one before. */
     const others = new Map<number, LoweredInstr>();
     for (let list = 0; list < this.lists; list++)
@@ -448,9 +478,11 @@ export class PackedCode {
   unpack(list: number, unpacked: Map<number, Instr[]>): Instr[] {
     const known = unpacked.get(list);
     if (known) return known;
-    const body: Instr[] = [];
+    const original = this.#originals?.bodies[list] as Instr[] | undefined;
+    const read: Instr[] = [];
+    for (let row = this.start(list); row < this.end(list); row++) read.push(this.#read(row, unpacked));
+    const body = original ? keptList(original, read) : read;
     unpacked.set(list, body);
-    for (let row = this.start(list); row < this.end(list); row++) body.push(this.#read(row, unpacked));
     return body;
   }
 
@@ -462,18 +494,22 @@ export class PackedCode {
   shallowOps(list: number): LoweredInstr[] {
     return this.rowsOf(list).map((row) => this.shallow(row));
   }
-  /** A new instruction like the one in a row, with all that is nested in it. */
+  /** The instruction of a row with all that is nested in it, a new one unless the code keeps its objects. */
   instruction(row: number): Instr {
     return this.#read(row, new Map());
   }
 
   #read(row: number, unpacked: Map<number, Instr[]>): Instr {
     const kept = this.kept(row);
+    const nested: Instr[][] = [];
+    if (kept) for (const list of kept.nested) nested.push(this.unpack(list, unpacked));
+    let next = 0;
+    const original = this.#originals?.instrs[row];
+    if (original) return rewriteChildren(original as Instr, () => nested[next++]!);
     const position = this.position(row);
     let instr: LoweredInstr;
     if (kept) {
-      let next = 0;
-      instr = replaceChildren(kept.instr, () => this.unpack(kept.nested[next++]!, unpacked));
+      instr = replaceChildren(kept.instr as Instr, () => nested[next++]!);
     } else {
       const { op, fields, marks } = this.#shapes.at(this.op[row]!);
       const values: Record<string, unknown> = { op };
@@ -505,13 +541,14 @@ export const unpackFunction = (
   lists: Map<number, Instr[]> = new Map(),
 ): WasmFunction<NeutralInstr> => ({ ...fn, body: code.unpack(list, lists) as LoweredInstr[] as NeutralInstr[] });
 
-/** `keepsPositions`: whether a source map is wanted. */
+/** `keepsPositions`: whether a source map is wanted. `keepsObjects`: as for {@link PackedCode}. */
 export function packModule<M extends PhysicalModuleStorage<LoweredInstr>>(
   module: M,
   keepsPositions: boolean,
   form: CodeForm = "gc",
+  keepsObjects = false,
 ): Packed<M> {
-  const code = new PackedCode(keepsPositions, form);
+  const code = new PackedCode(keepsPositions, form, undefined, keepsObjects);
   return { ...module, code, functions: module.functions.map((fn) => packFunction(code, fn)) };
 }
 
@@ -521,6 +558,16 @@ export function unpackModule<M extends PhysicalModuleStorage<LoweredInstr>>(modu
   const packed: readonly PackedFunction[] = module.functions;
   const functions = packed.map((fn) => unpackFunction(code, fn, lists));
   return { ...rest, functions } as unknown as M;
+}
+
+/** Runs a step on code in columns between others that hold it as objects and recognize the objects behind the step. */
+export function stepsInColumns<M extends PhysicalModuleStorage<LoweredInstr>>(
+  module: M,
+  step: (module: Packed<M>) => Packed<M>,
+): M {
+  const packed = packModule(module, true, "neutral", true);
+  const next = step(packed);
+  return next === packed ? module : unpackModule(next);
 }
 
 /** What a step that works on the code as a whole may read of a module. */

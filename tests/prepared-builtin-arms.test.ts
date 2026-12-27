@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { outlineBuiltinArms } from "../src/backend/wasmgc/program/cold-branches.js";
 import type { ValType } from "../src/ir/types.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { neutralModule } from "./helpers/neutral-programs.js";
+import { declines, neutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const ref: ValType = { kind: "anyref" };
 const blockType = { kind: "val" as const, type: ref };
@@ -55,7 +55,7 @@ function fixture(...bodies: NeutralInstr[][]) {
 
 it("shares large builtin arms modulo receiver and private scratch numbering only", () => {
   const mod = fixture(site(0, 2), site(1, 3), site(0, 2, pad, 1), [...site(0, 2), drop, read(2)]);
-  const shared = outlineBuiltinArms(mod, 0);
+  const shared = onColumns((packed) => outlineBuiltinArms(packed, 0), mod);
   expect(shared.functions).toHaveLength(mod.functions.length + 1);
   expect(shared.types.at(-1)).toEqual({ kind: "func", params: [ref], results: [ref] });
   for (const i of [0, 1]) {
@@ -66,7 +66,7 @@ it("shares large builtin arms modulo receiver and private scratch numbering only
     ]);
   }
   expect(shared.functions.slice(3, -1)).toEqual(mod.functions.slice(3));
-  expect(outlineBuiltinArms(mod, undefined)).toBe(mod);
+  expect(declines((packed) => outlineBuiltinArms(packed, undefined), mod)).toBe(true);
 });
 
 it("leaves small, escaping and exceptional builtin arms alone", () => {
@@ -83,6 +83,6 @@ it("leaves small, escaping and exceptional builtin arms alone", () => {
     site(0, 2, [read(0), read(1), { op: "return_call", funcIdx: 1 }, ...pad]),
   ]) {
     const mod = fixture(body, structuredClone(body));
-    expect(outlineBuiltinArms(mod, 0)).toBe(mod);
+    expect(declines((packed) => outlineBuiltinArms(packed, 0), mod)).toBe(true);
   }
 });

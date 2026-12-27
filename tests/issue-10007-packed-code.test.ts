@@ -6,6 +6,7 @@ import { withoutScans } from "../src/wasm/physical/neutral-to-gc.js";
 import { opNumber } from "../src/wasm/physical/operation-numbers.js";
 import {
   type CodeForm,
+  stepsInColumns,
   PackedCode,
   type PackedStorage,
   packModule,
@@ -291,4 +292,33 @@ describe("#10007 code in columns", () => {
     const [first, second] = [code.start(list), code.start(list) + 1].map((row) => code.nestedIn(row)[0]!);
     expect([list, first!, second!].map(traps)).toEqual([true, false, true]);
   });
+});
+
+it("gives back the objects of code that a step leaves alone, for the steps that still recognize them", () => {
+  const mod = neutralModule();
+  mod.types.push({ kind: "func", params: [], results: [] });
+  const inner: NeutralInstr[] = [{ op: "i32.const", value: 1 }, { op: "drop" }];
+  const loop: NeutralInstr = { op: "loop", blockType: { kind: "empty" }, body: inner };
+  const other: NeutralInstr = { op: "block", blockType: { kind: "empty" }, body: [{ op: "nop" }] };
+  const body = [loop, other];
+  mod.functions.push({ name: "f", typeIdx: 0, locals: [], exported: false, body });
+  expect(stepsInColumns(mod, (packed) => packed)).toBe(mod);
+  expect(stepsInColumns(mod, (packed) => ({ ...packed })).functions[0]!.body).toBe(body);
+
+  const changed = stepsInColumns(mod, (packed) => {
+    const { code, functions } = packed;
+    const [first, second] = code.rowsOf(functions[0]!.list);
+    const list = code.add([first!, { of: second!, nested: [code.add([{ op: "unreachable" }])] }]);
+    return { ...packed, functions: [{ ...functions[0]!, list }] };
+  }).functions[0]!.body;
+  expect(changed[0]).toBe(loop);
+  expect(changed[1]).toEqual({ ...other, body: [{ op: "unreachable" }] });
+  expect(body[1]).toBe(other);
+});
+
+it("does not give back the object of a row that a step changes in place", () => {
+  const code = new PackedCode(true, "neutral", 16, true);
+  const list = code.pack([{ op: "local.get", index: 1 }]);
+  code.setWord(code.start(list), 0, 7);
+  expect(code.unpack(list, new Map())).toEqual([{ op: "local.get", index: 7 }]);
 });

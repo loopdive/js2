@@ -505,8 +505,7 @@ export function fusePropertyReads<
     const proven = inlineHeat && (new Map() as InlinedGuardSites);
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    const arms = outlineBuiltinArms(unpackModule(inlined) as unknown as M, builtinIdentity);
-    const complete = specializeArrayReads(pack(arms), layout, {
+    const complete = specializeArrayReads(outlineBuiltinArms(inlined, builtinIdentity), layout, {
       get: slots.get,
       fused: helper,
     });

@@ -222,7 +222,7 @@ it("shares signed i32 boxing without changing unsigned conversion or Number valu
     });
   }
   const closed = internalGcCarriers(base);
-  const mod = onColumns(projectClosedEqref, specializeNumberRegions(base, closed));
+  const mod = onColumns((packed) => projectClosedEqref(specializeNumberRegions(base, packed)), closed);
   const helpers = mod.functions.filter(({ name }) => name === "__box_signed_i32");
   expect(helpers).toHaveLength(1);
   const helper = helpers[0]!;
@@ -307,7 +307,7 @@ it("uses the current local's dominating i32 range only where every possible valu
     base.functions.push({ name, typeIdx: 4, exported: true, locals: [], body });
   }
   const closed = internalGcCarriers(base);
-  const optimized = onColumns(projectClosedEqref, specializeNumberRegions(base, closed));
+  const optimized = onColumns((packed) => projectClosedEqref(specializeNumberRegions(base, packed)), closed);
   const baseline = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(base)))).exports;
   const chosen = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(optimized)))).exports;
   for (const [index, [name, { direct }]] of Object.entries(subjects).entries()) {

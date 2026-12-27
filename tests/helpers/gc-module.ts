@@ -9,7 +9,7 @@ import { toGcModule } from "../../src/wasm/physical/packed-gc-form.js";
 
 /** A neutral program with its code in columns. */
 export const inColumns = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M) =>
-  packModule(program, false, "neutral");
+  packModule(program, true, "neutral");
 
 /** A neutral program as WasmGC has it. */
 export const inGcForm = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M) =>
