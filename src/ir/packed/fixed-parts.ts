@@ -15,6 +15,7 @@ import { hasNestedBuffers, isBranch, isComparison, isLoop } from "../core/node-q
 import type { IrInstr } from "../core/nodes.js";
 import { irTypeIsBoolean } from "../core/types.js";
 import { GrowingWords } from "./growing-words.js";
+import { operationOf } from "./operations.js";
 
 export const NO_LABEL = -1;
 
@@ -73,6 +74,8 @@ const jsonOf = (value: unknown): string =>
 
 export class FixedParts {
   readonly flags = new GrowingWords();
+  /** What it does, see `operation`. */
+  readonly operation = new GrowingWords();
   /** The label of a loop or of a jump, or `NO_LABEL`. */
   readonly label = new GrowingWords();
   /** Which kinds of memory it reads and writes itself: from where on in `kinds`, and how many. */
@@ -149,6 +152,7 @@ export class FixedParts {
 
   #add(instr: IrInstr): number {
     const effects = ownEffectsOf(instr);
+    this.operation.push(operationOf(instr));
     this.label.push(labelOf(instr) ?? NO_LABEL);
     this.#list(effects.reads, this.reads, this.readCount);
     this.#list(effects.writes, this.writes, this.writeCount);
