@@ -66,11 +66,11 @@ import {
 } from "../../backend/wasmgc/program/native-string-values.js";
 import { ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { reserveNativeRefCells } from "../../backend/wasmgc/resources/native-ref-cells.js";
-import { nativeRefCellTypeIndices } from "../../backend/wasmgc/resources/native-source-closures.js";
 import {
   prepareNativeSourceClosureInput,
   beginNativeSourceClosureEmission,
   bindNativeSourceClosureUnits,
+  nativeSourceClosureCellTypeIndices,
   nativeSourceClosureValueType,
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
@@ -728,7 +728,7 @@ function recordEmissionObservation(
       bindings: new Map(bindings),
       physical: plan,
       vectorTypes: nativeVectorTypeIndices(reservations, types.vectors),
-      cellTypes: types.sourceClosures ? nativeRefCellTypeIndices(reservations, types.sourceClosures.types) : [],
+      cellTypes: types.sourceClosures ? nativeSourceClosureCellTypeIndices(reservations, types.sourceClosures) : [],
       reservations,
       functions: Object.freeze(functions),
       support: Object.freeze(support),

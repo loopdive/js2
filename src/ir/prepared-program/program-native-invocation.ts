@@ -15,6 +15,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irUnitCallableBindingId } from "../core/callable-bindings.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import {
+  nativeRefCellTypeIndices,
   nativeSourceClosureRootRef,
   reserveNativeSourceClosureTypes,
   requireCompletedNativeSourceClosureState,
@@ -162,6 +163,15 @@ export function nativeRealmSourceClosureCallableBindings(
     realm,
   );
   return requireNativeRealmSourceClosureCallables(tx, owner.realmCallables, pack.types, realm);
+}
+
+/** (#10004) The completed type slots of the cells. */
+export function nativeSourceClosureCellTypeIndices(
+  tx: PhysicalModuleReservations,
+  pack: NativeSourceClosureEmission,
+): readonly number[] {
+  requireOwner(tx, pack);
+  return nativeRefCellTypeIndices(tx, pack.types);
 }
 
 export function nativeSourceClosureValueType(
