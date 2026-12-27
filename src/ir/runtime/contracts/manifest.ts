@@ -458,6 +458,7 @@ export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "js.vector.new-typed.i32",
   "js.vector.new-typed.i8",
   "js.vector.reverse.f64",
+  "js.vector.slice.externref",
   "js.vector.slice.f64",
 ] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
@@ -473,6 +474,7 @@ export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.vector.new-typed.i32",
   "native.js.vector.new-typed.i8",
   "native.js.vector.reverse.f64",
+  "native.js.vector.slice.externref",
   "native.js.vector.slice.f64",
 ] as const);
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
