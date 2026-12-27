@@ -980,6 +980,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   laneWidth?: LaneWidth;
   /**
+   * (#9566) On the IR path with target `linear`: let several threads run the iterations of long loops that are independent
+   * (default: false). They help once the host has lent them, with `startHelpers` from `@loopdive/js2/threads`; without
+   * them the program runs alone. The module then has a shared memory, which its engine has to support. No result changes.
+   */
+  threads?: boolean;
+  /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
    * `experimentalIR !== false`); pass `false` to force the legacy
@@ -1593,6 +1599,8 @@ export type { WitGeneratorOptions } from "./wit-generator.js";
 // (dogfood harnesses, npm-compat, self-host probes) can ask "is this a module
 // the engine accepts?" without growing another private copy of the idiom.
 export { validateEmittedBinary } from "./optimize.js";
+export { type PackageReach, packageReach, type UnknownReach } from "./reach/package-reach.js";
+export { type ReachGrowth, reachGrowth } from "./reach/reach-growth.js";
 export type { EmittedBinaryValidation } from "./optimize.js";
 
 // #2527 / #2514 — canonical runtime-type rec-group identity primitive for

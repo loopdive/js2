@@ -18,6 +18,10 @@ export interface ProgramModules {
   bindingOf(binding: ImportBinding): ts.Declaration | undefined;
   /** Whether code gets the value of the declaration otherwise than by an import that names it. */
   isHandedOut(declaration: ts.Declaration): boolean;
+  /** Nothing is known of the order in which they run, nor of when one runs in the middle of another. */
+  readonly isUnordered?: boolean;
+  /** Those that hold the code of a CommonJS file, which is sloppy unless it says otherwise. */
+  readonly sloppy?: ReadonlySet<ts.SourceFile>;
   /** Whether that is so of a variable of the module. */
   handsOutVariable(source: ts.SourceFile): boolean;
 }
@@ -44,6 +48,71 @@ export interface ProgramOrder {
   readonly isScript: boolean;
 }
 
+/** What imports mean, and which exports code gets that no import names. */
+function moduleLinks(checker: ts.TypeChecker, exports: ModuleExports) {
+  const handedOut = new Set<ts.Declaration>();
+  const bindingOf = (binding: ImportBinding): ts.Declaration | undefined => {
+    const resolution = exports.importBinding(binding);
+    return resolution !== undefined && isResolvedBinding(resolution) ? resolution : undefined;
+  };
+  /** (#9910) An `enum` is no reason to give up: what its members hold counts as unknown, unless the caller proves it. */
+  const isEnum = (symbol: ts.Symbol | undefined): boolean =>
+    symbol !== undefined && ((aliasedSymbol(checker, symbol)?.flags ?? 0) & api.SymbolFlags.Enum) !== 0;
+  const handOutOne = (module: ts.SourceFile, exported: string): boolean => {
+    const declaration = exports.resolve(module, exported);
+    if (!isResolvedBinding(declaration))
+      return isEnum(checker.tryGetMemberInModuleExports(exported, checker.getSymbolAtLocation(module)!));
+    const name = api.getNameOfDeclaration(declaration);
+    // The one with the body of a function that has overloads is among those of the symbol.
+    const others = name && checker.getSymbolAtLocation(name)?.declarations;
+    for (const each of [declaration, ...(others ?? [])]) handedOut.add(each);
+    return true;
+  };
+  /** Marks all exports of the module as handed out; false where one of them is not known. */
+  const handOut = (module: ts.SourceFile): boolean =>
+    exports
+      .exportedNames(module)
+      .map((exported) => handOutOne(module, exported))
+      .every(Boolean);
+  const links = {
+    bindingOf,
+    isHandedOut: (declaration: ts.Declaration) => handedOut.has(declaration),
+    handsOutVariable: (source: ts.SourceFile) =>
+      [...handedOut].some((each) => each.getSourceFile() === source && isVariable(each)),
+  };
+  return { links, handOut, isEnum };
+}
+
+/**
+ * (#9859) The files of a package for an audit, in no order. An import that means nothing here is for the audit what the
+ * host gives, so nothing is refused.
+ */
+export function auditedModules(
+  sources: readonly ts.SourceFile[],
+  checker: ts.TypeChecker,
+  exports: ModuleExports,
+  sloppy: ReadonlySet<ts.SourceFile>,
+): ProgramModules {
+  const { links, handOut } = moduleLinks(checker, exports);
+  for (const statement of sources.flatMap(({ statements }) => [...statements])) {
+    const isAll = api.isImportDeclaration(statement)
+      ? statement.importClause?.namedBindings !== undefined &&
+        api.isNamespaceImport(statement.importClause.namedBindings)
+      : api.isExportDeclaration(statement) &&
+        statement.exportClause !== undefined &&
+        api.isNamespaceExport(statement.exportClause);
+    const module = isAll ? exports.moduleOf((statement as ts.ImportDeclaration).moduleSpecifier) : undefined;
+    if (module) handOut(module);
+  }
+  return {
+    sources: new Set(sources),
+    isEntryLast: false,
+    isUnordered: true,
+    sloppy,
+    ...links,
+  };
+}
+
 /** The modules of the program; undefined where one asks for code that is not among them, or runs before what it imports. */
 export function programModules(
   { sources, entry, isScript }: ProgramOrder,
@@ -58,29 +127,10 @@ export function programModules(
 
   const own = new Set(sources);
   const requestsModule = moduleRequests(checker);
-  const handedOut = new Set<ts.Declaration>();
-  const bindingOf = (binding: ImportBinding): ts.Declaration | undefined => {
-    const resolution = exports.importBinding(binding);
-    return resolution !== undefined && isResolvedBinding(resolution) ? resolution : undefined;
-  };
-  /** (#9910) An `enum` is no reason to give up: what its members hold counts as unknown, unless the caller proves it. */
-  const isEnum = (symbol: ts.Symbol | undefined): boolean =>
-    symbol !== undefined && ((aliasedSymbol(checker, symbol)?.flags ?? 0) & api.SymbolFlags.Enum) !== 0;
-  /** Marks all exports of the module as handed out; false where one of them is not known. */
-  const handOut = (module: ts.SourceFile): boolean =>
-    exports.exportedNames(module).every((exported) => {
-      const declaration = exports.resolve(module, exported);
-      if (!isResolvedBinding(declaration))
-        return isEnum(checker.tryGetMemberInModuleExports(exported, checker.getSymbolAtLocation(module)!));
-      const name = api.getNameOfDeclaration(declaration);
-      // The one with the body of a function that has overloads is among those of the symbol.
-      const others = name && checker.getSymbolAtLocation(name)?.declarations;
-      for (const each of [declaration, ...(others ?? [])]) handedOut.add(each);
-      return true;
-    });
+  const { links, handOut, isEnum } = moduleLinks(checker, exports);
   const isKnown = (binding: ImportBinding): boolean => {
     const symbol = checker.getSymbolAtLocation(binding.name!);
-    return bindingOf(binding) !== undefined || isEnum(symbol) || !namesValue(checker, symbol);
+    return links.bindingOf(binding) !== undefined || isEnum(symbol) || !namesValue(checker, symbol);
   };
   /** Marks what the statement gets from another module without naming it; false where something it gets is not known. */
   const followRequest = (statement: ts.Statement): boolean => {
@@ -100,9 +150,7 @@ export function programModules(
   return {
     sources: own,
     isEntryLast: true,
-    bindingOf,
-    isHandedOut: (declaration) => handedOut.has(declaration),
-    handsOutVariable: (source) => [...handedOut].some((each) => each.getSourceFile() === source && isVariable(each)),
+    ...links,
   };
 }
 

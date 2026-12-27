@@ -217,6 +217,31 @@ is compiled twice, because linear memory carries their texts in another way. In 
 
 Shorthand for `--target standalone`.
 
+### `--threads`
+
+With `--target linear`, on the IR path: several threads run the iterations of a long loop where none of them needs
+what another one stores. The host has to lend them, or the program runs alone and gets no faster:
+
+```js
+import { startHelpers } from "@loopdive/js2/threads";
+
+const program = await WebAssembly.instantiate(await readFile("render.wasm"));
+const helpers = await startHelpers(program); // one for each processor but the program's own
+program.instance.exports.render(); // the same result, sooner
+helpers.stop();
+```
+
+- No result changes. A loop that adds up decimal numbers stays on one thread, because their order counts.
+- Loops that take less than about 0.01 ms stay on one thread too.
+- A program with such a loop has a shared memory. On a web page that needs
+  [isolation from other origins](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated): without
+  it, some browsers do not load the program, and in the others nobody helps.
+- `helpers.count` says how many threads help. It is 0 for a program without such a loop.
+
+```bash
+js2wasm render.js --target linear --threads
+```
+
 ### `--allocator <bump|arena-reset>`
 
 Linear-backend allocator (#1856); requires `--target linear`. `bump` (default)
@@ -385,6 +410,19 @@ A program that has to change built-ins first can freeze them later, by calling `
 
 ```bash
 js2wasm main.js --freeze-built-ins --guard-keys
+```
+
+### `--reach`, `--accept-reach <file>`, `--check-reach <file>`
+
+What the code of each npm package in the program can reach: network, files, environment, global variables, built-ins, and
+`unknown` where js2 cannot tell. `--reach` prints the list and `--accept-reach` also writes it to a file; neither builds
+anything. `--check-reach` stops the build with status 1 where a package reaches more than the file says. Give all three
+the options of the build. What the list covers, and what it does not:
+[What each npm package can reach](package-reach.md).
+
+```bash
+js2wasm main.js --accept-reach js2-reach.json
+js2wasm main.js --check-reach js2-reach.json
 ```
 
 ### `--js-string-builtins`

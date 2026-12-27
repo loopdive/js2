@@ -13,7 +13,7 @@ import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isImportBinding } from "../../modules/module-export-resolution.js";
 import { literalFieldName } from "../../objects/literal-field-name.js";
-import { isGlobalObject, isGlobalObjectName } from "./built-ins.js";
+import { isGlobalObject } from "./built-ins.js";
 import {
   add,
   arithmetic,
@@ -42,7 +42,7 @@ import { Stores } from "./stores.js";
 import { keysOfType, spelledKeys } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
-import type { Audit } from "./audit.js";
+import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { Names } from "./names.js";
 import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
@@ -82,8 +82,6 @@ export class Evaluation {
   readonly #walks = new Map<ts.Statement, Walk>();
   /** What the checker answers for a name does not change from round to round. */
   readonly #symbols = new Map<ts.Identifier, ts.Symbol | undefined>();
-  /** The keys a `for … in` steps through, one at a time. */
-  readonly constants = new Map<ts.Symbol, string>();
   place: Place = {};
 
   constructor(
@@ -101,7 +99,7 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
-    this.flow = new ProgramFlow(entry, modules.sources, this.valueOf, keysAt, refine, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -112,10 +110,10 @@ export class Evaluation {
   readonly valueOf = (node: ts.Expression): Known => this.#valueAt(skipOuterExpressions(node));
 
   /** The same in the current context alone, where the code belongs to it. */
-  valueHere(outer: ts.Expression): Known {
+  readonly valueHere = (outer: ts.Expression): Known => {
     const node = skipOuterExpressions(outer);
     return this.#values.get(this.flow.contexts.copy(node, node)) ?? NONE;
-  }
+  };
 
   #valueAt(key: object): Cell {
     if (!this.#values.has(key)) this.#values.set(key, this.flow.cell());
@@ -197,7 +195,7 @@ export class Evaluation {
     const node = spelled && skipOuterExpressions(spelled);
     if (node && api.isNumericLiteral(node)) return [node.text];
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
-    const constant = symbol && this.constants.get(symbol);
+    const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
     const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (texts.length > 0) return texts;
@@ -222,7 +220,7 @@ export class Evaluation {
 
   #record(node: ts.Expression, given: Known): Known {
     const value = this.refine(node, given);
-    for (const key of new Set([node, this.flow.contexts.copy(node, node)])) this.#valueAt(key).add(value);
+    for (const key of this.flow.contexts.copies(node, node)) this.#valueAt(key).add(value);
     return value;
   }
 
