@@ -33,3 +33,5 @@ from total compile time and peak memory.
 On be71ba27777f with this change, the repository type check and five focused suites (98/98 each with Prepared validation on and off) passed. Both sparse-ID controls failed when present undefined was treated as absent.
 
 An isolated Node 25.9.0 fixture with 1,100 callers measured retained analysis heap after GC across two opposite process orders. Mixed operations went from 33.19 to 6.93 MB, dynamic boxing from 26.90 to 4.67 MB and exact-number arithmetic from 37.37 to 11.08 MB. An older Jest compiler profile confirms that the entry exercises this code. These are isolated measurements of retained analysis data. Package peak memory and speed remain open.
+
+The regression cases live in `tests/prepared-integer-contexts.test.ts`.
