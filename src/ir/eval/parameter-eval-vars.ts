@@ -9,7 +9,7 @@
  * the function's `length`, so it takes its argument from a parameter in its place: `({ [K]: a })` becomes
  * `(p, ...{ ran, own, p: { [K]: a } = p })`. A read of the name outside the text chooses.
  */
-import { isDeclaredLocalName, isNonReferenceName, isStoredInto } from "../../shared/binding-writes.js";
+import { isNonReferenceName, isStoredInto, namesVariable } from "../../shared/binding-writes.js";
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { applyEdits, insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
@@ -64,12 +64,7 @@ const showsNames = (node: ts.Node): boolean =>
 export function textWithOwnNames({ script: { sourceFile } }: EvalTextSite, { names }: ParameterVars): string {
   const edits: TextEdit[] = [];
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isIdentifier(node) &&
-      names.includes(node.text) &&
-      (isDeclaredLocalName(node) || !isNonReferenceName(node)) &&
-      !bindsBelow(node, sourceFile)
-    ) {
+    if (ts.isIdentifier(node) && names.includes(node.text) && namesVariable(node) && !bindsBelow(node, sourceFile)) {
       const key = ts.isShorthandPropertyAssignment(node.parent) ? `${node.text}: ` : "";
       edits.push({ pos: node.getStart(sourceFile), end: node.end, text: key + ownName(node.text) });
     }

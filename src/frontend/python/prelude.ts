@@ -51,21 +51,17 @@ def _no_next() -> None:
 
 def _require_count(count: int, wanted: int) -> None:
     if count > wanted:
-        raise ValueError(f"too many values to unpack (expected {wanted})")
+        raise ValueError(f"too many values to unpack (expected {wanted}, got {count})")
     if count < wanted:
         raise ValueError(f"not enough values to unpack (expected {wanted}, got {count})")
 
+def _require_length(length: int, wanted: int) -> None:
+    if length > wanted:
+        raise ValueError(f"too many values to unpack (expected {wanted})")
+    _require_count(length, wanted)
+
 def _division_by_zero() -> None:
     raise ZeroDivisionError("division by zero")
-
-def _floor_division_by_zero() -> None:
-    raise ZeroDivisionError("integer division or modulo by zero")
-
-def _modulo_by_zero() -> None:
-    raise ZeroDivisionError("integer modulo by zero")
-
-def _float_division_by_zero() -> None:
-    raise ZeroDivisionError("float division by zero")
 
 def _negative_shift() -> None:
     raise ValueError("negative shift count")
@@ -96,7 +92,7 @@ def _no_attribute_to_set(name: str) -> None:
 
 def _float_floor_division(left: float, right: float) -> float:
     if right == 0.0:
-        raise ZeroDivisionError("float floor division by zero")
+        _division_by_zero()
     rest = _remainder(left, right)
     quotient = (left - rest) / right
     if rest != 0.0 and (right < 0.0) != (rest < 0.0):
@@ -108,7 +104,7 @@ def _float_floor_division(left: float, right: float) -> float:
 
 def _float_modulo(left: float, right: float) -> float:
     if right == 0.0:
-        raise ZeroDivisionError("float modulo by zero")
+        _division_by_zero()
     rest = _remainder(left, right)
     if rest == 0.0:
         return _with_sign(0.0, right)

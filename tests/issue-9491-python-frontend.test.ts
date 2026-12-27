@@ -56,12 +56,12 @@ describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
     // Each text is the last line of CPython's report, but for the first: Python's own integers have no bound.
     const failures: Record<string, string> = {
       "x = 9007199254740991\nx += 1": "OverflowError: an int beyond 2**53 - 1 is not supported",
-      [`${zero}print(1 // zero())`]: "ZeroDivisionError: integer division or modulo by zero",
-      [`${zero}print(1 % zero())`]: "ZeroDivisionError: integer modulo by zero",
+      [`${zero}print(1 // zero())`]: "ZeroDivisionError: division by zero",
+      [`${zero}print(1 % zero())`]: "ZeroDivisionError: division by zero",
       [`${zero}print(1 / zero())`]: "ZeroDivisionError: division by zero",
-      [`${zero}print(1.0 / zero())`]: "ZeroDivisionError: float division by zero",
-      [`${zero}print(1.0 // zero())`]: "ZeroDivisionError: float floor division by zero",
-      [`${zero}print(1.0 % zero())`]: "ZeroDivisionError: float modulo by zero",
+      [`${zero}print(1.0 / zero())`]: "ZeroDivisionError: division by zero",
+      [`${zero}print(1.0 // zero())`]: "ZeroDivisionError: division by zero",
+      [`${zero}print(1.0 % zero())`]: "ZeroDivisionError: division by zero",
       [`${zero}for i in range(0, 5, zero()):\n    pass`]: "ValueError: range() arg 3 must not be zero",
       "print([1, 2][-3])": "IndexError: list index out of range",
       "x = [1]\nx[1] = 2": "IndexError: list assignment index out of range",
@@ -81,7 +81,7 @@ describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
       [`${NODE}print(Node(1).next.plus(1 // 0))`]: "AttributeError: 'NoneType' object has no attribute 'plus'",
       [`${NODE}Node(1).next.value = 1`]:
         "AttributeError: 'NoneType' object has no attribute 'value' and no __dict__ for setting new attributes",
-      [`${NODE}Node(1).next.value = 1 // 0`]: "ZeroDivisionError: integer division or modulo by zero",
+      [`${NODE}Node(1).next.value = 1 // 0`]: "ZeroDivisionError: division by zero",
     };
     for (const [source, expected] of Object.entries(failures)) {
       const { output, error } = await run(`print("before")\n${source}\nprint("behind")`);
