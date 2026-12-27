@@ -156,6 +156,7 @@ import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { isNameOrText, exactKey, keyValues, memberKeyOf } from "./key-values.js";
+import { namesFunction, namesVariable } from "./variable-names.js";
 import { iteratesArgument, iteratesStringAt, iteratesValue, namesIteratingStatic } from "./iterated-values.js";
 import { newTargetSurvey } from "./new-target-survey.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
@@ -300,13 +301,11 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
     crossRealm,
     note(node: ts.Identifier | ts.StringLiteralLike) {
       if (spellsErrorFunction(node) || spellsProtoAccessor(node)) reads.add(node.text);
-      const { parent } = node;
       const text = builtinMethodName(node.text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
       if (!named || (!crossRealm && isCalledOrDefinedMember(node))) return;
-      if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
-        bindings.add(text);
+      if (namesFunction(node)) bindings.add(text);
       else reads.add(text);
     },
     /** Whether the source reads `name` as a value; {@link reserve} decides which of these reads may answer a built-in. */
@@ -935,7 +934,12 @@ export function programObjects(
       namesArrayIterationKind ||=
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
     }
-    if (isNameOrText(node) && !isFoldedTagName(node) && !namesOwnKey(node, lane.declaresMember)) {
+    if (
+      isNameOrText(node) &&
+      !namesVariable(node) &&
+      !isFoldedTagName(node) &&
+      !namesOwnKey(node, lane.declaresMember)
+    ) {
       methodNames.noteNode(node);
       if (!conversionPresenceKeys?.has(node)) methods.note(node);
     }
