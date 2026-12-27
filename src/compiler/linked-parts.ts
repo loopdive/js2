@@ -6,12 +6,13 @@
 import { appendModule } from "../emit/append-module.js";
 import { joinParts } from "../emit/join-parts.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
-import type { WasmModule } from "../ir/types.js";
-import type { Instr } from "../wasm/model/instructions.js";
+import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
+import type { NeutralProgram } from "./library-bodies.js";
 import {
   type CompiledLibrary,
   emitBehindLibrary,
+  libraryEnd,
   type ProgramOnLibrary,
   startBehindLibrary,
 } from "./program-library.js";
@@ -33,18 +34,18 @@ interface PartUse {
  * `program` without the two calls that begin its start: they store what the library asks of the program, and start the
  * library. The first part has done both, for the whole program (`startPart`).
  */
-function withoutLibraryStart(program: WasmModule, library: CompiledLibrary): WasmModule {
-  const { functions: end } = startBehindLibrary(library);
-  const functions = library.prefix.resources.filter(({ kind }) => kind === "function");
-  const start = end - functions.length + functions.findIndex(({ key }) => key === LIBRARY_START);
-  const { length: imported } = program.imports;
-  const values = imported + program.functions.findIndex(({ name }) => name === STORES_VALUES);
-  const calls = (instr: Instr, target: number): boolean =>
+export function withoutLibraryStart(program: NeutralProgram, { prefix }: CompiledLibrary): NeutralProgram {
+  const start = prefix.resources
+    .filter(({ kind }) => kind === "function")
+    .findIndex(({ key }) => key === LIBRARY_START);
+  const values = program.functions.findIndex(({ name }) => name === STORES_VALUES);
+  const calls = (instr: NeutralInstr, target: number): boolean =>
     instr.op === "call" && physicalFunctionIndex(program, instr.funcIdx) === target;
+  const end = libraryEnd(prefix).function;
   return {
     ...program,
     functions: program.functions.map((fn, position) =>
-      imported + position >= end && fn.body.some((instr) => calls(instr, start))
+      position >= end && fn.body.some((instr) => calls(instr, start))
         ? { ...fn, body: fn.body.filter((instr) => !calls(instr, start) && !calls(instr, values)) }
         : fn,
     ),
@@ -53,12 +54,10 @@ function withoutLibraryStart(program: WasmModule, library: CompiledLibrary): Was
 
 /** One part of a program for `linkParts`, and a module that has only this part: it is there to be checked, not to run. */
 export function emitPart(placed: ProgramOnLibrary): { readonly binary: Uint8Array; readonly programPart: Uint8Array } {
-  const { library } = placed;
-  const module = library.part?.isFirst ? placed.module : withoutLibraryStart(placed.module, library);
-  const { rest, use } = emitBehindLibrary({ ...placed, module });
+  const { rest, use } = emitBehindLibrary(placed);
   const record: PartUse = { imported: use.imported, kept: use.kept && [...use.kept] };
   return {
-    binary: appendModule(library.module, rest, use),
+    binary: appendModule(placed.library.module, rest, use),
     programPart: withCustomSection(rest, SECTION_NAME, new TextEncoder().encode(JSON.stringify(record))),
   };
 }

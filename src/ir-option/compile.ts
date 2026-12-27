@@ -524,7 +524,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const isOther =
     [library, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
     options.regExpLink === "separate";
-  const usesHost = isCommand || page !== undefined || options.target === "linear";
+  const usesHost = isCommand || page !== undefined;
+  const inLinearMemory = options.target === "linear";
   // The types of a program in JavaScript say nothing, and those of its TypeScript are judged by the checker.
   const warningsOf = (result: CompileResult): CompileError[] => [
     ...result.errors
@@ -533,7 +534,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       .filter((row) => !judgesLostTypes(row)),
     ...unsupportedWarnings(result, program.entry),
   ];
-  const compileWhole = () => compileOnStoredImage(ast, isOther || usesHost, libraryLink, compileWith);
+  const compileWhole = () => compileOnStoredImage(ast, isOther || usesHost || inLinearMemory, libraryLink, compileWith);
   const {
     result,
     warnings: libraryWarnings,
@@ -541,6 +542,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   } = options.packageLink === "static"
     ? await compileLinked(ast, isOther || usesHost, {
         program: wholeProgram(),
+        inLinearMemory,
         // What stands in the texts of the user moves the places that warnings and errors name.
         settings: ({ files }) =>
           JSON.stringify([

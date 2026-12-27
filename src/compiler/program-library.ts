@@ -17,6 +17,7 @@ import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embe
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
 import { LibraryBodies } from "./library-bodies.js";
+import type { LibraryEnd } from "./neutral-parts.js";
 import { widenNonDefaultableTypes } from "./output.js";
 
 export interface CompiledLibrary {
@@ -37,10 +38,14 @@ export interface CompiledLibrary {
   readonly onlyReached?: boolean;
   /** The names it defines on the global object, where the one who supplies it knows them. */
   readonly globals?: readonly string[];
-  /** Set where the program is one part of several on the library (`linked-parts.ts`): the first starts that. */
+  /**
+   * Set where the program is one part of several on the library: the first starts that. Finished parts are joined
+   * afterwards (`linked-parts.ts`), and neutral ones with the last, which has them as `earlier` (`neutral-parts.ts`).
+   */
   readonly part?: {
     readonly isFirst: boolean;
     readonly isLast: boolean;
+    readonly earlier: readonly Uint8Array[];
     /** The built-in globals that any of the parts may replace. */
     readonly replacedGlobals: readonly string[];
   };
@@ -53,7 +58,7 @@ const FORMAT = 5;
 interface LibraryUses {
   /** Its programs may ask their host for the time, which they cannot on any other library. */
   readonly asksHost: boolean;
-  /** Its programs can be for linear memory too. They ask no host. */
+  /** Its programs can be for linear memory too. */
   readonly besideLinear: boolean;
 }
 
@@ -61,21 +66,16 @@ export function presentLibrary(
   { prefix, module }: Extract<IrLibraryDriverResult, { kind: "library" }>,
   { asksHost, besideLinear }: LibraryUses,
 ): CompiledLibrary {
-  if (asksHost && besideLinear) throw new Error("a library for linear memory cannot ask its host for the time");
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
   const program = shareLocals(neutralProgram(output));
+  // The slots renumber the calls in place, and only a finished module has them.
+  const bodies = besideLinear ? LibraryBodies.of(program) : undefined;
   const finished = gcProgram(program);
   const links = linksOf(prefix, finished);
-  if (!asksHost)
-    return {
-      prefix,
-      module: emitBinary(finished),
-      links,
-      bodies: besideLinear ? LibraryBodies.of(program) : undefined,
-    };
+  if (!asksHost) return { prefix, module: emitBinary(finished), links, bodies };
   const { module: slotted, slots } = withHostSlots(finished, new Set(links.functions.flat()));
-  return { prefix: withEntriesOf(slotted, prefix), module: emitBinary(slotted), links, slots };
+  return { prefix: withEntriesOf(slotted, prefix), module: emitBinary(slotted), links, slots, bodies };
 }
 
 const countOf = ({ resources }: PhysicalModulePrefix, kind: PrefixResource["kind"]): number =>
@@ -123,14 +123,23 @@ export function putOnLibrary(program: WasmModule, library: CompiledLibrary, asks
 /** How many of its functions stand for the host's. */
 const slotFunctions = ({ slots }: CompiledLibrary): number => (slots === undefined ? 0 : HOST_SLOTS);
 
+/** Where the entries of a program begin that is on a library with this prefix, before it has functions of its host. */
+export const libraryEnd = (prefix: PhysicalModulePrefix): LibraryEnd => ({
+  type: prefix.types.length,
+  function: countOf(prefix, "function"),
+  tag: countOf(prefix, "tag"),
+  global: countOf(prefix, "global"),
+});
+
 /** Where the entries of a program begin that is on `library`, its functions counted with its imports. */
 export function startBehindLibrary(library: CompiledLibrary): ModuleStart {
   const { prefix } = library;
+  const end = libraryEnd(prefix);
   return {
-    types: prefix.types.length,
-    functions: slotFunctions(library) + countOf(prefix, "function"),
-    tags: countOf(prefix, "tag"),
-    globals: countOf(prefix, "global"),
+    types: end.type,
+    functions: slotFunctions(library) + end.function,
+    tags: end.tag,
+    globals: end.global,
     declaredFuncRefs: prefix.declaredFuncRefs.length,
   };
 }

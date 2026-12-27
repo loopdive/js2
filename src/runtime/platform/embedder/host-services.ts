@@ -309,6 +309,12 @@ function fillSlots(module: Module, first: number): void {
   module.funcOrdinalToPosition = module.funcOrdinalToPosition.map((position) => position + slots.length);
 }
 
+/** The services `program` asks of those hosts alone, in the functions at `called`. */
+const askedOfLibraryHosts = (program: Module, called: (position: number) => boolean): AskedService[] =>
+  askedOf(program, [...RUNNING_TIME, ...OTHER_SERVICES]).filter(
+    ({ at, hosts }) => called(at) && hosts.every((host) => LIBRARY_HOSTS.includes(host)),
+  );
+
 /**
  * The finished `library`, whose functions call those at `called`, behind its {@link HOST_SLOTS}, and how many of these it
  * asks. Its instructions are used up.
@@ -318,13 +324,18 @@ export function withHostSlots<M extends Module>(
   called: ReadonlySet<number>,
 ): { readonly module: M; readonly slots: number } {
   const module = openModule(library);
-  const isServed = ({ at, hosts }: AskedService): boolean =>
-    called.has(at) && hosts.every((host) => LIBRARY_HOSTS.includes(host));
-  const asked = askedOf(library, [...RUNNING_TIME, ...OTHER_SERVICES]).filter(isServed);
+  const asked = askedOfLibraryHosts(library, (position) => called.has(position));
   serve(module, asked, LIBRARY_HOSTS);
   fillSlots(module, 0);
   const slots = Math.max(0, ...asked.flatMap(({ hosts }) => hosts.map((host) => LIBRARY_HOSTS.indexOf(host) + 1)));
   return { module, slots };
+}
+
+/** Gives the open `module`, which imports all of these hosts, the first `count` alone. */
+function keepHosts(module: Module, count: number, startsClock: boolean): void {
+  fillSlots(module, count);
+  const now = LIBRARY_HOSTS.indexOf(MONOTONIC_CLOCK);
+  if (count > now) startBehind(module, startsClock ? readClock(module, now) : []);
 }
 
 /**
@@ -334,9 +345,19 @@ export function withHostSlots<M extends Module>(
 export function onHostSlots<M extends Module>(program: M, count: number, startsClock: boolean): M {
   const module = openModule(program);
   importHosts(module, LIBRARY_HOSTS);
-  fillSlots(module, count);
-  const now = LIBRARY_HOSTS.indexOf(MONOTONIC_CLOCK);
-  if (count > now) startBehind(module, startsClock ? readClock(module, now) : []);
+  keepHosts(module, count, startsClock);
+  return module;
+}
+
+/** (#10172) The same for a program that has the functions of its library in itself. */
+export function withLibraryHosts<M extends Module>(program: M, count: number): M {
+  const module = openModule(program);
+  serve(
+    module,
+    askedOfLibraryHosts(program, () => true),
+    LIBRARY_HOSTS,
+  );
+  keepHosts(module, count, true);
   return module;
 }
 

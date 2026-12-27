@@ -53,3 +53,25 @@ see across parts there; that needs the IR in the package, an issue of its own.
 - Acorn and a small program after an edit: less than half of the time of a whole build.
 - Programs that are not linked keep their bytes on both backends.
 - One format for stored neutral bodies, one table of index fields, no second cutting or store.
+
+## Result (2026-12-27)
+
+- `src/wasm/model/moved-indices.ts` is the table of index fields; the type checker asks for a row when an instruction
+  gets a new field. `library-bodies.ts` stores and restores with moved indices, `retypeDefinition` moves supertypes too.
+- `src/compiler/neutral-parts.ts` stores a part and joins parts. The last part keeps its places behind the library, the
+  earlier ones come behind it, so only those are moved.
+- The join happens inside the lowering of the last part, so exports, imports and the checks of the result see the whole
+  program. A library function that the joined program does not reach loses its code first (`reachedFunctions`).
+- A linked program asks its host for no more than WasmGC does there (`withLibraryHosts`, `neededSlots`). Without that, a
+  program without timers imported them and its host tried to wake it.
+
+| Program, linear memory, Node 24, from source, no Binaryen | whole | after an edit, linked |
+|---|---|---|
+| Acorn and one line | 19.0 s, 809 KB | 7.6 s, 5.0 MB |
+
+What is left of an edit is the compile of the last part (3.8 s) and lowering the runtime library again (3.5 s).
+
+Checks: 10 builds that are not linked for linear memory (WasmGC, linear memory, WASI, library links, linked WasmGC) have
+the bytes they had before. 97 programs from the review of #10129 print the same linked and whole, except where
+they do so on WasmGC too, and one (`const [a, b] = [1, 2]` with a replaced array iterator) where the whole build is wrong
+and the linked one agrees with Node.

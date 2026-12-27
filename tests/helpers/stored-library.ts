@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 
 /**
  * The compiled library of `source`, a script or (`mjs`) a module: in a process of its own, because the whole runtime
- * needs more memory than a test worker has. Its programs may ask their host for the time (`asksHost`), or they can be for
- * linear memory (`besideLinear`).
+ * needs more memory than a test worker has. Its programs may ask their host for the time (`asksHost`), and they can be for
+ * linear memory too (`besideLinear`).
  */
 export async function storedLibrary(
   source: string,
@@ -26,7 +26,8 @@ export async function storedLibrary(
       script,
       input,
       output,
-      ...(asksHost ? ["host"] : besideLinear ? ["linear"] : []),
+      ...(asksHost ? ["host"] : []),
+      ...(besideLinear ? ["linear"] : []),
     ]);
     return new Uint8Array(readFileSync(output));
   } finally {

@@ -131,7 +131,13 @@ function stepsOf(body: readonly Instr[]): number {
   return steps;
 }
 
-/** Whether `LiveCode` took the function's code, because nothing calls it once the start is done. */
+/** The code of a function that nothing can call any more. */
+export const DROPPED: Pick<WasmFunction<{ readonly op: "unreachable" }>, "locals" | "body"> = {
+  locals: [],
+  body: [{ op: "unreachable" }],
+};
+
+/** Whether the function's code was taken because nothing calls it, such as once the start is done (`LiveCode`). */
 export const isDropped = ({ body }: Pick<WasmFunction<{ readonly op: string }>, "body">): boolean =>
   body.length === 1 && body[0]!.op === "unreachable";
 
@@ -190,8 +196,6 @@ export class LiveCode {
 
   /** A function that nothing can call any more keeps its index, but not its code. */
   withoutOthers(): WasmFunction[] {
-    return this.#module.functions.map((fn, index) =>
-      this.#functions.has(index) ? fn : { ...fn, locals: [], body: [{ op: "unreachable" }] },
-    );
+    return this.#module.functions.map((fn, index) => (this.#functions.has(index) ? fn : { ...fn, ...DROPPED }));
   }
 }

@@ -56,8 +56,13 @@ function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined 
   }
 }
 
-/** A library for programs that may ask their host for the time (#9595). */
-export const compileForStore = (text: string): Promise<Uint8Array> => compileRealmLibrary(text, { hostServices: true });
+/** A library for programs that may ask their host for the time (#9595), also for linear memory where `besideLinear`. */
+export const compileForStore = (text: string, besideLinear: boolean): Promise<Uint8Array> =>
+  compileRealmLibrary(text, { hostServices: true, besideLinear });
+
+/** (#10172) What a store is asked for the library of `text`. With what linear memory takes, the file is another one. */
+export const libraryQuestion = (text: string, besideLinear: boolean): string =>
+  besideLinear ? `linear memory\n${text}` : text;
 
 export const hasLibraryStore = (): boolean => store !== undefined;
 
@@ -65,16 +70,18 @@ export const hasLibraryStore = (): boolean => store !== undefined;
 export const storedLibrary = (question: string): CompiledLibrary | undefined => decoded(libraryStore().read(question));
 
 /**
- * The library of the Module `text`, compiled now unless the store has it. A test brings its
+ * The library of the Module `text` (`besideLinear`: for programs in linear memory too), compiled now unless the store has it. A test brings its
  * own `compile`, because the whole runtime needs more memory than a test worker has.
  */
 export async function compiledLibrary(
   text: string,
-  compile: (text: string) => Promise<Uint8Array> = compileForStore,
+  besideLinear = false,
+  compile = compileForStore,
 ): Promise<CompiledLibrary> {
-  const known = storedLibrary(text);
+  const question = libraryQuestion(text, besideLinear);
+  const known = storedLibrary(question);
   if (known) return known;
-  const compiled = await compile(text);
-  libraryStore().write(text, compiled);
+  const compiled = await compile(text, besideLinear);
+  libraryStore().write(question, compiled);
   return decodeLibrary(compiled);
 }

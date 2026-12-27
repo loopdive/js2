@@ -7,6 +7,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import { type LibraryImageContent, type LibraryImageSource, neededSlots } from "../compiler/library-image.js";
 import { linkParts } from "../compiler/linked-parts.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
+import { namesBuiltinsAtRunTime } from "../compiler/run-time-names.js";
 import { librarySupply } from "../compiler/realm-library-supply.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { CompileError, CompileResult } from "../index.js";
@@ -22,6 +23,8 @@ const PARTS_ON_IMAGE = librarySupply("program-parts", "", [PARTS_GLOBAL]);
 
 export interface LinkedCompile {
   readonly program: ProgramFiles;
+  /** (#10172) Its parts are lowered together with the last one, not joined when they are finished. */
+  readonly inLinearMemory: boolean;
   /** All beside the texts of a part that its compile depends on, as text. */
   readonly settings: (part: ProgramFiles) => string;
   readonly compile: (onImage: OnImage, part: ProgramFiles) => Promise<CompileResult>;
@@ -57,6 +60,8 @@ function restored(bytes: Uint8Array | undefined): FinishedPart | undefined {
   }
 }
 
+type PartPlace = NonNullable<CompiledLibrary["part"]>;
+
 class PartCompiler {
   readonly #base: string;
   readonly #image: LibraryImageContent;
@@ -75,7 +80,7 @@ class PartCompiler {
     };
   }
 
-  async compile(part: ProgramFiles, place: { isFirst: boolean; isLast: boolean }): Promise<CompileResult> {
+  async compile(part: ProgramFiles, place: Omit<PartPlace, "replacedGlobals">): Promise<CompileResult> {
     const load = (): CompiledLibrary => ({
       ...this.library,
       part: { ...place, replacedGlobals: this.replacedGlobals },
@@ -93,7 +98,7 @@ class PartCompiler {
     const question = JSON.stringify([this.#base, isFirst, this.request.settings(part), part]);
     const known = restored(this.store.read(question));
     if (known) return known;
-    const result = await this.compile(part, { isFirst, isLast: false });
+    const result = await this.compile(part, { isFirst, isLast: false, earlier: [] });
     const finished = { part: result.programPart!, warnings: this.request.warningsOf(result) };
     this.store.write(question, stored(finished));
     return finished;
@@ -101,19 +106,24 @@ class PartCompiler {
 }
 
 async function link(source: LibraryImageSource, ast: MultiTypedAST, request: LinkedCompile): Promise<QuickCompile> {
-  const cut = cutProgram(request.program);
+  const { program, inLinearMemory } = request;
+  const cut = cutProgram(program);
   const store = libraryStore();
-  const compiled = await compiledLibrary(source.text).catch((error: unknown) => {
+  const compiled = await compiledLibrary(source.text, inLinearMemory).catch((error: unknown) => {
     throw new NotLinkable(`a compiled library cannot be made: ${error instanceof Error ? error.message : error}`);
   });
-  const library = { ...compiled, neededSlots: neededSlots(ast) };
+  // A finished part says itself what it reaches. Of neutral ones only the last build asks, for all of them.
+  const reach = inLinearMemory ? { onlyReached: !namesBuiltinsAtRunTime(ast.sourceFiles, ast.checker) } : {};
+  const library = { ...compiled, neededSlots: neededSlots(ast), ...reach };
   const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
   const compiler = new PartCompiler(library, source, store, globalsReplacedBy(ast.checker, own), request);
   const finished: FinishedPart[] = [];
   for (const part of cut.slice(0, -1)) finished.push(await compiler.early(part, finished.length === 0));
   // Its result says what the program exports and asks of its host, so it is not kept: it is what an edit changes most.
-  const result = await compiler.compile(cut.at(-1)!, { isFirst: false, isLast: true });
-  result.binary = linkParts(library, [...finished.map(({ part }) => part), result.programPart!]);
+  const parts = finished.map(({ part }) => part);
+  const last = { isFirst: false, isLast: true, earlier: inLinearMemory ? parts : [] };
+  const result = await compiler.compile(cut.at(-1)!, last);
+  if (!inLinearMemory) result.binary = linkParts(library, [...parts, result.programPart!]);
   result.programPart = undefined;
   return { result, warnings: [], partWarnings: finished.flatMap(({ warnings }) => warnings) };
 }

@@ -3665,6 +3665,11 @@
       "layer": "wasm-model"
     },
     {
+      "path": "src/wasm/model/moved-indices.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-scan.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -9221,6 +9226,14 @@
       "destination": "compiler",
       "owner": "9366",
       "nextBoundary": "What a program on a compiled library can reach (#9366); moves with program-library.ts."
+    },
+    {
+      "path": "src/compiler/neutral-parts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10172",
+      "nextBoundary": "A part of a program before the step of its backend (#10172); moves with library-bodies.ts."
     },
     {
       "path": "src/compiler/linked-parts.ts",
