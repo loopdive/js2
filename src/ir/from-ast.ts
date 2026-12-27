@@ -3644,6 +3644,12 @@ function bindLocalName(
 function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
   const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
   const home = cx.moduleBindings?.get(name);
+  const content = cx.resolver?.sealedSites?.localStorage(d);
+  if (!home && !content && cx.resolver?.localHoldsLateNumbers?.(d)) {
+    // No read finds this zero.
+    bindLocalName(d, name, cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64), false, cx);
+    return;
+  }
   const isDynamicLet =
     isLexical &&
     !isConst &&
@@ -3678,7 +3684,6 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
   }
   const place = (initialize: () => void): void =>
     isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize();
-  const content = cx.resolver?.sealedSites?.localStorage(d);
   if (content) cx.scope.set(name, declareEmptyLocal(cx.builder, name, content, place));
   else bindUndefinedDynamicSlot(name, place, cx);
 }
