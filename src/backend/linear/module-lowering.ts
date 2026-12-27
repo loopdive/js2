@@ -31,6 +31,7 @@ import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import { HostRegions } from "./host-regions.js";
 import { keepsObjects } from "./kept-objects.js";
+import { type LibraryPart, NO_LIBRARY } from "./library-part.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
 import { PAGE_SIZE, pagesOf } from "./memory-image.js";
@@ -57,6 +58,7 @@ interface LinearStart {
   readonly reserved?: number;
   /** Whether the host may call the program while a call of it waits for the host. */
   readonly nestedCalls?: boolean;
+  readonly library?: LibraryPart;
 }
 
 /**
@@ -65,14 +67,14 @@ interface LinearStart {
  */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  { start, reserved, nestedCalls = false }: LinearStart = {},
+  { start, reserved, nestedCalls = false, library }: LinearStart = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length)
     throw new Error("linear backend: a program with objects cannot have an import or a table");
   const [own] = program.memories;
   const first = own ? own.min * PAGE_SIZE : (reserved ?? FIRST_ADDRESS);
-  const lowering = new ModuleLowering(program, nestedCalls, Math.max(first, sharedAreaEnd(program)));
+  const lowering = new ModuleLowering(program, nestedCalls, Math.max(first, sharedAreaEnd(program)), library);
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(lowered, lowering, start) : lowered;
 }
@@ -139,12 +141,12 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, nested: boolean, reserved: number) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, nested: boolean, reserved: number, library = NO_LIBRARY) {
     this.#program = program;
     const closed = hasNumericInterface(program);
-    this.types = new DeclaredTypes(program.types, closed);
+    this.types = new DeclaredTypes(program.types, closed, library.types);
     this.layouts = new Layouts(this.types);
-    this.functions = new FunctionTable(program, this.types);
+    this.functions = new FunctionTable(program, this.types, library);
     this.tests = new TypeTests(this.types, this.functions);
     this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
