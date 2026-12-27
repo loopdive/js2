@@ -4,7 +4,7 @@
 // no step reads behind it: the last one reads the last 16 bytes again, which overlaps the step before.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import { call, get, I32, I64, i32, i64, loop, op, set, tee, when } from "./emit.js";
+import { call, get, I32, i32, I64, i64, LEAVE, loop, op, set, tee, when } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { checkRange, elementAddress, type Layouts, type SequenceLayout } from "./record-layout.js";
 
@@ -17,7 +17,6 @@ const loadCharacter: Instr = { op: "i32.load16_u", align: 1, offset: 0 };
 const spreadCharacter: Instr = { op: "v128.load16_splat", align: 1, offset: 0 };
 const loadVector: Instr = { op: "v128.load", align: 1, offset: 0 };
 
-const leaveLoop: Instr = { op: "br_if", depth: 1 };
 const giveBack = (value: Instr[]): Instr[] => [...value, op("return")];
 /** `[] -> [bytes]` of as many characters as `count` leaves. */
 const bytesOf = (count: Instr[]): Instr[] => [...count, i32(1), op("i32.shl")];
@@ -180,7 +179,7 @@ export class SequenceScans {
         loop([
           get(places),
           op("i64.eqz"),
-          leaveLoop,
+          LEAVE,
           get(place),
           ...nextOfPlaces,
           op("i32.add"),
@@ -235,7 +234,7 @@ export class SequenceScans {
         get(hit),
         get(stop),
         op("i32.gt_s"),
-        leaveLoop,
+        LEAVE,
         ...character(head, [get(hit)]),
         loadCharacter,
         get(needle),

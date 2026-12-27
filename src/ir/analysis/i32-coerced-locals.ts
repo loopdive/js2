@@ -22,7 +22,7 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { directlyWrittenIdentifier, identifierWritesOf, isBindingSiteName } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
-import { isI32LoopVarRead, type CheckedBounds } from "./loop-counter.js";
+import { isI32LoopVarRead } from "./loop-counter.js";
 import { fitsInt32 } from "./counter-bounds.js";
 
 /** A variable of a `let` or `const` statement: not of a loop head, a pattern or a catch clause. */
@@ -43,13 +43,13 @@ type Write =
 type Candidates = Map<string, Write[]>;
 
 /**
- * The `let` / `const` statement variables of `region`, each with its initializer.
+ * The `let` / `const` statement variables of `decl`, each with its initializer.
  *
  * A name declared more than once is left out: the hoisting pre-pass and the per-scope codegen would see different
  * types for the same name. (#8639) So is a name that anything else declares: a parameter, a `var`, a loop head, a
  * pattern, a catch clause, a function or a class.
  */
-function collectCandidates(decl: ts.FunctionLikeDeclaration, region: ts.Node): Candidates {
+function collectCandidates(decl: ts.FunctionLikeDeclaration): Candidates {
   const candidates: Candidates = new Map();
   const shadowed = new Set<string>();
   function visit(node: ts.Node): void {
@@ -69,7 +69,7 @@ function collectCandidates(decl: ts.FunctionLikeDeclaration, region: ts.Node): C
     forEachChild(node, visit);
   }
   decl.parameters.forEach(visit);
-  forEachChild(region, visit);
+  forEachChild(decl.body!, visit);
   for (const name of shadowed) candidates.delete(name);
   return candidates;
 }
@@ -162,10 +162,9 @@ const INT32_COMPOUND_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
  * True iff `expr` evaluates to a value that is already a signed 32-bit integer, so that the receiving local can be
  * i32 without changing the program's observable values. `proven` holds the candidates still taken to be int32.
  */
-function isI32SafeExpr(expr: ts.Expression, proven: ReadonlySet<string>, checked: CheckedBounds | undefined): boolean {
-  const inner = (operand: ts.Expression): boolean => isI32SafeExpr(operand, proven, checked);
-  const isCounterRead = (operand: ts.Expression): boolean =>
-    ts.isIdentifier(operand) && isI32LoopVarRead(operand, checked);
+function isI32SafeExpr(expr: ts.Expression, proven: ReadonlySet<string>): boolean {
+  const inner = (operand: ts.Expression): boolean => isI32SafeExpr(operand, proven);
+  const isCounterRead = (operand: ts.Expression): boolean => ts.isIdentifier(operand) && isI32LoopVarRead(operand);
   if (
     ts.isParenthesizedExpression(expr) ||
     ts.isAsExpression(expr) ||
@@ -198,10 +197,10 @@ function isI32SafeExpr(expr: ts.Expression, proven: ReadonlySet<string>, checked
   }
 }
 
-function isI32SafeWrite(write: Write, proven: ReadonlySet<string>, checked: CheckedBounds | undefined): boolean {
+function isI32SafeWrite(write: Write, proven: ReadonlySet<string>): boolean {
   if (write.kind === "compound") return INT32_COMPOUND_OPERATORS.has(write.op);
   // No initializer counts as 0, which is int32.
-  return write.expr === undefined || isI32SafeExpr(write.expr, proven, checked);
+  return write.expr === undefined || isI32SafeExpr(write.expr, proven);
 }
 
 /**
@@ -233,24 +232,20 @@ function isI32SafeWrite(write: Write, proven: ReadonlySet<string>, checked: Chec
  * The set is fixpoint-iterated because membership of one local can depend
  * on membership of another (e.g. `a = b; b = next;` requires all three
  * to reach the i32 set together).
- *
- * With `checked` it answers for the locals declared in that loop only: one outside may still hold what it got where
- * the checks failed.
  */
-export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checked?: CheckedBounds): Set<string> {
+export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<string> {
   if (!decl.body || !ts.isBlock(decl.body)) return new Set();
-  const region = checked?.loop ?? decl.body;
 
-  const candidates = collectCandidates(decl, region);
-  dropCaptured(region, candidates);
-  collectWrites(region, candidates);
+  const candidates = collectCandidates(decl);
+  dropCaptured(decl.body, candidates);
+  collectWrites(decl.body, candidates);
 
   const proven = new Set(candidates.keys());
   let changed = true;
   while (changed) {
     changed = false;
     for (const [name, writes] of candidates) {
-      if (proven.has(name) && !writes.every((write) => isI32SafeWrite(write, proven, checked))) {
+      if (proven.has(name) && !writes.every((write) => isI32SafeWrite(write, proven))) {
         proven.delete(name);
         changed = true;
       }
