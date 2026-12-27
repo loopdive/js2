@@ -71,8 +71,8 @@ describe("evaluated Python", () => {
   });
 
   it.each([
-    ["x = [1]\nx.sort()", "line 2, column 1: 'list.sort' is not supported"],
-    ["import os\nos.getcwd()", "line 2, column 1: the module 'os' is not supported"],
+    ["x = [1]\nx[0:1] = [2]", "line 2, column 1: an assignment to a part of a list is not supported"],
+    ["import os\nos.getcwd()", "line 2, column 1: os.getcwd is not supported"],
 
     ["class A:\n    __slots__ = ('x',)", "line 1, column 1: __slots__ in a class is not supported"],
     ["print(list({3, 1, 2}))", "the order of this set is not supported"],

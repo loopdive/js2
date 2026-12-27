@@ -98,16 +98,35 @@ else:
   expect(output).toBe("for 3\nwhile 0\n2\n5\nlist\n");
 });
 
-it("refuses a data-dependent break in an evaluated loop", () => {
-  expect(() =>
+it("knows at run time whether a break skips else", async () => {
+  const { output, error } = await runPython(
     evaluate(`import torch
+def first(n, wanted):
+    for i in range(n):
+        if i == wanted: break
+        if i == 7: return "seven"
+    else:
+        return "exhausted"
+    return "found"
+for n, wanted in [(0, 1), (3, 1), (3, 5), (9, 8)]:
+    print(first(torch.tensor([n]).item(), wanted))
+
 n = torch.tensor([3]).item()
-for i in range(n):
-    if i == 1: break
+count = 0
+while count < n:
+    count += 1
+    for i in range(n):
+        if i == count: break
+    else:
+        print("no", count)
+        break
+    print("yes", count)
 else:
-    print("exhausted")
+    print("not reached")
 `),
-  ).toThrow("under a condition known only at run time");
+  );
+  expect(error).toBeUndefined();
+  expect(output).toBe("exhausted\nfound\nexhausted\nseven\nyes 1\nyes 2\nno 3\n");
 });
 
 it.each(["wasmgc", "linear", "evaluated"] as const)(

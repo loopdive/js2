@@ -57,5 +57,6 @@ A for target can be read after a break when the else suite returns.
   existing builds (three typed programs
   on two backends and three evaluated programs) had identical Wasm and
   printed their expected output.
-- Evaluation still refuses a break under a condition known only at run time.
+- Evaluation also takes a break under a condition that only the run knows (#10018
+  made such breaks possible); `resumed` decides whether the else suite runs.
   The typed path supports it.
