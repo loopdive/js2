@@ -21,6 +21,10 @@ import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } f
 export const STACK_SIZE = 8 << 20;
 /** The stack pointer is a multiple of it. */
 export const STACK_ALIGNMENT = 16;
+/** The variable that holds it. A program without a frame in the memory has none. */
+export const STACK_POINTER = "stack pointer";
+
+/** The access that reads a number of the kind as it is. */
 
 export interface DataSegment {
   readonly offset: number;
@@ -79,7 +83,7 @@ export abstract class AddressedModule {
 
   constructor(private readonly home: ModuleHome) {
     const { sourceId, storageOwner, firstGlobal } = home;
-    this.stackPointer = irModuleGlobalRef(sourceId, firstGlobal, "stack pointer");
+    this.stackPointer = irModuleGlobalRef(sourceId, firstGlobal, STACK_POINTER);
     this.globals = [
       {
         binding: { globalRef: this.stackPointer, tdzGlobalRef: null, type: I32 },
@@ -144,7 +148,7 @@ export abstract class AddressedModule {
 
   /**
    * A function that the host's takes the place of in the finished module. Its body is one that no caller learns
-   * anything from: raw instructions are not looked at, and the result is read from a variable.
+   * anything from: raw instructions are not looked at, and the result is read from the memory.
    */
   protected placeHost(
     { host, name, from }: HostStub,

@@ -12,12 +12,12 @@ import { indexLoop } from "../arrays/place-loops.js";
 import { throwIfNothingToReduce } from "../arrays/vector-method-lowering.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic } from "../core/types.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { provenArray, when } from "./proven-array-forms.js";
 import { provenElements } from "./proven-array-iteration.js";
 import { number } from "./proven-array-keys.js";
 import { arrayToFill, type FilledArray } from "./proven-array-making.js";
+import { dynamicSlot, isPlace, noPlace, slot } from "./proven-array-slots.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArrayCall } from "./sealed-facts.js";
 import { F64, I32, type SealedShapes } from "./sealed-shapes.js";
@@ -76,8 +76,8 @@ const VISITS: Readonly<Record<VisitingMethod, (visit: Visit) => IrValueId>> = {
     return found.read();
   },
   findIndex: (visit) => placeOf(visit, true),
-  some: (visit) => visit.builder.emitBinary("f64.ge", placeOf(visit, true), number(visit.builder, 0), irBool()),
-  every: (visit) => visit.builder.emitBinary("f64.lt", placeOf(visit, false), number(visit.builder, 0), irBool()),
+  some: (visit) => isPlace(visit.builder, placeOf(visit, true)),
+  every: (visit) => visit.builder.emitUnary("i32.eqz", isPlace(visit.builder, placeOf(visit, false)), irBool()),
 };
 
 /** The call of such a method. */
@@ -111,45 +111,21 @@ export function visitArray(
 const isTrue = ({ builder, answer }: Visit, element: IrValueId, index: IrValueId): IrValueId =>
   builder.emitDynTruthy(answer(element, index));
 
-/** Runs `found` for the first element for which the function answers `wanted`, and asks for no other after it. */
-function search(visit: Visit, wanted: boolean, found: (index: IrValueId, element: IrValueId) => void): void {
-  const { builder, count, at } = visit;
-  indexLoop(builder, count, (index, leave) => {
-    const element = at(index);
+/** The first element for which the function answers `wanted`. It is asked for no other after that one. */
+const search = (visit: Visit, wanted: boolean, found: (index: IrValueId, element: IrValueId) => void): void =>
+  indexLoop(visit.builder, visit.count, (index, leave) => {
+    const { builder } = visit;
+    const element = visit.at(index);
     const answer = isTrue(visit, element, index);
     when(builder, wanted ? answer : builder.emitUnary("i32.eqz", answer, I32), () => {
       found(index, element);
       leave();
     });
   });
-}
 
 /** The index of that element, or -1. */
 function placeOf(visit: Visit, wanted: boolean): IrValueId {
-  const { builder } = visit;
-  const place = slot(builder, "__place", number(builder, -1));
+  const place = noPlace(visit.builder);
   search(visit, wanted, place.write);
   return place.read();
-}
-
-interface Variable {
-  read(): IrValueId;
-  write(value: IrValueId): void;
-}
-
-/** A variable of the loop, for a number. */
-function slot(builder: IrFunctionBuilder, name: string, start: IrValueId): Variable {
-  const index = builder.declareSlot(name, { kind: "f64" });
-  const write = (value: IrValueId) => builder.emitSlotWrite(index, value);
-  write(start);
-  return { read: () => builder.emitSlotRead(index), write };
-}
-
-/** One for any value. */
-function dynamicSlot(builder: IrFunctionBuilder, name: string, start: IrValueId): Variable {
-  const index = builder.declareSlot(name, { kind: "externref" });
-  const write = (value: IrValueId) =>
-    builder.emitSlotWrite(index, builder.emitCoerceToExternref(boxed(builder, value)));
-  write(start);
-  return { read: () => builder.emitSlotReadAs(index, irDynamic()), write };
 }

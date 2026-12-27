@@ -124,6 +124,7 @@ import { lexScriptSource } from "./compiler/script-source.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
 import * as irIds from "./compiler/ir-outcome-inventory.js";
 import { buildLinearOptions } from "./compiler/linear-options.js";
+import type { CompletedModule } from "./compiler/kernel-image.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
 import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
 import { generateWit, renderPreparedWit } from "./wit-generator.js";
@@ -1024,7 +1025,7 @@ export interface PipelineInput {
   /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
   relocatableObject?: boolean;
   /** Adds what a frontend of another language needs in the module once all passes have run. */
-  completeModule?: (module: WasmModule) => WasmModule;
+  completeModule?: (module: WasmModule) => CompletedModule;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
@@ -1354,17 +1355,19 @@ function finalizePipelineModule(
   let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
-  let emitOnLibrary: (() => Uint8Array) | undefined;
+  /** Where part of the code was compiled beforehand. */
+  let emitLinked: (() => Uint8Array) | undefined;
   try {
     if (input.preparedStartup)
       ({
         module: encodingModule,
         started: startedWhileCompiling,
-        emitOnLibrary,
+        emitOnLibrary: emitLinked,
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
-    encodingModule = input.completeModule?.(encodingModule) ?? encodingModule;
+    const completed = input.completeModule?.(encodingModule);
+    if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);
   }
@@ -1411,8 +1414,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (emitOnLibrary) {
-      binary = profilePhase("emit-binary", emitOnLibrary);
+    if (emitLinked) {
+      binary = profilePhase("emit-binary", emitLinked);
     } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {

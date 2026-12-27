@@ -2,6 +2,8 @@
 /** The kernels as functions that Python code can call: C functions, whose numbers become Python's. */
 import type { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../../../ir/builder.js";
+import { type PlacedFunctions, placeFunctions, segmentsOf } from "../../../link/compiled-functions.js";
+import { PYTORCH } from "../../../shared/contracts/compiled-functions.js";
 import type { HostStub } from "../../../shared/contracts/host-stub.js";
 import type { DataSegment, ModuleHome } from "../../addressed-module.js";
 import { Code, type CValue } from "../../c/code.js";
@@ -14,6 +16,7 @@ import type { ForeignCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../syntax.js";
 import { F64 } from "../types.js";
+import { PYTORCH_KERNELS } from "./torch/generated/pytorch-kernels.js";
 
 const FILE = "<kernels>";
 
@@ -21,6 +24,9 @@ const FILE = "<kernels>";
 export interface KernelImage {
   /** The functions of the host that they call. */
   readonly hosts: readonly HostStub[];
+  /** The functions that are compiled already, and what stands for them. */
+  readonly compiled: PlacedFunctions;
+  readonly compiledStubs: readonly HostStub[];
   /** What the memory holds at the start, and how many bytes the kernels take of it before they ask for more. */
   readonly segments: readonly DataSegment[];
   readonly memorySize: number;
@@ -47,7 +53,19 @@ export class KernelCode implements ForeignCode {
   finish(): KernelImage {
     this.module.finish();
     const { hosts, segments, data } = this.module;
-    return { hosts, segments, memorySize: data.size };
+    const compiledStubs = hosts.filter(({ from }) => from === PYTORCH);
+    const compiled = placeFunctions(
+      PYTORCH_KERNELS,
+      compiledStubs.map(({ host }) => host),
+      (size, alignment) => data.reserve(size, alignment),
+    );
+    return {
+      hosts: hosts.filter(({ from }) => from !== PYTORCH),
+      compiled,
+      compiledStubs,
+      segments: [...segments, ...segmentsOf(compiled)],
+      memorySize: data.size,
+    };
   }
 
   definitionsOf({ names }: ImportedNames): readonly FunctionDefinition[] {

@@ -363,9 +363,9 @@ async function kernelOptions(
   return {
     deferTopLevelInit: true,
     completeModule: (program) => {
-      const module = withKernelImage(program, image);
-      if (!deferTopLevelInit) startByItself(module);
-      return module;
+      const completed = withKernelImage(program, image);
+      if (!deferTopLevelInit) startByItself(completed.module);
+      return completed;
     },
   };
 }
