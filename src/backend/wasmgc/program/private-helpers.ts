@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { openingBlock, type PackedFunction, type PackedStorage } from "../../../wasm/physical/packed-code.js";
@@ -16,8 +16,9 @@ const MAX_TREE_LOCALS = 112;
 const MAX_TREE_HELPERS = 8;
 const MAX_TREE_DEPTH = 6;
 const MAX_TINY_HELPER = 64;
+
 /** What a function consists of that only passes its arguments on. */
-const PASSES_ON: ReadonlySet<LoweredInstr["op"]> = new Set([
+const PASSES_ON: ReadonlySet<LoweredInstr["op"]> = new Set<LoweredInstr["op"]>([
   "local.get",
   "call",
   "return_call",
@@ -25,7 +26,7 @@ const PASSES_ON: ReadonlySet<LoweredInstr["op"]> = new Set([
   "return",
   "i32.const",
   "object.null",
-] as const satisfies readonly NeutralInstr["op"][]);
+]);
 
 /** A private function that a copied method brings along: as part of the copy where it is `inline`, or as its own copy. */
 export type Helper = {
@@ -42,6 +43,7 @@ export type HelperTree = {
   readonly cost: number;
   readonly locals: number;
 };
+
 /** Binaryen can erase a private one-use call, including its transitive one-use callees. */
 export function singleUseRisk(
   mod: PackedStorage & { invocationContext?: InvocationContextSlots },
