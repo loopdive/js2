@@ -3,17 +3,15 @@
 import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
-import { domCapabilityImportContracts } from "./dom-capability-contract.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
 import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts/shared-bytes.js";
 import { THREAD_HOST_IMPORT } from "./shared/contracts/thread-host.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
-import { DOM_CAPABILITY_HEADERS, type DomCapabilityId } from "./shared/contracts/dom-capability-ops.js";
 import { physicalTypeDefinition } from "./wasm/physical/type-layout.js";
 
-export type CapabilityProviderId = "js-host" | "wasi-preview1" | "node" | "embedder";
+export type CapabilityProviderId = "wasi-preview1" | "embedder";
 
 export interface CapabilityProviderImportContract {
   readonly name: string;
@@ -107,24 +105,14 @@ const capability = (
   id: string,
   permissions: readonly string[],
   providers: readonly CapabilityProviderDefinition[],
-  abiVersion: PlatformCapabilityDefinition["abiVersion"] = 1,
 ): PlatformCapabilityDefinition =>
   Object.freeze({
     id,
     abiNamespace: `js2wasm:capability/${id}`,
-    abiVersion,
+    abiVersion: 1,
     permissions: Object.freeze([...permissions]),
     providers: Object.freeze([...providers]),
   });
-
-/** A DOM capability's header and closed embedder import contract come from the operation table. */
-const domCapability = (id: DomCapabilityId): PlatformCapabilityDefinition =>
-  capability(
-    id,
-    DOM_CAPABILITY_HEADERS[id].permissions,
-    [provider("embedder", ["none"], "env", domCapabilityImportContracts(id), true)],
-    DOM_CAPABILITY_HEADERS[id].version,
-  );
 
 interface EmbedderFunction {
   readonly providerId: CapabilityProviderId;
@@ -148,47 +136,10 @@ const f64Service = (
 ): PlatformCapabilityDefinition =>
   capability(service.capabilityId, permissions, [f64Provider(service, params, results)]);
 
-const TIMER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract[] = Object.freeze([
-  Object.freeze({
-    name: "__timer_set_timeout",
-    kind: "func" as const,
-    params: Object.freeze(["externref", "externref"]),
-    results: Object.freeze(["externref"]),
-  }),
-  Object.freeze({
-    name: "__timer_set_interval",
-    kind: "func" as const,
-    params: Object.freeze(["externref", "externref"]),
-    results: Object.freeze(["externref"]),
-  }),
-  Object.freeze({
-    name: "__timer_clear_timeout",
-    kind: "func" as const,
-    params: Object.freeze(["externref"]),
-    results: Object.freeze([]),
-  }),
-  Object.freeze({
-    name: "__timer_clear_interval",
-    kind: "func" as const,
-    params: Object.freeze(["externref"]),
-    results: Object.freeze([]),
-  }),
-]);
-
-const CLOCK_EMBEDDER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract[] = Object.freeze([
-  Object.freeze({
-    name: "__date_now",
-    kind: "func" as const,
-    params: Object.freeze([]),
-    results: Object.freeze(["f64"]),
-  }),
-]);
-
 /**
  * Versioned capability contracts backed by real target providers. The source
  * program names the standard API; target/provider policy chooses one of these
- * ABIs without changing source semantics. (#8057) The JS host providers left
- * main with the JS host mode.
+ * ABIs without changing source semantics.
  */
 export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapabilityDefinition>> = Object.freeze({
   clock: capability(
@@ -198,7 +149,7 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       provider("wasi-preview1", ["wasi"], "wasi_snapshot_preview1", [
         { name: "clock_time_get", kind: "func", params: ["i32", "i64", "i32"], results: ["i32"] },
       ]),
-      provider("embedder", ["none", "unknown"], "env", CLOCK_EMBEDDER_PROVIDER_IMPORTS, true),
+      f64Provider(EMBEDDER_CLOCK, [], ["f64"]),
     ],
   ),
   "monotonic-clock": f64Service(EMBEDDER_MONOTONIC_CLOCK, ["clock:read"], [], ["f64"]),
@@ -231,13 +182,6 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       f64Provider(EMBEDDER_RANDOM, [], ["f64"]),
     ],
   ),
-  timers: capability(
-    "timers",
-    ["timers:schedule"],
-    [provider("embedder", ["none", "unknown"], "env", TIMER_PROVIDER_IMPORTS)],
-  ),
-  dom: domCapability("dom"),
-  "dom-interaction": domCapability("dom-interaction"),
 });
 
 function valTypeName(type: ValType): string {
@@ -278,10 +222,7 @@ function providerIdForImport(
       (environment === undefined || candidate.environments.includes(environment)),
   );
   if (environmentMatches?.length === 1) return environmentMatches[0]!.id;
-  if (entry.module === "env") return "js-host";
-  if (entry.module === "wasi_snapshot_preview1") return "wasi-preview1";
-  if (entry.module.startsWith("node:")) return "node";
-  return "embedder";
+  return entry.module === "wasi_snapshot_preview1" ? "wasi-preview1" : "embedder";
 }
 
 function fallbackDefinition(family: string): PlatformCapabilityDefinition {

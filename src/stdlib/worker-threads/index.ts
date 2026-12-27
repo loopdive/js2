@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10123) `node:worker_threads`: `Worker` for the programs that were compiled along, and the thread's own side. */
 import { errorOf } from "../web/cloneable.js";
-import { defineGlobal } from "../web/values.js";
+import { globalValue } from "../web/values.js";
 import { ask, Inbox, newBlock, send, WORD } from "./channel.js";
 import { Emitter } from "./emitter.js";
 
@@ -167,4 +167,4 @@ function ownThread(): object {
   return { isMainThread: false, parentPort: new MessagePort(record, inbox), workerData, threadId: ask.number() };
 }
 
-defineGlobal("__js2wasm_worker_threads", { Worker, MessagePort, ...ownThread() });
+Object.defineProperty(globalThis, "__js2wasm_worker_threads", globalValue({ Worker, MessagePort, ...ownThread() }));

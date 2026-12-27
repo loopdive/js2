@@ -4,7 +4,7 @@
  * there.
  */
 import { ChunkQueue, invalidState, type Strategy } from "./stream-queue.js";
-import { concatenate, defineClass, isObject, OWN } from "./values.js";
+import { concatenate, globalClass, isObject, OWN } from "./values.js";
 
 interface Source {
   readonly start?: (controller: ReadableStreamDefaultController) => unknown;
@@ -304,9 +304,9 @@ class ReadableStream {
   }
 }
 
-defineClass(ReadableStreamDefaultController);
-defineClass(ReadableStreamDefaultReader);
-defineClass(ReadableStream);
+Object.defineProperty(globalThis, "ReadableStreamDefaultController", globalClass(ReadableStreamDefaultController));
+Object.defineProperty(globalThis, "ReadableStreamDefaultReader", globalClass(ReadableStreamDefaultReader));
+Object.defineProperty(globalThis, "ReadableStream", globalClass(ReadableStream));
 Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
   value: ReadableStream.prototype.values,
   writable: true,

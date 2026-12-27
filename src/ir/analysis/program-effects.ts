@@ -12,6 +12,7 @@ import type { IrCallEffects, IrMemoryKind } from "../core/call-effects.js";
 import { forEachBodyInstruction, isLoop, successorsOf, suspendsFunction } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { strongComponents } from "../../shared/contracts/strong-components.js";
+import { closureRunsOf } from "./closure-runs.js";
 import { ownEffectsOf } from "./effects.js";
 import { joinMemory, NO_MEMORY, type IrMemory } from "./memory-kinds.js";
 import { indexCallUnits } from "./prepared-call-effects.js";
@@ -56,19 +57,7 @@ interface Deed {
 /** `functions` are all of the program. The answers are for its calls: nothing for one that may do anything. */
 export function callEffectsIn(functions: readonly IrFunction[], program: ProgramCode) {
   const { units, unitOf } = indexCallUnits(functions);
-  const texts = new Map<IrFunction, ReadonlyMap<IrValueId, string>>();
-  /** The key of a property, where it is written out. */
-  const keyOf = (fn: IrFunction, { args }: IrInstrCall): string | undefined => {
-    let known = texts.get(fn);
-    if (!known) texts.set(fn, (known = stringsIn(fn)));
-    return known.get(args[1]!);
-  };
-  const runsClosure = (fn: IrFunction, call: IrInstrCall, { runs }: RuntimeOperation): boolean => {
-    const usesAccessors = runs === "accessors" || runs === "accessors or length conversion";
-    if (runs === "closures" || (usesAccessors && program.hasAccessors)) return true;
-    const converts = runs === "length conversion" || runs === "accessors or length conversion";
-    return converts && (keyOf(fn, call) ?? "length") === "length";
-  };
+  const runsClosure = closureRunsOf(program.hasAccessors);
   const deedOf = (fn: IrFunction, instr: IrInstr): Deed => {
     if (instr.kind === "call") {
       const target = unitOf(instr);
@@ -152,17 +141,5 @@ const loopsByJumps = ({ blocks }: IrFunction): boolean =>
 
 /** Whether a block ends the program, as the body does that stands for code that js2 cannot compile. */
 const stops = ({ blocks }: IrFunction): boolean => blocks.some(({ terminator }) => terminator.kind === "unreachable");
-
-function stringsIn(fn: IrFunction): ReadonlyMap<IrValueId, string> {
-  const strings = new Map<IrValueId, string>();
-  forEachBodyInstruction(fn, (instr) => {
-    if (instr.result === null) return;
-    // A key is handed over as a value of any type.
-    const text = instr.kind === "coerce.to_externref" ? strings.get(instr.value) : undefined;
-    if (instr.kind === "string.const") strings.set(instr.result, instr.value);
-    else if (text !== undefined) strings.set(instr.result, text);
-  });
-  return strings;
-}
 
 const inOrder = (memory: ReadonlySet<IrMemoryKind>): readonly IrMemoryKind[] => Object.freeze([...memory].sort());

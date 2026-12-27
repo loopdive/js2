@@ -53,17 +53,13 @@ const LIBRARIES = {
       ],
       ...["error-kind", "opaque-kinds"],
     ],
+    CONSOLE_CUSTOM_TEXTS: ["custom-text"],
     CONSOLE_COLLECTIONS: ["collection-kinds"],
     CONSOLE_DATES: ["date-kind"],
     CONSOLE_REGEXPS: ["regexp-kind"],
     CONSOLE_BINARIES: ["binary-kinds"],
     CONSOLE_WRAPPERS: ["wrapper-kinds"],
     CONSOLE_OUTPUT: ["writes-itself", "format", "index"],
-    // The ordinary pipeline has the modules of `ordinary/` in place of those that need more reflection than it has.
-    ORDINARY_CONSOLE: [
-      ...["text", "layout", "ordinary/built-ins", "ordinary/class-name", "class-prefix", "printer", "primitive"],
-      ...["ordinary/function-text", "inspect", "error-kind", "ordinary/kinds", "ordinary/writes-itself", "format"],
-    ],
   },
   iterator: {
     JOINT_ITERATION: [...SHARED_MODULES.map((module) => `../${module}`), ...["records", "joint-iteration"]],

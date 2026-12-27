@@ -18,7 +18,7 @@ import {
   viewKind,
   viewOn,
 } from "./cloneable.js";
-import { argumentCount, defineGlobal, isObject } from "./values.js";
+import { argumentCount, globalValue, isObject } from "./values.js";
 
 /** The clones so far, by what they were made from: an object that is met again has one clone. */
 type Clones = Map<unknown, unknown>;
@@ -104,4 +104,4 @@ function structuredClone(value: unknown, options: unknown = undefined): unknown 
   return clone;
 }
 
-defineGlobal("structuredClone", structuredClone);
+Object.defineProperty(globalThis, "structuredClone", globalValue(structuredClone));
