@@ -126,6 +126,8 @@ import {
   conditionalJoinFamily,
   throwOperandAdmissible,
   classifyPrimitiveProof,
+  JS_BITWISE_BINOPS,
+  jsBitwiseBinop,
   STRING_PROOF_FLAGS,
   type AdditiveLane,
   type AdditiveProof,
@@ -239,8 +241,6 @@ import {
   isCanonI32Lowerable,
   isWrapI32Term,
   type IsPromotedI32,
-  JS_BITWISE_BINOPS,
-  jsBitwiseBinop,
   peelExpr,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
