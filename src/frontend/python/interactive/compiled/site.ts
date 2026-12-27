@@ -16,6 +16,8 @@ export interface TierHost {
   note?(code: Node, reason?: string): void;
   /** Compile everything that runs twice, however short: to test it. */
   readonly isEager?: boolean;
+  /** When fewer calls than this can still be nested, the stack gets short for the interpreter: compiled ones take less. */
+  readonly fewCalls?: number;
 }
 
 /** A function is hot after so many calls, the outermost of which can still run. */

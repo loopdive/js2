@@ -36,7 +36,7 @@ export class CompilingTier implements Tier {
     const site = this.site(callee.body, callee.definition);
     if (site.isOff || scope.module.isLibrary) return interpret();
     site.calls++;
-    if (site.isHot && site.calls > 1) {
+    if (site.calls > 1 && (site.isHot || depth < (this.host.fewCalls ?? 0))) {
       const run = called(site, callee, scope, depth);
       if (run) return run.result;
     }

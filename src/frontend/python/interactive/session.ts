@@ -24,6 +24,8 @@ export interface SessionHost {
   /** Compiles what is hot; without it everything is interpreted. */
   readonly compile?: Compile;
   readonly isEager?: TierHost["isEager"];
+  /** How many nested calls the stack has room for in any case, if not for all that Python allows. */
+  readonly safeDepth?: number;
   /** Told about each piece of code that is compiled, or why it is not. */
   note?: TierHost["note"];
 }
@@ -68,9 +70,10 @@ export class PythonSession {
     const descriptions = new Descriptions();
     // Compiled code asks too, but only the interpreter can stop, inside of the `try` where it is.
     const isInterrupted = (): boolean => (this.hasToStop ||= host.isInterrupted?.() ?? false);
-    const { compile } = host;
+    const { compile, note, isEager, safeDepth = MAX_DEPTH } = host;
+    const fewCalls = MAX_DEPTH - safeDepth;
     this.evaluation = evaluation(host.find, undefined, {
-      tier: compile && new CompilingTier({ compile, isInterrupted, note: host.note, isEager: host.isEager }),
+      tier: compile && new CompilingTier({ compile, isInterrupted, note, isEager, fewCalls }),
       heap: new LiveHeap(),
       maxDepth: MAX_DEPTH,
       print: (text) => host.print(text),

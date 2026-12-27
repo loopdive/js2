@@ -354,7 +354,8 @@ an address, clocks, no limit for passes and Python's own for nested calls, and a
 | `input.ts` | whether a command is whole or goes on with the next line |
 | `descriptions.ts` | texts such as `<function area at 0x7f0000000010>` |
 
-`scripts/python-prompt.mts` is the prompt in the terminal. The session needs neither files nor threads, so a page can use it too.
+`scripts/python-prompt.mts` is the prompt in the terminal, `website/playground/python-prompt.ts` the one in the playground
+([#10146](../../../plan/issues/10146-python-prompt-in-the-playground.md)). The session itself needs neither files nor threads.
 What js2 does not support is reported as `js2: ...` and the session goes on. A command that is refused halfway
 keeps what it has done, as one that raises does in Python. An error shows no lines of the code that raised it. Known differences from
 Python besides those above: the value that a generator returns is not in its `StopIteration`; `raise ... from` and `except` accept
@@ -377,6 +378,9 @@ objects have now, with their types. `annotating/` finds the types in between, an
 | `started-sums.ts` | the sum of an empty list of floats, which is an integer |
 | `crossing-code.ts`, `crossing.ts` | values into the program and changes back, by functions of numbers |
 | `program.ts` | the program for the optimizer; `src/compiler/python-session.ts` has the rest of the compiler |
+
+A browser's stack is too short for Python's 1000 nested interpreted calls. With `SessionHost.safeDepth`, functions are compiled from that
+depth on, however rarely they run, because compiled calls take less of it.
 
 Compiled code works on copies. Only when it has succeeded, its changes go to the objects of the session. After an exception, an `int`
 beyond 2^53 - 1, a full stack or Ctrl-C the copies are dropped and the interpreter does the same part again, so every error
