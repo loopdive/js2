@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { WASI } from "../src/runtime/platform/wasi/system-calls.js";
 import { HOST_CALL_PARAMETERS, hostModule, hostParameterType } from "../src/shared/contracts/system-calls.js";
-import { assemble, nativeProgram } from "./native-helpers.js";
+import { assemble, fromRoot, nativeProgram } from "./native-helpers.js";
 
 const RESULT = 512;
 const IMPORTS = Object.entries(HOST_CALL_PARAMETERS)
@@ -54,7 +54,7 @@ async function run(calls: readonly Call[]) {
 
 it("#9511 a native program changes files and directories", { timeout: 120_000 }, async () => {
   const folder = mkdtempSync(join(tmpdir(), "js2-files-"));
-  const at = (name: string) => join(folder, name).slice(1);
+  const at = (name: string) => fromRoot(join(folder, name));
   // 3 is the root, 5 the first opened file.
   const { answers, memory } = await run([
     ["path_create_directory", 3, at("d")],

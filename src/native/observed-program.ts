@@ -10,8 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
-import { LINK, runClang } from "./build-executable.js";
-import { findClang } from "./clang.js";
+import { linkFlags, runClang } from "./build-executable.js";
+import { findClang, madeFor } from "./clang.js";
 import { moduleToLlvm } from "./module-to-llvm.js";
 import { calledByMain, OBSERVED_MAIN_C } from "./observed-program-c.js";
 import { RUNTIME_C } from "./runtime-c.js";
@@ -50,8 +50,8 @@ function runtimeObject(clang: string): string {
 function steps(binary: Uint8Array, names: string[], folder: string): { steps: Step[]; stopped?: string } {
   compiler ??= findClang(process.env.CC?.trim());
   const [text, program] = [join(folder, "program.ll"), join(folder, "program")];
-  writeFileSync(text, moduleToLlvm(binary, { names, thrown: THROWN_VALUE_EXPORTS.tag }));
-  runClang(compiler, ["-O0", text, runtimeObject(compiler), "-o", program, ...LINK]);
+  writeFileSync(text, moduleToLlvm(binary, { names, thrown: THROWN_VALUE_EXPORTS.tag }, madeFor(compiler)));
+  runClang(compiler, ["-O0", text, runtimeObject(compiler), "-o", program, ...linkFlags(compiler)]);
   const run = spawnSync(program, { encoding: "utf8", maxBuffer: MOST_OUTPUT });
   if (run.error) throw run.error;
   const told = run.stdout.split("\n").filter((line) => line.endsWith("}"));

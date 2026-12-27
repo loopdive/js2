@@ -9,8 +9,10 @@ import {
   type Initializer,
   type NativeModule,
   NativeUnsupportedError,
+  type Signature,
   type ValueType,
 } from "./decode-module.js";
+import { given, handedVariables, received } from "./handed-arguments.js";
 import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import type { Machine } from "./machine.js";
@@ -33,9 +35,10 @@ export interface NativeEntries {
   readonly thrown?: string;
 }
 
-export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names: ["_start"] }): string {
+/** `system` is the one that the clang which reads the text makes programs for, in its own words. */
+export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names: ["_start"] }, system = ""): string {
   const module = decodeModule(bytes);
-  const names = moduleNames(module, nativeMachine);
+  const names = moduleNames(module, nativeMachine(system));
   const functions = [
     ...systemCalls(module, names),
     ...module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn)),
@@ -56,6 +59,7 @@ export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names
         `@g${i} = internal ${mutable ? "global" : "constant"} ${LLVM_TYPES[type]} ${initial(names, type, init)}`,
     ),
     ...tables(module, names),
+    ...handedVariables(module.types, names.machine.handed),
     "declare void @js2_trap(i32) cold noreturn nounwind",
     "declare i32 @js2_memory_grow(ptr, i32) nounwind",
     "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)",
@@ -69,10 +73,14 @@ export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names
   ].join("\n")}\n`;
 }
 
-/** `machine` builds the machine from the module and from the ids of its signatures. */
+/** `machine` builds the machine from the module, the ids of its signatures, and those that tail calls change. */
 export function moduleNames(
   module: NativeModule,
-  machine: (module: NativeModule, signatureId: (type: number) => number) => Machine,
+  machine: (
+    module: NativeModule,
+    signatureId: (type: number) => number,
+    changes: (signature: Signature) => boolean,
+  ) => Machine,
 ): ModuleNames {
   const ids = new Map<string, number>();
   const signatures = module.types.map(({ key }) => {
@@ -84,7 +92,11 @@ export function moduleNames(
   const changing = changingTailCalls(module, signatures);
   const names: ModuleNames = {
     module,
-    machine: machine(module, (type) => signatures[type]!),
+    machine: machine(
+      module,
+      (type) => signatures[type]!,
+      ({ key }) => changing.has(ids.get(key)!),
+    ),
     convention: (type) => (changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
     functionName: (index) => {
       const name = (module.names.get(index) ?? "").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60);
@@ -206,8 +218,10 @@ function systemCalls(module: NativeModule, names: ModuleNames): string[] {
     declared.add(`declare ${result} @js2_${name}(${["ptr", ...known].join(", ")}) nounwind`);
     const passed = [`ptr @memory${memory}`, ...known.map((param, i) => `${param} %p${i}`)].join(", ");
     const call = `call ${result} @js2_${name}(${passed})`;
+    const own = received(signature, names.machine.handed);
     return [
-      `define internal ${names.convention(type)} ${result} ${names.functionName(index)}(${parameters(signature)}) nounwind {`,
+      `define internal ${names.convention(type)} ${result} ${names.functionName(index)}(${own.text}) nounwind {`,
+      ...own.lines,
       ...(result === "void" ? [`  ${call}`, "  ret void"] : [`  %r = ${call}`, `  ret ${result} %r`]),
       "}",
     ].join("\n");
@@ -263,9 +277,12 @@ function entryPoint(module: NativeModule, names: ModuleNames, name: string, stop
   if (name === "_start" && signature.params.length + signature.results.length > 0)
     throw new NativeUnsupportedError("a _start that takes or returns something");
   const result = resultType(signature);
-  const call = `call ${names.convention(type)} ${result} ${names.functionName(entry.index)}(${parameters(signature)})`;
+  const operands = signature.params.map((_, i) => `%p${i}`);
+  const own = given(signature, operands, names.machine.handed);
+  const call = `call ${names.convention(type)} ${result} ${names.functionName(entry.index)}(${own.text})`;
   return [
     `define ${result} @js2_${name}(${parameters(signature)}) nounwind {`,
+    ...own.lines.map((line) => `  ${line}`),
     `  ${result === "void" ? "" : "%r = "}${call}`,
     ...(stopsOnThrow ? TEST_THROWN : []),
     `  ret ${result}${result === "void" ? "" : " %r"}`,

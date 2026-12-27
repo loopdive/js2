@@ -25,7 +25,8 @@ import type { Lines, Machine } from "./machine.js";
 import { checkedCallee, tableEntry } from "./native-machine.js";
 import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
 import { MEMORY_OPERATIONS, type MemoryOperation, NUMERIC_OPERATIONS, type Operation } from "./numeric-operations.js";
-import { parameters, resultType, typed } from "./signature-text.js";
+import { given, received } from "./handed-arguments.js";
+import { resultType } from "./signature-text.js";
 import {
   LANE_OPERATIONS,
   LANES_IN_MEMORY,
@@ -133,6 +134,7 @@ class FunctionTranslation {
       height: 0,
     });
     while (this.#labels.length) this.#instruction(this.#code.byte());
+    const parameters = received(this.#signature, this.#machine.handed);
     const locals = this.#localTypes.flatMap((type, i) => [
       `  %v${i} = alloca ${LLVM_TYPES[type]}`,
       `  store ${LLVM_TYPES[type]} ${i < params.length ? `%p${i}` : zero(type)}, ptr %v${i}`,
@@ -147,10 +149,9 @@ class FunctionTranslation {
     ]);
     const type = resultType(this.#signature);
     const unwind = this.#unwinds ? ["unwind:", `  ret ${type}${type === "void" ? "" : " zeroinitializer"}`] : [];
-    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters(this.#signature)}) ${this.#machine.attributes} {`;
-    return [head, "entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops, "}"].join(
-      "\n",
-    );
+    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters.text}) ${this.#machine.attributes} {`;
+    const body = [...this.#lines, ...this.#handlers, ...unwind, ...stops];
+    return [head, "entry:", ...parameters.lines, ...locals, ...memories, ...body, "}"].join("\n");
   }
 
   // Values
@@ -433,7 +434,9 @@ class FunctionTranslation {
       this.#unreachable();
       return;
     }
-    const call = `call ${convention} ${type} ${callee}(${typed(params, operands)})`;
+    const own = given(signature, operands, this.#machine.handed);
+    own.lines.forEach((line) => this.#emit(line));
+    const call = `call ${convention} ${type} ${callee}(${own.text})`;
     let result = "";
     if (results.length) result = this.#define(call);
     else this.#emit(call);

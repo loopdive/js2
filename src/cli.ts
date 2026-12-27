@@ -8,6 +8,7 @@ import { ensureHeapFor } from "./cli-heap.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";
+import { PROGRAM_SUFFIX } from "./native/clang.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
 import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
@@ -566,7 +567,7 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // used to dump artifacts into `node_modules` (loopdive/js2wasm#389). Writing to the
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
-const programPath = resolve(dir, name);
+const programPath = resolve(dir, `${name}${PROGRAM_SUFFIX}`);
 if ((native || besideNative) && programPath === absInput) {
   console.error(`error: the program would replace ${absInput}. Choose another directory with --out`);
   process.exit(1);

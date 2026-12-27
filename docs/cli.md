@@ -514,7 +514,7 @@ them, so keep secrets in another process. [What it does and what it does not](un
 
 ### `--native`
 
-Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
+Writes a program for the machine you are on, `<name>` without an extension (`<name>.exe` on Windows), in place of the WebAssembly files:
 
 ```bash
 js2wasm app.js --native
@@ -522,12 +522,20 @@ js2wasm app.js --native
 ```
 
 It compiles for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
-or newer (`apt install clang`, or `xcode-select --install` on macOS); set `CC` for a certain one. The program needs
+or newer; set `CC` for a certain one. The program needs
 nothing: arguments, environment, standard input, files and timers work as in a WASI command
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
 
-- Linux and macOS. It is tested on Linux x86-64.
+- Linux, macOS and Windows. It is tested on Linux and Windows with an x86-64 processor and on macOS with an ARM one.
+
+  | System | clang |
+  | --- | --- |
+  | Linux | `apt install clang` or the package of your distribution |
+  | macOS | `xcode-select --install` |
+  | Windows | `winget install LLVM.LLVM`, and the C++ tools of [Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) |
+
+- On Windows the program is `<name>.exe`, and it can be neither a server on a socket that it is started with nor use WebGPU.
 - The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
   uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program

@@ -8,7 +8,7 @@ import { buildExecutable } from "../src/native/build-executable.js";
 import { NativeBuildError } from "../src/native/clang.js";
 import { NativeUnsupportedError } from "../src/native/decode-module.js";
 import { moduleToLlvm } from "../src/native/module-to-llvm.js";
-import { assemble, type Finished, nativeProgram, writtenInV8 } from "./native-helpers.js";
+import { assemble, type Finished, fromRoot, nativeProgram, writtenInV8 } from "./native-helpers.js";
 
 /** `$check` writes a byte: `y` for the number it expects, `n` for any other. */
 const CHECKS = `
@@ -232,7 +232,7 @@ describe("#9357: native programs", { timeout: 120_000 }, () => {
   it("opens files by whole and by relative paths", async () => {
     const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
     writeFileSync(join(folder, "text"), "from a file");
-    const path = `${folder}/text`.slice(1);
+    const path = fromRoot(join(folder, "text"));
     const program = await build(`
       (import "wasi_snapshot_preview1" "fd_prestat_get" (func $granted (param i32 i32) (result i32)))
       (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
@@ -331,30 +331,30 @@ describe("#9357: native programs", { timeout: 120_000 }, () => {
     }
   });
 
-  it("say that the processor lacks an instruction, and which name clang does not know", async () => {
-    const reads = `(module
+  it("say which processor clang does not know", async () => {
+    const binary = await assemble(`(module (func (export "_start")))`);
+    expect(() => nativeProgram(binary, { cpu: "abacus" })).toThrow("abacus");
+  });
+
+  // Windows has no signals to send.
+  it.runIf(process.platform !== "win32")("say that the processor lacks an instruction", async () => {
+    const program = nativeProgram(
+      await assemble(`(module
       (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
       (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
       (memory (export "memory") 1)
       (func (export "_start")
         (i32.store (i32.const 0) (i32.const 8)) (i32.store (i32.const 4) (i32.const 1))
         (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 12)))
-        (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 12)))))`;
-    const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
-    const file = join(folder, "program");
-    const binary = await assemble(reads);
-    try {
-      expect(() => buildExecutable(binary, file, { cpu: "abacus" })).toThrow("abacus");
-      buildExecutable(binary, file);
-      // No processor lacks an instruction for certain, so the signal comes from outside.
-      const running = spawn(file);
-      running.stdout.once("data", () => running.kill("SIGILL"));
-      let errors = "";
-      running.stderr.on("data", (text) => (errors += text));
-      const status = await new Promise((resolve) => running.on("close", resolve));
-      expect({ status, errors }).toEqual({ status: 134, errors: expect.stringContaining("--native-cpu") });
-    } finally {
-      rmSync(folder, { recursive: true });
-    }
+        (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 12)))))`),
+    );
+    // No processor lacks an instruction for certain, so the signal comes from outside.
+    const running = spawn(program.file);
+    running.stdout.once("data", () => running.kill("SIGILL"));
+    let errors = "";
+    running.stderr.on("data", (text) => (errors += text));
+    const status = await new Promise((resolve) => running.on("close", resolve));
+    program.remove();
+    expect({ status, errors }).toEqual({ status: 134, errors: expect.stringContaining("--native-cpu") });
   });
 });

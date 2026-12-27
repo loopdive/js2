@@ -3,6 +3,10 @@
 // The machine's own clang, which turns LLVM's text into code.
 
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+
+/** The end of a program's name on this system. */
+export const PROGRAM_SUFFIX = process.platform === "win32" ? ".exe" : "";
 
 export interface ClangNeeds {
   /** The first release that will do. */
@@ -20,7 +24,7 @@ const NUMBERED = Array.from({ length: 10 }, (_, i) => `clang-${24 - i}`);
 const NATIVE: ClangNeeds = {
   oldest: 15,
   missing:
-    "native programs need clang 15 or newer, and none was found. Install it (on Debian and Ubuntu: apt install clang, on macOS: xcode-select --install), or name one in the variable CC",
+    "native programs need clang 15 or newer, and none was found. Install it (on Debian and Ubuntu: apt install clang, on macOS: xcode-select --install, on Windows: winget install LLVM.LLVM, and the C++ tools of Visual Studio), or name one in the variable CC",
 };
 
 export class NativeBuildError extends Error {
@@ -28,7 +32,8 @@ export class NativeBuildError extends Error {
 }
 
 function start(compiler: string, args: readonly string[]) {
-  const [command, ...own] = compiler.split(/\s+/);
+  // A name may bring options along, but on Windows a folder has a space in its name.
+  const [command, ...own] = existsSync(compiler) ? [compiler] : compiler.split(/\s+/);
   return spawnSync(command!, [...own, ...args], { encoding: "utf8" });
 }
 
@@ -47,6 +52,9 @@ function clangVersion(compiler: string): number | undefined {
   if (!found[1] || major > 14) return major;
   return major === 14 && (minor > 0 || patch >= 3) ? 15 : major - 1;
 }
+
+/** The system that `compiler` makes programs for, as in `x86_64-pc-windows-msvc`. */
+export const madeFor = (compiler: string): string => start(compiler, ["-dumpmachine"]).stdout?.trim() ?? "";
 
 const makesCodeFor = (compiler: string, target: string): boolean =>
   new RegExp(`^\\s*${target}\\s`, "m").test(start(compiler, ["--print-targets"]).stdout ?? "");

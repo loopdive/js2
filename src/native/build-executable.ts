@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { findClang, NativeBuildError, run } from "./clang.js";
+import { findClang, madeFor, NativeBuildError, run } from "./clang.js";
 import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
@@ -16,11 +16,20 @@ const FLAGS = ["-w", "-ffp-contract=off"];
 /** Names the processor whose instructions a program may use. */
 const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
 
-/**
- * The mathematics library only where the program calls it, 0.3 MB of memory otherwise, and no names of functions.
- * Apple's linker has neither option, and the library is part of the system there.
- */
-export const LINK = process.platform === "darwin" ? ["-lm"] : ["-Wl,--as-needed", "-lm", "-s"];
+const WINDOWS_LIBRARIES = ["-lbcrypt", "-lshell32"];
+/** As much stack as Linux and macOS give, where Windows has 1 MB. */
+const WINDOWS_STACK = 8 * 1024 * 1024;
+
+/** What the linker needs behind the files. No program keeps the names of functions. */
+export function linkFlags(compiler: string): string[] {
+  const system = madeFor(compiler);
+  // The mathematics library is part of the C library on Windows and of the system on macOS.
+  if (system.includes("windows-msvc")) return [...WINDOWS_LIBRARIES, `-Wl,/STACK:${WINDOWS_STACK}`];
+  if (system.includes("windows")) return [...WINDOWS_LIBRARIES, `-Wl,--stack,${WINDOWS_STACK}`, "-static", "-s"];
+  if (system.includes("apple")) return ["-lm"];
+  // Only where the program calls it, 0.3 MB of memory otherwise.
+  return ["-Wl,--as-needed", "-lm", "-s"];
+}
 
 export interface NativeOptions {
   /** clang's name of the processor. Without it the program is made for the one it is built on. */
@@ -47,6 +56,8 @@ function webgpuFlags(folder: string): string[] {
     throw new NativeBuildError(
       `${folder} does not hold include and lib/${WEBGPU_LIBRARY}: name the unpacked release of wgpu-native for this machine`,
     );
+  if (process.platform === "win32")
+    throw new NativeBuildError("native programs with WebGPU can be built on Linux and macOS, not on Windows yet");
   const beside = process.platform === "darwin" ? "@executable_path" : "$ORIGIN";
   return [`-I${include}`, `-L${lib}`, "-lwgpu_native", ...[beside, lib].map((path) => `-Wl,-rpath,${path}`)];
 }
@@ -61,14 +72,12 @@ export function buildExecutable(
   { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu }: NativeOptions = {},
   main: ProgramMain = COMMAND,
 ): { compiler: string } {
-  if (process.platform === "win32")
-    throw new NativeBuildError("native programs can be built on Linux and macOS, not on Windows yet");
   if (existsSync(output) && statSync(output).isDirectory())
     throw new NativeBuildError(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
     );
   const compiler = findClang(wanted);
-  const text = moduleToLlvm(binary, main.entries);
+  const text = moduleToLlvm(binary, main.entries, madeFor(compiler));
   if (webgpu === undefined && text.includes("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   // Beside the result, so that it appears there finished or not at all.
@@ -80,7 +89,7 @@ export function buildExecutable(
     writeFileSync(program, text);
     writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), main.text].join("\n"));
     const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu) : [])];
-    runClang(compiler, [...flags, program, runtime, "-o", unfinished, ...LINK], cpu);
+    runClang(compiler, [...flags, program, runtime, "-o", unfinished, ...linkFlags(compiler)], cpu);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });

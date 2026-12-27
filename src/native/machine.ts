@@ -5,6 +5,7 @@
 // (`webassembly/wasm-machine.ts`).
 
 import type { Signature, ValueType } from "./decode-module.js";
+import type { Handed } from "./handed-arguments.js";
 import type { Trap } from "./llvm-library.js";
 import type { Operation } from "./numeric-operations.js";
 
@@ -49,6 +50,8 @@ export interface Machine {
   /** The calling convention of functions between which tail calls change the signature. */
   readonly tailConvention: "tailcc" | "fastcc";
   /** The instruction in front of the caller's `ret`. */
+  /** Parameters that do not come as such, between functions of the module. */
+  readonly handed: Handed;
   readonly tailCall: (lines: Lines, call: TailCall) => string;
   /** The instruction that reads a cell. */
   readonly read: (cell: Cell, type: ValueType) => string;
