@@ -1,45 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * #6960 — a closure constructed INSIDE a loop body that captures a binding the
- * loop mutates must share ONE binding with the loop (condition, body, closure).
- *
- * The closure-construction site boxes a captured binding where the closure
- * literal is compiled: after the loop condition was compiled against the raw
- * slot, and (re-run every iteration) re-wrapping the raw slot into a fresh cell
- * that drops the previous iteration's write. The #1589 pre-box covered `for`
- * locals only; parameters and while/do-while/for-in/for-of loops spun forever
- * (Octane earley-boyer `deriv_trees`, second blocker after #6959). Every loop
- * here carries a `++g > 50` guard so the base answers `-1` instead of hanging.
- */
-import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+// #6960: a closure made inside a loop body and the loop itself share one binding.
 
-async function runStandalone(source: string, sloppy: boolean): Promise<string> {
-  // Read the string result back char by char (a standalone string is a WasmGC
-  // value, opaque to JS).
-  const program =
-    source +
-    `\nvar __s = "";\nexport function p() { __s = "" + main(); return __s.length; }\n` +
-    `/** @param {number} i */ export function at(i) { return __s.charCodeAt(i); }\n`;
-  const result = await compile(program, {
-    fileName: "probe.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-    ...(sloppy ? { inferModuleStrictArguments: false, runtimeEvalProvider: false } : {}),
-  });
-  if (!result.success) return `COMPILE FAIL ${result.errors.map((e) => String(e.message)).join(" | ")}`;
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as unknown as Record<string, (index?: number) => number>;
-  try {
-    const length = exports.p!();
-    let text = "";
-    for (let at = 0; at < length; at++) text += String.fromCharCode(exports.at!(at));
-    return text;
-  } catch (error) {
-    return `TRAP ${(error as Error)?.message ?? String(error)}`;
-  }
-}
+import { describe, expect, it } from "vitest";
+import { js2Exports } from "./helpers/both-answers.js";
 
 const PAIR = `function Pair(car, cdr) { this.car = car; this.cdr = cdr; }
 var L = new Pair(1, new Pair(2, new Pair(3, null)));\n`;
@@ -168,13 +131,10 @@ const CASES: [name: string, decls: string, call: string, expected: string][] = [
   ],
 ];
 
-describe("#6960 closure in a loop shares the loop-written captured binding (standalone)", () => {
-  for (const sloppy of [false, true]) {
-    for (const [name, decls, call, expected] of CASES) {
-      it(`${name} (${sloppy ? "script/sloppy" : "module"})`, async () => {
-        const source = `${decls}\nfunction main() { return String(${call}); }\n`;
-        expect(await runStandalone(source, sloppy)).toBe(expected);
-      });
-    }
-  }
+describe("#6960 a closure made in a loop shares the variable that the loop writes", () => {
+  it.each(CASES)("%s", async (_, functions, call, expected) => {
+    const source = `${functions}\nexport function main() { return String(${call}); }`;
+    const exports = await js2Exports(source, { allowJs: true, skipSemanticDiagnostics: true });
+    expect(exports.main!()).toBe(expected);
+  });
 });

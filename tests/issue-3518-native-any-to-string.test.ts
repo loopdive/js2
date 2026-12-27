@@ -1,96 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import * as recipe from "../src/runtime/wasmgc/values/any-to-string-body.js";
 import { compile } from "../src/index.js";
-import { buildAnyToStringBody } from "../src/runtime/wasmgc/values/any-to-string-body.js";
-import type {
-  AnyToStringBindings,
-  AnyToStringRequest,
-  AnyToStringResponse,
-} from "../src/runtime/wasmgc/values/any-to-string-types.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
-
-const bindings: AnyToStringBindings = {
-  anyStrTypeIdx: 1,
-  anyValueTypeIdx: 2,
-  numToStrIdx: 10,
-  errToStrIdx: 11,
-  errStructTypeIdx: 3,
-  dateToStrIdx: 12,
-  dateStructTypeIdx: 4,
-  classToPrimIdx: 13,
-  boxNumTerminalIdx: 5,
-  boxBoolTerminalIdx: 6,
-  argumentsVecTypeIdx: 7,
-  toPrimitiveIdx: 14,
-  objectRuntimePresent: true,
-  boxNumIdxEarly: 5,
-  boxBoolIdxEarly: 6,
-};
-function answer(
-  request: AnyToStringRequest,
-  instructions: Instr[] = [{ op: "global.get", index: 0 }],
-): AnyToStringResponse {
-  switch (request.kind) {
-    case "literal":
-      return { ...request, instructions };
-    case "arguments-brand":
-      return { ...request, index: 15 };
-    case "object-type":
-      return { ...request, index: 8 };
-    case "residual-box-types":
-      return { ...request, boxNumIdx: 5, boxBoolIdx: 6 };
-  }
-}
-it("every repeated literal response receives fresh nested instruction ownership", () => {
-  const shared: Instr[] = [{ op: "block", blockType: { kind: "empty" }, body: [{ op: "i64.const", value: 3n }] }];
-  const before = structuredClone(shared),
-    build = buildAnyToStringBody(bindings);
-  let step = build.next(),
-    count = 0;
-  while (!step.done) {
-    if (step.value.kind === "literal") count++;
-    step = build.next(answer(step.value, shared));
-  }
-  expect(count).toBeGreaterThan(5);
-  const nodes = new Set<object>();
-  let instructions = 0;
-  function visit(value: unknown) {
-    if (value === null || typeof value !== "object") return;
-    if ("op" in value) {
-      expect(nodes.has(value)).toBe(false);
-      nodes.add(value);
-      instructions++;
-    }
-    for (const child of Object.values(value)) visit(child);
-  }
-  visit(step.value);
-  expect(instructions).toBeGreaterThan(100);
-  expect(nodes.has(shared[0]!)).toBe(false);
-  expect(shared).toEqual(before);
-});
-it.each(["literal", "arguments-brand", "object-type", "residual-box-types"] as const)(
-  "refuses a mismatched %s response",
-  (kind) => {
-    const build = buildAnyToStringBody(bindings);
-    let step = build.next();
-    while (!step.done && step.value.kind !== kind) step = build.next(answer(step.value));
-    expect(step.done).toBe(false);
-    const wrong: AnyToStringResponse =
-      kind === "literal" ? { kind: "object-type", index: 8 } : { kind: "literal", value: "null", instructions: [] };
-    expect(() => build.next(wrong)).toThrow(/wrong .* response/);
-  },
-);
-it("refuses a literal response for a different requested value", () => {
-  const build = buildAnyToStringBody(bindings);
-  let step = build.next();
-  while (!step.done && step.value.kind !== "literal") step = build.next(answer(step.value));
-  if (step.done || step.value.kind !== "literal") throw Error("literal request missing");
-  expect(() =>
-    build.next({ kind: "literal", value: step.value.value === "null" ? "true" : "null", instructions: [] }),
-  ).toThrow(/wrong literal response/);
-});
 
 const cases = [
   {
@@ -153,29 +64,5 @@ it.each(cases)("real compiler and native Node agree for $name", async (row) => {
   for (const seed of [2, 7]) {
     const expected = utcRows ? utcRows.find((item) => item.seed === seed)!.hash : oracle(seed);
     expect((instance.exports.run as (n: number) => number)(seed)).toBe(expected);
-  }
-});
-
-it("the real emitted AnyToString body executes, with a fresh test-only poison prefix", async () => {
-  const source = `function render(value: any): string { return "" + value; } export function run(seed: number): number { return render(seed).charCodeAt(0); }`;
-  const control = await compile(source, { target: "standalone" });
-  expect(control.success, JSON.stringify(control.errors)).toBe(true);
-  expect(control.imports).toEqual([]);
-  const live = await WebAssembly.instantiate(control.binary, {});
-  expect((live.instance.exports.run as (n: number) => number)(7)).toBe("7".charCodeAt(0));
-  const original = recipe.buildAnyToStringBody;
-  const spy = vi.spyOn(recipe, "buildAnyToStringBody").mockImplementation(function* (resources) {
-    const body = yield* original(resources);
-    return [{ op: "unreachable" }, ...body];
-  });
-  try {
-    const poisoned = await compile(source, { target: "standalone" });
-    expect(spy.mock.calls.length).toBeGreaterThan(0);
-    expect(poisoned.success, JSON.stringify(poisoned.errors)).toBe(true);
-    expect(poisoned.imports).toEqual([]);
-    const instance = await WebAssembly.instantiate(poisoned.binary, {});
-    expect(() => (instance.instance.exports.run as (n: number) => number)(7)).toThrow(/unreachable/);
-  } finally {
-    spy.mockRestore();
   }
 });

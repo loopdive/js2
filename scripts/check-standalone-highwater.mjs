@@ -4,10 +4,9 @@
 // #2097 — absolute standalone pass-count floor (high-water-mark backstop).
 //
 // Why this exists:
-//   The #1897 standalone regression gate is a MOVING floor — `promote-baseline`
-//   re-seeds it from the new baseline on every push to main. So a sequence of
-//   small net-negative PRs, each within the per-PR tolerance (−15), compounds
-//   without any single gate catching the downward trend. This script adds an
+//   The merge queue gates a PR against the measurement of its base commit, and
+//   only for the gated editions, so small losses elsewhere can compound without
+//   any single gate catching the downward trend. This script adds an
 //   ABSOLUTE reference: a committed high-water mark that the standalone pass
 //   count must stay within `TOLERANCE` of, regardless of how the rolling
 //   baseline drifts. The mark only ever moves UP (auto-raised on improvement),
@@ -18,7 +17,7 @@
 //       Assert pass >= highwater.pass - TOLERANCE. Exit 1 on breach.
 //   node scripts/check-standalone-highwater.mjs --report <r.json> --update
 //       Same assert, then RAISE the committed mark if pass improved on it.
-//       (Intended for the post-merge promote-baseline job.)
+//       (baseline-summary-sync.yml runs it.)
 //   node scripts/check-standalone-highwater.mjs --pass <N> [...]
 //       Take the pass count directly instead of reading a report.
 //

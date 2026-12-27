@@ -249,6 +249,12 @@ export function realmStringCall(
 /** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */
 export type RealmGlobals = Pick<FunctionObjectLoweringHost, "isPristineGlobal" | "foldsBuiltinMember">;
 
+/** What a survey of the whole program asks besides. */
+export interface SurveyedGlobals extends RealmGlobals {
+  /** (#9812) A use of this name asks for the property of a global function that a write may replace. */
+  readonly replacesFunction: (name: string) => boolean;
+}
+
 /**
  * How deep an argument's object literals hold descriptor fields: a descriptor (`defineProperty`'s third argument) one
  * level, a map of descriptors (`defineProperties`' and `create`'s second) two; any other argument none.

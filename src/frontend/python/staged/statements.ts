@@ -9,6 +9,7 @@ import type {
   Statement,
   StatementOf,
 } from "../syntax.js";
+import { findAttribute, requirePresent } from "./attributes.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
 import type { Evaluator } from "./evaluator.js";
@@ -62,15 +63,16 @@ const CONTROL = {
 
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
   function: (run, scope, at) => {
-    if (at.isGenerator) refuse("a function with 'yield' is not supported", at);
     define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at));
   },
   class: (run, scope, at) => define(run, scope, at, () => classOf(run, scope, at)),
   from: (run, scope, at) => {
-    const module = run.importModule(at.module, at);
-    for (const { name, local, position } of at.names) {
-      const found = module.origin === "absent" ? undefined : module.cells.get(name);
-      bind(run, scope, local, found ?? run.importModule(`${at.module}.${name}`, { position }));
+    const name = scope.module.isLibrary ? absolute(at.module, scope.module.fileName) : at.module;
+    const module = run.importModule(name, at);
+    for (const { name: part, local, position } of at.names) {
+      const found = module.origin === "absent" ? undefined : findAttribute(run, module, part, at);
+      if (found) requirePresent(run, found, at);
+      bind(run, scope, local, found ?? run.importModule(`${name}.${part}`, { position }));
     }
   },
   import: (run, scope, { module, local, ...at }) => {
@@ -79,6 +81,12 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   },
   global: (_, scope, { names }) => {
     for (const name of names) scope.globals.add(name);
+  },
+  nonlocal: (_, scope, at) => {
+    for (const name of at.names) {
+      if (!scope.outer?.around(name)?.running) refuse(`no binding for nonlocal '${name}' found`, at);
+      scope.nonlocals.add(name);
+    }
   },
   pass: () => {},
   future: () => {},
@@ -126,6 +134,12 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
     } else (EFFECT[statement.kind as keyof typeof EFFECT] as Run<Statement["kind"], void>)(run, scope, statement);
   }
   return undefined;
+}
+
+/** The module that `.name` means in the module `from`: a dot for each step up. */
+function absolute(name: string, from: string): string {
+  const [dots] = /^\.*/.exec(name)!;
+  return dots ? [...from.split(".").slice(0, -dots.length), name.slice(dots.length)].join(".") : name;
 }
 
 const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void =>

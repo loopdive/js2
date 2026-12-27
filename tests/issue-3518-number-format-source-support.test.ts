@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildSelfHostedIrBody } from "../src/frontend/builtins/build-ir.js";
 import { prepareNumberFormatRuntimeSupport } from "../src/frontend/builtins/prepare-number-format.js";
@@ -15,15 +14,16 @@ import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { createIrSourceId } from "../src/ir/identity.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 
-const ORIGINAL = readFileSync(new URL("../website/playground/examples/js/async.ts", import.meta.url), "utf8");
+const ORIGINAL = `
+  function half(value: number): number { return value / 2; }
+  export function main(): number { const text = "half = " + half(3).toString(); return text.length; }
+`;
 const policy = { backend: "wasmgc", target: "standalone", stringConst: { storage: "native" } } as const;
 
 function source() {
   const result = prepareIrProgramSources({
     ...sourceInput({ "./entry.ts": ORIGINAL }),
     policy,
-    promiseDelayProjection: "standalone-native",
-    asyncFamilyProjection: "standalone-native",
   });
   if (result.kind !== "prepared") throw new Error(result.detail);
   return result;

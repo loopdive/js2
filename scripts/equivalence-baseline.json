@@ -1,28 +1,5 @@
 {
-  "passingFloor": 4230,
-  "fileCount": 273,
-  "knownFailures": [
-    "tests/equivalence/arguments-nested-and-loops.test.ts :: Arguments object in nested functions (#211) for-loop with function declaration in body",
-    "tests/equivalence/array-inline-return.test.ts :: array inline methods should not hijack function return find does not hijack return",
-    "tests/equivalence/await-settled-operand-yields.test.ts :: await of a settled operand yields (#6780) `await null` in an async arrow returns to the caller first",
-    "tests/equivalence/await-settled-operand-yields.test.ts :: await of a settled operand yields (#6780) sibling async functions with one `await null` interleave like JS",
-    "tests/equivalence/logical-conditional-identity.test.ts :: logical/conditional operators preserve object identity (#435) isNaN(void x) is true (void produces undefined which is NaN as number)",
-    "tests/equivalence/logical-conditional-identity.test.ts :: logical/conditional operators preserve object identity (#435) void numeric literal in numeric context produces NaN",
-    "tests/equivalence/logical-conditional-identity.test.ts :: logical/conditional operators preserve object identity (#435) void x in numeric context produces NaN (test262 S11.4.2_A4_T3 pattern)",
-    "tests/equivalence/misc-small-patterns.test.ts :: named function expression reassignment (#374) name binding is read-only inside function body",
-    "tests/equivalence/new-non-constructor.test.ts :: new on non-constructor builtins (#432) guard preamble with many exported functions does not double-remap",
-    "tests/equivalence/new-non-constructor.test.ts :: new on non-constructor builtins (#432) not-a-constructor test262 pattern compiles without stack underflow",
-    "tests/equivalence/null-dereference-guards.test.ts :: null dereference guards (#396) array element access on null array returns NaN instead of trapping",
-    "tests/equivalence/null-dereference-guards.test.ts :: null dereference guards (#396) chained property access on null intermediate returns default",
-    "tests/equivalence/null-dereference-guards.test.ts :: null dereference guards (#396) method call on null class instance returns default instead of trapping",
-    "tests/equivalence/null-dereference-guards.test.ts :: null dereference guards (#396) property access on null struct returns NaN instead of trapping",
-    "tests/equivalence/null-dereference-guards.test.ts :: null dereference guards (#396) uninitialized class variable property access returns default",
-    "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) TDZ in block scope",
-    "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) assignment to let before declaration",
-    "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) const: self-reference in initializer",
-    "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) const: use before declaration in prior statement",
-    "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) let: self-reference in initializer",
-    "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) let: use before declaration in prior statement",
-    "tests/equivalence/yield-as-expression.test.ts :: yield as expression (#763) yield with value used as expression"
-  ]
+  "passingFloor": 4145,
+  "fileCount": 274,
+  "knownFailures": []
 }

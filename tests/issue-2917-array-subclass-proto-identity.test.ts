@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 const SOURCE = `
 function id(v) { if (typeof v === "object") return v; return null; }
@@ -67,18 +68,14 @@ describe("#2917 — Array-subclass prototype identity (standalone)", () => {
     async () => {
       const result = (await compile(SOURCE, {
         target: "standalone",
-        hostBridge: "off",
         allowJs: true,
         skipSemanticDiagnostics: true,
       } as never)) as unknown as { success: boolean; errors: { message: string }[]; binary: Uint8Array };
       expect(result.success, (result.errors ?? []).map((e) => e.message).join("\n")).toBe(true);
 
       const module = new WebAssembly.Module(result.binary);
-      const imports: Record<string, Record<string, () => null>> = {};
-      for (const imported of WebAssembly.Module.imports(module)) {
-        (imports[imported.module] ??= {})[imported.name] = () => null;
-      }
-      const exports = (await WebAssembly.instantiate(module, imports)).exports as Record<string, () => number>;
+      const instance = await WebAssembly.instantiate(module, result.importObject);
+      const exports = wrapCompiledExports(result as never, instance) as Record<string, () => number>;
       (exports as Record<string, (() => unknown) | undefined>).__module_init?.();
       const answers: Record<string, number | string> = {};
       for (const name of Object.keys(EXPECTED)) {

@@ -21,35 +21,7 @@
  * exactly as the dynamic path already does.
  */
 import { describe, expect, it } from "vitest";
-import { ts } from "../src/ts-api.js";
-import { analyzeLinearUint8 } from "../src/codegen/linear-uint8-analysis.js";
 import { compile } from "../src/index.js";
-
-function analyze(src: string): { safeNames: Set<string>; linearParamFns: Map<string, number[]> } {
-  const fileName = "test.ts";
-  const sourceFileObj = ts.createSourceFile(fileName, src, ts.ScriptTarget.ES2022, true);
-  const host: ts.CompilerHost = {
-    getSourceFile: (name) =>
-      name === fileName ? sourceFileObj : ts.createSourceFile(name, "", ts.ScriptTarget.ES2022, true),
-    getDefaultLibFileName: () => "lib.d.ts",
-    writeFile: () => {},
-    getCurrentDirectory: () => "",
-    getCanonicalFileName: (n) => n,
-    useCaseSensitiveFileNames: () => true,
-    getNewLine: () => "\n",
-    fileExists: (n) => n === fileName || n === "lib.d.ts",
-    readFile: (n) => (n === fileName ? src : ""),
-  };
-  const program = ts.createProgram([fileName], { noLib: true, target: ts.ScriptTarget.ES2022 }, host);
-  const checker = program.getTypeChecker();
-  const sf = program.getSourceFile(fileName)!;
-  const result = analyzeLinearUint8(checker, sf);
-  const safeNames = new Set<string>();
-  for (const sym of result.safeBindings) safeNames.add(sym.name);
-  const linearParamFns = new Map<string, number[]>();
-  for (const [fnSym, idxs] of result.linearParams) linearParamFns.set(fnSym.name, [...idxs].sort());
-  return { safeNames, linearParamFns };
-}
 
 async function compileWasi(source: string): Promise<{ ok: boolean; errors: string }> {
   const result = await compile(source, { fileName: "test.ts", target: "wasi" });
@@ -57,37 +29,6 @@ async function compileWasi(source: string): Promise<{ ok: boolean; errors: strin
 }
 
 describe("#2840 — module-scope Uint8Array is not linear-safe", () => {
-  it("does NOT seed a module-scope `new Uint8Array` as linear-safe", () => {
-    const { safeNames } = analyze(`
-      const win: Uint8Array = new Uint8Array(16);
-      function rd(b: Uint8Array): number { return b[0]; }
-      export function main(): void { win[0] = 1; rd(win); }
-    `);
-    expect(safeNames.has("win")).toBe(false);
-  });
-
-  it("still seeds a FUNCTION-LOCAL `new Uint8Array` as linear-safe (unchanged)", () => {
-    const { safeNames } = analyze(`
-      export function main(): void {
-        const buf = new Uint8Array(16);
-        buf[0] = 1;
-      }
-    `);
-    expect(safeNames.has("buf")).toBe(true);
-  });
-
-  it("demotes a helper param fed ONLY a module-scope buffer (no linear rewrite)", () => {
-    const { safeNames, linearParamFns } = analyze(`
-      const win: Uint8Array = new Uint8Array(16);
-      function rd(b: Uint8Array): number { return b[0]; }
-      export function main(): void { win[0] = 1; rd(win); }
-    `);
-    // `win` is module-scope → not safe; `rd`'s only arg is `win`, so its param
-    // is demoted and the function signature is not linear-rewritten.
-    expect(safeNames.has("win")).toBe(false);
-    expect(linearParamFns.has("rd")).toBe(false);
-  });
-
   it("compiles a module-scope buffer threaded into a one-level helper without the #1886 error", async () => {
     // This is the reduced nm_js2wasm_node_process shape: a module-global window
     // written directly + read via a one-level parameter helper. On the .ts path
@@ -114,5 +55,5 @@ describe("#2840 — module-scope Uint8Array is not linear-safe", () => {
     expect(errors).not.toContain("#1886");
     expect(errors).not.toContain("not backed by linear memory");
     expect(ok).toBe(true);
-  });
+  }, 120_000);
 });

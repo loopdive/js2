@@ -482,15 +482,6 @@ function buildPreparedSourceMapCatalog(
   return { sourceMap, identity };
 }
 
-/** Catalog only: this does not authorize a requested-map source preparation. */
-export function capturePreparedSourceMapInput(
-  sourceFiles: readonly ts.SourceFile[],
-  inventory: IrUnitInventory,
-  request: IrSourceMapCaptureRequest,
-): IrPreparedSourceMap {
-  return buildPreparedSourceMapCatalog(sourceFiles, inventory, request).sourceMap;
-}
-
 type SourceMapNodeSnapshot = {
   readonly file: ts.SourceFile;
   readonly source: IrSourceMapSource;
@@ -691,15 +682,6 @@ function sourceMapVerifyLexicalOwners(identity: ReturnType<typeof buildIrPlannin
     if (actual !== unit.lexicalOwnerId)
       sourceMapCaptureInvalid("declaration lexical owner differs from authentic scanner chain");
   }
-}
-
-/** Request-local actual AST membership; foreign nodes and stale snapshots are invariant failures. */
-export function createPreparedSourceMapProjector(
-  sourceFiles: readonly ts.SourceFile[],
-  inventory: IrUnitInventory,
-  request: IrSourceMapCaptureRequest,
-): IrPreparedSourceMapProjector {
-  return createSourceMapProjector(inventory, buildPreparedSourceMapCatalog(sourceFiles, inventory, request));
 }
 
 /** Private real-preparation join; no caller-provided loose startup ranges. */
@@ -1513,7 +1495,7 @@ function prepareInitializedSources(
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
-    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
+    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
     const closureCallableParameters = new Set(
       [...closureInvocations.values()].flatMap((plan) => plan.callbacks.map((row) => row.parameter.type)),
     );

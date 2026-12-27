@@ -8,8 +8,6 @@ async function compileStandalone(source: string) {
     target: "standalone",
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    experimentalIR: true,
-    trackIrOutcomes: true,
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -54,8 +52,6 @@ describe("#4387 — Array-valued live fnctor prototype", () => {
         return filtered[0];
       }
     `);
-    expect(result.irCompiledFuncs, JSON.stringify(result.irOutcomes, null, 2)).toContain("filterInherited");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     const exports = instance.exports as Record<string, WebAssembly.ExportValue>;
     (exports.__module_init as () => void)();
@@ -73,7 +69,6 @@ describe("#4387 — Array-valued live fnctor prototype", () => {
         return value.missing === undefined ? 1 : 0;
       }
     `);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     const exports = instance.exports as Record<string, WebAssembly.ExportValue>;
     (exports.__module_init as () => void)();

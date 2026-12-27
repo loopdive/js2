@@ -79,6 +79,13 @@ function importedBindings(clause: ts.ImportClause): (ts.ImportClause | ts.Namesp
   return clause.name ? [clause, ...named] : [...named];
 }
 
+/** The names that an `import * as name` of `source` declares. */
+export const importedNamespaces = (source: ts.SourceFile): readonly ts.Identifier[] =>
+  source.statements.flatMap((statement) => {
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
+    return bindings && ts.isNamespaceImport(bindings) ? [bindings.name] : [];
+  });
+
 /** The import bindings of `source` that code of it reads or exports, and that name a value. */
 function importsUsedAsValues(checker: ts.TypeChecker, source: ts.SourceFile): ReadonlySet<ts.Symbol> {
   const clauses = source.statements.flatMap((node) => (ts.isImportDeclaration(node) && node.importClause) || []);

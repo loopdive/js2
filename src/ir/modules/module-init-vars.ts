@@ -43,14 +43,6 @@ export function isGlobalConstantVar(declaration: ts.VariableDeclaration | ts.Bin
   );
 }
 
-/** The modelled `var` lists ({@link moduleInitVarLists}) of every module-init statement. */
-export function collectIrSafeModuleVarDeclarationLists(
-  statements: readonly ts.Statement[],
-  model: ScriptVarModel,
-): ReadonlySet<ts.VariableDeclarationList> {
-  return new Set(statements.flatMap((statement) => moduleInitVarLists(statement, model)));
-}
-
 /** A name a module-init statement binds to a module global, or a pattern with no one-to-one global. */
 export type ModuleInitBinding =
   | { readonly name: ts.Identifier; readonly declaration: ts.VariableDeclaration | BindingLeaf }
