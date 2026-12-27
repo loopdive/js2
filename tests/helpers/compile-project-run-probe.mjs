@@ -8,6 +8,7 @@
 // returned.
 
 import { compileProject } from "../../src/index.ts";
+import { buildCompiledImports } from "../../src/runtime.ts";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 
 export const COMPILE_PROJECT_RUN_PROBE_MARKER = "__JS2_COMPILE_PROJECT_RUN_PROBE__";
@@ -31,9 +32,10 @@ if (result.success) {
   try {
     const module = new WebAssembly.Module(result.binary);
     valid = true;
-    const imports = result.importObject ?? {};
+    // The adapter binds dateNow only for programs that request the embedder clock.
+    const imports = buildCompiledImports(result, { dateNow: Date.now });
     instance = await WebAssembly.instantiate(module, imports);
-    imports.__setInstance?.(instance);
+    imports.setInstance(instance);
     const workload = instance.exports[exportName];
     if (typeof workload !== "function") {
       runtimeError = `compiled module does not export ${JSON.stringify(exportName)}`;

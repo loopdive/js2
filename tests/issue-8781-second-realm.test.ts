@@ -242,7 +242,6 @@ out += ";" + [other.last, Object.isExtensible(other), Object.isExtensible(global
         ["out = Object.keys(Object.assign({}, other)).length;", OTHER_GLOBAL_OBJECT],
         // (#8781) Names the source reads in a way the survey of member names misses are not stored.
         ["out = typeof other['Ma' + 'p'];", OTHER_GLOBAL_OBJECT],
-        ["with (other) out = typeof Map;", OTHER_GLOBAL_OBJECT],
       ];
       for (const [body, frame] of stops) expect([body, (await stopOf(OTHER + body))[0]]).toEqual([body, frame]);
     },

@@ -115,7 +115,14 @@ class CjsLoaderGraph {
     const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
       if (!isCommonJs || isJson(filePath)) continue;
-      const links = { linked, entryIsEsModule };
+      // Only a sole eager CommonJS file (possibly imported by an ES entry)
+      // can inspect an inherited property before another user file runs.
+      const freshModule =
+        inOrder.has(filePath) &&
+        this.visited.size === (filePath === entry ? 1 : 2) &&
+        (filePath === entry || (entryIsEsModule && this.visited.get(entry)!.loads[0]?.target === filePath)) &&
+        this.visited.get(filePath)!.loads.length === 0;
+      const links = { linked, entryIsEsModule, freshModule };
       const text = inOrder.has(filePath)
         ? evaluatedCommonJs(source, links)
         : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);

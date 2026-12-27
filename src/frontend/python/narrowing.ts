@@ -13,7 +13,7 @@ import { isOptional, isOptionalValue, mapped, NONE, nothingOf } from "./optional
 import { isSet, isSetName } from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isTuple } from "./tuples.js";
-import { isList, isScalar, keyOf, type ValueType } from "./types.js";
+import { isList, isScalar, keyOf, OBJECT, type ValueType } from "./types.js";
 import { eachArm, isUnion, isUnionValue } from "./unions.js";
 
 /** The facts about variables that hold where `condition` is `outcome`. */
@@ -116,7 +116,7 @@ export function decidedTest(body: PythonBody, condition: ExpressionOf<"call">): 
   if (test?.value.kind !== "name") return undefined;
   const { name } = test.value;
   const type = body.knownType(name);
-  if (!type || isOptional(type)) return undefined;
+  if (!type || type === OBJECT || isOptional(type)) return undefined;
   body.read(name, test.value);
   const [first, ...others] = body.possibleTypes(name).map(test.matches);
   // An instance outside of a union can be None.

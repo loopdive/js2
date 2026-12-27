@@ -2,16 +2,10 @@
 //
 // (#9902) A program keeps the source text of a function only if a function object of it can become text.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/test262/test262-prepared-entry.js";
-import { laneOptions } from "./helpers/backend-parity.js";
-import { wasmGcStringLiterals } from "./helpers/wat-string-literals.js";
+import { BACKENDS, compiled, keepsText, runs } from "./helpers/whole-program.js";
 
-type Backend = "wasmgc" | "linear";
-const BACKENDS = ["wasmgc", "linear"] as const;
 const SLOW = 60_000;
 
-/** Long enough for the analysis (`whole-program.ts`), with a value of its own that nothing reads. */
-const PADDING = `function padding() { return [${"'padding', ".repeat(400)}]; } if (padding().length !== 400) throw 1;`;
 /** `marked` may become text or not; the text of `other` is read, so the program holds the code that reads one. */
 const FUNCTIONS = `
 function other(value) { return value; }
@@ -22,32 +16,6 @@ const CHECK = `
 const TEXT = "function marked(value) { return value + 1; }";
 const check = (text) => { if (text !== TEXT) throw text; };
 `;
-
-async function compiled(use: string, backend: Backend, goal: object = { scriptGoal: true }) {
-  const result = await compile(`${PADDING}\n${FUNCTIONS}\n${use}`, {
-    ...laneOptions(backend),
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-    fileName: "test.js",
-    allowJs: true,
-    ...goal,
-    emitWat: true,
-    skipSemanticDiagnostics: true,
-    // Else the top-level code runs while compiling, and the module has nothing left of it (#9059).
-    deferTopLevelInit: true,
-  });
-  expect(result.errors.map((error) => error.message)).toEqual([]);
-  return result;
-}
-
-const keepsText = ({ binary, wat }: Awaited<ReturnType<typeof compiled>>, backend: Backend, mark: string): boolean =>
-  backend === "wasmgc"
-    ? wasmGcStringLiterals(wat!).some((text) => text.includes(mark))
-    : Buffer.from(binary).includes(Buffer.from(mark, "utf16le"));
-
-const runs = (binary: Uint8Array) => {
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
-  (exports.__module_init as () => void)();
-};
 
 /** Programs that never turn `marked` into text. */
 const DROPS: Record<string, string> = {
@@ -113,7 +81,7 @@ describe("#9902 — source texts that no program can read", () => {
   it.each(BACKENDS.flatMap((backend) => Object.entries(DROPS).map(([name, use]) => [backend, name, use] as const)))(
     "%s leaves the text out where the program %s",
     async (backend, _name, use) => {
-      const result = await compiled(use, backend);
+      const result = await compiled(FUNCTIONS + use, backend);
       expect(keepsText(result, backend, "function marked(")).toBe(false);
       expect(keepsText(result, backend, "function other(")).toBe(true);
       runs(result.binary);
@@ -123,7 +91,7 @@ describe("#9902 — source texts that no program can read", () => {
 
   it.each(BACKENDS.flatMap((backend) => Object.entries(KEEPS).map(([name, use]) => [backend, name, use] as const)))(
     "%s keeps the text for %s",
-    async (backend, _name, use) => runs((await compiled(CHECK + use, backend)).binary),
+    async (backend, _name, use) => runs((await compiled(FUNCTIONS + CHECK + use, backend)).binary),
     SLOW,
   );
 
@@ -131,7 +99,7 @@ describe("#9902 — source texts that no program can read", () => {
     "keeps the text that a file reads through its own namespace",
     async () => {
       const use = `export const same = marked; import * as own from "./test.js"; check(own.same + "");`;
-      runs((await compiled(CHECK + use, "wasmgc", {})).binary);
+      runs((await compiled(FUNCTIONS + CHECK + use, "wasmgc", {})).binary);
     },
     SLOW,
   );

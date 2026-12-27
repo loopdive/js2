@@ -2,10 +2,10 @@
 //
 // (#8869) What `new` on the constructors of the language makes, and what they store in it.
 import { type Known, NUMBER, only, ownObjects, present, STRING, UNDEFINED } from "../known.js";
-import { argument } from "../objects.js";
 import { BUFFERS_AND_VIEWS } from "./buffers-and-views.js";
 import { type Call, first, insert, PROMISE } from "./calls.js";
 import { KEYS } from "./collections.js";
+import { fillError } from "./errors.js";
 
 export interface Constructor {
   /** The type to show for its objects. */
@@ -21,11 +21,6 @@ export interface Constructor {
   /** Runs on the new object. */
   readonly fill?: (call: Call) => void;
 }
-
-const fillError = ({ self, args, at, in: { machine } }: Call): void => {
-  for (const name of ["message", "stack"]) machine.define(self, name, STRING);
-  machine.define(self, "cause", machine.read(argument(args, 1), "cause", at));
-};
 
 const fillMap = (call: Call): void => {
   const { machine } = call.in;
