@@ -5,7 +5,7 @@
 // integer-indexed element reads and writes with each element type's conversion, and %TypedArray.prototype%'s
 // getters. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -78,11 +78,10 @@ var out = a[0] + "," + a[1] + "," + log + "|" + a[-1] + a[1.5] + a["-0"] + a[429
 );
 
 it(
-  "an internal method the realm does not model on a TypedArray is refused by name",
-  async () => {
-    expect(
-      await abortsAtRunTime(`Object.defineProperties(new Int8Array(3), { 0: { value: 5 } });`, runnerOptions()),
-    ).toBe("__realm_buffer_typed-array-internal-method-the-realm-does-not-model");
-  },
+  "Object.defineProperties writes the elements",
+  async () =>
+    agrees(`var a = new Int8Array(3); Object.defineProperties(a, { 0: { value: 5 }, 2: { value: -1 } });
+var error; try { Object.defineProperties(a, { 3: { value: 5 } }); } catch (e) { error = e.name; }
+var out = a.join() + error;`),
   SLOW,
 );

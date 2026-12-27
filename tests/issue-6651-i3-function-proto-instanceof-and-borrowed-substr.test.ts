@@ -117,7 +117,7 @@ describe("#6651 I3 — instanceof against %Function.prototype% (§7.3.20 steps 5
 describe("#6651 I3 — a borrowed `String.prototype.substr` (Annex B B.2.2.1)", () => {
   const BORROW = `const f: any = (String.prototype as any).substr;`;
 
-  // test262 annexB/built-ins/String/prototype/substr/this-to-str-err.js
+  // test262 built-ins/String/prototype/substr/this-to-str-err.js
   it("ToString(this) runs and its throw propagates [base: 2 = a TypeError instead]", async () => {
     expect(
       await runStandalone(`export function run(): number { ${BORROW}
