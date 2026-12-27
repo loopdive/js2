@@ -20,7 +20,7 @@
 #include "pycore_typeobject.h"
 #include "pycore_unicodeobject.h"
 
-#define JS2_API(name) __attribute__((export_name(#name))) name
+#include "integers.h"
 
 /* Base types first. An entry is null in a program that reaches the type in no other way: joining sees to that. */
 extern PyTypeObject *js2_types[];
@@ -107,21 +107,11 @@ JS2_API(js2_dict)(void)
     return PyDict_New();
 }
 
-/* `number` has no fraction and is exact. */
-PyObject *
-JS2_API(js2_int)(double number)
-{
-    return PyLong_FromLongLong((long long)number);
-}
-
 static void
 expected(const char *type, PyObject *object)
 {
     PyErr_Format(PyExc_TypeError, "expected %s, got %T", type, object);
 }
-
-/* A number of the program is exact up to there. */
-#define MAX_INT 9007199254740991
 
 /* NaN with an exception for an object that is no such number. A bool is none: its text is another one. */
 double
@@ -136,84 +126,6 @@ JS2_API(js2_as_int)(PyObject *object)
     }
     return (double)number;
 }
-
-/*
- * Integers of any length, as the program calculates with them: a number up to MAX_INT, else a NaN whose low half is the
- * address of a PyLong. It holds a reference. After an exception that address is null.
- */
-typedef union {
-    double number;
-    struct { PyObject *object; unsigned mark; } address;
-} Integer;
-
-#define IS_LONG(number) ((number) != (number))
-
-static PyObject *
-long_of(double number)
-{
-    return ((Integer){.number = number}).address.object;
-}
-
-/* The object, whose reference this takes, as such an integer. */
-static double
-integer_of(PyObject *object)
-{
-    if (object != NULL) {
-        int overflow;
-        long long number = PyLong_AsLongLongAndOverflow(object, &overflow);
-        if (!overflow && number <= MAX_INT && number >= -MAX_INT) {
-            Py_DECREF(object);
-            return (double)number;
-        }
-    }
-    return ((Integer){.address = {object, 0x7ff80000}}).number;
-}
-
-void
-JS2_API(js2_retain_integer)(double number)
-{
-    if (IS_LONG(number)) Py_XINCREF(long_of(number));
-}
-
-void
-JS2_API(js2_release_integer)(double number)
-{
-    if (IS_LONG(number)) Py_XDECREF(long_of(number));
-}
-
-PyObject *
-JS2_API(js2_object_of_integer)(double number)
-{
-    return IS_LONG(number) ? Py_NewRef(long_of(number)) : PyLong_FromLongLong((long long)number);
-}
-
-static double
-calculated(binaryfunc operation, double left, double right)
-{
-    PyObject *a = js2_object_of_integer(left);
-    PyObject *b = js2_object_of_integer(right);
-    PyObject *result = operation(a, b);
-    Py_DECREF(a);
-    Py_DECREF(b);
-    return integer_of(result);
-}
-
-#define INTEGER_OPERATION(name, slot)                                      \
-    double JS2_API(name)(double left, double right)                        \
-    {                                                                      \
-        return calculated(PyLong_Type.tp_as_number->slot, left, right);    \
-    }
-
-INTEGER_OPERATION(js2_add, nb_add)
-INTEGER_OPERATION(js2_subtract, nb_subtract)
-INTEGER_OPERATION(js2_multiply, nb_multiply)
-INTEGER_OPERATION(js2_floor_divide, nb_floor_divide)
-INTEGER_OPERATION(js2_remainder, nb_remainder)
-INTEGER_OPERATION(js2_and, nb_and)
-INTEGER_OPERATION(js2_or, nb_or)
-INTEGER_OPERATION(js2_xor, nb_xor)
-INTEGER_OPERATION(js2_shift_left, nb_lshift)
-INTEGER_OPERATION(js2_shift_right, nb_rshift)
 
 /* NaN with an exception for another object, also for an int, whose text is another one. */
 double

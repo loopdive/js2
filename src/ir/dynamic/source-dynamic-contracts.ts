@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { RealmNeeds } from "../analysis/object-flow/realm-needs.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
@@ -818,6 +819,7 @@ export function programDynamicContracts(
     realmCode,
     moduleExports,
     sealedFacts,
+    needs,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
@@ -831,15 +833,14 @@ export function programDynamicContracts(
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
     readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "bodies">;
+    /** (#9999) The same of what the program needs of the realm. */
+    readonly needs?: RealmNeeds;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
   const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
-  const isExported = exportedDeclarations(moduleExports);
-  const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
-    exportLeavesProgram(fn, input) && isExported(fn) && !exportedAsValue(fn);
-  const policy: LanePolicy = { ...input.policy, hostCalled };
+  const policy: LanePolicy = { ...input.policy, hostCalled: hostCalledExports(input, moduleExports, exportedAsValue) };
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   const functionObjects = createsFunctionObjects(policy);
   // (#8373) What only the program's own code answers is asked without the realm libraries.
@@ -954,6 +955,7 @@ export function programDynamicContracts(
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
       ...failuresOf(input),
+      needs,
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
     wholeRuntime,
@@ -1100,12 +1102,16 @@ export function programDynamicContracts(
   };
 }
 
-/** Whether its module exports a declaration, as `export function f() {}` or as `export { f }`. */
-function exportedDeclarations(modules: ModuleExports): (declaration: ts.Declaration) => boolean {
+/** Whether the host calls a function: its module exports it, as `export function f() {}` or as `export { f }`. */
+function hostCalledExports(
+  input: DynamicSourceInput,
+  modules: ModuleExports,
+  exportedAsValue: (fn: ts.FunctionDeclaration) => boolean,
+): NonNullable<LanePolicy["hostCalled"]> {
   const exportsOf = remembered(
     (source: ts.SourceFile) => new Set(modules.exportedNames(source).map((name) => modules.resolve(source, name))),
   );
-  return (declaration) => exportsOf(declaration.getSourceFile()).has(declaration);
+  return (fn) => exportLeavesProgram(fn, input) && exportsOf(fn.getSourceFile()).has(fn) && !exportedAsValue(fn);
 }
 
 /** The resolver's questions about what a value may be, which the provenance answers. */

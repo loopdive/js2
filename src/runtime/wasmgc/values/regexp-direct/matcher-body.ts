@@ -103,15 +103,16 @@ export function buildDirectMatcherBody(
     ...if_(lastTry, none),
     ...inc(from),
     ...(wanted !== undefined ? frame.seekUnit(from, wanted) : []),
-    ...(window ? if_(ge(get(at), get(from)), br("units")) : []),
+    // Behind a lead, a place fits most units, and the window says more about the next one.
+    ...(window && !window.lead ? if_(ge(get(at), get(from)), br("units")) : []),
     ...br("seek"),
   ];
   const nextUnit = (accepted: UnitSet): X => [
     ...if_(ge(get(from), get(end)), none),
     ...if_(eqz(accepts(accepted, get(from))), onByOne),
   ];
-  const skipWindows = ({ size, units: accepted }: SearchWindow): X => [
-    ...set(at, add(get(from), c(size - 1))),
+  const skipWindows = ({ lead, size, units: accepted }: SearchWindow): X => [
+    ...set(at, add(get(from), c(lead + size - 1))),
     ...if_(ge(get(at), get(end)), none),
     ...if_(eqz(accepts(accepted, get(at))), [...if_(lastTry, none), ...inc(from, size), ...br("seek")]),
   ];

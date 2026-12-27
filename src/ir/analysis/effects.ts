@@ -29,6 +29,7 @@ import {
   fieldOf,
   isDescribed,
   rowOf,
+  runsCode,
   type DescribedInstr,
   type DescribedKind,
 } from "../core/instruction-fields.js";
@@ -129,8 +130,9 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
   if (isDescribed(instr)) {
     const row = rowOf(instr.kind);
     const { reads, writes } = MEMORY_OF_ROW[instr.kind];
-    fx.reads = reads(instr);
-    fx.writes = writes(instr);
+    const isAnyCode = runsCode(instr, row);
+    fx.reads = isAnyCode ? "any" : reads(instr);
+    fx.writes = isAnyCode ? "any" : writes(instr);
     fx.throws = row.throws === true;
     fx.creates = row.creates === true;
     return fx;
@@ -142,18 +144,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "binary":
     case "unary":
     case "select":
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy": // #2949 S5.1 — ToBoolean read on the carrier: pure (no heap/control effect)
-    case "dyn.undefined": // #7104 — the carrier's undefined constant: pure
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.string_carrier": // #7106 S1c — carrier recovery, no user code
-    case "coerce.to_externref":
-    case "coerce.from_externref":
       break;
     case "intrinsic":
       fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
@@ -200,12 +190,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "closure.cap":
       fx.reads = memoryOf("capture");
       break;
-    // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
-    // steps 10-11): call-like. Strict `===` (§7.2.15) never enters user code,
-    // so `loose: false` stays pure (#2949 S5.2).
-    case "dyn.eq":
-      if (instr.loose) fx.reads = fx.writes = "any";
-      break;
     // Call-like: may read AND write arbitrary heap state. `extern.prop` can
     // trigger a host getter; iterator ops advance host iterator state.
     case "call": {
@@ -232,42 +216,15 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "extern.call":
     case "class.new":
     case "fnctor.new":
-    // #7106 S3a — runs an arbitrary user constructor body.
-    case "dyn.construct":
-    // #7106 S1e — reads and clears the __argc/__extras_argv protocol globals.
-    case "dyn.arguments_length":
-    // #7106 S3c — reads F.prototype (lazily materialised) and walks the chain.
-    case "dyn.instanceof_fn":
-    // #7106 — the generic runtime operator: reads `target.prototype` (an
-    // accessor may run) and throws for a target it finds not callable.
-    case "dyn.instanceof":
-    // #7106 S1i — writes the __argc protocol global the callee prologue reads.
-    case "dyn.publish_argc":
-    // #7106 S1g — a Proxy receiver may run user traps, like member reads.
-    case "dyn.own_property":
     case "extern.new":
     case "extern.prop":
     case "extern.propSet":
-    // #3053 U1 — `__dyn_member_get` walks the proto chain and may fire a getter
-    // (`__extern_get` runs accessors), so a dynamic member read is call-like:
-    // it may read AND write arbitrary heap state. Conservative like extern.prop.
-    case "dyn.member_get":
-    // #3795 — strict dynamic [[Set]] may invoke accessors/proxy-like runtime
-    // hooks and always mutates observable heap state.
-    case "dyn.member_set":
-    // #6921 — ToNumber on an Object runs ToPrimitive (§7.1.4 step 1), i.e.
-    // user `valueOf` / `toString` / `@@toPrimitive`, and may throw (also
-    // `+Symbol()`, `+1n`). Call-like until operand-tag refinement exists.
-    case "dyn.to_number":
     case "iter.new":
     case "iter.next":
     case "iter.return":
       fx.reads = fx.writes = "any";
       break;
-    // Reads of memory without a name, which run no user code: the receiver protocol global (#7106 S3c), the realm's
-    // global object (#7106), the result record of an iterator step.
-    case "dyn.current_this":
-    case "dyn.global_object":
+    // Reads of memory without a name, which run no user code: the result record of an iterator step.
     case "iter.done":
     case "iter.value":
       fx.reads = "any";

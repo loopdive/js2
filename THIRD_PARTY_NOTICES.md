@@ -284,14 +284,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## CPython 3.14
 
-Used by: `third_party/cpython/objects.wasm`, compiled by `scripts/cpython-objects/build.sh` from the C source of CPython 3.14.6. A Python program
+Used by: `third_party/cpython/objects.wasm` and `integers.wasm`, compiled by `scripts/cpython-objects/build.sh` from the C source of CPython 3.14.6. A Python program
 with values whose types are not known contains the parts that it uses. Copyright (c) 2001 Python Software Foundation; All Rights Reserved. The
 license is in `third_party/cpython/objects.LICENSE`. The changes are in `scripts/cpython-objects/`: functions that take the place of CPython's, and calls
 for compiled programs.
 
-The file also contains parts of [wasi-libc](https://github.com/WebAssembly/wasi-libc) (Apache License 2.0 with LLVM exceptions, Apache License 2.0
-and MIT License; its parts of musl: MIT License, Copyright (c) 2005-2020 Rich Felker, et al.; its allocator dlmalloc: public domain, CC0) and the
-number formatting in `Python/dtoa.c`:
+Both files also contain parts of [wasi-libc](https://github.com/WebAssembly/wasi-libc) (Apache License 2.0 with LLVM exceptions, Apache License 2.0
+and MIT License; its parts of musl: MIT License, Copyright (c) 2005-2020 Rich Felker, et al.; its allocator dlmalloc: public domain, CC0) and
+`objects.wasm` the number formatting in `Python/dtoa.c`:
 
 ```
 The author of this software is David M. Gay.
