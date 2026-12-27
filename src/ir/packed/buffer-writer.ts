@@ -14,15 +14,13 @@ export class BufferWriter {
     first = NONE,
   ) {
     this.first = first;
-    this.#last = lastOf(packed, first);
+    this.#last = packed.lastOf(first);
   }
 
   /** Puts `instr` at the end. What followed it before does not come along. */
   add(instr: number): void {
-    const { next } = this.packed;
-    next[instr] = NONE;
-    if (this.#last === NONE) this.first = instr;
-    else next[this.#last] = instr;
+    this.packed.next[instr] = NONE;
+    this.#link(instr);
     this.#last = instr;
   }
 
@@ -30,13 +28,18 @@ export class BufferWriter {
   push(object: IrInstr): void {
     this.add(readInstruction(this.packed, object));
   }
-}
 
-/** The last instruction of the buffer that starts with `first`; `NONE` if it is empty. */
-export function lastOf({ next }: PackedFunction, first: number): number {
-  let last = first;
-  for (let instr = first; instr !== NONE; instr = next[instr]!) last = instr;
-  return last;
+  /** Puts the whole buffer that starts with `first` at the end. */
+  append(first: number): void {
+    if (first === NONE) return;
+    this.#link(first);
+    this.#last = this.packed.lastOf(first);
+  }
+
+  #link(instr: number): void {
+    if (this.#last === NONE) this.first = instr;
+    else this.packed.next[this.#last] = instr;
+  }
 }
 
 /** Links `buffer`. Answers the first instruction. */

@@ -31,7 +31,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { useCountsIn } from "../analysis/function-uses.js";
 import { foldNumberFunction, foldOperator, isFoldable, truthOf, type Foldable } from "../analysis/operator-results.js";
 import type { IrConst, IrFunction, IrInstr, IrInstrStringConcat, IrInstrStringConst, IrValueId } from "../nodes.js";
-import { lastOf } from "../packed/buffer-writer.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
 import { dropInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
 import { onPacked } from "../packed/reading.js";
@@ -143,18 +143,14 @@ class ConstantFolding {
 
   #list(first: number): number {
     const { next } = this.packed;
-    let head = NONE;
-    let last = NONE;
+    const out = new BufferWriter(this.packed);
     for (let instr = first; instr !== NONE; ) {
       const following = next[instr]!;
       next[instr] = NONE;
-      const folded = this.#instruction(instr);
-      if (last === NONE) head = folded;
-      else next[last] = folded;
-      if (folded !== NONE) last = lastOf(this.packed, folded);
+      out.append(this.#instruction(instr));
       instr = following;
     }
-    return head;
+    return out.first;
   }
 
   /** Folds one instruction and what is inside of it, and answers the first of those in its place. */
@@ -237,7 +233,7 @@ class ConstantFolding {
 
   /** Whether the arm for `truthy` goes on behind the branch. */
   #leadsOn(branch: number, truthy: boolean): boolean {
-    const last = lastOf(this.packed, this.packed.firsts[this.#armOf(branch, truthy)]!);
+    const last = this.packed.lastOf(this.packed.firsts[this.#armOf(branch, truthy)]!);
     return last === NONE || !(this.packed.flagsOf(last) & Part.isJump);
   }
 

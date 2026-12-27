@@ -2,7 +2,7 @@
 /** (#9853) Changes that several passes make to a packed function. */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { asAllocSiteId, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { BufferWriter, lastOf, readOperands } from "./buffer-writer.js";
+import { BufferWriter, readOperands } from "./buffer-writer.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 
 /** `instr` and all inside of it are gone. The caller takes it out of its buffer. */
@@ -10,9 +10,7 @@ export function dropInstruction(packed: PackedFunction, instr: number, registry:
   const alloc = packed.alloc[instr]!;
   if (alloc !== NONE) registry?.retire(asAllocSiteId(alloc));
   packed.part[instr] = NONE;
-  const start = packed.buffers[instr]!;
-  const end = start + packed.bufferCount[instr]!;
-  for (let buffer = start; buffer < end; buffer++) dropBuffer(packed, packed.firsts[buffer]!, registry);
+  packed.forEachBuffer(instr, (first) => dropBuffer(packed, first, registry));
 }
 
 /** All instructions of the buffer that starts with `first` are gone. */
@@ -34,9 +32,10 @@ export function recastInstruction(packed: PackedFunction, instr: number, object:
   packed.sources[instr] = object;
 }
 
-/** `instr`, which has no buffers, once more for another result. The copy stands in no buffer yet. */
+/** `instr`, which has no buffers, once more for another result. The copy stands in no buffer yet and has no allocation. */
 export function copyInstruction(packed: PackedFunction, instr: number, result: number): number {
-  const copy = packed.addInstruction(packed.part[instr]!, result, NONE, packed.sources[instr]!);
+  const { alloc, ...source } = packed.sources[instr]!;
+  const copy = packed.addInstruction(packed.part[instr]!, result, NONE, source as IrInstr);
   packed.forEachOperand(instr, (value) => packed.addOperand(value));
   packed.useCount[copy] = packed.useCount[instr]!;
   return copy;
@@ -44,13 +43,11 @@ export function copyInstruction(packed: PackedFunction, instr: number, result: n
 
 /**
  * Rewrites every buffer. `rewrite` adds to `out` what an instruction becomes: nothing, itself or others. The buffers
- * inside of it already are rewritten.
+ * inside of it already are rewritten. One that is gone for good it hands to `dropInstruction` itself.
  */
 export function rewriteInstructions(packed: PackedFunction, rewrite: (instr: number, out: BufferWriter) => void): void {
-  for (let block = 0; block < packed.blockCount; block++) {
-    const { first } = rewriteBuffer(packed, packed.blockFirst[block]!, rewrite);
-    packed.blockFirst[block] = first;
-  }
+  for (let block = 0; block < packed.blockCount; block++)
+    packed.blockFirst[block] = rewriteBuffer(packed, packed.blockFirst[block]!, rewrite).first;
 }
 
 /** Rewrites the buffer that starts with `first`, and answers what the new one is written with, to go on at its end. */
@@ -103,7 +100,7 @@ export function keepBlocks(packed: PackedFunction, stays: (block: number) => boo
 /** Links the buffer from `second` on behind the one from `first` on, and answers where the two start. */
 export function join(packed: PackedFunction, first: number, second: number): number {
   if (first === NONE) return second;
-  packed.next[lastOf(packed, first)] = second;
+  packed.next[packed.lastOf(first)] = second;
   return first;
 }
 

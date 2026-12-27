@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9908 — the columns of a function are views on shared memory, and a pass can add instructions to them.
+// #9908 — the columns of a function are views on larger buffers, and a pass can add instructions to them.
 import { describe, expect, it } from "vitest";
-import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { asAllocSiteId, asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { copyInstruction, rewriteInstructions } from "../src/ir/packed/edits.js";
 import { FixedParts } from "../src/ir/packed/fixed-parts.js";
 import { readFunction } from "../src/ir/packed/read-function.js";
@@ -52,8 +52,8 @@ describe("the memory of columns", () => {
     expect([...claimWords(7)]).toEqual(new Array(7).fill(0));
   });
 
-  it("is shared between threads", () => {
-    expect(claimWords(4).buffer).toBeInstanceOf(SharedArrayBuffer);
+  it("holds no buffer for a column without rows", () => {
+    expect(claimWords(0).buffer.byteLength).toBe(0);
   });
 
   it("keeps what columns hold when they get more rows", () => {
@@ -79,6 +79,17 @@ describe("a pass on columns", () => {
     expect(after.blocks[0]!.instrs).toEqual([...copies(3, 0), sum(1, 0, 0), ...copies(53, 1), sum(2, 1, 0)]);
     expect(after.valueCount).toBe(103);
     expect(after.blocks[0]!.instrs[50]).toBe(fn.blocks[0]!.instrs[0]);
+  });
+
+  it("gives a copy no part in the allocation of its original", () => {
+    const text: IrInstr = { kind: "string.const", value: "a", result: v(1), resultType: { kind: "string" } };
+    const original = { ...text, alloc: asAllocSiteId(7) };
+    const packed = readFunction(functionOf([original]), new FixedParts());
+    rewriteInstructions(packed, (instr, out) => {
+      out.add(instr);
+      out.add(copyInstruction(packed, instr, packed.newValue()));
+    });
+    expect(unpackFunction(packed).blocks[0]!.instrs).toStrictEqual([original, { ...text, result: 2 }]);
   });
 
   it("leaves instructions out", () => {

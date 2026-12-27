@@ -249,7 +249,7 @@ export class ProgramFlow implements Machine {
     this.#put(into, key, value, (self) => (setter) => this.call(setter, self, { listed: [value] }, this.source));
   }
 
-  /** The same for a property that code creates, which runs no setter. */
+  /** The same for a property that code or the language creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void {
     this.#put(into, key, value, () => () => NONE);
   }
@@ -394,7 +394,9 @@ export class ProgramFlow implements Machine {
       const held = type.name === PROMISE ? type.elements : NONE;
       if (!isOwn) return held === NONE ? only(type) : held;
       this.thenables.add(only(type));
-      return join(held, this.#settledBy(then, only(type), at));
+      // (#9849) An object stands for several of a run, and not each of them has to have a `then`, or one to call.
+      const isSettled = [...then.types].every((each) => (typeof each === "string" ? each : each.name) === "Function");
+      return join(held, isSettled ? NONE : only(type), this.#settledBy(then, only(type), at));
     });
     return join(openPart(value), ...values);
   }
