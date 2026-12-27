@@ -28,9 +28,8 @@ it, and so does every program that guards a recursion over data it does not trus
 The program counts how deep it is and throws the realm's RangeError before the engine does.
 
 **Where.** On the finished neutral Wasm code, as the last step in front of both backends, once the locals share their
-slots: the size of a frame depends on them. Measured first: counting in the
-IR made Acorn 2.6 times slower, because later passes (`receiver-arguments.ts` among them) know functions by the exact
-shape of their code.
+slots: the size of a frame depends on them. Measured first: counting in the IR made Acorn 2.6 times slower, because
+later passes (`receiver-arguments.ts` among them) know functions by the exact shape of their code.
 
 **What it may cost.** Nothing for a program that cannot need it: its bytes stay. Elsewhere only
 
@@ -50,7 +49,7 @@ shape of their code.
 | `src/wasm/physical/count-stack-depth.ts` | rewrites the code |
 
 **Reused and removed.** `strongComponents`; `closureRunsOf` moves out of `program-effects.ts` to `closure-runs.ts`, as two
-analyses ask it now; `stackEffect` moves out of `operand-start.ts` to `src/wasm/physical/stack-effect.ts`;
+analyses ask it now; `stackEffect` moves out of `operand-start.ts` to `src/wasm/physical/stack-effect.ts`, and its callers no longer hand it the types;
 `runtimeSupportUnit` replaces the unit that `program-source.ts` put together by hand in two places.
 
 `new RegExp`'s own parser took every exception for "this pattern does not compile"; it now passes on one without a reason
@@ -66,28 +65,29 @@ proxies, callbacks, iterators and generators; the level is right again behind ev
 
 - `staging/sm/extensions/recursion.js` passes. Of 813 test262 files around recursion, `try`, proxies, sorting, promises,
   generators, RegExp and staging, 808 pass; the other 5 fail on main too.
-- 804 of the 805 programs of `prepared-byte-identity.mts` keep their bytes (base 8fb0c814cf). The other one gains the
-  function that throws, but no counting: only the runtime's own code has a recursion in a `try` there.
-- `benchmarks/speed-guard/run.mjs --base HEAD`, 2026-12-27, container with 4 cores:
+- All 805 programs of `prepared-byte-identity.mts` keep their bytes (base 95f5e2ddcf).
+- `benchmarks/speed-guard/run.mjs --base origin/main` (95f5e2ddcf), 2026-12-27, container with 4 cores:
 
 | Program | Time | Bytes |
 | --- | --- | --- |
-| acorn-wasmgc | 1.02 | +1.5 % |
-| acorn-linear | 1.04 | +1.0 % |
-| crypto | 0.99 | +1.4 % |
+| acorn-wasmgc | 1.03 | +1.8 % |
+| acorn-linear | 1.05 | +1.2 % |
+| crypto | 0.99 | +1.8 % |
 | richards | 1.00 | +1.1 % |
-| deltablue | 0.97 | +1.1 % |
-| raytrace | 1.01 | +1.1 % |
+| deltablue | 1.00 | +0.9 % |
+| raytrace | 1.01 | +1.3 % |
 | navier-stokes | 1.00 | +1.2 % |
-| splay | 1.03 | +1.2 % |
+| splay | 0.99 | +1.1 % |
 
-- 50 endless recursions, each on both backends, with V8's first compiler, its second one and both: all are caught but one
-  (a function with 300 variables, on linear memory).
+- 57 endless recursions, each on both backends, with V8's first compiler, its second one and both: all that run under a
+  `try` are caught but one (a function with 300 variables, on linear memory).
+- A test makes 3,000 random call graphs and checks the rule of `counting-places.ts`: no cycle of calls that takes stack
+  is without a place that counts.
 
 ### Tried
 
 - Counting in every function of a cycle, or in enough of them that no way between two is long: more exact, and 4 to 14 %
-  slower on Acorn.
+  slower on Acorn. Counting every longer way of 384 bytes and more, also to the runtime's own functions: 6 and 7 %.
 - One flat number of bytes per call that does not name its function: cuts recursions that end, by way of `reduce` or a
   proxy, at 180 rounds, and misses long chains of named calls.
 
@@ -95,8 +95,25 @@ proxies, callbacks, iterators and generators; the level is right again behind ev
 
 - The size of a frame is an estimate, fitted to V8 with its usual 984 KB. A function that keeps hundreds of variables can
   still reach the engine's end first; then all is as before.
-- Below a `try`, a recursion ends at about 40 to 80 % of what the engine has room for, and at 20 to 30 % by way of a proxy
-  or of `map.call`: 450 rounds there, 8,900 for a plain function.
+- In a program with a `try`, a recursion below one ends at about half of the depth that the engine has room for when it
+  starts, with a RangeError instead of an answer. After V8's second compiler took over, the engine has room for more, so
+  the distance grows. The deepest that ended, with n growing by 8 % a step, against main (WasmGC / linear memory):
+
+  | Recursion | Now | Main |
+  | --- | --- | --- |
+  | a plain function | 11,202 and more | 11,202 and more |
+  | a method of a class | 1,294 | 11,202 and more |
+  | callback of `map` or `forEach` | 1,109 | 3,527 / 4,445 |
+  | getter | 1,109 | 3,265 / 5,186 |
+  | iterator of a tree with `yield*` | 752 | 3,023 / 4,115 |
+  | nested groups in a run-time RegExp | 551 | 2,799 / 1,903 |
+  | proxy with `apply` | 374 | 1,903 / 2,056 |
+  | `yield*` | 374 | 1,026 / 3,527 |
+  | proxy, `reduce` and `bind` together | 216 | 437 / 813 |
+
+- A program without a `try` of its own does not count, an async one neither: it keeps its depth, and an endless recursion
+  of async functions ends the program instead of rejecting the promise.
+- Where nothing but a run-time RegExp can recurse, nothing counts either.
 - Outside of every `try` an overflow still ends the program with the engine's error.
 - An endless recursion by tail calls in strict code runs forever, as before: it needs no stack.
 - A program on a separately compiled library (#8635) does not count: its code calls functions that are not in it.
