@@ -11,7 +11,7 @@ import {
   type DemandedLibraries,
   demandedLibraries,
   parsedDynamicCode,
-  markLibrarySources,
+  markSuppliedSource,
   missesCompiledGlobal,
   missesLibraryName,
   type RealmLibrarySupply,
@@ -20,7 +20,7 @@ import {
 } from "../compiler/realm-library-supply.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
+import { type AnalyzeOptions, analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
   normalizeMultiFileName,
@@ -654,6 +654,17 @@ function present(
   };
   const givenUp = new GivenUp();
   const analyze = (graph: Record<string, string>, holdsEvals = analysis.writtenOver.size > 0) => {
+    const ofTarget: AnalyzeOptions = standalone
+      ? standaloneSourceAnalysis(
+          {
+            isScript: scriptGoal,
+            sharesRealm: options.sharesRealm,
+            guardsKeys: options.guardKeys,
+            globalNames: options.globalNames,
+          },
+          givenUp,
+        )
+      : {};
     const ast = analyzeMultiSource(
       graph,
       entryFile,
@@ -662,23 +673,15 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone &&
-          standaloneSourceAnalysis(
-            {
-              isScript: scriptGoal,
-              sharesRealm: options.sharesRealm,
-              guardsKeys: options.guardKeys,
-              globalNames: options.globalNames,
-            },
-            givenUp,
-          )),
+        ...ofTarget,
+        prepareSource: (source, isEntry) => {
+          markSuppliedSource(source, analysis.libraries);
+          ofTarget.prepareSource?.(source, isEntry);
+        },
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
-    // (#9178) The proof of the types takes the parts of a program as they are before its libraries are marked.
-    if (analysis.libraries.length > 0) void ast.checker;
-    markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
     if (readable && !holdsEvals) keepSourcePlaces(ast.entryFile, source, readable);
     return withoutDiagnostics(

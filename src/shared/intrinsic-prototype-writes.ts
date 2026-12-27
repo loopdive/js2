@@ -244,14 +244,18 @@ export function sourceMayWriteBindingUnseen(
   return sourceRunsUnseenCode(sourceFile, options?.closedSites) || use.reflective.length > 0 || writes.has(name);
 }
 
+/** Whether a member access or a text of the source spells `name`. */
+export const sourceNamesMember = (sourceFile: ts.SourceFile, name: string): boolean =>
+  prototypeUse(sourceFile).memberNames.has(name);
+
 /**
  * (#9417) Whether the source may take the value of a script's function `name` without spelling its name: by code it does
  * not spell, or as a property of the global object, by a member of that name or a computed one. It does not see that a
  * method of the global object can give that object back (`this.valueOf()[k]`), whose properties no path reads yet.
  */
 export function sourceMayTakeScriptFunction(sourceFile: ts.SourceFile, name: string): boolean {
-  const { memberNames, globalObjectEscapes } = prototypeUse(sourceFile);
-  return sourceRunsDynamicCode(sourceFile) || globalObjectEscapes.length > 0 || memberNames.has(name);
+  const { globalObjectEscapes } = prototypeUse(sourceFile);
+  return sourceRunsDynamicCode(sourceFile) || globalObjectEscapes.length > 0 || sourceNamesMember(sourceFile, name);
 }
 
 /**

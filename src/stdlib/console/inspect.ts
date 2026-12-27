@@ -13,7 +13,16 @@ import { classPrefix } from "./class-prefix.js";
 import { functionText } from "./function-text.js";
 import { MAX_ENTRIES, bracketed, inColumns } from "./layout.js";
 import { primitiveText } from "./primitive.js";
-import { type Inspected, KINDS, type Printer, nested, newPrinter, newShape, standsAlone } from "./printer.js";
+import {
+  type Inspected,
+  KINDS,
+  OWN_TEXTS,
+  type Printer,
+  nested,
+  newPrinter,
+  newShape,
+  standsAlone,
+} from "./printer.js";
 import { escapeText, isPlainName, more, quoteText } from "./text.js";
 
 const isIndex = (key: string): boolean => String(Number(key) >>> 0) === key && key !== "4294967295";
@@ -29,11 +38,9 @@ export function shownKeys(value: object, withoutIndices: boolean): PropertyKey[]
 export function inspectValue(printer: Printer, value: unknown, level: number): string {
   if (value === null || (typeof value !== "object" && typeof value !== "function"))
     return primitiveText(value, printer.indentation);
-  const custom = (value as Record<symbol, unknown>)[Symbol.for("nodejs.util.inspect.custom")];
-  if (typeof custom === "function") {
-    const shown: unknown = custom.call(value, printer.depth - level, {}, inspect);
-    if (typeof shown === "string") return shown.replaceAll("\n", `\n${" ".repeat(printer.indentation)}`);
-    if (shown !== value) return inspectValue(printer, shown, level);
+  for (const ownText of OWN_TEXTS) {
+    const text = ownText(printer, value, level);
+    if (text !== undefined) return text;
   }
   if (!printer.open.includes(value)) return inspectObject(printer, value, level);
   if (!printer.circular.includes(value)) printer.circular.push(value);

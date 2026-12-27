@@ -83,6 +83,11 @@ const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
   ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
 ]);
 
+/** Begins the path of the function behind an accessor. */
+const GETTER = "get ";
+
+const WRITES_LAST_INDEX = /^RegExp\.prototype\.(?!toString$)/;
+
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
 /** The owners of the prototypes that others than those of functions and plain objects inherit from. */
@@ -402,6 +407,28 @@ export class BuiltIns {
     return isKnown ? join(only(this.#object(method)), other) : other;
   }
 
+  /**
+   * (#10185) The function that gives the property `key` of the built-in `object`, as a descriptor holds it: nothing
+   * for a property without one, undefined where that is not known.
+   */
+  getterOf({ origin }: AbstractObject, key: Key): Known | undefined {
+    const path = origin.at;
+    if (typeof path !== "string" || typeof key !== "string" || key === "__proto__") return undefined;
+    const kind = key === SYMBOL ? "get" : engineProperty(path, key);
+    if (kind !== "get") return kind === undefined ? undefined : NONE;
+    return only(this.#object(`${GETTER}${path}.${key}`));
+  }
+
+  /** What the getter behind the property at `path` gives. */
+  readonly #getterRow =
+    (path: string): Row =>
+    ({ self }) => {
+      const end = path.lastIndexOf(".");
+      const key = path.slice(end + 1);
+      // Those under a symbol give a name (`Symbol.toStringTag`) or the object itself (`Symbol.species`).
+      return join(UNDEFINED, key === SYMBOL ? join(self, STRING) : this.#getter(path.slice(0, end), key));
+    };
+
   /** `size`, `flags`, …: accessors of a prototype. */
   #getter(path: string, name: string): Known {
     if (NUMERIC.has(name)) return NUMBER;
@@ -515,7 +542,10 @@ export class BuiltIns {
       const given = objectsOf(argument(args, 0)).filter(({ name }) => name === "RegExp");
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
-    if (!RUNS_NO_ACCESSOR.has(path)) this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
+    const { outside } = this.machine;
+    if (!RUNS_NO_ACCESSOR.has(path)) outside.touch(join(self, argumentsFrom(args, 0)));
+    // The console can be the library's, which runs methods and accessors of all that it prints.
+    if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
     this.#convert(path, self, args, at);
     // The callbacks of a promise run later.
     const { clock } = this.machine;
@@ -558,13 +588,16 @@ export class BuiltIns {
   }
 
   /** A typed array does what an array does, where no table has another row for it. */
-  readonly #rowOf = (path: string): Row | undefined => this.#rows.get(path) ?? this.#rows.get(asOfArray(path));
+  readonly #rowOf = (path: string): Row | undefined =>
+    path.startsWith(GETTER)
+      ? this.#getterRow(path.slice(GETTER.length))
+      : (this.#rows.get(path) ?? this.#rows.get(asOfArray(path)));
 
   /** What the tables say of a function, or anything that can come of its arguments. */
   #result(path: string, call: Call): Known {
     const { self, args, at } = call;
     const { machine } = this;
-    if (path.startsWith("RegExp.prototype.")) machine.store(self, "lastIndex", NUMBER);
+    if (WRITES_LAST_INDEX.test(path)) machine.store(self, "lastIndex", NUMBER);
     const row = this.#rowOf(path);
     const makesAnother = MAKES_ANOTHER.test(asOfArray(path));
     const maker = makesAnother ? this.#maker(path, self, at) : NONE;

@@ -22,5 +22,12 @@ export function raise(exception: string, text: string, at: Node): never {
   throw new Raised(exception, text, at);
 }
 
+/** What only a pass of `loop` sets is used behind it: evaluated again, the first pass has to run ahead of the loop. */
+export class NeedsFirstPass extends Error {
+  constructor(readonly loop: Node) {
+    super();
+  }
+}
+
 /** The residual program raises where control gets to, so nothing behind this point runs. */
 export class Ended extends Error {}

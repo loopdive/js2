@@ -3,7 +3,7 @@
 // (#10191) The numbers that a part of the runtime keeps in globals of its own. A module gets those its code names.
 
 import type { Instr } from "../../wasm/model/instructions.js";
-import { I32, i32, readGlobal, writeGlobal } from "./emit.js";
+import { readGlobal, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 
 export class OwnGlobals<Name extends string> {
@@ -21,8 +21,7 @@ export class OwnGlobals<Name extends string> {
   #index(name: Name): number {
     let index = this.#indices.get(name);
     if (index === undefined) {
-      const init = [i32(this.#startOf(name))];
-      index = this.#sink.addGlobal({ name: `__${this.#prefix}_${name}`, type: I32, mutable: true, init });
+      index = this.#sink.variable(`__${this.#prefix}_${name}`, this.#startOf(name));
       this.#indices.set(name, index);
     }
     return index;

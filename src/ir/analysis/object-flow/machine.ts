@@ -57,5 +57,5 @@ export interface Machine {
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly conversions: Pick<Conversions, "addOperands" | "answersAs">;
-  readonly outside: Pick<Outside, "anything" | "changed" | "has" | "touch" | "handOutLoose">;
+  readonly outside: Pick<Outside, "anything" | "call" | "changed" | "has" | "touch" | "handOutLoose" | "mayStore">;
 }

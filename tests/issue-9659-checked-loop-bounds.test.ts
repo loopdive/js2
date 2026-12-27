@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9659) Which loops run in two copies by a check of their bounds, and that both answer what the JS engine does. */
 import { describe, expect, it } from "vitest";
+import { isWrittenFirst, seesLoop } from "../src/ir/analysis/loop-slots.js";
+import type { IrLoop, SlotDef } from "../src/ir/analysis/slot-ssa.js";
+import type { IrInstrSlotWrite } from "../src/ir/core/nodes.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { watFunction } from "./helpers/wat-functions.js";
 
@@ -166,18 +169,20 @@ describe("#9659 a loop is checked in front", () => {
     expect(checkIn((await compiled(body, { prefer: "compact" })).wat)).toBeUndefined();
   });
 
-  it("compiles a function with very many loops, and a bound that is computed from the same number over and over", async () => {
-    const loops = `while (s > 5) { s -= 5; if (s === 3) break; }`.repeat(1600);
+  it("compiles a bound that is computed from the same number over and over", async () => {
     const sums = Array.from({ length: 40 }, (_, step) => `const t${step + 1} = t${step} + t${step};`).join(" ");
-    for (const [n, body] of [
-      [8, `${ITEMS} ${loops} for (let i = 0; i < n; i++) s += a[i & 7]; return s;`],
-      [
-        8 / 2 ** 40,
-        `${ITEMS} for (let y = 0; y < 3; y++) { const t0 = n; ${sums} for (let i = 0; i < t40; i++) s += a[i & 7]; } return s;`,
-      ],
-    ] as const)
-      expect((await compiled(body)).run(n)).toBe(inJs(body, n));
-  }, 60_000);
+    const body = `${ITEMS} for (let y = 0; y < 3; y++) { const t0 = n; ${sums} for (let i = 0; i < t40; i++) s += a[i & 7]; } return s;`;
+    expect((await compiled(body)).run(8 / 2 ** 40)).toBe(inJs(body, 8 / 2 ** 40));
+  });
+
+  it("asks where a variable has its value from behind very many loops", () => {
+    const written: SlotDef = { kind: "write", write: { kind: "slot.write" } as IrInstrSlotWrite };
+    let def = written;
+    for (let loops = 0; loops < 100_000; loops++) def = { kind: "merge", inputs: [written, def] };
+    const loop = { kind: "while.loop" } as IrLoop;
+    expect(seesLoop(def, loop, new Set())).toBe(false);
+    expect(isWrittenFirst(def, loop)).toBe(true);
+  });
 
   it("leaves a bound past the limit to the general copy", async () => {
     const body = `${ITEMS} for (let i = 2147483640; i < n; i++) s += (a[i - 2147483640] | 0) + (i - 2147483640); return s;`;

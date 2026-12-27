@@ -99,7 +99,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
-import { someReturnedValue } from "../functions/function-returns.js";
+import { someReturnedValue } from "../../shared/function-returns.js";
 import { boundCodeStrictness, programAbsences, programFacts, type ProgramFacts } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
@@ -844,9 +844,7 @@ export function programDynamicContracts(
   const { checker, libraryRole } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
   const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
-  const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
-    hasModifier(fn, ts.SyntaxKind.ExportKeyword) && exportLeavesProgram(fn, input) && !exportedAsValue(fn);
-  const policy: LanePolicy = { ...input.policy, hostCalled };
+  const policy: LanePolicy = { ...input.policy, hostCalled: hostCalledExports(input, moduleExports, exportedAsValue) };
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   const functionObjects = createsFunctionObjects(policy);
   // (#8373) What only the program's own code answers is asked without the realm libraries.
@@ -1103,6 +1101,18 @@ export function programDynamicContracts(
       return legalized;
     },
   };
+}
+
+/** Whether the host calls a function: its module exports it, as `export function f() {}` or as `export { f }`. */
+function hostCalledExports(
+  input: DynamicSourceInput,
+  modules: ModuleExports,
+  exportedAsValue: (fn: ts.FunctionDeclaration) => boolean,
+): NonNullable<LanePolicy["hostCalled"]> {
+  const exportsOf = remembered(
+    (source: ts.SourceFile) => new Set(modules.exportedNames(source).map((name) => modules.resolve(source, name))),
+  );
+  return (fn) => exportLeavesProgram(fn, input) && exportsOf(fn.getSourceFile()).has(fn) && !exportedAsValue(fn);
 }
 
 /** The resolver's questions about what a value may be, which the provenance answers. */

@@ -168,12 +168,13 @@ export function optimizePreparedIrProgramIr(
   if (standalone && truthTells)
     replaceFunctions(functions, specializePreparedKindTests(functions, pipeline.unboxesBooleans));
   let calls = callsOfProgram(functions);
+  const dividesLoops = controls.threads === true && backend === "linear" && standalone;
   // The tests of a copy bound its variables too, so it is made before the tested values are split.
   replaceEach(functions, (fn) =>
-    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
+    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))), dividesLoops)),
   );
   const ranges = narrowNumbers(functions, checkBounds(functions, pipeline), pipeline);
-  if (controls.threads && backend === "linear" && standalone) {
+  if (dividesLoops) {
     replaceFunctions(
       functions,
       divideLoops(functions, (unit) => derived.add(unit)),

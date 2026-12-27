@@ -97,16 +97,25 @@ const setPrototype =
 
 const getPrototype = (call: Call): Known => call.in.machine.above(first(call), call.at);
 
+/** The getters of the properties `keys` where all are the language's own, undefined else. */
+function builtInGetters(call: Call, keys: readonly Key[]): Known[] | undefined {
+  const holders = first(call);
+  const getters = objectsOf(holders).flatMap((object) => keys.map((key) => call.in.getterOf(object, key)));
+  const known = getters.filter((getter) => getter !== undefined);
+  return holders.open || known.length < getters.length ? undefined : known;
+}
+
 /** The same object stands for the descriptors of all properties that `at` asks for. */
-function descriptor(call: Call, value: Known): Known {
+function descriptor(call: Call, keys: readonly Key[]): Known {
   const { machine } = call.in;
   const made = only(call.in.object(call.at, "descriptor"));
-  machine.define(made, "value", value);
+  machine.define(made, "value", join(...keys.map((key) => property(call, key))));
   const from = sharedIn(first(call)) ? From.reached : From.given;
+  const getters = builtInGetters(call, keys);
   for (const name of ["get", "set"] as const) {
-    const holders = ownObjects(first(call));
-    const own = holders.map((object) => object.accessors(name));
-    machine.define(made, name, join(open(`${name} of a descriptor`, call.at, from), ...own));
+    const own = objectsOf(first(call)).map((object) => object.accessors(name));
+    const others = (name === "get" && getters) || [open(`${name} of a descriptor`, call.at, from)];
+    machine.define(made, name, join(...others, ...own));
   }
   for (const name of ["writable", "enumerable", "configurable"]) machine.define(made, name, BOOLEAN);
   return made;
@@ -196,13 +205,12 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     return BOOLEAN;
   },
   "Object.getOwnPropertyDescriptor": (call) => {
-    const values: Known[] = [];
-    forKeys("Object.getOwnPropertyDescriptor", call, (key) => values.push(property(call, key)));
-    return join(descriptor(call, join(...values)), only("undefined"));
+    const keys = keysOf("Object.getOwnPropertyDescriptor", call, 1);
+    return join(descriptor(call, keys), only("undefined"));
   },
   "Object.getOwnPropertyDescriptors": (call) => {
     const made = only(call.in.object(call.at, "descriptors"));
-    for (const key of UNKNOWN_KEYS) call.in.machine.define(made, key, descriptor(call, property(call, key)));
+    for (const key of UNKNOWN_KEYS) call.in.machine.define(made, key, descriptor(call, [key]));
     return made;
   },
   "Object.getPrototypeOf": getPrototype,

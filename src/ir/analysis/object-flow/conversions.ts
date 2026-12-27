@@ -31,7 +31,7 @@ export const NUMBERS: ReadonlySet<Key> = new Set(["length", "lastIndex"]);
 const KEEPS =
   /^Function\.prototype\.(apply|bind|call)$|^Array\.(isArray|of)$|^Array\.prototype\.(at|concat|every|fill|filter|find|findIndex|forEach|includes|indexOf|lastIndexOf|map|pop|push|reduce|reduceRight|reverse|shift|slice|some|splice|unshift)$|^(Weak)?(Map|Set)(\.prototype\.(add|delete|get|has|set|forEach))?$|^Promise$|^Object\.is$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$|^Boolean$/;
 
-/** (#9765) These store what they get in a typed array, which converts it. */
+/** (#9765) These store what they get in a typed array, which converts it and nothing else. */
 const CONVERTS = /^%TypedArray%\.(of|prototype\.fill)$/;
 
 /** These read `then` and the constructor of their object, and only hand on or call what they get. */
@@ -75,6 +75,9 @@ const likeArrays = (value: Known): Known => ({
   types: new Set(objectsOf(value).filter(({ isIterable }) => !isIterable)),
 });
 
+const withoutTypedArrays = (value: Known): Known =>
+  keep(value, (type) => typeof type === "string" || !type.isTypedArray);
+
 const isOnlyArray = ({ types, open }: Known): boolean =>
   !open && [...types].every((type) => typeof type !== "string" && type.isBuiltIn && type.origin.at === "Array");
 
@@ -102,8 +105,11 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   if (ON_PROMISES.test(path)) return self;
   if (REPLACES.test(path)) return join(self, argument(args, 0), keep(argumentsFrom(args, 1), isNoFunction));
   if (path === JOIN) return join(likeArrays(self), argument(args, 0));
+  if (CONVERTS.test(path)) return argumentsFrom(args, 0);
+  // (#10028) It takes the numbers of a typed array as they are.
+  if (path === "%TypedArray%.prototype.set") return join(withoutTypedArrays(argument(args, 0)), argumentsFrom(args, 1));
   const like = asOfArray(path);
-  if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
+  if (!KEEPS.test(like)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
   if (!method) return NONE;
   const indexes =

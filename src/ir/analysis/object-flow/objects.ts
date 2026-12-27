@@ -90,8 +90,13 @@ export function oneObject({ types, open }: Known): AbstractObject | undefined {
   return isOne ? object : undefined;
 }
 
+/** The key is the private name of a class, which only its own code can spell. */
+export const isPrivate = (key: Key): boolean => typeof key === "string" && key.startsWith("#");
+/** The key of an ordinary property. One that looks like a private name counts as one that the file does not spell. */
+export const ordinaryKey = (key: Key): Key => (isPrivate(key) ? ANY : key);
+
 /** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
-export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !key.startsWith("#");
+export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !isPrivate(key);
 /** Whether it can be the key of an element. */
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
@@ -99,7 +104,7 @@ function spells(key: Key, name: string): boolean {
   if (typeof key === "string") return key === name;
   if (key === INDEX) return isIndexName(name);
   // `i` can be undefined where the analysis does not say so.
-  return !name.startsWith("@@") && (key === ANY || /(\d|undefined)$/.test(name));
+  return !name.startsWith("@@") && !isPrivate(name) && (key === ANY || /(\d|undefined)$/.test(name));
 }
 
 /** Whether code that spells the one and code that spells the other can mean the same property. */

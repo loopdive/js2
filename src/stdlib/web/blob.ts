@@ -3,7 +3,7 @@
 import { type ReadableStream, streamOf } from "./streams.js";
 import { utf8Bytes } from "../encoding/utf8.js";
 import { utf8Document } from "./utf8-text.js";
-import { argumentCount, bytesOf, concatenate, defineClass, isObject, text } from "./values.js";
+import { argumentCount, bytesOf, concatenate, globalClass, isObject, text } from "./values.js";
 
 interface BlobOptions {
   readonly type?: string;
@@ -93,7 +93,7 @@ class File extends Blob {
   }
 }
 
-defineClass(Blob);
-defineClass(File);
+Object.defineProperty(globalThis, "Blob", globalClass(Blob));
+Object.defineProperty(globalThis, "File", globalClass(File));
 
 export { Blob, File };
