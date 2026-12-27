@@ -169,19 +169,12 @@ export class Functions {
   }
 
   #run(fn: FunctionNode, self: Known, args: Arguments): Known {
+    const { builtIns } = this.flow;
     const isBoxed = !this.flow.isStrict(fn) && [...self.types].some(isPrimitive);
-    const activation = this.enter(fn, isBoxed ? this.#boxed(self, fn) : self, args);
+    const own = isBoxed ? builtIns.asObject(self, fn, () => builtIns.globalObject(fn)) : self;
+    const activation = this.enter(fn, own, args);
     activation.isBoxed ||= isBoxed;
     return this.resultOf(fn);
-  }
-
-  /** Such a function finds an object in its `this`: the global one, or a new one for a text, a number or the like. */
-  #boxed(self: Known, fn: FunctionNode): Known {
-    const { builtIns } = this.flow;
-    const boxes = [...self.types]
-      .filter(isPrimitive)
-      .map((type) => (isNullish(type) ? builtIns.globalObject(fn) : builtIns.boxed(type, fn)));
-    return join(only(...objectsOf(self)), openPart(self), ...boxes);
   }
 
   /** What a call of `fn` gives: the object that an async function or a generator makes, or what it returns. */

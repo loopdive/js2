@@ -10,6 +10,7 @@ import {
   BOOLEAN,
   isNullish,
   isNumber,
+  isPrimitive,
   join,
   keep,
   type Known,
@@ -20,8 +21,8 @@ import {
   only,
   open,
   openPart,
-  PROTOTYPE_OWNERS,
   ownObjects,
+  PROTOTYPE_OWNERS,
   STRING,
   type Type,
   UNDEFINED,
@@ -440,8 +441,16 @@ export class BuiltIns {
     });
   }
 
-  /** The object that stands for a primitive of the type where only an object will do. */
-  boxed(type: string, at: ts.Node): Known {
+  /** ToObject of a value. It throws for null and undefined, unless the caller has another object for these. */
+  asObject(value: Known, at: ts.Node, ofNullish: () => Known = () => NONE): Known {
+    const primitives = [...value.types].filter(isPrimitive);
+    if (primitives.length === 0) return value;
+    const objects = primitives.map((type) => (isNullish(type) ? ofNullish() : this.#boxed(type, at)));
+    return join(only(...objectsOf(value)), openPart(value), ...objects);
+  }
+
+  /** The object that the language makes of a primitive value. That calls nothing, so it is no run of the constructor. */
+  #boxed(type: string, at: ts.Node): Known {
     const owner = PROTOTYPE_OWNERS[type]!;
     const made = constructorAt(owner);
     if (!made) return open(`object for a ${type}`, at, From.given);

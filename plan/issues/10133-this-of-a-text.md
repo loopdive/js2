@@ -31,9 +31,10 @@ the analysis of the whole program does not end within its limit.
 
 ## Implementation Plan
 
-- `functions.ts`: `#boxed` already told apart a primitive `this`. It now asks `BuiltIns.boxed` for the object.
-- `built-ins.ts`: `boxed` makes the object as `new String` does (`make`, `#fill`). A symbol and a bigint have no such
-  constructor in the table, so theirs stay unknown.
+- `built-ins.ts`: one `asObject` (ToObject) takes the place of `#boxed` in `functions.ts` and `asObject` in `calls.ts`, which
+  both gave an unknown value. For a primitive it makes the object as `new String` does (`make`, `#fill`). A symbol and a
+  bigint have no such constructor in the table, so theirs stay unknown.
+- `Object.assign("a", from)` stores in that object.
 - `sealed-facts.ts`: `receivesObject` says that a function can take its `this` as it comes. That has to ask what the calls
   give, not what the body finds: `Activation.isBoxed`.
 - Quality: no new module, no new list; `PROTOTYPE_OWNERS` names the constructor of each primitive type already.
@@ -46,6 +47,6 @@ Together with #10134 the analysis of EarleyBoyer as a script ends after 3,400 ca
 Acceptance:
 
 1. `tests/issue-10133-this-of-a-text.test.ts`: programs that call functions on a text, a number or a boolean keep the
-   layouts of their objects and answer as Node does; for 15 programs in which such an object leads to a call, the analysis
+   layouts of their objects and answer as Node does; for 19 programs in which such an object leads to a call, the analysis
    says that the called function runs.
 2. The speed guard's programs keep their speed.
