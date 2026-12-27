@@ -4,7 +4,7 @@
  * of a length known at compile time, and a table of number literals nothing stores into.
  *
  * Such an array is no value of the program if every use of its name reads or stores an element by a number, reads its
- * `length`, or is a `fill` statement: nothing then sees its identity, its other properties or its prototype. A typed
+ * `length`, or is a `fill` or `set` statement: nothing then sees its identity, its other properties or its prototype. A typed
  * array takes no element past its end, so an index out of range reads `undefined` and stores nothing. A missing element
  * used as an index is `undefined`, which names a property (`undefined-property.ts`).
  *
@@ -28,7 +28,13 @@ import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
-import { type ArrayFill, fillStatement, isOnlyConstructed } from "../arrays/typed-array-uses.js";
+import {
+  type ArrayCopy,
+  type ArrayFill,
+  copyTarget,
+  isOnlyConstructed,
+  writeStatement,
+} from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import {
   BUFFER_LAYOUTS,
@@ -73,9 +79,10 @@ export interface NumberBufferAccess {
   readonly storesMissing?: boolean;
 }
 
-export interface NumberBufferFill extends ArrayFill {
-  readonly memory: NumberMemory;
-}
+/** A statement that stores into `memory` by a method; `from` is what a `set` copies. */
+export type NumberBufferWrite =
+  | (ArrayFill & { readonly memory: NumberMemory })
+  | (ArrayCopy & { readonly memory: NumberMemory; readonly from: NumberMemory });
 
 export interface SourceNumberBuffers {
   /** The memory `array` names or (#9091) evaluates to, or that a parameter or a result of the program holds. */
@@ -102,8 +109,8 @@ export interface SourceNumberBuffers {
   readonly accessOf: (
     member: ts.ElementAccessExpression | ts.PropertyAccessExpression,
   ) => NumberBufferAccess | undefined;
-  /** The statement `array.fill(value)` for a buffer. */
-  readonly fillOf: (call: ts.CallExpression) => NumberBufferFill | undefined;
+  /** The `fill` or `set` statement of a buffer. */
+  readonly writeOf: (call: ts.CallExpression) => NumberBufferWrite | undefined;
 }
 
 export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
@@ -117,7 +124,7 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   tellsMissingApart: () => false,
   mayNameProperty: () => false,
   accessOf: () => undefined,
-  fillOf: () => undefined,
+  writeOf: () => undefined,
 };
 
 export interface NumberBufferProgram extends MissingNumbers {
@@ -233,6 +240,8 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (isInSuspension(name)) return false;
     if (ts.isOptionalChain(access) || (ts.isExpression(access) && isDeleteOperand(access))) return false;
     if (ts.isPropertyAccessExpression(access)) return isProvenMember(access, allocator);
+    const target = copyTarget(name);
+    if (target) return memoryOf(target) !== undefined;
     if (!ts.isElementAccessExpression(access) || access.expression !== name) return false;
     if (!isNumberOrMissing(access.argumentExpression)) return false;
     if (isStoreTarget(access) && (allocator === undefined || !storesNumber(access))) return false;
@@ -255,12 +264,15 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   const isProvenMember = (member: ts.PropertyAccessExpression, allocator: ts.Identifier | undefined): boolean => {
     if (!keepsMembers(allocator)) return false;
     if (member.name.text === "length") return !isStoreTarget(member);
-    const fill = fillStatement(member.parent);
-    return fill?.array === member.expression && allocator !== undefined && storesAsNumber(fill.value);
+    const write = writeStatement(member.parent);
+    if (write?.array !== member.expression || allocator === undefined) return false;
+    if (write.method === "set") return memoryOf(write.source) !== undefined && isPlaceIfGiven(write.offset);
+    return storesAsNumber(write.value) && isPlaceIfGiven(write.start) && isPlaceIfGiven(write.end);
   };
   /** The members of a typed array are its prototype's, which other uses of its constructor reach. */
   const keepsMembers = (allocator: ts.Identifier | undefined): boolean =>
     allocator === undefined || (prototypesArePristine() && isOnlyConstructed(allocator.text, sourceFiles));
+  const isPlaceIfGiven = (value: ts.Expression | undefined): boolean => value === undefined || isNumberOrMissing(value);
   /** The store converts the value to a number, so it may be anything the checker types a number. */
   const storesAsNumber = (value: ts.Expression): boolean =>
     oracle.typeFactOf(value).kind === "number" || isNumber(value);
@@ -325,10 +337,11 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
       const storesMissing = isPlainAssignmentTarget(member) && mayBeMissing(storedValue(member)!);
       return { memory, missing, property: propertyBuffer(memory.buffer!), storesMissing };
     },
-    fillOf: (call) => {
-      const fill = fillStatement(call);
-      const memory = fill && memoryOf(fill.array);
-      return memory && { ...fill, memory };
+    writeOf: (call) => {
+      const write = writeStatement(call);
+      const memory = write && memoryOf(write.array);
+      if (!memory) return undefined;
+      return write.method === "fill" ? { ...write, memory } : { ...write, memory, from: memoryOf(write.source)! };
     },
   };
 }

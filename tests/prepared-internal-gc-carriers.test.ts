@@ -4,6 +4,7 @@ import { finalizeInternalGcProgram, internalGcCarriers } from "../src/backend/wa
 import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.js";
 import { readIdentityComparison } from "../src/backend/wasmgc/program/receiver-paths.js";
 import { emitWat } from "../src/emit/wat.js";
+import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { encodableProgram, gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
 import type { ValType } from "../src/ir/types.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
@@ -299,6 +300,7 @@ it("retains potentially observable type collisions and closed-world boundary exc
   expect(projectClosedEqref(m)).toBe(m);
   m.exports.pop();
   m.functions[0]!.body.unshift({ op: "value.null" }, { op: "value.to_object" }, { op: "drop" });
+  forgetCode();
   expect(projectClosedEqref(m)).toBe(m);
 });
 
