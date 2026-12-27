@@ -79,7 +79,7 @@ proxies, callbacks, iterators and generators; the level is right again behind ev
 | navier-stokes | 1.00 | +1.2 % |
 | splay | 0.99 | +1.1 % |
 
-- 57 endless recursions, each on both backends, with V8's first compiler, its second one and both: all that run under a
+- 60 endless recursions, each on both backends, with V8's first compiler, its second one and both: all that run under a
   `try` are caught but one (a function with 300 variables, on linear memory).
 - A test makes 3,000 random call graphs and checks the rule of `counting-places.ts`: no cycle of calls that takes stack
   is without a place that counts.
