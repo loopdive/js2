@@ -11,33 +11,25 @@
 
 import { describe, it, expect } from "vitest";
 import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
-import {
-  effectsOf,
-  effectsArePure,
-  effectsConflict,
-  isSideEffecting,
-  verifyEmissionSchedule,
-} from "../src/ir/effects.js";
+import { effectsOf, effectsArePure, effectsConflict, isSideEffecting } from "../src/ir/analysis/effects.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { checkForged, NEVER } from "./helpers/forged-schedule.js";
 
-// Minimal IrInstr stand-ins: the checker reads `.kind`, `.result` and the target of a call;
-// operand structure is injected via `usesOf`.
+// Minimal IrInstr stand-ins: a kind, a result, the target of a call, and the operands a test needs.
 const vid = (n: number): IrValueId => n as unknown as IrValueId;
 const target = { binding: { kind: "support", bindingId: "ir-binding:v1:global:g" } };
-const instr = (kind: string, result: number | null): IrInstr =>
-  ({ kind, result: result === null ? null : vid(result), target }) as unknown as IrInstr;
+const instr = (kind: string, result: number | null, operands: Record<string, number> = {}): IrInstr =>
+  ({ kind, result: result === null ? null : vid(result), resultType: null, target, ...operands }) as unknown as IrInstr;
 
 describe("#2134 — emission-schedule verifier", () => {
   // Program order: v1 = class.get; class.set; use(v1).
-  // usesOf: the consumer (index 2) uses v1; nothing else uses anything.
-  const instrs = [instr("class.get", 1), instr("class.set", null), instr("binary", 2)];
-  const usesOf = (i: IrInstr): readonly IrValueId[] => (i === instrs[2] ? [vid(1)] : []);
+  const instrs = [instr("class.get", 1), instr("class.set", null), instr("binary", 2, { lhs: 1 })];
 
   it("REJECTS a class.get deferred past a class.set (forged schedule)", () => {
     // Forged: the get (idx 0) lazily emits at its consumer (idx 2), crossing
     // the set (idx 1) which emits in place — a read moved past a write.
-    const violations = verifyEmissionSchedule(instrs, [2, 1, 2], [true, false, false], usesOf);
+    const violations = checkForged(instrs, [2, 1, 2]);
     expect(violations.length).toBeGreaterThan(0);
     expect(violations[0]!.defIndex).toBe(0);
     expect(violations[0]!.pastIndex).toBe(1);
@@ -46,24 +38,20 @@ describe("#2134 — emission-schedule verifier", () => {
   });
 
   it("ACCEPTS the anchored schedule (get emitted in place)", () => {
-    const violations = verifyEmissionSchedule(instrs, [0, 1, 2], [false, false, false], usesOf);
+    const violations = checkForged(instrs, [0, 1, 2]);
     expect(violations).toEqual([]);
   });
 
   it("ACCEPTS same-tree emission when the consumer tree consumes the read", () => {
     // v1 = class.get; v2 = class.call(v1) — the get defers into the call's
     // tree (equal emission index). Legal: operands execute before consumers.
-    const tree = [instr("class.get", 1), instr("class.call", 2)];
-    const treeUses = (i: IrInstr): readonly IrValueId[] => (i === tree[1] ? [vid(1)] : []);
-    expect(verifyEmissionSchedule(tree, [1, 1], [true, false], treeUses)).toEqual([]);
+    const tree = [instr("class.get", 1), instr("class.call", 2, { receiver: 1 })];
+    expect(checkForged(tree, [1, 1])).toEqual([]);
   });
 
   it("REJECTS a write inside of an element access, which reads the vector's data before its operands (#8865)", () => {
-    for (const access of [instr("vec.set", null), instr("vec.get", 2)]) {
-      const tree = (operand: IrInstr) => {
-        const uses = (i: IrInstr): readonly IrValueId[] => (i === access ? [vid(1)] : []);
-        return verifyEmissionSchedule([operand, access], [1, 1], [true, false], uses).length;
-      };
+    for (const access of [instr("vec.set", null, { index: 1 }), instr("vec.get", 2, { index: 1 })]) {
+      const tree = (operand: IrInstr) => checkForged([operand, access], [1, 1]).length;
       expect([tree(instr("call", 1)), tree(instr("class.get", 1))]).toEqual([1, 0]);
     }
   });
@@ -72,22 +60,20 @@ describe("#2134 — emission-schedule verifier", () => {
     // Two conflicting effectful ops forged to the same emission index where
     // the later one does NOT consume the earlier one's result.
     const pair = [instr("class.get", 1), instr("class.set", null)];
-    const noUses = (): readonly IrValueId[] => [];
-    const violations = verifyEmissionSchedule(pair, [1, 1], [true, false], noUses);
+    const violations = checkForged(pair, [1, 1]);
     expect(violations.length).toBe(1);
     expect(violations[0]!.reason).toContain("same tree");
   });
 
   it("ignores never-emitted instructions (dead reads constrain nothing)", () => {
-    const violations = verifyEmissionSchedule(instrs, [Number.POSITIVE_INFINITY, 1, 2], [false, false, false], usesOf);
+    const violations = checkForged(instrs, [NEVER, 1, 2]);
     expect(violations).toEqual([]);
   });
 
   it("pure values never conflict regardless of schedule", () => {
-    const pure = [instr("const", 1), instr("class.set", null), instr("binary", 2)];
-    const pureUses = (i: IrInstr): readonly IrValueId[] => (i === pure[2] ? [vid(1)] : []);
+    const pure = [instr("const", 1), instr("class.set", null), instr("binary", 2, { lhs: 1 })];
     // const deferred past the set — pure, so freely movable.
-    expect(verifyEmissionSchedule(pure, [2, 1, 2], [true, false, false], pureUses)).toEqual([]);
+    expect(checkForged(pure, [2, 1, 2])).toEqual([]);
   });
 });
 
