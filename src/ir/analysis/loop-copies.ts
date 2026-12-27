@@ -26,8 +26,7 @@ export class CopyBudget {
   }
 }
 
-/** How many instructions `root` has with all in it. */
-export function sizeOf(root: IrInstr): number {
+function sizeOf(root: IrInstr): number {
   let size = 0;
   forEachInstrDeep(root, () => size++);
   return size;

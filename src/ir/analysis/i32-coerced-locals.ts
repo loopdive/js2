@@ -43,13 +43,13 @@ type Write =
 type Candidates = Map<string, Write[]>;
 
 /**
- * The `let` / `const` statement variables of `region`, each with its initializer.
+ * The `let` / `const` statement variables of `decl`, each with its initializer.
  *
  * A name declared more than once is left out: the hoisting pre-pass and the per-scope codegen would see different
  * types for the same name. (#8639) So is a name that anything else declares: a parameter, a `var`, a loop head, a
  * pattern, a catch clause, a function or a class.
  */
-function collectCandidates(decl: ts.FunctionLikeDeclaration, region: ts.Node): Candidates {
+function collectCandidates(decl: ts.FunctionLikeDeclaration): Candidates {
   const candidates: Candidates = new Map();
   const shadowed = new Set<string>();
   function visit(node: ts.Node): void {
@@ -69,7 +69,7 @@ function collectCandidates(decl: ts.FunctionLikeDeclaration, region: ts.Node): C
     forEachChild(node, visit);
   }
   decl.parameters.forEach(visit);
-  forEachChild(region, visit);
+  forEachChild(decl.body!, visit);
   for (const name of shadowed) candidates.delete(name);
   return candidates;
 }
@@ -236,7 +236,7 @@ function isI32SafeWrite(write: Write, proven: ReadonlySet<string>): boolean {
 export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<string> {
   if (!decl.body || !ts.isBlock(decl.body)) return new Set();
 
-  const candidates = collectCandidates(decl, decl.body);
+  const candidates = collectCandidates(decl);
   dropCaptured(decl.body, candidates);
   collectWrites(decl.body, candidates);
 

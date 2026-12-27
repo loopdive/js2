@@ -95,19 +95,3 @@ export const isBranch = (instr: IrInstr): instr is IrInstrIf | IrInstrIfStmt =>
 
 export const isComparison = (instr: IrInstr): instr is IrInstrBinary =>
   instr.kind === "binary" && /\.(eq|ne|[lg][te])(_[su])?$/.test(instr.op);
-
-type InstrQuestion = (instr: IrInstr) => boolean;
-const ALL: InstrQuestion = () => true;
-
-/** How many instructions `counts` accepts of `root` and all in it. */
-export function sizeOf(root: IrInstr, counts: InstrQuestion = ALL): number {
-  let size = 0;
-  forEachInstrDeep(root, (instr) => {
-    if (counts(instr)) size++;
-  });
-  return size;
-}
-
-/** The instructions of `fn`, nested ones included, that `counts` accepts. */
-export const countInstrs = ({ blocks }: IrFunction, counts: InstrQuestion = ALL): number =>
-  blocks.reduce((count, { instrs }) => instrs.reduce((sum, instr) => sum + sizeOf(instr, counts), count), 0);

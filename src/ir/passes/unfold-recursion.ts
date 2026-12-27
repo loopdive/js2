@@ -9,8 +9,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasNestedBuffers } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall } from "../core/nodes.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-import { countInstrs } from "../core/node-questions.js";
-import { inlineBody, inlineIntoFunction } from "./inline-small.js";
+import { countInstrs, inlineBody, inlineIntoFunction } from "./inline-small.js";
 
 /** The operations of the greatest body worth it; the constants and the calls it makes are few in one so small. */
 const MAX_OPERATIONS = 16;

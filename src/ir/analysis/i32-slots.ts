@@ -225,10 +225,7 @@ function declarationScope(d: ts.VariableDeclaration): ts.Node {
 }
 
 /** Every `let`/`const`/`var` declaration and parameter name in `fn`'s own scope. */
-function collectDeclarationSites(
-  fn: ts.FunctionLikeDeclaration,
-  region: ts.Node,
-): {
+function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
   readonly byName: ReadonlyMap<string, readonly ts.VariableDeclaration[]>;
   readonly paramNames: ReadonlySet<string>;
 } {
@@ -246,7 +243,7 @@ function collectDeclarationSites(
     }
     forEachChild(node, walk);
   };
-  walk(region);
+  walk(fn.body!);
   return { byName, paramNames };
 }
 
@@ -484,7 +481,7 @@ export function planI32Slots(
   };
   collectCounters(fn.body);
 
-  const { byName, paramNames } = collectDeclarationSites(fn, fn.body);
+  const { byName, paramNames } = collectDeclarationSites(fn);
 
   // (2) Build candidates, resolving each to its binding scope. A name whose
   // declarations do NOT have pairwise-disjoint scopes (genuine shadowing, e.g.
