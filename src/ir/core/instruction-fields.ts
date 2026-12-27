@@ -171,9 +171,6 @@ export type BufferListsAreComplete = AssertNever<Exclude<BufferListField, typeof
 /** Whether a field holds one buffer per clause. The name decides: an empty list looks like an empty buffer. */
 export const isBufferList = (name: string, _value: BufferValue): _value is BufferList => name === BUFFER_LIST;
 
-/** All kinds. A kind has its place in this list as its number in `packed/codes.ts`. */
-export const INSTR_KINDS = Object.keys(IR_INSTR_FIELDS) as readonly IrInstrKind[];
-
 interface FieldNames {
   readonly operands: readonly string[];
   readonly buffers: readonly string[];
@@ -191,6 +188,12 @@ function layoutOf(kind: IrInstrKind): FieldNames {
   if (layout === undefined) throw new Error(`ir/instruction-fields: no row for IR instruction kind ${kind}`);
   return layout;
 }
+
+/** Every kind, in the order of its number. */
+export const INSTRUCTION_KINDS = [...LAYOUTS.keys()] as readonly IrInstrKind[];
+const KIND_NUMBERS: ReadonlyMap<string, number> = new Map(INSTRUCTION_KINDS.map((kind, number) => [kind, number]));
+/** (#9921) A small number for a column of kinds. */
+export const kindNumber = (kind: IrInstrKind): number => KIND_NUMBERS.get(kind)!;
 
 export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;
 export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers;

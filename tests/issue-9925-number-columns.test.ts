@@ -16,7 +16,7 @@ import { Kind, Op } from "../src/ir/packed/codes.js";
 import { dropInstruction } from "../src/ir/packed/edits.js";
 import { NumberLists } from "../src/ir/packed/number-lists.js";
 import { onPacked, readingOf, usersIn } from "../src/ir/packed/reading.js";
-import { INSTR_KINDS } from "../src/ir/core/instruction-fields.js";
+import { INSTRUCTION_KINDS } from "../src/ir/core/instruction-fields.js";
 import { operation, OPERATORS } from "../src/ir/packed/operations.js";
 
 const F64: IrType = irVal({ kind: "f64" });
@@ -89,7 +89,9 @@ describe("the numbers of operations", () => {
   it("are those of `operation`, with the kinds and the operators in front", () => {
     expect(Kind["slot.read"]).toBe(operation("slot.read"));
     expect(Op["f64.add"]).toBe(operation("f64.add"));
-    expect(Math.max(...Object.values(Kind), ...Object.values(Op))).toBe(INSTR_KINDS.length + OPERATORS.length - 1);
+    expect(Math.max(...Object.values(Kind), ...Object.values(Op))).toBe(
+      INSTRUCTION_KINDS.length + OPERATORS.length - 1,
+    );
   });
 });
 

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IntrinsicId } from "../core/intrinsics.js";
-import { INSTR_KINDS } from "../core/instruction-fields.js";
+import { INSTRUCTION_KINDS } from "../core/instruction-fields.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import type { IrBinop, IrInstr, IrUnop } from "../core/nodes.js";
 
@@ -11,7 +11,9 @@ export const OPERATORS = Object.keys(NUMBER_OPERATORS) as readonly NumberOperato
 type OperationName = IrInstr["kind"] | NumberOperator | IntrinsicId | "provided intrinsic";
 
 /** The kinds and the operators come first, so what is known of each of them fits into a small table. */
-const numbers = new Map<OperationName, number>([...INSTR_KINDS, ...OPERATORS].map((name, number) => [name, number]));
+const numbers = new Map<OperationName, number>(
+  [...INSTRUCTION_KINDS, ...OPERATORS].map((name, number) => [name, number]),
+);
 
 /**
  * (#9924) A number for what an instruction does, so that a step tells instructions apart by one comparison: the operator

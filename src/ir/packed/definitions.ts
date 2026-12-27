@@ -46,11 +46,7 @@ export class Definitions {
     for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
       const start = packed.buffers[instr]!;
       const count = packed.bufferCount[instr]!;
-      // The body of such a loop runs in front of its condition.
-      const isBackwards =
-        packed.kindOf(instr) === Kind["while.loop"] && !(packed.flagsOf(instr) & Part.startsWithCondition);
-      for (let buffer = 0; buffer < count; buffer++)
-        this.#read(packed, packed.firsts[start + (isBackwards ? count - 1 - buffer : buffer)]!, order);
+      for (let buffer = start; buffer < start + count; buffer++) this.#read(packed, packed.firsts[buffer]!, order);
       const value = packed.result[instr]!;
       if (value === NONE) continue;
       order[this.#count++] = value;

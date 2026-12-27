@@ -4,7 +4,7 @@
  * every function of a compiler, but not from one version of the compiler to the next.
  */
 import { numberComparisonOf, type NumberComparison } from "../../shared/contracts/number-comparisons.js";
-import { INSTR_KINDS } from "../core/instruction-fields.js";
+import { INSTRUCTION_KINDS } from "../core/instruction-fields.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { IrBinop } from "../core/nodes.js";
 import { asVal, irTypeIsBoolean, type IrType } from "../core/types.js";
@@ -15,13 +15,13 @@ const numbered = <Name extends Parameters<typeof operation>[0]>(
 ): Readonly<Record<Name, number>> =>
   Object.fromEntries(names.map((name) => [name, operation(name)])) as Record<Name, number>;
 
-export const Kind = numbered(INSTR_KINDS);
+export const Kind = numbered(INSTRUCTION_KINDS);
 /** The operators of `unary` and `binary`. */
 export const Op = numbered(OPERATORS);
 
 /** What `ask` answers for each operator, by its number; no other operation has an entry. */
 export function byOperator<Answer>(ask: (operator: NumberOperator) => Answer): readonly (Answer | undefined)[] {
-  const answers = new Array<Answer | undefined>(INSTR_KINDS.length + OPERATORS.length).fill(undefined);
+  const answers = new Array<Answer | undefined>(INSTRUCTION_KINDS.length + OPERATORS.length).fill(undefined);
   for (const operator of OPERATORS) answers[operation(operator)] = ask(operator);
   return answers;
 }

@@ -164,6 +164,9 @@
         "src/ir/analysis/dominance.ts",
         "src/ir/analysis/alloc-verification.ts",
         "src/ir/analysis/nested-stackification.ts",
+        "src/ir/analysis/value-places.ts",
+        "src/ir/analysis/emission-schedule.ts",
+        "src/ir/analysis/emission-schedule-check.ts",
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/function-answers.ts",
@@ -173,6 +176,7 @@
         "src/ir/packed/buffer-writer.ts",
         "src/ir/packed/codes.ts",
         "src/ir/packed/definitions.ts",
+        "src/ir/packed/by-part.ts",
         "src/ir/packed/edits.ts",
         "src/ir/packed/fixed-parts.ts",
         "src/ir/packed/growing-words.ts",
@@ -181,6 +185,8 @@
         "src/ir/packed/packed-function.ts",
         "src/ir/packed/read-function.ts",
         "src/ir/packed/reading.ts",
+        "src/ir/packed/regions.ts",
+        "src/ir/packed/row-effects.ts",
         "src/ir/packed/unpack-function.ts",
         "src/ir/packed/users.ts",
         "src/ir/packed/value-numbers.ts",
@@ -2322,7 +2328,9 @@
     { "path": "src/runtime/wasmgc/values/object-constructor-body.ts", "issue": 9284 },
     { "path": "src/runtime/wasmgc/values/object-prototype-accessor-bodies.ts", "issue": 9284 },
     { "path": "src/runtime/wasmgc/values/object-prototype-method-bodies.ts", "issue": 9284 },
-    { "path": "src/runtime/wasmgc/values/to-object-body.ts", "issue": 9284 }
+    { "path": "src/runtime/wasmgc/values/to-object-body.ts", "issue": 9284 },
+    { "path": "src/ir/nested-stackification.ts", "issue": 9921 },
+    { "path": "src/ir/lowering/buffer-walks.ts", "issue": 9921 }
   ],
   "moves": [
     {
@@ -5571,14 +5579,6 @@
       "nextBoundary": "The IR text (#8838): reads IR nodes and contracts only, imports no TypeScript; moves with describe-ir-type."
     },
     {
-      "path": "src/ir/lowering/buffer-walks.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "8447",
-      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447). Walks IR instructions only and imports nothing but the IR nodes; it moves with the generic lowering contract once that is closed."
-    },
-    {
       "path": "src/ir/lowering/value-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5825,14 +5825,6 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
-    },
-    {
-      "path": "src/ir/nested-stackification.ts",
-      "state": "compatibility-adapter",
-      "layer": "mixed-needs-split",
-      "destination": "ir-analysis",
-      "owner": "3518-coordinator",
-      "nextBoundary": "The unchanged stackification implementation and input type live in analysis/nested-stackification.ts. Retain this explicit same-identity compatibility export until existing consumers migrate and full IR parity is proved."
     },
     {
       "path": "src/ir/nodes.ts",
