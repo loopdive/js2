@@ -24,6 +24,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import {
   type AbstractObject,
@@ -39,7 +40,7 @@ import {
   type Shape,
   UNKNOWN_KEYS,
 } from "./objects.js";
-import { GLOBAL_OBJECT } from "./audit.js";
+import { GLOBAL_OBJECT, HOST_NAMES } from "./audit.js";
 import { ANY_FUNCTION, AnyFunctions } from "./built-ins/any-function.js";
 import { ARRAYS } from "./built-ins/arrays.js";
 import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
@@ -108,9 +109,6 @@ const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 /** Getters of collections, buffers and views that give a number. */
 const NUMERIC: ReadonlySet<string> = new Set(["size", "length", "byteLength", "byteOffset", "maxByteLength"]);
 
-/** Names that some hosts give the global object. */
-const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
-export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
 export const isGlobalObject = ({ origin }: AbstractObject): boolean => origin.at === GLOBAL_OBJECT;
 
 /** What the iterator of a generator function has besides that of an array. */
@@ -120,6 +118,9 @@ interface Generator {
   readonly sent: Cell;
   readonly isAsync: boolean;
 }
+
+/** By mistake, `this` is the global object in a sloppy function that is called without one (`Audit.isMeant`). */
+type Role = "built-in" | "by mistake";
 
 const pathOf = (type: Type): unknown => (typeof type === "string" ? undefined : type.origin.at);
 
@@ -171,6 +172,11 @@ export class BuiltIns {
     return this.machine.audit ? only(this.#object(GLOBAL_OBJECT)) : open("the global object", at);
   }
 
+  /** (#9859) The same for a sloppy function that other code calls without an object, which it may not be made for. */
+  get globalByMistake(): Known {
+    return only(this.#object(GLOBAL_OBJECT, "by mistake"));
+  }
+
   readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
 
   /** What every function has. */
@@ -217,8 +223,7 @@ export class BuiltIns {
     const error = this.machine.objectAt(at, "error", {
       name: "Error",
       prototype: join(...[...ERROR_KINDS].map(this.prototype)),
-      inherent: (name) =>
-        name in Error.prototype ? undefined : open("property of an error that the engine throws", at, From.given),
+      inherent: (name) => (name in Error.prototype ? undefined : open(Reason.caughtProperty, at, From.given)),
     });
     const made = only(error);
     fillThrown({ self: made, args: { listed: [] }, at, in: this });
@@ -294,7 +299,10 @@ export class BuiltIns {
     for (const object of objectsOf(from))
       for (const key of object.names() ?? UNKNOWN_KEYS)
         this.machine.store(into, key, this.machine.read(only(object), key, at));
-    if (objectsOf(from).some(isGlobalObject)) this.machine.store(into, ANY, open("copy of the global names", at));
+    for (const object of objectsOf(from).filter(isGlobalObject)) {
+      this.machine.audit?.readAll(object, at);
+      this.machine.store(into, ANY, open("copy of the global names", at));
+    }
     if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
     if (from.open) this.machine.store(into, ANY, from);
   }
@@ -316,25 +324,24 @@ export class BuiltIns {
   }
 
   /** The built-in object at `path`, such as `Array.prototype`. */
-  #object(path: string): AbstractObject {
-    return this.machine.madeAt(path, "built-in") ?? this.#create(path);
+  #object(path: string, role: Role = "built-in"): AbstractObject {
+    return this.machine.madeAt(path, role) ?? this.#create(path, role);
   }
 
-  #create(path: string): AbstractObject {
+  #create(path: string, role: Role): AbstractObject {
     const isFunction = isEngineFunction(path);
     const parent = parentOf(path);
-    return this.machine.objectAt(path, "built-in", {
+    return this.machine.objectAt(path, role, {
       name: isFunction ? "Function" : path === "Array.prototype" ? ARRAY : OBJECT,
       prototype: parent === undefined ? NONE : only(this.#object(parent)),
       code: isFunction ? this.#code(path) : undefined,
       isBuiltIn: true,
+      isByMistake: role === "by mistake",
       inherent: (name) => this.#property(path, name),
       unspelled: () => {
         const { audit } = this.machine;
         if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
-        return NOTHING_OF_ITS_OWN.test(path)
-          ? undefined
-          : open("built-in property under a key that is not spelled", this.source);
+        return NOTHING_OF_ITS_OWN.test(path) ? undefined : open(Reason.unspelledKey, this.source);
       },
     });
   }

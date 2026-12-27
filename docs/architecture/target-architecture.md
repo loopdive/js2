@@ -64,12 +64,12 @@ Rules the stack implies:
 
 > **Frozen as code (#3029-S1/S4, 2026-07-04):**
 > [`src/ir/backend/contract.ts`](../../src/ir/backend/contract.ts) declares
-> the five interfaces (ModuleAssembler invariants A1–A7 inline);
+> its interfaces in code; the ModuleAssembler (invariants A1–A7) is specified
+> in issue #3029;
 > [`src/ir/backend/README.md`](../../src/ir/backend/README.md) is the
-> ownership/rules README; `src/ir/backend/contract-conformance.ts` is the
-> tsc-enforced conformance skeleton.
+> ownership/rules README.
 
-A backend — WasmGC, linear, bytecode, or a future MLIR/Cranelift lowering —
+A backend — WasmGC, linear, or a future MLIR/Cranelift lowering —
 is **five declared parts**, all consulted through interfaces, none through
 imports of another backend's internals:
 
@@ -106,7 +106,6 @@ default); the moves are mechanical `git mv` waves once the interfaces exist.
 | `src/ir/backend/`                                                                                                       | `src/backend/contract/` (the five interfaces + conformance tests)                                                               | #3029-S1/S6       |
 | `src/codegen/`                                                                                                          | WasmGC lowering knowledge → `src/backend/gc/`; its _front-end_ role is deleted per-kind (ratchet #2855, flip #2950) — not moved | #2855/#2950/#2953 |
 | `src/codegen-linear/`                                                                                                   | `src/backend/linear/`, consuming IR via the contract                                                                            | #2956             |
-| `src/experimental/bytecode/` (#8180)                                                                                    | `src/backend/bytecode/`                                                                                                         | #3029-S6          |
 | `src/emit/`, `src/link/`                                                                                                | unchanged (already clean layers)                                                                                                | —                 |
 | `src/runtime*.ts`                                                                                                       | `src/runtime/` (decomposed per #1934; versioned ABI #1932)                                                                      | existing issues   |
 

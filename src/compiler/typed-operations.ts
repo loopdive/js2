@@ -81,7 +81,8 @@ function logicalOperands(node: ts.BinaryExpression): ts.Expression[] | undefined
   return orNone(asked);
 }
 
-function isTested(node: ts.Expression): boolean {
+/** The expression, or one that it is part of, is only asked for whether it is true. */
+export function isTested(node: ts.Expression): boolean {
   const { parent } = node;
   if (ts.isParenthesizedExpression(parent)) return isTested(parent);
   if (isLogical(parent)) return parent.left === node || isTested(parent);
@@ -166,12 +167,13 @@ export function typedOperations(source: ts.SourceFile): TypedOperation[] {
   return found;
 }
 
-/** The operations of a file as the trace of the lowering names their places. */
+/** An operation of a file as the trace of the lowering names its place. */
+export function keyOfOperation(source: ts.SourceFile, node: ts.Node): string {
+  const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+  return operationKey({ line: line + 1, column: character, end: node.end });
+}
+
+/** All of them. */
 export function operationKeys(source: ts.SourceFile): ReadonlySet<string> {
-  return new Set(
-    typedOperations(source).map(({ node }) => {
-      const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-      return operationKey({ line: line + 1, column: character, end: node.end });
-    }),
-  );
+  return new Set(typedOperations(source).map(({ node }) => keyOfOperation(source, node)));
 }

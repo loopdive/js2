@@ -310,7 +310,11 @@ That holds for:
 - an exported function that takes or returns something other than data, such as a
   callback.
 
-With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
+Where only an installed package (a file under `node_modules`) needs it, the program compiles, with a warning that names
+the package and the place: that code throws when it is reached. Many packages mention `window` or `MessageChannel` in
+branches that never run outside a browser.
+
+With `--ir` (`ir: true`) a program whose own code needs it compiles too, with a warning:
 that code throws when it is reached, and that export is left out.
 
 Timers, `queueMicrotask` and `performance.now()` work. Without `--target wasi` a waiting program returns to its host, so the page stays usable, and imports two
@@ -435,6 +439,9 @@ object: a TypeError in strict code, nothing in sloppy code. From JavaScript:
 - The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
 - The globals that the program itself adds, and the objects that its modules share, are not frozen.
 
+It can also make a program faster: js2 then calls the methods of strings, such as `charCodeAt`, without
+looking them up. Freezing itself adds code to the program.
+
 It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
 
 A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
@@ -442,6 +449,19 @@ A program that has to change built-ins first can freeze them later, by calling `
 
 ```bash
 js2wasm main.js --freeze-built-ins --guard-keys
+```
+
+### `--reach`, `--accept-reach <file>`, `--check-reach <file>`
+
+What the code of each npm package in the program can reach: network, files, environment, global variables, built-ins, and
+`unknown` where js2 cannot tell. `--reach` prints the list and `--accept-reach` also writes it to a file; neither builds
+anything. `--check-reach` stops the build with status 1 where a package reaches more than the file says. Give all three
+the options of the build. What the list covers, and what it does not:
+[What each npm package can reach](package-reach.md).
+
+```bash
+js2wasm main.js --accept-reach js2-reach.json
+js2wasm main.js --check-reach js2-reach.json
 ```
 
 ### `--omit-function-source`
@@ -687,6 +707,28 @@ The performance report follows: the functions of the program that decide at run
 time what the compiler could not prove, with the line, the work, the reason and,
 where one is known, a fix. The order is an estimate from the source. In a large
 program it often misses where the time goes; `--cpu-profile` orders by time.
+
+Before the functions stand the unknowns of the program: the few places that keep
+the compiler from knowing something, each with all that follows from it.
+
+```text
+  99.8 %  app.js:2  JSON.parse(text)
+          a JSON text can hold anything
+          slows 16 places
+          fix: copy the numbers you need of it with Number(…) into variables, an object literal or a new array
+```
+
+- For slow code the share is a part of the estimated cost of all slow places, and
+  the most that can go: some places stay slow with known types. Shares can
+  overlap.
+- For unused code the share is a part of the source text. `eval`, `import()`,
+  `require` and a namespace object that is used as a value can use any function,
+  so js2 leaves none out.
+
+Last come waits that could run at the same time, as in
+`const a = await f(id); const b = await g(id);`, with the line that does it. js2
+never changes their order. It looks only at the names, so check that no call
+needs an earlier one to be done.
 
 ### `--explain-json`
 
