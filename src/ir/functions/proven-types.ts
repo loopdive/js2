@@ -35,7 +35,7 @@ import { mixedTailCalls } from "./tail-call-cycles.js";
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayFlow, type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
-/** The typed arrays that only variables and functions whose calls are all in sight hold: they become vectors. */
+/** The typed arrays that only variables and functions whose calls are all in sight hold: `typed-array-vectors.ts` picks from them. */
 export const typedArraysOfCalls = (
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
