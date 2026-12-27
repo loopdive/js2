@@ -285,9 +285,7 @@ export class ProgramFlow implements Machine {
   #aboveUnspelled(type: Type, at: ts.Node): Known {
     const above = this.#above(type, at);
     if (this.audit) return above;
-    const [ofAll] = objectsOf(this.builtIns.prototype("Object"));
-    const isFollowed = (each: Type): boolean => typeof each === "string" || !each.isBuiltIn || each === ofAll;
-    const followed = keep(above, isFollowed);
+    const followed = keep(above, (each) => typeof each === "string" || !each.isBuiltIn);
     return followed.types.size === above.types.size ? above : join(followed, open(UNSPELLED.read, at));
   }
 
@@ -324,11 +322,17 @@ export class ProgramFlow implements Machine {
       if (key !== "__proto__") object.store(key, value, runOn(self));
       else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
-      // `#aboveUnspelled` does not follow an unknown key to these objects, so what they hold may run anywhere.
-      const isUnfollowed = object.isBuiltIn && !this.audit && this.#canBePrototype(ANY);
-      if (isUnfollowed || (object.isBuiltIn && this.outside.mayRead(key)))
-        this.outside.handOut(value, this.outside.anything);
+      this.keptIn(object, value);
+      if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOutLoose(value);
     }
+  }
+
+  /**
+   * (#10215) `object` holds the value from now on. `#aboveUnspelled` does not follow a key to the objects of the
+   * language, so what they hold may run anywhere.
+   */
+  keptIn(object: AbstractObject, value: Known): void {
+    if (object.isBuiltIn && !this.audit && this.#canBePrototype(ANY)) this.outside.handOutLoose(value);
   }
 
   /** The objects get an accessor. */

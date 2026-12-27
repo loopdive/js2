@@ -30,6 +30,8 @@ export interface Machine {
   store(into: Known, key: Key, value: Known): void;
   /** The same for a property that the language itself creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void;
+  /** Every built-in that puts a value into an object in another way than `store` and `define` tells so. */
+  keptIn(object: AbstractObject, value: Known): void;
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known): void;
   ownKey(key: Key): Key;
   remove(from: Known, key: Key): void;

@@ -29,11 +29,13 @@ prototype and one of its methods, so every value of the file met every other. Th
 ## Implementation Plan
 
 - `ProgramFlow.#aboveUnspelled` (`src/ir/analysis/object-flow/program-flow.ts`): for a key that only may be
-  `__proto__`, a prototype of the language counts as "anything", except `Object.prototype`, which open values inherit
-  from anyway. Prototypes that the file creates are followed as before.
-- `#put`: what the file stores in a built-in object then may run anywhere, since such a read no longer finds it.
+  `__proto__`, a prototype of the language counts as "anything". Prototypes that the file creates are followed as
+  before.
+- `ProgramFlow.keptIn`: what arrives in a built-in object then may run anywhere, since such a read no longer finds it.
+  There are three ways in, and each asks it: a store (`#put`), the elements that an array method puts there (`insert`)
+  and `setPrototypeOf`. An accessor on a built-in object was handed out already.
 - An audit (#9067) asks which built-in objects a file reaches and keeps the old way.
-- Code quality: one new method beside `#above`, one condition joined with the existing one for `mayRead`.
+- Code quality: one new method beside `#above`, and one place for the rule about built-in objects.
 
 Tried and dropped: not counting a text that is only asked for (`hasOwnProperty.call(x, "__proto__")`). The function
 that gets the text is often not known (Lodash takes it from an object that may be the global one), and a `Proxy` passes
@@ -44,14 +46,16 @@ it on, so functions that run would have been left out.
 | Lodash 4.18.1 | Before | After |
 | --- | --- | --- |
 | Analysis finishes | no | yes |
-| Values met as callee | over 3,000,000 at the limit | 265,832 |
+| Values met as callee | over 3,000,000 at the limit | 264,960 |
 | Time | 20 to 34 s | 4.9 s |
 
-semver, marked, minimatch and js-yaml take exactly the same steps as before, Acorn 0.1 % fewer.
+semver, marked, minimatch and js-yaml take exactly the same steps as before, Acorn 0.2 % fewer.
 
-`tests/issue-10215-unknown-key-of-built-in.test.ts` compares 93 small programs with Node: functions and values stored in
-built-in objects and reached with unknown keys, and ways on which the text becomes a key. Ten of them fail without the
-second step. It also bounds the calls for Lodash.
+`tests/issue-10215-unknown-key-of-built-in.test.ts` compares 103 small programs with Node: functions and values stored in
+built-in objects and reached with unknown keys, and ways on which the text becomes a key. It also bounds the calls for
+Lodash. A review with fresh context generated 2,300 more programs (11 built-in objects, 25 ways to store, 14 values, 11
+ways to reach them) and found that `insert` and `setPrototypeOf` went past the first version of the second step. With
+`keptIn` none of them is wrong.
 
 Not repaired, older than this: `new Proxy({}, { get(t, k) { t[k] = …; } })["__proto__"]`, where a spelled `__proto__`
 reaches the trap as a key without counting as one.

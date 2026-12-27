@@ -89,6 +89,16 @@ const VALUES_OF_BUILT_INS = [
   `Array.prototype.foo=function(){ran()};var u={x:[][k].foo};u.x()`,
   `Array.prototype.foo={get bar(){ran()}};delete [][k].zzz;Object.assign({},[][k].foo)`,
   `Array.prototype.foo={get bar(){ran();return 1}};JSON.stringify([][k].foo)`,
+  `Array.prototype.push({foo(){ran()}});[][k][0].foo()`,
+  `Array.prototype.push(function(){ran()});[][k].pop()()`,
+  `Array.prototype.unshift(function(){ran()});[][k].forEach(function(f){f()})`,
+  `[].push.call(Map.prototype,{foo(){ran()}});new Map()[k][0].foo()`,
+  `[].push.call(Math,{bar(){ran()}});Object.create(Math)[k][0].bar()`,
+  `Object.setPrototypeOf(Array.prototype,{foo:{bar(){ran()}}});[][k].foo.bar()`,
+  `Object.setPrototypeOf(Map.prototype,{foo(){return {bar(){ran()}}}});new Map()[k].foo().bar()`,
+  `Reflect.setPrototypeOf(Map.prototype,{foo:{get bar(){ran()}}});new Map()[k].foo.bar`,
+  `var p={};Object.setPrototypeOf(Map.prototype,p);p.foo={bar(){ran()}};new Map()[k].foo.bar()`,
+  `Object.setPrototypeOf(Map,{foo:{bar(){ran()}}});class M extends Map{};M[k].foo.bar()`,
 ];
 
 const SETS_PROTOTYPE = "function set(o,k){var t={};t[k]={f(){ran()}};t.f()}";
