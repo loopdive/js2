@@ -52,7 +52,7 @@ function finished(body: PythonBody, statement: StatementOf<"try">, lower: LowerN
       body,
       (known) => known.followedBy(changed).without(deleted),
       () => {
-        handled(body, statement, lower);
+        body.ownership.beforeFinally(() => handled(body, statement, lower));
         after = body.bound?.without(deleted);
       },
     ),
@@ -60,7 +60,7 @@ function finished(body: PythonBody, statement: StatementOf<"try">, lower: LowerN
   // It also runs after an exception from any place of the code.
   body.bound = before;
   body.handled.push(undefined);
-  const finallyBody = builder.collectBodyInstrs(() => lower(last));
+  const finallyBody = builder.collectBodyInstrs(() => body.ownership.inFinally(() => lower(last)));
   body.handled.pop();
   body.bound = body.bound && after?.followedBy(changed, body.bound);
   builder.emitTry({ body: code, finallyBody });

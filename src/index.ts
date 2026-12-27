@@ -204,6 +204,7 @@ export type { JavaScriptAdapterManifestInput, JavaScriptAdapterManifestV1 } from
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { BuildPreference, LaneWidth } from "./shared/contracts/build-preference.js";
+import type { LibraryLink, LibraryModule } from "./shared/contracts/library-link.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
@@ -212,6 +213,8 @@ import type { BuildPreference, LaneWidth } from "./shared/contracts/build-prefer
 export interface CompileResult {
   /** Optional Wasm companion. Pass it to linkRegExpModule() with the instance, before anything else runs. */
   regExpModule?: Uint8Array;
+  /** (#9862) The library that a program compiled with `libraryLink: "dynamic"` imports, the same for many programs. */
+  libraryModule?: LibraryModule;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
   /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
@@ -625,6 +628,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   prefer?: BuildPreference;
   /**
+   * (#9862) How the program gets js2's own libraries, such as `console` and `URL` (default: `"whole-program"`, compiled
+   * and optimized with it). `"static"` puts a library that was compiled before into the module, which builds faster and
+   * gives a larger, slower program. `"dynamic"` leaves it beside the program, as {@link CompileResult.libraryModule}: one
+   * file for all programs. A program that needs no such library, or more than one has, is compiled whole.
+   */
+  libraryLink?: LibraryLink;
+  /**
    * (#8495) How wide the vectors are in which independent iterations of a loop run side by side (default: 128 bits, as
    * Wasm has them, where the target is linear memory). `"open"` leaves the loops as they are for a compiler behind this
    * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
@@ -720,9 +730,9 @@ export interface CompileOptions extends PreparedProfileOptions {
    *                       #2698 slice; here `deno` routes through the same
    *                       node-emulation/no-DOM ambient surface as `node`.)
    *
-   * `undefined` (unset): the DOM ambient surface is loaded and `emulateNode` is
-   * driven solely by its own option / `node:`-import auto-detection. Type-level
-   * only, but `"node"` on the IR path brings Node's `Buffer` and `process` (#9816).
+   * `undefined` (unset): the DOM ambient surface is loaded and `emulateNode` is driven by its own option / `node:`-import
+   * auto-detection. Type-level only, but `"node"` on the IR path brings Node's `Buffer` and `process` (#9816), also by
+   * itself where a program needs nothing else that is missing (#10057).
    *
    * Precedence vs the backend `target` (e.g. `--target wasi`): the host surface
    * and the backend are independent. When this is unset, a `wasi`/`standalone`
@@ -739,6 +749,7 @@ import { resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
 import { compileOnIrPath, type IrPathProgram } from "./ir-option/compile.js";
+import { linkLibrary } from "./runtime/library-link.js";
 
 /**
  * Compile TypeScript source to Wasm GC binary.
@@ -824,8 +835,10 @@ function withImportObject(result: CompileResult): CompileResult {
     enumerable: true,
     configurable: true,
     get() {
-      if (cached) return cached;
+      // A library that a program shares only as code (#9862) keeps the program's changes to built-ins: a new one each time.
+      if (cached && !result.libraryModule) return cached;
       cached = buildHostImportObject(result);
+      if (result.libraryModule) linkLibrary(result.libraryModule, cached, result.imports);
       return cached;
     },
   });
