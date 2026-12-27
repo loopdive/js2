@@ -186,6 +186,17 @@ export function renameOperands(
   return changed;
 }
 
+/** For names that may lead to others: where each leads in the end. */
+export function followed(rename: ReadonlyMap<number, number>): ReadonlyMap<number, number> {
+  const ends = new Map<number, number>();
+  for (const from of rename.keys()) {
+    let to = from;
+    for (let next = rename.get(to); next !== undefined; next = rename.get(to)) to = next;
+    ends.set(from, to);
+  }
+  return ends;
+}
+
 /** The same for the operands of every instruction and of every terminator. */
 export function renameEverywhere(packed: PackedFunction, rename: ReadonlyMap<number, number>): void {
   if (rename.size === 0) return;

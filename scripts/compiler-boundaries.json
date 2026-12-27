@@ -175,6 +175,7 @@
         "src/ir/packed/growing-words.ts",
         "src/ir/packed/operations.ts",
         "src/ir/packed/packed-function.ts",
+        "src/ir/packed/places.ts",
         "src/ir/packed/read-function.ts",
         "src/ir/packed/reading.ts",
         "src/ir/packed/unpack-function.ts",
@@ -6203,7 +6204,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "9381",
-      "nextBoundary": "The pass takes the copying of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that copying to the core node module first."
+      "nextBoundary": "The pass uses inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that one to the core node module first."
     },
     {
       "path": "src/ir/passes/unroll-and-jam.ts",
@@ -6251,7 +6252,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "9055",
-      "nextBoundary": "The pass retires allocation sites through the mixed alloc-discipline.ts. It becomes an ir-passes root together with that module."
+      "nextBoundary": "The pass takes its new values from new-values.ts. It becomes an ir-passes root together with that module."
     },
     {
       "path": "src/ir/passes/scalar-records.ts",
@@ -6259,7 +6260,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "8530",
-      "nextBoundary": "Record replacement shares operand renaming with the mixed inliner. Isolate it before activating the pass in ir-passes."
+      "nextBoundary": "Nothing mixed is left in what the pass imports. It becomes an ir-passes root together with the other passes on columns."
     },
     {
       "path": "src/ir/passes/sink-boxed-numbers.ts",

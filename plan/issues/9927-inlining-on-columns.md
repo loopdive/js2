@@ -31,8 +31,8 @@ a record that can go (measured 2026-12-27, base 1fd53519a): 72 ms. Inlining take
 ## Implementation Plan
 
 - **`passes/copy-body.ts` (new)** copies the rows of a body into the rows of the caller. The number of a value, a slot or a
-  label is looked up in an array or moved by an offset. An instruction gets a new object once, and only where its slot,
-  label, site or allocation differs. This is what `inline-small.ts`, `inline-callbacks.ts` and `unfold-recursion.ts` use.
+  label is looked up in an array or moved by an offset. An instruction gets a new object only where its slot, label,
+  site or allocation differs. This is what `inline-small.ts`, `inline-callbacks.ts` and `unfold-recursion.ts` use.
 - **`inline-small.ts`** first decides on the untouched caller which calls a copy replaces (`planCopies`), then changes the
   caller in place. So the analyses never see a caller that is half changed. Where a call stands (in a loop, beside one, in
   a buffer that throws) is one byte for each row.
@@ -45,5 +45,24 @@ a record that can go (measured 2026-12-27, base 1fd53519a): 72 ms. Inlining take
   suspended function are not in the columns, and skips functions without a write.
 
 Acceptance: the 805 programs of `scripts/prepared-byte-identity.mts` and Acorn on both backends give the same bytes, the
-tests of these passes stay as they are, no pass of this issue answers new objects to the next one, and what is shared by
+tests of these passes stay as they are (one exception below), no pass of this issue answers new objects to the next one, and what is shared by
 two passes exists once.
+
+## State
+
+2026-12-27, on 144acb356 (the passes of [9926](9926-slots-and-loops-on-columns.md) with those of 9924):
+
+- 805 programs with the self-checks on: 0 differ. Acorn: the same module on WasmGC (`85e828dc8592…`) and on linear memory
+  (`5874c93be75a…`).
+- Time in the passes, one build of Acorn with a timer around each, before and after: inlining 87 and 54 ms,
+  `scalarizeRecords` 50 and 21 ms, `staticArrays` 11 and 6 ms, counting instructions 18 and 5 ms. 236,000 instructions are
+  read into columns instead of 249,000.
+- The whole build takes the same time within what it scatters: 19.8, 19.5, 19.8 s before and 18.0, 19.7, 19.3 s after.
+- Two behaviours are new, both on input that Acorn and the programs do not have. An answer is also renamed in a block that
+  stands before the one with the call, which used to leave a function that the verifier refuses. An instruction object that
+  stands in two places counts as two instructions. So a test of
+  `issue-8530-local-records.test.ts` no longer expects that such a function stays as it is.
+- Review by a fresh reader: no wrong code in 45,000 random functions for inlining and arrays and 8,450 rounds for the other
+  passes, against the old version. Its findings are fixed: `staticArrays` was quadratic in the number of arrays, copies
+  worked out the number of their fixed part again, uses in earlier blocks were not renamed, comments named what is gone.
+  The random comparison ran once more on the fixed version and found nothing.

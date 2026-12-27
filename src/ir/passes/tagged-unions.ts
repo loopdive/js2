@@ -61,7 +61,6 @@
 import { type IrFunction, type IrInstr, type IrModule, type IrType, asVal } from "../nodes.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import type { IrUnitId } from "../identity.js";
-import { operation } from "../packed/operations.js";
 import { NONE } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
 
@@ -100,16 +99,11 @@ export function runTaggedUnions(mod: IrModule): TaggedUnionsResult {
   return { module: mod, errors };
 }
 
-const BOX = operation("box");
-const OPENS_BOX: ReadonlySet<number> = new Set([operation("unbox"), operation("tag.test")]);
-
 function validateFunction(fn: IrFunction, errors: TaggedUnionsError[]): void {
   const packed = readingOf(fn);
   for (let block = 0; block < packed.blockCount; block++) {
     const id = packed.blockSources[block]!.id as number;
     for (let instr = packed.blockFirst[block]!; instr !== NONE; instr = packed.next[instr]!) {
-      const does = packed.operationOf(instr);
-      if (does !== BOX && !OPENS_BOX.has(does)) continue;
       const message = unionProblem(fn, packed.sources[instr]!);
       if (message) errors.push({ unitId: fn.unitId, func: fn.name, block: id, message });
     }

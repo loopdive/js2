@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
-import { irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
+import { asBlockId, irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
 import { inlineSmall } from "../src/ir/passes/inline-small.js";
 import { staticArrays } from "../src/ir/passes/static-arrays.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
@@ -68,6 +68,25 @@ describe("#9927 copies in columns", () => {
     expect(instrsOf(functions[0]!).some(({ kind }) => kind === "call")).toBe(false);
     expect(JSON.stringify(clamped.blocks)).toBe(before);
     for (const fn of functions) expectSameAsRead(fn);
+  });
+
+  it("renames a use in a block that stands before the one with the call", () => {
+    const b = new IrFunctionBuilder(identities.next("late"), [F64], true, new AllocSiteRegistry());
+    const x = b.addParam("x", F64);
+    b.openBlock();
+    const answer = callOf(b, clamped, x);
+    b.terminate({ kind: "return", values: [answer] });
+    const straight = b.finish();
+    const [{ instrs, terminator, ...block }] = straight.blocks as [IrFunction["blocks"][number]];
+    const br = (target: number) => ({ kind: "br", branch: { target: asBlockId(target), args: [] } }) as const;
+    const blocks = [
+      { ...block, instrs: [], terminator: br(2) },
+      { ...block, id: asBlockId(1), instrs: [], terminator },
+      { ...block, id: asBlockId(2), instrs, terminator: br(1) },
+    ];
+    const caller = inlineSmall({ functions: [clamped, { ...straight, blocks }] }).functions[1]!;
+    expect(instrsOf(caller).some(({ kind }) => kind === "call")).toBe(false);
+    expect(verifyIrFunction(caller)).toEqual([]);
   });
 
   it("writes the elements of an array to its fixed place", () => {

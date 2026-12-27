@@ -78,7 +78,7 @@ export class BodyCopier {
     this.#labelOffset = this.#labelRange;
     this.#labelRange += labelRangeOf(body);
     this.#addSlots(body);
-    const rename = (this.#rename = new Int32Array(from.valueRange));
+    const rename = (this.#rename = new Int32Array(from.valueRange).fill(NONE));
     body.params.forEach(({ value }, index) => (rename[value] = call.args[index]!));
     for (const instr of from.inOrder()) {
       const result = from.result[instr]!;
@@ -117,10 +117,14 @@ export class BodyCopier {
     }
     const source = from.sources[instr]!;
     const folded = this.#call.fold?.(source) ?? source;
-    const object = this.#relocated(folded);
+    const moved = this.#relocated(folded);
+    // The site and the allocation are no part of what the number tells, so it need not be worked out again.
+    const part = moved === source && from.parts === into.parts ? from.part[instr]! : into.parts.numberOf(moved);
+    const object = this.#withOwnSite(moved);
+    into.parts.remember(object, part);
     const result = from.result[instr]!;
     const copy = into.addInstruction(
-      into.parts.numberOf(object),
+      part,
       result === NONE ? NONE : this.#rename[result]!,
       object.alloc ?? NONE,
       object,
@@ -136,13 +140,16 @@ export class BodyCopier {
     return copy;
   }
 
-  /** `instr` with the slot, the label, the site and the allocation of the copy. */
+  /** `instr` with the slot or the label of the copy. */
   #relocated(instr: IrInstr): IrInstr {
-    const relocated =
-      instr.kind === "slot.read" || instr.kind === "slot.write"
-        ? { ...instr, slotIndex: instr.slotIndex + this.#slotOffset }
-        : relabelled(instr, this.#labelOffset);
-    const site = inlineSourceSite(relocated.site, this.#call.site, this.into.fn.unitId);
-    return forkInlineAllocation(site === relocated.site ? relocated : { ...relocated, site }, this.registry);
+    return instr.kind === "slot.read" || instr.kind === "slot.write"
+      ? { ...instr, slotIndex: instr.slotIndex + this.#slotOffset }
+      : relabelled(instr, this.#labelOffset);
+  }
+
+  /** `instr` with the site and the allocation of the copy. */
+  #withOwnSite(instr: IrInstr): IrInstr {
+    const site = inlineSourceSite(instr.site, this.#call.site, this.into.fn.unitId);
+    return forkInlineAllocation(site === instr.site ? instr : { ...instr, site }, this.registry);
   }
 }

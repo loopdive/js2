@@ -52,13 +52,16 @@ export function staticArrays(
     const definition = definitions.get(element);
     return definition?.kind === "const" && definition.value.kind === "f64" ? [definition.value.value] : [];
   };
-  const restarts = new Restarts(packed, startsAgain);
+  let restarts: Restarts | undefined;
   for (const [array, { literal, creation, lastUse, isWritten }] of arrays) {
     const { length } = literal.elements;
     const contents = isWritten ? [] : literal.elements.flatMap(constantOf);
     const isConstant = !isWritten && contents.length === length;
-    const isAlone = (): boolean => (lastUse === NONE ? restarts.isNone() : restarts.isNoneIn(creation, lastUse));
-    if (!isConstant && (length > MAX_STORED || !isAlone())) continue;
+    if (!isConstant) {
+      if (length > MAX_STORED) continue;
+      restarts ??= new Restarts(packed, startsAgain);
+      if (!(lastUse === NONE ? restarts.isNone : restarts.isNoneIn(creation, lastUse))) continue;
+    }
     const place = { id: `${fn.unitId}:${array}`, name: `${fn.name}_array`, element: "float64", length } as const;
     buffers.set(array, isConstant ? { ...place, contents } : place);
   }
@@ -71,32 +74,27 @@ export function staticArrays(
 
 /** Where a function starts itself again, asked for many stretches of it. */
 class Restarts {
-  /** For each instruction, once asked. */
-  readonly #answers: (boolean | undefined)[] = [];
+  /** For each instruction, how many of its buffer do, up to and with it. */
+  readonly #counts: Int32Array;
+  /** Whether nothing in the function does. */
+  readonly isNone: boolean = true;
 
-  constructor(
-    private readonly packed: PackedFunction,
-    private readonly startsAgain: (instr: IrInstr) => boolean,
-  ) {}
-
-  isNone(): boolean {
-    const { blockCount, blockFirst, next } = this.packed;
-    for (let block = 0; block < blockCount; block++)
-      for (let instr = blockFirst[block]!; instr !== NONE; instr = next[instr]!) if (this.#isAt(instr)) return false;
-    return true;
+  constructor(packed: PackedFunction, startsAgain: (instr: IrInstr) => boolean) {
+    const { next, sources } = packed;
+    this.#counts = new Int32Array(packed.instrCount);
+    for (const instr of packed.inOrder()) {
+      if (startsAgain(sources[instr]!)) {
+        this.#counts[instr]!++;
+        this.isNone = false;
+      }
+      // Program order visits a buffer from its first instruction on.
+      if (next[instr] !== NONE) this.#counts[next[instr]!] = this.#counts[instr]!;
+    }
   }
 
   /** Whether none is behind `start` up to `end`, which is `start` or follows it in the same buffer. */
   isNoneIn(start: number, end: number): boolean {
-    for (let instr = start; instr !== end; ) {
-      instr = this.packed.next[instr]!;
-      if (this.#isAt(instr)) return false;
-    }
-    return true;
-  }
-
-  #isAt(instr: number): boolean {
-    return (this.#answers[instr] ??= this.startsAgain(this.packed.sources[instr]!));
+    return this.#counts[start] === this.#counts[end];
   }
 }
 

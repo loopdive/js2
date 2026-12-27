@@ -13,7 +13,7 @@ import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
 import type { AllocSiteId, IrFunction, IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { writeSlot } from "../core/statements.js";
 import { readInstruction } from "../packed/buffer-writer.js";
-import { changeFunction, dropInstruction, renameEverywhere, rewriteInstructions } from "../packed/edits.js";
+import { changeFunction, dropInstruction, followed, renameEverywhere, rewriteInstructions } from "../packed/edits.js";
 import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { placesOf, type Places } from "../packed/places.js";
@@ -283,18 +283,12 @@ class RecordRewrite {
 
   apply(): void {
     const { packed } = this;
-    // A field may hold what a read of another record answered.
-    const renamed = new Map<number, number>();
-    for (const from of this.#renamed.keys()) {
-      let to = from;
-      for (let next = this.#renamed.get(to); next !== undefined; next = this.#renamed.get(to)) to = next;
-      renamed.set(from, to);
-    }
     rewriteInstructions(packed, (instr, out) => {
       for (const each of this.#replacement.get(instr) ?? [instr]) out.add(each);
     });
     for (const instr of this.#gone) dropInstruction(packed, instr, undefined);
-    renameEverywhere(packed, renamed);
+    // A field may hold what a read of another record answered.
+    renameEverywhere(packed, followed(this.#renamed));
     if (this.#slots.length > 0) changeFunction(packed, { slots: this.#slots });
   }
 }

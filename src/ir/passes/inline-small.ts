@@ -19,7 +19,7 @@
 //     become structured branches first (`analysis/inline-cfg.ts`).
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
 //     `unfold-recursion.ts` copies a function into itself, with the copier of
-//     this file but not its rules for callees and places.
+//     `copy-body.ts` but not its rules for callees and places.
 //   - Callee body ≤ N instructions, both arms of structured branches included
 //     and constants not: a constant, boxed or not, becomes an operand. (#9114)
 //     Nor is an `if` counted that only calls for the general operation where a
@@ -62,7 +62,7 @@
 //   2. Put the callee's instructions in the place of the call, with operands +
 //      results rewritten through the rename map.
 //   3. Replace the caller's use of the call's result with the renamed
-//      callee-return value: set `callerRename[callSite.result] = renamedReturn`
+//      callee-return value: set `answers[callSite.result] = renamedReturn`
 //      and apply the map to every subsequent instruction and the terminator.
 //
 // ## Size budget
@@ -108,8 +108,9 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-import { dropInstruction, renameOperands, rewriteInstructions } from "../packed/edits.js";
+import { dropInstruction, followed, renameEverywhere, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
+import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { BodyCopier, type CopiedCall } from "./copy-body.js";
@@ -123,6 +124,9 @@ import {
   type IntegerTarget,
 } from "../analysis/prepared-integer-contexts.js";
 import type { preparedCallPlan } from "../analysis/prepared-call-plan.js";
+
+const CALL = operation("call");
+const THROW = operation("throw");
 
 const MAX_CALLEE_INSTRS = 10;
 /** For a callee with few calls (#9138), because such a copy is larger than the call it replaces. */
@@ -224,7 +228,7 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
   return functions === mod.functions ? mod : { functions };
 }
 
-/** The calls of a profile whose larger callees are worth a copy. `inlineCall` asks no other budget for them. */
+/** The calls of a profile whose larger callees are worth a copy. `planCopies` asks no other budget for them. */
 function selectHotCalls(
   plan: ReturnType<typeof preparedCallPlan>,
   bodyOf: (callee: IrFunction) => InlineBody | undefined,
@@ -295,7 +299,7 @@ function placesIn(packed: PackedFunction): Uint8Array {
 function placeBuffer(packed: PackedFunction, first: number, around: number, places: Uint8Array): void {
   let place = around;
   for (let instr = first; instr !== NONE; instr = packed.next[instr]!)
-    if (packed.sources[instr]!.kind === "throw") place |= Place.throws;
+    if (packed.operationOf(instr) === THROW) place |= Place.throws;
   const nested = (around & ~Place.throws) | Place.nested;
   for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
     places[instr] = place;
@@ -360,19 +364,20 @@ export function inlineIntoFunction(
     // (#3213) An inlined result can be used in any dominated buffer, and SSA ids are unique across the function.
     const answers = new Map<number, number>();
     rewriteInstructions(packed, (instr, out) => {
-      renameOperands(packed, packed.uses[instr]!, packed.useCount[instr]!, answers);
       const copy = copies.get(instr);
-      if (!copy) return out.add(instr);
-      const args = copy.args.map((arg) => answers.get(arg) ?? arg);
-      const answer = copier.copy(copy.body.fn, { ...copy, args }, out);
+      if (!copy) {
+        out.add(instr);
+        return;
+      }
+      const answer = copier.copy(copy.body.fn, copy, out);
       const result = packed.result[instr]!;
       if (result !== NONE) answers.set(result, answer!);
       replacedCalls.push(copy.original);
       // Its site is retired later, by whoever gave `replacedCalls`.
       dropInstruction(packed, instr, undefined);
     });
-    for (let block = 0; block < packed.blockCount; block++)
-      renameOperands(packed, packed.blockUses[block]!, packed.blockUseCount[block]!, answers);
+    // An answer can be the operand of the call, which another copy answered.
+    renameEverywhere(packed, followed(answers));
     return true;
   });
 }
@@ -393,8 +398,8 @@ function planCopies(
   const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_RARE_CALLEE_INSTRS);
   let currentSize = originalSize;
   for (const instr of packed.inOrder()) {
-    const original = packed.sources[instr]!;
-    if (original.kind !== "call") continue;
+    if (packed.operationOf(instr) !== CALL) continue;
+    const original = packed.sources[instr] as IrInstrCall;
     const place = places[instr]!;
     const isHot = sites.isHot(original);
     const repeats = (place & Place.repeated) !== 0;
