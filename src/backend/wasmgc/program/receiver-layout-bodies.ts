@@ -113,6 +113,8 @@ export interface NativeReceiverSlots {
   readonly stringWrapper?: number;
   readonly insert: number;
   readonly grow: number;
+  /** (#10000) The copy of a whole table onto an object that has no property yet. */
+  readonly copyOwn?: number;
   readonly initializers: readonly number[];
   readonly arrays?: ArrayReadSlots & { readonly dense: DenseArrayTypes; readonly tail?: number };
   readonly sourceCallProbe?: {
@@ -129,6 +131,13 @@ export interface NativeReceiverSlots {
     readonly delete: number;
   };
 }
+
+/**
+ * Whether the function gives an object another table without detaching an entry that something can still refer to: `grow`
+ * moves the same entries, and `copyOwn` changes only an object that never had one.
+ */
+export const mayReplaceTable = ({ grow, copyOwn }: Pick<NativeReceiverSlots, "grow" | "copyOwn">, index: number) =>
+  index === grow || index === copyOwn;
 
 export const receiverViewType = (slots: Pick<NativeReceiverSlots, "propMap" | "viewMap">) =>
   slots.viewMap ?? slots.propMap;

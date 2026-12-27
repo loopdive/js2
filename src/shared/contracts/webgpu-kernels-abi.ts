@@ -6,6 +6,9 @@
  */
 export const WEBGPU_KERNEL_HOST = "webgpu";
 
+/** The same as a capability that an embedder provides. */
+export const EMBEDDER_WEBGPU_KERNELS = { capabilityId: "webgpu-kernels", providerId: "embedder" } as const;
+
 export interface WebgpuKernelHost {
   /** `shaders`: the address of the text in WGSL, which ends with a 0, as that of `shader` below. */
   start(shaders: number): void;

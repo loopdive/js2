@@ -58,7 +58,7 @@ describe("#9115 arrays of numbers", () => {
     ["in", "var a = [1]; 0 in a; a[0];"],
     ["a pattern with a default", "var a = [1]; var [b = 2] = a; a[0];"],
     ["a parameter's pattern with a rest", "function f([...b]) { return b; } var a = [1]; f(a); a[0];"],
-    ["a built-in function that gets it", "var a = [1]; Array.isArray(a); a[0];"],
+    ["a built-in function that gets it", "var a = [1]; Object.keys(a); a[0];"],
     ["a call that binds it", "var a = [1]; (function () { return this[0]; }).call(a); a[0];"],
     ["arguments that hold it", "function f() { return arguments[0][0]; } var a = [1]; f(a); a[0];"],
     ["a thrown array", "var a = [1]; try { throw a; } catch (e) { e[0]; } a[0];"],
