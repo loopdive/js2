@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) Finds what a WASI command uses of `process` and `node:fs`, and joins their library to it. */
 import type { MultiTypedAST } from "../checker/index.js";
+import { loaderName } from "../node-library/module-statements.js";
 import type { ProvidedModule } from "../node-library/provided-modules.js";
 import { ts } from "../ts-api.js";
 import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
@@ -21,6 +22,8 @@ export interface SystemUse {
   readonly readers: ReadonlySet<string>;
   /** The modules that each file imports, by the names it gives them. */
   readonly imports: ReadonlyMap<string, ReadonlyMap<string, SystemModule>>;
+  /** The modules that a `require` loads. */
+  readonly required: ReadonlySet<SystemModule>;
   /** What the program names of them that a command does not have. */
   readonly missing: readonly ProgramNeed[];
 }
@@ -40,7 +43,7 @@ export function providedModule(specifier: string): ProvidedModule | undefined {
 }
 
 /** The name that `node` takes out of the object it reads, or undefined where it does something else with it. */
-export function membersRead(node: ts.Identifier): string[] | undefined {
+export function membersRead(node: ts.Expression): string[] | undefined {
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent) && parent.expression === node) return [parent.name.text];
   if (ts.isElementAccessExpression(parent) && parent.expression === node)
@@ -69,7 +72,10 @@ class UseFinder {
   readonly used: Record<SystemModule, Set<string>> = { process: new Set(), fs: new Set() };
   readonly readers = new Set<string>();
   readonly imports = new Map<string, Map<string, SystemModule>>();
+  readonly required = new Set<SystemModule>();
   readonly missing: ProgramNeed[] = [];
+  /** The names under which the file loads a module for a `require`, by symbol. */
+  private readonly loaders = new Map<ts.Symbol, SystemModule>();
   /** The names of a whole module in the file, by symbol. */
   private readonly wholes = new Map<ts.Symbol, SystemModule>();
 
@@ -77,6 +83,8 @@ class UseFinder {
 
   file(source: ts.SourceFile): void {
     for (const statement of source.statements) if (ts.isImportDeclaration(statement)) this.import(statement, source);
+    // First the names, for a function above them may use them.
+    if (this.loaders.size > 0) this.nameRequired(source);
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node)) this.identifier(node, source);
       ts.forEachChild(node, visit);
@@ -84,7 +92,24 @@ class UseFinder {
     source.statements.filter((statement) => !ts.isImportDeclaration(statement)).forEach(visit);
   }
 
-  private import({ importClause, moduleSpecifier }: ts.ImportDeclaration, { fileName }: ts.SourceFile): void {
+  /** The module that `node`, a call of a loader, answers. */
+  private requiredBy(node: ts.Node): SystemModule | undefined {
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return undefined;
+    const symbol = this.checker.getSymbolAtLocation(node.expression);
+    return symbol && this.loaders.get(symbol);
+  }
+
+  /** Every `const fs = require("fs")` names the module as `import fs from "fs"` does. */
+  private nameRequired(node: ts.Node): void {
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name)) {
+      const module = this.requiredBy(node.initializer);
+      if (module) this.wholes.set(this.checker.getSymbolAtLocation(node.name)!, module);
+    }
+    ts.forEachChild(node, (child) => this.nameRequired(child));
+  }
+
+  private import(statement: ts.ImportDeclaration, { fileName }: ts.SourceFile): void {
+    const { importClause, moduleSpecifier } = statement;
     const specifier = (moduleSpecifier as ts.StringLiteral).text;
     const module = systemModule(specifier);
     if (module === undefined || importClause?.isTypeOnly) return;
@@ -96,7 +121,10 @@ class UseFinder {
     if (!bindings || !ts.isNamedImports(bindings)) return;
     for (const { isTypeOnly, propertyName, name } of bindings.elements) {
       const imported = (propertyName ?? name).text;
-      if (imported === "default") this.wholes.set(this.checker.getSymbolAtLocation(name)!, module);
+      if (name.text === loaderName(statement)) {
+        this.required.add(module);
+        this.loaders.set(this.checker.getSymbolAtLocation(name)!, module);
+      } else if (imported === "default") this.wholes.set(this.checker.getSymbolAtLocation(name)!, module);
       else if (!isTypeOnly) this.member(module, imported, name);
     }
   }
@@ -104,10 +132,23 @@ class UseFinder {
   private identifier(node: ts.Identifier, { fileName }: ts.SourceFile): void {
     if (isDeclaredName(node)) return;
     const symbol = symbolRead(node, this.checker);
+    const loaded = this.requiredBy(node.parent);
+    if (loaded) {
+      this.uses(node.parent as ts.CallExpression, loaded);
+      return;
+    }
     const module =
       (symbol && this.wholes.get(symbol)) ?? (isBareProcess(node) && isGlobalSymbol(symbol) ? "process" : undefined);
     if (module === undefined) return;
     if (!symbol || !this.wholes.has(symbol)) this.readers.add(fileName);
+    this.uses(node, module);
+  }
+
+  /** The members that the use of `node`, the whole module, takes. */
+  private uses(node: ts.Expression, module: SystemModule): void {
+    const { parent } = node;
+    const isNamed = ts.isVariableDeclaration(parent) && parent.initializer === node && ts.isIdentifier(parent.name);
+    if (isNamed && ts.isCallExpression(node)) return;
     for (const name of membersRead(node) ?? SYSTEM_MODULES[module]) this.member(module, name, node);
   }
 
@@ -161,7 +202,7 @@ export function systemUse(ast: MultiTypedAST): SystemUse | undefined {
   const finder = new UseFinder(ast.checker);
   ownSources(ast).forEach((source) => finder.file(source));
   return finder.readers.size > 0 || finder.imports.size > 0
-    ? { ...finder, used: finder.used, missing: finder.missing }
+    ? { ...finder, used: finder.used, required: finder.required, missing: finder.missing }
     : undefined;
 }
 
@@ -199,7 +240,7 @@ export function joinSystem(program: JavaScriptProgram, use: SystemUse): JavaScri
     // Behind the program's own text, whose lines stay where they are.
     files[nameOf(file)] += `\nimport { ${PROCESS} as process } from "${systemFile("system")}";\n`;
   }
-  const texts = systemTexts(use.used);
+  const texts = systemTexts(use.used, use.required);
   const imported = [...use.imports.values()].flatMap((imports) => [...imports.values()]);
   for (const module of new Set(["system", ...imported] as const)) files[systemFile(module)] = texts[module];
   return { ...program, files, resolutions };

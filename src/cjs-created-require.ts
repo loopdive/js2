@@ -7,7 +7,9 @@
 //     const words = require("./words.json");
 //
 // A call of it loads its module through the loaders of `cjs-module-loader.ts`, as a CommonJS file's `require` does.
-// No compiled program has `createRequire` itself: in such a file, a call of it for another place ends the program by name.
+// A `require` made for another place, `createRequire("/")`, has the modules of Node; what else is found from there is not
+// known here, so another name ends the program. No compiled program has `createRequire` itself: a call of it for another
+// place in a file that makes its own `require` too ends the program by name.
 
 import {
   Aborts,
@@ -26,18 +28,23 @@ import {
   type RequireCall,
   type UnsupportedUse,
 } from "./cjs-wrapper-names.js";
+import { isNodeBuiltin } from "./import-resolver.js";
 import { lexicalVariableDeclarationOf, nameBoundBelow } from "./ir/analysis/ast-scope.js";
 import { isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
 import { isImportMeta } from "./shared/new-target-reads.js";
 import { ts } from "./ts-api.js";
 
+/** Whether the statement takes something of Node's module `module`. */
+const isNodeModuleImport = ({ importClause, moduleSpecifier }: ts.ImportDeclaration): boolean =>
+  importClause !== undefined && /^(node:)?module$/.test((moduleSpecifier as ts.StringLiteral).text);
+
 /** The local names under which the file imports `createRequire`, and those of the module that has it. */
 function creatorNames(source: ts.SourceFile): { functions: ReadonlySet<string>; modules: ReadonlySet<string> } {
   const functions = new Set<string>();
   const modules = new Set<string>();
-  for (const { importClause, moduleSpecifier } of source.statements.filter(ts.isImportDeclaration)) {
-    if (!importClause || !/^(node:)?module$/.test((moduleSpecifier as ts.StringLiteral).text)) continue;
-    const { name: defaultName, namedBindings } = importClause;
+  for (const statement of source.statements.filter(ts.isImportDeclaration)) {
+    if (!isNodeModuleImport(statement)) continue;
+    const { name: defaultName, namedBindings } = statement.importClause!;
     if (defaultName) modules.add(defaultName.text);
     if (!namedBindings) continue;
     if (ts.isNamespaceImport(namedBindings)) modules.add(namedBindings.name.text);
@@ -47,6 +54,18 @@ function creatorNames(source: ts.SourceFile): { functions: ReadonlySet<string>; 
   }
   return { functions, modules };
 }
+
+/** Whether the statement imports nothing but `createRequire`. */
+const importsCreatorOnly = (statement: ts.Statement): boolean => {
+  if (!ts.isImportDeclaration(statement) || !isNodeModuleImport(statement)) return false;
+  const { name, namedBindings } = statement.importClause!;
+  return (
+    !name &&
+    namedBindings !== undefined &&
+    ts.isNamedImports(namedBindings) &&
+    namedBindings.elements.every((element) => (element.propertyName ?? element.name).text === "createRequire")
+  );
+};
 
 /** Whether `node` is `import.meta.url` or `import.meta.filename`. */
 const isOwnAddress = (node: ts.Expression | undefined): boolean =>
@@ -62,8 +81,9 @@ function isPrivateConst(node: ts.Node): boolean {
 }
 
 export class CreatedRequire implements RequireUses {
-  /** The file's calls of `createRequire(import.meta.url)`. */
-  private readonly creations = new Set<ts.Expression>();
+  /** The file's calls of `createRequire(import.meta.url)`, or where it has none, those for another place. */
+  private readonly creations: ReadonlySet<ts.Expression>;
+  private readonly isElsewhere: boolean;
   /** The calls, by a literal name, of such a function: of the call that makes it, or of a constant that holds it. */
   readonly requires: RequireCall[] = [];
   /** Such a function has another use, so it can be called with any name and asked for its members. */
@@ -74,7 +94,9 @@ export class CreatedRequire implements RequireUses {
 
   private constructor(private readonly source: ts.SourceFile) {
     this.creators = creatorNames(source);
-    this.readCreations();
+    const [own, elsewhere] = this.calls();
+    this.isElsewhere = own.size === 0;
+    this.creations = this.isElsewhere ? elsewhere : own;
     for (const creation of this.creations) if (!isPrivateConst(creation.parent)) this.readUse(creation);
     if (this.creations.size > 0) this.readNames(source);
   }
@@ -86,13 +108,21 @@ export class CreatedRequire implements RequireUses {
     return created.creations.size > 0 ? created : undefined;
   }
 
-  private readCreations(): void {
+  /** The calls of `createRequire`: those for this file, and those for another place. */
+  private calls(): readonly [own: Set<ts.Expression>, elsewhere: Set<ts.Expression>] {
+    const [own, elsewhere] = [new Set<ts.Expression>(), new Set<ts.Expression>()];
     const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && isOwnAddress(node.arguments[0]) && this.isCreator(node.expression))
-        this.creations.add(node);
+      if (ts.isCallExpression(node) && this.isCreator(node.expression))
+        (isOwnAddress(node.arguments[0]) ? own : elsewhere).add(node);
       ts.forEachChild(node, visit);
     };
     visit(this.source);
+    return [own, elsewhere];
+  }
+
+  /** Whether a `require` of the file finds the module `specifier` where this file would. */
+  private finds(specifier: string): boolean {
+    return !this.isElsewhere || isNodeBuiltin(specifier);
   }
 
   /** Whether `node` is Node's `createRequire`. */
@@ -123,14 +153,15 @@ export class CreatedRequire implements RequireUses {
       if (made && this.creations.has(made) && isPrivateConst(declaration)) this.readUse(node);
     }
     const passed = passedSpecifier(node);
-    if (passed !== undefined) this.passedSpecifiers.add(passed);
+    if (passed !== undefined && this.finds(passed)) this.passedSpecifiers.add(passed);
     ts.forEachChild(node, (child) => this.readNames(child));
   }
 
   private readUse(use: ts.Expression): void {
     const call = requireCall(use);
     const member = memberName(use.parent);
-    if (call) this.requires.push(call);
+    if (call && this.finds(call.specifier)) this.requires.push(call);
+    else if (call) this.unsupported.push({ node: use, isCallee: true, what: "require from another place" });
     // `require.main` is undefined, as in a program whose entry is an ES module.
     else if (member === "main") return;
     else if (member !== undefined && ts.isIdentifier(use)) this.unsupported.push(memberUse(use, `require.${member}`));
@@ -148,6 +179,8 @@ export class CreatedRequire implements RequireUses {
       ...edits,
       ...[...this.creations].filter((made) => !called.has(made)).map((made) => replacement(made, require)),
       ...this.unsupported.map((use) => aborts.edit(use)),
+      // Every use of the name is replaced.
+      ...source.statements.filter(importsCreatorOnly).map((statement) => replacement(statement, "")),
     ]);
     const requireText = requireFunction(require, this, loaders, aborts);
     const members = this.passesRequire ? `${require}.resolve = ${aborts.name("require.resolve")};\n` : "";
