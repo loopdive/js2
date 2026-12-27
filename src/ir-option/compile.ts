@@ -37,7 +37,7 @@ import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
-import { type CommandLibraries, programNeeds } from "./program-needs.js";
+import { areMetInNode, type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupported } from "./options.js";
 import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
@@ -453,6 +453,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
   const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
+  // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.
+  if (!isCommand && !page && options.platform === undefined && areMetInNode(lacks))
+    return compileOnIrPath(given, { ...options, platform: "node" });
   if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
   const { system, webgpu } = libraries;
