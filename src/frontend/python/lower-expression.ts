@@ -14,6 +14,7 @@ import {
   floatConstant,
   intConstant,
   isNumberComparison,
+  isNumberOperator,
   MAX_INT,
   negated,
   numberOf,
@@ -68,7 +69,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   },
   name: (body, at) =>
     at.name === "__name__" && !body.isVariable(at.name)
-      ? { type: "str", id: body.builder.emitStringConst("__main__") }
+      ? { type: "str", id: body.builder.emitStringConst(body.module.moduleName) }
       : body.read(at.name, at),
   list: (body, at, expected) => {
     if (at.elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
@@ -87,6 +88,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       body,
       parts.map((part) => textOf(body, lowerExpression(body, part), part)),
     ),
+  plus: unsupported("'+' in front of a value is"),
+  invert: unsupported("'~' is"),
   negate: (body, { operand }) => {
     const value = lowerExpression(body, operand);
     if (!isNumeric(value.type)) refuse(`'-' of a ${value.type} is not supported`, operand);
@@ -166,7 +169,8 @@ export function operated(
   right: PythonValue,
   at: Expression,
 ): PythonValue {
-  if (isNumeric(left.type) && isNumeric(right.type)) return calculated(body, operator, [left, right], at);
+  if (isNumberOperator(operator) && isNumeric(left.type) && isNumeric(right.type))
+    return calculated(body, operator, [left, right], at);
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
   if (operator === "*" && isList(left.type) && right.type === "int")
     return body.callListPrelude("_repeated", { ...left, type: left.type }, right);

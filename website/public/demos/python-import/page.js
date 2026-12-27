@@ -9,7 +9,10 @@ const BUILDS = [
   { id: "linear", title: "The same on linear memory", about: "one .wasm, for engines without garbage collection" },
   { id: "inside", title: "js2, list kept in Python", about: "one .wasm, the loop over the rounds is Python too" },
   { id: "pyodide", title: "Pyodide, list kept in Python", about: "all of CPython in WebAssembly, measured in Node" },
+  { id: "cpython", title: "Regular Python, no js2", about: "readings.py unchanged in CPython, outside the browser" },
 ];
+
+const OUTSIDE_BROWSER = new Set(["pyodide", "cpython"]);
 
 const PROGRAM = [
   { title: "main.ts", about: "TypeScript: collects the readings and prints the report" },
@@ -54,12 +57,12 @@ async function main() {
   byId("measure-status").textContent = figures.source;
   onPress(byId("measure"), byId("measure-status"), async (status) => {
     const times = {};
-    for (const { id, title } of BUILDS.filter(({ id }) => id !== "pyodide")) {
+    for (const { id, title } of BUILDS.filter(({ id }) => !OUTSIDE_BROWSER.has(id))) {
       status.textContent = `Measuring: ${title} …`;
       times[id] = await askWorker({ build: id, index });
     }
     figures.show(times);
-    return "Measured in this browser, one run each. Pyodide's times are still those from Node.";
+    return "Measured in this browser, one run each. Pyodide and regular Python keep their earlier times.";
   });
 }
 

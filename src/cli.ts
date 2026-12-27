@@ -103,6 +103,10 @@ Options:
                     built-ins before the program runs, so that no code can
                     change what all code shares (#9262). Always compiles on the
                     IR path.
+  --omit-function-source
+                    Leave the source text of functions out, which makes the
+                    module smaller. A function converted to a string is then
+                    "function () { [native code] }" (#9894). IR path only.
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -123,6 +127,10 @@ Options:
                     Give a native program navigator.gpu for calculations on the
                     graphics processor. <dir> is an unpacked release of
                     wgpu-native, which the program needs beside it or there.
+  --threads         With --target linear: let several threads run the iterations
+                    of long loops that are independent (#9566). They help once
+                    startHelpers from @loopdive/js2/threads has started them.
+                    The module then has a shared memory.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -283,9 +291,11 @@ let utf8Storage = false;
 let ir: boolean | undefined;
 let guardKeys = false;
 let freezeBuiltIns = false;
+let omitFunctionSource = false;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
+let threads = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
@@ -399,12 +409,16 @@ for (let i = 0; i < args.length; i++) {
     guardKeys = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
+  } else if (arg === "--omit-function-source") {
+    omitFunctionSource = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
     hideTime = true;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
+  } else if (arg === "--threads") {
+    threads = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -629,9 +643,11 @@ const compileOptions = {
   ...(ir === undefined ? {} : { ir }),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
+  ...(omitFunctionSource ? { omitFunctionSource } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
+  ...(threads ? { threads } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -887,6 +903,8 @@ if (toProvide.length > 0) {
   console.log(
     `Pass the bytes of ${name}.regexp.wasm as options.regExpModule to instantiateBytes in ${name}.imports.js.`,
   );
+} else if (!quiet && threads) {
+  console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
 } else if (!quiet && emittedWasmPath) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }

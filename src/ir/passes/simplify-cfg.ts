@@ -19,76 +19,50 @@
 // caller (`clean-up.ts`) repeats its round while blocks go away, so chained
 // merges (A → B → C) take a round each.
 
-import type { IrBlock, IrFunction } from "../nodes.js";
-import { rawPredecessorCounts } from "../analysis/dominance.js";
-import { withOnlyBlocks } from "./renumber-blocks.js";
+import { edgesInto } from "../analysis/dominance.js";
+import type { IrFunction } from "../nodes.js";
+import { join, keepBlocks } from "../packed/edits.js";
+import { onPacked } from "../packed/on-packed.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+
+/** `fn` with two trivially linked blocks as one. The same reference when there are none. */
+export const simplifyCFG = (fn: IrFunction): IrFunction => onPacked(fn, joinBlocks);
 
 /**
- * Merge trivially-linked blocks. Returns the same reference when no
- * changes are made.
+ * Joins the first two trivially linked blocks, and answers whether there were any.
  *
  * Pre-conditions (enforced upstream by the CF + DCE pipeline):
  *   - `func.blocks[i].id === i` (enforced by verify.ts:41-45).
  *   - Unreachable blocks have already been removed by DCE.
  *
  * Merge rule: a block A whose terminator is `br(B)` may absorb B if:
- *   (a) B has exactly one predecessor (A itself);
+ *   (a) B has exactly one predecessor (A itself), over all blocks, and a
+ *       `br_if` with both arms on B counts twice;
  *   (b) A != B (no self-loop);
  *   (c) B is not the entry block (blocks[0] must stay at index 0);
  *   (d) B has no block args (merging would require arg substitution,
  *       which Phase 3a leaves to a future pass — from-ast.ts and CF
  *       never introduce block args, so this is a safety guard rather
  *       than a real restriction).
+ *
+ * It only moves whole blocks and never creates, fuses or deletes a value-creating instruction, so it owes the
+ * allocation registry nothing (#1586).
  */
-export function simplifyCFG(fn: IrFunction): IrFunction {
-  // #1586 alloc-site discipline: this pass only moves/merges whole blocks and
-  // rewrites terminator targets — it never creates, fuses, or deletes a
-  // value-creating instr. Therefore it needs no AllocSiteRegistry interaction
-  // (no preserve/alias/retire). If a future edit makes this pass drop or fuse
-  // instrs, it must thread the registry and follow the three rules.
-  // #4418 — the raw predecessor-edge multiset is the shared helper in
-  // analysis/dominance.ts now (it, not the deduped dominance pred lists, is
-  // what the single-predecessor merge rule is defined over).
-  const predCount = rawPredecessorCounts(fn);
-
-  // Find the first eligible merge.
-  for (let i = 0; i < fn.blocks.length; i++) {
-    const block = fn.blocks[i]!;
-    const t = block.terminator;
-    if (t.kind !== "br") continue;
-    const targetId = t.branch.target as number;
-    if (targetId === i) continue; // self-loop — don't merge into self
-    if (targetId === 0) continue; // entry must stay at index 0
-    if (predCount[targetId] !== 1) continue;
-    const target = fn.blocks[targetId];
-    if (!target) continue;
-    if (target.blockArgs.length > 0) continue; // see header
-    if (t.branch.args.length > 0) continue; // paired with above — defensive
-
-    return mergeAt(fn, i, targetId);
+export function joinBlocks(packed: PackedFunction): boolean {
+  const { blocks } = packed;
+  const predecessors = edgesInto(blocks.map(({ targets }) => targets));
+  for (const [place, block] of blocks.entries()) {
+    const [targetPlace] = block.targets;
+    if (block.terminator.kind !== "br" || targetPlace === undefined || targetPlace === place || targetPlace === 0)
+      continue;
+    const target = blocks[targetPlace];
+    if (!target || predecessors[targetPlace] !== 1) continue;
+    if (target.source.blockArgs.length > 0 || block.useCount > 0) continue;
+    block.first = join(packed, block.first, target.first);
+    const { terminator, uses, useCount, targets } = target;
+    Object.assign(block, { terminator, uses, useCount, targets });
+    keepBlocks(packed, (other) => other !== target);
+    return true;
   }
-
-  return fn;
-}
-
-// ---------------------------------------------------------------------------
-// Merge execution
-// ---------------------------------------------------------------------------
-
-/**
- * Merge `blocks[targetId]` into `blocks[sourceId]`: the source's instructions, then the target's, and the target's
- * terminator.
- */
-function mergeAt(fn: IrFunction, sourceId: number, targetId: number): IrFunction {
-  const source = fn.blocks[sourceId]!;
-  const target = fn.blocks[targetId]!;
-  const merged: IrBlock = {
-    ...source,
-    instrs: [...source.instrs, ...target.instrs],
-    terminator: target.terminator,
-  };
-  return withOnlyBlocks(
-    fn,
-    fn.blocks.filter((block) => block !== target).map((block) => (block === source ? merged : block)),
-  );
+  return false;
 }

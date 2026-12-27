@@ -2,6 +2,7 @@
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
+import { containsAny } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -17,9 +18,10 @@ export function cleanEntries<M extends PhysicalModuleStorage<NeutralInstr>>(mod:
   const state = new Set([...slots.globals, ...slots.constructRecord]);
   const written = new Set<number>();
   for (const fn of mod.functions)
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "global.set" && state.has(op.index)) written.add(op.index);
-    });
+    if (containsAny(fn.body, "global.set"))
+      walkInstructionDag(fn.body, (op) => {
+        if (op.op === "global.set" && state.has(op.index)) written.add(op.index);
+      });
   if (written.size === 0) return mod;
   const reset = [...written].flatMap((index): NeutralInstr[] => [
     ...mod.globals[index]!.init,

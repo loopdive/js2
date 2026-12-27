@@ -26,7 +26,11 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
   // Only `resolveAllImports` narrows a barrel to what its consumer reads.
   const loadsLikeNode = onIrPath && !resolver.consumerDrivenBarrels;
   const { files, fileKeys, projectResolutions } = loadsLikeNode
-    ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, true, isWasiCommand(options))
+    ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, {
+        exportsEntry: true,
+        hasSystem: isWasiCommand(options),
+        hasProcess: options?.platform === "node",
+      })
     : keyedProjectGraph(resolveAllImports(resolvedEntry, resolver), rootDir, resolver);
   const entry = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
   return {

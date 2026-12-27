@@ -31,7 +31,7 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { asVal, irTypeEquals, type IrType } from "../core/types.js";
+import { asVal, irTypeEquals, isNumberVal, type IrType } from "../core/types.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 
 /**
@@ -77,9 +77,7 @@ function numberSlots(fn: IrFunction): Map<number, NumberSlot> {
   return found;
 }
 
-const NUMBERS: ReadonlySet<string> = new Set(["i32", "i64", "f64"]);
-
-const isNumberSlot = ({ type, stringBuilder }: IrSlotDef): boolean => !stringBuilder && NUMBERS.has(type.kind);
+const isNumberSlot = ({ type, stringBuilder }: IrSlotDef): boolean => !stringBuilder && isNumberVal(type);
 
 class NumberSlot {
   readonly reads: IrValueId[] = [];

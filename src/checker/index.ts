@@ -15,7 +15,9 @@ import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } fro
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredTypes } from "./declared-types.js";
+import { nodePartOf } from "./node-library.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
+import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
 import { type FindTypes, flowChecker } from "./flow-checker.js";
 import { programTypeChecker } from "./program-type-checker.js";
@@ -277,10 +279,10 @@ const ES_BASE_LIB_NAMES = [
   // the checker types these methods' results as boolean/string (else `X === y`
   // on an `any` result silently picks reference equality).
   "lib.es2024.string.d.ts",
-  // ESNext — Set methods (union, intersection, difference, etc.)
+  // ESNext — Set methods, DisposableStack and AsyncDisposableStack (#1036), Float16Array (#9762)
   "lib.esnext.collection.d.ts",
-  // ESNext — DisposableStack / AsyncDisposableStack (#1036)
   "lib.esnext.disposable.d.ts",
+  "lib.esnext.float16.d.ts",
 ];
 
 /** The `console` of a standalone realm (`native-realm-catalog.ts`). */
@@ -299,10 +301,8 @@ function getLibSource(name: string): string | undefined {
   //   - `lib.d.ts` (DOM_LIB_NAME)   → ES base + DOM (the historical default;
   //                                   web/browser ambient surface — `window`,
   //                                   `document`, … in scope).
-  //   - `lib.no-dom.d.ts`           → ES base, NO DOM (the `--platform node`
-  //     (DOM_FREE_LIB_NAME)           ambient surface — DOM-only globals are NOT
-  //                                   in scope, so `window.stop` in a node host
-  //                                   is a clear type error).
+  //   - `lib.no-dom.d.ts`           → ES base and Node's globals, NO DOM: in a node
+  //     (DOM_FREE_LIB_NAME)           host `window.stop` is a clear type error.
   //   - `lib.no-host.d.ts`          → ES base and `console`, the one host object a
   //     (HOSTLESS_LIB_NAME)           standalone realm has (#8467).
   // They are distinct cache keys / default-lib names so a single process can
@@ -311,6 +311,7 @@ function getLibSource(name: string): string | undefined {
     const parts = ES_BASE_LIB_NAMES.map((n) => getLibSource(n) ?? "");
     // DOM (decorators loaded via /// <reference> in lib.es5.d.ts).
     if (name === DOM_LIB_NAME) parts.push(getLibSource("lib.dom.d.ts") ?? "");
+    if (name === DOM_FREE_LIB_NAME) parts.push(nodePartOf(getLibSource("lib.dom.d.ts") ?? ""));
     if (name === HOSTLESS_LIB_NAME) parts.push(REALM_CONSOLE_DTS);
     const content = parts.join("\n");
     LIB_FILES[name] = content;
@@ -351,11 +352,16 @@ export function isDomDeclaration(declaration: ts.Node): boolean {
  * the checker a type question, so type-directed lowering is unaffected — only
  * the eager full-lib walk is skipped.
  */
-export function getUserSemanticDiagnostics(program: ts.Program): ts.Diagnostic[] {
+export function getUserSemanticDiagnostics(
+  program: ts.Program,
+  { skipSemanticDiagnostics: skipped }: AnalyzeOptions = {},
+): ts.Diagnostic[] {
   const out: ts.Diagnostic[] = [];
+  if (skipped === true) return out;
   programTypeChecker(program); // before the first check, which asks the same checker
   for (const sf of program.getSourceFiles()) {
     if (program.isSourceFileDefaultLibrary(sf) || isKnownLibName(sf.fileName)) continue;
+    if (skipped === "of-javascript" && isInJavaScriptFile(sf)) continue;
     out.push(...program.getSemanticDiagnostics(sf));
   }
   return out;
@@ -397,8 +403,8 @@ export function getLibSourceFile(
 export interface AnalyzeOptions {
   /** Allow JavaScript source files (enables allowJs + checkJs in TS compiler) */
   allowJs?: boolean;
-  /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
-  skipSemanticDiagnostics?: boolean;
+  /** Skip semantic diagnostics (faster — checker still answers), or (#9818) only those of JavaScript, which has no types. */
+  skipSemanticDiagnostics?: boolean | "of-javascript";
   /** (#8886, #9065) What a graph's parameters and results surely hold; the result's checker types them so. */
   provenTypes?: (
     program: ts.Program,
@@ -1131,9 +1137,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
     const dropEntryDecls = (diags: readonly ts.Diagnostic[]): readonly ts.Diagnostic[] =>
       entryDeclsText === undefined ? diags : diags.filter((d) => d.file?.fileName !== DTS_ENTRY_DECLS_NAME);
     const syn = dropEntryDecls(prog.getSyntacticDiagnostics());
-    const sem = analyzeOptions?.skipSemanticDiagnostics
-      ? ([] as readonly ts.Diagnostic[])
-      : dropEntryDecls(getUserSemanticDiagnostics(prog));
+    const sem = dropEntryDecls(getUserSemanticDiagnostics(prog, analyzeOptions));
     return { prog, syn, sem };
   }
 
@@ -1275,9 +1279,7 @@ export function analyzeMultiSource(
     return source;
   };
   written.getSourceFiles().forEach(prepare);
-  const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
-    ? ([] as ts.Diagnostic[])
-    : getUserSemanticDiagnostics(written);
+  const semanticDiagnostics = getUserSemanticDiagnostics(written, analyzeOptions);
   // #2815 — drop the benign "Cannot find name 'Deno'" on the natively-lowered
   // Deno stdio surface (this path injects no ambient `Deno` d.ts, unlike #2684).
   const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
@@ -1463,9 +1465,7 @@ export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions)
   const checker = traceTs5Checker(programTypeChecker(program));
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
-  const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
-    ? ([] as ts.Diagnostic[])
-    : getUserSemanticDiagnostics(program);
+  const semanticDiagnostics = getUserSemanticDiagnostics(program, analyzeOptions);
   // #2815 — drop the benign "Cannot find name 'Deno'" on the natively-lowered
   // Deno stdio surface (this path injects no ambient `Deno` d.ts, unlike #2684).
   const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
