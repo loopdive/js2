@@ -1,4 +1,4 @@
-// WASI Preview 1 for one buffered connection. The guest discovers the
+// WASI Preview 1 for one connection at a time. The guest discovers the
 // listener after the standard streams, then accepts exactly one client.
 const LISTENER = 3;
 const CLIENT = 4;
@@ -10,32 +10,46 @@ const CLOCK = 0;
 const MONOTONIC = 1;
 const MILLISECOND = 1_000_000n;
 
-export async function exchange(module, input) {
-  const output = [];
-  const closed = Symbol("Connection closed");
-  const view = () => new DataView(instance.exports.memory.buffer);
-  const wasi = socket(view, input, output, closed);
-  // js2 declares file operations even when unused. Do not silently run
-  // a program that needs a capability this adapter does not provide.
+export function createServer(module) {
+  // Check out an instance for the full exchange, even when fd_read waits
+  // for an upload. A concurrent request never sees a running instance.
+  let idle;
+  return async (io, fresh = false) => {
+    const run = fresh || !idle ? instantiate(module) : idle;
+    idle = undefined;
+    await run(io);
+    if (!fresh) idle = run;
+  };
+}
+
+function instantiate(module) {
+  let client;
+  let calls = 0;
+  const wasi = socket(
+    () => new DataView(instance.exports.memory.buffer),
+    () => client,
+  );
+  // js2 declares file operations even when unused. Trap on actual use.
   for (const { name } of WebAssembly.Module.imports(module)) {
     wasi[name] ??= () => {
       throw new Error(`Unsupported WASI call: ${name}`);
     };
   }
-  const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
-  try {
-    instance.exports._start();
-    throw new Error("Server stopped before closing the connection");
-  } catch (error) {
-    if (error !== closed) throw error;
-  }
-  return new Uint8Array(await new Blob(output).arrayBuffer());
+  const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi });
+  const first = WebAssembly.promising(instance.exports._start);
+  const next = WebAssembly.promising(instance.exports.serve);
+  return async (io) => {
+    client = { io, calls: ++calls, accepted: false, polls: 0, waited: 0n, closed: false };
+    try {
+      await (calls === 1 ? first : next)();
+      if (!client.closed) throw new Error("Server returned before closing the connection");
+    } finally {
+      client = undefined;
+    }
+  };
 }
 
-function socket(view, input, output, closed) {
-  let accepted = false;
-  let offset = 0;
-  let polls = 0;
+function socket(view, current) {
   let elapsed = 0n;
   const start = BigInt(Date.now()) * MILLISECOND;
   const report = (at, value) => {
@@ -66,58 +80,60 @@ function socket(view, input, output, closed) {
     },
     sock_accept(fd, flags, out) {
       if (fd !== LISTENER) return BADF;
-      if (accepted) return AGAIN;
-      accepted = true;
+      if (current().accepted) return AGAIN;
+      current().accepted = true;
       return report(out, CLIENT);
     },
     poll_oneoff(subscriptions, events, count, size) {
-      if (++polls > 256) throw new Error("Socket poll limit exceeded");
+      const client = current();
+      if (++client.polls > 256) throw new Error("Socket poll limit exceeded");
       const memory = view();
-      const ready = readyEvent(memory, subscriptions, count, accepted ? CLIENT : LISTENER);
+      const ready = readyEvent(memory, subscriptions, count, client.accepted ? CLIENT : LISTENER);
       if (memory.getUint8(ready + 8) === CLOCK) {
         // Advance the scheduler's short relative sleeps without blocking workerd.
-        elapsed += memory.getBigUint64(ready + 24, true);
-        if (elapsed > 100n * MILLISECOND) throw new Error("Virtual time limit exceeded");
+        const delay = memory.getBigUint64(ready + 24, true);
+        elapsed += delay;
+        client.waited += delay;
+        if (client.waited > 100n * MILLISECOND) throw new Error("Virtual time limit exceeded");
       }
       new Uint8Array(memory.buffer, events, 32).fill(0);
       memory.setBigUint64(events, memory.getBigUint64(ready, true), true);
       memory.setUint8(events + 10, memory.getUint8(ready + 8));
       return report(size, 1);
     },
-    fd_read(fd, vector, count, size) {
-      if (fd !== CLIENT || !accepted) return BADF;
-      const target = firstBuffer(view(), vector, count);
-      const part = input.subarray(offset, offset + target.length);
-      target.set(part);
-      offset += part.length;
-      return report(size, part.length);
-    },
+    fd_read: new WebAssembly.Suspending(async (fd, vector, count, size) => {
+      const client = current();
+      if (fd !== CLIENT || !client.accepted) return BADF;
+      const bytes = await client.io.read(firstBuffer(view(), vector, count));
+      if (bytes > 0) client.polls = 0;
+      return report(size, bytes);
+    }),
     fd_write(fd, vector, count, size) {
-      if (fd !== 1 && fd !== 2 && !(fd === CLIENT && accepted)) return BADF;
+      if (fd !== 1 && fd !== 2 && !(fd === CLIENT && current().accepted)) return BADF;
       const bytes = firstBuffer(view(), vector, count);
-      if (fd === CLIENT) output.push(bytes.slice());
+      if (fd === CLIENT) current().io.write(bytes.slice(), current().calls);
       else console.log(new TextDecoder().decode(bytes));
       return report(size, bytes.length);
     },
-    sock_shutdown: (fd) => (fd === CLIENT && accepted ? 0 : BADF),
     fd_close(fd) {
-      // The server would otherwise keep listening for the next request.
-      if (fd !== CLIENT || !accepted) return BADF;
-      throw closed;
+      if (fd !== CLIENT || !current().accepted) return BADF;
+      current().closed = true;
+      return 0;
     },
+    sock_shutdown: (fd) => (fd === CLIENT && current().accepted ? 0 : BADF),
   };
 }
 
 // A Preview 1 subscription is 48 bytes: user data, event type, then the
-// clock or descriptor. Prefer ready I/O to its timeout. Only a separate,
-// relative monotonic sleep can advance the virtual clock.
+// clock or descriptor. The socket binding puts a relative monotonic timeout
+// last. Node can still watch the listener during a zero-delay close callback.
 function readyEvent(memory, subscriptions, count, fd) {
   for (let i = 0; i < count; i++) {
     const at = subscriptions + i * 48;
     const kind = memory.getUint8(at + 8);
     const id = memory.getUint32(at + 16, true);
     if (kind === READ && id === fd) return at;
-    if (kind === CLOCK && count === 1 && id === MONOTONIC && memory.getUint16(at + 40, true) === 0) return at;
+    if (kind === CLOCK && i === count - 1 && id === MONOTONIC && memory.getUint16(at + 40, true) === 0) return at;
   }
   throw new Error("Server waits for an unsupported event");
 }

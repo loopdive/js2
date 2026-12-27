@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
 // #1820: the IR path lowered `&&` / `||` to `i32.and` / `i32.or` and the
@@ -22,7 +21,7 @@ import { compile } from "../src/index.js";
 // `importObject` the compiler builds, so number boxing imports resolve.
 
 async function irRun(source: string, fn: string, args: ReadonlyArray<number | boolean>): Promise<unknown> {
-  const r = await compile(source, { experimentalIR: true });
+  const r = await compile(source);
   expect(r.success, `IR compile failed:\n${r.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(true);
   const { instance } = await WebAssembly.instantiate(
     r.binary,

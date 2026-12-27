@@ -51,7 +51,7 @@ async function runWasm(src: string, target: "standalone" | "gc"): Promise<string
   const result = await compile(src, {
     fileName: "probe.js",
     deferTopLevelInit: true,
-    ...(target === "standalone" ? { target: "standalone" as const, hostBridge: "always" as const } : {}),
+    ...(target === "standalone" ? { target: "standalone" as const } : {}),
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const out: string[] = [];

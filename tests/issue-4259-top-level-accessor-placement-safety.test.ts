@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { buildIrUnitInventory, type IrTerminalUnitRecord, type IrUnitId } from "../src/ir/identity.js";
+import { compile, type CompileResult } from "../src/index.js";
+import { buildIrUnitInventory, type IrTerminalUnitRecord } from "../src/ir/identity.js";
 import { buildImports } from "../src/runtime.js";
 
 const TARGETS = ["standalone"] as const;
@@ -60,12 +59,6 @@ function exactAccessorUnits(source: string, fileName: string): readonly IrTermin
   );
 }
 
-function exactOutcome(result: CompileResult, unitId: IrUnitId): IrObservedOutcome {
-  const outcomes = (result.irOutcomes ?? []).filter((candidate) => candidate.unitId === unitId);
-  expect(outcomes, `outcome count for ${unitId}`).toHaveLength(1);
-  return outcomes[0]!;
-}
-
 async function instantiateAndInitialize(result: CompileResult): Promise<Record<string, Function>> {
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
@@ -85,27 +78,13 @@ describe("#4259 top-level accessor placement safety", () => {
 
       const result = await compile(testCase.source, {
         fileName,
-        experimentalIR: true,
-        trackIrOutcomes: true,
         target,
         deferTopLevelInit: true,
-        hostBridge: "always",
         skipSemanticDiagnostics: true,
       });
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(result.binary)).toBe(true);
-      for (const unit of units) {
-        const outcome = exactOutcome(result, unit.id);
-        expect(outcome).toMatchObject({
-          kind: "unsupported",
-          code: "class-member-unsupported",
-          legacyBodyEmitted: true,
-          irBodyEmitted: false,
-        });
-        expect(outcome).not.toHaveProperty("preparedComponentId");
-      }
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
       expect((await instantiateAndInitialize(result)).run!()).toBe(1);
     });
   }

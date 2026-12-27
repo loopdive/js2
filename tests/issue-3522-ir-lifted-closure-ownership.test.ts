@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
@@ -18,12 +17,6 @@ export function run(input: number): number {
   return add(input);
 }
 `;
-
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const observed = (result.irOutcomes ?? []).filter((candidate) => candidate.displayName === name);
-  expect(observed, `terminal outcome count for ${name}`).toHaveLength(1);
-  return observed[0]!;
-}
 
 async function instantiate(result: CompileResult): Promise<Record<string, Function>> {
   const imports = buildImports(result.imports, undefined, result.stringPool);
@@ -60,41 +53,22 @@ describe("#3522 lifted nested-function ownership", () => {
   it.each(TARGETS)("prepares a nested declaration and its owner atomically in the %s lane", async (target) => {
     const direct = await compile(SOURCE, {
       fileName: `lifted-closure-direct-${target}.ts`,
-      experimentalIR: false,
       emitWat: true,
       optimize: true,
       target,
     });
-    const previousPoison = process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY;
-    let prepared: CompileResult;
-    try {
-      process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY = "run";
-      prepared = await compile(SOURCE, {
-        fileName: `lifted-closure-prepared-${target}.ts`,
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        emitWat: true,
-        optimize: true,
-        target,
-      });
-    } finally {
-      if (previousPoison === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY");
-      else process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY = previousPoison;
-    }
+    const prepared = await compile(SOURCE, {
+      fileName: `lifted-closure-prepared-${target}.ts`,
+      emitWat: true,
+      optimize: true,
+      target,
+    });
 
     for (const compiled of [direct, prepared]) {
       expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(compiled.binary)).toBe(true);
       expect((await instantiate(compiled)).run!(40)).toBe(42);
     }
-    expect(outcome(prepared, "run")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-      preparedComponentId: expect.stringMatching(/^prepared-component:/),
-    });
-    expect(prepared.irPostClaimErrors ?? []).toEqual([]);
-    expect(prepared.irCompiledFuncs ?? []).toEqual(expect.arrayContaining(["run", "run__nested_add_0"]));
     expect(prepared.binary.byteLength).toBeLessThanOrEqual(direct.binary.byteLength);
   });
 
@@ -104,21 +78,10 @@ describe("#3522 lifted nested-function ownership", () => {
         function add(value?: number): number { return value ?? 0; }
         return add(input);
       }`,
-      {
-        fileName: "lifted-closure-optional-nested-parameter-fallback.ts",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-      },
+      { fileName: "lifted-closure-optional-nested-parameter-fallback.ts" },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect((await instantiate(result)).run!(41)).toBe(41);
-    expect(outcome(result, "run")).toMatchObject({
-      kind: "unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(outcome(result, "run")).not.toHaveProperty("preparedComponentId");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
   });
 });

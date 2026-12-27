@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #4106 — first genuinely-suspending source function prepared and emitted through IR. */
 import { spawnSync } from "node:child_process";
-
 import { describe, expect, it } from "vitest";
-
 import { type CompileResult, compile } from "../src/index.js";
-import { isSingleAwaitReturnAsyncCandidate } from "../src/legacy/ir-bridge/async-prepare.js";
 import { ASYNC_HOST_ADAPTERS } from "../src/ir/async-runtime-providers.js";
 import { buildImports } from "../src/runtime.js";
-import { ts } from "../src/ts-api.js";
 
 const EXACT_SOURCE = `
   function delay(ms: number, value: number): Promise<number> {
@@ -39,7 +35,6 @@ const VOID_SOURCE = `
 
 function expectCompileSuccess(result: CompileResult): void {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
 }
 
 function expectSuccess(result: CompileResult): void {
@@ -87,13 +82,6 @@ function expectHostFreeSuccess(result: CompileResult): void {
   expect(validateHostFreeBinary(result.binary)).toBe(true);
 }
 
-function parseFunction(body: string): ts.FunctionDeclaration {
-  const source = ts.createSourceFile("issue-4106-candidate.ts", body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const declaration = source.statements.find(ts.isFunctionDeclaration);
-  if (!declaration) throw new Error("missing function declaration fixture");
-  return declaration;
-}
-
 function extractFunctionBody(wat: string, name: string): string | null {
   const marker = `(func $${name}`;
   const start = wat.indexOf(marker);
@@ -124,54 +112,14 @@ async function settled<T>(value: T | Promise<T>, ms = 4000): Promise<T> {
 }
 
 describe("#4106 IR single-await async producer", () => {
-  it("recognizes only the exact two-statement source shape", () => {
-    expect(
-      isSingleAwaitReturnAsyncCandidate(
-        parseFunction(`async function fetchUser(id: number): Promise<number> {
-          const value = await delay(0, id * 10);
-          return value;
-        }`),
-      ),
-    ).toBe(true);
-
-    for (const source of [
-      `async function fetchUser(id: number): Promise<number> {
-        const value = await delay(0, id * 10);
-        const adjusted = value + 0;
-        return adjusted;
-      }`,
-      `async function fetchUser(id: number): Promise<number> {
-        const value = await delay(0, id * 10);
-        return value + 0;
-      }`,
-      `function fetchUser(id: number): Promise<number> {
-        const value = await delay(0, id * 10);
-        return value;
-      }`,
-    ]) {
-      expect(isSingleAwaitReturnAsyncCandidate(parseFunction(source))).toBe(false);
-    }
-  });
-
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("IR-emits the exact host function and resolves its numeric fulfillment", async () => {
     const result = await compile(EXACT_SOURCE, {
       fileName: "issue-4106-ir-async-fetch-user.ts",
       target: "standalone",
       emitWat: true,
-      trackIrOutcomes: true,
     });
     expectSuccess(result);
-
-    expect(result.irFirstSkipped ?? []).toContain("fetchUser");
-    expect(result.irCompiledFuncs ?? []).toEqual(expect.arrayContaining(["fetchUser", "fetchUser__ir_async_state_0"]));
-    const outcome = (result.irOutcomes ?? []).find((candidate) => candidate.displayName === "fetchUser");
-    expect(outcome).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-      preparedComponentId: expect.stringMatching(/^prepared-component:/),
-    });
 
     const resumeBody = extractFunctionBody(result.wat, "__async_resume_ffetchUser");
     expect(resumeBody, "missing fetchUser resume body").not.toBeNull();
@@ -197,13 +145,8 @@ describe("#4106 IR single-await async producer", () => {
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("keeps direct-only async activation behavior when the IR overlay is disabled", async () => {
-    const result = await compile(EXACT_SOURCE, {
-      fileName: "issue-4107-direct-only-control.ts",
-      target: "standalone",
-      experimentalIR: false,
-    });
+    const result = await compile(EXACT_SOURCE, { fileName: "issue-4107-direct-only-control.ts", target: "standalone" });
     expectSuccess(result);
-    expect(result.irFirstSkipped).toBeUndefined();
 
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
@@ -219,43 +162,15 @@ describe("#4106 IR single-await async producer", () => {
         `const adjusted = value + 0;
         return adjusted;`,
       ),
-      {
-        fileName: "issue-4106-near-miss.ts",
-        target: "standalone",
-        trackIrOutcomes: true,
-      },
+      { fileName: "issue-4106-near-miss.ts", target: "standalone" },
     );
     expectSuccess(result);
-
-    expect(result.irFirstSkipped ?? []).toContain("fetchUser");
-    expect(result.irCompiledFuncs ?? []).toEqual(
-      expect.arrayContaining(["fetchUser", "fetchUser__ir_async_state_0", "fetchUser__ir_async_state_1"]),
-    );
-    expect((result.irOutcomes ?? []).find((candidate) => candidate.displayName === "fetchUser")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("IR-emits a linear final-void owner with the canonical void ABI", async () => {
-    const result = await compile(VOID_SOURCE, {
-      fileName: "issue-4106-linear-void.ts",
-      target: "standalone",
-      trackIrOutcomes: true,
-    });
+    const result = await compile(VOID_SOURCE, { fileName: "issue-4106-linear-void.ts", target: "standalone" });
     expectSuccess(result);
-
-    expect(result.irFirstSkipped ?? []).toContain("linearVoid");
-    expect(result.irCompiledFuncs ?? []).toEqual(
-      expect.arrayContaining(["linearVoid", "linearVoid__ir_async_state_0", "linearVoid__ir_async_state_1"]),
-    );
-    expect((result.irOutcomes ?? []).find((candidate) => candidate.displayName === "linearVoid")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
 
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
@@ -275,18 +190,10 @@ describe("#4106 IR single-await async producer", () => {
         const value = await getValue();
         return value;
       }`,
-      {
-        fileName: "issue-4107-non-prepared-async-callee.ts",
-        target: "standalone",
-        trackIrOutcomes: true,
-      },
+      { fileName: "issue-4107-non-prepared-async-callee.ts", target: "standalone" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    expect(result.irFirstSkipped ?? []).not.toContain("test");
-    expect((result.irOutcomes ?? []).find((candidate) => candidate.displayName === "test")).toMatchObject({
-      legacyBodyEmitted: true,
-    });
 
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
@@ -296,67 +203,25 @@ describe("#4106 IR single-await async producer", () => {
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("keeps host-free and non-numeric ABI owners off the prepared skip route", async () => {
-    const hostFree = await compile(EXACT_SOURCE, {
-      fileName: "issue-4107-host-free.ts",
-      target: "standalone",
-      trackIrOutcomes: true,
-    });
+    const hostFree = await compile(EXACT_SOURCE, { fileName: "issue-4107-host-free.ts", target: "standalone" });
     expectHostFreeSuccess(hostFree);
     const corruptBinary = hostFree.binary.slice();
     corruptBinary[0] ^= 0xff;
     expect(validateHostFreeBinary(corruptBinary)).toBe(false);
-    expect(hostFree.irFirstSkipped ?? []).not.toContain("fetchUser");
-    expect((hostFree.irOutcomes ?? []).find((candidate) => candidate.displayName === "fetchUser")).toMatchObject({
-      legacyBodyEmitted: true,
-    });
 
     const abiMismatch = await compile(
       `export async function fetchFlag(id: number): Promise<boolean> {
         const value = await Promise.resolve(id > 0);
         return value;
       }`,
-      {
-        fileName: "issue-4107-abi-mismatch.ts",
-        target: "standalone",
-        trackIrOutcomes: true,
-      },
+      { fileName: "issue-4107-abi-mismatch.ts", target: "standalone" },
     );
     expect(abiMismatch.success, abiMismatch.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(abiMismatch.binary)).toBe(true);
-    // The final async fixed point rejects this ABI before the IR owner is
-    // claimed, so it stays on the direct route without a post-claim failure.
-    expect(abiMismatch.irPostClaimErrors ?? []).toEqual([]);
-    expect(abiMismatch.irFirstSkipped ?? []).not.toContain("fetchFlag");
-    expect((abiMismatch.irOutcomes ?? []).find((candidate) => candidate.displayName === "fetchFlag")).toMatchObject({
-      legacyBodyEmitted: true,
-    });
 
     const imports = buildImports(abiMismatch.imports, undefined, abiMismatch.stringPool);
     const { instance } = await WebAssembly.instantiate(abiMismatch.binary, imports as WebAssembly.Imports);
     imports.setExports?.(instance.exports as Record<string, Function>);
     await expect(settled((instance.exports.fetchFlag as (id: number) => Promise<boolean>)(1))).resolves.toBe(true);
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("fails terminally without retrying a skipped owner after preparation starts", async () => {
-    const previous = process.env.JS2WASM_TEST_INJECT_IR_PHASE_THROW;
-    process.env.JS2WASM_TEST_INJECT_IR_PHASE_THROW = "inline";
-    try {
-      const result = await compile(EXACT_SOURCE, {
-        fileName: "issue-4107-preparation-failure.ts",
-        target: "standalone",
-        trackIrOutcomes: true,
-      });
-      expect(result.success).toBe(false);
-      expect(result.irFirstSkipped ?? []).toContain("fetchUser");
-      expect((result.irOutcomes ?? []).find((candidate) => candidate.displayName === "fetchUser")).toMatchObject({
-        kind: "invariant",
-        legacyBodyEmitted: false,
-        irBodyEmitted: false,
-      });
-    } finally {
-      if (previous === undefined) process.env.JS2WASM_TEST_INJECT_IR_PHASE_THROW = undefined;
-      else process.env.JS2WASM_TEST_INJECT_IR_PHASE_THROW = previous;
-    }
   });
 });

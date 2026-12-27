@@ -1,21 +1,6 @@
-/**
- * #6651 slice V10d — `Symbol.prototype[@@toPrimitive]` removal
- * (`built-ins/Symbol/prototype/Symbol.toPrimitive/removed-symbol-wrapper-ordinary-toprimitive.js`).
- * Every case runs `--target standalone` and asserts the binary imports NOTHING.
- * GUARD cases pin neighbouring behaviour that must not move.
- *
- * 1. A READ-ONLY closure over a closure-valued top-level `let` captured the
- *    `__module_init` shadow local into a fresh ref cell. Later top-level writes
- *    update the module global (and, across init chunks, ONLY the global), so the
- *    closure and every other function forked from the binding. The closure now
- *    reads the live module global.
- * 2. `__extern_to_string_spec` threw "Cannot convert a Symbol value to a string"
- *    for every Symbol wrapper, assuming the intrinsic `@@toPrimitive`. Once it
- *    is deleted, §7.1.1 runs OrdinaryToPrimitive (`Symbol.prototype.toString`).
- * 3. `obj[key]` with an OBJECT key reached `__extern_get` uncoerced, so the
- *    closed-struct field ladder (`{ foo: 3 }[o]`) missed. ToPropertyKey now runs
- *    once at the head of `__extern_get`; a Symbol wrapper keys by its Symbol.
- */
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// (#6651, slice V10d) A symbol wrapper without `Symbol.prototype[Symbol.toPrimitive]` becomes a text the ordinary way, and
+// as a key it is its symbol. A function sees later writes to the variable at the top that it reads.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -27,7 +12,6 @@ async function run(src: string): Promise<unknown> {
     allowJs: true,
     target: "standalone",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
   })) as unknown as Compiled;
   expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
   expect(r.imports ?? []).toEqual([]);

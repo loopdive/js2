@@ -42,7 +42,8 @@ describe("#8417 neutral runtime", () => {
       const source = `export function f(n: number): number { const s = "[1," + n + "]"; return ${parse}.length; }`;
       const result = await compile(source, { target: "standalone" });
       expect(result.errors).toEqual([]);
-      const { f } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource)).exports;
+      const { f } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), result.importObject)
+        .exports;
       expect((f as (n: number) => number)(7)).toBe(2);
     },
   );
