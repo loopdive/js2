@@ -196,10 +196,10 @@ export class BuiltIns {
 
   match(at: ts.Node): Known {
     const match = this.array(at, only("string", "undefined"));
-    this.machine.store(match, "index", only("number", "undefined"));
-    this.machine.store(match, "input", only("string", "undefined"));
+    this.machine.define(match, "index", only("number", "undefined"));
+    this.machine.define(match, "input", only("string", "undefined"));
     for (const name of ["groups", "indices"])
-      this.machine.store(match, name, open(`${name} of a match`, at, From.given));
+      this.machine.define(match, name, open(`${name} of a match`, at, From.given));
     return match;
   }
 
@@ -223,7 +223,7 @@ export class BuiltIns {
         const step = this.#step(method, self, args, at);
         return generator?.isAsync ? this.promise(at, step) : step;
       };
-      machine.store(only(iterator), method, this.function(at, method, { call }));
+      machine.define(only(iterator), method, this.function(at, method, { call }));
       iterator.always(method);
     }
     return only(iterator);
@@ -240,10 +240,10 @@ export class BuiltIns {
       if (!this.#iterators.has(iterator)) continue;
       if (method === "next") this.#iterators.get(iterator)?.sent.add(argument(args, 0));
       else if (method === "return") iterator.elements.add(argument(args, 0));
-      machine.store(step, "value", iterator.elements);
+      machine.define(step, "value", iterator.elements);
     }
     if (method === "throw") machine.thrown.add(argument(args, 0));
-    machine.store(
+    machine.define(
       step,
       "value",
       join(
@@ -252,7 +252,7 @@ export class BuiltIns {
         UNDEFINED,
       ),
     );
-    machine.store(step, "done", BOOLEAN);
+    machine.define(step, "done", BOOLEAN);
     return step;
   }
 
@@ -285,6 +285,10 @@ export class BuiltIns {
 
   /** The built-in object at `path`, such as `Array.prototype`. */
   #object(path: string): AbstractObject {
+    return this.machine.madeAt(path, "built-in") ?? this.#create(path);
+  }
+
+  #create(path: string): AbstractObject {
     const isFunction = isEngineFunction(path);
     const parent = parentOf(path);
     return this.machine.objectAt(path, "built-in", {
@@ -370,8 +374,13 @@ export class BuiltIns {
 
   /** The object that the constructor at `path` makes, without what it stores there. */
   make(path: string, at: ts.Node): AbstractObject {
-    const { makes: name, isIterable, element } = constructorAt(path)!;
-    return this.machine.objectAt(at, `new ${path}`, { name, prototype: this.prototype(path), isIterable, element });
+    const { makes: name, isIterable, element, isOneForAll } = constructorAt(path)!;
+    return this.machine.objectAt(isOneForAll ? this.source : at, `new ${path}`, {
+      name,
+      prototype: this.prototype(path),
+      isIterable,
+      element,
+    });
   }
 
   #fill({ fill }: Constructor, call: Call): Known {

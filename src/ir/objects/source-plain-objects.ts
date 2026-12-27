@@ -615,6 +615,23 @@ function writtenFamily(
   return makesArray ? "array" : undefined;
 }
 
+/** {@link writtenFamily}, and the family of the global functions where `node` reads one as a value. */
+function writtenFamilies(node: ts.Node, globals: RealmGlobals): readonly RealmFamily[] {
+  const written = writtenFamily(node, globals);
+  const families: readonly RealmFamily[] = written === undefined ? [] : [written];
+  return written === "function" || readsHeldGlobalFunction(node, globals) ? [...families, "globalFunction"] : families;
+}
+
+/** The families whose members `node` reaches without a constructor's name: off a chain, a pattern or a `with` object. */
+function familiesReached(node: ts.Node): readonly RealmFamily[] {
+  const reachesRoot = deletesRootConversion(node) || namesInheritedGlobal(node);
+  return [
+    ...(reachesRoot ? (["object"] as const) : []),
+    ...rootFamiliesTaken(node),
+    ...(asksArrayUnscopables(node) ? (["symbol"] as const) : []),
+  ];
+}
+
 /** Whether evaluating `node` makes a function value. */
 const makesFunction = (node: ts.Node): boolean =>
   mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
@@ -814,10 +831,7 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || isWrittenObject(node as ts.Identifier);
     }
-    const written = writtenFamily(node, globals);
-    if (written !== undefined) realmFamilies.add(written);
-    // A written "function" is a global function read as a value.
-    if (written === "function" || readsHeldGlobalFunction(node, globals)) realmFamilies.add("globalFunction");
+    for (const family of writtenFamilies(node, globals)) realmFamilies.add(family);
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
       syncGenerators ||= isSyncGeneratorFunction(node);
@@ -844,15 +858,13 @@ export function programObjects(
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
-    if (deletesRootConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
-    for (const family of rootFamiliesTaken(node)) realmFamilies.add(family);
+    for (const family of familiesReached(node)) realmFamilies.add(family);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     functionPrototypes.note(node, objectStatic, use === "value" ? ctor : undefined);
     setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
     for (const name of wellKnownSymbolsRead(node)) symbolKeys.add(name);
-    if (asksArrayUnscopables(node)) realmFamilies.add("symbol");
     iteratorKey ||= spreadCall || symbolKeys.has("iterator");
     namesSymbol ||= namesSymbolValue(node, isolatedSymbolBinding);
     globalObject ||= readsGlobalObject(node, globals, topLevelThis, readsScriptProperty);
