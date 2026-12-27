@@ -45,7 +45,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { appliedOperator, isToNumericOperator, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
+import { isToNumericBinary, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
@@ -69,6 +69,7 @@ import {
 } from "./source-dynamic-locals.js";
 import { loweringTrace } from "../lowering/lowering-trace.js";
 import { memberIsRealms, prototypeRoutes } from "../realm/pristine-prototypes.js";
+import { sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
@@ -99,14 +100,16 @@ interface StringMethodFacts {
   readonly memberIsRealms: (name: string) => boolean;
 }
 
+/** (#10092) `freezesBuiltIns`: only the libraries among the sources run before the realm's objects are frozen. */
 const stringMethodFacts = (
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   dynamicCarrier: boolean,
+  freezesBuiltIns: boolean,
 ): StringMethodFacts => ({
   stringMethodsArePristine: () => {
     if (!dynamicCarrier) return false;
-    const routes = prototypeRoutes("String", sourceFiles, isNumber);
+    const routes = prototypeRoutes("String", freezesBuiltIns ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber);
     loweringTrace.changesStringMethods(routes);
     return routes.length === 0;
   },
@@ -161,6 +164,8 @@ interface ProgramKnowledge {
   readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
   /** The native async family resumes each frame with the value's own type. */
   readonly awaitsTyped?: boolean;
+  /** (#9262) The realm's built-ins are frozen before the program's own code runs. */
+  readonly freezesBuiltIns?: boolean;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
@@ -170,7 +175,7 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts, awaitsTyped }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, awaitsTyped, freezesBuiltIns = false }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -404,9 +409,7 @@ function provenanceWith(
   // (#8378) A numeric operator answers a BigInt where its operands may be one; any other operator's answer is what the
   // checker types it.
   const operatorCarries = (node: ts.BinaryExpression): boolean =>
-    isToNumericOperator(appliedOperator(node.operatorToken.kind))
-      ? mayAnswerBigInt(node.left, node.right)
-      : typedDynamic(node);
+    isToNumericBinary(node) ? mayAnswerBigInt(node.left, node.right) : typedDynamic(node);
   const carries: Carries = (expression) => walk(expression, "may-carry");
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
@@ -460,7 +463,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
+    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, freezesBuiltIns),
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     ...objectAccess,

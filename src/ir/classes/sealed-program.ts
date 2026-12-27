@@ -119,7 +119,7 @@ export function wholeProgram(
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
-  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "policy">,
+  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "policy" | "tellLinearOnlyStep">,
   exports: ModuleExports,
 ): ProgramObjectFacts {
   const { checker, policy } = input;
@@ -136,6 +136,7 @@ export function programObjectFacts(
   };
   if (!known.hasLayouts) return uses;
   const facts = sealedFacts(known.types);
+  if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,

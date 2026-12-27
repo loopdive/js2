@@ -94,7 +94,7 @@ export function forClauses(
   forEach(body, iterable, (value) => {
     const names = new Set(clauses.flatMap((each) => namesIn(each.target)));
     body.withOwnNames(names, target, () => {
-      body.ownership.within(() => store(body, target, value, true), value);
+      body.ownership.within(() => store(body, target, value, true), body.ownership.take([value]));
       when(body, conditions, () => (inner.length ? forClauses(body, inner, lower) : body.ownership.within(lower)));
     });
   });

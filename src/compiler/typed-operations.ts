@@ -81,7 +81,8 @@ function logicalOperands(node: ts.BinaryExpression): ts.Expression[] | undefined
   return orNone(asked);
 }
 
-function isTested(node: ts.Expression): boolean {
+/** The expression, or one that it is part of, is only asked for whether it is true. */
+export function isTested(node: ts.Expression): boolean {
   const { parent } = node;
   if (ts.isParenthesizedExpression(parent)) return isTested(parent);
   if (isLogical(parent)) return parent.left === node || isTested(parent);
