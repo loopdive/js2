@@ -54,6 +54,8 @@ kinds outside the table, except the one that says which kinds have no rule beyon
 - 552 lines less in `src/` (539 added, 1,091 removed), comments included.
 - The test has tables of its own. Of 27 rows made wrong on purpose it finds 24. The other three change nothing: which
   backend has a constant, and what becomes of the operands of an operator, depends on the constant and the operator.
+- A text that the builder refuses for want of a scope no longer uses up a value number; `issue-3525-source-map-builder-scopes`
+  expects that now.
 - `issue-9373` was red on main in 11 cases, because operators had been added and its lists had not. They have them now.
 
 ## Review (fresh context, 2026-12-27)
