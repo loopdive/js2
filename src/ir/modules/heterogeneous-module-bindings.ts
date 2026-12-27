@@ -6,7 +6,7 @@
  * This lives beside the IR module-binding resolver because both sides of the
  * compile-once boundary must consume the same verdict:
  *
- * - direct codegen allocates the legacy `__mod_*` slot as `externref`;
+ * - the allocation makes the `__mod_*` slot an `externref`;
  * - IR selection must not claim that slot as an `f64`/`i32` binding while its
  *   dynamic read/write coercions remain outside the admitted module surface.
  *

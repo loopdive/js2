@@ -21,33 +21,10 @@
  * the catastrophic cases below carry a backreference.
  */
 import { describe, expect, it } from "vitest";
-import { compilePattern } from "../src/regexp-compiler/compile.js";
-import { parseFlags } from "../src/regexp-compiler/bytecode.js";
-import { search } from "../src/codegen/regex/vm.js";
 import { REGEX_STEP_CAP } from "../src/runtime/contracts/regexp-bytecode.js";
 import { compile } from "../src/index.js";
 
 describe("#2091 reference VM throws on step-cap exhaustion", () => {
-  it("catastrophic backtracking throws RangeError (not a silent null no-match)", () => {
-    // `(a+)+\1b` over an all-`a` subject with no trailing `b` is exponential
-    // backtracking that the linear PikeVM cannot take over (backreference).
-    const c = compilePattern("(a+)+\\1b", parseFlags(""));
-    const subject = "a".repeat(40);
-    expect(() => search(c.prog, c.classTable, c.nGroups, subject, 0, false)).toThrow(RangeError);
-  });
-
-  it("a normal match does NOT throw and returns the match span", () => {
-    const c = compilePattern("a(b+)c", parseFlags(""));
-    const m = search(c.prog, c.classTable, c.nGroups, "abbbc", 0, false);
-    expect(m).not.toBeNull();
-    expect([m![0], m![1]]).toEqual([0, 5]);
-  });
-
-  it("a normal no-match returns null (NOT a throw — cap untouched)", () => {
-    const c = compilePattern("xyz", parseFlags(""));
-    expect(search(c.prog, c.classTable, c.nGroups, "abcabc", 0, false)).toBeNull();
-  });
-
   it("the cap constant is the single source of truth (exported, 1M)", () => {
     expect(REGEX_STEP_CAP).toBe(1_000_000);
   });

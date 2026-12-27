@@ -52,26 +52,6 @@ export function regExpMatchUseAdmitted(use: ts.Expression, classify: ClassifyPri
   return readsCarrier(consumer);
 }
 
-/**
- * True when the dynamic value of `read` (a served field of a match result)
- * goes where it lowers: a consumer that reads the carrier, an argument of a
- * call that boxes its arguments (a function-object member call such as
- * `assert.sameValue(m[1], …)`), or a further `.length` read. Anywhere else (a
- * `return`, a typed local, `Math.max`, a string method) the builder expects
- * the number or string the checker names.
- */
-export function regExpMatchReadValueAdmitted(
-  read: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-  boxesArguments: (call: ts.CallExpression) => boolean,
-): boolean {
-  const value = outermostParenthesized(read);
-  const consumer = value.parent;
-  if (ts.isPropertyAccessExpression(consumer) && consumer.expression === value)
-    return consumer.name.text === "length" && regExpMatchReadValueAdmitted(consumer, boxesArguments);
-  if (ts.isCallExpression(consumer)) return consumer.expression !== value && boxesArguments(consumer);
-  return readsCarrier(consumer);
-}
-
 /** `===`, `!==`, the dynamic `+` and `typeof` read the carrier itself. */
 function readsCarrier(consumer: ts.Node): boolean {
   return (

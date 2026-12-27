@@ -56,11 +56,6 @@ import { isAsyncFunction, isGeneratorFunction } from "../async/generator-selecti
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
-/** Collect every identifier a binding pattern binds, at any depth, into `names`. */
-export function collectBindingPatternNames(pattern: ts.BindingPattern, names: Set<string>): void {
-  for (const name of collectPatternBindingNames(pattern)) names.add(name);
-}
-
 /**
  * #1452 — Walk a binding pattern (array / object / nested / rest) and yield
  * every identifier name that the pattern binds. `{a: y}` introduces `y`,
@@ -491,7 +486,11 @@ const headBinds = (fn: ts.SignatureDeclaration, name: string): boolean =>
   (ts.isFunctionExpression(fn) && fn.name?.text === name) ||
   fn.parameters.some((parameter) => [...collectPatternBindingNames(parameter.name)].includes(name));
 
-/** Names that could bind a reference between this call site and the shared script environment. */
+/** Names that could bind a reference between this call site and the global environment; a module's own are among them. */
+export const namesBeforeGlobal = (site: ts.Node, file = site.getSourceFile()): ReadonlySet<string> =>
+  ts.isExternalModule(file) ? new Set([...namesBeforeScript(site), ...scopeNames(file)]) : namesBeforeScript(site);
+
+/** Names that could bind a reference between this call site and the top level of its file. */
 export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
   const names = new Set<string>();
   for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
@@ -1040,15 +1039,6 @@ export function argumentsLengthReceiver(access: ts.Node): ts.Identifier | undefi
   if (ts.isPropertyAccessExpression(access)) return access.name.text === "length" ? receiver : undefined;
   const key = access.argumentExpression;
   return ts.isStringLiteralLike(key) && key.text === "length" ? receiver : undefined;
-}
-
-/** A literal length read that selection can supply from this function's entry count. */
-export function readsArgumentsEntryLength(access: ts.Expression, owner: ts.SignatureDeclaration | null): boolean {
-  if (owner === null || (ts.isElementAccessExpression(access) && access.questionDotToken)) return false;
-  const receiver = argumentsLengthReceiver(access);
-  return (
-    receiver !== undefined && argumentsObjectOwner(receiver) === owner && ownArgumentsObjectUse(owner) === "length"
-  );
 }
 
 /** Whether a `with` statement of `fn` holds `node`, so that its object may bind the name first. */

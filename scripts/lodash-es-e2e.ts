@@ -6,9 +6,8 @@
  *
  * Usage: npx tsx scripts/lodash-es-e2e.ts
  */
-import "./lib/direct-path.mjs";
 import { compile, compileProject } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
+import { buildImports, wrapCompiledExports } from "../src/runtime.ts";
 import { readFileSync } from "fs";
 import path from "path";
 
@@ -125,7 +124,7 @@ for (const tc of cases) {
     continue;
   }
 
-  const exports = instance.exports as Record<string, Function>;
+  const exports = wrapCompiledExports(result, instance) as Record<string, Function>;
 
   for (const t of tc.tests) {
     const fn = exports[t.exportName];

@@ -178,20 +178,6 @@ export function isArgumentsOrEval(node: ts.Node): string | null {
   return null;
 }
 
-/**
- * Check if an expression is a "simple assignment target" per ES spec.
- * Only identifiers and property accesses are valid assignment targets.
- */
-export function isSimpleAssignmentTarget(node: ts.Node): boolean {
-  if (ts.isIdentifier(node)) return true;
-  if (ts.isPropertyAccessExpression(node)) return true;
-  if (ts.isElementAccessExpression(node)) return true;
-  if (ts.isParenthesizedExpression(node)) {
-    return isSimpleAssignmentTarget(node.expression);
-  }
-  return false;
-}
-
 /** Collect binding names and report duplicates. */
 export function collectBindingNamesWithDuplicateCheck(
   name: ts.BindingName,

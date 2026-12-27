@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 async function watFor(source: string, target: "standalone" | "wasi"): Promise<string> {
   const result = await compile(source, {
@@ -539,6 +540,7 @@ describe("#5349 round 3 — every site that relied on the two byte vecs being ON
     const noop = (): number => 0;
     const imports = {
       wasi_snapshot_preview1: {
+        ...buildWasiPolyfill(),
         fd_write: (_fd: number, iovs: number, n: number, nwritten: number): number => {
           const view = new DataView(cell.memory!.buffer);
           const bytes = new Uint8Array(cell.memory!.buffer);
@@ -798,6 +800,7 @@ async function runWasiNoIo(body: string): Promise<unknown> {
   const noop = (): number => 0;
   const imports = {
     wasi_snapshot_preview1: {
+      ...buildWasiPolyfill(),
       fd_write: noop,
       proc_exit: (code: number): never => {
         throw new Error(`exit ${code}`);

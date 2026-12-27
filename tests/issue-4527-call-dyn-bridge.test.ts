@@ -281,8 +281,7 @@ describe("issue #4527: cross-module dynamic callback invocation", () => {
     expect(w.t()).toBe("object|object|array");
   });
 
-  // standalone gap #8076: cross-module dynamic callable values lose identity, `this` or fields
-  it.fails("calls a host builtin extracted through object destructuring", async () => {
+  it("calls a host builtin extracted through object destructuring", async () => {
     const w = await run(
       {
         "./main.ts": `
@@ -465,8 +464,7 @@ describe("issue #4527: cross-module dynamic callback invocation", () => {
     expect(w.t()).toBe(1);
   });
 
-  // standalone gap #8076: cross-module dynamic callable values lose identity, `this` or fields
-  it.fails("keeps a host prototype result through an untyped wrapper", async () => {
+  it("keeps a host prototype result through an untyped wrapper", async () => {
     const w = await run(
       {
         "./main.js": `
@@ -688,8 +686,7 @@ describe("issue #4527: cross-module dynamic callback invocation", () => {
     expect(w.t()).toBe("foo|bar");
   });
 
-  // standalone gap #8076: cross-module dynamic callable values lose identity, `this` or fields
-  it.fails("preserves named properties across a JSDoc Array parameter", async () => {
+  it("preserves named properties across a JSDoc Array parameter", async () => {
     const w = await run(
       {
         "./main.js": `
@@ -736,8 +733,7 @@ describe("issue #4527: cross-module dynamic callback invocation", () => {
     expect(w.t()).toBe(102);
   });
 
-  // standalone gap #8076: cross-module dynamic callable values lose identity, `this` or fields
-  it.fails("preserves this for a rest function extracted from an object", async () => {
+  it("preserves this for a rest function extracted from an object", async () => {
     const w = await run(
       {
         "./utils.js": `
@@ -760,8 +756,7 @@ describe("issue #4527: cross-module dynamic callback invocation", () => {
     expect(w.t()).toBe(102);
   });
 
-  // standalone gap #8076: cross-module dynamic callable values lose identity, `this` or fields
-  it.fails("calls an imported object shorthand function during module initialization", async () => {
+  it("calls an imported object shorthand function during module initialization", async () => {
     const w = await run(
       {
         "./utils.mjs": `
@@ -793,8 +788,7 @@ describe("issue #4527: cross-module dynamic callback invocation", () => {
     expect(w.t()).toBe("delete|get|");
   });
 
-  // standalone gap #8076: cross-module dynamic callable values lose identity, `this` or fields
-  it.fails("calls a function selected from a local strategy table", async () => {
+  it("calls a function selected from a local strategy table", async () => {
     const w = await run(
       {
         "./utils.js": `

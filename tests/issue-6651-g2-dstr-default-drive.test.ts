@@ -13,6 +13,7 @@
  * Two are guards green on both sides (NamedEvaluation of anonymous function
  * defaults, a `null` slot that must not take the default).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -31,15 +32,13 @@ async function run(source: string, standalone: boolean): Promise<number> {
       WebAssembly.Module.imports(module).map((e) => `${e.module}::${e.name}`),
       "the lazy destructuring drive must not add a host import",
     ).toEqual([]);
-    const instance = await WebAssembly.instantiate(module, {});
-    const exports = instance.exports as Record<string, () => number>;
+    const instance = await WebAssembly.instantiate(module, result.importObject);
+    const exports = wrapCompiledExports(result, instance) as Record<string, () => number>;
     exports.__module_init?.();
     return exports.test!();
   }
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { __setInstance?: (v: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  const exports = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => number>;
   exports.__module_init?.();
   return exports.test!();
 }

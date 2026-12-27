@@ -8,6 +8,7 @@
 // an unguarded call throws TypeError after its arguments are evaluated.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function run(source: string) {
   const result = await compile(source, {
@@ -25,9 +26,21 @@ async function run(source: string) {
 }
 
 describe("#1472 — `Error.captureStackTrace(...)` under --target standalone", () => {
-  it("tailwindcss's guarded CssSyntaxError constructor compiles host-free and runs", async () => {
+  it("control: a user-declared `Error` binding keeps its own captureStackTrace", async () => {
     const exports = await run(`
-class CssSyntaxError extends Error {
+var Error = { captureStackTrace: function (o) { o.tagged = 7; } };
+/** @returns {number} */
+export function test() { var o = {}; Error.captureStackTrace(o); return o.tagged; }
+`);
+    expect(exports.test()).toBe(7);
+  });
+});
+
+describe("#1472 `Error.captureStackTrace(...)` under --target standalone", () => {
+  itAnswersAsNode([
+    [
+      "tailwindcss's guarded CssSyntaxError constructor compiles host-free and runs",
+      `class CssSyntaxError extends Error {
   constructor(m) {
     super(m);
     this.name = "CssSyntaxError";
@@ -42,15 +55,12 @@ export function guarded() {
   } catch (e) { return 3; }
 }
 /** @returns {number} */
-export function absent() { return typeof Error.captureStackTrace === "undefined" ? 1 : 0; }
-`);
-    expect(exports.guarded()).toBe(1);
-    expect(exports.absent()).toBe(1);
-  });
-
-  it("an unguarded call throws TypeError after evaluating its arguments", async () => {
-    const exports = await run(`
-/** @returns {number} */
+export function absent() { return typeof Error.captureStackTrace === "undefined" ? 1 : 0; }`,
+      { guarded: [], absent: [] },
+    ],
+    [
+      "an unguarded call throws TypeError after evaluating its arguments",
+      `/** @returns {number} */
 export function direct() {
   var n = 0;
   try { Error.captureStackTrace({}, n++); return 10; }
@@ -60,18 +70,8 @@ export function direct() {
 export function subclassCtor() {
   try { RangeError.captureStackTrace({}); return 10; }
   catch (e) { return e instanceof TypeError ? 1 : 2; }
-}
-`);
-    expect(exports.direct()).toBe(1);
-    expect(exports.subclassCtor()).toBe(1);
-  });
-
-  it("control: a user-declared `Error` binding keeps its own captureStackTrace", async () => {
-    const exports = await run(`
-var Error = { captureStackTrace: function (o) { o.tagged = 7; } };
-/** @returns {number} */
-export function test() { var o = {}; Error.captureStackTrace(o); return o.tagged; }
-`);
-    expect(exports.test()).toBe(7);
-  });
+}`,
+      { direct: [], subclassCtor: [] },
+    ],
+  ]);
 });

@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 import { REPO_ROOT } from "./helpers/repo-paths.js";
 
 const ANALYTICS_PATH = join(REPO_ROOT, "website", "dashboard", "analytics.ts");
@@ -84,7 +84,7 @@ describe("#1296 Tier 1 — website/dashboard/analytics.ts compiles and aggregate
     const built = buildImports(r.imports, undefined, r.stringPool);
     const { instance } = await WebAssembly.instantiate(r.binary, built);
     if (built.setExports) built.setExports(instance.exports as Record<string, Function>);
-    exp = instance.exports as Record<string, () => number>;
+    exp = wrapCompiledExports(r, instance) as Record<string, () => number>;
   });
 
   it("compiles to a non-trivial Wasm module and exports every kernel", () => {

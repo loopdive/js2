@@ -355,14 +355,3 @@ export function nativeDescriptorStringWrapperType(
 ): number | undefined {
   return requireOwner(tx, pack).stringOwn?.dependencies.layouts.types.String.typeIndex;
 }
-
-/** A completed ordinary-only owner cannot attest String virtual compatibility. */
-export function requireCompletedNativeStringDefinitions(
-  tx: PhysicalModuleReservations,
-  pack: NativeObjectDescriptorReservations,
-  expectedDependencies: NativeObjectDescriptorDependencies,
-): NativeObjectDescriptorReservations {
-  const owner = requireOwner(tx, pack);
-  if (!owner.stringOwn) fail("no issued String descriptor selection");
-  return requireCompletedNativeObjectDescriptors(tx, pack, expectedDependencies);
-}
