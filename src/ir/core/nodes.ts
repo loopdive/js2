@@ -2151,6 +2151,8 @@ export interface IrFunction extends IrFunctionIdentity {
   readonly properTail?: true;
   /** (#8781) The parameter whose built-in's [[Realm]] this function runs in (`lifted-helper-function.ts`). */
   readonly realmOfParameter?: number;
+  /** (#10001) It asks for a rare case at many places: copies of it cost more than its calls (`passes/inline-small.ts`). */
+  readonly isForRareCase?: true;
 }
 
 // ---------------------------------------------------------------------------
