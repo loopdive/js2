@@ -93,7 +93,7 @@ export function createSignatureWrapperShape<P>(name: string, parent: P) {
     closureArityField(),
     closureBagField(),
   ];
-  return { kind: "struct" as const, name, fields, parent };
+  return { kind: "struct" as const, name, fields, parent, role: "js-object" as const };
 }
 
 export function createBuiltinFunctionMetadataShape<N, P>(name: N, parent: P) {

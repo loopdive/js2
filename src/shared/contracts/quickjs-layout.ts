@@ -11,6 +11,8 @@ export const JS_TAG = Object.freeze({
   STRING_ROPE: -6,
   /** `JS_TAG_MODULE` is engine-internal: no JavaScript value carries it. */
   MODULE: -3,
+  /** A JS object address in the allocating heap. Crossing heaps still requires an owned handle. */
+  OBJECT: -1,
   INT: 0,
   BOOL: 1,
   NULL: 2,

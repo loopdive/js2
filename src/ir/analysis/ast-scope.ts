@@ -46,6 +46,7 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { outermostTransparent } from "../../shared/transparent-expressions.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
@@ -692,6 +693,8 @@ interface ArgumentsUsePlan {
   extras: ReadonlySet<number>;
   /** (#7717) Some read's key is evaluated at run time. */
   computedReads: boolean;
+  /** A nested declaration only reads its length and positions known to be present. */
+  boundedReads: boolean;
   /** (#8269) A `var` declarator, a plain `=` or a pattern names the binding itself (`argumentsBindingWrite`). */
   rebinds: boolean;
   /** (#8900) An arrow names the object. */
@@ -717,8 +720,8 @@ export const hasClassArgumentsFrame = (fn: ts.Node): boolean => hasArgumentsFram
 
 /**
  * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, (#8900) one in an
- * arrow, which captures the object, or for a declaration nested in a function or a block (lifted as a closure, which
- * builds no frame) any use.
+ * arrow, which captures the object, or for a declaration nested in a function or block any use. Its closure entry
+ * can replace the object with a frame once strictness and the entry bindings are known (#9874).
  */
 export function needsArgumentsObject(fn: ts.SignatureDeclaration): boolean {
   const { use, inArrow } = argumentsUsePlan(fn);
@@ -811,6 +814,56 @@ export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObj
   return argumentsUsePlan(fn).use;
 }
 
+/** If a conjunction is true, each conjunct is true. Only a count of the same invocation proves presence. */
+function provesPosition(condition: ts.Expression, fn: ts.SignatureDeclaration, index: number): boolean {
+  const test = skipOuterExpressions(condition);
+  if (!ts.isBinaryExpression(test)) return false;
+  const { left, operatorToken, right } = test;
+  if (operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+    return provesPosition(left, fn, index) || provesPosition(right, fn, index);
+  const greater = operatorToken.kind === ts.SyntaxKind.GreaterThanToken;
+  if (!greater && operatorToken.kind !== ts.SyntaxKind.LessThanToken) return false;
+  const bound = skipOuterExpressions(greater ? right : left);
+  if (!ts.isNumericLiteral(bound) || !(Number(bound.text) >= index)) return false;
+  const receiver = argumentsLengthReceiver(skipOuterExpressions(greater ? left : right));
+  return receiver !== undefined && argumentsObjectOwner(receiver) === fn;
+}
+
+function usesArgumentsReceiver(target: ts.Expression): boolean {
+  const parent = target.parent;
+  return (
+    (ts.isCallExpression(parent) && parent.expression === target) ||
+    (ts.isTaggedTemplateExpression(parent) && parent.tag === target)
+  );
+}
+
+/** Optional chains need the base object. Type wrappers can conceal a call or assignment. */
+function plainArgumentRead(access: ts.Node): boolean {
+  if (!(ts.isElementAccessExpression(access) || ts.isPropertyAccessExpression(access)) || access.questionDotToken)
+    return false;
+  const target = outermostParenthesized(access);
+  return outermostTransparent(target) === target && !usesArgumentsReceiver(target);
+}
+
+/** Missing positions can have inherited getters which receive and can retain the real arguments object. */
+function guardedPosition(access: ts.Node, fn: ts.SignatureDeclaration, index: number): boolean {
+  for (let child = access; child !== fn; child = child.parent) {
+    const parent = child.parent;
+    if (
+      ts.isBinaryExpression(parent) &&
+      parent.right === child &&
+      parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+      provesPosition(parent.left, fn, index)
+    )
+      return true;
+    if (ts.isConditionalExpression(parent) && parent.whenTrue === child && provesPosition(parent.condition, fn, index))
+      return true;
+    if (ts.isIfStatement(parent) && parent.thenStatement === child && provesPosition(parent.expression, fn, index))
+      return true;
+  }
+  return false;
+}
+
 /**
  * (#7562) Classify uses of the implicit arguments object in the parameters, body and nested arrows. A length
  * read can use the entry count only if no initializer or write may replace the binding or change its length.
@@ -821,6 +874,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   let use: ArgumentsObjectUse = "none";
   let initializesArguments = false;
   let computedReads = false;
+  let bounded = fn.parent !== undefined && isNestedDeclaration(fn);
   let rebinds = false;
   let inArrow = false;
   const writes = new Set<number>();
@@ -855,9 +909,12 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
           (deleted ? deletes : writes).add(index);
           use = "indexed";
         } else if (occurrenceIsWriteTarget(access, false)) use = "other";
-        else if (argumentsLengthReceiver(access) === node) use = use === "none" ? "length" : use;
-        else if (index !== undefined || (key === "computed" && !deleted)) {
+        else if (argumentsLengthReceiver(access) === node) {
+          bounded &&= plainArgumentRead(access);
+          use = use === "none" ? "length" : use;
+        } else if (index !== undefined || (key === "computed" && !deleted)) {
           computedReads ||= key === "computed";
+          bounded &&= index !== undefined && plainArgumentRead(access) && guardedPosition(access, fn, index);
           use = "indexed";
         } else use = "other";
       }
@@ -869,8 +926,8 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   forEachChild(fn, (child) => visit(child, false));
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
   // parameter; (#8229) a class member's frame maps none and keeps the written position to itself. A nested declaration
-  // is lifted as a closure that builds no arguments frame, so no indexed read in it is served. Its literal reads stay
-  // "indexed" as before #7717 (a caller's over-arity call is planned, the read aborts its body); a computed read keeps
+  // can use the entry frame only for bounded reads (#9874). Its literal reads stay "indexed" so the caller plans
+  // for over-arity calls. A computed read keeps
   // the "other" it had before, the caller-side refusal and abort reason. Either symmetric rule would change existing
   // Prepared output for a shape this issue does not serve.
   const mutates = writes.size + deletes.size > 0;
@@ -882,7 +939,17 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   // (#8900) Such a body runs in a frame, which carries its entry's values, not its slots.
   if ((isAsyncFunction(fn) || isGeneratorFunction(fn)) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
-  const plan = { use, writes, deletes, extras, computedReads, rebinds, inArrow };
+  const boundedReads =
+    bounded &&
+    use !== "none" &&
+    use !== "other" &&
+    !mutates &&
+    !rebinds &&
+    !inArrow &&
+    !isAsyncFunction(fn) &&
+    !isGeneratorFunction(fn) &&
+    isSimpleParameterList(fn.parameters);
+  const plan = { use, writes, deletes, extras, computedReads, rebinds, inArrow, boundedReads };
   argumentsObjectUses.set(fn, plan);
   return plan;
 }
@@ -923,13 +990,7 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
     access.expression.text !== "arguments"
   )
     return undefined;
-  const target = outermostParenthesized(access);
-  const user = target.parent;
-  if (
-    (ts.isCallExpression(user) && user.expression === target) ||
-    (ts.isTaggedTemplateExpression(user) && user.tag === target)
-  )
-    return undefined;
+  if (usesArgumentsReceiver(outermostParenthesized(access))) return undefined;
   for (let parent = access.parent; parent !== fn; parent = parent.parent)
     if (isFunctionScopeBoundary(parent) || ts.isSourceFile(parent)) return undefined;
   if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken)) return undefined;

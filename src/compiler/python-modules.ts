@@ -23,8 +23,10 @@ interface WithPythonModules<Program> {
 /** `import "./stats.py"` finds the module under this name, as every import finds a file by its name without the type. */
 const facadeName = (name: string): string => (isPythonFile(name) ? `${name}.ts` : name);
 
+const moduleNameOf = (file: string): string => file.replace(/^.*\/|\.py$/g, "");
+
 /** The frontend loads only for a program with a Python file. */
-export async function withPythonModules<Program extends ProgramFiles>(
+export async function withPythonModules<Program extends ProgramFiles & { readonly entry: string }>(
   program: Program,
 ): Promise<WithPythonModules<Program>> {
   const names = Object.keys(program.files).filter(isPythonFile);
@@ -44,7 +46,12 @@ export async function withPythonModules<Program extends ProgramFiles>(
       continue;
     }
     try {
-      const module = importedPython(files[file]!, (statement) => importedFile(statement, file, program));
+      const isEntry = normalizeMultiFileName(file) === normalizeMultiFileName(program.entry);
+      const module = importedPython(
+        files[file]!,
+        (statement) => importedFile(statement, file, program),
+        isEntry ? undefined : moduleNameOf(file),
+      );
       delete files[file];
       files[facadeName(file)] = module.facade;
       modules.push({ fileName: normalizeMultiFileName(facadeName(file)).replace(/ts$/, "js"), module });
@@ -54,8 +61,9 @@ export async function withPythonModules<Program extends ProgramFiles>(
     }
   }
   const { resolutions } = program;
+  const entry = facadeName(program.entry);
   return {
-    program: { ...program, files, ...(resolutions && { resolutions: facadeResolutions(resolutions) }) },
+    program: { ...program, entry, files, ...(resolutions && { resolutions: facadeResolutions(resolutions) }) },
     failures,
     joinSources: (sources) => modules.reduce((joined, { module, fileName }) => module.join(joined, fileName), sources),
   };
