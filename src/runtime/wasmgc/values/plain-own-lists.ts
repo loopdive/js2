@@ -4,7 +4,8 @@
  * `js.object.try-own-entries` that of `Object.entries`, a new array of key and value each, for a plain object that lost
  * no property and holds only enumerable data properties whose keys are names. Reading those runs no code, and the number
  * an entry was created by is the place of its value. Anything else answers null before any change, and the specified
- * steps run (`dynamic-copy-properties.ts`).
+ * steps run (`dynamic-copy-properties.ts`). (#10078) A list of the keys, for `Object.keys`, admits getters too, because it
+ * reads no value.
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -12,6 +13,7 @@ import { adoptElements, type Definition, type DenseArrayTypes } from "./dense-ar
 import {
   f64Const,
   i32Const as n,
+  ifEmpty,
   localGet as get,
   localSet as set,
   localSlotTable,
@@ -20,7 +22,6 @@ import {
   objectNull,
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { orNull } from "./one-step-access-bodies.js";
 import {
   admitPlainObject,
   eachEntry,
@@ -30,12 +31,13 @@ import {
   passedObject,
   type PlainObjectOperands,
   refuseUnlessData,
+  refuseUnlessEnumerable,
   refuseUnlessName,
   SCAN_DEPTH,
   scanSlots,
 } from "./plain-own-entries.js";
 
-export type OwnElements = "values" | "entries";
+export type OwnElements = "keys" | "values" | "entries";
 
 type ArrayMaker = { readonly createArray: FuncHandle; readonly dense: DenseArrayTypes };
 
@@ -54,7 +56,7 @@ const makeArray = (
 
 /**
  * `(object) -> elements or null`: what is listed, in a new sequence. A program with compact records puts the answer
- * for the values of these in front (`compact-record-values.ts`).
+ * for the keys and the values of these in front (`compact-record-lists.ts`).
  */
 export function buildPlainOwnElements(d: PlainObjectOperands & ArrayMaker, listed: OwnElements): Definition {
   const elementsTypeIdx = d.dense.elementsTypeIdx;
@@ -65,7 +67,7 @@ export function buildPlainOwnElements(d: PlainObjectOperands & ArrayMaker, liste
     array: { name: "array", type: { kind: "externref" } },
   });
   const { owner, elements, array, pair } = at;
-  const makePair: NeutralInstr[] = [
+  const makePair = (): NeutralInstr[] => [
     n(2),
     { op: "sequence.new_default", type: elementsTypeIdx },
     set(pair),
@@ -77,6 +79,11 @@ export function buildPlainOwnElements(d: PlainObjectOperands & ArrayMaker, liste
     ]),
     ...makeArray(d, { array, elements: pair }, [n(2)]),
   ];
+  const { admit, element } = {
+    keys: { admit: refuseUnlessEnumerable, element: () => entryValue(d, at, PROP_ENTRY_FIELD.key) },
+    values: { admit: refuseUnlessData, element: () => entryValue(d, at, PROP_ENTRY_FIELD.value) },
+    entries: { admit: refuseUnlessData, element: makePair },
+  }[listed];
   return {
     locals,
     body: [
@@ -94,11 +101,11 @@ export function buildPlainOwnElements(d: PlainObjectOperands & ArrayMaker, liste
           { op: "sequence.new_default", type: elementsTypeIdx },
           set(elements),
           ...eachEntry(d, at, owner, [
-            ...refuseUnlessData(d, at, SCAN_DEPTH),
+            ...admit(d, at, SCAN_DEPTH),
             ...refuseUnlessName(d, at, SCAN_DEPTH),
             get(elements),
             ...entryField(d, at, PROP_ENTRY_FIELD.seq),
-            ...(listed === "values" ? entryValue(d, at, PROP_ENTRY_FIELD.value) : makePair),
+            ...element(),
             { op: "sequence.set", type: elementsTypeIdx },
           ]),
           get(elements),
@@ -110,21 +117,26 @@ export function buildPlainOwnElements(d: PlainObjectOperands & ArrayMaker, liste
   };
 }
 
-/** The list over the elements that `ownElements` answers. */
-export function buildPlainOwnList(d: ArrayMaker, ownElements: FuncHandle): Definition {
-  const { locals, at } = localSlotTable(1, {
+/** The list over the elements that `ownElements` answers. Where it answers none, `otherwise` runs, by default null. */
+export function buildPlainOwnList(
+  d: ArrayMaker,
+  ownElements: FuncHandle,
+  otherwise: Definition = { locals: [], body: [{ op: "value.null" }] },
+): Definition {
+  const { locals, at } = localSlotTable(1 + otherwise.locals.length, {
     elements: { name: "elements", type: nullableRef(d.dense.elementsTypeIdx) },
     array: { name: "array", type: { kind: "externref" } },
   });
   return {
-    locals,
-    body: orNull([
+    locals: [...otherwise.locals, ...locals],
+    body: [
       ...passedObject(0),
       { op: "call", funcIdx: ownElements },
       tee(at.elements),
       { op: "object.is_null" },
-      { op: "br_if", depth: 0 },
-      ...makeArray(d, at, [get(at.elements), { op: "sequence.length" }]),
-    ]),
+      { op: "i32.eqz" },
+      ifEmpty<NeutralInstr>([...makeArray(d, at, [get(at.elements), { op: "sequence.length" }]), { op: "return" }]),
+      ...otherwise.body,
+    ],
   };
 }

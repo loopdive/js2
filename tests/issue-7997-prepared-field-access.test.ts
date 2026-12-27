@@ -110,7 +110,8 @@ const script = `
 
   function Tiny(n) { this.label = "fresh"; this.score = n; this.done = false; }
   function createTiny(n) { return new Tiny(n); }
-  function enumerate(o) { note(Object.keys(o).length); }
+  // Unlike Object.keys, this makes a property table of a compact record.
+  function enumerate(o) { note(Object.getOwnPropertyNames(o).length); }
   state = createTiny(21);
   note(score()); note(score()); state.score = 22; note(score());
   enumerate(state);
