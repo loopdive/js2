@@ -67,3 +67,10 @@ called), and a program on a library compiled ahead, which may change what the pr
 
 The first version also repaired the use count of a loop's condition value, which ran a getter twice. #9921 replaced that code
 and counts it right.
+
+### Found while landing
+
+A generator (or another iterator of the language) whose `next` or `return` the program replaces stopped the program:
+the whole-program analysis took the replacement for a function that nothing runs (#9943), and left its code out.
+`ProgramFlow.iterate` now follows such a step. Ten more ways to run one are in
+`tests/issue-9943-functions-that-never-run.test.ts`.
