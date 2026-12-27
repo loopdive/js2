@@ -16,6 +16,7 @@ import { readInstruction } from "../packed/buffer-writer.js";
 import { changeFunction, dropInstruction, renameEverywhere, rewriteInstructions } from "../packed/edits.js";
 import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { placesOf, type Places } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 
 const COPY = operation("coerce.to_externref");
@@ -58,24 +59,20 @@ class FunctionFacts {
   readonly #user: Int32Array;
   /** By value: whether a terminator uses it. */
   readonly #leaves: Uint8Array;
-  /** By instruction: its number in program order, and the first instruction of the buffer it stands in. */
-  readonly order: Int32Array;
-  readonly buffer: Int32Array;
+  readonly places: Places;
 
   constructor(readonly packed: PackedFunction) {
-    const { next, operands, result, uses, useCount } = packed;
+    const { operands, result, uses, useCount } = packed;
     this.#definition = new Int32Array(packed.valueRange).fill(NONE);
     this.#firstUse = new Int32Array(packed.valueRange).fill(NONE);
     this.#nextUse = new Int32Array(packed.operandCount);
     this.#user = new Int32Array(packed.operandCount);
     this.#leaves = new Uint8Array(packed.valueRange);
-    this.order = new Int32Array(packed.instrCount);
-    this.buffer = new Int32Array(packed.instrCount).fill(NONE);
-    const order = packed.inOrder();
+    this.places = placesOf(packed);
+    const { rows } = this.places;
     // Backwards, so that the first use comes first in the list of its value.
-    for (let at = order.length - 1; at >= 0; at--) {
-      const instr = order[at]!;
-      this.order[instr] = at;
+    for (let at = rows.length - 1; at >= 0; at--) {
+      const instr = rows[at]!;
       if (result[instr] !== NONE) this.#definition[result[instr]!] = instr;
       for (let use = uses[instr]! + useCount[instr]! - 1; use >= uses[instr]!; use--) {
         const value = operands[use]!;
@@ -84,10 +81,6 @@ class FunctionFacts {
         this.#firstUse[value] = use;
       }
     }
-    // The first instruction of a buffer comes before the others.
-    for (const first of order)
-      if (this.buffer[first] === NONE)
-        for (let instr = first; instr !== NONE; instr = next[instr]!) this.buffer[instr] = first;
     packed.forEachTerminatorUse((value) => (this.#leaves[value] = 1));
   }
 
@@ -133,12 +126,15 @@ function literalUses(creation: number, facts: FunctionFacts) {
 
 /** The fields are the definitions that precede every other use of the object. */
 function readLiteral(creation: number, facts: FunctionFacts): RecordLiteral {
-  const { packed } = facts;
+  const {
+    packed,
+    places: { order, buffer },
+  } = facts;
   const { holders, uses } = literalUses(creation, facts);
-  uses.sort((left, right) => facts.order[left]! - facts.order[right]!);
+  uses.sort((left, right) => order[left]! - order[right]!);
   const definitions = new Map<number, string>();
   for (const instr of uses) {
-    if (facts.buffer[instr] !== facts.buffer[creation]) break;
+    if (buffer[instr] !== buffer[creation]) break;
     if (calledIntrinsic(packed.sources[instr]!) !== "js.object.define-data") break;
     const name = facts.stringOf(packed.operandOf(instr, 1));
     if (name === undefined || !holders.has(packed.operandOf(instr, 0)) || holders.has(packed.operandOf(instr, 2)))
@@ -314,7 +310,10 @@ function bitConst(instr: IrInstr, value: number): IrInstr {
  * cannot call a setter. Nothing can see a partially built object on a throw.
  */
 function delayLiteral({ creation, definitions }: RecordLiteral, facts: FunctionFacts, rewrite: RecordRewrite): void {
-  const { packed, order } = facts;
+  const {
+    packed,
+    places: { order },
+  } = facts;
   const object = packed.result[creation]!;
   const rows = [...definitions.keys()];
   const last = rows.at(-1)!;
@@ -364,9 +363,8 @@ function replaceRecords(
   }
   if (rewrite.isEmpty) {
     // In nested buffers an early break or a caught throw could skip the new allocation site.
-    const roots = new Set(packed.blockFirst.subarray(0, packed.blockCount));
     for (const literal of pending)
-      if (roots.has(facts.buffer[literal.creation]!)) delayLiteral(literal, facts, rewrite);
+      if (facts.places.around[literal.creation] === NONE) delayLiteral(literal, facts, rewrite);
   }
   if (rewrite.isEmpty) return false;
   rewrite.apply();
