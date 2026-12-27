@@ -11,8 +11,7 @@
 import { type Lanes, sideBySideLoop, type SideBySideLoop } from "../analysis/side-by-side-loop.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { irVal } from "../core/types.js";
-import type { IrBinop, IrFunction, IrInstr, IrInstrForLoop, IrValueId } from "../nodes.js";
-import type { PackedFunction } from "../packed/packed-function.js";
+import type { IrBinop, IrFunction, IrInstr, IrInstrForLoop, IrType, IrValueId } from "../nodes.js";
 import { renameDirectOperands } from "./inline-small.js";
 import { groupIterations, groupLoop, IterationCopy } from "./iteration-groups.js";
 
@@ -31,10 +30,11 @@ const F64_LANES: Lanes = {
 };
 
 export function widenLoops(fn: IrFunction): IrFunction {
+  let types: ReadonlyMap<IrValueId, IrType> | undefined;
   return groupIterations(
     fn,
-    (loop, facts) => sideBySideLoop(loop, F64_LANES, facts, irValueTypes(fn)),
-    (loop, found, packed) => widen(loop, found, F64_LANES, packed),
+    (loop, facts) => sideBySideLoop(loop, F64_LANES, facts, (types ??= irValueTypes(fn))),
+    (loop, found, fresh) => widen(loop, found, F64_LANES, fresh),
   );
 }
 
@@ -43,11 +43,10 @@ function widen(
   loop: IrInstrForLoop,
   { counter, wide }: SideBySideLoop,
   { count, operators, splat: op }: Lanes,
-  packed: PackedFunction,
+  fresh: () => IrValueId,
 ): IrInstrForLoop {
-  const fresh = (): IrValueId => packed.newValue() as IrValueId;
   // What is the same in all iterations, and the index of the first element.
-  const first = new IterationCopy(counter, 0, packed);
+  const first = new IterationCopy(counter, 0, fresh);
   const lanes = new Map<IrValueId, IrValueId>();
 
   const widened = (instr: IrInstr): IrInstr[] => {
@@ -77,5 +76,5 @@ function widen(
     lanes.set(instr.result, result);
     return [...splats, { ...next, result, resultType: V128 }];
   };
-  return groupLoop(loop, new IterationCopy(counter, count - 1, packed), () => loop.body.flatMap(widened));
+  return groupLoop(loop, new IterationCopy(counter, count - 1, fresh), () => loop.body.flatMap(widened));
 }

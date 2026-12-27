@@ -283,7 +283,7 @@ describe("#8394 the nest of hand-built IR", () => {
     expectSameAsRead(jammed);
     const loops = jammed.blocks[0]!.instrs.filter(({ kind }) => kind === "for.loop");
     expect(loops).toHaveLength(2);
-    expect(loops[1]).toEqual(nest);
+    expect(loops[1]).toBe(nest);
     // Three of the four copies have a sum of their own.
     expect(jammed.slots).toHaveLength(fn.slots!.length + 3);
     const alone = handBuilt({ from: "any array" }).fn;

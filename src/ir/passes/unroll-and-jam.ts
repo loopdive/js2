@@ -10,7 +10,7 @@
  * `a[i * n + k]`, the same in all four, is read once. `loop-dependence.ts` proves that the iterations are independent.
  */
 import { type JammableNest, jammableNest } from "../analysis/loop-dependence.js";
-import type { IrFunction, IrInstr, IrInstrForLoop } from "../nodes.js";
+import type { IrFunction, IrInstr, IrInstrForLoop, IrValueId } from "../nodes.js";
 import { changeFunction } from "../packed/edits.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { groupIterations, groupLoop, IterationCopy } from "./iteration-groups.js";
@@ -25,6 +25,7 @@ export function unrollAndJam(fn: IrFunction): IrFunction {
 function jam(
   outer: IrInstrForLoop,
   { counter, inner, ownSlots, varies }: JammableNest,
+  fresh: () => IrValueId,
   packed: PackedFunction,
 ): IrInstrForLoop {
   const slots = [...(packed.fn.slots ?? [])];
@@ -36,7 +37,7 @@ function jam(
       ownSlot.set(slot, slots.length);
       slots.push({ ...slots[slot]!, index: slots.length });
     }
-    return new IterationCopy(counter, copy, packed, ownSlot);
+    return new IterationCopy(counter, copy, fresh, ownSlot);
   });
   changeFunction(packed, { slots });
 

@@ -8,7 +8,14 @@ import type { CountedLoop } from "../analysis/counted-loop.js";
 import { loopPassesFactsOf } from "../analysis/loop-passes.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
-import { type IrFunction, type IrInstr, type IrInstrForLoop, type IrType, type IrValueId } from "../nodes.js";
+import {
+  asValueId,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrForLoop,
+  type IrType,
+  type IrValueId,
+} from "../nodes.js";
 import { insertInFront } from "../packed/edits.js";
 import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
@@ -20,18 +27,19 @@ const FOR_LOOP = operation("for.loop");
 
 /**
  * Puts a loop over groups in front of each `for.loop` for which `planOf` answers a plan, and which stands in no other
- * such loop. All plans are made before `groupOf` builds the first group, which takes its new values from `packed`.
+ * such loop. All plans are made before `groupOf` builds the first group. `fresh` answers a value that nothing has yet.
  */
 export function groupIterations<Plan>(
   fn: IrFunction,
   planOf: (loop: IrInstrForLoop, facts: SlotFacts) => Plan | undefined,
-  groupOf: (loop: IrInstrForLoop, plan: Plan, packed: PackedFunction) => IrInstrForLoop,
+  groupOf: (loop: IrInstrForLoop, plan: Plan, fresh: () => IrValueId, packed: PackedFunction) => IrInstrForLoop,
 ): IrFunction {
   const plans = plansFor(fn, planOf);
   if (plans.size === 0) return fn;
   return onPacked(fn, (packed) => {
+    const fresh = (): IrValueId => asValueId(packed.newValue());
     const groups = new Map<IrInstr, readonly IrInstr[]>();
-    for (const [loop, plan] of plans) groups.set(loop, [groupOf(loop, plan, packed)]);
+    for (const [loop, plan] of plans) groups.set(loop, [groupOf(loop, plan, fresh, packed)]);
     insertInFront(packed, groups);
     return true;
   });
@@ -68,10 +76,10 @@ export class IterationCopy extends RenamedCopy {
   constructor(
     private readonly counter: CountedLoop,
     iteration: number,
-    packed: PackedFunction,
+    fresh: () => IrValueId,
     ownSlot?: ReadonlyMap<number, number>,
   ) {
-    super(() => packed.newValue() as IrValueId, ownSlot);
+    super(fresh, ownSlot);
     this.#offset = iteration * counter.step;
   }
 
