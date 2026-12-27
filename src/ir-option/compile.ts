@@ -37,10 +37,18 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
-import { areMetInNode, type CommandLibraries, programNeeds } from "./program-needs.js";
-import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupported } from "./options.js";
+import { type CommandLibraries, isMetInNode, programNeeds } from "./program-needs.js";
+import {
+  forwardedOptions,
+  OLDER_COMPILER,
+  type Lack,
+  refusedOptions,
+  unsupported,
+  unsupportedInPackage,
+} from "./options.js";
 import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
 import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
@@ -491,10 +499,16 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
   const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
+  const packageOf = ({ at }: Lack): string | undefined => at && packageOfFile(at.getSourceFile().fileName);
+  const own = lacks.filter((lack) => packageOf(lack) === undefined);
   // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.
-  if (!isCommand && !page && options.platform === undefined && areMetInNode(lacks))
+  if (!isCommand && !page && options.platform === undefined && lacks.some(isMetInNode) && own.every(isMetInNode))
     return compileOnIrPath(given, { ...options, platform: "node" });
-  if (lacks.length > 0) return failResult(lackRows(lacks));
+  if (own.length > 0) return failResult(lackRows(own));
+  const packageWarnings = lacks.map((lack) => ({
+    at: lack.at!,
+    message: unsupportedInPackage(lack.what, packageOf(lack)!),
+  }));
   const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
@@ -532,7 +546,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...(python.image && (await kernelOptions(python.image, options))),
         unsupportedCode: "throw",
         exceptionKindExport: true,
-        performanceReport: options.performanceReport !== false,
+        performanceReport: options.performanceReport ?? true,
         hostServices: true,
         realmLibraries: library && [library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
@@ -600,7 +614,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       ...[...libraryWarnings, ...wholeWarnings].map(undefine),
       ...partWarnings,
       ...warningsOf(result),
-      ...[...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
+      ...[...packageWarnings, ...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
         ...entryRow(program.entry, message, "warning"),
         ...placeOf(at),
       })),

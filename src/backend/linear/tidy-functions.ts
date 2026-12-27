@@ -32,9 +32,9 @@ export function tidyFunctions(
       );
     }),
   );
-  const returnsReference = (index: number): boolean =>
-    types.signature(program.functions[index]!.typeIdx).results.some((type) => types.isReference(type));
-  return new Set(indices.filter((index) => !untidy.has(index) && !returnsReference(index)));
+  return new Set(
+    indices.filter((index) => !untidy.has(index) && !types.returnsReference(program.functions[index]!.typeIdx)),
+  );
 }
 
 function isUntidy(instr: NeutralInstr, free: FreeRecords): boolean {

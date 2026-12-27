@@ -1,4 +1,4 @@
-// program/readings.py in TypeScript, for the comparison on the page /demos/python-import/ (#9518).
+// readings.py in TypeScript, for the comparison on the page /demos/python-import/ (#9518).
 export class Summary {
   count;
   low;

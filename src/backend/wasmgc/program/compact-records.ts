@@ -29,7 +29,7 @@ import { replaceCompactRecordPairs } from "./compact-record-pair-writes.js";
 import { specializeCompactRecordAppends } from "./compact-record-appends.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { recordAccess } from "./compact-record-access.js";
-import { listRecordValues } from "./compact-record-values.js";
+import { listRecordFields } from "./compact-record-lists.js";
 import { inlineCompactRecordSites } from "./compact-record-inline.js";
 import { installParentAbsence } from "./compact-record-parents.js";
 import {
@@ -153,11 +153,13 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     if (sig?.kind !== "func") return old;
     functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape, cache);
   }
-  if (source.ownElements !== undefined) {
-    const fn = functions[source.ownElements]!,
+  for (const listed of ["keys", "values"] as const) {
+    const i = source.ownElements[listed];
+    if (i === undefined) continue;
+    const fn = functions[i]!,
       sig = table[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return old;
-    functions[source.ownElements] = listRecordValues(fn, sig, d);
+    functions[i] = listRecordFields(fn, sig, d, listed);
   }
   for (const i of slots.recordsOnly ? [source.copy, source.copyFour] : []) {
     if (i === undefined) continue;
