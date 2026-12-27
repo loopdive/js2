@@ -8,20 +8,13 @@ import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/p
 import { compile } from "../src/index.js";
 import { irClassTypeRef } from "../src/ir/abi-bindings.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
-import {
-  AllocSiteRegistry,
-  forEachInstrDeep,
-  type IrClassShape,
-  type IrFunction,
-  IrFunctionBuilder,
-  type IrInstr,
-  type IrType,
-  type IrValueId,
-  irVal,
-  verifyIrFunction,
-} from "../src/ir/index.js";
+import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/core/nodes.js";
+import { type IrClassShape, type IrType, irVal } from "../src/ir/core/types.js";
 import { inlineSmall } from "../src/ir/passes/inline-small.js";
 import { scalarizeInstances } from "../src/ir/passes/scalar-instances.js";
+import { verifyIrFunction } from "../src/ir/runtime/verify.js";
 import { createTestIrClassId, createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-9936");

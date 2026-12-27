@@ -218,7 +218,6 @@ export const RUNNER_KILL_MAX_MS = 35 * 60 * 1000;
 // The two collecting jobs of CI count a cancelled job as a failed one, so they
 // also go red when the queue cancels a run to rebuild the entry (#9548).
 export const DERIVATIVE_AGGREGATE_STEPS = [
-  /^Fail if required test262 shards did not succeed$/,
   /^Verify issue-test jobs completed$/,
   /^Verify every equivalence shard passed its baseline gate$/,
 ];
@@ -689,7 +688,7 @@ function selfCheck() {
           conclusion: "failure",
           started_at: "2026-08-14T00:26:00Z",
           completed_at: "2026-08-14T00:27:00Z",
-          steps: [{ name: "Fail if required test262 shards did not succeed", conclusion: "failure" }],
+          steps: [{ name: "Verify issue-test jobs completed", conclusion: "failure" }],
         },
       ]),
     ),
@@ -833,7 +832,7 @@ function selfCheck() {
           conclusion: "failure",
           started_at: "2026-08-14T00:26:00Z",
           completed_at: "2026-08-14T00:27:00Z",
-          steps: [{ name: "Fail if required test262 shards did not succeed", conclusion: "failure" }],
+          steps: [{ name: "Verify issue-test jobs completed", conclusion: "failure" }],
         },
       ]),
     ),

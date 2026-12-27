@@ -10,7 +10,7 @@
  * pattern's required prefix.
  */
 import { describe, expect, it } from "vitest";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 import { compile } from "../src/index.js";
 
 async function runHost(source: string): Promise<number> {
@@ -22,11 +22,11 @@ async function runHost(source: string): Promise<number> {
   const imports = buildImports(result.imports, undefined, result.stringPool) as WebAssembly.Imports & {
     setInstance?: (instance: WebAssembly.Instance) => void;
   };
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  const init = (instance.exports as Record<string, unknown>).__module_init;
+  const init = (wrapCompiledExports(result, instance) as Record<string, unknown>).__module_init;
   if (typeof init === "function") (init as () => void)();
-  return (instance.exports as { test: () => number }).test();
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 async function runStandalone(source: string): Promise<number> {
@@ -38,8 +38,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success, result.success ? "" : result.errors?.map((e) => e.message).join("; ")).toBe(true);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module), "standalone regression control must not need host imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 const generator = `

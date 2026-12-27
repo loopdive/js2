@@ -10,7 +10,6 @@
  * Usage: npx tsx scripts/analyze-wat-patterns.ts [--verbose]
  */
 
-import "./lib/direct-path.mjs";
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";

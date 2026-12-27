@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -8,10 +9,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const module = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const imports = result.importObject ?? {};
-  const instance = new WebAssembly.Instance(module, imports);
-  (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  return (instance.exports as unknown as { run: () => number }).run();
+  const instance = new WebAssembly.Instance(module, result.importObject);
+  return (wrapCompiledExports(result, instance) as unknown as { run: () => number }).run();
 }
 
 type Control = { name: string; source: string; expected: number; expectedFailure?: true };

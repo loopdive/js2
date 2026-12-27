@@ -33,3 +33,6 @@ export interface CompiledData {
   /** In base64, without the zeros at the end. */
   readonly bytes: string;
 }
+
+/** Those that a host can calculate on the program's memory instead, with the same parameters and results. */
+export const HOST_KERNELS: ReadonlySet<string> = new Set(["multiply", "softmax", "gelu", "gelu_tanh", "layer_norm"]);

@@ -25,6 +25,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const ENV_STUB = {
   console_log_number: () => {},
@@ -75,17 +76,6 @@ describe("#1522 Cluster 2 — Array methods with void callback are Wasm-valid", 
     expect(await runTest(src)).toBe(3);
   });
 
-  it("reduce(function(){}, 0) validates and returns NaN (undefined accumulator → NaN)", async () => {
-    const src = `
-      export function test(): number {
-        const a: number[] = [1, 2, 3];
-        const r = a.reduce(function() {}, 0);
-        return Number.isNaN(r) ? 0 : 1;
-      }
-    `;
-    expect(await runTest(src)).toBe(0);
-  });
-
   it("filter on empty array with void callback validates (loop never runs)", async () => {
     const src = `
       export function test(): number {
@@ -107,4 +97,18 @@ describe("#1522 Cluster 2 — Array methods with void callback are Wasm-valid", 
     `;
     expect(await runTest(src)).toBe(0);
   });
+});
+
+describe("#1522 Cluster 2 — Array methods with void callback are Wasm-valid", () => {
+  itAnswersAsNode([
+    [
+      "reduce(function(){}, 0) validates and returns NaN (undefined accumulator → NaN)",
+      `export function test(): number {
+  const a: number[] = [1, 2, 3];
+  const r = a.reduce(function() {}, 0);
+  return Number.isNaN(r) ? 0 : 1;
+}`,
+      { test: [] },
+    ],
+  ]);
 });

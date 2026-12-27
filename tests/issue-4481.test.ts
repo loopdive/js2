@@ -42,7 +42,7 @@ async function runStandalone(body: string, fn = "f"): Promise<unknown> {
   expect(r.success, r.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = await WebAssembly.instantiate(mod, {});
+  const { exports } = await WebAssembly.instantiate(mod, r.importObject);
   return (exports as Record<string, () => unknown>)[fn]!();
 }
 

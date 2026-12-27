@@ -5,9 +5,8 @@ import { describeCalls } from "../src/ir/passes/describe-calls.js";
 import { callEffectsIn, type ProgramCode } from "../src/ir/analysis/program-effects.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import type { IrCallEffects } from "../src/ir/core/call-effects.js";
-import type { IrInstr, IrInstrCall } from "../src/ir/core/nodes.js";
+import { asValueId, type IrFunction, type IrInstr, type IrInstrCall } from "../src/ir/core/nodes.js";
 import { effectsConflict, effectsOf, isSideEffecting } from "../src/ir/effects.js";
-import { asValueId, type IrFunction } from "../src/ir/index.js";
 import { fn, num, whileLoop } from "./helpers/slot-ir.js";
 import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
 

@@ -1,20 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #4618: the any-receiver first-match extern binding (tryExternClassMethodOnAny)
-// can route a WasmGC-STRUCT receiver into the generic `<Class>_<method>` host
-// shim under a colliding ambient method name — `el.type()` on a struct with a
-// closure-valued `type` field bound `env.CSSNumericValue_type`. The shim only
-// read `self[m] ?? sidecar`, both blind to struct FIELDS, so the call silently
-// answered undefined. It now resolves through the same struct-aware field
-// reader __extern_method_call uses (and wraps a raw closure struct) before
-// giving up.
-
+// (#4618) `el.type()` calls the function in the field `type`, although the DOM types have a method of this name.
 import { describe, expect, it } from "vitest";
 
 import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4618-extern-shim.ts",
     skipSemanticDiagnostics: true,
   });

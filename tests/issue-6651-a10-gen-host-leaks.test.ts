@@ -19,22 +19,14 @@
  * Wasm, or a trap) and asserts the standalone binary imports NOTHING.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { bothAnswers } from "./helpers/both-answers.js";
 
-type Compiled = { success: boolean; binary: Uint8Array; errors?: unknown; imports?: unknown[] };
-
+/** What `test` answers, which has to be what it answers in Node. */
 async function run(prelude: string, body: string): Promise<unknown> {
-  const src = `${prelude}\nexport function test(): any {\n${body}\n}`;
-  const r = (await compile(src, {
-    fileName: "t.ts",
-    target: "standalone",
-    skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-  })) as unknown as Compiled;
-  expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
-  expect(r.imports ?? []).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const source = `${prelude}\nexport function test(): any {\n${body}\n}`;
+  const { js2, node } = await bothAnswers(source, "test", [], { skipSemanticDiagnostics: true });
+  expect(js2).toBe(node);
+  return js2;
 }
 
 describe("#6651 A10 · object-literal generator method using super (group b)", () => {

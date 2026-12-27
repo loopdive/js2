@@ -14,11 +14,13 @@
 // specific — see the `#5383 S2n findings` section of the issue file. It is the
 // #2927 array-mutation data-loss bug, reopened for `compileProject` only.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compile, compileProject, instantiateLinkedProject } from "../src/index.js";
+import { compile, compileProject } from "../src/index.js";
+import { instantiateProject } from "./helpers/instantiate-project.js";
 
 describe("#5383 S2n R17 — the `$__vec_base` push/pop arm must not depend on pass order", () => {
   // THE DEFECT. `fillClosedMethodDispatch`'s `$__vec_base` brand arm (#2927)
@@ -82,17 +84,17 @@ describe("#5383 S2n R17 — the `$__vec_base` push/pop arm must not depend on pa
   async function bothLanes(source: string): Promise<{ solo: number; project: number }> {
     const solo = await compile(source, { ...OPTIONS, fileName: "/s2n-solo.js" });
     expect(solo.success).toBe(true);
-    const soloInstance = (await WebAssembly.instantiate(solo.binary, {})).instance;
+    const soloInstance = (await WebAssembly.instantiate(solo.binary, solo.importObject)).instance;
 
     const root = mkdtempSync(join(tmpdir(), "issue-5383-s2n-"));
     const entry = join(root, "entry.js");
     writeFileSync(entry, source);
-    const project = await compileProject(entry, { ...OPTIONS, packageCacheDir: join(root, "providers") });
+    const project = await compileProject(entry, OPTIONS);
     expect(project.success).toBe(true);
-    const { instance } = await instantiateLinkedProject(project, {});
+    const { instance } = await instantiateProject(project, {});
     return {
       solo: (soloInstance.exports as Record<string, () => number>).probe(),
-      project: (instance.exports as Record<string, () => number>).probe(),
+      project: (wrapCompiledExports(solo, instance) as Record<string, () => number>).probe(),
     };
   }
 

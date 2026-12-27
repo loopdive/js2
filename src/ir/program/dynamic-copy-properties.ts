@@ -9,18 +9,23 @@
  * [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A source the realm cannot list (a TypedArray) is
  * that operation's run-time abort.
  */
-import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { ownsProperty, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
-import { appendAt, createDataProperty, emptyArray, unlessAnsweredByRealm } from "./dynamic-array-like.js";
+import {
+  appendAt,
+  createDataProperty,
+  emptyArray,
+  unlessAnsweredByRealm,
+  unlessDoneByRealm,
+} from "./dynamic-array-like.js";
 import { indexKey } from "./dynamic-index-operations.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
 import type { ValueStep } from "./dynamic-iterator-protocol.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOrThrow } from "./dynamic-object-constructors.js";
-import { ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { isOneOfKeys, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, objectKinds, propertyKeyKinds, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -53,21 +58,6 @@ export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call):
     ...(excluded.length === 0 ? [nullConst(names)] : vectorOf(b, filter.names, names)),
     ...unlessDoneByRealm(b, "js.object.try-copy-own", [source, target, names], steps),
   ];
-}
-
-/**
- * `steps`, unless the realm did the same at once: it answers false before it does anything these steps would not do
- * again in the same order.
- */
-function unlessDoneByRealm(
-  b: ObjectStaticBuilders,
-  attempt: "js.object.try-copy-own" | "js.object.try-assign-own",
-  args: IrValueId[],
-  steps: IrInstr[],
-): IrInstr[] {
-  if (forcesMiss()) return steps;
-  const done = b.fresh();
-  return [realmCall(attempt, args, done), statementIf(done, [], steps)];
 }
 
 /**
@@ -238,24 +228,13 @@ function copyOwnEnumerable(
 function keyFilter(b: ObjectStaticBuilders, instr: IrInstr, excluded: readonly IrValueId[]) {
   const names = excluded.map(() => b.fresh());
   names.forEach((name) => b.kinds.learn(name, propertyKeyKinds(b.admitted)));
-  const isExcluded = (key: IrValueId): Arm =>
-    names.reduce<Arm>(
-      (rest, name) => (r) => {
-        const same = b.fresh();
-        return [
-          b.intrinsic(instr, "js.value.strict_eq", [key, name], same),
-          b.branch(same, (s) => [booleanConst(true, s)], rest, r, BOOLEAN),
-        ];
-      },
-      (r) => [booleanConst(false, r)],
-    );
   return {
     names,
     instrs: excluded.flatMap((value, position) => toPropertyKey(b, instr, value, names[position]!)),
     unlessExcluded: (key: IrValueId, step: IrInstr[]): IrInstr[] => {
       if (names.length === 0) return step;
       const skipped = b.fresh();
-      return [...isExcluded(key)(skipped), statementIf(skipped, [], step)];
+      return [...isOneOfKeys(b, instr, key, names)(skipped), statementIf(skipped, [], step)];
     },
   };
 }
