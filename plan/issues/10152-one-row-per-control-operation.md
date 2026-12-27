@@ -46,17 +46,16 @@ kinds outside the table, except the one that says which kinds have no rule beyon
 
 - 805 of 805 programs give the same bytes, or the same refusal, as before.
 - About 16,300 samples of the 32 kinds with right and wrong types, lists, slots and results: effects, slots, `operandUses` and
-  the answers of the four backends are the same, but for `unary` operators with a result that is no number, which the
+  the answers of the backends are the same, but for `unary` operators with a result that is no number, which the
   verifier refuses. The verifier accepts nothing that it refused.
 - It now also refuses a result of an instruction that has none, `iter.done` without an i32 result, a condition of a type that
   is no Wasm type, and a `discSlot` that the function does not have.
 - One wording changed: `iter.done resultType must be i32, got <type>` (was `i32 (bool)`).
 - 552 lines less in `src/` (539 added, 1,091 removed), comments included.
-- The test has tables of its own. Of 27 rows made wrong on purpose it finds 24. The other three change nothing: which
-  backend has a constant, and what becomes of the operands of an operator, depends on the constant and the operator.
+- The test has tables of its own. Of 27 rows made wrong on purpose it finds 26. The last one changes nothing: what
+  becomes of the operands of an operator depends on the operator.
 - A text that the builder refuses for want of a scope no longer uses up a value number; `issue-3525-source-map-builder-scopes`
   expects that now.
-- `issue-9373` was red on main in 11 cases, because operators had been added and its lists had not. They have them now.
 
 ## Review (fresh context, 2026-12-27)
 

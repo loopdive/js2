@@ -14,7 +14,6 @@ import { describeRows, OF_KIND, problems, sample } from "./helpers/operation-row
 
 const { f64, i32, string, dynamic } = OF_KIND;
 const RUNS = "reads any; writes any";
-const EVERY = "linear,bytecode,porffor";
 const arms = { then: [], else: [] };
 const loop = { cond: [], body: [], params: [] };
 const oneCase = { tests: [1], bodies: [[]] };
@@ -23,23 +22,23 @@ const abs = { id: "math.abs", version: 1, result: 9, resultType: f64 };
 describeRows<keyof (typeof VALUE_OPERATIONS & typeof CONTROL_FLOW & typeof ITERATOR_OPERATIONS & typeof SUSPENSIONS)>(
   "#10152",
   {
-    const: [EVERY, "-", { value: { kind: "i32", value: 1 } }],
-    call: [`opaque; ${RUNS}; ${EVERY}`, "-,-"],
+    const: ["linear", "-", { value: { kind: "i32", value: 1 } }],
+    call: [`opaque; ${RUNS}; linear`, "-,-"],
     intrinsic: ["read; linear", "-,-", abs],
-    binary: [EVERY, "-,-,-", { op: "f64.add" }],
-    unary: [`read; ${EVERY}`, "-,-", { op: "f64.neg" }],
-    select: [`read,carried,carried; ${EVERY}`, "i32,-,-,-"],
+    binary: ["linear", "-,-,-", { op: "f64.add" }],
+    unary: [`read; linear`, "-,-", { op: "f64.neg" }],
+    select: [`read,carried,carried; linear`, "i32,-,-,-"],
     "raw.wasm": [`${RUNS}; any slot`, "none", { ops: [], stackDelta: 0 }],
-    if: [`read,carried,carried; ${EVERY}`, "i32,-,-,-", arms],
-    "if.stmt": ["read; linear,porffor", "i32,none", arms],
+    if: [`read,carried,carried; linear`, "i32,-,-,-", arms],
+    "if.stmt": ["read; linear", "i32,none", arms],
     "labeled.block": ["linear", "none"],
     switch: ["read; slots 1; linear", "-,none", oneCase],
-    "loop.param": ["control; linear,porffor", "-"],
-    "while.loop": ["read,read,read; linear,porffor", "-,i32,-,none", loop],
-    "for.loop": ["read,read,read; linear,porffor", "-,i32,-,none", { ...loop, update: [] }],
-    "br.label": ["control; linear,porffor", "none"],
-    "early.return": ["returned; control; linear,porffor", "-,none"],
-    throw: ["opaque; control; bytecode", "-,none"],
+    "loop.param": ["control; linear", "-"],
+    "while.loop": ["read,read,read; linear", "-,i32,-,none", loop],
+    "for.loop": ["read,read,read; linear", "-,i32,-,none", { ...loop, update: [] }],
+    "br.label": ["control; linear", "none"],
+    "early.return": ["returned; control; linear", "-,none"],
+    throw: ["opaque; control", "-,none"],
     try: ["", "none"],
     "iter.new": [`opaque; ${RUNS}`, "-,-"],
     "iter.next": [`opaque; ${RUNS}`, "-,-"],
@@ -89,26 +88,13 @@ it("#10152 some state is in slots that another field than the row's holds", () =
   expect(stateSlotsOf(changed("gen.yield", { delegation: { receivedSlot: 2, modeSlot: 4 } }))).toEqual([2, 4]);
 });
 
-it.each<[IrInstrKind, object, string, string, string]>([
-  ["const", { value: { kind: "i64", value: 1n } }, "", "const 'i64'", ""],
-  ["const", { value: { kind: "f32", value: 1 } }, "", "", "const 'f32'"],
-  ["const", { value: { kind: "undefined" } }, "const 'undefined'", "const 'undefined'", "const 'undefined'"],
-  ["binary", { op: "i32.add" }, "", "binary op 'i32.add'", ""],
-  [
-    "intrinsic",
-    { ...abs, id: "math.pow", resultType: null },
-    "semantic intrinsic 'math.pow' without a native backend operation",
-    "semantic intrinsic 'math.pow'",
-    "semantic intrinsic 'math.pow'",
-  ],
-  [
-    "try",
-    {},
-    "IR instruction 'try' at the function-lowering boundary",
-    "IR instruction 'try'",
-    "IR instruction 'try' before typed Porffor lowering",
-  ],
-])("#10152 backends lack %s, case %#", (kind, fields, ...lacks) => {
+it.each<[IrInstrKind, object, string]>([
+  ["const", { value: { kind: "i64", value: 1n } }, ""],
+  ["const", { value: { kind: "undefined" } }, "const 'undefined'"],
+  ["intrinsic", abs, ""],
+  ["intrinsic", { ...abs, id: "math.pow" }, "semantic intrinsic 'math.pow' without a native backend operation"],
+  ["try", {}, "IR instruction 'try' at the function-lowering boundary"],
+])("#10152 linear memory lacks %s, case %#", (kind, fields, lack) => {
   const block = {
     id: 0,
     blockArgs: [],
@@ -117,10 +103,9 @@ it.each<[IrInstrKind, object, string, string, string]>([
     terminator: { kind: "return", values: [] },
   };
   const func = { name: "f", params: [], resultTypes: [], blocks: [block], valueCount: 10 } as unknown as IrFunction;
-  for (const [place, backend] of (["linear", "bytecode", "porffor"] as const).entries())
-    expect(verifyIrBackendLegality(func, backend).map(({ message }) => message)).toEqual(
-      lacks[place] ? [`block 0 instr ${kind}: ${backend} backend does not support ${lacks[place]}`] : [],
-    );
+  expect(verifyIrBackendLegality(func, "linear").map(({ message }) => message)).toEqual(
+    lack ? [`block 0 instr ${kind}: linear backend does not support ${lack}`] : [],
+  );
 });
 
 const nullable: IrType = { kind: "vec", elementType: f64! };

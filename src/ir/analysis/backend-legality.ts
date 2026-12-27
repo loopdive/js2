@@ -6,12 +6,11 @@
 // the emit-boundary question: "is this valid IR legal for the selected backend
 // emitter?". Keeping the check before lowering gives unsupported backend
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
-// malformed Wasm/bytecode.
+// malformed Wasm.
 
 import { rowOf } from "../core/instruction-fields.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrConst, IrFunction, IrInstr } from "../core/nodes.js";
-import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import type { IrPartialBackend } from "../core/operations/operation.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
@@ -19,7 +18,7 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import { askedByPart } from "../packed/by-part.js";
 import { readingOf } from "../packed/reading.js";
 
-export type IrBackendKind = "wasmgc" | "linear" | "bytecode" | "porffor";
+export type IrBackendKind = "wasmgc" | "linear";
 
 export interface IrBackendLegalityError {
   readonly message: string;
@@ -28,18 +27,8 @@ export interface IrBackendLegalityError {
   readonly instr?: string;
 }
 
-/** Where a backend stops at what it lacks. */
-const STAGES: Readonly<Record<IrPartialBackend, string>> = {
-  linear: " at the function-lowering boundary",
-  bytecode: "",
-  porffor: " before typed Porffor lowering",
-};
-/** The constants that a backend has. The others are references, which each backend makes in its own way. */
-const CONSTANTS: Readonly<Record<IrPartialBackend, readonly IrConst["kind"][]>> = {
-  linear: ["i32", "i64", "f32", "f64", "bool"],
-  bytecode: ["i32", "f32", "f64", "bool"],
-  porffor: ["i32", "i64", "f64", "bool"],
-};
+/** The other constants are references, which each backend makes in its own way. */
+const LINEAR_CONSTANTS: ReadonlySet<IrConst["kind"]> = new Set(["i32", "i64", "f32", "f64", "bool"]);
 const LINEAR_INTRINSICS: ReadonlySet<IntrinsicId> = new Set([
   "js.to_uint32",
   "math.abs",
@@ -56,23 +45,12 @@ const LINEAR_INTRINSICS: ReadonlySet<IntrinsicId> = new Set([
 
 /** What a backend lacks of `instr`, which may be less than its kind. */
 function lackOf(backend: IrPartialBackend, instr: IrInstr): string | null {
-  const hasKind = rowOf(instr.kind).backends.includes(backend);
-  switch (instr.kind) {
-    case "const":
-      return CONSTANTS[backend].includes(instr.value.kind) ? null : `const '${instr.value.kind}'`;
-    case "binary":
-    case "unary":
-      return backend === "linear" || NUMBER_OPERATORS[instr.op].experimental.includes(backend)
-        ? null
-        : `${instr.kind} op '${instr.op}'`;
-    case "intrinsic": {
-      const lack = `semantic intrinsic '${instr.id}'`;
-      if (!hasKind) return lack;
-      return LINEAR_INTRINSICS.has(instr.id) ? null : `${lack} without a native backend operation`;
-    }
-    default:
-      return hasKind ? null : `IR instruction '${instr.kind}'${STAGES[backend]}`;
-  }
+  if (!rowOf(instr.kind).backends.includes(backend))
+    return `IR instruction '${instr.kind}' at the function-lowering boundary`;
+  if (instr.kind === "const" && !LINEAR_CONSTANTS.has(instr.value.kind)) return `const '${instr.value.kind}'`;
+  if (instr.kind === "intrinsic" && !LINEAR_INTRINSICS.has(instr.id))
+    return `semantic intrinsic '${instr.id}' without a native backend operation`;
+  return null;
 }
 
 function backendInstrError(backend: IrBackendKind, instr: IrInstr): string | null {
@@ -127,8 +105,6 @@ const legalAloneFor = (backend: IrBackendKind) =>
 const LEGAL_ALONE: { readonly [backend in IrBackendKind]: ReturnType<typeof legalAloneFor> } = {
   wasmgc: legalAloneFor("wasmgc"),
   linear: legalAloneFor("linear"),
-  bytecode: legalAloneFor("bytecode"),
-  porffor: legalAloneFor("porffor"),
 };
 
 class LegalityCheck {
@@ -185,32 +161,6 @@ function backendTypeError(backend: IrBackendKind, type: IrType, fnctorResolved =
     return `${backend} backend does not support nominal fnctor types until an explicit ABI resolver is installed`;
   }
   if (backend === "wasmgc") return null;
-  if (backend === "linear") {
-    if (type.kind === "string") return null;
-    if (type.kind === "vec") {
-      const element = asVal(type.elementType);
-      return element?.kind === "f64"
-        ? null
-        : `${backend} backend does not support vec element IR type '${type.elementType.kind}'`;
-    }
-    if (type.kind === "object") return linearAggregateTypeError(type);
-    if (type.kind === "boxed") {
-      const inner = asVal(type.inner);
-      return inner && (inner.kind === "i32" || inner.kind === "f64")
-        ? null
-        : `${backend} backend does not support boxed IR type '${type.inner.kind}'`;
-    }
-    const v = asVal(type);
-    if (!v) return `${backend} backend does not support IR type '${type.kind}'`;
-    return linearValTypeError(v);
-  }
-  if (backend === "bytecode") {
-    if (type.kind === "object") return null;
-    const v = asVal(type);
-    if (!v) return `bytecode backend does not support IR type '${type.kind}'`;
-    return bytecodeValTypeError(v);
-  }
-  if (type.kind === "object") return porfforAggregateTypeError(type);
   if (type.kind === "string") return null;
   if (type.kind === "vec") {
     const element = asVal(type.elementType);
@@ -218,19 +168,16 @@ function backendTypeError(backend: IrBackendKind, type: IrType, fnctorResolved =
       ? null
       : `${backend} backend does not support vec element IR type '${type.elementType.kind}'`;
   }
-  const v = asVal(type);
-  if (!v) return `porffor backend does not support IR type '${type.kind}'`;
-  return porfforValTypeError(v);
-}
-
-function porfforAggregateTypeError(type: Extract<IrType, { kind: "object" }>): string | null {
-  for (const field of type.shape.fields) {
-    const value = asVal(field.type);
-    if (!value || (value.kind !== "i32" && value.kind !== "f64")) {
-      return `porffor backend does not support aggregate field IR type '${field.type.kind}'`;
-    }
+  if (type.kind === "object") return linearAggregateTypeError(type);
+  if (type.kind === "boxed") {
+    const inner = asVal(type.inner);
+    return inner && (inner.kind === "i32" || inner.kind === "f64")
+      ? null
+      : `${backend} backend does not support boxed IR type '${type.inner.kind}'`;
   }
-  return null;
+  const v = asVal(type);
+  if (!v) return `${backend} backend does not support IR type '${type.kind}'`;
+  return linearValTypeError(v);
 }
 
 function linearAggregateTypeError(type: Extract<IrType, { kind: "object" }>): string | null {
@@ -264,14 +211,7 @@ function checkValType(
   block: number | undefined,
   where: string,
 ): void {
-  const msg =
-    backend === "bytecode"
-      ? bytecodeValTypeError(type)
-      : backend === "linear"
-        ? linearValTypeError(type)
-        : backend === "porffor"
-          ? porfforValTypeError(type)
-          : null;
+  const msg = backend === "linear" ? linearValTypeError(type) : null;
   if (msg) errors.push({ message: `${where}: ${msg}`, func, block });
 }
 
@@ -284,28 +224,6 @@ function linearValTypeError(v: ValType): string | null {
       return null;
     default:
       return `linear backend does not support ValType '${v.kind}'`;
-  }
-}
-
-function bytecodeValTypeError(v: ValType): string | null {
-  switch (v.kind) {
-    case "i32":
-    case "f32":
-    case "f64":
-      return null;
-    default:
-      return `bytecode backend does not support ValType '${v.kind}'`;
-  }
-}
-
-function porfforValTypeError(v: ValType): string | null {
-  switch (v.kind) {
-    case "i32":
-    case "i64":
-    case "f64":
-      return null;
-    default:
-      return `porffor backend does not support ValType '${v.kind}'`;
   }
 }
 

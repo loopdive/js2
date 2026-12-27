@@ -7,6 +7,7 @@
  */
 import type { GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ensureBuiltinRealm } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
   asEq,
@@ -67,6 +68,21 @@ function requireMethod(d: Operands, { prototype, method, key, entry: kept }: Wat
       { op: "object.same" },
     ]),
   ] satisfies NeutralInstr[];
+}
+
+/**
+ * `js.object.keeps-array-iterator() -> i32`: 1 while the realm's `methods`, which iterate its arrays, are in place. 0
+ * says nothing.
+ */
+export function buildArrayMethodsTest(
+  d: Operands & Pick<BuiltinFunctionPrototypeOperands, "state" | "initializer">,
+  methods: readonly WatchedMethod[],
+): { readonly locals: LocalDef[]; readonly body: NeutralInstr[] } {
+  return {
+    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    // Nothing says that the realm has been initialized, as an array does.
+    body: [...ensureBuiltinRealm(d), ...methods.flatMap((method) => requireMethod(d, method, 0)), i32Const(1)],
+  };
 }
 
 /**

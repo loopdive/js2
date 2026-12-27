@@ -18,13 +18,13 @@ export const CONTROL_FLOW: Operations<ControlFlowKind> = {
   if: {
     operands: { cond: READ_I32, thenValue: CARRIED, elseValue: CARRIED },
     buffers: { then: true, else: true },
-    backends: ["linear", "bytecode", "porffor"],
+    backends: ["linear"],
   },
   "if.stmt": {
     operands: { cond: READ_I32 },
     result: "none",
     buffers: { then: true, else: true },
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
   "labeled.block": { operands: {}, result: "none", buffers: { body: true }, backends: ["linear"] },
   switch: {
@@ -36,28 +36,28 @@ export const CONTROL_FLOW: Operations<ControlFlowKind> = {
   },
 
   // A loop gives its parameters their values, so none can leave it or stand for another one of the same type.
-  "loop.param": { operands: {}, control: true, backends: ["linear", "porffor"] },
+  "loop.param": { operands: {}, control: true, backends: ["linear"] },
   "while.loop": {
     operands: { inits: READ, condValue: READ_I32, nexts: READ },
     result: "none",
     buffers: { params: true, cond: true, body: true },
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
   "for.loop": {
     operands: { inits: READ, condValue: READ_I32, nexts: READ },
     result: "none",
     buffers: { params: true, cond: true, body: true, update: true },
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
-  "br.label": { operands: {}, result: "none", control: true, backends: ["linear", "porffor"] },
+  "br.label": { operands: {}, result: "none", control: true, backends: ["linear"] },
   "early.return": {
     operands: { value: { fate: "returned" } },
     result: "none",
     control: true,
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
 
-  throw: { operands: { value: OPAQUE }, result: "none", control: true, backends: ["bytecode"] },
+  throw: { operands: { value: OPAQUE }, result: "none", control: true, backends: [] },
   try: {
     operands: {},
     result: "none",

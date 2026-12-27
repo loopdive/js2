@@ -12,17 +12,17 @@ export const OBJECT_OPERATIONS: Operations<ObjectKind> = {
   },
   "fnctor.get": { operands: { value: READ }, reads: { field: "fieldName" }, backends: [] },
 
-  "object.new": { operands: { values: STORED }, creates: true, backends: ["linear", "bytecode", "porffor"] },
+  "object.new": { operands: { values: STORED }, creates: true, backends: ["linear"] },
   "object.get": {
     operands: { value: READ },
     reads: { field: "name" },
-    backends: ["linear", "bytecode", "porffor"],
+    backends: ["linear"],
   },
   "object.set": {
     operands: { value: WRITE, newValue: STORED },
     result: "none",
     writes: { field: "name" },
-    backends: ["linear", "bytecode", "porffor"],
+    backends: ["linear"],
   },
   // (#9568) A mark. It never throws, but only an instruction with an effect stays without a result.
   "object.temporary": { operands: { value: OPAQUE }, result: "none", throws: true, backends: [] },
