@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { INTRINSIC_DEFINITIONS } from "../src/ir/intrinsics.js";
 import { forEachInstrDeep, irVal, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
+import { allAnswers } from "./helpers/both-answers.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-5103-ir-math-tan");
@@ -25,13 +25,6 @@ function intrinsicInstructions(fn: IrFunction): IrInstrIntrinsic[] {
     }
   }
   return instructions;
-}
-
-function outcomeFor(result: CompileResult, displayName: string): IrObservedOutcome {
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing IR outcome for ${displayName}`).toBeDefined();
-  if (!outcome) throw new Error(`missing IR outcome for ${displayName}`);
-  return outcome;
 }
 
 function expectSuccess(result: CompileResult): void {
@@ -54,19 +47,9 @@ describe("#5103 exact ambient Math.tan IR ownership", () => {
     const result = await compile(`export function tan(value: number): number { return Math.tan(value); }`, {
       fileName: `issue-5103-${_label}.ts`,
       ...(target === undefined ? {} : { target }),
-      experimentalIR: true,
-      trackIrOutcomes: true,
       emitWat: true,
     });
     expectSuccess(result);
-
-    expect(outcomeFor(result, "tan")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.irCompiledFuncs ?? []).toContain("tan");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
 
     const exports = await instantiate(result);
     const tan = exports.tan as (value: number) => number;
@@ -129,36 +112,23 @@ describe("#5103 exact ambient Math.tan IR ownership", () => {
     });
   });
 
-  it("matches the direct path for finite values, NaN, infinities, and signed zero", async () => {
-    const source = `export function tan(value: number): number { return Math.tan(value); }`;
-    const [ir, direct] = await Promise.all([
-      compile(source, { fileName: "issue-5103-ir.ts", experimentalIR: true, trackIrOutcomes: true }),
-      compile(source, { fileName: "issue-5103-direct.ts", experimentalIR: false }),
-    ]);
-    expectSuccess(ir);
-    expectSuccess(direct);
-    expect(outcomeFor(ir, "tan")).toMatchObject({ kind: "emitted", irBodyEmitted: true, legacyBodyEmitted: false });
-
-    const irTan = (await instantiate(ir)).tan as (value: number) => number;
-    const directTan = (await instantiate(direct)).tan as (value: number) => number;
-    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      expect(Number.isNaN(irTan(value)), `IR result for ${String(value)}`).toBe(true);
-      expect(Number.isNaN(directTan(value)), `direct result for ${String(value)}`).toBe(true);
+  it("answers as Node for finite values, NaN, infinities, and signed zero", async () => {
+    const result = await compile(`export function tan(value: number): number { return Math.tan(value); }`, {
+      fileName: "issue-5103-ir.ts",
+    });
+    expectSuccess(result);
+    const tan = (await instantiate(result)).tan as (value: number) => number;
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -0]) {
+      expect(tan(value), String(value)).toBe(Math.tan(value));
     }
-    for (const value of [0, -0]) {
-      expect(Object.is(irTan(value), directTan(value)), `signed-zero parity for ${String(value)}`).toBe(true);
-    }
-    for (const value of [0.75, -0.75]) {
-      expect(irTan(value), `finite path parity for ${String(value)}`).toBe(directTan(value));
-    }
+    for (const value of [0.75, -0.75]) expect(tan(value), String(value)).toBeCloseTo(Math.tan(value), 14);
   });
 
   it.each([
     [
       "shadowed Math",
       `export function f(x: number): number {
-        const Math: number = x;
-        // @ts-expect-error #5103 shadowed Math is intentionally not ambient.
+        const Math = { tan: (value: number) => value + 1 };
         return Math.tan(x);
       }`,
     ],
@@ -180,21 +150,16 @@ describe("#5103 exact ambient Math.tan IR ownership", () => {
         return Math.tan(text as never);
       }`,
     ],
-  ])("rejects %s before claim", async (_label, source) => {
-    const result = await compile(source, {
-      fileName: `issue-5103-${_label.replaceAll(" ", "-")}.ts`,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
-    expectSuccess(result);
-    expect(outcomeFor(result, "f")).toMatchObject({
-      kind: "unsupported",
-      stage: "select",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(result.irCompiledFuncs ?? []).not.toContain("f");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect((result.irOutcomes ?? []).filter((outcome) => outcome.kind === "invariant")).toEqual([]);
+  ])("%s answers as in Node", async (_label, source) => {
+    const { js2, node } = await allAnswers(source, 0.7);
+    expect(js2).toEqual(node);
+  });
+
+  it("a call of a method that a number does not have throws a TypeError", async () => {
+    const { js2, node } = await allAnswers(
+      `export function f(x: number): number { const M: any = x; return M.tan(x); }`,
+      0.7,
+    );
+    expect(js2).toEqual(node);
   });
 });

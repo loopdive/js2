@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compileMulti } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 // Issue #1061: analyzeMultiSource must accept { allowJs } and propagate to
 // ts.createProgram; normalizeFileName must preserve .js/.mjs/.cjs extensions;
@@ -25,10 +25,8 @@ describe("issue #1061: multi-source allowJs", () => {
       result.success,
       `Compile failed: ${result.errors.map((e) => `${e.message} @ ${e.line}:${e.column}`).join("; ")}`,
     ).toBe(true);
-
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    const exports = instance.exports as Record<string, Function>;
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const exports = wrapCompiledExports(result, instance) as Record<string, Function>;
     expect(exports.run(2, 3)).toBe(5);
   });
 
@@ -50,10 +48,8 @@ describe("issue #1061: multi-source allowJs", () => {
       result.success,
       `Compile failed: ${result.errors.map((e) => `${e.message} @ ${e.line}:${e.column}`).join("; ")}`,
     ).toBe(true);
-
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    const exports = instance.exports as Record<string, Function>;
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const exports = wrapCompiledExports(result, instance) as Record<string, Function>;
     expect(exports.run(10, 4)).toBe(6);
   });
 
@@ -73,10 +69,8 @@ describe("issue #1061: multi-source allowJs", () => {
       result.success,
       `Compile failed: ${result.errors.map((e) => `${e.message} @ ${e.line}:${e.column}`).join("; ")}`,
     ).toBe(true);
-
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    const exports = instance.exports as Record<string, Function>;
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const exports = wrapCompiledExports(result, instance) as Record<string, Function>;
     expect(exports.run(6, 7)).toBe(42);
   });
 });

@@ -17,29 +17,16 @@
  * which construction is which position.
  */
 
-import { isConditionOf } from "../analysis/condition-position.js";
-import { isUnshadowedLibBinding } from "../../shared/ambient-intrinsics.js";
-import {
-  assignedIdentifier,
-  hasDynamicScope,
-  isStoreTarget,
-  outermostParenthesized,
-  stripParens,
-} from "../../shared/binding-writes.js";
-import { sourceMayPatchPrototype, sourceMayWriteBindingUnseen } from "../../shared/intrinsic-prototype-writes.js";
+import { assignedIdentifier, outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { isCondition } from "../analysis/i32-slots.js";
 import type { OperandFamily } from "../analysis/operand-admissibility.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { isServedUse, referencesNamed, type ServedUsePolicy } from "../dynamic/dynamic-home-uses.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { IrInvariantError } from "../outcomes.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { carrierStringFamily, lowerPrimitiveToString } from "../strings/primitive-to-string.js";
-import { OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
-import type { IrSelectionOptions } from "../selection-options.js";
 
 /** One constructor: its name and the primitive family it wraps. */
 export interface WrapperRow {
@@ -106,20 +93,6 @@ export function wrapperConstruction(
 }
 
 /**
- * The construction's argument, when the selector's `familyOf` proves it the row's own family. `new
- * Object(v)` has no row of its own: only a store picks one ({@link constructedRow}), so it has none here.
- */
-export function admissibleArgument(
-  construction: WrapperConstruction | undefined,
-  familyOf: (argument: ts.Expression) => OperandFamily,
-): ts.Expression | undefined {
-  const row = construction?.row;
-  const argument = construction?.argument;
-  if (row === undefined || argument === undefined) return undefined;
-  return familyOf(argument) === row.family ? argument : undefined;
-}
-
-/**
  * (#7340 S2, #7341 S2) The row a stored construction builds, or `undefined` to refuse it: no argument
  * (the row's own empty value), or one argument of the row's family or of a family the row converts
  * ({@link CONVERTED_FAMILIES}). For `new Object(v)` the argument's primitive family picks the row
@@ -167,203 +140,6 @@ export function wrapperConsumer(expr: ts.NewExpression): WrapperConsumer {
     if (target) return { kind: "store", target };
   }
   return { kind: "operand" };
-}
-
-/** A construction in store position, with the identifier it is stored to. */
-export interface StoredWrapper extends WrapperConstruction {
-  readonly target: ts.Identifier;
-}
-
-/**
- * `expr` as a construction in store position. A construction anywhere else is
- * not this lever's: the selector refuses or admits it on its pre-#7340 arms.
- */
-export function storedWrapperConstruction(
-  expr: ts.NewExpression,
-  ambience: WrapperAmbience,
-): StoredWrapper | undefined {
-  const consumer = wrapperConsumer(expr);
-  if (consumer.kind !== "store") return undefined;
-  const construction = wrapperConstruction(expr, ambience);
-  return construction && { ...construction, target: consumer.target };
-}
-
-/** The selector's lane options a store-position construction needs. */
-type WrapperStoreLane = Pick<IrSelectionOptions, "isOpenObjectBinding" | "supportsBackendCapability"> | undefined;
-
-/** The selector's module-binding resolver: the store target's slot kind, and the constructor's lib-only identity. */
-interface WrapperStoreResolver {
-  (node: ts.Identifier): { readonly valueKind: { readonly kind: string } } | undefined;
-  isLibOnlyBinding(node: ts.Identifier): boolean;
-}
-
-/**
- * The selector's refusal of a store-position construction, or `undefined` to
- * admit it; `argumentFamily` is the selector's proven family of the argument.
- * The argument itself still has to be a Phase-1 expression. Asks, in order:
- * the lane (#7280's dynamic-home carrier arms run where the lane supplies
- * `isOpenObjectBinding`; a carrier is read through the native member read,
- * which WASI lacks, #7177), the store target's slot, the realm, the argument
- * rule, and every use of the stored-to name.
- */
-export function wrapperStoreRefusal(
-  stored: StoredWrapper,
-  lane: WrapperStoreLane,
-  resolver: WrapperStoreResolver | null,
-  argumentFamily: (argument: ts.Expression) => OperandFamily,
-): string | undefined {
-  const supports = lane?.supportsBackendCapability;
-  if (
-    lane?.isOpenObjectBinding === undefined ||
-    supports?.("primitive-wrapper-to-primitive") !== true ||
-    supports?.("native-dynamic-member-read") !== true
-  ) {
-    return "expr-new-wrapper-lane";
-  }
-  if (resolver === null || resolver(stored.target)?.valueKind.kind !== "dynamic") return "expr-new-wrapper-home";
-  const row = constructedRow(stored, argumentFamily);
-  if (!realmIsUnpatched(stored, row, (node) => resolver.isLibOnlyBinding(node))) return "expr-new-wrapper-realm";
-  if (row === undefined) return "expr-new-wrapper-argument";
-  return everyUseIsServed(stored, row) ? undefined : "expr-new-wrapper-use";
-}
-
-/**
- * The constructor and the wrapper's prototype chain are the realm's, in every
- * way the program could change them: the constructor has only lib
- * declarations and none in the file (a script's `function String`, a
- * parameter) and is never written (`String = f`, `this.String = f`); neither
- * its prototype nor `Object.prototype` is patched, and no reflective route
- * reaches a prototype; no `eval`, `Function` or `with` could do any of it
- * unseen.
- */
-function realmIsUnpatched(
-  stored: StoredWrapper,
-  row: WrapperRow | undefined,
-  isLibOnlyBinding: (node: ts.Identifier) => boolean,
-): boolean {
-  const callee = stored.expr.expression as ts.Identifier;
-  const file = callee.getSourceFile();
-  return (
-    isUnshadowedLibBinding(callee, isLibOnlyBinding) &&
-    !sourceMayWriteBindingUnseen(file, callee.text) &&
-    (row === undefined || !sourceMayPatchPrototype(file, row.name)) &&
-    !sourceMayPatchPrototype(file, "Object") &&
-    !hasDynamicScope(file)
-  );
-}
-
-/**
- * Every reference to the stored-to name, anywhere in the file, comes after
- * the construction and is served by {@link wrapperPolicy} (measured against
- * node, `tests/issue-7340.test.ts`). Name-based (`referencesNamed`): a
- * same-named binding elsewhere is judged too, which can only refuse more. A
- * use before the store (`var r = w + 1; var w = new Number(5)`) reads
- * `undefined`, which the claimed lowering does not expect.
- */
-function everyUseIsServed(stored: StoredWrapper, row: WrapperRow): boolean {
-  const policy = wrapperPolicy(row);
-  return referencesNamed(stored.target, stored.target.getSourceFile()).every(
-    (reference) => isDeclarationName(reference) || (reference.pos >= stored.expr.end && isServedUse(reference, policy)),
-  );
-}
-
-/** `var w` (another declaration of the name): a store at most, never a read. */
-function isDeclarationName(reference: ts.Identifier): boolean {
-  return ts.isVariableDeclaration(reference.parent) && reference.parent.name === reference;
-}
-
-/**
- * The wrapper's allow-list for the shared scan (`isServedUse`). Served: a
- * store into the name; an operand of a binary operator other than a
- * relational one, except a loose comparison with `null`; a Number or Boolean
- * wrapper's relational operand against a numeric literal; an operand of a
- * prefix operator or `typeof`; a condition; and a plain member store. Not served — each either answers wrong, or is claimed and then
- * withdrawn, or hands the object to code no scan sees (measured,
- * `tests/issue-7340.test.ts`):
- *   - every member read. The dynamic member read answers only own properties
- *     the program stored: not a String wrapper's own `length`, not a member
- *     inherited from `String.prototype`, `Number.prototype`,
- *     `Boolean.prototype` or `Object.prototype`; and the realm catalog lists
- *     no keys for the first three to screen by;
- *   - any other relational operand. The dynamic relational (main's #2949
- *     S5.P producer, numeric-abstract) compares as strings only when both
- *     operands are strings before ToPrimitive, and its ToNumber does not
- *     convert a string: `new String("a") < "b"` and `new Number(1) < "9"`
- *     both answer wrong;
- *   - an element read, `void`, a loose `== null`, a `switch` discriminant, an
- *     alias, a call argument, a return value, a literal element, a template
- *     substitution, and a `for…in` / `in` / `instanceof` / `delete` operand.
- */
-function wrapperPolicy(row: WrapperRow): ServedUsePolicy {
-  const numericRelational = row.family !== "string";
-  return {
-    unreadableKeys: OBJECT_PROTOTYPE_KEYS,
-    servesMemberCall: () => false,
-    servesMemberRead: () => false,
-    servesReference: (use) => {
-      const parent = use.parent;
-      if (isStoreTarget(use)) return true;
-      if (ts.isBinaryExpression(parent)) {
-        const op = parent.operatorToken.kind;
-        if (RELATIONAL_OPERATORS.has(op)) return numericRelational && againstNumericLiteral(use, parent);
-        return SERVED_BINARY_OPERATORS.has(op) && !isLooseNullTest(parent) && !isSumReceiver(parent);
-      }
-      return ts.isPrefixUnaryExpression(parent) || ts.isTypeOfExpression(parent) || isCondition(use);
-    },
-  };
-}
-
-const SERVED_BINARY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.PlusToken,
-  ts.SyntaxKind.MinusToken,
-  ts.SyntaxKind.AsteriskToken,
-  ts.SyntaxKind.SlashToken,
-  ts.SyntaxKind.PercentToken,
-  ts.SyntaxKind.AmpersandToken,
-  ts.SyntaxKind.BarToken,
-  ts.SyntaxKind.CaretToken,
-  ts.SyntaxKind.LessThanLessThanToken,
-  ts.SyntaxKind.GreaterThanGreaterThanToken,
-  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-]);
-
-const RELATIONAL_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.LessThanToken,
-  ts.SyntaxKind.LessThanEqualsToken,
-  ts.SyntaxKind.GreaterThanToken,
-  ts.SyntaxKind.GreaterThanEqualsToken,
-]);
-
-/** The other operand of `comparison` is a numeric literal, so the numeric-abstract compare is exact. */
-function againstNumericLiteral(use: ts.Expression, comparison: ts.BinaryExpression): boolean {
-  const other = stripParens(comparison.left === use ? comparison.right : comparison.left);
-  return ts.isNumericLiteral(other);
-}
-
-/**
- * `(w + "").length`: a `+` over the wrapper is the dynamic carrier's `+`, so a member or element read of the
- * sum is a dynamic read, which a binding the checker types from that read (`.length` as a number) does not
- * take: the claim would be withdrawn.
- */
-function isSumReceiver(binary: ts.BinaryExpression): boolean {
-  if (binary.operatorToken.kind !== ts.SyntaxKind.PlusToken) return false;
-  let sum: ts.Expression = outermostParenthesized(binary);
-  while (ts.isBinaryExpression(sum.parent) && sum.parent.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    sum = outermostParenthesized(sum.parent);
-  }
-  const access = sum.parent;
-  return (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && access.expression === sum;
-}
-
-/** `w == null` / `w != null`: from-ast folds the `null` operand before the carrier compare (#7212's case). */
-function isLooseNullTest(comparison: ts.BinaryExpression): boolean {
-  const op = comparison.operatorToken.kind;
-  if (op !== ts.SyntaxKind.EqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false;
-  return [comparison.left, comparison.right].some((side) => stripParens(side).kind === ts.SyntaxKind.NullKeyword);
 }
 
 /**

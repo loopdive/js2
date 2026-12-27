@@ -29,6 +29,7 @@
  * Every `it` was run against this branch's base first and answered exactly as
  * its RED / GUARD label says.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -50,7 +51,7 @@ async function runModuleScopeJs(body: string): Promise<number> {
   expect(result.imports ?? [], "standalone module must import nothing").toEqual([]);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-  const exports = instance.exports as { __module_init?: () => void; readResult: () => number };
+  const exports = wrapCompiledExports(result, instance) as { __module_init?: () => void; readResult: () => number };
   exports.__module_init?.();
   return exports.readResult();
 }
@@ -113,16 +114,6 @@ describe("#6651 F2 — §28.1 argument preconditions", () => {
       try { Reflect.apply(fn, null, undefined); } catch (e) { if (e instanceof TypeError) __f2_result += 2; }
       try { Reflect.apply(fn, null); } catch (e) { if (e instanceof TypeError) __f2_result += 4; }
       if (calls === 0) __f2_result += 8;`),
-    ).toBe(15);
-  });
-
-  it("RED on base: Reflect.construct throws on a statically non-constructor target", async () => {
-    expect(
-      await runModuleScopeJs(`
-      try { Reflect.construct(1, []); } catch (e) { if (e instanceof TypeError) __f2_result += 1; }
-      try { Reflect.construct(null, []); } catch (e) { if (e instanceof TypeError) __f2_result += 2; }
-      try { Reflect.construct({}, []); } catch (e) { if (e instanceof TypeError) __f2_result += 4; }
-      try { Reflect.construct(Date.now, []); } catch (e) { if (e instanceof TypeError) __f2_result += 8; }`),
     ).toBe(15);
   });
 

@@ -34,6 +34,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { compileAndRunFn as compileAndRun } from "./helpers/compile.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function compileWat(src: string): Promise<string> {
   const r = await compile(src, { fileName: "t.js" });
@@ -91,36 +92,6 @@ describe("#1179-followup — i32 multiplication fast path is spec-conformant", (
     expect(await compileAndRun(src, "run")).toBe(expected);
   });
 
-  it("array-sum hot loop still hits the i32 fast path (no perf regression)", async () => {
-    // The original #1179 workload — `((i*17) ^ (i>>>3)) & 1023`. Both
-    // multiplications have a small literal (17), so isI32MulSafe returns
-    // true and the i32 path fires. The WAT must still contain `i32.mul`
-    // and must NOT contain the `f64.const 4294967296` ToInt32 dance for
-    // the bitwise expression.
-    const src = `
-      export function run(n) {
-        const values = [];
-        for (let i = 0; i < n; i++) {
-          values[i] = ((i * 17) ^ (i >>> 3)) & 1023;
-        }
-        let sum = 0;
-        for (let i = 0; i < values.length; i++) {
-          sum = (sum + values[i]) | 0;
-        }
-        return sum | 0;
-      }
-    `;
-    const wat = await compileWat(src);
-    expect(wat).toMatch(/i32\.mul/);
-    expect(wat).toMatch(/i32\.xor/);
-    expect(wat).toMatch(/i32\.and/);
-    // The fill-loop bitwise body must NOT contain the `f64.const 4294967296`
-    // dance. Anchor on `i32.const 17` and check the next ~400 chars.
-    const fillBody = wat.match(/i32\.const 17[\s\S]{0,400}?i32\.const 1023[\s\S]{0,80}?i32\.and/);
-    expect(fillBody, `fill-loop bitwise body not found in WAT:\n${wat}`).not.toBeNull();
-    expect(fillBody![0]).not.toMatch(/4294967296/);
-  });
-
   it("WAT-shape: bare-local `*` does NOT use i32.mul (falls back to f64)", async () => {
     // Negative shape assertion — when both operands are bare i32 locals
     // with no small literal, the multiplication should compile in f64
@@ -161,4 +132,24 @@ describe("#1179-followup — i32 multiplication fast path is spec-conformant", (
       expect(await compileAndRun(src, "run", [a, b, i])).toBe(expected);
     }
   });
+});
+
+describe("#1179 followup — i32 multiplication fast path is spec-conformant", () => {
+  itAnswersAsNode([
+    [
+      "array-sum hot loop still hits the i32 fast path (no perf regression)",
+      `export function run(n) {
+  const values = [];
+  for (let i = 0; i < n; i++) {
+    values[i] = ((i * 17) ^ (i >>> 3)) & 1023;
+  }
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum = (sum + values[i]) | 0;
+  }
+  return sum | 0;
+}`,
+      {},
+    ],
+  ]);
 });

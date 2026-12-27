@@ -5,8 +5,8 @@ import type ts from "typescript";
 import { isDeleteOperand, isStoreTarget, outermostParenthesized } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-shape.js";
-import { type ArrayCopy, arraysTakenBy } from "./array-copies.js";
-import { type ArrayMethod, arrayMethodAt, isChanging, isCopying, isVisiting, mostArguments } from "./array-methods.js";
+import type { ArrayCopy } from "./array-copies.js";
+import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-methods.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
@@ -32,32 +32,6 @@ export function isSpelled(node: ts.Expression, path: string, known: KnownTypes):
   return api.isPropertyAccessExpression(node) && node.name.text === name && isSpelled(node.expression, owner!, known);
 }
 
-/** The method that the call runs on its receiver, where it can be nothing but one of `array-methods.ts`. */
-export function methodOf(call: ts.CallExpression, known: KnownTypes): ArrayMethod | undefined {
-  const { expression: callee, arguments: args } = call;
-  if (!api.isPropertyAccessExpression(callee) || api.isOptionalChain(callee) || call.questionDotToken) return undefined;
-  if (args.some(api.isSpreadElement)) return undefined;
-  const method = arrayMethodAt(onlyBuiltIn(known.expression(callee)));
-  if (isVisiting(method) && !(args.length <= mostArguments(method) && isOwnCallback(args, known))) return undefined;
-  if (method === "slice" && !areBounds(args, known)) return undefined;
-  return method;
-}
-
-/** (#9848) Whether the call hands one function of the program over, whose own uses show what it does with the array. */
-const isOwnCallback = ([callback]: readonly ts.Expression[], known: KnownTypes): boolean =>
-  callback !== undefined && isOwnCode(known.expression(callback));
-
-/** (#9888) Whether the arguments are where a part starts and ends. */
-const areBounds = (args: readonly ts.Expression[], known: KnownTypes): boolean =>
-  args.length <= 2 &&
-  args.every((argument) => {
-    const { types, open } = known.expression(argument);
-    return !open && [...types].every(isNumber);
-  });
-
-const isOwnCode = (value: Known): boolean =>
-  areFunctions(value) && objectsOf(value).every(({ isBuiltIn }) => !isBuiltIn);
-
 /** (#9872) What the call asks `Array.isArray` about. */
 export function askedForArray(call: ts.CallExpression, known: KnownTypes): ts.Expression | undefined {
   const [asked, ...others] = call.arguments;
@@ -77,8 +51,8 @@ export class ArrayUses {
   readonly receivers: Known[] = [];
   /** (#9888) The code that makes an array of the elements of others. */
   readonly copies: ArrayCopy[] = [];
-  /** (#9848) What the methods run on that call a function for each element. */
-  readonly visited: Known[] = [];
+  /** (#9848) What the methods run on that pass a hole over. */
+  readonly skipped: Known[] = [];
   /** (#9480) What a store or a method can change. */
   readonly changed = new Set<AbstractObject>();
   /** Objects whose `length` some code sets, or that lose their last element. */
@@ -127,7 +101,9 @@ export class ArrayUses {
     else if (api.isIdentifier(node) && node.text === "arguments")
       for (const object of objectsOf(this.known.expression(node))) this.#arguments.add(object);
     if (api.isExpression(node) && !api.isParenthesizedExpression(node)) this.#expression(node);
-    if (api.isArrayLiteralExpression(node) && !isPattern(node)) this.#copy(node);
+    if (api.isArrayLiteralExpression(node) && !isPattern(node))
+      for (const { expression } of node.elements.filter(api.isSpreadElement))
+        this.#copy(node, this.known.expression(expression));
     api.forEachChild(node, this.visit);
   };
 
@@ -189,9 +165,12 @@ export class ArrayUses {
     this.receivers.push(receiver);
     if (!isChange(access)) return;
     const { parent } = outermostParenthesized(access);
-    const method = isStoreTarget(access) ? undefined : this.methodAt(parent as ts.CallExpression);
-    if (isVisiting(method)) this.visited.push(receiver);
-    if (isCopying(method)) this.#copy(parent as ts.CallExpression);
+    const call = parent as ts.CallExpression;
+    const method = isStoreTarget(access) ? undefined : this.methodAt(call);
+    if (isVisiting(method) || (method === "indexOf" && this.#mayBeUndefined(call.arguments[0]!)))
+      this.skipped.push(receiver);
+    if (isCopying(method)) this.#copy(call, receiver);
+    if (method === "concat") this.#added(call);
     if (method && !isChanging(method)) return;
     for (const object of objectsOf(receiver)) {
       this.changed.add(object);
@@ -199,8 +178,22 @@ export class ArrayUses {
     }
   }
 
-  #copy(node: ArrayCopy["node"]): void {
-    for (const taken of arraysTakenBy(node)) this.copies.push({ node, taken: this.known.expression(taken) });
+  #copy(node: ArrayCopy["node"], taken: Known): void {
+    this.copies.push({ node, taken });
+  }
+
+  /** (#9979) `concat` takes the elements of the arrays among its arguments. */
+  #added(call: ts.CallExpression): void {
+    for (const given of call.arguments.map((argument) => this.known.expression(argument))) {
+      if (objectsOf(given).length === 0) continue;
+      this.receivers.push(given);
+      this.#copy(call, given);
+    }
+  }
+
+  #mayBeUndefined(value: ts.Expression): boolean {
+    const { types, open } = this.known.expression(value);
+    return open !== undefined || types.has("undefined");
   }
 
   /** Whether the change can leave fewer elements in the array. */

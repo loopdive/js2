@@ -49,7 +49,6 @@ async function run(body: string): Promise<Outcome> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     deferTopLevelInit: true,
-    inferModuleStrictArguments: false,
   });
   expect(compiled.success, compiled.errors.map((e) => e.message).join("; ")).toBe(true);
   const imports = (compiled.imports ?? []).map((i: unknown) =>

@@ -11,7 +11,8 @@ import { isArrayMaker } from "./array-makers.js";
 import { inheritsIndexes, iteratesByIndex, copiesToArrays } from "./array-prototypes.js";
 import { needsProvenCopy, withHoles } from "./array-copies.js";
 import { type ArrayMethod, isCopying } from "./array-methods.js";
-import { ArrayUses, isNumberOrHole, methodOf } from "./array-uses.js";
+import { methodOf } from "./array-calls.js";
+import { ArrayUses, isNumberOrHole } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
@@ -45,8 +46,11 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   const makesArrays = copiesToArrays(flow);
   const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => {
     const method = methodOf(call, known);
-    return isCopying(method) && !makesArrays ? undefined : method;
+    // `iteratesByIndex` knows that no symbol, such as `Symbol.isConcatSpreadable`, changes what `concat` takes.
+    if ((isCopying(method) && !makesArrays) || (method === "concat" && !isOrdinary)) return undefined;
+    return method;
   };
+  const copierAt = (node: ts.Node) => (api.isCallExpression(node) ? methodAt(node) : undefined);
   /** The arrays that a literal, `Array` or a call makes that an array of these can stand for. */
   const isMaker = (at: ts.Node | string): at is ts.Expression =>
     isArrayMaker(at, known, isOrdinary) ||
@@ -76,7 +80,7 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     uses.shortened.has(array) || array.indexed().types.has("undefined");
   const lacking = withHoles([...accepted.keys()].filter(mayLack), uses.copies, madeAt);
   const isLacking = (value: Known): boolean => objectsOf(value).some((array) => lacking.has(array));
-  for (const on of uses.visited) if (isLacking(on)) objectsOf(on).forEach(refuse);
+  for (const on of uses.skipped) if (isLacking(on)) objectsOf(on).forEach(refuse);
   for (const [array, { elements }] of accepted)
     if (isPlainLiteral(array.origin.at) && !uses.changed.has(array))
       accepted.set(array, { elements: isPacked(array) ? "int32" : elements, form: "fixed" });
@@ -110,7 +114,8 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     for (const { node, taken } of uses.copies) if (!kindOf(taken)) madeAt.get(node)?.forEach(refuse);
     // The other way round, because one refused copy refuses those before it.
     for (const { node, taken } of [...uses.copies].reverse())
-      if (!kindOf(known.expression(node)) && needsProvenCopy(node, isLacking(taken))) objectsOf(taken).forEach(refuse);
+      if (!kindOf(known.expression(node)) && needsProvenCopy(node, copierAt(node), isLacking(taken)))
+        objectsOf(taken).forEach(refuse);
     isSettled = accepted.size === size;
   }
   const leastLengthOf = (array: AbstractObject): number => {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile, compileProject } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function run(source: string, exportName = "test"): Promise<unknown> {
   const result = await compile(source, { platform: "web" });
@@ -13,10 +13,9 @@ async function run(source: string, exportName = "test"): Promise<unknown> {
     );
   }
   const imports = buildCompiledImports(result);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  imports.__setInstance?.(instance);
-  return (instance.exports as Record<string, (...args: unknown[]) => unknown>)[exportName]!();
+  return (wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => unknown>)[exportName]!();
 }
 
 async function runProject(files: Record<string, string>): Promise<unknown> {
@@ -36,11 +35,10 @@ async function runProject(files: Record<string, string>): Promise<unknown> {
       );
     }
     const imports = buildCompiledImports(result);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     imports.setInstance?.(instance);
-    imports.__setInstance?.(instance);
-    instance.exports.__module_init?.();
-    return (instance.exports as Record<string, (...args: unknown[]) => unknown>).test!();
+    wrapCompiledExports(result, instance).__module_init?.();
+    return (wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => unknown>).test!();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
