@@ -27,8 +27,8 @@ receiver as a string, and left untyped receivers out, "for the size". They trap,
 
 ## Implementation Plan
 
-- `src/ir/dynamic/string-lane.ts`: `mayWalkPrimitive`, true for a type that says nothing (`any`, `unknown`, a type
-  parameter) beside the primitives. The survey of the program's objects asks the lane's existing `iteratesAsString`,
+- `src/ir/dynamic/string-lane.ts`: `mayWalkPrimitive`, true for a type that says nothing (`any`, `unknown`)
+  beside the primitives. The survey of the program's objects asks the lane's existing `iteratesAsString`,
   the same rule for strings.
 - `src/ir/program/dynamic-object-constructors.ts`: `dynamicForInObject` serves Symbol and BigInt values too, which trapped
   as well. `OBJECT_OF_PRIMITIVE` replaces the list `WALKED_AS_OBJECT`.
@@ -41,4 +41,9 @@ receiver as a string, and left untyped receivers out, "for the size". They trap,
 
 ## Result
 
-`tests/issue-10181-for-in-over-a-text.test.ts`.
+`tests/issue-10181-for-in-over-a-text.test.ts`. An independent review ran about 20 programs against Node and found no wrong
+answer; its remarks on comments and a repeated choice are done.
+
+Size, WASI, `-O0`, 2026-12-27: 69,374 to 80,812 bytes for a small program with an untyped for-in and no String method; 84
+bytes more where the program uses `hasOwnProperty`, none with minimist, which uses String methods. A program that stops is
+worse than 11 KB.

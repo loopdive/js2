@@ -489,7 +489,7 @@ export interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
-  /** (#9010) Whether an iterated value, the one a pattern takes apart, or (#9345) a method's receiver may be a string: by its type, or for want of one. */
+  /** (#9010) Whether an iterated value, the one a pattern takes apart, (#9345) a method's receiver or (#10181) what a for-in walks may be a string: by its type, or for want of one. */
   readonly iteratesAsString?: (node: ts.Expression | ts.ArrayBindingPattern) => boolean;
   /**
    * (#8537) Tells the functions whose body takes the place of their call: the program creates no value for them.

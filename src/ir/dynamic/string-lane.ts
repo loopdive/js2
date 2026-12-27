@@ -16,8 +16,7 @@ const mayBePrimitive = (type: ts.Type): boolean =>
   (type.isUnion() && type.types.some(mayBePrimitive));
 
 /** Whether nothing is known of a value of `type`, so it may be a string. */
-const isUnknown = (type: ts.Type): boolean =>
-  (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) !== 0;
+const isUnknown = (type: ts.Type): boolean => (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
 
 /** (#9343, #10181) Whether a for-in over a value of `type` may have to make an object of it. */
 export const mayWalkPrimitive = (type: ts.Type): boolean => isUnknown(type) || mayBePrimitive(type);

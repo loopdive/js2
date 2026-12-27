@@ -123,8 +123,9 @@ export const dynamicWithObject = (b: ObjectStaticBuilders, instr: Extract<IrInst
   toObjectOrThrow(b, instr, instr.args[0]!, instr.result!);
 
 /**
- * (#9343) The object a for-in walks: a string's String object, (#9741, #10181) any other primitive's own, an empty object
- * where the program cannot reach its prototype. The realm's key list answers an object, `undefined` and `null`.
+ * (#9343) The object a for-in walks: a string's String object, (#9741, #10181) any other primitive's own. A Symbol or a
+ * BigInt whose object the program does not hold gets an empty one, for nothing can add to its prototype there. The
+ * realm's key list answers an object, `undefined` and `null`.
  */
 export function dynamicForInObject(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const receiver = instr.args[0]!;
@@ -134,10 +135,9 @@ export function dynamicForInObject(b: ObjectStaticBuilders, instr: Extract<IrIns
     instr.result!,
     (kind, r) => {
       if (!(kind in OBJECT_OF_PRIMITIVE)) return [carried(receiver, r)];
-      // Only a program that names their constructor can make a Symbol's or a BigInt's object.
-      return isFamilyPrimitive(kind) && !canMakeWrapper(b.program.objects, OBJECT_OF_PRIMITIVE[kind])
-        ? [realmCall("js.object.create-default", [], r)]
-        : objectOrEmpty(b, receiver, kind, r);
+      return isFamilyPrimitive(kind)
+        ? (heldObjectOf(b, b.program.objects, receiver, kind, r) ?? [realmCall("js.object.create-default", [], r)])
+        : toObjectOf(b, receiver, kind, r)!.instrs;
     },
     b.kinds.kindsOf(receiver),
     CARRIER,
