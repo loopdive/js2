@@ -6,6 +6,7 @@
     "src/codegen/registry/imports.ts",
     "src/checker/oracle.ts",
     "tests/helpers/prepared-node-agreement.ts",
+    "tests/helpers/node-out.ts",
     "tests/helpers/prepared-compile-after-rpc.ts",
     "tests/helpers/function-expression-cases.ts",
     "tests/equivalence/helpers.ts",
@@ -35,6 +36,30 @@
     { "path": "tests/issue-7354-t2-isnan.test.ts", "seconds": 30 },
     { "path": "tests/issue-7608-globalthis.test.ts", "seconds": 25 },
     { "path": "tests/issue-7354-t2-string-number-add.test.ts", "seconds": 30 },
-    { "path": "tests/prepared-string-concat.test.ts", "seconds": 36 }
+    { "path": "tests/prepared-string-concat.test.ts", "seconds": 36 },
+    {
+      "path": "tests/public-ir-smoke.test.ts",
+      "seconds": 42,
+      "measured": "2026-12-27, main 1a76c2391a6fe, Node 25.9.0 arm64",
+      "triggers": [
+        "src/index.ts",
+        "src/cli.ts",
+        "src/compiler.ts",
+        "src/compiler/linear-options.ts",
+        "src/ir-option/",
+        "src/target-profile.ts",
+        "src/runtime.ts",
+        "src/runtime/value-bridge.ts",
+        "src/runtime/value-bridge-text.ts",
+        "src/value-bridge-exports.ts",
+        "src/value-bridge-handles.ts",
+        "src/value-bridge-helpers.ts",
+        "src/value-bridge-prelude.ts",
+        "src/shared/contracts/value-bridge-abi.ts",
+        "src/shared/contracts/text-copy-abi.ts",
+        "scripts/lib/prepared-agreement-pins.mjs",
+        "scripts/prepared-agreement-pins.json"
+      ]
+    }
   ]
 }
