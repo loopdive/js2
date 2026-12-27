@@ -66,22 +66,22 @@ const STEPS: { readonly [K in "expression" | "assign" | "if" | "while" | "for"]:
   *if(run, scope, { condition, then, otherwise }) {
     return yield* stepsOf(run, scope, isTrue(run, scope, condition) ? then : otherwise);
   },
-  *while(run, scope, { condition, body }) {
+  *while(run, scope, { condition, body, otherwise }) {
     while (isTrue(run, scope, condition)) {
       const end = yield* stepsOf(run, scope, body);
-      if (end === "break") break;
+      if (end === "break") return undefined;
       if (typeof end === "object") return end;
     }
-    return undefined;
+    return yield* stepsOf(run, scope, otherwise);
   },
-  *for(run, scope, { target, iterable, body }) {
+  *for(run, scope, { target, iterable, body, otherwise }) {
     for (const value of valuesOf(iteratorOf(run, evaluate(run, scope, iterable), iterable), iterable)) {
       assign(run, scope, target, value);
       const end = yield* stepsOf(run, scope, body);
-      if (end === "break") break;
+      if (end === "break") return undefined;
       if (typeof end === "object") return end;
     }
-    return undefined;
+    return yield* stepsOf(run, scope, otherwise);
   },
 };
 

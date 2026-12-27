@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9859) What a global name, a module of Node or a member of `process` gives a package. What no table knows is listed
- * by its name: only what is known to lead nowhere may be left out.
+ * (#9859) What a global name, a module of Node or of Python or a member of `process` gives a package. What no table knows
+ * is listed by its name: only what is known to lead nowhere may be left out.
  */
 import { engineProperty } from "../ir/analysis/object-flow/engine-properties.js";
 
@@ -78,6 +78,24 @@ const PROCESS = table([
   ],
 ]);
 
+/** All of Python's built-in names that lead outside the code. */
+const PYTHON_NAMES = table([
+  ["files", "open"],
+  ["programs", "exit quit"],
+  ["code", "eval exec compile __import__ __builtins__ globals locals vars getattr setattr delattr breakpoint help"],
+  ["input and output", "print input"],
+]);
+
+/** Python's modules, by the first part of the name. */
+const PYTHON_MODULES = table([
+  ["network", "socket ssl http urllib ftplib smtplib imaplib poplib telnetlib socketserver xmlrpc asyncio webbrowser"],
+  ["files", "io pathlib shutil tempfile glob fileinput sqlite3 dbm shelve zipfile tarfile mmap"],
+  ["environment", "os platform getpass pwd site sysconfig"],
+  ["programs", "subprocess multiprocessing pty signal"],
+  ["code", "sys builtins importlib imp ctypes cffi pickle marshal code codeop runpy inspect gc js pyodide"],
+  [undefined, "math typing __future__"],
+]);
+
 const inTable = (names: Table, name: string, shown: string, unknown: Kind): Reach[] => {
   const kind = names.has(name) ? names.get(name) : unknown;
   return kind ? [`${kind}: ${shown}`] : [];
@@ -104,6 +122,16 @@ export function reachOfModule(specifier: string): Reach[] | undefined {
   if (name === specifier && !MODULES.has(family)) return undefined;
   return inTable(MODULES, family, `node:${name}`, "other");
 }
+
+/** What Python code gets by a name that no function around it defines. Without an entry it is one of its own, or computes. */
+export function reachOfPythonName(name: string): Reach[] {
+  const kind = PYTHON_NAMES.get(name);
+  return kind ? [`${kind}: ${name}`] : [];
+}
+
+/** What Python code gets by a module that is no file of the program. */
+export const reachOfPythonModule = (module: string): Reach[] =>
+  inTable(PYTHON_MODULES, module.split(".")[0]!, `module ${module}`, "other");
 
 /** Whether the entry can stand for anything: a list that has it says nothing about what an update adds behind it. */
 export const isOpenEnded = (reach: string): boolean =>
