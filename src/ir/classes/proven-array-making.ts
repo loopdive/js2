@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9115, #9151, #9480) The code that makes a proven array, in one of its two forms (`proven-array-forms.ts`). */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import { type CountedArray, countedArray } from "../analysis/object-flow/array-makers.js";
 import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";

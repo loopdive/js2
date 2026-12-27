@@ -5,6 +5,7 @@
  * own. `shared/passed-as-proven.ts` finds the arguments such parameters take.
  */
 import type { ProvenDeclaration, ProvenType } from "../shared/proven-types.js";
+import { createProgram } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 
 const { createArrayTypeNode, createKeywordTypeNode, createTypeReferenceNode } = ts.factory;
@@ -40,7 +41,7 @@ export function withDeclaredTypes(
     const end = ts.isParameter(declaration) ? declaration.name.end : declaration.parameters.end;
     (declaration as { type?: ts.TypeNode }).type = typeNodeAt(type, end, declaration);
   }
-  return ts.createProgram(program.getRootFileNames(), program.getCompilerOptions(), {
+  return createProgram(program.getRootFileNames(), program.getCompilerOptions(), {
     ...host,
     getSourceFile: (name) => program.getSourceFile(name),
   });

@@ -35,10 +35,13 @@ function locator(original: string, text: string, positions: PositionMap): Edited
 
 /** `original` with `edits`, which are in source order. */
 export function editText(original: string, edits: readonly TextEdit[]): EditedText {
-  let text = original;
-  for (const [start, end, replacement] of [...edits].reverse()) {
-    text = text.slice(0, start) + replacement + text.slice(end);
+  let text = "";
+  let kept = 0;
+  for (const [start, end, replacement] of edits) {
+    text += original.slice(kept, start) + replacement;
+    kept = end;
   }
+  text += original.slice(kept);
   const spans = edits.map(
     ([origStart, origEnd, { length }]): SourceEdit => ({ origStart, origEnd, newLength: length }),
   );
