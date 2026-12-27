@@ -13,7 +13,7 @@ That position differs from the two dominant alternatives in the space:
 1. compiling or embedding a JavaScript interpreter inside Wasm
 2. narrowing the language into a TypeScript-like subset or replacement dialect
 
-`js²` is aimed at a harder target: **full ECMAScript language compatibility over time, with TypeScript source compatibility on top**, reached through direct compilation rather than runtime emulation or language reduction. The intended endpoint is not a custom JavaScript sub- or superset; it is mainstream JavaScript semantics defined by ECMAScript and validated through public conformance work, with Test262 used as the current measurement baseline [[2]](https://tc39.es/ecma262/) [[3]](https://github.com/tc39/test262). That matters not only for language purity, but for ecosystem fit: broad compatibility with JavaScript is a cornerstone of compatibility with the wider JavaScript ecosystem, including real-world npm packages and existing application code. The project is still in active development, but it already exposes a public playground, public benchmark and compatibility reporting, and a public ECMAScript conformance milestone of **{{STANDALONE_PCT}}% Test262 compliance** on the standalone (host-free) path, which every environment shares as its native semantic core.
+`js²` is aimed at a harder target: **full ECMAScript language compatibility over time, with TypeScript source compatibility on top**, reached through direct compilation rather than runtime emulation or language reduction. The intended endpoint is not a custom JavaScript sub- or superset; it is mainstream JavaScript semantics defined by ECMAScript and validated through public conformance work, with Test262 used as the current measurement baseline [[2]](https://tc39.es/ecma262/) [[3]](https://github.com/tc39/test262). That matters not only for language purity, but for ecosystem fit: broad compatibility with JavaScript is a cornerstone of compatibility with the wider JavaScript ecosystem, including real-world npm packages and existing application code. The recorded standalone Test262 high-water mark is **{{STANDALONE_PCT}}%**. See [the project status](https://github.com/loopdive/js2/blob/main/STATUS.md#how-to-read-the-results) for the separate IR results.
 
 This whitepaper explains the architectural thesis behind the compiler, why WebAssembly GC is the right target, what deployment profile this enables, where the approach fits, and what tradeoffs still remain.
 
@@ -96,65 +96,42 @@ Wasm GC changes that equation. It does not solve JavaScript semantics on its own
 
 ## 4. Architecture Overview
 
-At a high level, the compiler pipeline is:
+The default compiler prepares one typed intermediate representation (IR) of the program before choosing how its objects will be stored.
 
 ```text
 JavaScript / TypeScript source
-  -> parse and type-check via the TypeScript compiler API
-  -> collect imports and declarations
-  -> lower expressions, statements, objects, arrays, and functions into a WasmModule IR
-  -> emit a Wasm GC binary
-  -> optionally optimize the result
+  -> parse and check the source, resolve symbols and imports
+  -> build and optimize typed IR for the whole program
+  -> emit operations shared by both storage backends
+  -> lower objects to WasmGC references or linear-memory addresses
+  -> encode WebAssembly and optionally optimize it with Binaryen
 ```
-
-The implementation is organized in three main stages:
 
 ### 4.1 Parse and type-check
 
-The compiler uses the TypeScript compiler API for parsing, symbol resolution, and type information. It tolerates many ordinary type errors and only aborts on hard syntax failures, which keeps the pipeline usable for both TypeScript and plain JavaScript.
+The TypeScript compiler API supplies syntax, symbols and diagnostics. The declared types of exported functions help determine how callers exchange data. An internal optimization must preserve JavaScript semantics even when a value differs from its declared type.
 
 ### 4.2 Code generation
 
-Code generation lowers the typed AST into a Wasm module IR. This stage:
-
-- collects required host imports
-- registers functions, classes, interfaces, globals, and Wasm types
-- compiles function bodies into Wasm instructions
-- performs fixups and lightweight optimization passes
-
-This is where JavaScript constructs become WasmGC structs, arrays, function references, locals, and control-flow blocks.
+The compiler analyzes calls, value ranges and allocations. For example, once it can prove that a property occupies a particular field, both backends can use a direct read. WasmGC can express that read as `struct.get`. Linear memory uses a load at an address. Where the compiler cannot prove its assumptions, it needs a guard or a general implementation of the operation.
 
 ### 4.3 Emit and optimize
 
-The IR is serialized into a `.wasm` binary. Optional optimization can then run through Binaryen for size or speed improvements.
+The compiler encodes a WebAssembly binary and can run Binaryen to optimize it. The CLI validates the final module before writing it. The [compiler tour](https://github.com/loopdive/js2/blob/main/docs/compiler.md) shows how to verify the result on both backends.
 
-## 5. Execution Model: JS Host and Standalone Paths
+## 5. Execution environments
 
-The compiler currently operates across two execution models.
+### 5.1 Standalone modules
 
-### 5.1 JS-host mode
+The default target uses WasmGC. A numeric function may need no imports. Code that reads a clock or schedules a timer can require explicit host services. JavaScript callers can use a generated loader to copy strings, arrays and objects across the module boundary.
 
-In the default path, the Wasm module can import selected helpers from a JavaScript host. This is useful where some operations are expensive, awkward, or not yet implemented purely inside Wasm.
+### 5.2 WASI commands
 
-More generally, the host should be understood as a **platform surface**, not just as “some leftover JavaScript runtime”. In a browser, that surface is the Web Platform and its Web APIs. In Node.js, it includes the environment and standard-library APIs exposed by the runtime and underlying native system. Those platform capabilities are part of the surrounding execution environment and do not need to be eliminated simply because application logic is being compiled to Wasm.
-
-The JS-host path is therefore intentional for interoperability, not only a temporary fallback. It is the right mode when compiled modules need to integrate with platform APIs or with existing JavaScript code that already runs in that environment and is not itself meant to be compiled to Wasm. In that sense, JS-host mode is part compatibility bridge and part integration surface.
-
-That keeps the system practical while conformance grows, while still allowing compiled modules to participate in browser and JS-runtime environments without requiring the entire surrounding world to move into Wasm at once.
-
-### 5.2 Standalone / WASI-oriented mode
-
-There is also an explicit standalone direction in which the compiler emits modules that depend on WASI or Wasm-native facilities rather than a JavaScript embedding environment.
-
-This distinction matters. The strategic end state is not “Wasm that still secretly depends on a browser-like runtime.” The point is to move as much behavior as possible into compiled output and explicit Wasm-native integration.
-
-The deeper goal is to **shrink the implicit host environment and enlarge the Wasm closed world** over time. The long-term shape is not “no host at all”, because useful systems still depend on explicit platform APIs such as Web APIs, Node APIs, or WASI. The goal is that what remains outside the compiled module is an explicit, bounded API surface rather than a large, ambient JavaScript runtime context. Those API surfaces can then, in principle, be implemented by any compatible host.
+A WASI Preview 1 command uses system calls supplied by the runtime. A program that writes a file, for instance, needs access to a directory. The regular WASI target uses WasmGC. A compiler API option can combine WASI with linear memory.
 
 This aligns with the direction of WinterCG and its successor standardization work in Ecma TC55 / WinterTC: a provider-spanning effort to define a common, web-aligned API surface for server-side and edge JavaScript runtimes, including worker-like serverless hosts such as Cloudflare Workers and Deno Deploy [[21]](https://www.w3.org/community/wintercg/). `js²` does not need to replace that host surface. The relevant point is that a compiled module can target explicit, portable host APIs instead of assuming that each deployment unit must carry a full JavaScript engine to get a familiar serverless programming model.
 
 This is not just theoretical. Wasmer's Edge.js is a recent example of a system that re-exposes Node.js workloads through a WebAssembly-based execution model rather than treating a conventional Node process as the only way to provide the Node environment. That kind of work reinforces the broader point: the platform surface can remain, while the ambient runtime context behind it can change [[11]](https://wasmer.io/posts/edgejs-safe-nodejs-using-wasm-sandbox).
-
-Standalone support is meaningful and growing, but it is not yet the primary public conformance path today.
 
 ## 6. Deployment Profile
 
@@ -211,7 +188,7 @@ The main risk in any direct JavaScript compiler is semantic coverage. JavaScript
 
 The project tracks ECMAScript compatibility through Test262, the standard conformance suite for JavaScript engines and implementations [[2]](https://tc39.es/ecma262/) [[3]](https://github.com/tc39/test262).
 
-Conformance is measured on the **standalone / host-free path** (pure WasmGC, no JS host): **{{STANDALONE_PCT}}% Test262 compliance** ({{STANDALONE_PASS}} / {{TEST262_TOTAL}} official conformance tests). Every environment compiles with the same native semantic core, so this is also the semantic figure for a JavaScript environment, which adds only a value adapter, explicit capabilities and named opt-in accelerators.
+The standalone Test262 high-water mark is **{{STANDALONE_PCT}}%** ({{STANDALONE_PASS}} / {{TEST262_TOTAL}} official tests). This record helps detect regressions. Use [the IR results](https://github.com/loopdive/js2/blob/main/STATUS.md#how-to-read-the-results) to identify a specific compiler run and compare only the same backend and test selection.
 
 The earlier, separately measured JS-host path (host-assisted semantics) was retired on 2026-10-12. Its last measurement — **{{TEST262_PCT}}%** ({{TEST262_PASS}} / {{TEST262_TOTAL}}, report generated {{REPORT_DATE}}) — is kept as a frozen historical snapshot and is not re-measured.
 
@@ -317,15 +294,15 @@ The current tradeoffs are straightforward:
 
 ### 11.1 Conformance is still incomplete
 
-At {{STANDALONE_PCT}}% Test262 compliance on the standalone, host-free path the compiler is credible but not complete. There is still significant work to do across language semantics, built-ins, and host-sensitive behaviors (§5.2, §12.2).
+The standalone Test262 high-water mark of {{STANDALONE_PCT}}% leaves gaps in language coverage. Check [the measured IR results](https://github.com/loopdive/js2/blob/main/STATUS.md#how-to-read-the-results) and test the program in its intended environment.
 
-### 11.2 Wasm GC runtime support is required
+### 11.2 Runtime support depends on the backend
 
-The architecture depends on runtimes with Wasm GC support. That is increasingly practical in modern browser and Wasm runtime environments, but it remains a real deployment constraint.
+WasmGC output requires an engine with GC support. The linear backend can run on engines without GC support if the engine implements the other Wasm features used by the program.
 
-### 11.3 Some host fallbacks still exist
+### 11.3 Host services remain explicit
 
-The system already compiles substantial behavior directly, but some operations still use host imports or host-assisted paths. The long-term direction is to shrink those boundaries, not normalize them.
+An embedding application must provide the imports its module requests. Check those requirements on the actual artifact.
 
 ### 11.4 The hardest part is semantic closure
 
@@ -341,7 +318,7 @@ The most important line of work is continued Test262-driven semantic expansion a
 
 ### 12.2 Stronger standalone execution
 
-Reducing dependence on JS-host fallbacks makes the compiler more valuable to Wasm-native environments and strengthens the “no embedded runtime” claim.
+Expand language coverage on both storage backends and keep platform services explicit.
 
 ### 12.3 Packaging and host integration
 
