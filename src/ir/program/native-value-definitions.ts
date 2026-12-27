@@ -32,6 +32,19 @@ export function nativeValueBufferSelected(
   return buffer.root.kind === "block" || buffer.root.kind === asyncRoot;
 }
 
+/** The instruction that produces each value of one owner in one representation. */
+export interface NativeValueDefinitions {
+  get(value: IrValueId): NativeValueOccurrence | undefined;
+}
+
+interface DefinitionColumn extends NativeValueDefinitions {
+  /** Whether two instructions produce one value. */
+  readonly isAmbiguous: boolean;
+}
+
+/** Asked for the same owner by several requirements, and for each value that one of them has to prove. */
+const columns = new WeakMap<NativeStringValueOwnerIndex, Map<string, DefinitionColumn>>();
+
 /** Index value-producing instructions in one owner's current representation. */
 export function indexNativeValueDefinitions(
   demands: NativeStringValueDemands,
@@ -40,8 +53,26 @@ export function indexNativeValueDefinitions(
   view: NativeStringValueView,
   ambiguous: () => never,
   representation: NativeValueRepresentation = "execution",
-) {
-  const definitions = new Map<IrValueId, NativeValueOccurrence>();
+): NativeValueDefinitions {
+  let known = columns.get(index);
+  if (!known) columns.set(index, (known = new Map()));
+  const key = `${view}:${representation}:${unit}`;
+  let column = known.get(key);
+  if (!column) known.set(key, (column = definitionColumn(demands, index, unit, view, representation)));
+  if (column.isAmbiguous) ambiguous();
+  return column;
+}
+
+function definitionColumn(
+  demands: NativeStringValueDemands,
+  index: NativeStringValueOwnerIndex,
+  unit: IrUnitId,
+  view: NativeStringValueView,
+  representation: NativeValueRepresentation,
+): DefinitionColumn {
+  /** For each value the occurrence that produces it. */
+  const producers = new Map<IrValueId, number>();
+  let isAmbiguous = false;
   // Neighbouring instructions share their buffer, so the buffer is asked once per run of them.
   let buffer: NativeStringValueBuffer | undefined,
     selected = false;
@@ -52,18 +83,22 @@ export function indexNativeValueDefinitions(
       selected = buffer.view === view && nativeValueBufferSelected(index, buffer, representation);
     }
     if (!selected) continue;
-    const { instruction } = occurrenceAt(demands, occurrence)!;
-    if (instruction.result === null) continue;
-    if (definitions.has(instruction.result)) ambiguous();
-    definitions.set(instruction.result, { instruction, occurrence });
+    const { result } = buffer.instructions[demands.occurrences.instructionIndices[occurrence]!]!;
+    if (result === null) continue;
+    isAmbiguous ||= producers.has(result);
+    producers.set(result, occurrence);
   }
-  return { definitions };
+  const get = (value: IrValueId): NativeValueOccurrence | undefined => {
+    const occurrence = producers.get(value);
+    return occurrence === undefined ? undefined : occurrenceAt(demands, occurrence);
+  };
+  return { isAmbiguous, get };
 }
 
 /** Follow representation erasure only; a storage read or call needs a separate producer proof. */
 export function nativeValueOriginal(
   value: IrValueId,
-  definitions: ReadonlyMap<IrValueId, NativeValueOccurrence>,
+  definitions: NativeValueDefinitions,
   cyclic: () => never,
 ): NativeValueOccurrence | undefined {
   const seen = new Set<IrValueId>();

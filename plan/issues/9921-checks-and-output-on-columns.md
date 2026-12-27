@@ -58,3 +58,15 @@ plain loops over numbers, so that they read the same in any C-like language.
   Acorn (sha256 `efe0120408b7…`).
 - Acorn's whole build before and after, three processes each.
 - `lower-generic.ts` is shorter, and no new function is longer than what it replaces.
+
+## Result (2026-12-27)
+
+- The WasmGC output places values with columns of numbers (`ValuePlaces`, `scheduleBlocks`) instead of maps and sets.
+- The legality check reads the columns once per function.
+- The census keeps the number of every instruction's kind, so a requirement visits only the kinds it asks about
+  (`occurrencesOfKind`). The producers of an owner's values are found once per census, not once per requirement.
+- Acorn, branch base (`claude/shared-columns` merged with main `69bdfd201`) against this change, same machine, three
+  processes each, alternating: 23.21, 23.27, 23.74 s against 21.76, 21.96, 23.01 s. Same bytes.
+- 805 programs of `scripts/prepared-byte-identity.mts` with `JS2WASM_VALIDATE_PREPARED=1`: same output.
+- Left: a projected function is read into columns again after the freeze has copied its types (about 0.4 s for Acorn).
+  Keeping the columns from the last optimizer step to the output removes it, once all steps work on them.

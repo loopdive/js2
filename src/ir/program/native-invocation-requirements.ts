@@ -16,7 +16,7 @@ import { WHOLE_RUNTIME_ARITIES, type NativeSourceClosureRequirements } from "./n
 import {
   occurrenceAt,
   isProjected,
-  occurrenceRows,
+  occurrencesOfKind,
   indexNativeStringValueOwners,
   type NativeStringValueOwner,
 } from "./native-string-value-demands.js";
@@ -320,11 +320,10 @@ function calculate(
             (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
           )))
     );
-  for (const { occurrence, bufferIndex, instruction } of occurrenceRows(demands)) {
+  for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
     const buffer = demands.buffers[bufferIndex]!;
-    if (buffer.view !== "projection" || instruction.kind !== "call") continue;
-    const call: IrInstrCall = instruction,
-      binding = call.target.binding;
+    if (buffer.view !== "projection") continue;
+    const { binding } = call.target;
     if (binding.kind !== "intrinsic") continue;
     realmAccessors ||=
       definesAccessors(binding.symbol) ||
@@ -506,13 +505,12 @@ export function planNativeInvocationRequirements(
   return invocationPacks.issue(pack);
 }
 
+const PROOF_KINDS = ["call", "intrinsic", "coerce.to_externref"] as const;
 function needsObjectResultProof(source: NativeSourceClosureRequirements): boolean {
-  const index = indexNativeStringValueOwners(source.demands);
   for (const owner of source.demands.owners) {
     const types = preparedValueTypes(owner.projectedFunction);
-    for (const occurrence of index.occurrences.get(owner.unitId)!) {
+    for (const { occurrence, instruction } of occurrencesOfKind(source.demands, PROOF_KINDS, owner.unitId)) {
       if (!isProjected(source.demands, occurrence)) continue;
-      const { instruction } = occurrenceAt(source.demands, occurrence)!;
       if (
         instruction.kind === "call" &&
         instruction.target.binding.kind === "intrinsic" &&
