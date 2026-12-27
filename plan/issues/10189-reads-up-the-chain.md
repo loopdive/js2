@@ -34,7 +34,8 @@ lookup, which starts again at the object. That is 2 to 3 times as slow: `o.m` wi
   at the object or its parent, and a branch that serves both is foreseen badly.
 - The elements of arrays, texts as objects and typed arrays, and objects known only in part, are now refused on every
   level instead of on the first.
-- **Quality criterion:** the questions about one object are written once.
+- **Quality criterion:** the questions about one object are written once, and the builder is split by concern: these
+  questions, the way up the chain, and the bags of functions.
 
 ## Result (2026-12-27, Node 25.9, main against the change)
 
@@ -50,3 +51,7 @@ lookup, which starts again at the object. That is 2 to 3 times as slow: `o.m` wi
 59 sample calls of 25 npm packages stay within the noise (1.000 on average), and so does their size (11,004,167 and
 11,009,316 bytes): few of the calls read that far up. Date, Map and RegExp values in kind-of do not gain, as their
 prototypes are held only in part there.
+
+Checked: `tests/issue-10189-reads-up-the-chain.test.ts` against Node (without the refusal of elements and texts on the way
+up it fails), 59 related test files with the same 9 failures as main, and a fresh-context review that compared about 8,500
+reads of objects of all kinds with Node: no difference that main does not have. test262 was not run locally.

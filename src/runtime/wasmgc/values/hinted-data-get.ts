@@ -33,20 +33,20 @@ import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 const empty = { kind: "empty" } as const;
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 
-/** Read live data of the receiver or up its chain, or prove a miss in all of it up to the realm's Object.prototype. */
-export function buildHintedDataGet(
+type EmitStatus = (code?: number) => readonly NeutralInstr[];
+
+/** What is asked of one object: its live data, or the proof that it has no such key. A doubt leaves the enclosing block. */
+function hintedReadSteps(
   d: BuiltinFunctionPrototypeOperands,
   entry: number,
   firstLocal: number,
-  emitStatus: (code?: number) => readonly NeutralInstr[],
-  closurePrototypeOnly = false,
-): BuiltinFunctionDefinition {
+  emitStatus: EmitStatus,
+) {
   const { hashedStringType, stringWrapperType, elementKey } = d;
   const [base, key, map, hash] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
   const occupiedKey = firstLocal + 4;
   const occupiedHash = firstLocal + 5;
   const probe = firstLocal + 6;
-  const parentOf = firstLocal + 7;
   const miss: NeutralInstr = { op: "br_if", depth: 0 };
   const mask = (): NeutralInstr[] => [get(map), { op: "sequence.length" }, n(1), { op: "i32.sub" }];
   const objectField = (fieldIdx: number): NeutralInstr[] => [
@@ -56,19 +56,20 @@ export function buildHintedDataGet(
   ];
   const rejectStringWrapper = (): NeutralInstr[] =>
     stringWrapperType === undefined ? [] : [get(base), { op: "object.is", type: stringWrapperType }, miss];
-  const rejectElement: NeutralInstr[] = d.arrays
-    ? [
-        get(base),
-        { op: "object.is", type: d.arrays.arrayTypeIdx },
-        ifEmpty([
-          get(1),
-          { op: "call", funcIdx: d.arrayIndex },
-          { op: "i64.const", value: 0n },
-          { op: "i64.ge_s" },
-          { op: "br_if", depth: 1 },
-        ]),
-      ]
-    : [];
+  const rejectElement = (): NeutralInstr[] =>
+    d.arrays
+      ? [
+          get(base),
+          { op: "object.is", type: d.arrays.arrayTypeIdx },
+          ifEmpty([
+            get(1),
+            { op: "call", funcIdx: d.arrayIndex },
+            { op: "i64.const", value: 0n },
+            { op: "i64.ge_s" },
+            { op: "br_if", depth: 1 },
+          ]),
+        ]
+      : [];
   // (#8782) An element key is never in a TypedArray's storage, so its absence there proves nothing.
   const rejectElementKey = (): NeutralInstr[] =>
     elementKey === undefined
@@ -156,10 +157,34 @@ export function buildHintedDataGet(
     // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
     // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
     ...rejectStringWrapper(),
-    ...rejectElement,
+    ...rejectElement(),
     ...rejectElementKey(),
     ...requireAbsent(),
   ];
+  return {
+    base,
+    map,
+    miss,
+    objectField,
+    ready,
+    checkedKey,
+    readTable,
+    rejectIdentityOnly,
+    requireAbsent,
+    requireOwnMiss,
+  };
+}
+
+type ReadSteps = ReturnType<typeof hintedReadSteps>;
+
+/** Reads the receiver or up its chain, or proves a miss in all of it up to the realm's Object.prototype. */
+function readUpTheChain(
+  d: BuiltinFunctionPrototypeOperands,
+  steps: ReadSteps,
+  parentOf: number,
+  emitStatus: EmitStatus,
+): NeutralInstr {
+  const { base, miss, objectField, readTable, requireOwnMiss } = steps;
   const goUp = (atEnd: NeutralInstr[]): NeutralInstr[] => [
     ...objectField(OBJECT_FIELD.proto),
     { op: "local.tee", index: parentOf },
@@ -180,8 +205,8 @@ export function buildHintedDataGet(
     ...builtinUndefined(d),
     { op: "return" },
   ]);
-  // Most reads end at the object or its parent, so the first step up is no pass of the loop: a branch of its own is
-  // foreseen better. The way out of the inner block ends the loop, which leaves the read to the lookup.
+  // Most reads end at the object or its parent, so the object is asked before the loop and the parent in its first pass: a
+  // branch of its own is foreseen better. The way out of the inner block ends the loop, which leaves the read to the lookup.
   const upTheChain: NeutralInstr = {
     op: "loop",
     blockType: empty,
@@ -193,94 +218,116 @@ export function buildHintedDataGet(
       },
     ],
   };
-  const ordinary: NeutralInstr = {
+  return {
     op: "block",
     blockType: empty,
     body: [
-      ...ready(),
+      ...steps.ready(),
       get(0),
       { op: "value.to_object" },
       { op: "local.tee", index: base },
       { op: "object.is", type: d.objectTypeIdx },
       { op: "i32.eqz" },
       miss,
-      ...checkedKey(),
+      ...steps.checkedKey(),
       ...readTable(),
       ...requireOwnMiss(),
       ...goUp([miss]),
       upTheChain,
     ],
   };
-  const body: NeutralInstr[] = closurePrototypeOnly ? [] : [ordinary];
-  const parent = d.entries[0];
-  if (parent?.behavior === "function-prototype" && !d.makesRealms) {
-    // Source closures store own properties in a bag. Its null prototype is not
-    // the closure's implicit Function.prototype, whose bag must be read live.
-    const bag = (typeIdx: number, readOwn: boolean): NeutralInstr[] => [
-      { op: "record.get", type: typeIdx, field: CLOSURE_BAG_FIELD_IDX },
+}
+
+/** Reads a function's own bag, unless only its parent counts, and then the live Function.prototype. */
+function readClosure(
+  d: BuiltinFunctionPrototypeOperands,
+  steps: ReadSteps,
+  parent: BuiltinFunctionPrototypeOperands["entries"][number],
+  closurePrototypeOnly: boolean,
+): NeutralInstr {
+  const { base, map, miss, objectField, ready, checkedKey, readTable, rejectIdentityOnly, requireAbsent } = steps;
+  // Source closures store own properties in a bag. Its null prototype is not
+  // the closure's implicit Function.prototype, whose bag must be read live.
+  const bag = (typeIdx: number, readOwn: boolean): NeutralInstr[] => [
+    { op: "record.get", type: typeIdx, field: CLOSURE_BAG_FIELD_IDX },
+    { op: "value.to_object" },
+    { op: "local.tee", index: base },
+    { op: "object.is", type: d.objectTypeIdx },
+    { op: "i32.eqz" },
+    miss,
+    ...(readOwn
+      ? readTable()
+      : [
+          ...objectField(OBJECT_FIELD.props),
+          { op: "local.tee", index: map } as const,
+          { op: "object.is_null" } as const,
+          miss,
+          get(map),
+          { op: "sequence.length" } as const,
+          { op: "i32.eqz" } as const,
+          miss,
+        ]),
+  ];
+  // (#9593) An authentic builtin's parent counts where it is %Function.prototype% (`hasOwnProperty.call`).
+  const hasOtherParent = [
+    ...isHeldObject(
+      [get(0), call(d.getPrototypeOf)],
+      [{ op: "global.get", index: parent.singleton }, { op: "value.from_object" }],
+    ),
+    { op: "i32.eqz" } as const,
+  ];
+  return {
+    op: "block",
+    blockType: empty,
+    body: [
+      get(0),
       { op: "value.to_object" },
       { op: "local.tee", index: base },
-      { op: "object.is", type: d.objectTypeIdx },
+      { op: "object.is", type: d.rootTypeIdx },
       { op: "i32.eqz" },
       miss,
-      ...(readOwn
-        ? readTable()
-        : [
-            ...objectField(OBJECT_FIELD.props),
-            { op: "local.tee", index: map } as const,
-            { op: "object.is_null" } as const,
-            miss,
-            get(map),
-            { op: "sequence.length" } as const,
-            { op: "i32.eqz" } as const,
-            miss,
-          ]),
-    ];
-    // (#9593) An authentic builtin's parent counts where it is %Function.prototype% (`hasOwnProperty.call`).
-    const hasOtherParent = [
-      ...isHeldObject(
-        [get(0), call(d.getPrototypeOf)],
-        [{ op: "global.get", index: parent.singleton }, { op: "value.from_object" }],
-      ),
-      { op: "i32.eqz" } as const,
-    ];
-    body.push({
-      op: "block",
-      blockType: empty,
-      body: [
-        get(0),
-        { op: "value.to_object" },
-        { op: "local.tee", index: base },
-        { op: "object.is", type: d.rootTypeIdx },
-        { op: "i32.eqz" },
-        miss,
-        ...ready(),
-        ...checkedKey(),
-        // Only the parent's data counts: the test of the builtin decides about both at once, before the bag is read.
-        ...(closurePrototypeOnly
-          ? branchOnBuiltinWhere(d, base, [...isForgedBuiltin(d, base), ...hasOtherParent, { op: "i32.or" }])
-          : branchOnForgedBuiltin(d, base)),
-        get(base),
-        { op: "object.as", type: d.rootTypeIdx },
-        ...bag(d.rootTypeIdx, !closurePrototypeOnly),
-        ...(d.entries.some(({ identityOnly }) => identityOnly) ? rejectIdentityOnly() : []),
-        // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
-        ...(d.generatorFunctionPrototype !== undefined
-          ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
-          : []),
-        // (#8167) Nor is a derived class's constructor's, its heritage, nor (#9020) a changed one: the full lookup walks there.
-        ...(d.derivedConstructorBag !== undefined
-          ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
-          : []),
-        // An authentic builtin's own data counts like a source closure's.
-        ...(closurePrototypeOnly
-          ? []
-          : [get(0), { op: "value.to_object" } as const, set(base), ...branchOnBuiltinWhere(d, base, hasOtherParent)]),
-        ...requireAbsent(),
-        { op: "global.get", index: parent.singleton },
-        ...bag(parent.typeIdx, true),
-      ],
-    });
+      ...ready(),
+      ...checkedKey(),
+      // Only the parent's data counts: the test of the builtin decides about both at once, before the bag is read.
+      ...(closurePrototypeOnly
+        ? branchOnBuiltinWhere(d, base, [...isForgedBuiltin(d, base), ...hasOtherParent, { op: "i32.or" }])
+        : branchOnForgedBuiltin(d, base)),
+      get(base),
+      { op: "object.as", type: d.rootTypeIdx },
+      ...bag(d.rootTypeIdx, !closurePrototypeOnly),
+      ...(d.entries.some(({ identityOnly }) => identityOnly) ? rejectIdentityOnly() : []),
+      // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
+      ...(d.generatorFunctionPrototype !== undefined
+        ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
+        : []),
+      // (#8167) Nor is a derived class's constructor's, its heritage, nor (#9020) a changed one: the full lookup walks there.
+      ...(d.derivedConstructorBag !== undefined
+        ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
+        : []),
+      // An authentic builtin's own data counts like a source closure's.
+      ...(closurePrototypeOnly
+        ? []
+        : [get(0), { op: "value.to_object" } as const, set(base), ...branchOnBuiltinWhere(d, base, hasOtherParent)]),
+      ...requireAbsent(),
+      { op: "global.get", index: parent.singleton },
+      ...bag(parent.typeIdx, true),
+    ],
+  };
+}
+
+/** Read live data of the receiver or up its chain, or prove a miss in all of it up to the realm's Object.prototype. */
+export function buildHintedDataGet(
+  d: BuiltinFunctionPrototypeOperands,
+  entry: number,
+  firstLocal: number,
+  emitStatus: EmitStatus,
+  closurePrototypeOnly = false,
+): BuiltinFunctionDefinition {
+  const steps = hintedReadSteps(d, entry, firstLocal, emitStatus);
+  const body = closurePrototypeOnly ? [] : [readUpTheChain(d, steps, firstLocal + 7, emitStatus)];
+  const parent = d.entries[0];
+  if (parent?.behavior === "function-prototype" && !d.makesRealms) {
+    body.push(readClosure(d, steps, parent, closurePrototypeOnly));
   }
   return {
     locals: [
