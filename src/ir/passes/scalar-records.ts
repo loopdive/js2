@@ -13,12 +13,10 @@ import type { AllocSiteId, IrFunction, IrInstr, IrSlotDef, IrValueId } from "../
 import { writeSlot } from "../core/statements.js";
 import { readInstruction } from "../packed/buffer-writer.js";
 import { changeFunction, dropInstruction, followed, renameEverywhere, rewriteInstructions } from "../packed/edits.js";
-import { operation } from "../packed/operations.js";
+import { Kind } from "../packed/codes.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { placesOf, type Places } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
-
-const COPY = operation("coerce.to_externref");
 
 /** Instructions are rows. */
 interface RecordLiteral {
@@ -98,7 +96,7 @@ class FunctionFacts {
 
   stringOf(value: number): string | undefined {
     let definition = this.#definition[value]!;
-    while (definition !== NONE && this.packed.operationOf(definition) === COPY)
+    while (definition !== NONE && this.packed.operationOf(definition) === Kind["coerce.to_externref"])
       definition = this.#definition[this.packed.operandOf(definition, 0)]!;
     const source = this.packed.sources[definition];
     return source?.kind === "string.const" ? source.value : undefined;
@@ -117,7 +115,7 @@ function literalUses(creation: number, facts: FunctionFacts) {
   // The map grows while it is walked: a copy is a holder, too.
   for (const holder of holders.keys())
     for (const user of facts.usersOf(holder)) {
-      if (packed.operationOf(user) === COPY) holders.set(packed.result[user]!, user);
+      if (packed.operationOf(user) === Kind["coerce.to_externref"]) holders.set(packed.result[user]!, user);
       else uses.push(user);
     }
   return { holders, uses };
