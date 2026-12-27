@@ -2,14 +2,14 @@
   min-width: 0;
 }
 
-.snippet > pre {
+.snippet pre[data-snippet] {
   cursor: text;
 }
 
 .snippet-editor {
   box-sizing: border-box;
   border: 1px solid var(--line-strong, var(--line));
-  background: var(--bg-soft);
+  background: var(--bg-soft, var(--surface));
 }
 
 /* Monaco gives its parts a width in pixels, which must not keep the page from getting narrower. */
@@ -44,7 +44,7 @@
 }
 
 .snippet-bar [role="status"] {
-  color: var(--fg-faint);
+  color: var(--fg-faint, var(--fg-soft));
   font: 12px/1.5 var(--mono);
 }
 
