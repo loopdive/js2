@@ -45,6 +45,10 @@ export function readThrownValue(payload: unknown, exports: Exports): unknown {
   return new Error("The program threw a value that JavaScript cannot read");
 }
 
+/** What the module reports of the trap `error`, which its code ran into on purpose. */
+export const trapReason = (error: unknown, exports: Exports): Error | undefined =>
+  error instanceof WebAssembly.RuntimeError ? reportedError(exports) : undefined;
+
 /** `ValueError: what is wrong` as an error with that name and message. */
 function reportedError(exports: Exports): Error | undefined {
   const report = reportedText(printedText(exports))?.error;

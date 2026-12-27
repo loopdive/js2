@@ -73,7 +73,7 @@ const nextOf: Call = (body, at) => {
   const element = iterator.type.element!;
   if (!standard) {
     if (!body.module.canHandle)
-      refuse("next without a value for the end is not supported in a file that TypeScript imports", at);
+      refuse("next without a value for the end is not supported in a file that imports from another one", at);
     const { builder } = body;
     const ended = builder.emitUnary("i32.eqz", advance(body, iterator).id, irTypeOf("bool"));
     body.failIf(ended, "_no_next");

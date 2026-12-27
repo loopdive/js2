@@ -28,8 +28,8 @@ export function eachStatement(statements: readonly Statement[], visit: (statemen
     visit(statement);
     if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
     else if (statement.kind === "try") {
-      const { body, handlers, otherwise, cleanup = [] } = statement;
-      eachStatement([...body, ...handlers.flatMap((handler) => handler.body), ...otherwise, ...cleanup], visit);
+      const { body, handlers, otherwise, last } = statement;
+      eachStatement([...body, ...handlers.flatMap((handler) => handler.body), ...otherwise, ...last], visit);
     } else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
       eachStatement(statement.body, visit);
   }

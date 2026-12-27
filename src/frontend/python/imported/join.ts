@@ -68,14 +68,16 @@ function translated(
   placeOf: (border: Entry | Exit) => Place | undefined,
 ) {
   const exits = new Exits();
-  const foreign: ForeignCode = {
-    definitionsOf: (statement) => imports.get(statement)!.definitions,
-    lower: (signature, id) => {
-      const exit = exits.add(signature);
-      return exitCaller(exit, placeOf(exit)!, id, home);
-    },
-  };
-  const code = new PythonCode(statements, { ...home, moduleName: name, foreign });
+  const foreign: ForeignCode | undefined = imports.size
+    ? {
+        definitionsOf: (statement) => imports.get(statement)!.definitions,
+        lower: (signature, id) => {
+          const exit = exits.add(signature);
+          return exitCaller(exit, placeOf(exit)!, id, home);
+        },
+      }
+    : undefined;
+  const code = new PythonCode(statements, { ...home, moduleName: name, ...(foreign && { foreign }) });
   code.exposeInstances();
   const start = code.translate();
   const { text, entries } = facadeOf(code, exits.all, [...imports.values()]);
@@ -181,9 +183,13 @@ function entryBody(
   const ids = params.map((param) => builder.addParam(param.name, param.type));
   builder.openBlock();
   const args = parameters.map((type, index) => fromJavaScript(builder, ids[index]!, type));
-  const result = lower(code.bodyAfterStart(builder), args);
-  const values = resultTypes.map((wanted) => toJavaScript(builder, result, returns, wanted));
-  builder.terminate({ kind: "return", values });
+  const body = code.bodyAfterStart(builder);
+  code.atBorder(body, () => {
+    const result = lower(body, args);
+    const [value] = resultTypes.map((wanted) => toJavaScript(builder, result, returns, wanted));
+    builder.emitEarlyReturn(value ?? null);
+  });
+  builder.terminate({ kind: "unreachable" });
   return builder.finish();
 }
 

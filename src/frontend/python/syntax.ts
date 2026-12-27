@@ -5,7 +5,9 @@
  */
 import type { PythonPosition } from "./diagnostics.js";
 
-export type ArithmeticOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@" | "<<" | ">>" | "&" | "^" | "|";
+export type NumberOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@";
+export type BitOperator = "|" | "^" | "&" | "<<" | ">>";
+export type ArithmeticOperator = NumberOperator | BitOperator;
 export type OrderComparison = "<" | "<=" | ">" | ">=";
 export type NumberComparison = OrderComparison | "==" | "!=";
 export type ComparisonOperator = NumberComparison | "is" | "is not" | "in" | "not in";
@@ -62,6 +64,10 @@ export type Expression = Node &
     /** The texts and values of an f-string, in order. */
     | { readonly kind: "format"; readonly parts: readonly Expression[] }
     | { readonly kind: "negate"; readonly operand: Expression }
+    /** `+operand` */
+    | { readonly kind: "plus"; readonly operand: Expression }
+    /** `~operand` */
+    | { readonly kind: "invert"; readonly operand: Expression }
     | { readonly kind: "not"; readonly operand: Expression }
     | {
         readonly kind: "arithmetic";
@@ -139,6 +145,8 @@ export type Annotation = Node &
     | { readonly kind: "union"; readonly types: readonly Annotation[] }
     /** `"X"`, which Python does not evaluate. */
     | { readonly kind: "quoted"; readonly type: Annotation }
+    /** Any other expression. `detail`: why the typed translation refuses it. */
+    | { readonly kind: "other"; readonly detail: string }
   );
 
 export interface Declaration extends Node {
@@ -153,8 +161,8 @@ export interface Parameter extends Node {
   readonly standard: Expression | undefined;
   /** `*name` or `**name`. */
   readonly rest?: "*" | "**";
-  /** Behind a `*` alone or `*name`: only a keyword gives it a value. */
-  readonly isKeywordOnly?: boolean;
+  /** How arguments reach it, if there is only one way: behind a `*`, or in front of a `/`. */
+  readonly only?: "keyword" | "position";
 }
 
 /** What a program around the Python code defines, in Python's terms (`imported/exits.ts`). */
@@ -192,6 +200,14 @@ export interface ClassDefinition extends Node {
 }
 
 export type Definition = FunctionDefinition | ClassDefinition;
+
+/** `except type as name:` */
+export interface Handler extends Node {
+  /** One exception or a tuple; without it, every one. */
+  readonly type: Expression | undefined;
+  readonly name: string | undefined;
+  readonly body: readonly Statement[];
+}
 
 /** `from module import name as local`; all names are the one name `*`. */
 export interface ImportedNames extends Node {
@@ -256,10 +272,11 @@ export type Statement =
         | {
             readonly kind: "try";
             readonly body: readonly Statement[];
-            readonly handlers: readonly ExceptionHandler[];
+            readonly handlers: readonly Handler[];
+            /** Behind a body without an exception. */
             readonly otherwise: readonly Statement[];
-            /** What stands behind `finally`. */
-            readonly cleanup: readonly Statement[] | undefined;
+            /** In any case. */
+            readonly last: readonly Statement[];
           }
         | { readonly kind: "global"; readonly names: readonly string[] }
         | { readonly kind: "assert"; readonly condition: Expression; readonly message: Expression | undefined }
@@ -278,13 +295,5 @@ export type Statement =
         | { readonly kind: "continue" }
         | { readonly kind: "pass" }
       ));
-
-/** `except type as name:` */
-export interface ExceptionHandler extends Node {
-  /** One exception or a tuple; without it, every one. */
-  readonly type: Expression | undefined;
-  readonly name: string | undefined;
-  readonly body: readonly Statement[];
-}
 
 export type StatementOf<K extends Statement["kind"]> = Extract<Statement, { readonly kind: K }>;

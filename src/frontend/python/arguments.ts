@@ -19,13 +19,13 @@ export function boundArguments<V>(
   lower: (value: Expression, index: number) => V,
 ): readonly V[] {
   const given = new Map<number, V>();
-  const positional = parameters.flatMap(({ isKeywordOnly }, index) => (isKeywordOnly ? [] : [index]));
+  const positional = parameters.flatMap(({ only }, index) => (only === "keyword" ? [] : [index]));
   if (at.args.length > positional.length)
     refuse(`${name}() takes ${positional.length} arguments, not ${at.args.length}`, at);
   at.args.forEach((arg, index) => given.set(positional[index]!, lower(arg, positional[index]!)));
   for (const { name: keyword, value } of at.keywords) {
     if (keyword === undefined) refuse("'**' in a call is not supported", value);
-    const index = parameters.findIndex((parameter) => parameter.name === keyword);
+    const index = parameters.findIndex(({ name: parameter, only }) => parameter === keyword && only !== "position");
     if (index < 0) refuse(`${name}() has no parameter '${keyword}'`, value);
     if (given.has(index)) refuse(`${name}() gets two values for '${keyword}'`, value);
     given.set(index, lower(value, index));

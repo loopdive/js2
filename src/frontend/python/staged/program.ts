@@ -61,11 +61,11 @@ export function residualProgram(main: SourceFile, find: FindModule): ResidualPro
     return module;
   };
 
-  const run: Evaluator = new Evaluator(
-    builtins(() => run),
-    importModule,
-    ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
+  const names = builtins(() => run);
+  const run: Evaluator = new Evaluator(names, importModule, ({ name }, part, at) =>
+    libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined,
   );
+  for (const [name, value] of importModule("builtins", start).cells) if (value.kind === "class") names.set(name, value);
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",

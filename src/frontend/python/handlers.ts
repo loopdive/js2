@@ -11,45 +11,41 @@ import { type Bound, type Known, meet } from "./known.js";
 import { isOwnCode } from "./library.js";
 import { assignedNames, deletedNames } from "./names.js";
 import { throwAgain } from "./raising.js";
-import type { ExceptionHandler, Statement, StatementOf } from "./syntax.js";
+import type { Handler, Statement, StatementOf } from "./syntax.js";
 import { I32, irTypeOf } from "./types.js";
 
 /** Emit statements that stand inside of another one. */
 type LowerNested = (statements: readonly Statement[]) => void;
 
 export function guarded(body: PythonBody, statement: StatementOf<"try">, lower: LowerNested): void {
-  const { cleanup, handlers, otherwise } = statement;
+  const { last, handlers, otherwise } = statement;
   body.forget(assignedNames([statement]).locals);
   if (settled(body, statement, lower)) return;
   if (!body.module.canHandle && isOwnCode(body.module.name) && !statement.handlers.length) {
     // Nobody sees what is left where an exception ends the program; TypeScript gets copies.
     lower(statement.body);
-    lower(cleanup!);
+    lower(last);
     return;
   }
   if (!body.module.canHandle)
     refuse(
-      `'try' in a ${body.module.raise ? "file that TypeScript imports" : "module of the library"} is not supported`,
+      `'try' in a ${body.module.raise ? "file that imports from another one" : "module of the library"} is not supported`,
       statement,
     );
-  if (body.suspension?.isIn(cleanup ? [statement] : [...handlers.flatMap((each) => each.body), ...otherwise]))
+  if (body.suspension?.isIn(last.length ? [statement] : [...handlers.flatMap((each) => each.body), ...otherwise]))
     refuse("'yield' in an 'except', an 'else' or with a 'finally' is not supported", statement);
   body.guards++;
-  if (cleanup) finished(body, statement, cleanup, lower);
+  if (last.length) finished(body, statement, lower);
   else handled(body, statement, lower);
   body.guards--;
 }
 
-/** A `try` with the `finally` `cleanup`. */
-function finished(
-  body: PythonBody,
-  statement: StatementOf<"try">,
-  cleanup: readonly Statement[],
-  lower: LowerNested,
-): void {
+/** A `try` with a `finally`. */
+function finished(body: PythonBody, statement: StatementOf<"try">, lower: LowerNested): void {
+  const { last } = statement;
   const { builder, bound: before } = body;
-  const deleted = deletedNames(cleanup);
-  const changed = new Set(assignedNames(cleanup).locals);
+  const deleted = deletedNames(last);
+  const changed = new Set(assignedNames(last).locals);
   let after: Bound;
   const code = builder.collectBodyInstrs(() =>
     leaving(
@@ -64,7 +60,7 @@ function finished(
   // It also runs after an exception from any place of the code.
   body.bound = before;
   body.handled.push(undefined);
-  const finallyBody = builder.collectBodyInstrs(() => lower(cleanup));
+  const finallyBody = builder.collectBodyInstrs(() => lower(last));
   body.handled.pop();
   body.bound = body.bound && after?.followedBy(changed, body.bound);
   builder.emitTry({ body: code, finallyBody });
@@ -72,8 +68,8 @@ function finished(
 
 /** Emit a `try` that is known to go one way, which needs no handler; false for any other. */
 function settled(body: PythonBody, statement: StatementOf<"try">, lower: LowerNested): boolean {
-  const { body: statements, cleanup, handlers, otherwise } = statement;
-  const failure = cleanup ? undefined : failureOf(body, statements);
+  const { body: statements, last, handlers, otherwise } = statement;
+  const failure = last.length ? undefined : failureOf(body, statements);
   if (failure === undefined) return false;
   if (!failure) {
     [statements, otherwise].forEach(lower);
@@ -118,12 +114,7 @@ function handled(body: PythonBody, statement: StatementOf<"try">, lower: LowerNe
 }
 
 /** The code of the first of `handlers` that takes the exception in `slot`, which else goes on. */
-function handleBy(
-  body: PythonBody,
-  [handler, ...others]: readonly ExceptionHandler[],
-  slot: number,
-  lower: LowerNested,
-): void {
+function handleBy(body: PythonBody, [handler, ...others]: readonly Handler[], slot: number, lower: LowerNested): void {
   if (!handler) {
     throwAgain(body, slot);
     return;
@@ -138,7 +129,7 @@ function handleBy(
   body.bound = meet(afterThen, body.bound);
 }
 
-function takes(body: PythonBody, handler: ExceptionHandler, slot: number): IrValueId {
+function takes(body: PythonBody, handler: Handler, slot: number): IrValueId {
   const { type } = handler;
   const { builder } = body;
   const taken = handledBy(body, type);
@@ -150,7 +141,7 @@ function takes(body: PythonBody, handler: ExceptionHandler, slot: number): IrVal
     .reduce((left, right) => builder.emitBinary("i32.or", left, right, irTypeOf("bool")));
 }
 
-function handle(body: PythonBody, handler: ExceptionHandler, slot: number, lower: LowerNested): void {
+function handle(body: PythonBody, handler: Handler, slot: number, lower: LowerNested): void {
   const { name, body: statements } = handler;
   if (name !== undefined) {
     if (body.bound!.has(name) || body.isGlobal(name))

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's arithmetic on two numbers that are known. */
 import { refuse } from "../diagnostics.js";
-import type { ArithmeticOperator, Node } from "../syntax.js";
+import type { ArithmeticOperator, BitOperator, Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import { type Constant, float, int } from "./values.js";
 
@@ -27,6 +27,7 @@ export function calculatedNow(
 ): Constant {
   const left = Number(one.value);
   const right = Number(two.value);
+  if (isBitOperator(operator)) return combined(operator, one, two, at);
   const isFloat = one.kind === "float" || two.kind === "float";
   const number = (value: number): Constant => (isFloat ? float(value) : exact(value, at));
   switch (operator) {
@@ -39,12 +40,7 @@ export function calculatedNow(
     case "**":
       return isFloat || right < 0 ? float(power(left, right, at)) : exact(integerPower(left, right), at);
     case "@":
-    case "<<":
-    case ">>":
-    case "&":
-    case "^":
-    case "|":
-      return refuse(`'${operator}' of numbers is not supported`, at);
+      return refuse("'@' of numbers is not supported", at);
   }
   if (right === 0) return raise("ZeroDivisionError", BY_ZERO[operator][isFloat ? 0 : 1], at);
   if (operator === "/") return float(left / right);
@@ -54,6 +50,27 @@ export function calculatedNow(
   if (!isFloat) return exact(Math.round((left - remainder) / right) - (isOther ? 1 : 0), at);
   const quotient = (left - remainder) / right - (isOther ? 1 : 0);
   return float(quotient !== 0 ? Math.round(quotient) : withSign(0, left / right));
+}
+
+const isBitOperator = (operator: ArithmeticOperator): operator is BitOperator =>
+  ["|", "^", "&", "<<", ">>"].includes(operator);
+
+function combined(operator: BitOperator, one: NumberConstant, two: NumberConstant, at: Node): Constant {
+  if (one.kind === "float" || two.kind === "float")
+    return raise("TypeError", `unsupported operand type(s) for ${operator}: '${one.kind}' and '${two.kind}'`, at);
+  const [left, right] = [BigInt(one.value), BigInt(two.value)];
+  const isShift = operator === "<<" || operator === ">>";
+  if (isShift && right < 0n) return raise("ValueError", "negative shift count", at);
+  if (operator === "<<" && right > 64n) return left ? exact(Infinity, at) : int(0);
+  const value = {
+    "|": () => left | right,
+    "^": () => left ^ right,
+    "&": () => left & right,
+    "<<": () => left << right,
+    ">>": () => left >> right,
+  }[operator]();
+  const isTruth = !isShift && one.kind === "bool" && two.kind === "bool";
+  return isTruth ? { kind: "bool", value: value !== 0n } : exact(Number(value), at);
 }
 
 /** As the prelude raises them: for floats, and for integers. */

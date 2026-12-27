@@ -13,7 +13,7 @@ import { enter, entriesOf } from "./dicts.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
 import { collected, elementType } from "./loops.js";
 import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
-import { negated } from "./scalars.js";
+import { calculated, negated } from "./scalars.js";
 import { Scope } from "./scope.js";
 import { assign } from "./targets.js";
 import { formatted, joined, reprOf, textOf } from "./text.js";
@@ -94,11 +94,17 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     const spec = evaluate(run, scope, at.spec);
     return formatted(run, value, spec.kind === "str" ? spec.value : refuse("this format is not supported", at), at);
   },
-  negate: (run, scope, at) => {
-    const value = evaluate(run, scope, at.operand);
-    if (isNumber(value)) return negated(run.residual, value, at);
-    return run.special(value, "__neg__", [], at) ?? refuse(`'-' of a ${typeName(value)} is not supported`, at);
-  },
+  negate: (run, scope, at) =>
+    signed(run, evaluate(run, scope, at.operand), "-", "__neg__", at, (value) => negated(run.residual, value, at)),
+  // A truth value becomes a number.
+  plus: (run, scope, at) =>
+    signed(run, evaluate(run, scope, at.operand), "+", "__pos__", at, (value) =>
+      calculated(run.residual, "+", int(0), value, at),
+    ),
+  invert: (run, scope, at) =>
+    signed(run, evaluate(run, scope, at.operand), "~", "__invert__", at, (value) =>
+      typeName(value) === "int" ? calculated(run.residual, "-", int(-1), value, at) : undefined,
+    ),
   not: (run, scope, { operand }) => negation(run, truthOf(run, scope, operand)),
   arithmetic: (run, scope, at) =>
     operated(run, at.operator, evaluate(run, scope, at.left), evaluate(run, scope, at.right), at),
@@ -169,6 +175,21 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     return run.call(callee, { values, keywords }, at);
   },
 };
+
+/** `sign` in front of `value`: what `ofNumber` makes of a number, or the method `special` of an object. */
+function signed(
+  run: Evaluator,
+  value: Value,
+  sign: string,
+  special: string,
+  at: Node,
+  ofNumber: (value: Scalar) => Value | undefined,
+): Value {
+  return (
+    (isNumber(value) ? ofNumber(value) : run.special(value, special, [], at)) ??
+    refuse(`'${sign}' of a ${typeName(value)} is not supported`, at)
+  );
+}
 
 /** Python has one object for each of these numbers. */
 const isSmall = (value: number): boolean => value >= -5 && value <= 256;

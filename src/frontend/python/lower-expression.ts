@@ -103,6 +103,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       : body.read(at.name, at),
   list: lowerList,
   format: (body, { parts }) => formattedText(body, parts, (value) => lowerExpression(body, value)),
+  plus: unsupported("'+' in front of a value is"),
+  invert: unsupported("'~' is"),
   negate: (body, { operand }) => {
     const value = lowerExpression(body, operand);
     if (hasAny(value)) return askAny(body, "_negative", [value], operand);

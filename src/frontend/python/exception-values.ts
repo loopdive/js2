@@ -48,7 +48,7 @@ export function newException(
   if (!limited && !own && !isWhole && !RAISED.includes(name)) return undefined;
   const fullName = limited ?? own ?? name;
   if (name === "StopIteration" && !module.canHandle)
-    refuse("StopIteration in a file that TypeScript imports is not supported", at);
+    refuse("StopIteration in a file that imports from another one is not supported", at);
   const isCall = at.kind === "call";
   if (isCall) refuseKeywords(at);
   const [text, more] = isCall ? at.args : [];
@@ -80,14 +80,20 @@ export function throwNew(body: PythonBody, error: NewException | InstanceValue, 
     }
     thrown = "id" in error ? error : objectOf(body, error, at);
   } else if (module.raise) {
-    const [name, message] =
-      "id" in error
-        ? ["_get_name", "__str__"].map((method) => asked(body, error, method, at).id)
-        : [builder.emitStringConst(error.name), error.message.id];
-    module.raise(builder, name!, message!);
-    thrown = { type: "str", id: message! };
+    if ("id" in error) thrown = raisedOutside(body, error, at);
+    else {
+      thrown = error.message;
+      module.raise(builder, builder.emitStringConst(error.name), thrown.id);
+    }
   } else thrown = "id" in error ? reportedObject(body, error, at) : reportedNew(body, error, at);
   builder.emitThrow(builder.emitCoerceToExternref(thrown.id));
+}
+
+/** Throw `error` as an exception of the language around the program, and answer its text. */
+function raisedOutside(body: PythonBody, error: InstanceValue, at: Node): PythonValue {
+  const [name, text] = ["_get_name", "__str__"].map((method) => asked(body, error, method, at));
+  body.module.raise!(body.builder, name!.id, text!.id);
+  return text!;
 }
 
 /** Run the code that `lower` emits, and report an exception that leaves it: the host has called it. */
@@ -96,7 +102,9 @@ export function reporting(body: PythonBody, at: Node, lower: () => void): void {
   const payloadSlot = builder.declareSlot("$raised", { kind: "externref" });
   const code = builder.collectBodyInstrs(lower);
   const report = builder.collectBodyInstrs(() => {
-    reportedObject(body, caught(body, payloadSlot), at);
+    const error = caught(body, payloadSlot);
+    if (body.module.raise) raisedOutside(body, error, at);
+    else reportedObject(body, error, at);
     builder.emitThrow(builder.emitSlotRead(payloadSlot));
   });
   builder.emitTry({ body: code, catchClause: { payloadSlot, body: report } });

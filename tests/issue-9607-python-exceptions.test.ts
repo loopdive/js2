@@ -108,9 +108,4 @@ try { f(1); } catch (error) { console.log(String(error)); }`;
     const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
     expect(printedText(instance.exports)).toBe("ValueError: kept\n");
   });
-
-  it("refuses 'try'", async () => {
-    const { errors } = await compile("def f(n: int) -> None:\n    try:\n        pass\n    finally:\n        pass\n");
-    expect(errors).toMatchObject([{ line: 2, message: expect.stringContaining("'try' in a file") }]);
-  });
 });

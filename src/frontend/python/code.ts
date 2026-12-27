@@ -125,7 +125,9 @@ export class PythonCode implements ModuleStorage {
     private readonly statements: readonly Statement[],
     private readonly home: CodeHome,
   ) {
-    this.canHandle = !home.raise && (hasTry(statements) || raisesStop(statements));
+    // What another language throws is no object of ours.
+    const callsOut = home.raise && home.foreign;
+    this.canHandle = !callsOut && (hasTry(statements) || raisesStop(statements));
     this.prelude = new PythonModule(parsePython(PRELUDE), this, "prelude", "python");
     this.module = new PythonModule(statements, this, "program", "__main__");
   }
@@ -290,6 +292,12 @@ export class PythonCode implements ModuleStorage {
     return body;
   }
 
+  /** Run the code that `lower` emits for a caller outside of Python, who gets an exception in his own terms. */
+  atBorder(body: PythonBody, lower: () => void): void {
+    if (this.canHandle) reporting(body, { position: { line: 1, column: 1 } }, lower);
+    else lower();
+  }
+
   private newBody(builder: IrFunctionBuilder, module: PythonModule, owner?: BodyOwner): PythonBody {
     return new PythonBody(LOWERING, builder, module, this.prelude, owner);
   }
@@ -354,8 +362,9 @@ export class PythonCode implements ModuleStorage {
     home.foreign?.begin?.(builder);
     const body = this.moduleBody(builder);
     const run = (): void => lowerStatements(body, statements, false);
-    if (this.canHandle) reporting(body, { position: { line: 1, column: 1 } }, run);
-    else run();
+    // Else the entry that calls this function does.
+    if (this.raise) run();
+    else this.atBorder(body, run);
     this.bound = body.bound ?? this.bound;
     builder.terminate({ kind: "return", values: [] });
     return builder.finish();

@@ -80,8 +80,8 @@ it("refuses a call at its own place", () => {
       /K\.__init__\(\) may run before 'LIMIT' has a value/,
     [`${late("from heapq import heappush", "self.v = v", "self.v + LIMIT < o.v")}h = [K(1)]\nheappush(h, K(0))\nLIMIT = 3`]:
       /K\.__lt__\(\) may run before 'LIMIT' has a value/,
-    "def f(a: int, *, *, b: int) -> int:\n    return a": /a name has to follow the one '\*'/,
-    "def f(a: int, *,) -> int:\n    return a": /a name has to follow the one '\*'/,
+    "def f(a: int, *, *, b: int) -> int:\n    return a": /named arguments must follow bare \*/,
+    "def f(a: int, *,) -> int:\n    return a": /named arguments must follow bare \*/,
     "print(3 & 1)": /'&' of numbers is not supported/,
     "n = 2\nprint(1 << n)": /has to be a constant from 0 to 64/,
   };

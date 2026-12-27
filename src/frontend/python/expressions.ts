@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions, by precedence climbing over the tokens. */
-import { type PythonPosition, refuse } from "./diagnostics.js";
+import { PythonCompileError, type PythonPosition, refuse } from "./diagnostics.js";
 import type {
   Annotation,
   ArithmeticOperator,
@@ -14,14 +14,10 @@ import type {
 import { type Token, tokenize, unescaped } from "./tokens.js";
 
 /** The loosest first. `**` binds tighter than a sign on its left and is read by itself. */
-const ARITHMETIC: readonly ReadonlySet<string>[] = [
-  ["|"],
-  ["^"],
-  ["&"],
-  ["<<", ">>"],
-  ["+", "-"],
-  ["*", "/", "//", "%", "@"],
-].map((operators) => new Set(operators));
+const ARITHMETIC: readonly ReadonlySet<string>[] = ["|", "^", "&", "<< >>", "+ -", "* / // % @"].map(
+  (operators) => new Set(operators.split(" ")),
+);
+const SIGNS = { "-": "negate", "+": "plus", "~": "invert" } as const;
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<", "<=", ">", ">=", "is", "in", "not"]);
 const KEYWORDS: ReadonlySet<string> = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield True False None".split(
@@ -43,6 +39,10 @@ export class ExpressionParser {
     return this.tokens[this.index - 1]!;
   }
 
+  protected get following(): Token {
+    return this.tokens[this.index + 1]!;
+  }
+
   protected atA(kind: Token["kind"]): boolean {
     return this.token.kind === kind;
   }
@@ -60,11 +60,6 @@ export class ExpressionParser {
   /** How many `yield`s were read. */
   protected yields = 0;
 
-  /** Whether the token behind the next one is the operator `text`. */
-  private follows(text: string): boolean {
-    return this.tokens[this.index + 1]?.text === text;
-  }
-
   protected accept(text: string): boolean {
     const found = this.at(text);
     if (found) this.index++;
@@ -73,6 +68,18 @@ export class ExpressionParser {
 
   protected expect(text: string): void {
     if (!this.accept(text)) refuse(`expected '${text}' but found '${this.token.text}'`, this.token);
+  }
+
+  /** What `first` reads, or if it cannot, what `second` reads in its place. */
+  protected either<T>(first: () => T, second: (detail: string) => T): T {
+    const start = this.index;
+    try {
+      return first();
+    } catch (error) {
+      if (!(error instanceof PythonCompileError)) throw error;
+      this.index = start;
+      return second(error.detail);
+    }
   }
 
   protected name(): string {
@@ -142,24 +149,6 @@ export class ExpressionParser {
     return this.values(() => this.arithmetic(0));
   }
 
-  /** Up to and with `close`; `read` reads the next one. */
-  protected parameters(close: string, read: () => Parameter): readonly Parameter[] {
-    let isKeywordOnly = false;
-    return this.listUntil(close, () => {
-      if (this.at("*") && this.follows(",")) {
-        const star = this.take();
-        const isLast = [close, "*", "**"].some((text) => this.follows(text));
-        if (isKeywordOnly || isLast) refuse("a name has to follow the one '*' of the parameters", star);
-        isKeywordOnly = true;
-        return [];
-      }
-      const parameter = read();
-      const own = isKeywordOnly && !parameter.rest ? { ...parameter, isKeywordOnly } : parameter;
-      isKeywordOnly ||= parameter.rest === "*";
-      return [own];
-    }).flat();
-  }
-
   /** `annotated`: the parameter can have a type, as those of a lambda cannot. */
   protected parameter(annotated: boolean): Parameter {
     const { position } = this.token;
@@ -168,6 +157,36 @@ export class ExpressionParser {
     const annotation = annotated && this.accept(":") ? this.annotation() : undefined;
     const standard = !rest && this.accept("=") ? this.expression() : undefined;
     return { name, annotation, standard, position, ...(rest && { rest }) };
+  }
+
+  /** Those up to `close`, with the marks `*` and `/` between them. */
+  protected parameters(close: string, item: () => Parameter): readonly Parameter[] {
+    const parameters: Parameter[] = [];
+    let only: Parameter["only"];
+    this.listUntil(close, () => {
+      const { token } = this;
+      if (this.accept("/")) {
+        if (!parameters.length || only || parameters.some((each) => each.only))
+          refuse("'/' is not possible here", token);
+        for (const [index, parameter] of parameters.entries()) parameters[index] = { ...parameter, only: "position" };
+      } else if (this.at("*") && [",", close].includes(this.following.text)) {
+        this.take();
+        if (only || this.at(close) || this.following.text === close)
+          refuse("named arguments must follow bare *", token);
+        only = "keyword";
+      } else {
+        const parameter = item();
+        parameters.push(only && !parameter.rest ? { ...parameter, only } : parameter);
+        if (parameter.rest === "*") only = "keyword";
+      }
+    });
+    const repeated = parameters.find((one, index) => parameters.findIndex(({ name }) => name === one.name) < index);
+    if (repeated) refuse(`duplicate argument '${repeated.name}' in function definition`, repeated);
+    const required = parameters.find(
+      ({ standard, rest, only }, index) => !standard && !rest && only !== "keyword" && parameters[index - 1]?.standard,
+    );
+    if (required) refuse("a parameter without a default follows one with a default", required);
+    return parameters;
   }
 
   protected annotation(): Annotation {
@@ -229,7 +248,8 @@ export class ExpressionParser {
 
   private sign(): Expression {
     const { position } = this.token;
-    if (this.accept("-")) return { kind: "negate", operand: this.sign(), position };
+    for (const sign of ["-", "+", "~"] as const)
+      if (this.accept(sign)) return { kind: SIGNS[sign], operand: this.sign(), position };
     const base = this.postfix();
     // The exponent takes a sign of its own, and `**` groups to the right.
     return this.accept("**")

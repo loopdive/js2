@@ -173,7 +173,9 @@ A class of the program can extend one ([#9705](../../../plan/issues/9705-python-
 code and no fields of its own, no second base, and is no type for an annotation. `StopIteration`, `SystemExit` and those that Python makes with more than a text cannot be extended.
 `type(error).__name__` is its name.
 
-A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple, an iterator or a value
+A file that TypeScript imports can handle exceptions too ([#9892](../../../plan/issues/9892-python-standard-modules-in-the-playground.md)); one that
+nothing in Python handles becomes an `Error`. Only a file that imports from another one cannot use `try` yet: what the
+other language throws is no object of ours. What takes, returns or holds a tuple, an iterator or a value
 like `int | None` or `int | str`, a dictionary, a set or a list of `bool` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## A Python file as a program
@@ -264,6 +266,8 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
+- `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
+  when it runs.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - A program that calls kernels compiles for the WasmGC backend only.
 
