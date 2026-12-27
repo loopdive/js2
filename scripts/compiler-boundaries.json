@@ -3589,6 +3589,14 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/stream-queue.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10057",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/streams.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3642,6 +3650,14 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/web/writable-streams.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10057",
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
@@ -7169,6 +7185,14 @@
       "path": "src/shared/contracts/thrown-value-abi.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/ir/analysis/borrowed-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10031",
+      "nextBoundary": "Move the source-only borrowed-method guess to the frontend once the configured TypeScript facade is available inside that boundary."
     },
     {
       "path": "src/ir/analysis/prototype-method-targets.ts",
