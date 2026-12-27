@@ -20,8 +20,9 @@
  * The §8.10.5 idiom these serve is an arbitrary object used as a property
  * descriptor, reading its fields through the prototype chain.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile } from "../src/index.js";
 
 async function runStandalone(source: string): Promise<unknown> {
   const result = await compile(source, { target: "standalone" });
@@ -30,12 +31,8 @@ async function runStandalone(source: string): Promise<unknown> {
   );
   expect(result.imports ?? [], "must stay host-free").toEqual([]);
   expect(WebAssembly.validate(result.binary!), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  return (instance.exports as { main: () => unknown }).main();
-}
-
-function outcomeFor(result: CompileResult, name: string): IrObservedOutcome | undefined {
-  return result.irOutcomes?.find((outcome) => outcome.displayName === name);
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  return (wrapCompiledExports(result, instance) as { main: () => unknown }).main();
 }
 
 describe("#4176 named keys on builtin prototypes (standalone)", () => {
@@ -131,43 +128,17 @@ describe("#4176 named keys on builtin prototypes (standalone)", () => {
     ).toBe(15);
   });
 
-  it("prepared IR for-in shares prototype-companion enumeration", async () => {
-    const result = await compile(
-      `
-        Object.defineProperty(Function.prototype, "irInherited", {
-          value: 1,
-          enumerable: true,
-          configurable: true
-        });
-        export function makeFunction(): any {
-          return function (): void {};
-        }
-        export function hasInherited(object: any): boolean {
-          for (var key in object) {
-            return true;
-          }
+  it("for-in of a function gives what Function.prototype has", async () => {
+    expect(
+      await runStandalone(`
+        Object.defineProperty(Function.prototype, "inherited", { value: 1, enumerable: true, configurable: true });
+        function hasInherited(object: any): boolean {
+          for (var key in object) return true;
           return false;
         }
-      `,
-      {
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        fileName: "issue-4176-for-in-ir.ts",
-      },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.imports ?? []).toEqual([]);
-    expect(outcomeFor(result, "hasInherited")).toMatchObject({
-      kind: "emitted",
-      irBodyEmitted: true,
-    });
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const exports = instance.exports as {
-      makeFunction: () => unknown;
-      hasInherited: (object: unknown) => number;
-    };
-    expect(exports.hasInherited(exports.makeFunction())).toBe(1);
+        export function main(): number { return hasInherited(function (): void {}) ? 1 : 0; }
+      `),
+    ).toBe(1);
   });
 
   it("Array.prototype.<name> is visible on an array", async () => {

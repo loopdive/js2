@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7473 — a default in an array destructuring ASSIGNMENT (`[n = 5] = []`) must fire when the element reads as
-// `undefined`. A tuple literal pads a missing or `undefined` number element with the f64 `undefined` marker, and the
-// assignment path never tested for it, so `n` took the marker (NaN). A nested pattern with a default
-// (`[[n = 5] = []] = []`) was skipped outright. The object forms and the declaration were already right; they are
-// pinned as guards. Each row runs on the ordinary pipeline (legacy codegen) on both targets; node answers.
+// #7473: a default in an array destructuring assignment (`[n = 5] = []`) fires when the element reads as `undefined`.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { bothAnswers } from "./helpers/both-answers.js";
 
 const COUNTER = "var c = 0; function d() { c += 1; return 5; }";
 
@@ -47,25 +42,12 @@ const ROWS: readonly (readonly [string, string, string])[] = [
   ["array pattern declaration", "", "var [n = 5] = []; return n;"],
 ];
 
-const nodeAnswer = (declarations: string, body: string): unknown =>
-  new Function(`${declarations}\nfunction g() { ${body} }\nreturn g();`)();
-
-async function runOrdinary(declarations: string, body: string, target: "standalone" | "standalone"): Promise<unknown> {
-  const result = await compile(`${declarations}\nexport function g() { ${body} }`, {
-    fileName: "test.js",
-    allowJs: true,
-    ...(target === "standalone" ? { target } : {}),
-  });
-  if (!result.success) throw new Error(result.errors.map((error) => error.message).join(" | "));
-  const built = buildImports(result.imports, {}, result.stringPool);
-  const imports = target === "standalone" ? {} : built;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
-  built.setInstance?.(instance);
-  return (instance.exports.g as () => unknown)();
-}
-
-describe.each(["standalone"] as const)("#7473 — default in an array destructuring assignment (%s)", (target) => {
+describe("#7473 a default in an array destructuring assignment", () => {
   it.each(ROWS)("%s", async (_, declarations, body) => {
-    expect(await runOrdinary(declarations, body, target)).toBe(nodeAnswer(declarations, body));
+    const { js2, node } = await bothAnswers(`${declarations}\nexport function g() { ${body} }`, "g", [], {
+      fileName: "test.js",
+      allowJs: true,
+    });
+    expect(js2).toBe(node);
   });
 });

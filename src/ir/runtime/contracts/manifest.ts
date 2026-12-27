@@ -502,6 +502,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.try-array-push-one",
   "js.object.try-array-pop",
   "js.object.try-array-shift",
+  "js.object.try-append-range",
   "js.object.dense-elements",
   "js.object.dense-length",
   "js.object.dense-number",
@@ -634,6 +635,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.init-source-function",
   "js.object.has-source-text",
   "js.object.source-text",
+  "js.object.built-in-name",
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.string-char-code-at",
@@ -858,6 +860,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.try-array-push-one",
   "native.js.object.try-array-pop",
   "native.js.object.try-array-shift",
+  "native.js.object.try-append-range",
   "native.js.object.dense-elements",
   "native.js.object.dense-length",
   "native.js.object.dense-number",
@@ -990,6 +993,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.init-source-function",
   "native.js.object.has-source-text",
   "native.js.object.source-text",
+  "native.js.object.built-in-name",
   "native.js.object.string-split",
   "native.js.object.regexp-split",
   "native.js.object.string-char-code-at",
@@ -1359,11 +1363,6 @@ export type RuntimeProviderImplementation =
       readonly kind: "native-managed";
       readonly service: "native-promise-runtime";
     };
-
-export type MathRuntimeProviderImplementation = Extract<
-  RuntimeProviderImplementation,
-  { readonly kind: "backend-op" | "backend-sequence" | "backend-composite" | "self-hosted" }
->;
 
 export type IntrinsicRuntimeProviderImplementation = Extract<
   RuntimeProviderImplementation,

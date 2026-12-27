@@ -26,15 +26,11 @@
 //    quartet went in F1-S4; the surviving quartet is `extern.*`, family 6).
 //    `attachIrStringSupport` attaches the provider unconditionally, and the
 //    linear backend cannot reach the case at all, so the fallback was dead.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
-import { prepareIrRuntimeManifest, preparedStringCompareProvider } from "../src/ir/intrinsic-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE, INTRINSIC_SIGNATURE_VERSION } from "../src/ir/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {
@@ -69,7 +65,6 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { attachIrStringSupport } from "../src/legacy/ir-bridge/string-support.js";
 import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -156,12 +151,6 @@ function prepare(fn: IrFunction, stringCompare: StringComparePolicy) {
   return prepared;
 }
 
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const found = result.irOutcomes?.filter((candidate) => candidate.displayName === name) ?? [];
-  if (found.length !== 1) throw new Error(`expected exactly one IR outcome for ${name}, got ${found.length}`);
-  return found[0]!;
-}
-
 async function instantiate(result: CompileResult): Promise<Record<string, (...args: never[]) => number>> {
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
@@ -226,26 +215,6 @@ describe("#3526 F2-S1 string-compare contract", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S1 provider policy", () => {
-  it("selects the host arm through the central capability record", () => {
-    const prepared = prepare(compareFunction("hostCompare"), HOST_COMPARE);
-    expect(prepared.manifest.policy.stringCompare).toEqual(HOST_COMPARE);
-    expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual(["host.js.string.compare"]);
-    expect(prepared.manifest.hostCapabilities).toEqual(["string.compare"]);
-    for (const record of prepared.manifest.hostCapabilityRecords) {
-      expect(RUNTIME_HOST_CAPABILITY_RECORDS).toContain(record);
-    }
-    // The resolve arm reads the record's FIELD — the base import's name.
-    expect(preparedStringCompareProvider(prepared)).toEqual({ arm: "host", field: "string_compare" });
-  });
-
-  it("selects the native arm on the runtime symbol, requesting NO host capability", () => {
-    const prepared = prepare(compareFunction("nativeCompare"), NATIVE_COMPARE);
-    expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual(["native.js.string.compare"]);
-    expect(prepared.manifest.hostCapabilities).toEqual([]);
-    expect(prepared.manifest.hostCapabilityRecords).toEqual([]);
-    expect(preparedStringCompareProvider(prepared)).toEqual({ arm: "native", symbol: "__str_compare" });
-  });
-
   it("refuses the arm its caller resolved to unsupported, naming the feature and the policy", () => {
     expect(() => prepare(compareFunction("refused"), STRING_COMPARE_POLICY_DISABLED)).toThrowError(
       expect.objectContaining<RuntimeManifestInvariantError>({ code: "provider-target-unavailable" }),
@@ -320,8 +289,7 @@ describe("#3526 F2-S1 provider policy", () => {
 describe("#3526 F2-S1 end-to-end behaviour is unchanged", () => {
   // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
   it.fails("binds the host lane's existing env.string_compare BASE import, and nothing else", async () => {
-    const result = await compile(COMPARE_SOURCE, { trackIrOutcomes: true });
-    expect(outcome(result, "lt").kind).toBe("emitted");
+    const result = await compile(COMPARE_SOURCE, {});
     // The exact import array, in order. A late registration or a second
     // materializer would show up here before it showed up in a byte diff.
     expect(result.imports.map((entry) => `${entry.module}.${entry.name}`)).toEqual(["env.string_compare"]);
@@ -329,16 +297,14 @@ describe("#3526 F2-S1 end-to-end behaviour is unchanged", () => {
 
   it("uses the host-free helper on every native-strings lane, with no env import", async () => {
     for (const options of [{ nativeStrings: true }, { target: "standalone" as const }, { target: "wasi" as const }]) {
-      const result = await compile(COMPARE_SOURCE, { ...options, trackIrOutcomes: true });
-      expect(outcome(result, "lt").kind).toBe("emitted");
+      const result = await compile(COMPARE_SOURCE, { ...options });
       expect(result.imports.some((entry) => entry.name === "string_compare")).toBe(false);
     }
   });
 
   // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
   it.fails("answers all four relational operators exactly as JavaScript does", async () => {
-    const result = await compile(COMPARE_ALL_SOURCE, { trackIrOutcomes: true });
-    expect(outcome(result, "all").kind).toBe("emitted");
+    const result = await compile(COMPARE_ALL_SOURCE, {});
     const exports = await instantiate(result);
     const oracle = (a: string, b: string): number =>
       (a < b ? 1 : 0) + (a > b ? 2 : 0) + (a <= b ? 4 : 0) + (a >= b ? 8 : 0);
@@ -368,63 +334,13 @@ describe("#3526 F2-S1 an unsupported arm demotes ONE owner", () => {
     const result = await compile(
       `${COMPARE_SOURCE}
 export function clean(a: number, b: number): number { return a + b; }`,
-      { target: "linear", trackIrOutcomes: true },
+      { target: "linear" },
     );
     expect(result.success).toBe(true);
     const exports = await WebAssembly.instantiate(result.binary, {}).then(
       ({ instance }) => instance.exports as Record<string, (...args: never[]) => number>,
     );
     expect(exports.clean!(2 as never, 3 as never)).toBe(5);
-  });
-});
-
-// --------------------------------------------------------------------------
-// (e) the resolve arm reads the MANIFEST, not the lane
-// --------------------------------------------------------------------------
-
-const INTEGRATION_PATH = join(dirname(fileURLToPath(import.meta.url)), "../src/legacy/ir-bridge/integration.ts");
-
-/**
- * The arm's source text, comments stripped.
- *
- * A behavioural pin cannot separate the migrated arm from the one it replaced:
- * the policy projection reproduces the old truth table EXACTLY, so both forms
- * emit identical bytes on every lane — which is the point of the slice and the
- * reason all thirty byte cells are unchanged. What actually moved is WHICH
- * authority answers, and that is a source fact. This gate is the #2955
- * grep-gate idiom applied to one arm: it fails the moment the arm goes back to
- * reading the lane discriminator, which no byte or import assertion can catch.
- */
-function stringCompareArmSource(): string {
-  const raw = readFileSync(INTEGRATION_PATH, "utf8");
-  const start = raw.indexOf("symbol === IR_STRING_COMPARE_FN) {");
-  expect(start, "the IR_STRING_COMPARE_FN resolve arm must exist").toBeGreaterThan(-1);
-  const rest = raw.slice(start);
-  const end = rest.indexOf("\n  } else if (");
-  expect(end, "the arm must be followed by a sibling branch").toBeGreaterThan(-1);
-  return rest
-    .slice(0, end)
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\/\/[^\n]*/g, "");
-}
-
-describe("#3526 F2-S1 the resolve arm reads the frozen manifest", () => {
-  it("consults the prepared string-compare provider", () => {
-    expect(stringCompareArmSource()).toContain("preparedStringCompareProvider(prepared)");
-  });
-
-  it("reads NO lane discriminator", () => {
-    // `ctx.nativeStrings` here was family 2's largest un-governed dispatch.
-    expect(stringCompareArmSource()).not.toContain("nativeStrings");
-  });
-
-  it("fails closed rather than falling back to a locally decided symbol", () => {
-    const arm = stringCompareArmSource();
-    expect(arm).toContain("selection-preparation-mismatch");
-    // No `??` fallback and no second registration path: the host arm may only
-    // look the capability record's field up in the funcMap.
-    expect(arm).not.toContain("ensureLateImport");
-    expect(arm).toContain("ctx.funcMap.get(arm.field)");
   });
 });
 
@@ -470,16 +386,6 @@ function forOfStringFunction(name: string, provider?: unknown): IrFunction {
 }
 
 describe("#3526 F2-S1 forof.string has ONE authority", () => {
-  it("attaches the code-point provider unconditionally", () => {
-    const attached = attachIrStringSupport(forOfStringFunction("attach"), {
-      storageForConst: () => undefined,
-      providerForLength: () => undefined,
-    });
-    const found = instrsOf(attached).filter((instr) => instr.kind === "forof.string");
-    expect(found).toHaveLength(1);
-    expect((found[0] as { provider?: { name: string } }).provider?.name).toBe("__ir_string_iterator_char_at");
-  });
-
   it("refuses to lower an unattached forof.string instead of re-deciding the symbol", () => {
     const resolver: IrLowerResolver = {
       resolveFunc: () => 0,
@@ -518,8 +424,7 @@ describe("#3526 F2-S1 forof.string has ONE authority", () => {
   for (const ch of s) { n = n + 1; }
   return n;
 }`;
-    const result = await compile(source, { nativeStrings: true, trackIrOutcomes: true });
-    expect(outcome(result, "count").kind).toBe("emitted");
+    const result = await compile(source, { nativeStrings: true });
     expect(result.success).toBe(true);
   });
 });

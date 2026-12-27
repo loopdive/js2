@@ -33,7 +33,7 @@ import type {
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { collectTerminatorUses, directUses, entryUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
-import { asVal, irTypeEquals, irVal } from "../core/types.js";
+import { asVal, irTypeEquals } from "../core/types.js";
 import { isFrameViewed, isInstanceViewed } from "../core/frame-forms.js";
 import { irSupportRef, closureSignatureEquals } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
@@ -1652,39 +1652,6 @@ const bindingKey = irBindingKey;
  */
 export type TypeRuleStatus = "checked" | { readonly skip: string };
 
-/**
- * The five triage categories (#4523). A skip reason MUST start with one of
- * these followed by `": "` — `typeRuleCategoryOf` parses the prefix and the
- * coverage test pins the per-category counts.
- *
- *   - `structural`        — no typed value operands at all (labels, buffers,
- *                           literals); the def-use/scope walk is already total.
- *   - `checked-elsewhere` — a real type rule for this kind already runs in
- *                           this file, just not inside `checkInstr`.
- *   - `resolver-typed`    — the operand/result carrier is chosen at lowering
- *                           from data NOT on the instruction; nothing for the
- *                           mid-end to check.
- *   - `dynamic-by-design` — operates on boxed/host values that carry no
- *                           static type constraint.
- *   - `rule-worth-adding` — no rule today, a real one is derivable. Roadmap.
- */
-export const TYPE_RULE_CATEGORIES = [
-  "structural",
-  "checked-elsewhere",
-  "resolver-typed",
-  "dynamic-by-design",
-  "rule-worth-adding",
-] as const;
-
-export type TypeRuleCategory = (typeof TYPE_RULE_CATEGORIES)[number];
-
-/** Parse the category prefix off a `{ skip }` reason. `"checked"` → null. */
-export function typeRuleCategoryOf(status: TypeRuleStatus): TypeRuleCategory | null {
-  if (status === "checked") return null;
-  const head = status.skip.slice(0, status.skip.indexOf(":"));
-  return (TYPE_RULE_CATEGORIES as readonly string[]).includes(head) ? (head as TypeRuleCategory) : null;
-}
-
 export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   // --- checked here (33 — 16 from #4523, +16 from #4603, + repeat) --------
   binary: "checked",
@@ -1707,6 +1674,8 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "buffer.value": "checked",
   "buffer.get": "checked",
   "buffer.set": "checked",
+  "buffer.fill": "checked",
+  "buffer.copy": "checked",
   "buffer.matches": "checked",
   "memory.load": "checked",
   "memory.store": "checked",
@@ -2699,6 +2668,8 @@ function verifyInstrTypeRules(
       case "buffer.value":
       case "buffer.get":
       case "buffer.set":
+      case "buffer.fill":
+      case "buffer.copy":
       case "buffer.matches": {
         for (const message of vectorProblems(instr, typeOf)) errors.push({ message, func: func.name, block: blockId });
         break;

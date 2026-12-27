@@ -4,11 +4,9 @@
 // when that has ended, and what ended it.
 
 import { RAISED_MARK } from "../shared/contracts/native-output.js";
+import type { ProgramMain } from "./build-executable.js";
 
-/** What the program exports, for `moduleToLlvm`. */
-export const PYTHON_ENTRIES = { names: ["__module_init", "__stdout_prepare", "__stdout_char"] };
-
-export const PYTHON_MAIN_C = String.raw`
+const MAIN_C = String.raw`
 void js2___module_init(void);
 int32_t js2___stdout_prepare(void);
 int32_t js2___stdout_char(int32_t);
@@ -43,3 +41,9 @@ int main(int argc, char **argv) {
   return fflush(stdout) ? 1 : 0;
 }
 `.replace("MARK", String(RAISED_MARK.charCodeAt(0)));
+
+/** Starts a Python program, for `buildExecutable`. */
+export const PYTHON_MAIN: ProgramMain = {
+  text: MAIN_C,
+  entries: { names: ["__module_init", "__stdout_prepare", "__stdout_char"] },
+};

@@ -49,7 +49,7 @@ export function test(): number {
 
 describe("#1058 generic asserted structural write-through", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps nested TextRange assertion writes on the original generic object", async () => {
+  it("keeps nested TextRange assertion writes on the original generic object", async () => {
     const result = await compile(SOURCE, {
       fileName: "issue-1058-generic-asserted-write-through.ts",
       target: "standalone",

@@ -8,6 +8,7 @@
  */
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { itAnswersAsNode } from "./helpers/answers-as-node.ts";
 import { compileToWasm } from "./equivalence/helpers.ts";
 import { runTest262File } from "./test262-runner.ts";
 import { TEST262_ROOT } from "./helpers/repo-paths.ts";
@@ -43,27 +44,23 @@ export function test(): number {
     expect((r as any).test()).toBe(142);
   });
 
-  it("catch ([]) empty pattern is a no-op (no iterator invocation)", async () => {
-    const src = `
-let iterCalled = 0;
-export function test(): number {
+  itAnswersAsNode([
+    [
+      "catch ([]) gets the iterator, as every array pattern does",
+      `export function test(): number {
   const bad: any = {
     [Symbol.iterator]() {
-      iterCalled = 1;
-      throw "should-not-fire";
+      throw new RangeError("no iterator");
     },
   };
   try {
     throw bad;
-  } catch ([]) {
-    // Empty pattern: spec says no IteratorBindingInitialization steps.
-  }
-  return iterCalled;
-}
-`;
-    const r = await compileToWasm(src);
-    expect((r as any).test()).toBe(0);
-  });
+  } catch ([]) {}
+  return 0;
+}`,
+      { test: [] },
+    ],
+  ]);
 
   it("test262: ary-init-iter-get-err.js — catch [x] propagates iter throw", async () => {
     const result = await runTest262File(

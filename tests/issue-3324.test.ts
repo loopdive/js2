@@ -8,23 +8,11 @@
 // The slots now live in the runtime-import-free string-emitter-registry leaf,
 // which can never be partially initialized. The import ORDER below is the
 // regression test — pre-fix, this file fails at collection, before any `it`.
-import { ensureAnyHelpers } from "../src/codegen/any-helpers.js";
+
 import { describe, expect, it } from "vitest";
-import {
-  getBoolToStringEmitter,
-  getNativeStringRefFromExternrefEmitter,
-} from "../src/codegen/string-emitter-registry.js";
 import { compile } from "../src/index.ts";
 
 describe("#3324 string-emitter registry survives coercion-engine-first module init", () => {
-  it("the emitters are registered once the module graph is loaded", () => {
-    // string-ops.ts is in this graph (pulled transitively via src/index.ts),
-    // so its top-level registration must have completed without a TDZ crash.
-    expect(typeof ensureAnyHelpers).toBe("function");
-    expect(getBoolToStringEmitter()).toBeTypeOf("function");
-    expect(getNativeStringRefFromExternrefEmitter()).toBeTypeOf("function");
-  });
-
   it("bool-to-string coercion still works end-to-end standalone", async () => {
     // Return a number (a native-string struct would cross the boundary
     // opaquely): "true".length === 4 and content check in-wasm.

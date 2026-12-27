@@ -88,6 +88,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  // (#10025) Whether the elements of one dense array went behind the last element of another at once.
+  "js.object.try-append-range": declaration(
+    "js.object.try-append-range",
+    [EXTERNAL, FLAGS, EXTERNAL, FLAGS, FLAGS],
+    [BOOLEAN],
+  ),
   // (#9074) The elements of a dense array, null for any other value, its length, -1 for any other, and the Number at a
   // place of such elements, NaN where there is none.
   "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
@@ -618,6 +624,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.has-source-text": declaration("js.object.has-source-text", [EXTERNAL], [BOOLEAN]),
   "js.object.source-text": declaration("js.object.source-text", [EXTERNAL], [EXTERNAL]),
+  "js.object.built-in-name": declaration("js.object.built-in-name", [EXTERNAL], [EXTERNAL]),
   "js.object.init-ascii-method": declaration(
     "js.object.init-ascii-method",
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
