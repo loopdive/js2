@@ -1,10 +1,18 @@
 // Programs for the native mode in WebAssembly's text form, run by this machine and by V8.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import wabtFactory from "wabt";
-import { buildExecutable, type NativeOptions, type ProgramMain } from "../src/native/build-executable.js";
+import {
+  buildExecutable,
+  findClang,
+  LINK,
+  type NativeOptions,
+  nativeSources,
+  type ProgramMain,
+  runClang,
+} from "../src/native/build-executable.js";
 
 const FEATURES = {
   simd: true,
@@ -37,9 +45,25 @@ export interface NativeProgram {
   remove(): void;
 }
 export function nativeProgram(binary: Uint8Array, options?: NativeOptions, main?: ProgramMain): NativeProgram {
+  return builtProgram((file) => buildExecutable(binary, file, options, main));
+}
+
+/** The same without clang's optimizer, which takes minutes for a program that starts several others. */
+export function unoptimizedNativeProgram(binary: Uint8Array): NativeProgram {
+  return builtProgram((file) => {
+    const parts = Object.entries(nativeSources(binary)).map(([name, text]) => {
+      const part = join(dirname(file), name);
+      writeFileSync(part, text);
+      return part;
+    });
+    runClang(findClang(process.env.CC?.trim()), ["-O0", ...parts, "-o", file, ...LINK]);
+  });
+}
+
+function builtProgram(build: (file: string) => void): NativeProgram {
   const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
   const file = join(folder, "program");
-  buildExecutable(binary, file, options, main);
+  build(file);
   return {
     file,
     run: (args = [], input = "") => {

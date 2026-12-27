@@ -140,11 +140,13 @@ echo.on("exit", (code) => {
   bad.on("error", (e) => console.log("error " + e.name + " " + e.message + " " + (e instanceof RangeError)));
   bad.on("exit", (code) => {
     console.log("bad exit " + code);
-    const long = new Worker("while (true);", { eval: true });
-    setTimeout(async () => {
-      console.log("ended " + (await long.terminate()));
+    const long = new Worker("require('node:worker_threads').parentPort.postMessage('up'); while (true);", {
+      eval: true,
+    });
+    long.on("message", async (up) => {
+      console.log(up + " ended " + (await long.terminate()));
       nested2();
-    }, 50);
+    });
     long.on("exit", (code) => console.log("long exit " + code));
   });
 });

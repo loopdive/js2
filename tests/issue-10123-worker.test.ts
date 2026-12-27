@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { threadedProgram, threadedSource } from "../src/compiler/worker-programs.js";
-import { compile, type CompileOptions } from "../src/index.js";
-import { nativeProgram } from "./native-helpers.js";
+import type { CompileOptions } from "../src/index.js";
+import { compileApart } from "./helpers/child-compile.js";
+import { unoptimizedNativeProgram } from "./native-helpers.js";
 
 const SLOW = 600_000;
 const MESSAGES = readFileSync(new URL("./fixtures/worker-messages.cjs", import.meta.url), "utf8");
@@ -22,7 +23,9 @@ const FAILING = `
   bad.on("error", (error) => console.log("error", error.name, error.message));
   bad.on("exit", (code) => {
     console.log("exit", code);
-    const long = new Worker("while (true);", { eval: true });
+    const long = new Worker("require('node:worker_threads').parentPort.postMessage('up'); while (true);", {
+      eval: true,
+    });
     long.on("exit", (code) => {
       console.log("long exit", code);
       // The memory of a record that is free again is nobody else's.
@@ -31,7 +34,7 @@ const FAILING = `
       quick.on("message", (value) => console.log(value));
       quick.on("exit", () => setTimeout(() => console.log("flags", [...flags].join()), 150));
     });
-    setTimeout(() => long.terminate(), 20);
+    long.on("message", () => long.terminate());
   });`;
 
 /** What `program` prints: the text of a script for Node, or a WASI command. */
@@ -53,16 +56,23 @@ function printed(program: string | Uint8Array): string {
   }
 }
 
-async function command(source: string, options: CompileOptions): Promise<Uint8Array> {
-  const result = await compile(source, { fileName: "program.cjs", allowJs: true, environment: "wasi", ...options });
+async function commands(source: string, options: CompileOptions) {
+  const own = {
+    fileName: "program.cjs",
+    allowJs: true,
+    environment: "wasi",
+    prefer: "quick-build",
+    ...options,
+  } as const;
+  const result = await compileApart(source, own);
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
-  return result.binary;
+  return result;
 }
 
 it(
   "copies every kind of message, and starts workers in workers, on linear memory",
   async () => {
-    const binary = await command(MESSAGES, { target: "linear", prefer: "quick-build" });
+    const { binary } = await commands(MESSAGES, { target: "linear" });
     expect(printed(binary)).toBe(printed(MESSAGES));
   },
   SLOW,
@@ -72,8 +82,9 @@ it(
   "tells of the error and the end of a worker, on WasmGC and native",
   async () => {
     const expected = printed(FAILING);
-    expect(printed(await command(FAILING, { target: "standalone", prefer: "quick-build" }))).toBe(expected);
-    const program = nativeProgram(await command(FAILING, { target: "linear" }));
+    const { binary, linear } = await commands(FAILING, { target: "standalone", besideLinear: true });
+    expect(printed(binary)).toBe(expected);
+    const program = unoptimizedNativeProgram(linear!.binary);
     try {
       const { stdout, stderr, status } = program.run();
       expect([String(stdout), stderr, status]).toEqual([expected, "", 0]);

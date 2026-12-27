@@ -128,7 +128,8 @@ function hostThreads(own: Thread, load: Load): HostedThreads {
     const module = (modules[program] ??= new WebAssembly.Module(programs[program]!));
     const number = Atomics.add(family, 0, 1) + 1;
     const workerData: Thread = { ...own, module, record, number };
-    const worker = new Worker(own.code, { eval: true, workerData });
+    // The options of this process may name another kind of code (`--input-type=module`), or code to load first.
+    const worker = new Worker(own.code, { eval: true, execArgv: [], workerData });
     workers.set(record, worker);
     // It says itself how it ended, unless it was ended. As long as this thread runs without a pause it hears neither.
     const gone = (ended: EndedCommand): void => {
