@@ -61,6 +61,9 @@ generators, list comprehensions, slices (assigned and deleted ones without a ste
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, empty tuples, closures, and everything else.
 
+An `else` after `for` or `while` runs when the loop finishes normally, even
+after zero iterations. A `break` skips that loop's `else`.
+
 Types come from the annotations of parameters and results and from the first
 assignment of a variable or field, and do not change after that. A file that TypeScript imports can
 [leave the annotations out](#an-imported-file-without-annotations).
