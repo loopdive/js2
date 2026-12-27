@@ -4,6 +4,7 @@
 // objects lie in one memory, where an engine or LLVM must assume that a write to an element changes the field as well.
 // It would read the address of the elements again in every pass and make no vector code of the loop.
 
+import { rememberedByCode } from "../../wasm/model/code-answers.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
@@ -98,10 +99,10 @@ export class LoopFields {
   }
 }
 
-function writesIn(code: readonly NeutralInstr[]): readonly Field[] {
+const writesIn = rememberedByCode((code: readonly NeutralInstr[]): readonly Field[] => {
   const fields: Field[] = [];
   walkInstructionDag(code, (instr) => {
     if (instr.op === "record.set") fields.push(instr);
   });
   return fields;
-}
+});

@@ -87,8 +87,12 @@ function localLifetimes(
 
 const slotKind = (type: ValType): string => ("typeIdx" in type ? `${type.kind}:${type.typeIdx}` : type.kind);
 
+/** Bodies whose locals share all they can. Those of a compiled library come again with every program on it. */
+const shared = new WeakSet<NeutralInstr[]>();
+
 /** Give locals of one type whose lifetimes do not overlap the same slot, and those without a use none. */
 function shareLocalSlots(fn: WasmFunction<NeutralInstr>, parameters: number): WasmFunction<NeutralInstr> {
+  if (shared.has(fn.body)) return fn;
   const { sharable, unsharable } = localLifetimes(fn.body, parameters);
   const locals: LocalDef[] = [];
   const slots = new Map<number, number>();
@@ -110,7 +114,10 @@ function shareLocalSlots(fn: WasmFunction<NeutralInstr>, parameters: number): Wa
     }
     slots.set(local, free.get(slotKind(definition(local).type))?.pop() ?? addSlot(local));
   }
-  if (locals.length === fn.locals.length) return fn;
+  if (locals.length === fn.locals.length) {
+    shared.add(fn.body);
+    return fn;
+  }
 
   const rewritten = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   function rewrite(list: NeutralInstr[]): NeutralInstr[] {
