@@ -31,10 +31,12 @@ grows in pieces and a collector that knows foreign addresses, and would not help
 ### How a program reaches it
 
 As it reaches the clock (#8920). `src/shared/contracts/shared-bytes.ts` names functions of plain numbers: allocate, read
-and write 1 to 8 bytes, compare-exchange, wait, notify. The realm's bodies call them. The step that makes a program for
-its host, after the objects are lowered, gives them their bodies (`src/runtime/platform/shared-memory/`) and imports the
-memory. So neither the IR nor the linear lowering learns of a second memory. `Instr` gets an optional memory index for loads,
-stores and atomic operations, the encoder writes it, and `src/native` learns the atomic operations.
+and write 1 to 8 bytes, compare-exchange, and the list of waiters. The realm's bodies call them. The code for them is one
+small module of its own (`src/runtime/platform/shared-bytes/`), the same for all programs. Each thread has an instance of it on
+the one memory, and the program imports the functions with `connectHosts`, after its objects are lowered. So no program
+has a second memory, and neither the IR, the linear lowering nor the encoder learns of one. An access costs a call; if
+that shows in a measurement, the functions can be written into the program later, behind the same names. Native lowers
+the module through LLVM too, which needs the atomic operations in `src/native`.
 
 ### The carrier
 
