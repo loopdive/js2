@@ -651,6 +651,8 @@ export interface IrFromAstResolver
   localNeedsDynamicCarrier?(declaration: LocalDeclaration): boolean;
   /** (#9382) A later store may be of another type than `first`, the type of the lowered initializer. */
   localStoresOther?(declaration: LocalDeclaration, first: "number" | "boolean"): boolean;
+  /** (#10144) The local has no initializer, and all that a read finds in it are numbers. */
+  localHoldsLateNumbers?(declaration: LocalDeclaration): boolean;
   /**
    * The backend's plan for a `String.prototype` call (`string-method-surface.ts`),
    * the helper picked for the receiver's proven encoding. `null`: the backend

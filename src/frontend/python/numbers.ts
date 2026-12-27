@@ -18,6 +18,12 @@ const ANY_INT: IntRange = { min: -MAX_INT, max: MAX_INT };
 /** The highest exponent of `**`, which is translated into products. */
 const MAX_EXPONENT = 64;
 
+/** The constant exponent `exponent` if `**` is translated into products for it. */
+export function constantExponent(exponent: PythonValue, greatest: number): number | undefined {
+  const { min, max } = rangeOf(exponent);
+  return min === max && covers({ min: 0, max: greatest }, min) ? min : undefined;
+}
+
 export const rangeOf = (value: PythonValue): IntRange => value.range ?? ANY_INT;
 export const floatConstant = (body: PythonBody, value: number): IrValueId =>
   body.builder.emitConst({ kind: "f64", value }, F64);
@@ -48,7 +54,7 @@ function spanning(values: readonly number[]): IntRange {
   return { min: Math.min(...values), max: Math.max(...values) };
 }
 
-const isWithin = ({ min, max }: IntRange): boolean => min >= -MAX_INT && max <= MAX_INT;
+export const isShort = ({ min, max }: IntRange): boolean => min >= -MAX_INT && max <= MAX_INT;
 
 /** Between which integers the exact results lie. */
 const RESULTS = {
@@ -59,7 +65,7 @@ const RESULTS = {
 
 /** The integer `id`, an exact or beyond ±`MAX_INT` rounded result within `range`. */
 export function checkedInt(body: PythonBody, id: IrValueId, range: IntRange): PythonValue {
-  if (isWithin(range)) return { type: "int", id, range };
+  if (isShort(range)) return { type: "int", id, range };
   const { builder } = body;
   const size = builder.emitUnary("f64.abs", id, F64);
   body.failIf(builder.emitBinary("f64.gt", size, floatConstant(body, MAX_INT), irBool()), "_overflow");
@@ -71,6 +77,19 @@ export function checkedInt(body: PythonBody, id: IrValueId, range: IntRange): Py
       max: Math.min(range.max, MAX_INT),
     },
   };
+}
+
+/** `left operator right` for two integers: exact if it is within ±`MAX_INT`, else rounded and beyond that. */
+export function rounded(
+  body: PythonBody,
+  operator: keyof typeof BINARY,
+  left: PythonValue,
+  right: PythonValue,
+): { readonly id: IrValueId; readonly range: IntRange } {
+  const [a, b] = [rangeOf(left), rangeOf(right)];
+  const id = body.builder.emitBinary(BINARY[operator], left.id, right.id, F64);
+  const negativeZero = operator === "*" && ((covers(a, 0) && b.min < 0) || (covers(b, 0) && a.min < 0));
+  return { id: negativeZero ? withoutNegativeZero(body, id) : id, range: RESULTS[operator](a, b) };
 }
 
 export function negated(body: PythonBody, operand: PythonValue): PythonValue {
@@ -108,7 +127,7 @@ export function calculated(
     case "*":
       return float(body.builder.emitBinary(BINARY[operator], left.id, right.id, F64));
     case "/":
-      return quotient(body, left, right, "_float_division_by_zero");
+      return quotient(body, left, right);
     case "//":
       return body.callPrelude("_float_floor_division", float(left.id), float(right.id));
     case "%":
@@ -133,32 +152,34 @@ export function isCalculable(
   const isFloat = left.type === "float" || right.type === "float";
   const [a, b] = [rangeOf(left), rangeOf(right)];
   if (operator === "**") {
-    if (isFloat || b.min !== b.max || !covers({ min: 0, max: MAX_EXPONENT }, b.min)) return false;
+    if (isFloat || constantExponent(right, MAX_EXPONENT) === undefined) return false;
     const base = Math.max(-a.min, a.max);
     return isExact || a.min === a.max ? base ** b.min <= MAX_INT : true;
   }
   if (isFloat || !(operator === "+" || operator === "-" || operator === "*")) return true;
   const result = RESULTS[operator](a, b);
-  return isExact ? isWithin(result) : result.min <= MAX_INT && result.max >= -MAX_INT;
+  return isExact ? isShort(result) : result.min <= MAX_INT && result.max >= -MAX_INT;
 }
 
 const BINARY = { "+": "f64.add", "-": "f64.sub", "*": "f64.mul" } as const;
 
 type IntOperation = (body: PythonBody, left: PythonValue, right: PythonValue) => PythonValue;
 
+/** The rounded result, or an exception if that is not exact. */
+const exactly =
+  (operator: keyof typeof BINARY): IntOperation =>
+  (body, left, right) => {
+    const { id, range } = rounded(body, operator, left, right);
+    return checkedInt(body, id, range);
+  };
+
 const INT_OPERATIONS: Readonly<Record<Exclude<NumberOperator, "**" | "@">, IntOperation>> = {
-  "+": (body, left, right) => {
-    const id = body.builder.emitBinary("f64.add", left.id, right.id, F64);
-    return checkedInt(body, id, RESULTS["+"](rangeOf(left), rangeOf(right)));
-  },
-  "-": (body, left, right) => {
-    const id = body.builder.emitBinary("f64.sub", left.id, right.id, F64);
-    return checkedInt(body, id, RESULTS["-"](rangeOf(left), rangeOf(right)));
-  },
-  "*": product,
-  "/": (body, left, right) => quotient(body, left, right, "_division_by_zero"),
+  "+": exactly("+"),
+  "-": exactly("-"),
+  "*": exactly("*"),
+  "/": quotient,
   "//": (body, left, right) => {
-    refuseZero(body, right, "_floor_division_by_zero");
+    refuseZero(body, right);
     const [a, b] = [rangeOf(left), rangeOf(right)];
     // The rounded quotient of two such integers never reaches the next integer, so its floor is exact.
     const id = body.builder.emitUnary("f64.floor", body.builder.emitBinary("f64.div", left.id, right.id, F64), F64);
@@ -171,7 +192,7 @@ const INT_OPERATIONS: Readonly<Record<Exclude<NumberOperator, "**" | "@">, IntOp
     };
   },
   "%": (body, left, right) => {
-    refuseZero(body, right, "_modulo_by_zero");
+    refuseZero(body, right);
     const { builder } = body;
     const [a, b] = [rangeOf(left), rangeOf(right)];
     const remainder = emitNumberRemainder(
@@ -200,23 +221,16 @@ const INT_OPERATIONS: Readonly<Record<Exclude<NumberOperator, "**" | "@">, IntOp
   },
 };
 
-function product(body: PythonBody, left: PythonValue, right: PythonValue): PythonValue {
-  const [a, b] = [rangeOf(left), rangeOf(right)];
-  const id = body.builder.emitBinary("f64.mul", left.id, right.id, F64);
-  const negativeZero = (covers(a, 0) && b.min < 0) || (covers(b, 0) && a.min < 0);
-  return checkedInt(body, negativeZero ? withoutNegativeZero(body, id) : id, RESULTS["*"](a, b));
-}
-
 const withoutNegativeZero = (body: PythonBody, id: IrValueId): IrValueId =>
   body.builder.emitBinary("f64.add", id, floatConstant(body, 0), F64);
 
-function refuseZero(body: PythonBody, divisor: PythonValue, failure: string): void {
+function refuseZero(body: PythonBody, divisor: PythonValue): void {
   if (divisor.type === "int" && !covers(rangeOf(divisor), 0)) return;
-  body.failIf(body.builder.emitBinary("f64.eq", divisor.id, floatConstant(body, 0), irBool()), failure);
+  body.failIf(body.builder.emitBinary("f64.eq", divisor.id, floatConstant(body, 0), irBool()), "_division_by_zero");
 }
 
-function quotient(body: PythonBody, left: PythonValue, right: PythonValue, failure: string): PythonValue {
-  refuseZero(body, right, failure);
+function quotient(body: PythonBody, left: PythonValue, right: PythonValue): PythonValue {
+  refuseZero(body, right);
   return {
     type: "float",
     id: body.builder.emitBinary("f64.div", left.id, right.id, F64),
@@ -224,11 +238,11 @@ function quotient(body: PythonBody, left: PythonValue, right: PythonValue, failu
 }
 
 function power(body: PythonBody, base: PythonValue, exponent: PythonValue, at: Expression): PythonValue {
-  const { min, max } = rangeOf(exponent);
-  if (min !== max || min < 0 || min > MAX_EXPONENT)
+  const times =
+    constantExponent(exponent, MAX_EXPONENT) ??
     refuse(`the exponent of '**' has to be a constant from 0 to ${MAX_EXPONENT}`, at);
   let result = intConstant(body, 1);
-  for (let factor = 0; factor < min; factor++) result = factor === 0 ? base : product(body, result, base);
+  for (let factor = 0; factor < times; factor++) result = factor === 0 ? base : INT_OPERATIONS["*"](body, result, base);
   return result;
 }
 
@@ -264,3 +278,11 @@ export function compared(
   const [a, b] = [numberOf(body, left).id, numberOf(body, right).id];
   return body.builder.emitBinary(COMPARISONS[operator], a, b, irBool());
 }
+
+/** Whether the number `id` is a NaN. */
+export const isNaNumber = (body: PythonBody, id: IrValueId): IrValueId =>
+  body.builder.emitBinary("f64.ne", id, id, irBool());
+
+/** Whether the number `id` is an integer that a number holds exactly. */
+export const isExact = (body: PythonBody, id: IrValueId): IrValueId =>
+  body.builder.emitBinary("f64.le", body.builder.emitUnary("f64.abs", id, F64), floatConstant(body, MAX_INT), irBool());

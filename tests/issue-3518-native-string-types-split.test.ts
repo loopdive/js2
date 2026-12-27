@@ -12,6 +12,7 @@ import {
   nativeStringLiteralReservationInventory,
   type NativeStringLiteralRequirements,
 } from "../src/backend/wasmgc/resources/native-string-literals.js";
+import { selectNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 
 function fixture() {
   const module = createEmptyModule();
@@ -100,8 +101,11 @@ describe("native string types-only core split", () => {
     const census = nativeStringLiteralReservationInventory(tx, pack);
     expect(census.requests).toHaveLength(2);
     expect(census.requests[0]!.binding).toBe(census.requests[1]!.binding);
-    expect(census.requests[0]!.cacheKey).toBe(`__strlit_materialize:u16:${value}`);
-    expect(census.globals.map((row) => row.cacheKey)).toStrictEqual([`u16:${"x".repeat(10000)}`, "u16:x"]);
+    expect(census.requests[0]!.cacheKey).toBe(selectNativeStringLiteral(false, false, value).key);
+    expect(census.globals.map((row) => row.cacheKey)).toStrictEqual([
+      selectNativeStringLiteral(false, false, "x".repeat(10000)).key,
+      "u16:x",
+    ]);
     expect(census.functions).toHaveLength(1);
     // (#7993) The materializer's flat global follows its private chunks.
     expect(
