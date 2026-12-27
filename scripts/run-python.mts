@@ -23,7 +23,7 @@ import {
 import { moduleFinder } from "../src/compiler/python-files.js";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
 import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
-import { ObjectLibrary } from "../src/frontend/python/objects/library.js";
+import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
 import { buildExecutable } from "../src/native/build-executable.js";
 import { PYTHON_MAIN } from "../src/native/python-c.js";
 import { withTorch } from "./native-torch/library.mjs";
@@ -66,8 +66,10 @@ const moduleOf = moduleFinder(
   existsSync,
 );
 
+const partOfPython = (name: string): Uint8Array =>
+  readFileSync(new URL(`../third_party/cpython/${name}`, import.meta.url));
 const library = (): ObjectLibrary =>
-  new ObjectLibrary(readFileSync(new URL("../third_party/cpython/objects.wasm", import.meta.url)));
+  new ObjectLibrary(partOfPython("objects.wasm"), new IntegerLibrary(partOfPython("integers.wasm")));
 
 /** The files of a folder by their path in it, without other projects and caches. */
 function filesIn(folder: string, prefix = ""): [string, () => Uint8Array][] {
@@ -86,11 +88,9 @@ const filesOf = (folders: readonly string[]): InstalledFiles =>
   new Map(folders.toReversed().flatMap((folder) => filesIn(folder)));
 
 function interpreter(): PythonInterpreter {
-  const read = (name: string): Buffer =>
-    readFileSync(new URL(`../third_party/cpython/interpreter${name}`, import.meta.url));
   return {
-    module: new Uint8Array(read(".wasm")),
-    library: JSON.parse(brotliDecompressSync(read("-library.json.br")).toString()),
+    module: new Uint8Array(partOfPython("interpreter.wasm")),
+    library: JSON.parse(brotliDecompressSync(partOfPython("interpreter-library.json.br")).toString()),
   };
 }
 
