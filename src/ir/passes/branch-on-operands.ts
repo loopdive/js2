@@ -52,7 +52,7 @@ export function branchOnOperands(fn: IrFunction): IrFunction {
 }
 
 class OperandBranches {
-  private readonly useCounts: Map<IrValueId, number>;
+  private readonly useCounts: ReturnType<typeof useCountsOf>;
   private readonly constants = new Map<IrValueId, boolean>();
   /** The values that an `if` or a loop tests, and what the arms give to one of them. */
   private readonly tested = new Set<IrValueId>();

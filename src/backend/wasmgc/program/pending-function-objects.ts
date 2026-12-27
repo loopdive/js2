@@ -29,6 +29,8 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { sharedFunctionMetadata } from "./function-metadata.js";
 import { freeName } from "./function-names.js";
 
 type FunctionCode = Pick<WasmFunction<NeutralInstr>, "locals" | "body">;
@@ -44,6 +46,7 @@ export interface FunctionObjectSlots {
 /** An initializer's arguments behind the closure, as the struct `type`, and `make`, which takes `(closure, arguments)`. */
 interface Pending {
   readonly type: number;
+  readonly width: number;
   readonly make: number;
 }
 
@@ -91,7 +94,7 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
         ...publishedLast(fn, closureRoot).map(behindArguments),
       ],
     };
-    return { type, make: addFunction(`${fn.name}:make`, [closure!, bag], [], code) };
+    return { type, width: held.length, make: addFunction(`${fn.name}:make`, [closure!, bag], [], code) };
   });
 
   const read = addFunction("__function_object", [nullableRef(closureRoot), bag], [bag], {
@@ -102,20 +105,45 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
   const closures = subtypesOf(table, canonicalTypes(mod.types, new Map(), { id: 0 }), closureRoot);
   const isBagRead = (op: NeutralInstr) =>
     op.op === "record.get" && op.field === CLOSURE_BAG_FIELD_IDX && closures.has(op.type) && !builtinTypes.has(op.type);
-  const replaced = new Set(initializers);
+  const sites = new Map(initializers.map((index, i) => [index, pending[i]!]));
+  const metadata = sharedFunctionMetadata(mod.globals, closureRoot);
+  const initializer = (op: NeutralInstr) =>
+    op.op === "call" ? sites.get(physicalFunctionIndex(mod, op.funcIdx)) : undefined;
   for (const [index, fn] of mod.functions.entries()) {
-    if (replaced.has(index)) continue;
-    let reads = false;
+    if (sites.has(index)) continue;
+    let reads = false,
+      initializes = false;
     walkInstructionDag(fn.body, (op) => {
       reads ||= isBagRead(op);
+      initializes ||= initializer(op) !== undefined;
     });
-    if (!reads) continue;
+    if (!reads && !initializes) continue;
     const { params } = table[fn.typeIdx]!.definition as FuncTypeDef;
-    const { at, locals } = localSlotTable(params.length + fn.locals.length, {
-      closure: { name: "bagOwner", type: nullableRef(closureRoot) },
-      bag: { name: "bag", type: bag },
+    const load = reads ? bagReader(closureRoot, bag, pending, read, params.length + fn.locals.length) : undefined;
+    const rewrite = projectionRewriter((ops, child) => {
+      const out: NeutralInstr[] = [];
+      for (const op of ops) {
+        const site = initializer(op);
+        if (site && metadata.store(out, site)) continue;
+        if (load && isBagRead(op)) out.push(...load.body);
+        else out.push(rewriteChildren(op, child));
+      }
+      return out;
     });
-    const readBag: NeutralInstr[] = [
+    const body = rewrite(fn.body);
+    if (body !== fn.body) functions[index] = { ...fn, locals: load ? [...fn.locals, ...load.locals] : fn.locals, body };
+  }
+  return { ...mod, types, functions, globals: metadata.globals };
+}
+
+function bagReader(closureRoot: number, bag: ValType, pending: Pending[], read: number, first: number): FunctionCode {
+  const { at, locals } = localSlotTable(first, {
+    closure: { name: "bagOwner", type: nullableRef(closureRoot) },
+    bag: { name: "bag", type: bag },
+  });
+  return {
+    locals,
+    body: [
       localTee(at.closure),
       recordGet(closureRoot, CLOSURE_BAG_FIELD_IDX),
       localTee(at.bag),
@@ -126,13 +154,8 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
         then: [localGet(at.closure), localGet(at.bag), { op: "call", funcIdx: read }],
         else: [localGet(at.bag)],
       },
-    ];
-    const rewrite = projectionRewriter((ops, child) =>
-      ops.flatMap((op) => (isBagRead(op) ? readBag : [rewriteChildren(op, child)])),
-    );
-    functions[index] = { ...fn, locals: [...fn.locals, ...locals], body: rewrite(fn.body) };
-  }
-  return { ...mod, types, functions };
+    ],
+  };
 }
 
 /** Whether the bag on the stack, which local `bag` holds too, is a pending object. */

@@ -6,7 +6,7 @@
 import { RAISED_MARK } from "../shared/contracts/native-output.js";
 
 /** What the program exports, for `moduleToLlvm`. */
-export const PYTHON_ENTRIES = ["__module_init", "__stdout_prepare", "__stdout_char"];
+export const PYTHON_ENTRIES = { names: ["__module_init", "__stdout_prepare", "__stdout_char"] };
 
 export const PYTHON_MAIN_C = String.raw`
 void js2___module_init(void);

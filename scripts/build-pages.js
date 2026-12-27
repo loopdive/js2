@@ -469,13 +469,14 @@ const measuredIrData = (data, target) => {
 // The category and per-file edition maps classify test files by frontmatter,
 // so one measured lane's copy serves both; every other artifact is one lane's.
 const irArtifactTarget = (relativePath) =>
-  relativePath.startsWith("ir/linear/")
-    ? "linear"
-    : /test262-(category|file)-editions\.json$/.test(relativePath)
-      ? undefined
-      : relativePath.includes("standalone")
-        ? "standalone"
-        : "gc";
+  besideTarget(relativePath) ??
+  (/test262-(category|file)-editions\.json$/.test(relativePath)
+    ? undefined
+    : relativePath.includes("standalone")
+      ? "standalone"
+      : "gc");
+/** The target whose measurement has a directory of its own, with the file names of the standalone lane (#9211, #9904). */
+const besideTarget = (relativePath) => /^ir\/(linear|native)\//.exec(relativePath)?.[1];
 for (const relativePath of [
   "test262-ir-status.json",
   "test262-standalone-ir-status.json",
@@ -493,19 +494,23 @@ for (const relativePath of [
   "ir/runs/standalone-index.json",
   "ir/runs/editions-index.json",
   "ir/runs/standalone-editions-index.json",
-  // Linear memory (#9211): the standalone file names under its own directory.
-  "ir/linear/test262-standalone-ir-status.json",
-  "ir/linear/test262-standalone-ir-report.json",
-  "ir/linear/test262-standalone-editions.json",
-  "ir/linear/test262-category-editions.json",
-  "ir/linear/test262-file-editions.json",
-  "ir/linear/feature-examples-standalone.json",
-  "ir/linear/test262-standalone-categories.json",
-  "ir/linear/runs/standalone-index.json",
-  "ir/linear/runs/standalone-editions-index.json",
+  ...["linear", "native"].flatMap((target) =>
+    [
+      "test262-standalone-ir-status.json",
+      "test262-standalone-ir-report.json",
+      "test262-standalone-editions.json",
+      "test262-category-editions.json",
+      "test262-file-editions.json",
+      "feature-examples-standalone.json",
+      "test262-standalone-categories.json",
+      "runs/standalone-index.json",
+      "runs/standalone-editions-index.json",
+    ].map((name) => `ir/${target}/${name}`),
+  ),
 ]) {
-  const statusName = relativePath.startsWith("ir/linear/")
-    ? "ir/linear/test262-standalone-ir-status.json"
+  const beside = besideTarget(relativePath);
+  const statusName = beside
+    ? `ir/${beside}/test262-standalone-ir-status.json`
     : relativePath.includes("standalone")
       ? "test262-standalone-ir-status.json"
       : "test262-ir-status.json";
