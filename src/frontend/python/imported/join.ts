@@ -10,6 +10,7 @@ import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
+import { isLibrary } from "../library.js";
 import type { ImportedNames, Statement } from "../syntax.js";
 import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
 import { type BorderType, type Entry, isPython } from "./entries.js";
@@ -43,7 +44,8 @@ export function importedPython(
   name: string | undefined,
 ): ImportedPython {
   const imports = new Map<ImportedNames, ImportedFile>();
-  for (const statement of statements) if (statement.kind === "from") imports.set(statement, fileOf(statement));
+  for (const statement of statements)
+    if (statement.kind === "from" && !isLibrary(statement)) imports.set(statement, fileOf(statement));
   const module = { name, statements, imports };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.
@@ -67,14 +69,16 @@ function translated(
   numberArrays?: IrClassShape,
 ) {
   const exits = new Exits();
-  const foreign: ForeignCode = {
-    definitionsOf: (statement) => imports.get(statement)!.definitions,
-    lower: (signature, id) => {
-      const exit = exits.add(signature);
-      return exitCaller(exit, placeOf(exit)!, id, home);
-    },
-  };
-  const code = new PythonCode(statements, { ...home, moduleName: name, foreign });
+  const foreign: ForeignCode | undefined = imports.size
+    ? {
+        definitionsOf: (statement) => imports.get(statement)!.definitions,
+        lower: (signature, id) => {
+          const exit = exits.add(signature);
+          return exitCaller(exit, placeOf(exit)!, id, home);
+        },
+      }
+    : undefined;
+  const code = new PythonCode(statements, { ...home, moduleName: name, ...(foreign && { foreign }) });
   code.exposeInstances();
   const start = code.translate();
   const { text, entries } = facadeOf(code, exits.all, [...imports.values()], numberArrays);
@@ -103,6 +107,7 @@ function placeholderHome(): CodeHome {
     allocations: new AllocSiteRegistry(),
     firstGlobal: 0,
     exportsFunctions: false,
+    raise: () => {},
     unitId: (ordinal) => placeholderUnit(ordinal + 1),
   };
 }
@@ -143,7 +148,7 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
     firstGlobal,
     exportsFunctions: false,
     raise: (builder, name, message) => {
-      const args = [builder.emitStringConst(name), message].map((text) => builder.emitCoerceToExternref(text));
+      const args = [name, message].map((text) => builder.emitCoerceToExternref(text));
       builder.emitCall(irUnitFuncRef(raiser), args, raiser.resultTypes[0] ?? null);
     },
     unitId: (ordinal) => unitId(ordinal + 1),
@@ -179,9 +184,13 @@ function entryBody(
   const ids = params.map((param) => builder.addParam(param.name, param.type));
   builder.openBlock();
   const args = parameters.map((type, index) => fromJavaScript(builder, ids[index]!, type));
-  const result = lower(code.bodyAfterStart(builder), args);
-  const values = resultTypes.map((wanted) => toJavaScript(builder, result, returns, wanted));
-  builder.terminate({ kind: "return", values });
+  const body = code.bodyAfterStart(builder);
+  code.atBorder(body, () => {
+    const result = lower(body, args);
+    const [wanted] = resultTypes;
+    builder.emitEarlyReturn(wanted ? toJavaScript(builder, result, returns, wanted) : null);
+  });
+  builder.terminate({ kind: "unreachable" });
   return builder.finish();
 }
 
