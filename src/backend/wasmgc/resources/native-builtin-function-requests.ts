@@ -118,6 +118,8 @@ export interface NativeBuiltinFunctionRequirements {
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
   readonly forInKeys?: true;
+  /** (#8162) The program can make a module namespace object. */
+  readonly moduleBindings?: true;
   /** (#9190) The program asks which objects the realm made. */
   readonly brandsBuiltIns?: true;
   /** (#9262) The program freezes the built-ins when it starts. */
@@ -221,6 +223,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     "listsStringKeys",
     "nonExtensibleObjects",
     "forInKeys",
+    "moduleBindings",
     "brandsBuiltIns",
     "freezesBuiltIns",
   ] as const;

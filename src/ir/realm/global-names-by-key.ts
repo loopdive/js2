@@ -222,11 +222,23 @@ export function namesBesideGlobalObject(
   const sources = sourceFiles.filter((source) => /this|globalThis|\\/.test(source.text));
   const mayBeGlobalObject = globalObjectTest(checker, sources);
   const spelled = new Set<string>();
+  // Computed keys and script functions reuse one list at many sites. Filter it only
+  // once per eligible set, but wait for an actual global receiver before taking it.
+  const remaining = new WeakMap<readonly string[], readonly string[]>();
   const visit = (node: ts.Node): void => {
     for (const rule of rules) {
-      const { keys = [], objects = [] } = rule(node) ?? {};
-      const names = keys.filter((key) => eligible.has(key));
-      if (names.length > 0 && objects.some(mayBeGlobalObject)) for (const name of names) spelled.add(name);
+      const match = rule(node);
+      if (!match?.keys.length || !match.objects.length) continue;
+      const { keys, objects } = match;
+      let names = remaining.get(keys);
+      if (!names) {
+        names = keys.filter((key) => eligible.has(key));
+        remaining.set(keys, names);
+      }
+      if (names.length > 0 && objects.some(mayBeGlobalObject)) {
+        for (const name of names) spelled.add(name);
+        remaining.set(keys, []);
+      }
     }
     ts.forEachChild(node, visit);
   };

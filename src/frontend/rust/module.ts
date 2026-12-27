@@ -97,7 +97,7 @@ export class RustModule extends AddressedModule {
   private host(name: string, signature: Signature): IrFuncRef {
     let ref = this.hostFunctions.get(name);
     if (!ref) {
-      ref = this.placeHost(name, `${HOST}.${name}`, signature, POSITION);
+      ref = this.placeHost({ host: name, name: `${HOST}.${name}`, from: HOST }, signature, POSITION);
       this.hostFunctions.set(name, ref);
     }
     return ref;

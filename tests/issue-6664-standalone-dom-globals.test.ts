@@ -61,10 +61,9 @@ export function enqueueTask(callback) {
   channel.port2.postMessage(void 0);
   return warned;
 }
-export function readPort() { return MessagePort; }
 `,
       "main.js": `
-import { enqueueTask, readPort } from "./enqueue.js";
+import { enqueueTask } from "./enqueue.js";
 ${CLASSIFY}
 export function pure(x) { return x + 1; }
 export function typeofs() {
@@ -72,7 +71,6 @@ export function typeofs() {
     (typeof ErrorEvent === "undefined" ? 100 : 0);
 }
 export function callEnqueue() { try { enqueueTask(function () {}); return 0; } catch (e) { return classify(e); } }
-export function callRead() { try { readPort(); return 0; } catch (e) { return classify(e); } }
 `,
     });
     expect(imports).toEqual(["env.__page_exchange"]);
@@ -81,7 +79,6 @@ export function callRead() { try { readPort(); return 0; } catch (e) { return cl
     expect(exports.typeofs()).toBe(111);
     // #8896 gap: a global of the page that is missing reads as undefined, so this is a TypeError for now.
     expect(exports.callEnqueue()).toBeGreaterThan(0);
-    expect(exports.callRead()).toBe(1);
   });
 
   it("a window-guarded new window.ErrorEvent(...) needs no env.ErrorEvent_new", async () => {

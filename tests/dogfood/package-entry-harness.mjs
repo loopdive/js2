@@ -65,8 +65,15 @@ function diagnosticCategories(errors, timedOut, timeoutMs) {
   return { "compiler-diagnostic": { count: errors.length, sample: blockingError(errors).message } };
 }
 
-/** The compiler path and the options of the package's own suite, so that a card shows one compiler. */
-const COMPILE_OPTIONS = { allowJs: true, skipSemanticDiagnostics: true, ...STANDALONE_COMPILE_OVERRIDES };
+// The entry probe validates the binary and reports diagnostics. It never uses the WAT or
+// per-instruction performance report. Avoid building those alongside a large package (#9980).
+export const PACKAGE_ENTRY_COMPILE_OPTIONS = Object.freeze({
+  allowJs: true,
+  skipSemanticDiagnostics: true,
+  ...STANDALONE_COMPILE_OVERRIDES,
+  emitWat: false,
+  performanceReport: false,
+});
 
 /** `hostBridge: "off"` leaves out the exports that JavaScript would call with objects. The suites import them. */
 const NOT_EXPORTED = /^js2 does not export /;
@@ -89,7 +96,7 @@ export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs
             "tsx",
             COMPILE_PROJECT_PROBE,
             entryModulePath,
-            JSON.stringify(COMPILE_OPTIONS),
+            JSON.stringify(PACKAGE_ENTRY_COMPILE_OPTIONS),
           ],
           {
             cwd: join(HERE, "../.."),
