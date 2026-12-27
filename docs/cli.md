@@ -262,7 +262,8 @@ Where a request needs something the IR path does not support yet, it stops with 
 error that names it, the place in the source and `--no-ir`. That holds for:
 
 - the options in the list below;
-- a program that uses `process` without `--target wasi`, unless a `typeof` test guards the use;
+- a program for a web page that uses `process` or `Buffer`, unless a `typeof` test guards the use. Any other program that
+  uses one of them gets Node's own;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:
   they come from Node's own library, which takes about 80 seconds to compile;

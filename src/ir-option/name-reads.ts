@@ -2,6 +2,8 @@
 /** (#9168, #9177, #9298) What a name in the source stands for, for names whose value the host may have. */
 import { isModuleObject } from "../cjs-module-loader.js";
 import { foldAmbientTypeofComparison } from "../ir/realm/ambient-typeof.js";
+import { globalMember } from "../node-library/global-object.js";
+import { hasFallback } from "../node-library/module-names.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isLabelName, isPropertyKeyName } from "../shared/identifier-positions.js";
 import { ts } from "../ts-api.js";
@@ -82,9 +84,26 @@ const isTried = ({ parent: statement }: ts.Identifier): boolean =>
   statement.parent.parent.tryBlock === statement.parent &&
   statement.parent.parent.catchClause !== undefined;
 
+const GLOBAL_OBJECT: ReadonlySet<string> = new Set(["globalThis"]);
+
+/**
+ * (#10057) Whether `name` stands in `globalThis.Buffer = globalThis.Buffer || Own`, as the global that is written or as the
+ * one that is asked for: the program has an answer for the case that there is none.
+ */
+function hasOwnAnswer({ parent: access, text }: ts.Identifier): boolean {
+  const { parent } = access;
+  const assignment = hasFallback(parent) && parent.left === access ? parent.parent : parent;
+  return (
+    ts.isBinaryExpression(assignment) &&
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    hasFallback(assignment.right) &&
+    [assignment.left, assignment.right.left].every((side) => globalMember(side, GLOBAL_OBJECT) === text)
+  );
+}
+
 /** Whether `name` is only asked for, read where a `typeof` decided, or never read: the program runs without it. */
 export function isGuarded(name: ts.Identifier, checker: ts.TypeChecker): boolean {
-  if (ts.isTypeOfExpression(name.parent) || isTried(name)) return true;
+  if (ts.isTypeOfExpression(name.parent) || isTried(name) || hasOwnAnswer(name)) return true;
   for (let node: ts.Node = name; node.parent; node = node.parent) {
     const { parent } = node;
     const question = ts.isIfStatement(parent)
