@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Runs a compiled Python program as its host. A page can load it without the compiler. */
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { printedText, reportedText } from "../shared/contracts/native-output.js";
 import type { WebgpuKernelHost } from "../shared/contracts/webgpu-kernels-abi.js";
+import { createRandomHost } from "./random-host.js";
 import { kernelImports, waitingCall, webgpuKernelHost } from "./webgpu-kernels.js";
 import type { GPUDevice } from "./webgpu-types.js";
 
@@ -16,9 +18,12 @@ export interface PythonRun {
 /** What a call from the host printed, and the error that ended it. */
 export type PythonOutcome = Omit<PythonRun, "exports">;
 
-const CLOCKS = {
+let randomBits: (() => number) | undefined;
+
+const SERVICES = {
   [EMBEDDER_CLOCK.name]: Date.now,
   [EMBEDDER_MONOTONIC_CLOCK.name]: () => performance.now(),
+  [EMBEDDER_RANDOM.name]: () => (randomBits ??= createRandomHost())(),
 };
 
 /** With a `device` the program can use kernels for the graphics processor, for whose results it waits. */
@@ -27,7 +32,7 @@ export async function runPython(module: Uint8Array, device?: GPUDevice): Promise
     device && webgpuKernelHost(device, (): WebAssembly.Memory => instance.exports.memory as WebAssembly.Memory);
   const { instance }: WebAssembly.WebAssemblyInstantiatedSource = await WebAssembly.instantiate(
     module as BufferSource,
-    { env: CLOCKS, ...(host && kernelImports(host)) },
+    { [EMBEDDER_RANDOM.module]: SERVICES, ...(host && kernelImports(host)) },
   );
   const exports = instance.exports as PythonRun["exports"];
   const start = exports.__module_init!;

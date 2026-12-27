@@ -95,6 +95,14 @@ describe("the filter of the website", () => {
     expect(SERIES.octane.rows(octane)).toMatchObject([{ build: "Native", warm: 2 }]);
   });
 
+  it("reads both compiled lanes of the Wasmtime benchmark (#10171)", () => {
+    const rows = ["cold", "warm"].map((scenario) => ({ name: "fib", scenario, wasmUs: 4, linearUs: 2, jsUs: 4 }));
+    expect(SERIES.wasmtime.rows(rows)).toMatchObject([
+      { program: "fib", build: "WasmGC", warm: 1, cold: 1 },
+      { program: "fib", build: "Linear memory", warm: 2, cold: 2 },
+    ]);
+  });
+
   it("is above the benchmarks of both pages", () => {
     for (const page of ["website/index.html", "website/public/benchmarks/performance.html"]) {
       const html = read(page);

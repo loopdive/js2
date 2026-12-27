@@ -47,12 +47,3 @@ export function irVecNewSizedSymbol(elementType: IrType): string {
 export function irTypedArrayNewSymbol(storage: BufferElementLayout["storage"]): string {
   return `${IR_TYPED_ARRAY_NEW_PREFIX}${storage}`;
 }
-
-/** Decode a backend-neutral vector provider into its final scalar ABI type. */
-export function parseIrVectorRuntimeElement(
-  symbol: string,
-  prefix: typeof IR_VEC_ELEM_SET_PREFIX | typeof IR_VEC_NEW_SIZED_PREFIX,
-): ValType | null {
-  const suffix = symbol.startsWith(prefix) ? symbol.slice(prefix.length) : "";
-  return suffix === "f64" || suffix === "i32" || suffix === "externref" ? { kind: suffix } : null;
-}
