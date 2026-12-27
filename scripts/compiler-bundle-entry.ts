@@ -52,6 +52,8 @@ export {
   requiredPreparedAbortSites,
   linearResult,
 } from "../src/test262/test262-prepared-entry.ts";
+// (#9904) The worker runs the program for linear memory as a native program too.
+export { runObserved } from "../src/native/observed-program.ts";
 export {
   instantiatePreparedArtifact,
   preparedRuntimeExecutionJobObservation,

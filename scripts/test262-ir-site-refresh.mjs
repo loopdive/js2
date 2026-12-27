@@ -8,7 +8,7 @@
 //   measure  something that can change a result changed on main since the last attempt, and that attempt started
 //            REFRESH_INTERVAL_MS ago or longer: dispatch an IR-only full measurement (compiler_path_measurement, no
 //            promotion) of WasmGC. It measures linear memory too (linear_memory, #9668) when that backend changed since
-//            its last measurement, and otherwise once a night (#9811): both together take two to four times the runners
+//            its last measurement, and otherwise once a night (#9811). The same programs then run as native ones (#9904)
 //   none     nothing is due. A failed attempt counts as one, so a real failure cannot loop.
 //
 // Usage: node scripts/test262-ir-site-refresh.mjs   (GITHUB_REPOSITORY and GH_TOKEN set)
@@ -28,6 +28,8 @@ export const REFRESH_INTERVAL_MS = 2 * 60 * 60 * 1000;
 export const LINEAR_BACKEND = "src/backend/linear";
 /** The merged job of the lane for linear memory uploads it (test262-sharded.yml). */
 export const LINEAR_ARTIFACT = "test262-ir-linear-measurement";
+/** (#9904) The same programs as native ones, measured in the same run. */
+export const NATIVE_ARTIFACT = "test262-ir-native-measurement";
 /** Events whose Test262 Sharded run on main can measure the full IR corpus, and how many of each to read. */
 const FULL_EVENTS = { workflow_dispatch: 10, schedule: 2 };
 
@@ -72,7 +74,7 @@ export function decide(state) {
   if (last && unchangedSince(last.head_sha))
     return { action: "none", reason: `nothing to measure changed since run ${last.id} (${last.head_sha})` };
   const linear = linearDue(state);
-  const backends = linear ? "WasmGC and linear memory" : "WasmGC";
+  const backends = linear ? "WasmGC, linear memory and native programs" : "WasmGC";
   return { action: "measure", linear, reason: `tip ${tip} is due for a full IR measurement of ${backends}` };
 }
 
