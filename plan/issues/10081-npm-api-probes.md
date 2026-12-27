@@ -45,3 +45,8 @@ harness now returns the expected 781 from the 852,254-byte module. A
 separate test calls Date.now inside the module and checks it against the
 two host timestamps bracketing the probe. Hono also passed its original
 workload. Typecheck passed. No benchmark or generated data was edited.
+
+The permanent checks are tests/dogfood/npm-workload-clock.test.ts and
+tests/dogfood/clsx.test.ts. After integration with main at b16cd780ac38,
+both files passed all four checks again. The same Redux workload matched
+781 and TypeScript 7 reported no errors.
