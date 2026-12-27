@@ -5,7 +5,8 @@
  * other `push`. `String`: every method of a string is the realm's. `Object` belongs to it because a getter there that
  * is read off `String.prototype` sees that prototype as `this`.
  *
- * A prototype is changed through a value that is it. The sources hand one out only by naming it
+ * A prototype is changed through a value that is it. A strict comparison never hands its operands on.
+ * Other uses can hand one out by naming it
  * (`sourceMayPatchPrototype`), through a reflective name (`x.constructor`, `x.__proto__`, `Reflect`), through the
  * global object, from code no source holds, or by a computed read whose key evaluates to such a name. The last is
  * asked of every computed read: its key's values are known and name none, or a numeric key or a truth test rules out escape. Every use
@@ -35,7 +36,8 @@ import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { localVarStores } from "../analysis/ast-scope.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { keyValues } from "../objects/key-values.js";
-import { memberWrites } from "./realm-member-writes.js";
+import { computedReadKey } from "./realm-member-writes.js";
+import { isStrictEqualityOperand } from "../analysis/condition-position.js";
 
 /** The constructors whose prototypes matter, with their statics. A method of `Function.prototype` sees each as `this`. */
 const REALM_STATICS: Readonly<Record<"Array" | "Function" | "Object" | "String", readonly string[]>> = {
@@ -96,9 +98,10 @@ export function prototypeRoutes(
         );
   };
   const addKeys = (node: ts.Node, places: ts.Node[]): void => {
-    memberWrites(node, (write) => {
-      if ("computedKey" in write && readsPrototype(write.computedKey)) places.push(node);
-    });
+    const key = computedReadKey(node);
+    // The key and getter still run. Only the result of this read cannot escape.
+    if (key && !(ts.isElementAccessExpression(node) && isStrictEqualityOperand(node)) && readsPrototype(key))
+      places.push(node);
     ts.forEachChild(node, (child) => addKeys(child, places));
   };
   const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string | undefined): boolean =>
