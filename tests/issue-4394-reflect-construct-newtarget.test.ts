@@ -21,7 +21,7 @@
  * itself un-constructible, so the call threw at step 1 and the test passed for
  * the wrong reason and never reached step 3.
  */
-import { wrapCompiledExports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
@@ -35,7 +35,10 @@ async function runJs(source: string): Promise<string[]> {
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  const { instance } = await WebAssembly.instantiate(
+    result.binary!,
+    buildCompiledImports(result, { dateNow: Date.now }) as WebAssembly.Imports,
+  );
   (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
   return readStandaloneStdout(instance);
 }

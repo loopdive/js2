@@ -91,8 +91,8 @@ var out = [o.same(), o.not(), o.other(o), o.other({}), o.other(1), a == a, a != 
   it(
     "stays the identity in place where both sides can only be objects",
     async () => {
-      const wat = await emitted(`var o = { m: function () { return this == this; } };
-if (!o.m()) throw 1;`);
+      const wat = await emitted(`function differ() { var o = {}, p = [1]; return o != p; }
+if (!differ()) throw 1;`);
       expect(watFunctionNames(wat).filter((name) => /^(__loose_equals|__to_primitive)/.test(name))).toEqual([]);
     },
     SLOW,

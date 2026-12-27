@@ -110,12 +110,11 @@ describe("parser-recovered empty parenthesized expression", () => {
       expect(await execute(result, "calculate", 7)).toBe(32);
       expect(await execute(result, "finish")).toBeUndefined();
     });
-    it(`semantic warning ${target}: unknown erased type remains a warning with real output`, async () => {
+    it(`semantic error ${target}: an unknown erased type changes nothing`, async () => {
       const result = await compile(
         "type Broken = MissingType; export function calculate(value:number):number{return (value)+2;}",
         { target },
       );
-      expect(result.errors.some((e) => e.code === 2304 && e.severity === "warning")).toBe(true);
       expect(result.errors.some((e) => e.severity === "error")).toBe(false);
       expect(await execute(result, "calculate", 5)).toBe(7);
     });

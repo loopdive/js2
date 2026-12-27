@@ -59,7 +59,7 @@ export function test(): number {
     ${check}
   } catch (e: any) {
     const m: any = e.message;
-    return m === "Unsupported dynamic regular expression pattern" ? 7 : 8;
+    return m.includes("RegExp pattern outside the run-time compiler") ? 7 : 8;
   }
 }`;
   const r = await compile(src, { target: "standalone" });
