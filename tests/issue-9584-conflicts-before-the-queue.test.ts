@@ -88,7 +88,7 @@ describe("#9584 conflicts are found before the queue", () => {
     report(1, "aaa", ahead);
     report(1, "aaa", ahead);
     expect(comments).toHaveLength(1);
-    expect(comments[0]).toContain("git fetch origin pull/7/head && git merge FETCH_HEAD");
+    expect(comments[0]).toContain("Wait until #7 has landed, then merge `main` once");
     report(1, "bbb", ahead);
     report(1, "bbb");
     report(1, "bbb");

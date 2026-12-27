@@ -5,8 +5,9 @@ import type { ts } from "../ts-api.js";
 export type FoundType = "number" | "string" | "boolean" | "bigint" | "undefined" | "null" | "function" | "object";
 
 /**
- * What the flow finds in one file; `undefined` where a value has several of these types, or nothing is certain. A
- * variable that starts with a value, and an element, may also turn out `undefined`: who relies on them asks for that.
+ * What the flow finds in one file; `undefined` where a value has several of these types, or nothing is certain. An
+ * element, a variable that starts with a value, and a call or function that returns one of them may also turn out
+ * `undefined`: who relies on them asks for that.
  */
 export interface FoundTypes {
   readonly ofValue: (expression: ts.Expression) => FoundType | undefined;
