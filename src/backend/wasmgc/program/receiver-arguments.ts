@@ -21,6 +21,18 @@ import { forwardAsciiWordProofs, type AsciiWordProofLayout, type AsciiWordValueS
 import { nativeCursorReceiver } from "./receiver-helper-sites.js";
 import { cursorLiteralArguments } from "./cursor-literal-arguments.js";
 import { asciiClassTables } from "./ascii-class-table.js";
+import {
+  codeRows,
+  LOCAL_WRITES,
+  localsWritten,
+  rowsOf,
+  seek,
+  sharedIn,
+  siteAt,
+  valuesIn,
+} from "../../../wasm/physical/code-columns.js";
+
+const CALLS_AND_VALUES = seek(["call", "return_call", "function.value"]);
 
 export interface ReceiverArgumentLayout {
   readonly receiverType: number;
@@ -143,17 +155,15 @@ function receiverPairCensus(
   if (mod.startFuncIdx !== undefined) roots.add(index(mod.startFuncIdx));
   for (const elem of mod.elements) for (const id of elem.funcIndices) roots.add(index(id));
   for (const id of mod.declaredFuncRefs) roots.add(index(id));
-  const expose = (op: NeutralInstr) => {
-    if (op.op === "function.value") roots.add(index(op.function));
-  };
-  for (const { init } of mod.globals) walkInstructionDag(init, expose);
+  for (const { init } of mod.globals) for (const id of valuesIn(init)) roots.add(index(id));
   const edges = mod.functions.map((fn, owner) => {
     if (fn.exported) roots.add(owner);
     const direct: { op: NeutralInstr; target: number }[] = [];
-    walkInstructionDag(fn.body, (op) => {
-      expose(op);
-      if (op.op === "call" || op.op === "return_call") direct.push({ op, target: index(op.funcIdx) });
-    });
+    for (const row of rowsOf(fn.body, CALLS_AND_VALUES)) {
+      const { op } = siteAt(row);
+      if (op.op === "function.value") roots.add(index(op.function));
+      else if (op.op === "call" || op.op === "return_call") direct.push({ op, target: index(op.funcIdx) });
+    }
     return direct;
   });
   const live = new Set(roots);
@@ -166,11 +176,9 @@ function receiverPairCensus(
     if (!live.has(id)) continue;
     const sig = types[mod.functions[id]!.typeIdx]?.definition;
     if (sig?.kind !== "func" || !layoutType(sig.params[pair.view], layout)) continue;
-    let unknownEntry = roots.has(id);
-    walkInstructionDag(mod.functions[id]!.body, (op) => {
-      if (isLocalAccess(op) && op.op !== "local.get" && (op.index === pair.receiver || op.index === pair.view))
-        unknownEntry = true;
-    });
+    const unknownEntry =
+      roots.has(id) ||
+      localsWritten(mod.functions[id]!.body).some((local) => local === pair.receiver || local === pair.view);
     entries[id] = { pair, arity: sig.params.length, layoutId: layout.receiverType, unknownEntry, incoming: [] };
   }
   for (const caller of live)
@@ -257,12 +265,12 @@ function receiverView(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, d: Recei
   const rest = fn.body.slice(7);
   const isSloppy = normalizer !== d.receiver;
   let unsafe = false,
-    used = false;
+    used = false,
+    readsArgument = false;
   walkInstructionDag(rest, (op) => {
     if (isTailCall(op)) unsafe = true;
     if (!isLocalAccess(op)) return;
-    // The entry takes the receiver of the function in the place of the argument.
-    if (isSloppy && op.index === arg.index) unsafe = true;
+    readsArgument ||= op.index === arg.index;
     if (op.op !== "local.get" && (op.index === owner.index || op.index === save.index || op.index === arg.index))
       unsafe = true;
     used ||= op.index === save.index;
@@ -270,9 +278,49 @@ function receiverView(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, d: Recei
   if (unsafe || !used) return;
   // Sloppy code can have another receiver than its caller passed.
   const same = isSloppy ? [owner.index] : [owner.index, arg.index];
-  return { fn, sig, owner: owner.index, argument: arg.index, layout: save.index, rest, same, isSloppy };
+  const readsBoth = isSloppy && readsArgument;
+  return { fn, sig, owner: owner.index, argument: arg.index, layout: save.index, rest, same, isSloppy, readsBoth };
 }
 type View = NonNullable<ReturnType<typeof receiverView>>;
+
+/**
+ * The function that keeps the original signature and leaves the work to the entry (`enter`). (#10003) The entry has one
+ * place for the receiver that the caller passed and the one that sloppy code binds. Where the function reads both, only
+ * an object with a layout is surely the same in both, so every other receiver takes the original body.
+ */
+function originalFunction(
+  { fn, sig, owner, argument, layout, isSloppy, readsBoth }: View,
+  d: ReceiverArgumentLayout,
+  enter: () => NeutralInstr,
+): WasmFunction<NeutralInstr> {
+  const n = sig.params.length;
+  const prologue = fn.body.slice(0, 7);
+  const pass = (receiver: number, view: number): NeutralInstr[] => [
+    ...sig.params.map((_, i) => get(i === argument ? receiver : i)),
+    get(view),
+    enter(),
+  ];
+  if (readsBoth)
+    return {
+      ...fn,
+      body: [
+        ...prologue,
+        get(argument),
+        { op: "object.is", type: d.receiverType },
+        { op: "if", blockType: { kind: "empty" }, then: [...pass(argument, layout), { op: "return" }] },
+        ...fn.body.slice(7),
+      ],
+    };
+  const extra = [owner, layout];
+  return {
+    ...fn,
+    locals: extra.map((l) => fn.locals[l - n]!),
+    body: [
+      ...remapReceiverLocals(prologue, (l) => (l < n ? l : n + extra.indexOf(l))),
+      ...pass(isSloppy ? n : argument, n + 1),
+    ],
+  };
+}
 
 /** The entry of a sloppy function takes an object. Sloppy code always has one as its receiver, strict code may not. */
 const mayEnter = (caller: Pick<View, "isSloppy">, callee: View): boolean => caller.isSloppy || !callee.isSloppy;
@@ -324,15 +372,11 @@ export function operand(
 // into it. Assignments from a child do not establish facts at its join.
 function receiverAliases({ rest, same }: Pick<View, "rest" | "same">) {
   const writes = new Map<number, number>();
-  const seen = new WeakSet<NeutralInstr[]>([rest]);
-  const shared = new WeakSet<NeutralInstr[]>();
-  walkInstructionDag(rest, (op) => {
-    if (op.op === "local.set" || op.op === "local.tee") writes.set(op.index, (writes.get(op.index) ?? 0) + 1);
-    walkChildren(op, (ops) => {
-      if (seen.has(ops)) shared.add(ops);
-      else seen.add(ops);
-    });
-  });
+  const shared = sharedIn(rest);
+  for (const row of rowsOf(rest, LOCAL_WRITES)) {
+    const written = codeRows().operand[row]!;
+    writes.set(written, (writes.get(written) ?? 0) + 1);
+  }
   interface Alias {
     local: number;
     before: Alias | undefined;
@@ -516,11 +560,7 @@ function findBridges(
       !guardedBridge(block, types)
     )
       continue;
-    let changed = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (isLocalAccess(op) && op.index === 0 && op.op !== "local.get") changed = true;
-    });
-    if (changed) continue;
+    if (localsWritten(fn.body).includes(0)) continue;
     for (const [call, op] of block.body.entries()) {
       if (call < 10) continue;
       const callee = target(op);
@@ -768,7 +808,6 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
   };
   const installEntry = (i: number, entry: number, v: View, body: NeutralInstr[]) => {
     const n = v.sig.params.length;
-    const extra = [v.owner, v.layout];
     pairs.set(entry, { receiver: v.argument, view: n });
     functions[entry] = {
       ...v.fn,
@@ -777,16 +816,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
       typeIdx: extend(v.sig),
       body: remapReceiverLocals(body, (l) => (l < n ? l : l === v.owner ? v.argument : l === v.layout ? n : l + 1)),
     };
-    functions[i] = {
-      ...v.fn,
-      locals: extra.map((l) => v.fn.locals[l - n]!),
-      body: [
-        ...remapReceiverLocals(v.fn.body.slice(0, 7), (l) => (l < n ? l : n + extra.indexOf(l))),
-        ...v.sig.params.map((_, j) => get(v.isSloppy && j === v.argument ? n : j)),
-        get(n + 1),
-        pairCall({ op: "call", funcIdx: entry }, i, "projected"),
-      ],
-    };
+    functions[i] = originalFunction(v, d, () => pairCall({ op: "call", funcIdx: entry }, i, "projected"));
   };
   for (const [i, entry] of entries) {
     const v = views.get(i)!;
