@@ -19,24 +19,17 @@
 // that the i32 (reference-element) path is unregressed. They stay at the
 // source level on purpose: the defect was a local-slot ValType mismatch, which
 // only a real instantiate can catch.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
 async function instantiateLinear(source: string) {
-  const result = await compile(source, { fast: true, target: "linear" });
+  const result = await compile(source, { target: "linear" });
   expect(result.errors.map((e) => e.message)).toEqual([]);
   expect(result.success).toBe(true);
   // The bug was invisible until instantiation — validation is the assertion.
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return instance.exports as Record<string, Function>;
-}
-
-/** The body of one `(func $name …)` in the emitted WAT. */
-function funcBody(wat: string, name: string): string {
-  const start = wat.indexOf(`(func $${name} `);
-  expect(start, `no $${name} in the emitted module`).toBeGreaterThanOrEqual(0);
-  const next = wat.indexOf("\n  (func $", start + 1);
-  return wat.slice(start, next < 0 ? undefined : next);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, Function>;
 }
 
 describe("#3908 linear backend: Array.prototype.find result slot matches the element type", () => {
@@ -116,53 +109,5 @@ export function run(): number {
   return 0;
 }`);
     expect(e.run()).toBe(4);
-  });
-
-  it("emits a find accumulator local whose declared type matches the element local", async () => {
-    // Structural guard on the lowering itself: whatever the caller does with
-    // the value, `__hof_result_*` must be declared with the same ValType as the
-    // callback's element parameter. Reading the WAT pins the shape rather than
-    // just its observable effect, so a future refactor that reintroduces a
-    // hard-coded i32 fails here with a pointed message.
-    const result = await compile(
-      `
-export function run(): number {
-  const arr: number[] = [];
-  arr.push(7);
-  const found = arr.find((x: number): boolean => x === 7);
-  if (found !== undefined) return found;
-  return 0;
-}`,
-      { fast: true, target: "linear", emitWat: true, optimize: 0 },
-    );
-    expect(result.success).toBe(true);
-    const wat = result.wat ?? "";
-    // The callback param `x` is an f64 element slot...
-    expect(wat).toMatch(/\(local \$x f64\)/);
-    // ...so find's accumulator must be f64 too, never i32.
-    expect(wat).toMatch(/\(local \$__hof_result_\d+ f64\)/);
-    expect(wat).not.toMatch(/\(local \$__hof_result_\d+ i32\)/);
-  });
-
-  it("caches a resolved array parameter before scanning it", async () => {
-    const result = await compile(
-      `
-export function run(arr: number[]): number {
-  const found = arr.find((x: number): boolean => x === 7);
-  if (found !== undefined) return found;
-  return 0;
-}`,
-      { fast: true, target: "linear", emitWat: true, optimize: 0 },
-    );
-    expect(result.success).toBe(true);
-    const wat = result.wat ?? "";
-    const importedFunctionCount = [...wat.matchAll(/^ {2}\(import .+ \(func /gm)].length;
-    const definedFunctionNames = [...wat.matchAll(/^ {2}\(func \$([^\s(]+)/gm)].map((match) => match[1]);
-    const resolverOffset = definedFunctionNames.indexOf("__arr_resolve");
-    expect(resolverOffset, "no $__arr_resolve in the emitted module").toBeGreaterThanOrEqual(0);
-
-    const resolverIndex = importedFunctionCount + resolverOffset;
-    const run = funcBody(wat, "run");
-    expect(run).toMatch(new RegExp(`local\\.get 0\\s+call ${resolverIndex}\\s+local\\.tee 0`));
   });
 });

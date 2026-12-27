@@ -50,7 +50,7 @@ async function runStandalone(src: string, fn = "f"): Promise<unknown> {
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   // The whole point of the standalone lane — and the `Cache_match` guard.
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = await WebAssembly.instantiate(mod, {});
+  const { exports } = await WebAssembly.instantiate(mod, r.importObject);
   return (exports as Record<string, () => unknown>)[fn]!();
 }
 

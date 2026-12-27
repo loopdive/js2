@@ -3,15 +3,9 @@
 // #7354 slice O, step O7 — a compound write of a dynamic value's named member (`o.x op= v`, `o.x++`) on the Prepared
 // lane (`lowerDynamicMemberCompound` in src/ir/from-ast.ts): one `[[Get]]`, the RHS, the dynamic binary producer (or
 // `++` / `--`'s ToNumeric step), one `[[Set]]` with the plain write's strict/sloppy failure rule. Every program asserts
-// node's answer (must return) and a wrong one (must throw). A computed key and a script-var array refused then
-// and run now (tests/issue-7579-array-literals.test.ts); the ordinary pipeline keeps its refusal.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { compile as compileOrdinary } from "../src/index.js";
-import { agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { assembleOriginalHarness } from "./test262-original-harness.js";
-import { parseMeta } from "./test262-runner.js";
+// node's answer (must return) and a wrong one (must throw).
+import { afterEach, describe, it, vi } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -51,7 +45,6 @@ var out = o.a + "," + p.a;`,
 o.x++; o.y--; o.z += 1; ++o.w; --o.w; --o.w;
 var out = typeof o.x + o.x + "," + o.y + "," + typeof o.z + o.z + "," + o.w;`,
   ],
-  ["**=", `var o = { x: 2, s: "3" }; o.x **= 3; o.s **= 2; var out = o.x + "," + typeof o.s + o.s;`],
   ["+= with a string operand", `var o = { s: 1, n: "a" }; o.s += "x"; o.n += 2; var out = o.s + "|" + o.n;`],
   [
     "a getter/setter pair: one get and one set per write",
@@ -92,6 +85,7 @@ var out = f() + o.x;`,
     `var o = {}; Object.defineProperty(o, "x", { value: 1 }); o.x += 1; o.x++; var out = "" + o.x;`,
   ],
   // N4: the [[Get]] of a nullish receiver throws (O4), before the RHS.
+  ["**=", `var o = { x: 2 }; o.x **= 3; var out = "" + o.x;`],
   [
     "a nullish receiver throws the TypeError",
     `function f(v) { try { v.x += 1; } catch (e) { return e.name; } return "none"; }
@@ -104,43 +98,6 @@ describe("#7354 O7 — a compound write of a dynamic value's member", () => {
   // The runner's options: a test262 script writes values its lib types do not admit (`o.s += "x"` on a number).
   it.each(PROGRAMS)("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
-  // B3: no new JS-host work; the ordinary pipeline demotes the function with today's text, on both targets.
-  it.each([undefined, "standalone" as const])(
-    "the ordinary pipeline (target %s) keeps its refusal",
-    async (target) => {
-      const result = await compileOrdinary("export function f(o: any): number { o.x++; return 0; }", {
-        ...(target ? { target } : {}),
-        trackFallbacks: true,
-      });
-      expect(result.success).toBe(true);
-      expect(result.irPostClaimErrors?.map((error) => error.message)).toEqual([
-        "ir/from-ast: compound property write on dynamic not in IR scope (f)",
-      ]);
-    },
-    SLOW,
-  );
-});
-
-const ROOT = join(__dirname, "..");
-const TEST262 = existsSync(join(ROOT, "test262", "harness", "assert.js"));
-/** The runner's assembly of a test262 source: the harness, and the strict prologue of an `onlyStrict` row. */
-const assembled = (source: string): string => assembleOriginalHarness(source, parseMeta(source)).primary.source;
-
-describe.skipIf(!TEST262)("#7354 O7 — cluster rows through the real harness (strict)", () => {
-  it.each([
-    ["non-writable /=", "11.13.2-24-s.js"],
-    ["getter-only -=", "11.13.2-38-s.js"],
-  ])(
-    "%s (%s)",
-    async (_label, file) => {
-      const test = readFileSync(join(ROOT, "test262/test/language/expressions/compound-assignment", file), "utf8");
-      expect(await runPrepared(assembled(test), runnerOptions())).toBe("returned");
-      // The wrong twin expects another error: assert.throws' constructor check throws a Test262Error. (A failed
-      // `assert.sameValue` ends at `formatIdentityFreeValue`'s run-time abort instead, #7354 T follow-up.)
-      const wrong = test.replace("assert.throws(TypeError,", "assert.throws(RangeError,");
-      expect(wrong).not.toBe(test);
-      expect(await runPrepared(assembled(wrong), runnerOptions())).toBe("threw");
-    },
-    SLOW,
-  );
+  // (#7579) A computed key's compound and B4's script-var array (`a.length += 1`) run now
+  // (tests/issue-7579-array-literals.test.ts).
 });

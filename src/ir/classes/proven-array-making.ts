@@ -42,7 +42,7 @@ export function arrayToFill(
     return { value, store };
   }
   const elements = arrayElements(builder, array, shapes);
-  const value = growingStruct(builder, array, shapes, elements, [], () => noOthers(builder));
+  const value = growingStruct(builder, array, shapes, growingVector(builder, elements, []));
   const own = growingArray(builder, value, array, shapes, elements);
   own.setLength(length);
   return { value, store: (index, element) => own.write(numberKey(builder, index), elements.into(element)) };
@@ -57,20 +57,24 @@ const vectorOf = (
   as: IrType,
 ): IrValueId => builder.emitVecNewFixed(contents.map(stored), type, as);
 
+export const growingVector = (
+  builder: IrFunctionBuilder,
+  elements: ArrayElements,
+  contents: readonly IrValueId[],
+): IrValueId => vectorOf(builder, elements, contents, irVec(elements.type));
+
 /** The struct of an array that can change; `others` makes its second array. */
-function growingStruct(
+export function growingStruct(
   builder: IrFunctionBuilder,
   array: SealedArray,
   shapes: SealedShapes,
-  elements: ArrayElements,
-  contents: readonly IrValueId[],
-  others: (made: IrValueId) => IrValueId,
+  vector: IrValueId,
+  others: (vector: IrValueId) => IrValueId = () => noOthers(builder),
 ): IrValueId {
-  const made = vectorOf(builder, elements, contents, irVec(elements.type));
   // No null prototype: that is the mark of an instance that stands for undefined.
   const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
   const { shape } = shapes.arrayOf(array);
-  return builder.emitBox(builder.emitClassNew(shape, [prototype, made, others(made)]), irDynamic());
+  return builder.emitBox(builder.emitClassNew(shape, [prototype, vector, others(vector)]), irDynamic());
 }
 
 /** The array that a literal, `new Array(…)`, `Array(…)` or `Array.from({ length }, …)` makes. */
@@ -83,8 +87,8 @@ export function makeProvenArray(
 ): IrValueId {
   const elements = arrayElements(builder, array, shapes);
   const { hole, into } = elements;
-  const make = (contents: readonly IrValueId[], others = (_made: IrValueId) => noOthers(builder)): IrValueId =>
-    growingStruct(builder, array, shapes, elements, contents, others);
+  const make = (contents: readonly IrValueId[], others?: (made: IrValueId) => IrValueId): IrValueId =>
+    growingStruct(builder, array, shapes, growingVector(builder, elements, contents), others);
   if (ts.isArrayLiteralExpression(node)) {
     const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.value(element)));
     const contents = node.elements.map(each);

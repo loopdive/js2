@@ -5,7 +5,9 @@
  */
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isFunctionConstructor, referencesOwnNewTarget } from "../../shared/new-target-reads.js";
 import { ts } from "../../ts-api.js";
+import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
 import { onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
 import { isNothing, isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
@@ -14,7 +16,7 @@ import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis
 import { isFunction } from "../analysis/object-flow/source-index.js";
 import { isToNumericOperation } from "../analysis/operand-admissibility.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
-import { returnedExpressions } from "./function-body-shape.js";
+import { irFunctionBodyReturnsValue, returnedExpressions } from "./function-body-shape.js";
 import { isDeclaredNumber } from "./number-parameters.js";
 
 /** The flow over a file whose proven parameters are declared. `checker` answers what names mean. */
@@ -24,10 +26,20 @@ export const declaredFlow = (
   assumptions: Pick<Assumptions, "isScript" | "guardsKeys">,
 ): KnownTypes | undefined => knownTypesInTime(source, checker, { ...assumptions, proven: annotatedPrimitive });
 
-const NOTHING_FOUND: FoundTypes = {
+const WITHOUT_FLOW: FoundTypes = {
   ofValue: () => undefined,
   ofDeclaration: () => undefined,
-  ofResult: () => undefined,
+  // (#10023) A declaration without a value return needs no flow to prove a void result.
+  // Leave functions that can need hidden parameters on their existing value-export path.
+  ofResult: (fn) =>
+    ts.isFunctionDeclaration(fn) &&
+    fn.body &&
+    isFunctionConstructor(fn) &&
+    !irFunctionBodyReturnsValue(fn.body) &&
+    !referencesOwnNewTarget(fn) &&
+    !materializesStableArguments(fn, true)
+      ? "undefined"
+      : undefined,
 };
 
 /**
@@ -36,7 +48,7 @@ const NOTHING_FOUND: FoundTypes = {
  * and who builds the operator (`mayAnswerBigInt`) for the other. What a function answers is a value of any type then.
  */
 export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker): FoundTypes {
-  if (!flow) return NOTHING_FOUND;
+  if (!flow) return WITHOUT_FLOW;
   const solved = leastFixpointOfQuestions();
   const startsUndefined = solved((declaration: ts.Declaration): boolean => {
     if (!ts.isVariableDeclaration(declaration)) return true;

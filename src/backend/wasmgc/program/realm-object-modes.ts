@@ -12,6 +12,7 @@ const ASKED_BY = {
     "js.object.own-keys",
   ],
   listsStringKeys: STRING_KEY_LISTS,
+  setsIntegrity: ["js.object.set-integrity"],
   nonExtensibleObjects: [
     "js.object.prevent-extensions",
     "js.object.set-integrity",

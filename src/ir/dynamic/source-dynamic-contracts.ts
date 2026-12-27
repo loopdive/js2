@@ -31,7 +31,7 @@ import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
-import { mayBeString, stringLane } from "./string-lane.js";
+import { mayBePrimitive, stringLane } from "./string-lane.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import { arrayTypes } from "./source-number-vectors.js";
@@ -108,7 +108,11 @@ import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
-import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
+import {
+  isInWithBody,
+  isTopLevelStatementDeclaration,
+  type RepeatedGlobals,
+} from "../../shared/var-declaration-lists.js";
 import {
   isPlainAssignmentTarget,
   skipOuterExpressions,
@@ -127,6 +131,7 @@ import {
   programParts,
 } from "../realm-library/program-parts.js";
 import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { detachedGlobalFunctions } from "../realm/global-function-values.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { makesRealms } from "../realm/realm-entry.js";
@@ -630,6 +635,7 @@ export interface DynamicSourceInput {
   readonly entrySource?: ts.SourceFile;
   /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
   readonly exportCarrierProjection?: "standalone-native";
+  readonly asyncFamilyProjection?: "disabled" | "standalone-native";
   /** (#8853) `Function.prototype.toString` answers the NativeFunction text for every function. */
   readonly omitsFunctionSource?: boolean;
   /** (#9190) `CompileOptions.guardKeys`. */
@@ -908,7 +914,7 @@ export function programDynamicContracts(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, sealedFacts },
+      { ...input, sealedFacts, awaitsTyped: input.asyncFamilyProjection === "standalone-native" },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
@@ -921,14 +927,7 @@ export function programDynamicContracts(
         // (#9132) A built-in's name that code may replace is read off the global object, where it stands for that.
         (globalNames.live.has(id.text) && !resolvesToSourceBinding(id)),
       (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
-      (declaration, parameter) => {
-        // (#9987) The flow may know more of what it holds than the form that all of its calls share.
-        const form = knownClosureOf(declaration);
-        if (form) return form.parameters[declaration.parameters.indexOf(parameter)] === "any";
-        return ts.isFunctionDeclaration(declaration)
-          ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
-          : closureIsDynamic(declaration);
-      },
+      parameterContract(checker, policy),
       closureIsDynamic,
       holdsBigInts,
     ));
@@ -1008,10 +1007,13 @@ export function programDynamicContracts(
     evalGlobalNames,
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
-    globalKeyPlan: globalKeyPlans(nativeDynamicLane(policy) ? startupSources : [], sourceGoal, propertyVars, {
-      ...globalNames,
-      ...detachedGlobalFunctions(checker, sourceFiles, literalCallees),
-    }),
+    globalKeyPlan: globalKeyPlans(
+      nativeDynamicLane(policy) ? startupSources : [],
+      sourceGoal,
+      propertyVars,
+      { ...globalNames, ...detachedGlobalFunctions(checker, sourceFiles, literalCallees) },
+      [...GLOBAL_FUNCTION_IDS.keys()].some(globals.replacesFunction),
+    ),
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,
@@ -1123,7 +1125,8 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     heldRealmObject: (name) => heldRealmObject(objects.realmFamilies, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: forInPlanOf(
-      (node) => mayBeString(checker.getTypeAtLocation(node)),
+      // The checker types no expression inside a with statement.
+      (node) => isInWithBody(node, true) || mayBePrimitive(checker.getTypeAtLocation(node)),
       objects.realmFamilies.has("proxy"),
     ),
   }) satisfies ProgramDynamicContracts["resolver"];
@@ -1167,6 +1170,18 @@ const closureContract =
     isClassMemberDeclaration(closure)
       ? nativeDynamicLane(policy)
       : allDynamicClosure(policy, closure as ts.FunctionLikeDeclaration);
+
+/** Whether the calls of a function hand it a dynamic value for the parameter. */
+const parameterContract =
+  (checker: ts.TypeChecker, policy: LanePolicy) =>
+  (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration): boolean => {
+    // (#9987) The flow may know more of what it holds than the form that all of its calls share.
+    const form = knownClosureOf(declaration);
+    if (form) return form.parameters[declaration.parameters.indexOf(parameter)] === "any";
+    return ts.isFunctionDeclaration(declaration)
+      ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
+      : closureContract(policy)(declaration);
+  };
 
 /**
  * (#7354 D1) The one rule for a dynamic value leaving the dynamic domain. A

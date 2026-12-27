@@ -3,8 +3,8 @@
 import { operation } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX as B } from "../shared/contracts/value-bridge-abi.js";
 
-/** A name that is a method on some of the page's objects only is a property: its value may be a method. */
-export type MemberKind = "method" | "property";
+/** Read an assigned method as a property. A write to it may shadow a method on this receiver. */
+export type MemberKind = "method" | "property" | "assignedMethod";
 
 interface ObjectNeeds {
   /** The names that objects of a page have. */
@@ -78,21 +78,41 @@ function isAdded(target, key) {
       return value;
     }
 `,
-  set: `    if (key in target && written.get(key) === false) return Reflect.set(target, key, value, receiver);
+  set: `    if (key in target && written.has(key) && !written.get(key)) return Reflect.set(target, key, value, receiver);
 `,
 };
 
 const created = (hasPrototypes: boolean): string =>
   hasPrototypes ? "Object.setPrototypeOf(new PageObject(id), prototype)" : "new PageObject(id)";
 
+/**
+ * What the last lookup through a proxy found a method for. A later lookup, even in an argument, can change it before
+ * the call: only the exact proxy of the page's object may use the target's number, which never changes.
+ */
+const LAST_TARGET = `
+let lastTarget;
+const receiverOf = (object) => {
+  const target = lastTarget;
+  return target && objects[target.${B}id] === object ? target : object;
+};
+`;
+
+/** Finds a method where no prototype has it. */
+const OWN_METHOD = `    const method = written.get(key);
+    if (method && !isStore(target)) {
+      lastTarget = target;
+      return method;
+    }
+`;
+
 /** Functions that call the page's method `name` of their `this`, which is never the global object. */
-const METHODS = `
+const methods = (receiver: string): string => `
 const methods = new Map();
 function methodNamed(name) {
   "use strict";
   let known = methods.get(name);
   if (known === undefined) {
-    known = function (...args) { return run(${operation("call")}, this, name, args); };
+    known = function (...args) { return run(${operation("call")}, ${receiver}, name, args); };
     methods.set(name, known);
   }
   return known;
@@ -113,15 +133,18 @@ const pageObject = (id, prototype) => ${created(hasPrototypes)};
 function byAnyName({ members, accessors, symbols, hasPrototypes }: ObjectNeeds): string {
   const { isAdded, found, set, removed } = hasPrototypes ? WITH_PROTOTYPES : WITHOUT_PROTOTYPES;
   // With prototypes the generated methods were already tried. A remaining host own value may be non-callable.
-  const methodFallback = hasPrototypes ? "" : "written.get(key) && !isStore(target) ? methodNamed(key) : ";
+  const ownMethod = hasPrototypes ? "" : OWN_METHOD;
   return `
 class PageObject {
-  constructor(id) { Object.defineProperty(this, "${B}id", { value: id }); }
+  constructor(id) { defineId(this, "${B}id", { __proto__: null, value: id }); }
 ${hasPrototypes ? accessors : ""}
 ${symbols}}
 
-/** The names that are written out, as far as they are known: whether each is a method. */
-const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))});
+const defineId = Object.defineProperty;
+
+/** Cache method functions. Keep false for a property and null for a method that can be shadowed by a write. */
+const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "assignedMethod" ? null : kind === "method"]))}
+  .map(([name, isMethod]) => [name, isMethod && methodNamed(name)]));
 
 /** Whether the program gave \`key\` to the object. */
 ${isAdded}
@@ -133,15 +156,18 @@ const isKept = (target, key) =>
 
 const askAbout = (operation, target, key) => askEmpty(operation, target.${B}id, key);
 
+/** A list that finds nothing which the program added to Array.prototype. */
+const slots = () => Object.setPrototypeOf([], null);
+
 /** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
-const stores = [];
-const isStore = (target) => (stores[target.${B}id] ??= askAbout(${operation("takes")}, target, ""));
+const stores = slots();
+const isStore = (target) => (stores[target.${B}id] ??= askOne(${operation("takes")}, target.${B}id, "", true));
 
 /** The target has the number of the page's object and the properties that the program added. */
 const traps = {
   get(target, key, receiver) {
 ${found}    if (isKept(target, key)) return Reflect.get(target, key, receiver);
-    return ${methodFallback}askAbout(${operation("get")}, target, key);
+${ownMethod}    return askAbout(${operation("get")}, target, key);
   },
   set(target, key, value, receiver) {
 ${set}    const isOfPage = !isKept(target, key) && ((written.get(key) === false && !isOwn(value)) || askAbout(${operation("takes")}, target, key));
@@ -180,4 +206,5 @@ const pageObject = (id, prototype) => new Proxy(${created(hasPrototypes)}, traps
 
 /** How a program finds the members of the page's objects. */
 export const pageObjects = (needs: ObjectNeeds): string =>
-  (needs.hasNames || needs.hasPrototypes ? METHODS : "") + (needs.hasNames ? byAnyName(needs) : byWrittenName(needs));
+  (needs.hasPrototypes ? methods("this") : needs.hasNames ? LAST_TARGET + methods("receiverOf(this)") : "") +
+  (needs.hasNames ? byAnyName(needs) : byWrittenName(needs));

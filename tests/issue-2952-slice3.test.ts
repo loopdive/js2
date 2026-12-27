@@ -23,14 +23,11 @@
 // `break` targets exactly that frame shape).
 
 import { describe, expect, it } from "vitest";
-
-import { ts } from "../src/ts-api.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 
 async function runIr(src: string, arg?: unknown): Promise<unknown> {
-  const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
+  const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) {
     throw new Error(`compile failed:\n${r.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
@@ -40,12 +37,6 @@ async function runIr(src: string, arg?: unknown): Promise<unknown> {
     (imps as { setExports: (e: unknown) => void }).setExports(instance.exports);
   }
   return (instance.exports as { test: (a?: unknown) => unknown }).test(arg);
-}
-
-function selectionFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true });
-  return new Set(sel.funcs);
 }
 
 /**
@@ -76,108 +67,6 @@ function trackedIterable(values: number[]): {
   };
   return { iterable, state };
 }
-
-describe("#2952 slice 3 — selector claims (labeled loops)", () => {
-  it("claims labeled break out of nested for loops", () => {
-    const claimed = selectionFor(`
-      export function test(): number {
-        let n = 0;
-        outer: for (let i = 0; i < 3; i++) {
-          for (let j = 0; j < 3; j++) {
-            if (j === 1) { break outer; }
-            n++;
-          }
-        }
-        return n;
-      }
-    `);
-    expect(claimed.has("test")).toBe(true);
-  });
-
-  it("claims labeled continue targeting the outer while", () => {
-    const claimed = selectionFor(`
-      export function test(): number {
-        let i = 0;
-        let n = 0;
-        outer: while (i < 4) {
-          i++;
-          for (let j = 0; j < 3; j++) {
-            if (j === 1) { continue outer; }
-            n++;
-          }
-          n = n + 100;
-        }
-        return n;
-      }
-    `);
-    expect(claimed.has("test")).toBe(true);
-  });
-
-  it("claims multi-label loops (a: b: while) with breaks to either name", () => {
-    const claimed = selectionFor(`
-      export function test(): number {
-        let n = 0;
-        a: b: while (n < 10) {
-          for (let j = 0; j < 3; j++) {
-            if (n === 5) { break a; }
-            if (j === 2) { break b; }
-            n++;
-          }
-        }
-        return n;
-      }
-    `);
-    expect(claimed.has("test")).toBe(true);
-  });
-
-  it("claims a labeled loop nested inside another loop body", () => {
-    const claimed = selectionFor(`
-      export function test(): number {
-        let n = 0;
-        for (let i = 0; i < 3; i++) {
-          mid: for (let j = 0; j < 3; j++) {
-            for (let k = 0; k < 3; k++) {
-              if (k === 1) { continue mid; }
-              n++;
-            }
-          }
-        }
-        return n;
-      }
-    `);
-    expect(claimed.has("test")).toBe(true);
-  });
-
-  it("claims a labeled non-loop block (boundary lifted by slice 4's labeled.block)", () => {
-    const claimed = selectionFor(`
-      export function test(): number {
-        let n = 0;
-        blk: {
-          n = 1;
-          break blk;
-        }
-        return n;
-      }
-    `);
-    expect(claimed.has("test")).toBe(true);
-  });
-
-  it("does NOT claim a break whose label is out of scope", () => {
-    // `break outer` AFTER the labeled loop closed — invalid JS; the
-    // selector must reject the shape rather than claim-and-throw.
-    const claimed = selectionFor(`
-      export function test(): number {
-        let n = 0;
-        outer: for (let i = 0; i < 2; i++) { n++; }
-        for (let i = 0; i < 2; i++) {
-          if (n > 0) { break outer; }
-        }
-        return n;
-      }
-    `);
-    expect(claimed.has("test")).toBe(false);
-  });
-});
 
 describe("#2952 slice 3 — labeled break/continue runtime semantics", () => {
   it("labeled break exits BOTH loops (classic nested search)", async () => {

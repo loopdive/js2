@@ -1,13 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { localGet as get, localSet as set, globalGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { moduleObjects } from "./module-object-fields.js";
-import { inspectReceiverSites } from "./receiver-helper-sites.js";
+
+const GLOBAL_USES = seek(["global.get", "global.set"]);
+/** With projected objects also the misses of their reads and the writes that can end a projection. */
+const GLOBAL_AND_OBJECT_USES = seek(["global.get", "global.set", "local.get", "record.set"]);
 
 export interface ModuleFieldStorage {
   readonly fields: readonly { key: number; comparisons?: Map<NeutralInstr, NeutralInstr> }[];
@@ -107,12 +110,8 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
 
   const uses = (op: NeutralInstr) => (op.op === "global.get" || op.op === "global.set") && op.index === vector;
   let unknown = false;
-  const inspectInitializer = (body: NeutralInstr[]) =>
-    walkInstructionDag(body, (op) => {
-      unknown ||= uses(op);
-    });
-  for (const g of mod.globals) inspectInitializer(g.init);
-  for (const e of mod.elements) inspectInitializer(e.offset);
+  for (const g of mod.globals) unknown ||= g.init.some(uses);
+  for (const e of mod.elements) unknown ||= e.offset.some(uses);
   if (unknown) return mod;
 
   const types = indexPhysicalTypes(mod.types).entries;
@@ -126,11 +125,12 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
   const valid = (slot: NeutralInstr | undefined): slot is Extract<NeutralInstr, { op: "i32.const" }> =>
     slot?.op === "i32.const" && slot.value >= 0 && slot.value < length;
   for (const [index, fn] of mod.functions.entries()) {
-    inspectReceiverSites(fn, (ops, i, op) => {
-      if (unknown || !uses(op)) return;
+    for (const row of rowsOf(fn.body, GLOBAL_USES)) {
+      const { ops, i, op } = siteAt(row);
+      if (unknown || !uses(op)) continue;
       if (op.op !== "global.get") {
         unknown = true;
-        return;
+        continue;
       }
       const [slot, entry, write, fill] = ops.slice(i + 1, i + 5);
       let edit: Edit;
@@ -166,17 +166,17 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
         cleared += write.value;
         if (cleared > maxClearedFields) {
           unknown = true;
-          return;
+          continue;
         }
         edit = { start: slot.value, count: write.value };
       } else {
         unknown = true;
-        return;
+        continue;
       }
-      const row = edits.get(ops) ?? new Map<number, Edit>();
-      edits.set(ops, row.set(i, edit));
+      const inList = edits.get(ops) ?? new Map<number, Edit>();
+      edits.set(ops, inList.set(i, edit));
       affected.add(index);
-    });
+    }
     if (unknown) return mod;
   }
   if (!bound || !reads) return mod;
@@ -210,7 +210,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
     functions: [...mod.functions],
   };
   const objects = moduleObjects(result, plan, typeIdx, provedEntry !== undefined);
-  const rewrite = projectionRewriter((ops, child) => {
+  const rewrite = projectionRewriter(objects.active ? GLOBAL_AND_OBJECT_USES : GLOBAL_USES, (ops, child) => {
     const row = edits.get(ops);
     const out: NeutralInstr[] = [];
     for (let i = 0; i < ops.length; i++) {

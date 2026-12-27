@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9415: an incremental compile reuses the nodes of an earlier program, so no analysis may keep that program's symbols. */
 import { expect, it } from "vitest";
-import { createIncrementalCompiler } from "../src/test262/test262-prepared-entry.js";
+import { createIncrementalCompiler } from "../src/index.js";
 
 /** Begins like the harness of test262. Whoever misses that `text` is written gives it no place to store into. */
 const SHARED = `
@@ -38,8 +38,6 @@ it("compiles further programs that begin with the same text", async () => {
         allowJs: true,
         skipSemanticDiagnostics: true,
         target: "standalone",
-        inferModuleStrictArguments: false,
-        scriptGoal: true,
         deferTopLevelInit: true,
       });
       expect(errors.filter(({ severity }) => severity === "error")).toEqual([]);

@@ -2,9 +2,6 @@
 
 import { ts } from "../../ts-api.js";
 import { isDecorated, isStaticElement } from "../../shared/class-syntax.js";
-import { exactKey, keyValues } from "../objects/key-values.js";
-import type { IrClassMethodDescriptor } from "../nodes.js";
-import type { IrStructuralSelectorAccessorAbiEvidence } from "../selection-options.js";
 
 function boundedPreparedAccessorBody(body: ts.Block): boolean {
   let bounded = true;
@@ -310,85 +307,6 @@ export function isNestedOrdinaryClassFieldCallInventoryCandidate(
 }
 
 /**
- * (#3522 F4) Does the class carry a get/set accessor?
- *
- * Accessors stay INVENTORY CANDIDATES — F3 deliberately mints their terminals
- * and leaves them unclaimed — but they are outside F4's first admitted family.
- * Three measured reasons, not a taste call:
- *
- *  1. The F4 plan's positive-coverage list names an implicit constructor, an
- *     explicit constructor, a class expression, two ordered fields, the F2
- *     method call and a top-level field. No accessor case appears in it.
- *  2. The accessor family's OPTIMIZED lane is already broken on `origin/main`,
- *     independently of any field call: for the accessor-only fixture in
- *     `tests/issue-3522-nested-class-accessor.test.ts`, wasm-opt aborts
- *     (`Assertion failed: type.isStruct(), effects.h:650, writesStruct`) and
- *     `optimize` silently returns the UNoptimized module — measured 1,007
- *     bytes prepared against 588 direct, byte-identical before and after F4.
- *  3. Admitting the accessor variant of a family whose optimized output already
- *     crashes the optimizer adds instances of a known-broken shape rather than
- *     new compile-once coverage — the same reasoning, and the same kind of
- *     measurement, as the nested-executable exclusion below.
- *
- * Syntax-only, and never an admission decision on its own.
- */
-export function nestedOrdinaryClassBodyHasAccessor(declaration: ts.ClassDeclaration | ts.ClassExpression): boolean {
-  return declaration.members.some(
-    (member) => ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member),
-  );
-}
-
-/**
- * (#3522 F4) Does any member body or field initializer carry a nested
- * executable?
- *
- * The first admitted field-call family excludes them deliberately. This is not
- * a lowering limit invented here: measured on `origin/main` 81e54a98e, a
- * CALL-FREE bounded nested class whose method contains
- * `const f = (): number => this.p` is ALREADY a hard compile failure
- * (`ir/from-ast: 'this' reference outside an instance method body`, owner
- * outcome `invariant`). Admitting the field-call variant of that shape would
- * add new instances of a known-broken family rather than new compile-once
- * coverage, so the admission requires the class body to be free of them.
- *
- * Syntax-only, and never an admission decision on its own.
- */
-export function nestedOrdinaryClassBodyHasNestedExecutable(
-  declaration: ts.ClassDeclaration | ts.ClassExpression,
-): boolean {
-  let found = false;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (
-      ts.isFunctionLike(node) ||
-      ts.isClassDeclaration(node) ||
-      ts.isClassExpression(node) ||
-      ts.isClassStaticBlockDeclaration(node)
-    ) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  for (const member of declaration.members) {
-    if (ts.isPropertyDeclaration(member)) {
-      if (member.initializer) visit(member.initializer);
-      continue;
-    }
-    const body =
-      ts.isConstructorDeclaration(member) ||
-      ts.isMethodDeclaration(member) ||
-      ts.isGetAccessorDeclaration(member) ||
-      ts.isSetAccessorDeclaration(member)
-        ? member.body
-        : undefined;
-    if (body) ts.forEachChild(body, visit);
-    if (found) return true;
-  }
-  return found;
-}
-
-/**
  * Stable lexical name of a nested ordinary class, with NO admission decision.
  *
  * Class declarations own their source name. Class expressions resolve a name
@@ -432,85 +350,6 @@ export function boundedPreparedNestedOrdinaryClassBindingName(
   return isBoundedPreparedNestedOrdinaryClass(declaration)
     ? nestedOrdinaryClassLexicalBindingName(declaration)
     : undefined;
-}
-
-/** Resolve a call-site key expression without evaluating or following bindings. */
-export function exactPreparedAccessorExpressionKey(expression: ts.Expression): string | undefined {
-  return exactKey(keyValues(expression));
-}
-
-/** Resolve only literal/pure-literal computed names with exact JS stringification. */
-export function exactPreparedAccessorSyntaxKey(name: ts.PropertyName): string | undefined {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
-  if (ts.isNumericLiteral(name)) return String(Number(name.text));
-  if (!ts.isComputedPropertyName(name)) return undefined;
-  let expression = name.expression;
-  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
-  return ts.isBinaryExpression(expression) &&
-    expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isIdentifier(expression.left)
-    ? exactPreparedAccessorExpressionKey(expression.right)
-    : exactPreparedAccessorExpressionKey(expression);
-}
-
-/**
- * (#7223) A class member whose projected descriptor carries `dynamic` (the
- * checker typed the position `any`/`unknown` — every untyped JS member) has no
- * propagation-lattice entry, so the selector's own resolution would refuse
- * the position. The descriptor is the legacy-ABI evidence: both the legacy
- * class body and the IR `dynamic` lowering take `resolveWasmType`'s
- * `Any | Unknown` carrier. Only the dynamic positions are supplied; every
- * other position keeps its ordinary resolution, and a member without a
- * dynamic position gets no evidence at all (typed classes are untouched).
- */
-export function dynamicDescriptorAbiEvidence(
-  member: ts.ClassElement,
-  descriptor: IrClassMethodDescriptor | undefined,
-): IrStructuralSelectorAccessorAbiEvidence | undefined {
-  if (!descriptor) return undefined;
-  if (!ts.isMethodDeclaration(member) && !ts.isGetAccessorDeclaration(member) && !ts.isSetAccessorDeclaration(member)) {
-    return undefined;
-  }
-  if (descriptor.params.length !== member.parameters.length) return undefined;
-  const params = descriptor.params.map((type) => (type.kind === "dynamic" ? ("dynamic" as const) : undefined));
-  const dynamicReturn = descriptor.returnType?.kind === "dynamic";
-  const fallbackReturnType = ts.isSetAccessorDeclaration(member)
-    ? undefined
-    : jsConcreteReturnEvidence(member, descriptor);
-  if (!dynamicReturn && !params.includes("dynamic") && fallbackReturnType === undefined) return undefined;
-  const returnType = ts.isSetAccessorDeclaration(member) ? "void" : dynamicReturn ? "dynamic" : undefined;
-  return fallbackReturnType === undefined ? { params, returnType } : { params, returnType, fallbackReturnType };
-}
-
-/**
- * (#7227) A JS class member's concrete return (`return this.#m()`, `return
- * this.x`) has no annotation and no lattice entry, so the selector refused it
- * as `return-type-unresolved(lattice=absent)`. Its descriptor return is the
- * checker inference legacy registers the slot from — the same evidence every
- * IR caller of the member already relies on — so it is supplied as a FALLBACK,
- * consulted only when ordinary resolution fails. JS sources only: an
- * unannotated TS member keeps its current verdict (typed corpus unchanged).
- *
- * STATIC METHODS only. An IR instance body (method or getter) dereferences its
- * receiver unchecked, while the `__obj_meth_tramp_*_cached` trampoline hands a
- * foreign receiver (`get.call({})`, `Reflect.apply(m, {}, [])`) through as
- * `ref.null` and the legacy body raises the catchable TypeError itself — so
- * newly claiming instance members would turn that TypeError into a Wasm trap
- * (review of #7054). A static method has no struct receiver to dereference.
- */
-function jsConcreteReturnEvidence(
-  member: ts.MethodDeclaration | ts.GetAccessorDeclaration,
-  descriptor: IrClassMethodDescriptor,
-): "f64" | "string" | undefined {
-  if ((member.flags & ts.NodeFlags.JavaScriptFile) === 0) return undefined;
-  const isStatic = isStaticElement(member);
-  if (!ts.isMethodDeclaration(member) || !isStatic) return undefined;
-  const returnType = descriptor.returnType;
-  if (returnType?.kind === "string") return "string";
-  // A boolean descriptor (`i32`) is NOT admitted: the IR body's slot type
-  // diverges from the legacy boolean slot (class-method typeIdx parity
-  // mismatch, measured 2026-11-04), so it stays on the legacy body.
-  return returnType?.kind === "val" && returnType.val.kind === "f64" ? "f64" : undefined;
 }
 
 /** Whether the constructor and methods of a nested class that may have units of its own (`direct`) are such units. */

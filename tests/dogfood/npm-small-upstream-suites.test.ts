@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
+const axiosFromDataURI = "tests/unit/fromDataURI.test.js";
 const axiosEstimator = "tests/unit/estimateDataURLDecodedBytes.test.js";
 
 function pin(name: string) {
@@ -51,7 +52,8 @@ describe("small npm package upstream suites", () => {
       testFileCount: 49,
       registrationSites: 645,
       nodePlatformFiles: [axiosEstimator],
-      selectedFiles: expect.arrayContaining([axiosEstimator]),
+      bufferGlobalFiles: [axiosFromDataURI],
+      selectedFiles: expect.arrayContaining([axiosEstimator, axiosFromDataURI]),
     });
     expect(pin("prettier")).toMatchObject({
       tag: "3.8.1",
@@ -172,9 +174,14 @@ describe("small npm package upstream suites", () => {
     });
     expect(report.compile).toMatchObject({ modules: 33, succeeded: 33, validated: 33 });
     expect(report.results).toMatchObject({ scored: 231 });
-    const estimates = report.results.tests.filter((test: { file: string }) => test.file === axiosEstimator);
-    expect(estimates).toHaveLength(5);
-    expect(estimates.every((test: { status: string }) => test.status === "passed")).toBe(true);
+    for (const [file, count] of [
+      [axiosEstimator, 5],
+      [axiosFromDataURI, 12],
+    ] as const) {
+      const cases = report.results.tests.filter((test: { file: string }) => test.file === file);
+      expect(cases).toHaveLength(count);
+      expect(cases.every((test: { status: string }) => test.status === "passed")).toBe(true);
+    }
     expect(report.results.passed).toBeGreaterThanOrEqual(21);
   });
 

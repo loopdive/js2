@@ -66,7 +66,7 @@ import {
 import { makeIrIdentityModuleBindingResolver } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
-import type { IrType } from "../core/types.js";
+import type { IrClassShape, IrType } from "../core/types.js";
 import { freezePreparedIrRuntimeValue } from "../program/data.js";
 import { classifyIrFailure } from "../outcomes.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
@@ -482,15 +482,6 @@ function buildPreparedSourceMapCatalog(
   return { sourceMap, identity };
 }
 
-/** Catalog only: this does not authorize a requested-map source preparation. */
-export function capturePreparedSourceMapInput(
-  sourceFiles: readonly ts.SourceFile[],
-  inventory: IrUnitInventory,
-  request: IrSourceMapCaptureRequest,
-): IrPreparedSourceMap {
-  return buildPreparedSourceMapCatalog(sourceFiles, inventory, request).sourceMap;
-}
-
 type SourceMapNodeSnapshot = {
   readonly file: ts.SourceFile;
   readonly source: IrSourceMapSource;
@@ -693,15 +684,6 @@ function sourceMapVerifyLexicalOwners(identity: ReturnType<typeof buildIrPlannin
   }
 }
 
-/** Request-local actual AST membership; foreign nodes and stale snapshots are invariant failures. */
-export function createPreparedSourceMapProjector(
-  sourceFiles: readonly ts.SourceFile[],
-  inventory: IrUnitInventory,
-  request: IrSourceMapCaptureRequest,
-): IrPreparedSourceMapProjector {
-  return createSourceMapProjector(inventory, buildPreparedSourceMapCatalog(sourceFiles, inventory, request));
-}
-
 /** Private real-preparation join; no caller-provided loose startup ranges. */
 function createSourceMapProjector(
   inventory: IrUnitInventory,
@@ -870,6 +852,8 @@ export interface IrProgramSourcePreparation {
   readonly callables: readonly IrProgramCallableBindingRecord[];
   readonly globals: readonly TypedIrProgramGlobal[];
   readonly allocations: AllocSiteRegistry;
+  /** (#9872) The class of the arrays that hold nothing but numbers, for the code that `joinSources` adds. */
+  readonly numberArrays?: IrClassShape;
 }
 
 /** Read only an explicitly selected own data field; never evaluate a getter. */
@@ -1510,7 +1494,7 @@ function prepareInitializedSources(
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
-    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
+    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
     const closureCallableParameters = new Set(
       [...closureInvocations.values()].flatMap((plan) => plan.callbacks.map((row) => row.parameter.type)),
     );
@@ -1574,7 +1558,7 @@ function prepareInitializedSources(
       if (functions.some((fn) => fn.unitId === unit.id)) continue;
       const { lowered, functions: legalized } = lowerSourceUnit(units, unit);
       functions.push(...legalized);
-      appendLiftedSourceProvenance(lowered.liftedUnitProvenance, inventory, unit, derivedUnits);
+      appendLiftedSourceProvenance(lowered.liftedUnitProvenance, identity.unitByUnitId, unit, derivedUnits);
       if (derivedSourceRows !== undefined) appendSourceMapDerivedRows(derivedSourceRows, lowered, identity, unit);
     }
     // Asked of the lowered functions: the ToPrimitive lift below retargets calls into new function objects.
@@ -1591,7 +1575,7 @@ function prepareInitializedSources(
       const shared = liftSourceSharedFunctions(units, sharedFunctionOwner, functions, derivedUnits);
       functions.splice(0, functions.length, ...shared.functions);
       const owner = identity.terminalByUnitId.get(sharedFunctionOwner)!;
-      appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
+      appendLiftedSourceProvenance(shared.provenance, identity.unitByUnitId, owner, derivedUnits);
     }
     if (nativeDelay)
       validateNativePromiseDelaySourceLowering(
@@ -1613,6 +1597,7 @@ function prepareInitializedSources(
       callables: callGraph.records,
       globals: dynamic.globals,
       allocations,
+      numberArrays: sealed?.numberArrays,
     };
     if (sourceMap !== undefined) assertPreparedSourceMap(prepared);
     return prepared;

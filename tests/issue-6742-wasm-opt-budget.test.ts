@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { withFakeWasmOpt } from "./helpers/fake-wasm-opt.js";
-import { compile } from "../src/index.ts";
+import { compile, wrapCompiledExports } from "../src/index.ts";
 import { optimizeBinaryAsync } from "../src/optimize.ts";
 import {
   laneBudgetOverrun,
@@ -408,7 +408,7 @@ describe("#6742 — budget-aware standalone optimization level", () => {
     expect(compiled.success).toBe(true);
     const run = async (binary: Uint8Array) => {
       const { instance } = await WebAssembly.instantiate(binary, {});
-      const guarded = instance.exports.guarded as (value: unknown) => number;
+      const { guarded } = wrapCompiledExports(compiled, instance) as { guarded(value: unknown): number };
       return [guarded(null), guarded(42)];
     };
 
