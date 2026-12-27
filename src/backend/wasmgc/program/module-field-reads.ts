@@ -2,7 +2,7 @@
 
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { callersOf, containsAny } from "../../../wasm/physical/body-contents.js";
+import { callersOf, holding } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -10,6 +10,8 @@ import type { createReceiverLayoutBodies, NativeReceiverSlots } from "./receiver
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { ModuleFieldStorage } from "./module-field-storage.js";
 import { specializeModuleSwitches } from "./module-field-switch.js";
+
+const writesGlobals = holding("global.set");
 
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -51,7 +53,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
   const writes = new Map<number, Set<number>>();
   const readsFields = callersOf(mod, [fused]);
   for (const [index, fn] of mod.functions.entries()) {
-    if (!readsFields(fn.body) && !containsAny(fn.body, "global.set")) continue;
+    if (!readsFields(fn.body) && !writesGlobals(fn.body)) continue;
     const seen = new WeakSet<NeutralInstr[]>();
     function scan(ops: NeutralInstr[]) {
       if (seen.has(ops)) return;

@@ -28,6 +28,8 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { registerReceiverFactory } from "./realm-state.js";
 import { sameObject } from "./receiver-paths.js";
+import { projectionRewriter } from "./closed-projection.js";
+import { seek } from "../../../wasm/physical/code-columns.js";
 
 export interface ReceiverReadTargets {
   readonly get: number;
@@ -353,30 +355,10 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
   identity?: { helper: number; object: number },
 ): M {
   if (!binders.size) return mod;
-  function body(
-    ops: NeutralInstr[],
-    rewritten: WeakMap<NeutralInstr[], NeutralInstr[]>,
-    leftLocal: () => number | undefined,
-  ): NeutralInstr[] {
-    const pending: NeutralInstr[][] = [];
-    pending.push(ops);
-    while (pending.length) {
-      const current = pending.at(-1)!;
-      if (rewritten.has(current)) {
-        pending.pop();
-        continue;
-      }
-      const children = new Set<NeutralInstr[]>();
-      for (const op of current)
-        walkChildren(op, (child) => {
-          if (!rewritten.has(child)) children.add(child);
-        });
-      if (children.size) {
-        for (const child of children) pending.push(child);
-        continue;
-      }
+  const bindings = seek([], mod, { calls: binders });
+  const lowering = (leftLocal: () => number | undefined) =>
+    projectionRewriter(bindings, (current, child) => {
       const out: NeutralInstr[] = [];
-      let changed = false;
       for (let i = 0; i < current.length; i++) {
         const op = current[i]!;
         if (op.op === "if" && op.blockType.kind === "val" && op.blockType.type.kind === "anyref") {
@@ -443,26 +425,15 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
                 i++;
               } else out.push(read);
             } else out.push(read);
-            changed = true;
             continue;
           }
         }
-        let nested = false;
-        const mapped = rewriteChildren(op, (child) => {
-          const next = rewritten.get(child)!;
-          nested ||= child !== next;
-          return next;
-        });
-        out.push(nested ? mapped : op);
-        changed ||= nested;
+        out.push(rewriteChildren(op, child));
       }
-      rewritten.set(current, changed ? out : current);
-      pending.pop();
-    }
-    return rewritten.get(ops)!;
-  }
+      return out;
+    });
   let changed = false;
-  const shared = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  const shared = lowering(() => undefined);
   const types = identity && indexPhysicalTypes(mod.types).entries;
   const functions = mod.functions.map((fn) => {
     const signature = types ? types[fn.typeIdx]?.definition : undefined;
@@ -476,7 +447,7 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
       }
       return scratch;
     };
-    const next = body(fn.body, identity ? new WeakMap() : shared, leftLocal);
+    const next = (identity ? lowering(leftLocal) : shared)(fn.body);
     if (next === fn.body) return fn;
     changed = true;
     return { ...fn, body: next, locals };

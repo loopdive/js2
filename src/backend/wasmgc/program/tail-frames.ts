@@ -20,6 +20,9 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { cleanEntries } from "./clean-entries.js";
 import { freeName } from "./function-names.js";
 import { invocationExpression } from "./invocation-scope.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+const RETURNS = seek(["return"]);
 
 type TailCall = TailCallOf<NeutralInstr>;
 type Module = PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots };
@@ -105,9 +108,8 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
 }
 
 function returnsProperly(body: NeutralInstr[]): boolean {
-  let proper = false;
-  walkInstructionDag(body, (op) => {
-    if (op.op === "return" && op.properTail) proper = true;
+  return rowsOf(body, RETURNS).some((row) => {
+    const { op } = siteAt(row);
+    return op.op === "return" && op.properTail;
   });
-  return proper;
 }

@@ -21,7 +21,7 @@ import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, contains, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
@@ -86,12 +86,12 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
     if (sameLocal(ops[i - 3], ops[i - 1]) && isRead(ops[i]!, general.get)) return general.get;
     return;
   };
-  const reads = callersOf(mod, [general.fused, general.get]);
+  const reads = seek([], mod, { calls: [general.fused, general.get] });
   const functions = mod.functions.map((fn, index) => {
     if (index === general.get || index === general.fused) return fn;
-    if (!reads(fn.body)) return fn;
+    if (!contains(fn.body, reads)) return fn;
     const literalKey = literalKeys(fn);
-    const rewrite = projectionRewriter((ops, child) =>
+    const rewrite = projectionRewriter(reads, (ops, child) =>
       ops.map((op, i) => {
         if (op.op !== "call") return rewriteChildren(op, child);
         const [read, key] = [generalRead(ops, i), literalKey(ops[i - 2])];

@@ -11,7 +11,7 @@ import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { containsAny } from "../../../wasm/physical/body-contents.js";
+import { holding } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -19,6 +19,8 @@ import { descriptorUse } from "./own-layout-read.js";
 import type { HelperSites } from "./receiver-helper-sites.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+const writesRecords = holding("record.set");
 
 const empty = { kind: "empty" } as const;
 const eqz: NeutralInstr = { op: "i32.eqz" };
@@ -43,7 +45,7 @@ export function cursorDescriptorWriters(mod: PhysicalModuleStorage<NeutralInstr>
   const match = directCallMatcher(mod);
   const owners = new Map<number, number>();
   for (const [index, fn] of mod.functions.entries()) {
-    if (!containsAny(fn.body, "record.set")) continue;
+    if (!writesRecords(fn.body)) continue;
     let writes = 0;
     walkInstructionDag(fn.body, (op) => {
       if (writesDescriptorFlags(op, slots)) writes++;

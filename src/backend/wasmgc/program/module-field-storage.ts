@@ -5,7 +5,9 @@ import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { inspectReceiverSites } from "./receiver-helper-sites.js";
+import { mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+const GLOBAL_USES = seek(["global.get", "global.set"]);
 
 export interface ModuleFieldStorage {
   readonly vector: number;
@@ -94,12 +96,8 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
 
   const uses = (op: NeutralInstr) => (op.op === "global.get" || op.op === "global.set") && op.index === vector;
   let unknown = false;
-  const inspectInitializer = (body: NeutralInstr[]) =>
-    walkInstructionDag(body, (op) => {
-      unknown ||= uses(op);
-    });
-  for (const g of mod.globals) inspectInitializer(g.init);
-  for (const e of mod.elements) inspectInitializer(e.offset);
+  for (const g of mod.globals) unknown ||= g.init.some(uses);
+  for (const e of mod.elements) unknown ||= e.offset.some(uses);
   if (unknown) return mod;
 
   const types = indexPhysicalTypes(mod.types).entries;
@@ -113,11 +111,12 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
   const valid = (slot: NeutralInstr | undefined): slot is Extract<NeutralInstr, { op: "i32.const" }> =>
     slot?.op === "i32.const" && slot.value >= 0 && slot.value < length;
   for (const [index, fn] of mod.functions.entries()) {
-    inspectReceiverSites(fn, (ops, i, op) => {
-      if (unknown || !uses(op)) return;
+    for (const row of rowsOf(fn.body, GLOBAL_USES)) {
+      const { ops, i, op } = siteAt(row);
+      if (unknown || !uses(op)) continue;
       if (op.op !== "global.get") {
         unknown = true;
-        return;
+        continue;
       }
       const [slot, entry, write, fill] = ops.slice(i + 1, i + 5);
       let edit: Edit;
@@ -163,7 +162,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
         cleared += write.value;
         if (cleared > maxClearedFields) {
           unknown = true;
-          return;
+          continue;
         }
         edit = {
           end: i + 5,
@@ -175,12 +174,12 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
         };
       } else {
         unknown = true;
-        return;
+        continue;
       }
-      const row = edits.get(ops) ?? new Map<number, Edit>();
-      edits.set(ops, row.set(i, edit));
+      const inList = edits.get(ops) ?? new Map<number, Edit>();
+      edits.set(ops, inList.set(i, edit));
       affected.add(index);
-    });
+    }
     if (unknown) return mod;
   }
   if (!bound || !reads) return mod;
@@ -188,6 +187,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
   const element = { kind: provedEntry === undefined ? "ref_null" : "ref", typeIdx: propEntry } as const;
   const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(ops, GLOBAL_USES)) return ops;
     const known = memo.get(ops);
     if (known) return known;
     const out: NeutralInstr[] = [];

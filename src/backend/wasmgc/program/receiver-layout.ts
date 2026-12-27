@@ -34,7 +34,6 @@ import { inheritedPair, preservesPair, readInheritedPair } from "./inherited-lay
 import { type HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import {
   type HelperSites,
-  inspectReceiverSites,
   nativeCursorReceiver,
   receiverHelperSites,
   receiverPrologue,
@@ -56,6 +55,18 @@ import { planGroups } from "./bound-groups.js";
 import { cursorMethodTags } from "./cursor-method-tags.js";
 import { methodGroup } from "./method-region.js";
 import { asciiDispatchParent } from "./ascii-dispatch-parent.js";
+import {
+  codeRows,
+  contains,
+  LOCAL_WRITES,
+  rowsOf,
+  seek,
+  siteAt,
+  type Sought,
+} from "../../../wasm/physical/code-columns.js";
+
+const RECORD_WRITES = seek(["record.set"]);
+const STATE_WRITES = seek(["global.set", "record.set", "sequence.set", "sequence.fill", "sequence.copy"]);
 
 // Bound the per-object vector, and skip runtime support for just a handful of reads.
 const MAX_KEYS = 384;
@@ -102,10 +113,12 @@ function collectMethod(
   params: readonly ValType[],
   frequencies: Map<number, number>,
   nested: ReturnType<typeof nestedReceiverCandidates>,
+  { gets, sought }: { readonly gets: Sought; readonly sought: Sought },
 ): Method | undefined {
   const saved = prologue?.(fn);
   const receiverLocal = saved?.index;
   if (receiverLocal === undefined && !params.some((p) => p.kind === "anyref")) return;
+  if (!contains(fn.body, gets)) return;
   const reads = new WeakMap<NeutralInstr[], Map<number, number>>();
   const candidates: {
     ops: NeutralInstr[];
@@ -116,16 +129,17 @@ function collectMethod(
   const counts = new Map<number, Map<number, number>>();
   const assigned = new Set<number>();
   let writes = 0;
-  inspectReceiverSites(fn, (ops, i, op) => {
+  for (const row of rowsOf(fn.body, sought)) {
+    const { ops, i, op } = siteAt(row);
     if (op.op === "local.set" || op.op === "local.tee") {
       if (op.index === receiverLocal) writes++;
       if (op.index < params.length) assigned.add(op.index);
     }
-    if (op.op !== "call") return;
+    if (op.op !== "call") continue;
     const base = ops[i - 3];
     const operand = ops[i - 2];
     const third = ops[i - 1];
-    if (base?.op !== "local.get") return;
+    if (base?.op !== "local.get") continue;
     const save = ops[i - 4];
     const literal =
       operand?.op === "global.get"
@@ -135,23 +149,23 @@ function collectMethod(
           : undefined;
     // The assignment dominates this exact key load. Keep both in the
     // original buffer so the existing slow path receives the same operand.
-    if (literal?.op !== "global.get" || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) return;
+    if (literal?.op !== "global.get" || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) continue;
     const key = literal.index;
-    if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") return;
+    if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") continue;
     // The fused call carries diagnostics. Ordinary Get carries the receiver
     // used by an accessor, which must be the same value as the lookup base.
     const target = physicalFunctionIndex(mod, op.funcIdx);
     if (target === targets.get) {
-      if (third?.op !== "local.get" || third.index !== base.index) return;
-    } else if (target !== targets.fused || third?.op !== "i32.const") return;
-    if (base.index !== receiverLocal && !usedAsBase(ops, i, mod, targets)) return;
+      if (third?.op !== "local.get" || third.index !== base.index) continue;
+    } else if (target !== targets.fused || third?.op !== "i32.const") continue;
+    if (base.index !== receiverLocal && !usedAsBase(ops, i, mod, targets)) continue;
     candidates.push({ ops, start: i - 3, base: base.index, key });
     if (base.index !== receiverLocal) {
       let keys = counts.get(base.index);
       if (!keys) counts.set(base.index, (keys = new Map()));
       keys.set(key, (keys.get(key) ?? 0) + 1);
     }
-  });
+  }
   let eligible = false;
   for (const { ops, start, base, key } of candidates) {
     if (base === receiverLocal) {
@@ -183,19 +197,15 @@ function structuralWrite(
 /** Grow rehashes the same live entries. Insert and the fresh-record initializers publish
  * additions via count. Deletion tombstones the old cell, and accessor conversion clears
  * its value in place. A new owner that can detach a cell needs a proof. */
-function receiverSites(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots) {
+function structuralWriters(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+): ReadonlySet<number> | undefined {
   const allowed = new Set([slots.insert, slots.grow, ...slots.initializers]);
   const writers = new Set<number>();
-  // All four call planners read these same bodies before any rewrite. Index operand positions, since
-  // a shared call instruction can be preceded by different arguments in two arms.
-  type Site = { ops: NeutralInstr[]; at: number };
-  const sites = new Map<WasmFunction<NeutralInstr>, Site[]>();
   for (const [i, fn] of mod.functions.entries()) {
-    let unknown = false;
-    const list: Site[] = [];
-    sites.set(fn, list);
-    inspectReceiverSites(fn, (ops, at, op) => {
-      if (op.op === "call" || op.op === "return_call" || op.op === "function.value") list.push({ ops, at });
+    for (const row of rowsOf(fn.body, STATE_WRITES)) {
+      const { op } = siteAt(row);
       if (structuralWrite(op, slots)) writers.add(i);
       if (
         (op.op === "global.set" && op.index === slots.state && i !== slots.initialize) ||
@@ -204,14 +214,10 @@ function receiverSites(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeRe
         (op.op === "sequence.fill" && op.type === slots.propMap) ||
         (op.op === "sequence.copy" && op.to === slots.propMap)
       )
-        unknown = true;
-    });
-    if (unknown) return;
+        return;
+    }
   }
-  const calls: typeof inspectReceiverSites = (fn, visit) => {
-    for (const { ops, at } of sites.get(fn)!) visit(ops, at, ops[at]!);
-  };
-  return { writers, calls };
+  return writers;
 }
 
 function rewriteFunction(
@@ -297,9 +303,7 @@ function rewriteFunction(
     // Layout identity survives runtime calls. Writes to a local, including
     // writes inside control flow, can change which object the local denotes.
     const invalidate = (instructions: NeutralInstr[]) =>
-      walkInstructionDag(instructions, (op) => {
-        if (op.op === "local.tee" || op.op === "local.set") views.delete(op.index);
-      });
+      rowsOf(instructions, LOCAL_WRITES).forEach((row) => views.delete(codeRows().operand[row]!));
     let cell: number | undefined, pairParent: number | undefined;
     let previous: ReturnType<typeof inheritedPair>;
     const sameValue = (op: Extract<NeutralInstr, { op: "call" }>) =>
@@ -510,16 +514,20 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
   const frequencies = new Map<number, number>();
   const methods = new Map<number, Method>();
   const nested = nestedReceiverCandidates(mod, slots, targets.fused);
+  const calls = [targets.get, targets.fused];
+  const search = {
+    gets: seek([], mod, { calls }),
+    sought: seek(["local.set", "local.tee"], mod, { calls }),
+  };
   for (const [i, fn] of mod.functions.entries()) {
     const type = types[fn.typeIdx]?.definition;
     if (type?.kind !== "func") continue;
-    const method = collectMethod(mod, slots, targets, prologue, fn, type.params, frequencies, nested);
+    const method = collectMethod(mod, slots, targets, prologue, fn, type.params, frequencies, nested, search);
     if (method) methods.set(i, method);
   }
   if ([...frequencies.values()].reduce((a, b) => a + b, 0) < MIN_READS) return;
-  const sites = receiverSites(mod, slots);
-  if (!sites || sites.writers.has(slots.createWithPrototype)) return;
-  const { writers, calls } = sites;
+  const writers = structuralWriters(mod, slots);
+  if (!writers || writers.has(slots.createWithPrototype)) return;
   const viewMap = types.length;
   slots = { ...slots, viewMap };
   const receiverType = types.length + 1;
@@ -530,12 +538,12 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
       .map(([key], i) => [key, i]),
   );
   const tail = helperLayout(indices.size);
-  const helpers = receiverHelperSites(mod, slots, indices, tail.reserve, calls);
-  const writes = targets.fused === undefined ? undefined : planReceiverWrites(mod, slots, indices, tail.reserve, calls);
+  const helpers = receiverHelperSites(mod, slots, indices, tail.reserve);
+  const writes = targets.fused === undefined ? undefined : planReceiverWrites(mod, slots, indices, tail.reserve);
   const replacementGroups = new Map<number, readonly number[]>();
   const copyGroups = new Map<number, readonly number[]>();
-  const groups = planGroups(mod, slots, tail, indices, replacementGroups, copyGroups, calls);
-  const copyBatches = reserveFourCopySlots(mod, slots, tail, calls);
+  const groups = planGroups(mod, slots, tail, indices, replacementGroups, copyGroups);
+  const copyBatches = reserveFourCopySlots(mod, slots, tail);
   const tags = cursorMethodTags(mod, slots);
   const markers = new Map<number, number>();
   // Only a group of inherited methods can publish a marker. Unused slots can
@@ -775,7 +783,8 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
     retireParents = bodies.retire;
     if (subclasses.size)
       for (const fn of mod.functions)
-        walkInstructionDag(fn.body, (op) => {
+        for (const row of rowsOf(fn.body, RECORD_WRITES)) {
+          const { op } = siteAt(row);
           if (
             op.op === "record.set" &&
             subclasses.has(op.type) &&
@@ -785,7 +794,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
               op.field === OBJECT_FIELD.props)
           )
             retireParents = undefined;
-        });
+        }
   }
   installSourceClosureCallProof(bodies.module, slots, object, retireParents);
   return {

@@ -30,6 +30,9 @@ import {
 import { projectionRewriter } from "./closed-projection.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { freeName } from "./function-names.js";
+import { rowsOf, seek, codeRows } from "../../../wasm/physical/code-columns.js";
+
+const READS = seek(["record.get"]);
 
 type FunctionCode = Pick<WasmFunction<NeutralInstr>, "locals" | "body">;
 
@@ -102,14 +105,16 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
   const closures = subtypesOf(table, canonicalTypes(mod.types, new Map(), { id: 0 }), closureRoot);
   const isBagRead = (op: NeutralInstr) =>
     op.op === "record.get" && op.field === CLOSURE_BAG_FIELD_IDX && closures.has(op.type) && !builtinTypes.has(op.type);
+  const readsBag = (body: NeutralInstr[]) =>
+    rowsOf(body, READS).some((row) => {
+      const { operand, detail } = codeRows();
+      const type = operand[row]!;
+      return detail[row] === CLOSURE_BAG_FIELD_IDX && closures.has(type) && !builtinTypes.has(type);
+    });
   const replaced = new Set(initializers);
   for (const [index, fn] of mod.functions.entries()) {
     if (replaced.has(index)) continue;
-    let reads = false;
-    walkInstructionDag(fn.body, (op) => {
-      reads ||= isBagRead(op);
-    });
-    if (!reads) continue;
+    if (!readsBag(fn.body)) continue;
     const { params } = table[fn.typeIdx]!.definition as FuncTypeDef;
     const { at, locals } = localSlotTable(params.length + fn.locals.length, {
       closure: { name: "bagOwner", type: nullableRef(closureRoot) },
@@ -127,7 +132,7 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
         else: [localGet(at.bag)],
       },
     ];
-    const rewrite = projectionRewriter((ops, child) =>
+    const rewrite = projectionRewriter(READS, (ops, child) =>
       ops.flatMap((op) => (isBagRead(op) ? readBag : [rewriteChildren(op, child)])),
     );
     functions[index] = { ...fn, locals: [...fn.locals, ...locals], body: rewrite(fn.body) };

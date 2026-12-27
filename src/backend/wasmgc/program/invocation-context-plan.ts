@@ -10,6 +10,14 @@ import { guardedEntrySites } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import { contextCarriers, extendInvocationFamilies } from "./invocation-families.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
+import { TYPED_BLOCKS } from "./retype-module.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+const EXPOSURES = seek(["function.value", "global.get"]);
+const CALL_KINDS = ["call", "return_call", "function.call", "function.tail_call", "call_indirect"] as const;
+const CALLS = seek(CALL_KINDS);
+/** What can use the context, reach another function or say something about a source method. */
+const INSPECTED = seek([...CALL_KINDS, ...TYPED_BLOCKS, "function.value", "global.get", "global.set", "record.new"]);
 
 export function planInvocationContext(
   mod: PhysicalModuleStorage<NeutralInstr>,
@@ -54,13 +62,14 @@ export function planInvocationContext(
   const entrySites = slots.sourceMethods && guardedEntrySites(slots.sourceMethods, profile);
   const immutableSignatures = new Set(mod.tags.map((t) => t.typeIdx));
   for (const g of mod.globals)
-    walkInstructionDag(g.init, (i) => {
+    for (const row of rowsOf(g.init, EXPOSURES)) {
+      const { op: i } = siteAt(row);
       if (i.op === "function.value") addr(i.function);
       if (i.op === "global.get") {
         const field = slots.globals.indexOf(i.index);
         if (field >= 0) privateMask &= ~(1 << field);
       }
-    });
+    }
   const external = new Set<number>();
   for (const e of mod.exports) {
     if (e.desc.kind === "func") external.add(physicalFunctionIndex(mod, e.desc.index));
@@ -93,7 +102,7 @@ export function planInvocationContext(
       else if (!scoped.has(f) && !(consumers.has(f) && field !== 0)) privateMask &= ~(1 << field);
     };
     if (expr) incomingContext(expr, slots.globals, inspect);
-    else walkInstructionDag(fn.body, (i) => inspect(i, 7));
+    else for (const row of rowsOf(fn.body, INSPECTED)) inspect(siteAt(row).op, 7);
   }
   if (!privateMask) return;
   for (const f of address) {
@@ -131,11 +140,7 @@ export function planInvocationContext(
     for (const f of directUsers) if (address.has(f)) affected.add(family(mod.functions[f]!.typeIdx));
     for (const [f, fn] of mod.functions.entries()) {
       if (!(privateMask & 6)) break;
-      let callsAffected = false;
-      walkInstructionDag(fn.body, (i) => {
-        if (affected.has(target(i))) callsAffected = true;
-      });
-      if (!callsAffected) continue;
+      if (!rowsOf(fn.body, CALLS).some((row) => affected.has(target(siteAt(row).op)))) continue;
       const expr = ownedBodies.get(f);
       if (!expr) {
         privateMask &= 1;

@@ -5,14 +5,14 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { contains, mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { guardExistingRecord } from "./compact-record-access.js";
 import { lastInline, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { setKeys } from "./operand-start.js";
-import { inspectReceiverSites, literalOperands } from "./receiver-helper-sites.js";
+import { literalOperands } from "./receiver-helper-sites.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
 type Children = (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -75,30 +75,32 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
   const keyOf = setKeys(mod);
   const helpers = new Map<number, number>();
   const extra: WasmFunction<NeutralInstr>[] = [];
-  const writes = callersOf(mod, [setter]);
+  const writes = seek([], mod, { calls: [setter] });
   const functions = mod.functions.map((fn, index) => {
-    if (index === setter || !writes(fn.body)) return fn;
+    if (index === setter || !contains(fn.body, writes)) return fn;
     const literalOf = literalOperands(fn);
     const sites = new Map<NeutralInstr[], Map<number, number>>();
-    inspectReceiverSites(fn, (ops, i, op) => {
-      if (!matches(op, setter)) return;
+    for (const row of rowsOf(fn.body, writes)) {
+      const { ops, i, op } = siteAt(row);
+      if (!matches(op, setter)) continue;
       const literal = literalOf(keyOf(ops, i));
-      if (literal === undefined || !literalPropertyKey(mod.globals[literal], d.hashedString)) return;
+      if (literal === undefined || !literalPropertyKey(mod.globals[literal], d.hashedString)) continue;
       const position = initialPosition(literal);
-      if (position === undefined || position >= lastInline || forcesMiss()) return;
+      if (position === undefined || position >= lastInline || forcesMiss()) continue;
       let helper = helpers.get(position);
       if (helper === undefined) {
         helper = mod.functions.length + extra.length;
         helpers.set(position, helper);
         extra.push(replaceSlot(d, setter, typeIdx, position));
       }
-      const row = sites.get(ops) ?? new Map<number, number>();
-      sites.set(ops, row.set(i, helper));
-    });
+      const replaced = sites.get(ops) ?? new Map<number, number>();
+      sites.set(ops, replaced.set(i, helper));
+    }
     if (!sites.size) return fn;
 
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
+      if (!mayContain(ops, writes)) return ops;
       const known = memo.get(ops);
       if (known) return known;
       const row = sites.get(ops);

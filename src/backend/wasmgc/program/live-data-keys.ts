@@ -14,6 +14,11 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { closedScalarInterface, projectionRewriter } from "./closed-projection.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { keepsTypeIdentities } from "./type-identities.js";
+import { codeRows, rowsOf, seek, type Code } from "../../../wasm/physical/code-columns.js";
+
+const ALLOCATIONS = seek(["record.new"]);
+/** A descriptor guard reads fields of the entry. */
+const ENTRY_ACCESSES = seek(["record.new", "record.set", "record.get"]);
 
 const mask = flags.accessor | flags.tombstone;
 const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
@@ -148,12 +153,9 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
   const make = m.functions.length,
     update = make + 1;
   let hits = 0;
-  let unsafe = false;
-  for (const element of m.elements)
-    walkInstructionDag(element.offset, (op) => {
-      if (op.op === "record.new" && op.type === entry) unsafe = true;
-    });
-  const rewrite = projectionRewriter((a, child) => {
+  const makesEntry = (code: Code) => rowsOf(code, ALLOCATIONS).some((row) => codeRows().operand[row] === entry);
+  let unsafe = m.elements.some((element) => makesEntry(element.offset));
+  const rewrite = projectionRewriter(ENTRY_ACCESSES, (a, child) => {
     const out: NeutralInstr[] = [];
     for (let i = 0; i < a.length; i++) {
       const op = a[i]!;
@@ -183,11 +185,7 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
     const a = g.init;
     const nullRef = (x: NeutralInstr | undefined) =>
       x?.op === "object.null" && [COMPARABLE_OBJECT, ANY_OBJECT].includes(x.type ?? ANY_OBJECT);
-    let creates = false;
-    walkInstructionDag(a, (op) => {
-      if (op.op === "record.new" && op.type === entry) creates = true;
-    });
-    if (!creates) return g;
+    if (!makesEntry(a)) return g;
     const end = a.at(-1);
     if (
       a.length !== 7 ||

@@ -13,6 +13,30 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes, supertypeOf } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { ForkingMap } from "./forking-map.js";
+import {
+  contains,
+  localsWritten,
+  rowsOf,
+  seek,
+  sharedIn,
+  siteAt,
+  valuesIn,
+} from "../../../wasm/physical/code-columns.js";
+
+const TESTS = seek(["object.is_null", "object.is", "object.same"]);
+const FIELD_ACCESSES = seek(["record.get", "record.set"]);
+const STORES = seek(["record.set"]);
+const EXITS = seek(["br", "br_if", "br_table", "br_on_non_null", "try_table"]);
+const RETURNS = seek(["return", "return_call", "function.tail_call"]);
+/** What reaches another function or writes a field that others can see. */
+const CALLS_AND_STORES = seek([
+  "call",
+  "return_call",
+  "call_indirect",
+  "function.call",
+  "function.tail_call",
+  "record.set",
+]);
 
 type Proof = {
   readonly nonNull?: boolean;
@@ -208,11 +232,8 @@ function callGraph(
   if (mod.startFuncIdx !== undefined) exposed.add(index(mod.startFuncIdx));
   for (const elem of mod.elements) for (const id of elem.funcIndices) exposed.add(index(id));
   for (const id of mod.declaredFuncRefs) exposed.add(index(id));
-  function expose(op: NeutralInstr) {
-    if (op.op === "function.value") exposed.add(index(op.function));
-  }
-  for (const global of mod.globals) walkInstructionDag(global.init, expose);
-  for (const fn of mod.functions) walkInstructionDag(fn.body, expose);
+  for (const { init } of mod.globals) for (const id of valuesIn(init)) exposed.add(index(id));
+  for (const { body } of mod.functions) for (const id of valuesIn(body)) exposed.add(index(id));
   const incoming: Site[][] = mod.functions.map(() => []);
   const callers: Set<number>[] = mod.functions.map(() => new Set());
   const writes: StructWrites[] = [];
@@ -230,32 +251,24 @@ function callGraph(
   );
   const functions: Calls[] = mod.functions.map((fn, owner) => {
     const sites = new WeakMap<NeutralInstr[], Map<number, Site>>();
-    const seen = new WeakSet<NeutralInstr[]>();
     let analyzesArguments = false;
     let writesHere: StructWrites;
-    function visit(ops: NeutralInstr[]) {
-      if (seen.has(ops)) return;
-      seen.add(ops);
-      for (const [at, op] of ops.entries()) {
-        if (op.op === "call" || op.op === "return_call") {
-          const target = index(op.funcIdx);
-          callers[target]!.add(owner);
-          if (argumentTypes[target]) {
-            const row = sites.get(ops) ?? new Map<number, Site>();
-            const site = { target, owner };
-            row.set(at, site);
-            sites.set(ops, row);
-            incoming[target]!.push(site);
-            analyzesArguments = true;
-          }
-        } else if (op.op === "record.set" && writesHere !== null && writesReference(op)) {
-          writesHere = addStructWrite(writesHere, internWrite(op));
-        } else if (op.op === "call_indirect" || op.op === "function.call" || op.op === "function.tail_call")
-          writesHere = null;
-        walkChildren(op, visit);
-      }
+    for (const row of rowsOf(fn.body, CALLS_AND_STORES)) {
+      const { ops, i: at, op } = siteAt(row);
+      if (op.op === "call" || op.op === "return_call") {
+        const target = index(op.funcIdx);
+        callers[target]!.add(owner);
+        if (argumentTypes[target]) {
+          const inList = sites.get(ops) ?? new Map<number, Site>();
+          const site = { target, owner };
+          inList.set(at, site);
+          sites.set(ops, inList);
+          incoming[target]!.push(site);
+          analyzesArguments = true;
+        }
+      } else if (op.op !== "record.set") writesHere = null;
+      else if (writesHere !== null && writesReference(op)) writesHere = addStructWrite(writesHere, internWrite(op));
     }
-    visit(fn.body);
     writes[owner] = writesHere;
     return { sites, analyzesArguments };
   });
@@ -361,8 +374,6 @@ function operandEffect(op: NeutralInstr): OperandEffect | undefined {
 
 const isTest = (op: NeutralInstr) => op.op === "object.is_null" || op.op === "object.is" || op.op === "object.same";
 const referencePush = (op: NeutralInstr | undefined) => op?.op === "local.get" || op?.op === "global.get";
-const canExit = (op: NeutralInstr) =>
-  op.op === "br" || op.op === "br_if" || op.op === "br_table" || op.op === "br_on_non_null" || op.op === "try_table";
 const simplePush = (op: NeutralInstr | undefined) =>
   op?.op === "local.get" || op?.op === "global.get" || op?.op === "i32.const" || op?.op === "object.null";
 
@@ -370,37 +381,16 @@ const simplePush = (op: NeutralInstr | undefined) =>
  * other than the lexical predecessor. Its writes are still known, and any
  * external branch conservatively contributes the weakened entry state. */
 function inventory(body: NeutralInstr[], writesReference: (write: StructWrite) => boolean) {
-  const writes = new WeakMap<NeutralInstr[], Set<number>>();
-  const shared = new WeakSet<NeutralInstr[]>();
-  const escapes = new WeakSet<NeutralInstr[]>();
-  const returns = new WeakSet<NeutralInstr[]>();
-  const referenceStores = new WeakSet<NeutralInstr[]>();
-  let tests = false;
-  let fieldAccesses = 0;
-  function visit(ops: NeutralInstr[]) {
-    const old = writes.get(ops);
-    if (old) {
-      shared.add(ops);
-      return old;
-    }
-    const locals = new Set<number>();
-    writes.set(ops, locals);
-    for (const op of ops) {
-      if (isTest(op) || ((op.op === "record.get" || op.op === "record.set") && ++fieldAccesses === 2)) tests = true;
-      if (op.op === "record.set" && writesReference(op)) referenceStores.add(ops);
-      if (op.op === "local.set" || op.op === "local.tee") locals.add(op.index);
-      if (canExit(op)) escapes.add(ops);
-      if (op.op === "return" || isTailCall(op)) returns.add(ops);
-      walkChildren(op, (child) => {
-        for (const index of visit(child)) locals.add(index);
-        if (escapes.has(child)) escapes.add(ops);
-        if (returns.has(child)) returns.add(ops);
-      });
-    }
-    return locals;
+  const referenceStores = new Set<NeutralInstr[]>();
+  for (const row of rowsOf(body, STORES)) {
+    const { ops, op } = siteAt(row);
+    if (op.op === "record.set" && writesReference(op)) referenceStores.add(ops);
   }
-  visit(body);
-  return { writes, shared, escapes, returns, referenceStores, optimize: tests };
+  return {
+    shared: sharedIn(body),
+    referenceStores,
+    optimize: contains(body, TESTS) || rowsOf(body, FIELD_ACCESSES).length > 1,
+  };
 }
 
 const MAX_CONTEXT_BODY = 512;
@@ -675,7 +665,6 @@ function functionFacts(
   redirects?: ReadonlyMap<Site, number>,
 ) {
   const { graph, controls, exitFloors, pending, strengthenArgument } = analysis;
-  const { writes } = controls[id]!;
   const scanCalls = graph.functions[id]!;
   const floor = exitFloors[id];
   const collectResult = !emit && floor !== undefined && !!graph.callers[id]?.size;
@@ -726,7 +715,7 @@ function functionFacts(
   function weakened(s: State, ops: NeutralInstr[]) {
     const out = fork(s);
     forgetMutable(out);
-    for (const index of writes.get(ops)!) out.locals.delete(index);
+    for (const index of localsWritten(ops)) out.locals.delete(index);
     return out;
   }
   const producers = new WeakMap<Value, FieldRead>();
@@ -948,7 +937,7 @@ function transferReference(
 }
 
 function referenceScanner(ctx: FunctionFacts) {
-  const { writes, shared, escapes, returns, referenceStores } = ctx.control;
+  const { shared, referenceStores } = ctx.control;
   const { excludes, subtype, refined, strengthen, globals } = ctx.analysis;
   const { emit, redirects, scanCalls, result, weakened } = ctx;
   const labels: Label[] = [];
@@ -960,8 +949,9 @@ function referenceScanner(ctx: FunctionFacts) {
     if (!input) return { ops, state: undefined };
     if (shared.has(ops) || labels.length > 96) {
       const state = weakened(input, ops);
-      if (escapes.has(ops)) for (const target of labels) record(target, state);
-      if (escapes.has(ops) || returns.has(ops)) result();
+      const escapes = contains(ops, EXITS);
+      if (escapes) for (const target of labels) record(target, state);
+      if (escapes || contains(ops, RETURNS)) result();
       return { ops, state };
     }
     let state: State | undefined = input;
@@ -1134,8 +1124,8 @@ function referenceScanner(ctx: FunctionFacts) {
           // can leave an enclosing block. Do not assume normal entry facts.
           forgetMutable(state);
           walkChildren(op, (child) => {
-            for (const index of writes.get(child)!) state!.locals.delete(index);
-            if (returns.has(child)) result();
+            for (const index of localsWritten(child)) state!.locals.delete(index);
+            if (contains(child, RETURNS)) result();
           });
           result();
           for (const target of labels) record(target, state);
@@ -1168,7 +1158,7 @@ function referenceScanner(ctx: FunctionFacts) {
             at,
           ));
           // A scan computes in variables of its own, which may hold a value of the caller before it.
-          if (op.op === "sequence.scan") for (const index of writes.get(op.body)!) state?.locals.delete(index);
+          if (op.op === "sequence.scan") for (const index of localsWritten(op.body)) state?.locals.delete(index);
       }
       if (operands) {
         const effect = signatureEffect ?? operandEffect(op);

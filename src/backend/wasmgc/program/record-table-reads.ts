@@ -21,6 +21,11 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { codeRows, mayContain, opNumber, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
+
+const FIELD_READ = opNumber("record.get");
+const FIELD_READS = seek(["record.get"]);
+const FIELD_ACCESSES = seek(["record.get", "record.set"]);
 
 const eqz = { op: "i32.eqz" } as const;
 const miss = { op: "br_if", depth: 0 } as const;
@@ -74,12 +79,12 @@ export function mapReaders(
 ): Set<number> | undefined {
   const readers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
-    let unknown = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "record.get" && op.type === d.object && op.field === O.props) readers.add(i);
-      if (op.op === "record.set" && op.type === d.object && op.field === O.props && i !== d.grow) unknown = true;
-    });
-    if (unknown) return;
+    for (const row of rowsOf(fn.body, FIELD_ACCESSES)) {
+      const { op, operand, detail } = codeRows();
+      if (operand[row] !== d.object || detail[row] !== O.props) continue;
+      if (op[row] === FIELD_READ) readers.add(i);
+      else if (i !== d.grow) return;
+    }
   }
   return readers;
 }
@@ -121,6 +126,7 @@ export function exposeMap(
   const base = arity + fn.locals.length;
   const read = mapRead(d, expand, base, base + 1);
   function rewrite(a: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(a, FIELD_READS)) return a;
     const cached = memo.get(a);
     if (cached) return cached;
     const out: NeutralInstr[] = [];

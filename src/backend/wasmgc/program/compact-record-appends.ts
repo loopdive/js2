@@ -18,7 +18,7 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -28,7 +28,7 @@ import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
 import { RECORD_WIDTH, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { guardLiveRecord } from "./record-table-reads.js";
-import { inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.js";
+import { receiverPrologue } from "./receiver-helper-sites.js";
 
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
@@ -189,7 +189,8 @@ function appendSites(
   const defs = new Map<number, NeutralInstr | undefined>();
   const literalKeys = new Map<number, number | undefined>();
   const possible: (Site & { base: number })[] = [];
-  inspectReceiverSites(fn, (ops, i, op) => {
+  for (const row of rowsOf(fn.body, seek(["local.set", "local.tee"], mod, { calls: [setter] }))) {
+    const { ops, i, op } = siteAt(row);
     if (op.op === "local.set" || op.op === "local.tee") {
       const operand = ops[i - 1];
       defs.set(op.index, defs.has(op.index) ? undefined : operand);
@@ -199,7 +200,7 @@ function appendSites(
       const agrees = !literalKeys.has(op.index) || literalKeys.get(op.index) === key;
       literalKeys.set(op.index, agrees ? key : undefined);
     }
-    if (!match(op, setter) || i < 4) return;
+    if (!match(op, setter) || i < 4) continue;
     const [base, key, value, receiver] = ops.slice(i - 4, i);
     if (
       base?.op !== "local.get" ||
@@ -208,9 +209,9 @@ function appendSites(
       (value?.op !== "local.get" && value?.op !== "global.get" && value?.op !== "object.null") ||
       (key?.op !== "global.get" && key?.op !== "local.get")
     )
-      return;
+      continue;
     possible.push({ ops, at: i, key: key.op === "global.get" ? key.index : -1, base: base.index });
-  });
+  }
 
   // One syntactic assignment is a selection hint, never a proof that a
   // particular runtime object or key reaches a write.

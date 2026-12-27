@@ -2,7 +2,7 @@
 
 import { isLocalAccess, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { callersOf, holdersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, codeRows, holdersOf, LOCAL_WRITES, rowsOf, valuesIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -58,10 +58,8 @@ export function cursorLiteralArguments(
       !adapter.body.slice(0, arity).every((op, i) => op.op === "local.get" && op.index === i)
     )
       continue;
-    const mutable = new Set<number>();
-    walkInstructionDag(helper.body, (op) => {
-      if (isLocalAccess(op) && op.op !== "local.get") mutable.add(op.index);
-    });
+    const { operand } = codeRows();
+    const mutable = new Set(rowsOf(helper.body, LOCAL_WRITES).map((row) => operand[row]!));
     const constants = new Map<number, Constant | undefined>();
     for (const [i, param] of from.params.entries()) {
       if ((param.kind === "anyref" || param.kind === "i32") && !mutable.has(i)) constants.set(i, undefined);
@@ -79,10 +77,7 @@ export function cursorLiteralArguments(
     for (const handle of element.funcIndices) markEscaped(physicalFunctionIndex(mod, handle));
   for (const handle of mod.declaredFuncRefs) markEscaped(physicalFunctionIndex(mod, handle));
   if (mod.startFuncIdx !== undefined) markEscaped(physicalFunctionIndex(mod, mod.startFuncIdx));
-  for (const { init } of mod.globals)
-    walkInstructionDag(init, (op) => {
-      if (op.op === "function.value") markEscaped(indexOf(op));
-    });
+  for (const { init } of mod.globals) for (const id of valuesIn(init)) markEscaped(physicalFunctionIndex(mod, id));
 
   const calls = callersOf(mod, owners);
   const holds = holdersOf(mod, owners);

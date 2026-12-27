@@ -148,9 +148,26 @@ export function withBody<F extends { body: AnyInstr[] }>(fn: F, next: F["body"])
   return body === fn.body ? fn : { ...fn, body };
 }
 
+/** Whether instructions of this kind hold nested lists. Most do not, and a pass asks for each of them. */
+function nests({ op }: AnyInstr): boolean {
+  switch (op) {
+    case "block":
+    case "loop":
+    case "if":
+    case "try":
+    case "try_table":
+    case "sequence.scan":
+      return true;
+    default:
+      op satisfies LeafInstr["op"];
+      return false;
+  }
+}
+
 /** Map the immediate instruction buffers without changing the producer. An instruction whose buffers stay is itself.
  * `rewrite` must give back finished buffers: a pass that fills them later needs `replaceChildren`. */
 export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instructions: I[]) => I[]): I {
+  if (!nests(op)) return op;
   let kept = true;
   const next = replaceChildren(op, (body) => {
     const mapped = keptList(body, rewrite(body));

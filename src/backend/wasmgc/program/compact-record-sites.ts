@@ -11,6 +11,7 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { constructorsPassedTo } from "./shared-constructions.js";
 import { localOrigins, resolve, type LocalOrigins, type Site } from "./local-origins.js";
 import { literalPropertyKey } from "./literal-property-key.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
 export type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -55,7 +56,7 @@ interface Construction {
  */
 function constructedParents({ mod, calls, slots }: ConstructorReader, entry: number) {
   const fn = mod.functions[entry]!;
-  const { origin } = localOrigins(fn, () => {});
+  const { origin } = localOrigins(fn);
   return (at: number): number | undefined => {
     const count = calls.signature(calls.target(fn.body[at]))!.params.length;
     if (count < 2) return undefined;
@@ -112,12 +113,12 @@ function constructorParts(reader: ConstructorReader, entry: number): Constructio
 
 /** The globals of the literal keys that `part` writes on the new object, `undefined` where one is not known. */
 function writtenKeys({ mod, calls, slots }: ConstructorReader, part: ConstructorPart): number[] | undefined {
-  const writes: Site[] = [];
-  const { origin } = localOrigins(mod.functions[part.index]!, (ops, i, op) => {
-    if (calls.target(op) === part.write) writes.push([ops, i]);
-  });
+  const fn = mod.functions[part.index]!;
+  const { origin } = localOrigins(fn);
   const keys: number[] = [];
-  for (const [ops, at] of writes) {
+  for (const row of rowsOf(fn.body, seek([], mod, { calls: [part.write] }))) {
+    const { ops, i: at, op } = siteAt(row);
+    if (op.op !== "call") continue;
     const object = calls.operand(ops, at, 4);
     if (object !== undefined && !part.isReceiver(origin(ops, object))) continue;
     const key = origin(ops, calls.operand(ops, at, 3));
@@ -195,11 +196,15 @@ export function specializeRecordAllocations(
   const candidates = new Map<number, Allocation[]>();
   /** The allocations of a function that takes their constructor as its first parameter, by function. */
   const shared = new Map<number, Allocation[]>();
+  const sought = seek(["global.set"], mod, {
+    calls: [...source.initFunctions, source.create, source.replace, fused],
+  });
   for (const [index, fn] of mod.functions.entries()) {
     const writes: Site[] = [],
       initializations: Site[] = [],
       allocations: Site[] = [];
-    const { definition, origin, originSite } = localOrigins(fn, (ops, i, op) => {
+    for (const row of rowsOf(fn.body, sought)) {
+      const { ops, i, op } = siteAt(row);
       if (op.op === "global.set") writes.push([ops, i]);
       const callee = target(mod, op);
       if (callee !== undefined && source.initFunctions.includes(callee)) initializations.push([ops, i]);
@@ -209,7 +214,9 @@ export function specializeRecordAllocations(
         const previous = ops[i - 5];
         if (previous?.op === "call" && previous.funcIdx === fused) readers.add(index);
       }
-    });
+    }
+    if (!writes.length && !allocations.length) continue;
+    const { definition, origin, originSite } = localOrigins(fn);
     const initialized = new Set(initializations.map(([ops, i]) => origin(ops, calls.firstOperand(ops, i))));
     for (const [ops, i] of writes) {
       const write = ops[i]!;

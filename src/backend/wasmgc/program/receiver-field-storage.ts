@@ -3,13 +3,31 @@
 import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { inspectReceiverSites } from "./receiver-helper-sites.js";
 import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, type PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
 import { specializeReceiverOwnWrites, type ReceiverOwnSetter } from "./receiver-writes.js";
+import { codeRows, LOCAL_WRITES, mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+/** All that names the type of a sequence. The guarded code of an owner stands in one list with such an access. */
+const SEQUENCES = seek([
+  "sequence.new",
+  "sequence.new_default",
+  "sequence.new_fixed",
+  "sequence.get",
+  "sequence.get_unsigned",
+  "sequence.set",
+  "sequence.get_lanes",
+  "sequence.set_lanes",
+  "sequence.copy",
+  "sequence.fill",
+  "sequence.scan",
+  "sequence.matches",
+]);
+
+const INDEXED_AND_CALLS = seek(["call", "return_call", "function.value", "sequence.get", "sequence.set"]);
 
 const empty = { kind: "empty" } as const;
 const i32 = { kind: "i32" } as const;
@@ -79,7 +97,8 @@ function privateIndices(
   }
   let safe = true;
   for (const [caller, fn] of mod.functions.entries()) {
-    inspectReceiverSites(fn, (ops, i, op) => {
+    for (const row of rowsOf(fn.body, INDEXED_AND_CALLS)) {
+      const { ops, i, op } = siteAt(row);
       if (op.op === "function.value") exposed.add(resolve(op.function));
       if (op.op === "call" || op.op === "return_call") {
         const target = resolve(op.funcIdx);
@@ -92,10 +111,10 @@ function privateIndices(
         const value = write ? ops[i - 1] : undefined;
         const width = value?.op === "object.non_null" ? 2 : 1;
         const index = ops[i - (write ? width + 1 : 1)];
-        if (!needed(op.op, index, value)) return;
+        if (!needed(op.op, index, value)) continue;
         if ((write && !valuePush(ops[i - width])) || !disjoint(caller, index)) safe = false;
       }
-    });
+    }
     if (!safe) return false;
   }
   // Map iteration includes newly discovered forwarding parameters.
@@ -103,10 +122,7 @@ function privateIndices(
     const fn = mod.functions[target]!;
     const sig = types[fn.typeIdx]?.definition;
     if (exposed.has(target) || fn.exported || sig?.kind !== "func" || sig.params[index]?.kind !== "i32") return false;
-    inspectReceiverSites(fn, (_ops, _i, op) => {
-      if ((op.op === "local.set" || op.op === "local.tee") && op.index === index) safe = false;
-    });
-    if (!safe) return false;
+    if (rowsOf(fn.body, LOCAL_WRITES).some((row) => codeRows().operand[row] === index)) return false;
     for (const { caller, ops, at } of callers.get(target) ?? []) {
       const pos = at - sig.params.length + index;
       for (let j = pos + 1; j < at; j++) if (!valuePush(ops[j]) && ops[j]?.op !== "i32.const") return false;
@@ -252,6 +268,7 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage<Neutra
   let unsupported = false;
   const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   function rewrite(root: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(root, SEQUENCES)) return root;
     const pending = [root];
     while (pending.length) {
       const ops = pending.at(-1)!;
@@ -262,7 +279,7 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage<Neutra
       const missing = new Set<NeutralInstr[]>();
       for (const op of ops)
         walkChildren(op, (child) => {
-          if (!memo.has(child)) missing.add(child);
+          if (!memo.has(child) && mayContain(child, SEQUENCES)) missing.add(child);
         });
       if (missing.size) {
         for (const child of missing) pending.push(child);
@@ -361,7 +378,7 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage<Neutra
         }
         if (op.op === "sequence.copy" && (op.from === view || op.to === view)) unsupported = true;
         const next = rewriteChildren(op, (child) => {
-          const lowered = memo.get(child)!;
+          const lowered = memo.get(child) ?? child;
           changed ||= lowered !== child;
           return lowered;
         });

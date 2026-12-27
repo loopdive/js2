@@ -13,7 +13,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
-import { callersOf, containsAny, holdersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, holdersOf, holding } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -21,6 +21,8 @@ import { privateMethodTag } from "./guarded-prototype-methods.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+const touchesRecords = holding("record.new", "record.set");
 
 type Tag = NonNullable<ReturnType<typeof privateMethodTag>>;
 type Cursor = NonNullable<NativeReceiverSlots["cursor"]>;
@@ -107,8 +109,7 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
   for (const [owner, fn] of mod.functions.entries()) {
     // Counted here: writes to the parameters of the cursor's own functions, allocations with a tag, writes of a bag, and
     // every use of one of those functions.
-    if (!own.has(owner) && !containsAny(fn.body, "record.new", "record.set") && !calls(fn.body) && !holds(fn.body))
-      continue;
+    if (!own.has(owner) && !touchesRecords(fn.body) && !calls(fn.body) && !holds(fn.body)) continue;
     const pending = new Set([fn.body]);
     for (const ops of pending)
       for (let i = 0; i < ops.length; i++) {

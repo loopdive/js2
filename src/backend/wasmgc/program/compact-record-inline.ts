@@ -4,7 +4,7 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, type LocalDef, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, sharedIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -45,14 +45,7 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage<Neutral
     const locals: LocalDef[] = [];
     const originalLocalCount = type.params.length + fn.locals.length;
     const local = (name: string, type: ValType) => originalLocalCount + locals.push({ name, type }) - 1;
-    const shared = new WeakSet<NeutralInstr[]>();
-    const seen = new WeakSet<NeutralInstr[]>([fn.body]);
-    walkInstructionDag(fn.body, (op) =>
-      walkChildren(op, (body) => {
-        if (seen.has(body)) shared.add(body);
-        else seen.add(body);
-      }),
-    );
+    const shared = sharedIn(fn.body);
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     let owner: number | undefined, prototype: number | undefined;
     let localReads = maxReadsPerFunction;
