@@ -2420,6 +2420,10 @@
       "issue": 9921
     },
     {
+      "path": "src/ir/effects.ts",
+      "issue": 9921
+    },
+    {
       "path": "src/ir/lowering/buffer-walks.ts",
       "issue": 9921
     }
@@ -4803,14 +4807,6 @@
       "destination": "ir-core",
       "owner": "7106-item1-harness-units",
       "nextBoundary": "Shape and naming contract for the per-(method, arity) Array.prototype borrow wrappers (`Array.prototype.<m>.call(recv, …)`); moves with the dynamic method-call naming contract."
-    },
-    {
-      "path": "src/ir/effects.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
       "path": "src/ir/eval/block-publication.ts",

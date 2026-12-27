@@ -17,7 +17,6 @@ import {
   type NativeValueDefinitions,
   type NativeValueOccurrence,
 } from "./native-value-definitions.js";
-export type ObjectResultDefinition = NativeValueOccurrence;
 export function objectResultDefinitions(
   demands: NativeStringValueDemands,
   index: NativeStringValueOwnerIndex,
