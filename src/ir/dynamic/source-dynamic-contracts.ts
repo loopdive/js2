@@ -984,8 +984,7 @@ export function programDynamicContracts(
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
       objects,
-      stringMethodsArePristine: provenance.stringMethodsArePristine(),
-      memberIsRealms: provenance.memberIsRealms,
+      ...provenance.pristineRealm(),
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: sharedFunctionOwner !== undefined,

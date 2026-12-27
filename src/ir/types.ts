@@ -8,7 +8,7 @@ import type {
   MemoryDef,
   RealmCopySlots,
 } from "../wasm/model/module-records.js";
-import type { FuncHandle, ValType } from "../wasm/model/instructions.js";
+import type { FuncHandle, Instr, ValType } from "../wasm/model/instructions.js";
 export type {
   FuncHandle,
   GlobalHandle,
@@ -31,7 +31,7 @@ export interface ExternClassMeta {
   properties: Map<string, { type: ValType; readonly: boolean }>;
 }
 
-export interface WasmModule {
+export interface WasmModule<I = Instr> {
   invocationContext?: InvocationContextSlots;
   realmCopies?: RealmCopySlots;
   literalStringEquality?: LiteralStringEqualitySlots;
@@ -51,11 +51,11 @@ export interface WasmModule {
     abiVersion: number;
   };
   imports: Import[];
-  functions: WasmFunction[];
+  functions: WasmFunction<I>[];
   exports: WasmExport[];
   tables: Table[];
-  elements: Element[];
-  globals: GlobalDef[];
+  elements: Element<I>[];
+  globals: GlobalDef<I>[];
   tags: TagDef[];
   stringPool: string[];
   /** Extern class metadata (for .d.ts and imports helper generation) */

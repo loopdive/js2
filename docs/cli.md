@@ -395,6 +395,15 @@ command with status 1. An exported function that a host calls first runs the mod
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
 
+### `--experimental-decorators`
+
+The decorators of TypeScript files are TypeScript's older ones, as with
+`"experimentalDecorators": true` in a `tsconfig.json`: a decorator gets the prototype or
+the class, the key and the property descriptor, and parameters can have decorators. From
+JavaScript: `{ experimentalDecorators: true }`. Without the option decorators are the ones
+of the ECMAScript proposal, and code that is plainly written for the older ones is an
+error. js2 does not write the types that `emitDecoratorMetadata` asks for.
+
 ### `--guard-keys`
 
 `object[key]` finds only what the program stored. With a key that the source does not

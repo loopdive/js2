@@ -6,11 +6,10 @@
 
 import { HELP, HELPERS_IMPORT } from "../../shared/contracts/loop-helpers-abi.js";
 import type { Instr } from "../../wasm/model/instructions.js";
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { FuncTypeDef, MemoryDef, WasmFunction } from "../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { rewriteBodies } from "../../wasm/physical/started-module.js";
-import { call, I32, i32 } from "./emit.js";
+import { I32, i32 } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { helpOnce, JOB_LOCALS, type PassesFunction, runWithHelpers, takePasses } from "./shared-job.js";
 
@@ -77,7 +76,7 @@ export function helperModule(
     body.map((instr) =>
       instr.op === "call" || instr.op === "return_call"
         ? { ...instr, funcIdx: position.get(instr.funcIdx)! }
-        : rewriteBodies(instr, renumbered),
+        : rewriteChildren(instr, renumbered),
     );
   const help: WasmFunction = {
     name: HELP,

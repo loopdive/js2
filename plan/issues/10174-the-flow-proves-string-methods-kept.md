@@ -46,6 +46,10 @@ computed keys and calls, and counts a store into an unknown value for all object
 What the flow takes for granted holds here as for the layouts of objects: a key that comes from outside and is spelled
 nowhere, or is put together by the program, names neither `constructor` nor a method of `Object`. A path of such keys that starts at a string is noticed.
 
+Where such keys lead both to the function that is called and to a value that code outside the file gets, nothing is
+proven: `get(Object, "define" + "Property")(get(String, "proto" + "type"), "trim", …)` changes a method. A test of #10092
+found that on 2026-12-27. Acorn has no such call and keeps its proof.
+
 Acceptance: every program of `CHANGED_METHODS` and 25 more ways to change a method are noticed; the direct call is there
 on both backends; one more predicate and no second copy of a proof.
 

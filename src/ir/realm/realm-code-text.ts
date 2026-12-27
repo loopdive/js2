@@ -15,6 +15,7 @@ import { declarationOfTexts } from "../eval/function-site-texts.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import {
   INVALID_REALM_CODE,
+  IS_NO_PROGRAM,
   REALM_CODE,
   REALM_CODE_ARGUMENTS,
   REALM_CODE_COUNT,
@@ -22,7 +23,8 @@ import {
   REALM_CODE_STOP,
 } from "../program/dynamic-realm-code.js";
 import { ts } from "../../ts-api.js";
-import { makesRealms } from "./realm-entry.js";
+import { importedModule, moduleCode } from "./realm-module-code.js";
+import { makesRealms, SHADOW_REALM } from "./realm-entry.js";
 import { evalCode } from "./realm-eval-code.js";
 import { freeNames, namesAtItsEnd, type ScriptNames } from "./realm-script-names.js";
 import { FUNCTION_HEADS, realmTexts, type FunctionKind, type RealmText } from "./realm-texts.js";
@@ -33,25 +35,70 @@ import { FUNCTION_HEADS, realmTexts, type FunctionKind, type RealmText } from ".
  */
 type ParseSloppyScript = (text: string) => ts.SourceFile | "error" | undefined;
 
+/** The file that a specifier in the Script names, and its text; undefined where the program has none. */
+type FindModule = (specifier: string) => { readonly fileName: string; readonly text: string } | undefined;
+
 /** The Script `text` with the function of the texts it gives other realms; itself where it gives none. */
-export function withRealmCode(fileName: string, text: string, parse: ParseSloppyScript): string {
-  if (!text.includes(CREATE_REALM_ENTRY)) return text;
+export function withRealmCode(
+  fileName: string,
+  text: string,
+  parse: ParseSloppyScript,
+  findModule: FindModule = () => undefined,
+): string {
+  const script = scriptWithRealms(fileName, text);
+  return script ? withArms(text, armsOf(script, namesAtItsEnd(script), parse, findModule)) : text;
+}
+
+/** (#10175) A Script with the function of the texts that the module `text` gives its ShadowRealms; none without any. */
+export function realmCodeFile(
+  fileName: string,
+  text: string,
+  parse: ParseSloppyScript,
+  findModule: FindModule,
+): string | undefined {
+  const module = text.includes(SHADOW_REALM) ? scriptWithRealms(fileName, text) : undefined;
+  if (!module) return undefined;
+  // A module's names are not the global object's, and its texts do not see them.
+  const nothing = ts.createSourceFile(fileName, "", ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return realmCodeFunction(armsOf(module, namesAtItsEnd(nothing), parse, findModule));
+}
+
+function scriptWithRealms(fileName: string, text: string): ts.SourceFile | undefined {
+  if (!text.includes(CREATE_REALM_ENTRY) && !text.includes(SHADOW_REALM)) return undefined;
   const script = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  if (!makesRealms([script])) return text;
-  const texts = realmTexts(script);
-  const bound = namesAtItsEnd(script);
+  return makesRealms([script]) ? script : undefined;
+}
+
+/** The arms of the function for the texts that `source` gives other realms, whose names mean what `bound` says. */
+function armsOf(
+  source: ts.SourceFile,
+  bound: ScriptNames,
+  parse: ParseSloppyScript,
+  findModule: FindModule,
+): readonly string[] {
+  const texts = realmTexts(source);
   const arms = new Set<string>();
   // The realm's `eval` runs a Script's text too, and does not see whose it is.
   const ofScripts = new Set(texts.flatMap(({ kind, pieces }) => (kind === "evalScript" ? pieces : [])));
-  for (const { kind, pieces } of texts) {
-    const arm =
-      kind === "%eval%" || kind === "evalScript"
-        ? evalArm(bound, pieces, parse, !pieces.some((piece) => ofScripts.has(piece)), texts)
-        : functionArm(bound, kind, pieces);
-    if (arm !== undefined) arms.add(arm);
+  if (source.text.includes(SHADOW_REALM)) {
+    const evaluated = new Set(texts.flatMap(({ kind, pieces }) => (isForEval(kind) ? pieces : [])));
+    arms.add(noProgramArm([...evaluated].filter((it) => parse(it) === "error")));
   }
-  return withArms(text, [...arms]);
+  const imported = texts.flatMap(({ kind, pieces }) => (kind === "importValue" ? pieces.slice(0, 1) : []));
+  for (const made of moduleArms(bound, new Set(imported), findModule)) arms.add(made);
+  for (const { kind, pieces } of texts) {
+    if (kind === "importValue") continue;
+    const made = isForEval(kind)
+      ? evalArm(bound, pieces, parse, !pieces.some((piece) => ofScripts.has(piece)), texts)
+      : functionArm(bound, kind, pieces);
+    if (made !== undefined) arms.add(made);
+  }
+  return [...arms];
 }
+
+/** Whether the realm's `eval` takes the text. */
+const isForEval = (kind: RealmText["kind"]): kind is "%eval%" | "evalScript" | "evaluate" =>
+  kind === "%eval%" || kind === "evalScript" || kind === "evaluate";
 
 /** §19.2.1.1 PerformEval step 2: what is no string is the answer. */
 const EVAL_OF_VALUE = `if (kind === "%eval%" && typeof ${REALM_CODE_ARGUMENTS[0]} !== "string") return ${REALM_CODE_ARGUMENTS[0]};`;
@@ -93,6 +140,24 @@ const onlyOnce = (text: string): string => {
   return `if (${ran}) ${REALM_CODE_STOP}; ${ran} = true; `;
 };
 
+/** What `ShadowRealm.prototype.evaluate` asks of its text before it runs it: whether it is one of `texts`. */
+const noProgramArm = (texts: readonly string[]): string => {
+  const isOne = texts.map((text) => `${REALM_CODE_ARGUMENTS[0]} === ${JSON.stringify(text)}`).join(" || ");
+  return `if (kind === ${JSON.stringify(IS_NO_PROGRAM)}) return ${isOne || "false"};`;
+};
+
+/** The arms of the modules `specifiers`: a second name of one file, which a realm runs only once, has none. */
+function moduleArms(bound: ScriptNames, specifiers: ReadonlySet<string>, findModule: FindModule): readonly string[] {
+  const files = new Set<string>();
+  return [...specifiers].flatMap((specifier) => {
+    const module = findModule(specifier);
+    if (!module || files.has(module.fileName)) return [];
+    files.add(module.fileName);
+    const code = moduleCode(bound, module.fileName, module.text);
+    return code === undefined ? [] : [arm("%eval%", [importedModule(specifier)], code, false)];
+  });
+}
+
 /** The arm of `pieces` that are no program. */
 const throwingArm = (kind: FunctionKind | "%eval%", pieces: readonly string[]): string =>
   arm(kind, pieces, `return ${INVALID_REALM_CODE}();`, false);
@@ -129,6 +194,10 @@ function evalArm(
   if (file === "error") return throwingArm("%eval%", pieces);
   if (!file) return undefined;
   const isShared = (name: string) => texts.some((other) => other.pieces.some((it) => it !== text && it.includes(name)));
-  const made = evalCode(bound, file, declares, isShared);
+  const made = evalCode(bound, file, declares, {
+    isShared,
+    isNoProgram: (it) => parse(it) === "error",
+    replacesEval: texts.some(({ pieces }) => pieces.some((it) => /\beval\b(?!\s*\()/.test(it))),
+  });
   return made && arm("%eval%", pieces, made.code, made.once || holdsTaggedTemplate(file));
 }

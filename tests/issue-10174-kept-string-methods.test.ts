@@ -35,8 +35,15 @@ const KEPT = {
   "a method that is called on its receiver": `"ab"[key === "1" ? "trim" : "charCodeAt"](0);`,
 };
 
+/** Both the function that is called and the prototype come from a key that no code spells. */
+const HIDDEN = `const get = (o, k) => o[k], reach = () => get(get("", "con" + "structor"), "proto" + "type");`;
+
 const CHANGED = {
   ...CHANGED_METHODS,
+  "a hidden definition": `${HIDDEN} get(Object, "define" + "Property")(reach(), "trim", { value: f });`,
+  "a hidden copy": `${HIDDEN} get(Object, "as" + "sign")(reach(), { trim: f });`,
+  "a hidden function that is applied": `${HIDDEN} get(Reflect, "s" + "et").apply(null, [reach(), "trim", f]);`,
+  "a hidden constructor": `${HIDDEN} new (get(globalThis, "Pro" + "xy"))(reach(), {}).trim = f;`,
   "a store under any key": "String.prototype[key] = f;",
   "an alias": "const own = { p: String.prototype }; for (const k in own) own[k].trim = f;",
   "a function that gets it": "const set = (o, name) => { o[name] = f; }; set(String.prototype, key);",

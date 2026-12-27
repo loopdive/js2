@@ -68,7 +68,12 @@ import {
   sourceDynamicLocals,
 } from "./source-dynamic-locals.js";
 import { loweringTrace } from "../lowering/lowering-trace.js";
-import { memberIsRealms, type OwnCode, stringMethodRoutes } from "../realm/pristine-prototypes.js";
+import {
+  arrayIterationIsRealms,
+  memberIsRealms,
+  type OwnCode,
+  stringMethodRoutes,
+} from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
@@ -91,31 +96,37 @@ type Carries = (expression: ts.Expression) => boolean;
  */
 type Question = "may-carry" | "in-function";
 
-/** (#8624) What the sources leave of the realm's string methods. */
-interface StringMethodFacts {
+/** (#8624) What the sources leave of the realm's string methods, and (#9598) of its iteration of arrays. */
+interface PristineRealm {
+  /** No code of the program changes how an array is iterated. */
+  readonly arrayIterationIsRealms: boolean;
   /** No code of the program changes `String.prototype`. */
-  readonly stringMethodsArePristine: () => boolean;
+  readonly stringMethodsArePristine: boolean;
   /** No object of the program has a member of this name but the ones the realm made. */
   readonly memberIsRealms: (name: string) => boolean;
 }
 
-/** (#10092) `freezesBuiltIns`: only the libraries among the sources run before the realm's objects are frozen. */
-const stringMethodFacts = (
+function pristineRealm(
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   dynamicCarrier: boolean,
   own: OwnCode,
-): StringMethodFacts => ({
-  stringMethodsArePristine: () => {
-    if (!dynamicCarrier) return false;
+): PristineRealm {
+  const stringMethodsArePristine = (): boolean => {
     const routes = stringMethodRoutes(sourceFiles, isNumber, own);
     loweringTrace.changesStringMethods(routes);
     return routes.length === 0;
-  },
-  memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
-});
+  };
+  return {
+    // One array can have an iterator of its own, also beside a frozen prototype.
+    arrayIterationIsRealms: dynamicCarrier && arrayIterationIsRealms(sourceFiles, isNumber),
+    stringMethodsArePristine: dynamicCarrier && stringMethodsArePristine(),
+    memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
+  };
+}
 
-export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMethodFacts {
+export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
+  readonly pristineRealm: () => PristineRealm;
   /** The resolver's binding-home options: one classifier answers a `var` and (#7831) a `let`/`const`. */
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">> &
     Pick<IrModuleBindingResolverOptions, "repeatedGlobals">;
@@ -463,7 +474,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, own),
+    pristineRealm: () => pristineRealm(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, own),
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     localHoldsLateNumbers: (declaration) => isLocal(declaration) && locals.holdsLateNumbers(declaration),
