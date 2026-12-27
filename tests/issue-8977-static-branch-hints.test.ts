@@ -145,10 +145,26 @@ describe("#8977, #9402, #9460 static branch hints", () => {
     expect(directions([...missing, when(work, nops(41))])).toEqual([[1, 0]]);
   });
 
-  it("expects a br_if to leave with the value it carries", () => {
-    const found: Instr = { op: "block", blockType: { kind: "val", type: i32 }, body: [get, get] };
-    found.body.push({ op: "br_if", depth: 0 }, { op: "drop" }, ...call, literal(1));
-    expect(directions([found, { op: "drop" }])).toEqual([[1, 1]]);
+  const answer = { kind: "val", type: { kind: "i64" } } as const;
+  const none: Instr = { op: "i64.const", value: 9n };
+  /** Leaves with `taken` where `test` holds, and calls for another answer where it does not. */
+  const early = (taken: Instr[], test: Instr[]): Instr[] => [
+    {
+      op: "block",
+      blockType: answer,
+      body: [...taken, ...test, { op: "br_if", depth: 0 }, { op: "drop" }, ...call, none],
+    },
+    { op: "drop" },
+  ];
+  const result: Instr = { op: "i64.load", align: 3, offset: 0 };
+
+  it("expects a br_if to leave with the result of a quick test", () => {
+    expect(directions(early([get, result, get, result], [none, { op: "i64.ne" }]))).toEqual([[1, 1]]);
+  });
+
+  it("expects a br_if that takes a constant along to stay, for its check rarely fails (#10126)", () => {
+    expect(directions(early([none], [get, result, { op: "i64.eqz" }]))).toEqual([[1, 0]]);
+    expect(directions(early([none], [get, literal(3), { op: "i32.ne" }]))).toEqual([[1, 0]]);
   });
 
   it("expects any other br_if to stay", () => {
@@ -334,20 +350,15 @@ describe("#8977 optimizeBinaryAsync", () => {
   it.each([
     // wasm-opt makes them of a copy or a fill of 16 bytes: i32.const 0, v128.const 0, v128.store.
     ["behind vector operations", [0x41, 0, 0xfd, 0x0c, ...Array<number>(16).fill(0), 0xfd, 0x0b, 4, 0], [0x00]],
+    ["behind a splat and a test of its lanes", [0x20, 0, 0xfd, 0x11, 0xfd, 0xa3, 1, 0x1a], [0x00]],
     ["whose arm throws a caught value again", [], [0xd0, 0x69, 0x0a]],
   ])("hints a branch %s", (_, before, arm) => {
     const body = [0, ...before, 0x20, 0, 0x04, 0x40, ...arm, 0x0b, 0x0b];
     expect(hintsOf(applyStaticBranchHints(handwritten(body)).binary)).toEqual([[0, 0]]);
   });
 
-  it.each([
-    ["has no code section", input.subarray(0, 8)],
-    // i32x4.splat and i32x4.all_true, which the decoder does not know.
-    [
-      "uses an instruction the decoder does not know",
-      handwritten([0, 0x20, 0, 0xfd, 0x11, 0xfd, 0xa3, 1, 0x04, 0x40, 0x00, 0x0b, 0x0b]),
-    ],
-  ])("ships a module as it is, without a warning, when it %s", async (_, binary) => {
+  it("ships a module that the decoder cannot read as it is, without a warning", async () => {
+    const binary = input.subarray(0, 8); // no code section
     const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(binary, { staticBranchHints }));
     expect(result).toEqual({ binary: Uint8Array.from(binary), optimized: true });
   });

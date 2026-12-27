@@ -5,7 +5,7 @@ import { isIterator } from "./iterators.js";
 import { isOptional } from "./optionals.js";
 import { isSet } from "./sets.js";
 import { isTuple } from "./tuples.js";
-import { isList, OBJECT, type ValueType } from "./types.js";
+import { isCounted, isList, type ValueType } from "./types.js";
 import { isAny, isUnion } from "./unions.js";
 
 /** The types of the elements. Those of an `Any` never have code of the program. */
@@ -19,4 +19,4 @@ export function partsOf(type: ValueType): readonly ValueType[] {
 }
 
 /** Whether a value of `type` is an object of CPython or has one inside, which only another object can hold. */
-export const holdsObjects = (type: ValueType): boolean => type === OBJECT || partsOf(type).some(holdsObjects);
+export const holdsObjects = (type: ValueType): boolean => isCounted(type) || partsOf(type).some(holdsObjects);
