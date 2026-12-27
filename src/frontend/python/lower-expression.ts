@@ -25,7 +25,12 @@ import { callOf } from "./loops.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
 import { iterableCall, lowerForLibrary, sort } from "./iteration.js";
 import type { PythonFunction, PythonModule } from "./module.js";
-import { calculated, floatConstant, intConstant, MAX_INT, negated, numberOf } from "./numbers.js";
+import { calculated, floatConstant, intConstant, isCalculable, MAX_INT, negated, numberOf } from "./numbers.js";
+import { boxed, numberOfObject, unboxed } from "./objects/conversions.js";
+import { lowerDisplay, lowerWithObjects, objectArguments } from "./objects/expressions.js";
+import { typedOr } from "./objects/fallback.js";
+import { typeNamed } from "./objects/names.js";
+import { attribute, callBuiltin, callMethod } from "./objects/operations.js";
 import {
   isNothing,
   isOptional,
@@ -34,7 +39,7 @@ import {
   nothing,
   nothingOf,
   type OptionalValue,
-  unboxed,
+  unboxed as present,
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
 import { adapted, isAny, isUnion } from "./unions.js";
@@ -55,7 +60,8 @@ import {
 import { textOf } from "./texts.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
-import { irTypeOf, isList, isNumeric, listOf, type ValueType } from "./types.js";
+import { holdsObjects } from "./type-parts.js";
+import { irTypeOf, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
 
 type Lower<K extends Expression["kind"]> = (
   body: PythonBody,
@@ -98,19 +104,22 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   float: (body, { value }) => ({
     type: "float",
     id: floatConstant(body, value),
+    literal: value,
   }),
   bool: (body, { value }) => truthConstant(body, value),
-  none: (_, at) => refuse("None needs a type here: name: int | None = None", at),
+  none: (body, at) => body.objects?.none(body) ?? refuse("None needs a type here: name: int | None = None", at),
   str: (body, at) => {
     // The runtime's strings are UTF-16: only without surrogates does one element stand for one character.
     if (/[\ud800-\udfff]/.test(at.value)) refuse("characters beyond U+FFFF are not supported", at);
     return textConstant(body, at.value);
   },
   name: (body, at) => {
-    if (at.name === "__name__" && !body.isVariable(at.name)) return textConstant(body, body.module.moduleName);
-    const value = body.module.floats.get(at.name);
-    if (value !== undefined && !body.isLocal(at.name)) return { type: "float", id: floatConstant(body, value) };
-    return body.read(at.name, at);
+    // A constant of a library is one of its variables, too.
+    const float = body.isLocal(at.name) ? undefined : body.module.floats.get(at.name);
+    if (float !== undefined) return { type: "float", id: floatConstant(body, float) };
+    if (body.isOwnName(at.name)) return body.read(at.name, at);
+    if (at.name === "__name__") return textConstant(body, body.module.moduleName);
+    return typeNamed(body, at.name) ?? body.read(at.name, at);
   },
   list: lowerList,
   format: (body, { parts }) => formattedText(body, parts, (value) => lowerExpression(body, value)),
@@ -182,7 +191,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       };
     const own = body.unfinished(at.object);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
-    return readField(body, own?.self ?? lowerExpression(body, at.object), at.name, at);
+    const object = own?.self ?? lowerExpression(body, at.object);
+    return object.type === OBJECT ? attribute(body, object, at.name, at) : readField(body, object, at.name, at);
   },
   index: (body, at) => {
     const object = lowerExpression(body, at.object);
@@ -199,11 +209,32 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     );
   },
   call: (body, at, expected) =>
-    setCall(body, at, expected) ?? lowerCall(body, at) ?? refuse("this call returns None, which is no value here", at),
+    setCall(body, at, expected) ??
+    lowerCall(body, at) ??
+    body.objects?.none(body) ??
+    refuse("this call returns None, which is no value here", at),
 };
 
-/** `expected`: the type the context asks for, which only an empty list and None need. */
+/**
+ * `expected`: the type the context asks for, which only an empty list and None need, or `object`: the value is one. The
+ * value can be an object whatever is expected.
+ */
 export function lowerExpression(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue {
+  if (!body.objects) return lowerTyped(body, expression, expected);
+  const isObject = expected === OBJECT;
+  const typed = (): PythonValue => {
+    const value = (isObject && lowerDisplay(body, expression)) || lowerTyped(body, expression, expected);
+    return value.type !== OBJECT && holdsObjects(value.type)
+      ? refuse(`a value of type ${value.type} is not supported`, expression)
+      : value;
+  };
+  const withObjects = (): PythonValue =>
+    lowerWithObjects(body, expression) ?? boxed(body, lowerTyped(body, expression, OBJECT), expression);
+  const value = { ...typedOr(body, expression, typed, withObjects), source: expression };
+  return isObject ? boxed(body, value, expression) : value;
+}
+
+function lowerTyped(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue {
   const lower = LOWER[expression.kind] as Lower<Expression["kind"]>;
   // The parts of a condition become what is expected themselves.
   if (!expected || expression.kind === "conditional") return lower(body, expression, expected);
@@ -260,6 +291,7 @@ export function lowerAs(
     return newList(body, type, values);
   }
   const given = lowerExpression(body, expression, type);
+  if (given.type === OBJECT) return type === OBJECT ? given : unboxed(body, given, type, expression);
   const value = isForeign ? forTypeScript(given, type) : given;
   if (value.type !== type) refuse(`${what} has to be of type ${type}, not ${value.type}`, expression);
   return value;
@@ -276,6 +308,10 @@ export function operated(
   const ofAny = hasAny(left, right) ? SUMS[operator] : undefined;
   if (ofAny) return askAny(body, ofAny, [left, right], at);
   if (isNumeric(left.type) && isNumeric(right.type)) {
+    const isTooLong = isBitOperator(operator)
+      ? operator === "<<" && body.isUntyped
+      : !isCalculable(operator, left, right, body.isUntyped);
+    if (body.objects && isTooLong) refuse(`'${operator}' with integers of any length is not supported`, at);
     if (!isBitOperator(operator)) return calculated(body, operator, [left, right], at);
     if (left.type !== "float" && right.type !== "float") return combined(body, operator, left, right);
   }
@@ -300,11 +336,12 @@ function chosen(
   whenTrue: () => PythonValue,
   whenFalse: (type: ValueType) => PythonValue,
 ): PythonValue {
-  const { builder } = body;
+  const { builder, ownership, objects } = body;
+  const isObject = objects?.knowledge.reasonFor(at) !== undefined;
   const arm = (lower: () => PythonValue): Arm => {
     let value!: PythonValue;
     const instructions = builder.collectBodyInstrs(() => {
-      value = lower();
+      value = ownership.within(() => (isObject ? boxed(body, lower(), at) : lower()));
     });
     return { value, instructions };
   };
@@ -312,6 +349,7 @@ function chosen(
   const otherwise = arm(() => whenFalse(then.value.type));
   const type = commonType(body, [then.value.type, otherwise.value.type], false)!;
   const [ifTrue, ifFalse] = [then, otherwise].map(({ value, instructions }): Arm => {
+    if (value.type === type) return { value, instructions };
     const held = arm(() => adapted(body, value, type));
     if (held.value.type !== type) refuse("both values have to be of one type", at);
     return { value: held.value, instructions: [...instructions, ...held.instructions] };
@@ -324,6 +362,7 @@ function chosen(
     elseValue: ifFalse!.value.id,
     resultType: irTypeOf(type),
   });
+  if (type === OBJECT) return ownership.own(id);
   return { type, id, isNot: ifTrue!.value.isNot?.filter((kind) => ifFalse!.value.isNot?.includes(kind)) };
 }
 
@@ -337,7 +376,7 @@ function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonV
   const isAnd = at.kind === "and";
   // `left or right` is only `left` if that is not None.
   const type = !isAnd && isOptionalValue(left) ? left.type.element : left.type;
-  const kept = (): PythonValue => (type !== left.type ? unboxed(body, left as OptionalValue) : left);
+  const kept = (): PythonValue => (type !== left.type ? present(body, left as OptionalValue) : left);
   const right = (): PythonValue =>
     body.where(factsWhere(body, at.left, isAnd), () =>
       lowerExpression(body, at.right, isLiteral(at.right) ? type : undefined),
@@ -386,7 +425,11 @@ function callNamed(
   const iterable = iterableCall(body, name, at);
   if (iterable) return iterable;
   const test = typeTest(body, at);
-  if (test) return { type: "bool", id: isOfType(body, lowerExpression(body, test.value), test.matches) };
+  if (test) {
+    const value = lowerExpression(body, test.value);
+    if (value.type === OBJECT) return callBuiltin(body, name, objectArguments(body, name, at));
+    return { type: "bool", id: isOfType(body, value, test.matches) };
+  }
   if (name !== "print") refuseKeywords(at);
   const args = at.args.map((arg) => lowerExpression(body, arg));
   if (name === "print") {
@@ -454,11 +497,15 @@ function lowerAttributeCall(
     const generic = body.module.library(library)?.offered(name);
     if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
     refuseKeywords(at);
-    const args = at.args.map((arg) => lowerExpression(body, arg));
+    const args = at.args.map((arg) => {
+      const value = lowerExpression(body, arg);
+      return value.type === OBJECT ? numberOfObject(body, value) : value;
+    });
     return memberOf(library, callee, ({ functions }) => functions)(body, args, at);
   }
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
+  if (given.type === OBJECT) return callMethod(body, given, name, objectArguments(body, name, at), at);
   const receiver = isAny(given.type) ? withMethod(body, given, name, at) : given;
   if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);
   if (isSetValue(receiver)) return callSetMethod(body, receiver, name, at);

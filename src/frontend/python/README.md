@@ -387,6 +387,53 @@ What compiled code can still change: a number, text or tuple that it has moved i
 answered before. An object that it has made has its fields in the order of those that were there. Code that the interpreter refuses,
 such as `del items[0]` in a function, can work once it is compiled. A NaN that compiled code makes itself is not found in a list.
 
+## Values without a known type
+
+With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), a value whose type the program does not
+prove is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
+[ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a parameter without a type, a variable that
+gets values of two types, a dictionary of mixed values, and what any operation on those gives. CPython's C code does the
+operation. The types come first: `typedOr` in `fallback.ts` asks the translation above for each expression and each
+target, and only what that refuses works on objects. A program that it takes as a whole has the same bytes with and
+without the option. `Any` is the type above with its few known arms, until the program puts something else into one. The
+functions of Python's library keep one version for each combination of types and take no object. `objects/` has:
+
+| File | |
+| --- | --- |
+| `fallback.ts` | types first, else objects |
+| `knowledge.ts` | which variables and expressions have to be objects. Something new starts the translation of the function again, and then that of the program |
+| `runtime.ts` | calls of the library, and the constants of the program |
+| `ownership.ts` | who releases which reference |
+| `conversions.ts` | from a value of a known type to an object and back |
+| `expressions.ts`, `displays.ts`, `operations.ts` | the expressions, the literals and comprehensions, and the operations |
+| `dynamic.ts` | the operations that `any.ts` asks for |
+| `names.ts` | the built-in functions and types |
+| `prelude.ts` | texts and errors on their way across, in Python |
+| `library.ts` | what a program takes from `third_party/cpython/objects.wasm` |
+
+Not supported yet: objects in fields, in generators, in lists with a declared type and as arguments of the library's
+functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
+two underscores in front, `hash`, the linear backend.
+
+The module's own code and functions with all their types keep the bound of `int`. In a function that leaves out the type
+of a parameter, what operators, `int()` and `round()` give can have any length, but not what `range()` counts or
+`math.floor()` gives: beyond the bound they raise `OverflowError`.
+
+Where it differs from CPython:
+
+- An object given to a declared type has to be of exactly that type. An `int` where a `float` is declared raises
+  `TypeError`, for otherwise `2` would print as `2.0`. A text given to a `str` cannot have characters beyond U+FFFF or
+  halves of a surrogate pair.
+- A number or a text of a known type is a new object each time it becomes one. `is` between them is refused, but behind a
+  call it answers `False` for what was one variable, and a NaN is not found in the list it was put into.
+- Complex numbers, `list[int]` as a value, codecs other than UTF-8, ASCII and Latin-1, and divisions of integers with
+  thousands of digits raise `NotImplementedError`.
+- Endless recursion and lists nested thousands deep end with the engine's own stack error.
+- Some messages are worded differently, and none ends with "Did you mean".
+- An exception that is caught leaves objects in the memory: those of the statement that it came from, and the variables of
+  every function that it ends.
+- In `x.name(…)` the arguments are evaluated before the method is looked up, which shows where `x` has no such method.
+
 ## Python's library
 
 `import heapq`, `from bisect import insort`: a module of `third_party/cpython/Lib/`, CPython's own file without a change

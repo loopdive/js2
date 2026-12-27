@@ -10,9 +10,10 @@ export type Token = { readonly position: PythonPosition } & (
       readonly text: string;
     }
   | { readonly kind: "str"; readonly value: string; readonly text: string }
-  /** `source` is the text between the quotes, with its escapes. */
+  /** `source` is the text between the quotes, with its escapes, which starts at `inside`. */
   | {
       readonly kind: "format";
+      readonly inside: PythonPosition;
       readonly source: string;
       readonly raw: boolean;
       readonly text: string;
@@ -46,8 +47,20 @@ const ESCAPES: Readonly<Record<string, string>> = {
 /** Python's message for a text in triple quotes that has no end yet. */
 export const UNTERMINATED_TEXT = "unterminated triple-quoted string literal";
 
+/** Two characters in Python, but one in the UTF-16 of the tree. */
+const ESCAPED_PAIR = /\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F]/;
+
+/** The position after `text`, which starts at `position`. */
+export function behind({ line, column }: PythonPosition, text: string): PythonPosition {
+  const lines = text.split("\n");
+  const { length } = lines.at(-1)!;
+  return lines.length > 1 ? { line: line + lines.length - 1, column: length + 1 } : { line, column: column + length };
+}
+
 /** The text that a string literal's `source` stands for. */
 export function unescaped(source: string, position: PythonPosition): string {
+  if (ESCAPED_PAIR.test(source))
+    refuse("the two halves of a surrogate pair as escapes are not supported", { position });
   return source.replace(
     /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([0-7]{1,3})|([\s\S]))/g,
     (all, hex, unit, octal, single) => {
@@ -190,7 +203,7 @@ class Lexer {
     const raw = prefix.includes("r");
     this.take(
       prefix.includes("f")
-        ? { kind: "format", source, raw, text }
+        ? { kind: "format", inside: behind(position, this.source.slice(this.offset, start)), source, raw, text }
         : {
             kind: "str",
             value: raw ? source : unescaped(source, position),

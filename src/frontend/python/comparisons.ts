@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Comparisons of values of any type. */
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { askAny, hasAny, hasAnyOutside } from "./any.js";
+import { askAny, hasAny, hasAnyOutside, isObject } from "./any.js";
 import { ORDERS } from "./any-code.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
@@ -17,9 +17,11 @@ import { adapted, eachArm, isUnion, isUnionValue, type UnionValue } from "./unio
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
+import { boxed, requireIdentity } from "./objects/conversions.js";
+import { comparison as comparisonOfObjects } from "./objects/operations.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { nameOf, nameOfType } from "./type-names.js";
-import { irTypeOf, isList, isNumeric, type ValueType } from "./types.js";
+import { irTypeOf, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
 
 export function comparison(
   body: PythonBody,
@@ -45,6 +47,10 @@ function compare(
       return unless(body, operator === "not in", contains(body, right, left, at));
     case "is":
     case "is not":
+      if (isObject(left) || isObject(right)) {
+        requireIdentity([left, right], at);
+        return comparisonOfObjects(body, operator, boxed(body, left, at), boxed(body, right, at)).id;
+      }
       if ((isList(left.type) || isDict(left.type)) && left.type === right.type)
         return unless(
           body,
@@ -214,7 +220,7 @@ function orderedElements(
 
 /** Whether the values are surely of two kinds. Instances of two classes can both be None. */
 function areUnlike(left: ValueType, right: ValueType): boolean {
-  if (isInstance(left) && isInstance(right)) return false;
+  if (left === OBJECT || right === OBJECT || (isInstance(left) && isInstance(right))) return false;
   // Two of them can both be None, or of one type.
   if ([left, right].some((type) => isOptional(type) || isUnion(type))) return false;
   return kindOf(left) !== kindOf(right);

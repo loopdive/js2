@@ -9,7 +9,7 @@ import { isOptional } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
-import { isList, listOf, type ValueType } from "./types.js";
+import { isList, listOf, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny, isUnion } from "./unions.js";
 
 /** What engines let one instruction take off the stack. */
@@ -44,8 +44,8 @@ export function typeWithin(expression: Expression, type: ValueType): ValueType |
 }
 
 /** The type of what `lower` gives, whose code is thrown away. */
-export const typeBy = ({ builder }: PythonBody, lower: () => PythonValue): ValueType =>
-  builder.dryRun(() => lower().type);
+export const typeBy = ({ builder, ownership }: PythonBody, lower: () => PythonValue): ValueType =>
+  builder.dryRun(() => ownership.within(lower).type);
 
 /** The type for two values, one of which is None or empty, so that the other one says which it is; undefined for others. */
 export function typeOfOther(
@@ -68,6 +68,8 @@ export function commonType(
   hasNone: boolean,
 ): ValueType | undefined {
   if (!types.length) return undefined;
+  // No union has an arm for it, and each of the values can be an object.
+  if (types.includes(OBJECT)) return OBJECT;
   if (types.some(isAny)) return module.any;
   const type = module.unionOf(types.map((type) => (isOptional(type) ? type.element : type)));
   const canBeNone = hasNone || types.some(isOptional);

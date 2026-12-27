@@ -49,7 +49,7 @@ Acceptance criteria:
 
 ## Result
 
-Measured on 2026-12-27, Node 22, 4 shared cores, a cold compiler, interpreter against compiled (`h.mts`, one run each):
+Measured on 2026-12-27, Node 22, 4 shared cores, a cold compiler, interpreter against compiled, one run each beside other tests:
 
 | Program | Interpreter | Compiled |
 | --- | --- | --- |
@@ -63,8 +63,8 @@ Measured on 2026-12-27, Node 22, 4 shared cores, a cold compiler, interpreter ag
 The last row is slower: the compiler needs a second for its first program with a dict. The prompt therefore compiles a small
 program while the first command is typed.
 
-- 355 random programs with CPython 3.13's answers, everything compiled: no other answer. 11 of them end with a refusal.
-- 28 Python programs of the fixtures have the same bytes as before.
+- 355 random programs with CPython 3.13's answers, everything compiled: no wrong answer. 13 of them end with a refusal.
+- 53 builds of the fixtures, with and without CPython's objects, have the same bytes as before.
 - A review with fresh eyes ran 115 sessions and found 14 faults, among them: the distance of a `range` was part of the code, a
   method could change a variable unnoticed, a class defined again was not noticed. All that gave a wrong value are fixed; the rest is
   in the README ("Hot code of a session").

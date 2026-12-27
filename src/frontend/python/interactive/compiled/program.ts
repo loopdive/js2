@@ -13,7 +13,7 @@ import { ASK, type UnitProgram } from "./unit-code.js";
 export const PAUSE: HostStub = { name: ASK, host: "pause", from: "session" };
 
 export const unitInput = ({ statements, blanks }: UnitProgram): ProgramInput =>
-  programOf(statements, "<compiled>", { exports: (name) => name.startsWith(OWN), foreign: supportCode(blanks) });
+  programOf(statements, "<compiled>", { exports: (name) => name.startsWith(OWN), foreign: supportCode(blanks) }).input;
 
 const supportCode = (blanks: UnitProgram["blanks"]): ForeignCode => ({
   definitionsOf: ({ names }) =>
