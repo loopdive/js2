@@ -95,7 +95,7 @@ const rows: readonly Row[] = [
       "main.mjs": `import { first, Item } from "./state.mjs"; const same = first;
         export function test() { return [same, new Item(2).v].join(); }`,
     },
-    [],
+    ["Item"],
   ],
   [
     "code at the top of the modules, one after the other",
