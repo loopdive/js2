@@ -15,7 +15,7 @@ import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
-import { lowerArrayCall, provenElements, ProvenArrayMember } from "./proven-array-sites.js";
+import { lowerArrayCall, lowerArrayTest, provenElements, ProvenArrayMember } from "./proven-array-sites.js";
 import type { ElementsByIndex } from "../arrays/place-loops.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import {
@@ -213,7 +213,9 @@ export function sealedSites(
   );
   return {
     call: (call, builder, source) =>
-      lowerCall(call, builder, source) ?? lowerArrayCall(call, builder, arrays, shapes, source),
+      lowerCall(call, builder, source) ??
+      lowerArrayCall(call, builder, arrays, shapes, source) ??
+      lowerArrayTest(call, builder, arrays, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
     member(node) {

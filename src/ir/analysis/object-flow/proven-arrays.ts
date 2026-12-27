@@ -81,6 +81,8 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     const [kind, ...others] = present.map((type) => (typeof type === "string" ? undefined : accepted.get(type)));
     return !open && others.every((other) => other && kind && isSameArrayKind(kind, other)) ? kind : undefined;
   };
+  /** (#9872) Arrays that never get an element. The first others that they meet say what kind they are of. */
+  const undecided = new Set([...accepted.keys()].filter((array) => array.indexed().types.size === 0));
   // The code of one place makes one kind of array, and an access finds one kind.
   for (let isSettled = false; !isSettled; ) {
     isSettled = true;
@@ -90,7 +92,8 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
       isSettled = false;
       const isOnlyArrays =
         !value.open && [...value.types].every((type) => isNullish(type) || arrays.includes(type as AbstractObject));
-      const kind = isOnlyArrays ? commonKind(arrays.map((array) => accepted.get(array)!)) : undefined;
+      const kind = isOnlyArrays ? commonKind(arrays, accepted, undecided) : undefined;
+      if (arrays.some((array) => !undecided.has(array))) arrays.forEach((array) => undecided.delete(array));
       for (const array of arrays) {
         if (kind) accepted.set(array, kind);
         else refuse(array);
@@ -137,12 +140,18 @@ const receiverOf = ({ expression }: ts.CallExpression): ts.Expression =>
 export const isSameArrayKind = (one: ArrayKind, other: ArrayKind): boolean =>
   one.elements === other.elements && one.form === other.form;
 
-/** What can stand for arrays of all the kinds. */
-function commonKind(kinds: readonly ArrayKind[]): ArrayKind | undefined {
-  const form = kinds.some((kind) => kind.form === "growing") ? "growing" : "fixed";
-  const held = new Set(kinds.map(({ elements }) => elements));
+/** What can stand for all the `arrays`, of which some are still `undecided`. */
+function commonKind(
+  arrays: readonly AbstractObject[],
+  kinds: ReadonlyMap<AbstractObject, ArrayKind>,
+  undecided: ReadonlySet<AbstractObject>,
+): ArrayKind | undefined {
+  const form = arrays.some((array) => kinds.get(array)!.form === "growing") ? "growing" : "fixed";
+  const decided = arrays.filter((array) => !undecided.has(array));
+  const held = new Set(decided.map((array) => kinds.get(array)!.elements));
+  if (held.size === 0) return { elements: "value", form };
   if (held.has("value")) return held.size === 1 ? { elements: "value", form } : undefined;
-  return form === "fixed" && held.size === 1 ? kinds[0] : { elements: "number", form };
+  return form === "fixed" && held.size === 1 ? kinds.get(decided[0]!) : { elements: "number", form };
 }
 
 /** Whether every element of the literal's array is there, and an int32. */
