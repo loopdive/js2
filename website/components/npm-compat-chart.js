@@ -259,7 +259,10 @@ class NpmCompatChart extends HTMLElement {
         path: compilerPathOf(run),
         snapshot: run.packages?.[pkg.name],
       }))
-      .filter((point) => Number.isFinite(point.time) && point.snapshot);
+      // Untagged history stays visible for packages that still use their original operation.
+      .filter(
+        (point) => Number.isFinite(point.time) && point.snapshot && point.snapshot.workloadId === pkg.perf?.workloadId,
+      );
 
     const current = this._currentSpeedSnapshot(pkg);
     const currentTime = new Date(this._data?.generatedAt).getTime();
