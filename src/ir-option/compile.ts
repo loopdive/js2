@@ -336,7 +336,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
-  const program = await withNodeModules(python.program, isCommand ? { provided: providedModule } : undefined);
+  const program = await withNodeModules(python.program, {
+    isForNode: options.platform === "node",
+    provided: isCommand ? providedModule : undefined,
+  });
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -404,8 +407,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins nor guarded keys, and has no library beside it.
-  const isOther = library !== undefined || options.freezeBuiltIns === true || options.guardKeys === true;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
+  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];

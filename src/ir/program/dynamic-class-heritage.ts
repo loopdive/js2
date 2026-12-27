@@ -34,11 +34,13 @@ import {
   whereSourceClosure,
   type FunctionOperationBuilders,
   type Invoke,
+  type ListConstruct,
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { unlessRevoked } from "./dynamic-proxy.js";
-import { mayBindProxies, whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { mayBindProxies, proxyConstruct, whereBaseConstructs } from "./dynamic-proxy-invocation.js";
 import { linkFresh } from "./prototype-chain-links.js";
+import { mayBeProxy } from "./proxy-target-checks.js";
 import { byProxy } from "./proxy-dispatch.js";
 import { sharedCall } from "./shared-function-family.js";
 import { SUPER_BUILTIN_HELPER } from "./to-primitive-variants.js";
@@ -54,10 +56,9 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
  * `null` links the prototype to null and leaves the constructor's [[Prototype]] Function.prototype; otherwise
  * IsConstructor(heritage), else a TypeError, and its `prototype` must be an object or null, else a TypeError, and the
  * constructor links to the heritage. (#9722) A protoParent that is a function or a proxy is a link of its own
- * (`prototype-chain-links.ts`); where the program does not expect one, that is the run-time abort. So is a proxy of a
- * constructor: Get of its `prototype` may run a trap, and the realm links a constructor to a function only; (#8254) for a
- * revoked one that Get throws.
- * (#9317) %Function.prototype% has a link of its own.
+ * (`prototype-chain-links.ts`); where the program does not expect one, that is the run-time abort. (#9756) For a proxy of
+ * a constructor the Get of its `prototype` is the proxy's [[Get]], which may run a trap, and (#8254) throws for a revoked
+ * one. (#9317) %Function.prototype% has a link of its own.
  */
 export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
@@ -84,17 +85,19 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
     if (IS_OBJECT[kind]) return unlinked(r);
     return throwing(f, "Class extends value does not have valid prototype property", undefinedInto(f, instr))(r);
   };
-  const isConstructor: Arm = (r) => {
-    const parent = f.fresh();
-    return [
-      ...getPrototype(f, heritage, parent),
-      ...b.answeringProxies.kindChain(instr, parent, r, link(parent), f.admitted, CARRIER),
-    ];
-  };
+  const linkOf =
+    (read: Arm): Arm =>
+    (r) => {
+      const parent = f.fresh();
+      return [...read(parent), ...b.answeringProxies.kindChain(instr, parent, r, link(parent), f.admitted, CARRIER)];
+    };
+  const isConstructor = linkOf((r) => getPrototype(f, heritage, r));
   const notConstructor = throwing(f, "Class extends value is not a constructor or null", undefinedInto(f, instr));
   /** (#8693) A proxy has a [[Construct]] where its innermost target has one (§10.5.14). */
-  const liveProxy = (): Arm => (r) => f.abort(instr, "a class heritage that is a proxy of a constructor", r);
-  const proxyOfConstructor = unlessRevoked(b, instr, heritage, "get", liveProxy, CARRIER);
+  const proxyOfConstructor = linkOf((r) => {
+    const { instrs, get } = getNamedOf(b, heritage, "prototype", r);
+    return [...instrs, get];
+  });
   const ofProxy = whereBaseConstructs(b, instr, heritage, proxyOfConstructor, notConstructor);
   const evaluated = (kind: CarrierKind): Arm => {
     switch (kind) {
@@ -171,13 +174,18 @@ export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] 
 /** `__ir_super_construct_list(parent, object, newTarget, vector)`: {@link superConstruct} with a vector of arguments. */
 export function superConstructList(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const vector = instr.args[SUPER_FRAME]!;
-  return constructSuper(b, instr, { invoke: callWithVector(vector), list: (r) => [carried(vector, r)] });
+  return constructSuper(b, instr, withVector(vector));
 }
+
+const withVector = (vector: IrValueId): SuperArguments => ({
+  invoke: callWithVector(vector),
+  list: (r) => [carried(vector, r)],
+});
 
 /** The operands of a `super(…)` before its arguments: the parent, the new object and newTarget. */
 const SUPER_FRAME = 3;
 
-function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: SuperArguments): IrInstr[] {
+function constructSuper(b: ObjectStaticBuilders, instr: Call, given: SuperArguments): IrInstr[] {
   const f = b.functionOperations;
   const [parent, object, newTarget] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
   f.kinds.learn(instr.result!, f.objects);
@@ -210,30 +218,44 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
       : builtin;
     return whereSourceClosure(f, fn, constructOn(f, instr, fn, made, call.invoke, target), other);
   };
-  const constructed: Arm = (r) => {
-    if (!bindsFunctions(b.program)) return construct(parent, newTarget, object, { invoke, list })(r);
-    const [vector, same, made] = [f.fresh(), f.fresh(), f.fresh()];
-    const walk = unwrapBound(f, instr, parent, { call: { list: vector, newTarget } });
-    const args = walk.args!;
-    const unbound = { invoke: callWithVector(args.list), list: (s: IrValueId) => [carried(args.list, s)] };
-    return [
-      ...list(vector),
-      ...walk.instrs,
-      f.intrinsic(instr, "js.value.strict_eq", [args.newTarget, newTarget], same),
-      f.branch(
-        same,
-        (s) => [carried(object, s)],
-        ordinaryCreate(f, instr, (s) => getPrototype(f, args.newTarget, s), args.newTarget),
-        made,
-        CARRIER,
-      ),
-      ...construct(walk.target, args.newTarget, made, unbound)(r),
-    ];
-  };
+  const constructed =
+    (fn: IrValueId, call: SuperArguments): Arm =>
+    (r) => {
+      if (!bindsFunctions(b.program)) return construct(fn, newTarget, object, call)(r);
+      const [vector, same, made] = [f.fresh(), f.fresh(), f.fresh()];
+      const walk = unwrapBound(f, instr, fn, { call: { list: vector, newTarget } });
+      const args = walk.args!;
+      const unbound = withVector(args.list);
+      return [
+        ...call.list(vector),
+        ...walk.instrs,
+        f.intrinsic(instr, "js.value.strict_eq", [args.newTarget, newTarget], same),
+        f.branch(
+          same,
+          (s) => [carried(object, s)],
+          ordinaryCreate(f, instr, (s) => getPrototype(f, args.newTarget, s), args.newTarget),
+          made,
+          CARRIER,
+        ),
+        ...construct(walk.target, args.newTarget, made, unbound)(r),
+      ];
+    };
   const whereParent = b.program.objects.setsPrototypeOf ? whereConstructor : whereFunction;
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
-  const completed = completedConstruction(b, instr, constructed);
-  return whereParent(f, instr, parent, completed, notConstructor)(instr.result!);
+  const ofFunction = (fn: IrValueId): Arm =>
+    whereParent(f, instr, fn, completedConstruction(b, instr, constructed(fn, given)), notConstructor);
+  if (!mayBeProxy(b, parent)) return ofFunction(parent)(instr.result!);
+  const withList =
+    (then: (list: IrValueId) => Arm): Arm =>
+    (r) => {
+      const vector = f.fresh();
+      return [...given.list(vector), ...then(vector)(r)];
+    };
+  // `object` is new from newTarget's `prototype` already, which a target must not read again.
+  const forward: ListConstruct = (target, vector) => constructed(target, withVector(vector));
+  const ofProxy = (proxy: IrValueId): Arm =>
+    completedConstruction(b, instr, proxyConstruct(b, instr, proxy, withList, newTarget, notConstructor, forward));
+  return byProxy(b, instr, parent, ofProxy, ofFunction, CARRIER)(instr.result!);
 }
 
 /**
