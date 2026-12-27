@@ -32,7 +32,9 @@ const unsupported =
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   assert: unsupported("'assert'"),
   with: unsupported("'with'"),
+  try: unsupported("'try'"),
   delete: unsupported("'del'"),
+  nonlocal: unsupported("'nonlocal'"),
   declaration: unsupported("a declaration without a value"),
   function: (body, at, nested) => {
     if (body.owner || nested) refuse("a function inside of another statement is not supported", at);
@@ -139,7 +141,8 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     body.bound = undefined;
   },
-  raise: (body, { error, isWhole }) => {
+  raise: (body, { error, isWhole, ...at }) => {
+    if (!error) return refuse("'raise' without an exception is not supported", at);
     const { builder } = body;
     const raised = raisedError(body, error, isWhole);
     const { raise } = body.module;

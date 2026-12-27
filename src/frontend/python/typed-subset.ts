@@ -9,7 +9,8 @@ export const nameOf = (target: Expression): string =>
 
 export function requireTypedFunction(definition: FunctionDefinition): void {
   refuseDecorators(definition);
-  for (const { rest, standard, annotation, name, position } of definition.parameters) {
+  for (const { rest, only, standard, annotation, name, position } of definition.parameters) {
+    if (only) refuse(`a parameter that takes arguments only by ${only} is not supported`, { position });
     if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
     if (!annotation) refuse(`the parameter '${name}' needs a type`, { position });
     if (standard && !isConstant(standard))
@@ -19,6 +20,7 @@ export function requireTypedFunction(definition: FunctionDefinition): void {
 
 export function requireTypedClass(definition: ClassDefinition): void {
   refuseDecorators(definition);
+  if (definition.metaclass) refuse("a metaclass is not supported", definition.metaclass);
   const [base] = definition.bases ?? [];
   if (base) refuse("a class that extends another one is not supported", base);
   for (const statement of definition.body ?? []) requireMember(statement);

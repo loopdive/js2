@@ -9,13 +9,14 @@ import type {
   Declaration,
   Expression,
   FunctionDefinition,
+  Handler,
   Node,
   Parameter,
   Statement,
 } from "./syntax.js";
 import { tokenize } from "./tokens.js";
 
-const AUGMENTED = /^(?:[-+*/%@]|\*\*|\/\/)=$/;
+const AUGMENTED = /^(?:[-+*/%@|&^]|\*\*|\/\/|<<|>>)=$/;
 
 class StatementParser extends ExpressionParser {
   /** What a statement that starts with this keyword goes on with. The other statements start with an expression. */
@@ -25,7 +26,7 @@ class StatementParser extends ExpressionParser {
     if: (at) => this.conditional(at),
     while: (at) => ({
       kind: "while",
-      condition: this.expression(),
+      condition: this.named(),
       body: this.loopBody(),
       ...at,
     }),
@@ -46,12 +47,15 @@ class StatementParser extends ExpressionParser {
         value: this.endsLine() ? undefined : this.values(),
         ...at,
       }),
-    raise: (at) => this.simple({ kind: "raise", error: this.expression(), ...at }),
-    global: (at) => {
-      const names = [this.name()];
-      while (this.accept(",")) names.push(this.name());
-      return this.simple({ kind: "global", names, ...at });
+    raise: (at) => {
+      const error = this.endsLine() ? undefined : this.expression();
+      // The cause only shows in the report of an exception that ends the program, above its last line.
+      if (error && this.accept("from")) this.expression();
+      return this.simple({ kind: "raise", error, ...at });
     },
+    try: (at) => this.guarded(at),
+    global: (at) => this.outerNames("global", at),
+    nonlocal: (at) => this.outerNames("nonlocal", at),
     import: (at) => this.simple(this.importedModule(at)),
     assert: (at) => {
       const condition = this.expression();
@@ -91,6 +95,12 @@ class StatementParser extends ExpressionParser {
     return read({ position: token.position });
   }
 
+  private outerNames(kind: "global" | "nonlocal", at: Node): Statement {
+    const names = [this.name()];
+    while (this.accept(",")) names.push(this.name());
+    return this.simple({ kind, names, ...at });
+  }
+
   private decorated(): Statement {
     const { position } = this.token;
     const decorators: Expression[] = [];
@@ -105,6 +115,21 @@ class StatementParser extends ExpressionParser {
     do items.push({ context: this.expression(), target: this.accept("as") ? this.arithmetic(0) : undefined });
     while (this.accept(","));
     return { kind: "with", items, body: this.statements(), ...at };
+  }
+
+  private guarded(at: Node): Statement {
+    const body = this.statements();
+    const handlers: Handler[] = [];
+    for (let { position } = this.token; this.accept("except"); { position } = this.token) {
+      const type = this.at(":") ? undefined : this.expression();
+      handlers.push({ type, name: this.accept("as") ? this.name() : undefined, body: this.statements(), position });
+    }
+    const unnamed = handlers.find(({ type }, index) => !type && index + 1 < handlers.length);
+    if (unnamed) refuse("default 'except:' must be last", unnamed);
+    const otherwise = handlers.length && this.accept("else") ? this.statements() : [];
+    const last = this.accept("finally") ? this.statements() : [];
+    if (!handlers.length && !last.length) refuse("expected 'except' or 'finally' block", this.token);
+    return { kind: "try", body, handlers, otherwise, last, ...at };
   }
 
   private importedModule(at: Node): Statement {
@@ -155,15 +180,22 @@ class StatementParser extends ExpressionParser {
   }
 
   private assignment(): Statement {
-    const target = this.values();
+    const value = () => this.yielding(() => this.values());
+    const target = value();
     const { position } = target;
     const annotation = this.accept(":") ? this.annotation() : undefined;
     const { token } = this;
     if (this.accept("=")) {
-      const values = [this.values()];
-      while (this.accept("=")) values.push(this.values());
-      const value = values.pop()!;
-      return { kind: "assign", target, annotation, value, position, ...(values.length && { also: values }) };
+      const values = [value()];
+      while (this.accept("=")) values.push(value());
+      return {
+        kind: "assign",
+        target,
+        annotation,
+        value: values.pop()!,
+        position,
+        ...(values.length && { also: values }),
+      };
     }
     if (annotation) return { kind: "declaration", target, annotation, position };
     if (token.kind !== "operator" || !AUGMENTED.test(token.text))
@@ -174,7 +206,7 @@ class StatementParser extends ExpressionParser {
       kind: "augmented",
       target,
       operator,
-      value: this.values(),
+      value: value(),
       position,
     };
   }
@@ -208,7 +240,7 @@ class StatementParser extends ExpressionParser {
   }
 
   private conditional(at: Node): Statement {
-    const condition = this.expression();
+    const condition = this.named();
     const then = this.statements();
     const { position } = this.token;
     const otherwise = this.accept("elif")
@@ -226,15 +258,11 @@ class StatementParser extends ExpressionParser {
     if (className !== undefined && !this.atA("name"))
       refuse(`the method '${name}' needs a parameter for the instance`, at);
     let instance = className;
-    const parameters = this.listUntil(")", () => {
+    const parameters = this.parameters(")", () => {
       const parameter = instance === undefined ? this.parameter(true) : this.instance(instance);
       instance = undefined;
       return parameter;
     });
-    const repeated = parameters.find((one, index) => parameters.findIndex((other) => other.name === one.name) < index);
-    if (repeated) refuse(`duplicate argument '${repeated.name}' in function definition`, repeated);
-    const required = parameters.find(({ standard }, index) => !standard && parameters[index - 1]?.standard);
-    if (required) refuse("a parameter without a default follows one with a default", required);
     const returns = this.accept("->") ? this.annotation() : undefined;
     return {
       kind: "function",
@@ -246,18 +274,29 @@ class StatementParser extends ExpressionParser {
     };
   }
 
-  /** A method's first parameter, which has no annotation. */
+  /** A method's first parameter, which mostly has no annotation. */
   private instance(className: string): Parameter {
     const { position } = this.token;
     const name = this.name();
     const type: Annotation = { kind: "name", name: className, position };
+    if (this.accept(":")) return { name, annotation: this.annotation(), standard: undefined, position };
     if (!this.at(",") && !this.at(")")) refuse(`the parameter '${name}' stands for the instance alone`, { position });
     return { name, annotation: { kind: "quoted", type, position }, standard: undefined, position };
   }
 
   private classDefinition(at: Node): ClassDefinition {
     const name = this.name();
-    const bases = this.accept("(") ? this.listUntil(")", () => this.expression()) : [];
+    let metaclass: Expression | undefined;
+    const bases = !this.accept("(")
+      ? []
+      : this.listUntil(")", () => {
+          const base = this.expression();
+          if (!this.accept("=")) return [base];
+          if (base.kind !== "name" || base.name !== "metaclass")
+            refuse("only the keyword 'metaclass' is supported here", base);
+          metaclass = this.expression();
+          return [];
+        }).flat();
     const body = this.block(() => {
       const { position } = this.token;
       return this.accept("def") ? this.definition({ position }, name) : this.statement();
@@ -268,10 +307,27 @@ class StatementParser extends ExpressionParser {
         : [],
     );
     const methods = body.filter((statement): statement is FunctionDefinition => statement.kind === "function");
-    return { kind: "class", name, bases, fields, methods, body, ...at };
+    return { kind: "class", name, bases, ...(metaclass && { metaclass }), fields, methods, body, ...at };
   }
 
   protected override annotation(): Annotation {
+    const { position } = this.token;
+    return this.either(
+      () => {
+        const type = this.typedAnnotation();
+        if (![",", ")", "=", ":"].some((end) => this.at(end)) && !this.endsLine())
+          refuse("this type is not supported", { position });
+        return type;
+      },
+      (detail) => {
+        this.expression();
+        return { kind: "other", detail, position };
+      },
+    );
+  }
+
+  /** One that the typed translation takes. */
+  private typedAnnotation(): Annotation {
     const { position } = this.token;
     const type = this.annotatedType();
     if (!this.accept("|")) return type;
@@ -292,7 +348,7 @@ class StatementParser extends ExpressionParser {
     if (this.accept("None")) return { kind: "none", position };
     const name = this.name();
     if (!this.accept("[")) return { kind: "name", name, position };
-    const element = this.annotation();
+    const element = this.typedAnnotation();
     if (name !== "list" || !this.accept("]")) refuse(`the type '${name}[...]' is not supported`, { position });
     return { kind: "list", element, position };
   }

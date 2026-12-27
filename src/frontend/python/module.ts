@@ -162,6 +162,8 @@ export class PythonModule {
   /** `element`: what `T` stands for. */
   typeOf(annotation: Annotation, element?: ValueType): ValueType {
     switch (annotation.kind) {
+      case "other":
+        return refuse(annotation.detail, annotation);
       case "none":
         return refuse("None is no type of a value", annotation);
       case "quoted":
