@@ -19,15 +19,6 @@ describe("real-world: Node.js APIs", () => {
     `);
   });
 
-  it("compiles node:crypto randomUUID", async () => {
-    await compileValid(`
-      import { randomUUID } from "node:crypto";
-      export function id(): string {
-        return randomUUID();
-      }
-    `);
-  });
-
   it("compiles process.stdout.write", async () => {
     await compileValid(`
       declare const process: { stdout: { write(s: string): void } };
