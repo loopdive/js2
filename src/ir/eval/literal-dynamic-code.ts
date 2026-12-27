@@ -355,7 +355,7 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
     input.sourceFiles,
     input.entrySource,
     standalone && input.entrySourceGoal === "script",
-    standalone && input.entrySourceGoal !== undefined,
+    standalone,
   );
   return standalone ? { ...receipt, guardedSites: new Set() } : receipt;
 }
@@ -365,8 +365,8 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
  * whose text is the site's, no source occurs twice, and a site does only with candidate texts. Returns each related eval call's and function site's
  * source, every related source and the called ones among them (an eval's: its call site runs it), and each source's
  * dependency on the source of its site: the inventory orders a source after its dependencies, so that source
- * is planned and lowered before the texts it runs, whatever the names sort to. `rejectsInvalidTexts`: the goal of the
- * entry is known, so an invalid text throws its SyntaxError where it would run.
+ * is planned and lowered before the texts it runs, whatever the names sort to. `rejectsInvalidTexts`: an invalid
+ * text throws its SyntaxError where it would run.
  */
 export function verifyLiteralDynamicCodeSources(
   rows: readonly LiteralDynamicCodeSource[] | undefined,
@@ -440,7 +440,7 @@ export function verifyLiteralDynamicCodeSources(
     publishingEvalSources,
     ...declarationEvalSites(entry, sites, allowPublication),
     ...(rejectsInvalidTexts
-      ? syntaxErrorSites(entry, allowStringBindings)
+      ? syntaxErrorSites([entry, ...others], allowStringBindings)
       : { syntaxErrorEvalSites: new Set(), syntaxErrorFunctionSites: new Set() }),
     dependencies: new Map((rows ?? []).map(({ site, source }) => [source, [site.getSourceFile()]])),
   };
@@ -604,14 +604,14 @@ function literalFunctionSites(code: LiteralFunctionSiteSets): readonly FunctionS
 }
 
 /**
- * (#8134) The entry's eval sites whose literal text has a static SyntaxError (§19.2.1.1 steps 4-11): a parse failure
+ * (#8134) The eval sites of `files` whose literal text has a static SyntaxError (§19.2.1.1 steps 4-11): a parse failure
  * or an early error of the text, under the strictness and the caller capabilities a direct eval inherits. PerformEval
  * throws it before the text runs, so a site anywhere throws, and nothing of the text joins the program. A text with
  * an HTML-like comment is refused: its TypeScript parse is not the Script the spec parses. (#8141) The same for the
  * `Function` sites whose texts CreateDynamicFunction rejects (§20.2.1.1.1 steps 17-25), before it creates anything.
  */
 function syntaxErrorSites(
-  entry: ts.SourceFile,
+  files: readonly ts.SourceFile[],
   allowStringBindings: boolean,
 ): Pick<LiteralDynamicCodeReceipt, "syntaxErrorEvalSites" | "syntaxErrorFunctionSites"> {
   const evalSites = new Set<ts.CallExpression>();
@@ -628,7 +628,7 @@ function syntaxErrorSites(
       functionSites.add(node);
     ts.forEachChild(node, visit);
   };
-  if (entry.text.includes("eval") || entry.text.includes("Function")) visit(entry);
+  for (const file of files) if (/eval|Function/.test(file.text)) visit(file);
   return { syntaxErrorEvalSites: evalSites, syntaxErrorFunctionSites: functionSites };
 }
 

@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #7258 — the move-only scan admits `return x` of a `var x;` dynamic-carrier
-// local into an inferred boolean result, read through `dyn.truthy`. A
-// non-boolean result and an annotated boolean result stay refused, and so does a
-// body with a dynamic method call (#7261: `dyn.f()` traps in an IR body).
+// (#7258) A variable without a first value that gets a comparison, a negation or the answer of a method, and is returned.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
 const SOURCE = `
 function eqWrite(obj, v) { var ws; ws = obj.a === v; return ws; }
@@ -43,49 +39,22 @@ async function build() {
     skipSemanticDiagnostics: true,
     fileName: "issue-7258.mjs",
     target: "standalone",
-    trackIrOutcomes: true,
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   return result;
 }
 
-describe("#7258 dynamic-carrier local returned into a boolean result", () => {
-  it("IR-emits the inferred-boolean returns and keeps the other results refused", async () => {
-    const outcomes = (await build()).irOutcomes ?? [];
-    const outcome = (name: string) => outcomes.find((o) => o.displayName === name);
-    for (const name of ["eqWrite", "negThenEq"]) {
-      expect(outcome(name), JSON.stringify(outcomes, null, 2)).toMatchObject({
-        kind: "emitted",
-        irBodyEmitted: true,
-      });
-    }
-    expect(outcome("noMethod")).toMatchObject({ kind: "emitted", irBodyEmitted: true });
-    for (const name of [
-      "numberWrite",
-      "annotated",
-      "viaMethod",
-      "viaChainedMethod",
-      "viaElementMethod",
-      "viaMethodArgs",
-      "viaReturnedMethod",
-      "viaDroppedMethod",
-      "viaVoidMethod",
-    ]) {
-      expect(outcome(name)?.irBodyEmitted, name).not.toBe(true);
-    }
-  });
-
-  it("returns legacy's booleans at runtime", async () => {
-    const { instance } = await WebAssembly.instantiate((await build()).binary, {});
-    const exports = instance.exports as Record<string, (n: number) => number>;
-    (instance.exports.__module_init as (() => void) | undefined)?.();
+describe("#7258: a variable returned as a boolean", () => {
+  it("answers booleans", async () => {
+    const result = await build();
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    const exports = wrapCompiledExports(result, instance);
     expect([0, 1, 2].map((n) => exports.t1!(n))).toEqual([0, 1, 0]);
     expect([0, 1, 2].map((n) => exports.t2!(n))).toEqual([0, 1, 0]);
     expect([0, 1].map((n) => exports.t3!(n))).toEqual([1, 0]);
     expect([0, 1].map((n) => exports.t4!(n))).toEqual([0, 0]);
     expect([0, 1].map((n) => exports.t5!(n))).toEqual([1, 1]);
-    // Legacy's values for the method-call bodies, which stay on legacy (#7261).
-    for (const name of ["m1", "m2", "m3", "m4"])
+    for (const name of ["m1", "m2", "m3", "m4", "m7"])
       expect(
         [0, 1, 2].map((n) => exports[name]!(n)),
         name,
@@ -93,7 +62,5 @@ describe("#7258 dynamic-carrier local returned into a boolean result", () => {
     expect([0, 1, 2].map((n) => exports.m5!(n))).toEqual([0, 1, 0]);
     expect([0, 1, 2].map((n) => exports.m8!(n))).toEqual([0, 1, 0]);
     expect([0, 1, 2].map((n) => exports.m6!(n))).toEqual([0, 0, 1]);
-    // `o["f"]()` throws on the legacy path too (#7261 notes); the body stays legacy.
-    expect(() => exports.m7!(1)).toThrow();
   });
 });

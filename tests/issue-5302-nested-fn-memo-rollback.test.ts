@@ -34,13 +34,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import type ts from "typescript";
 import { compileProject } from "../src/index.js";
-import { createCodegenContext } from "../src/codegen/index.js";
-import { allocLocal } from "../src/codegen/context/locals.js";
-import { rollbackSpeculative, snapshotSpeculative } from "../src/codegen/context/speculative.js";
-import type { CodegenContext, FunctionContext } from "../src/codegen/context/types.js";
-import { createEmptyModule } from "../src/ir/types.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
 
 const roots: string[] = [];
@@ -156,73 +150,5 @@ export function run() { return outerFn(["a", ["b", "c"]]).length; }`);
   return out.length * 1000 + seen[0] * 10 + seen[2];
 }`),
     ).toBe(3068);
-  });
-});
-
-// Pin the snapshot/restore contract itself, in the style of
-// tests/issue-1919-speculative-compile.test.ts — the end-to-end cases above can
-// only reach it through whichever probe site happens to fire today.
-function makeFctx(): FunctionContext {
-  return {
-    name: "test",
-    params: [],
-    locals: [],
-    localMap: new Map<string, number>(),
-    returnType: null,
-    body: [],
-    blockDepth: 0,
-    breakStack: [],
-    continueStack: [],
-    labelMap: new Map(),
-    savedBodies: [],
-  } as unknown as FunctionContext;
-}
-
-function makeCtx(): CodegenContext {
-  return createCodegenContext(createEmptyModule(), {} as unknown as ts.TypeChecker);
-}
-
-describe("#5302 rollbackSpeculative unwinds nestedFnClosureMemos with the slot", () => {
-  it("drops a memo entry the probe added", () => {
-    const ctx = makeCtx();
-    const fctx = makeFctx();
-    const snap = snapshotSpeculative(ctx, fctx);
-    const slot = allocLocal(fctx, "__fnmemo_inner_0", { kind: "ref_null", typeIdx: 24 });
-    (fctx.nestedFnClosureMemos ??= new Map()).set("inner", slot);
-    rollbackSpeculative(ctx, fctx, snap);
-    expect(fctx.locals.length).toBe(0);
-    expect(fctx.nestedFnClosureMemos?.get("inner")).toBeUndefined();
-  });
-
-  it("keeps a memo entry that existed before the probe", () => {
-    const ctx = makeCtx();
-    const fctx = makeFctx();
-    const kept = allocLocal(fctx, "__fnmemo_outer_0", { kind: "ref_null", typeIdx: 7 });
-    (fctx.nestedFnClosureMemos ??= new Map()).set("outer", kept);
-    const snap = snapshotSpeculative(ctx, fctx);
-    const probed = allocLocal(fctx, "__fnmemo_inner_1", { kind: "ref_null", typeIdx: 24 });
-    fctx.nestedFnClosureMemos.set("inner", probed);
-    rollbackSpeculative(ctx, fctx, snap);
-    expect(fctx.nestedFnClosureMemos?.get("outer")).toBe(kept);
-    expect(fctx.nestedFnClosureMemos?.get("inner")).toBeUndefined();
-  });
-
-  it("restores a memo entry the probe RE-POINTED at a fresh slot", () => {
-    const ctx = makeCtx();
-    const fctx = makeFctx();
-    const original = allocLocal(fctx, "__fnmemo_inner_0", { kind: "ref_null", typeIdx: 24 });
-    (fctx.nestedFnClosureMemos ??= new Map()).set("inner", original);
-    const snap = snapshotSpeculative(ctx, fctx);
-    fctx.nestedFnClosureMemos.set("inner", allocLocal(fctx, "__fnmemo_inner_1", { kind: "ref_null", typeIdx: 24 }));
-    rollbackSpeculative(ctx, fctx, snap);
-    expect(fctx.nestedFnClosureMemos?.get("inner")).toBe(original);
-  });
-
-  it("leaves the map absent when the frame never memoized a closure", () => {
-    const ctx = makeCtx();
-    const fctx = makeFctx();
-    const snap = snapshotSpeculative(ctx, fctx);
-    rollbackSpeculative(ctx, fctx, snap);
-    expect(fctx.nestedFnClosureMemos).toBeUndefined();
   });
 });

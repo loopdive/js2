@@ -18,7 +18,7 @@ async function standaloneExports(source: string): Promise<Record<string, () => n
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const module = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  return new WebAssembly.Instance(module, {}).exports as unknown as Record<string, () => number>;
+  return new WebAssembly.Instance(module, result.importObject).exports as unknown as Record<string, () => number>;
 }
 
 describe("#6648 capture-result Array outputs", () => {

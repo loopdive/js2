@@ -18,6 +18,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const HOST_GEN_ITER_RE = /^(__gen_|__create_generator|__create_async_generator)/;
 
@@ -51,7 +52,7 @@ export function test(): number {
 }`;
     const { binary, imports } = await compileStandalone(src);
     expect(imports, "no __gen_* host import in standalone").toEqual([]);
-    const { instance } = await WebAssembly.instantiate(binary, {});
+    const { instance } = await instantiateOnWasi(binary);
     // 100 = (i1,j0,k0) · 210 = (i2,j1,k0) · 221 = (i2,j2,k1)
     expect((instance.exports as { test(): number }).test()).toBe(100210221);
   });
@@ -71,7 +72,7 @@ export function test(): number {
 }`;
     const { binary, imports } = await compileStandalone(src);
     expect(imports).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(binary, {});
+    const { instance } = await instantiateOnWasi(binary);
     expect((instance.exports as { test(): number }).test()).toBe(608);
   });
 
@@ -91,7 +92,7 @@ export function test(): number {
 }`;
     const { binary, imports } = await compileStandalone(src);
     expect(imports).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(binary, {});
+    const { instance } = await instantiateOnWasi(binary);
     expect((instance.exports as { test(): number }).test()).toBe(1);
   });
 });

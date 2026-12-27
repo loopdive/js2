@@ -339,7 +339,7 @@ export function functionTextsOf(
     }
     ts.forEachChild(node, visit);
   };
-  for (const file of files) if (/\bFunction\s*\(/.test(file.text)) visit(file);
+  for (const file of files) if (/\bFunction\b/.test(file.text)) visit(file);
   if (!dynamic.length) return texts;
   const samples = boundedSamples(observed);
   for (const site of dynamic) {

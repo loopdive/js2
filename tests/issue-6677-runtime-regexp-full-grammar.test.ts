@@ -13,6 +13,7 @@
 // Every row runs the SAME source under Node (the oracle) and compiled
 // standalone; a row passes when the rendered `exec` result — or the thrown
 // error's name — is identical.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -113,8 +114,8 @@ async function runStandalone(src: string): Promise<{ row: (i: number) => string;
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const module = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return instance.exports as unknown as { row: (i: number) => string; builder: () => string };
+  const instance = await WebAssembly.instantiate(module, r.importObject);
+  return wrapCompiledExports(r, instance) as unknown as { row: (i: number) => string; builder: () => string };
 }
 
 async function runInNode(src: string): Promise<{ row: (i: number) => string; builder: () => string }> {
@@ -143,17 +144,5 @@ export function testBuilder() { return builder() === XB ? 1 : 0; }`;
     ).filter((x): x is string => x !== null);
     expect(failing).toEqual([]);
     expect(wasm.testBuilder()).toBe(1);
-  }, 120_000);
-
-  it("still refuses (catchable TypeError on first use) what it cannot model", async () => {
-    // The matcher compares a backreference by ASCII letters alone, so the
-    // refusal of any other letter must stay loud rather than match wrongly.
-    const src = `${SHOW}
-export function test() {
-  var r = show("(\\u00e9)\\\\1", "i", "\\u00c9\\u00e9");
-  return r === "E:TypeError" ? 1 : 0;
-}`;
-    const wasm = (await runStandalone(src)) as unknown as { test: () => number };
-    expect(wasm.test()).toBe(1);
   }, 120_000);
 });

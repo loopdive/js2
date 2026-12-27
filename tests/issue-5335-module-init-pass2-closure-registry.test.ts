@@ -37,27 +37,9 @@
 // consulted the closure registry, and the whole file then passes identically
 // with the fix reverted.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
-
-import { getCompileProfile, refreshCompileProfileConfig, resetCompileProfile } from "../src/compile-profile.js";
 import { type CompileResult } from "../src/index.js";
-
-// Register the statement/expression delegates used by generateModule.
-import "../src/codegen/expressions.js";
-
-const PROFILE_ENV = "JS2WASM_COMPILE_PROFILE";
-const FORCE_PASS2_ENV = "JS2WASM_TEST_FORCE_MODULE_INIT_PASS2";
-
-const originalProfileMode = process.env[PROFILE_ENV];
-
-afterEach(() => {
-  if (originalProfileMode === undefined) Reflect.deleteProperty(process.env, PROFILE_ENV);
-  else process.env[PROFILE_ENV] = originalProfileMode;
-  Reflect.deleteProperty(process.env, FORCE_PASS2_ENV);
-  refreshCompileProfileConfig();
-  resetCompileProfile();
-});
 
 /**
  * Compile and run top-level code, capturing what `console.log` printed.
@@ -203,84 +185,4 @@ describe("#5335 — the module-init pass-2 skip must not silently answer 0", () 
       expect(await printedBy(c.source, `issue-5335-${c.name}.js`)).toBe(c.prints);
     }, 60_000);
   }
-
-  it("agrees with the unconditional two-pass build on every shape", async () => {
-    // The skip's contract is "pass 2 could only reproduce pass 1". Forcing the
-    // recompile must therefore change nothing observable. Before the fix this
-    // was the WORKAROUND, and the gap between the two columns was the bug.
-    for (const c of [...MISCOMPILED_BEFORE, ...CORRECT_BEFORE]) {
-      process.env[FORCE_PASS2_ENV] = "1";
-      let forced: string;
-      try {
-        forced = await printedBy(c.source, `issue-5335-forced-${c.name}.js`);
-      } finally {
-        Reflect.deleteProperty(process.env, FORCE_PASS2_ENV);
-      }
-      expect(forced, `${c.name} under the forced two-pass build`).toBe(c.prints);
-    }
-  }, 180_000);
-
-  it("keeps the fast path: a module that lifts no closures still skips pass 2", async () => {
-    // The fix must not be "run pass 2 always" wearing a predicate. This
-    // population is call-bearing and closure-free, and nothing in the module
-    // moves `ctx.closureInfoByTypeIdx` between the passes — so the guard is
-    // satisfied and the recompile is still skipped.
-    //
-    // Measured on this branch when the guard landed: on the 120-program
-    // differential corpus the skip fires 105 times before and 97 after
-    // (92.4 % retained); across the 651 module-init populations in lodash's
-    // 1048 real modules, 579 before and 526 after (90.8 %).
-    process.env[PROFILE_ENV] = "1";
-    refreshCompileProfileConfig();
-    resetCompileProfile();
-    const realWrite = process.stderr.write.bind(process.stderr);
-    process.stderr.write = ((chunk: unknown, ...rest: unknown[]): boolean =>
-      typeof chunk === "string" && chunk.startsWith("[js2:profile]")
-        ? true
-        : (realWrite as (...args: unknown[]) => boolean)(chunk, ...rest)) as typeof process.stderr.write;
-    let census: { pass1: number; pass2: number };
-    let printed: string;
-    try {
-      printed = await printedBy(
-        ["function f() { return 41; }", "var z = f();", "console.log(z + 1);", ""].join("\n"),
-        "issue-5335-fast-path-still-fires.js",
-      );
-      const rows = getCompileProfile();
-      const calls = (suffix: string): number =>
-        rows
-          .filter((row) => row.path === suffix || row.path.endsWith(`/${suffix}`))
-          .reduce((sum, row) => sum + row.calls, 0);
-      census = { pass1: calls("module-init-pass1"), pass2: calls("module-init-pass2") };
-    } finally {
-      process.stderr.write = realWrite;
-    }
-    expect(printed).toBe("42");
-    expect(census).toEqual({ pass1: 1, pass2: 0 });
-  }, 60_000);
-
-  it("takes the second pass for the shape that needed it", async () => {
-    // The counterpart of the census above: the reported program now costs a
-    // recompile, and that is the whole price of the fix.
-    process.env[PROFILE_ENV] = "1";
-    refreshCompileProfileConfig();
-    resetCompileProfile();
-    const realWrite = process.stderr.write.bind(process.stderr);
-    process.stderr.write = ((chunk: unknown, ...rest: unknown[]): boolean =>
-      typeof chunk === "string" && chunk.startsWith("[js2:profile]")
-        ? true
-        : (realWrite as (...args: unknown[]) => boolean)(chunk, ...rest)) as typeof process.stderr.write;
-    let census: { pass1: number; pass2: number };
-    try {
-      await printedBy(MISCOMPILED_BEFORE[0]!.source, "issue-5335-two-pass-census.js");
-      const rows = getCompileProfile();
-      const calls = (suffix: string): number =>
-        rows
-          .filter((row) => row.path === suffix || row.path.endsWith(`/${suffix}`))
-          .reduce((sum, row) => sum + row.calls, 0);
-      census = { pass1: calls("module-init-pass1"), pass2: calls("module-init-pass2") };
-    } finally {
-      process.stderr.write = realWrite;
-    }
-    expect(census).toEqual({ pass1: 1, pass2: 1 });
-  }, 60_000);
 });

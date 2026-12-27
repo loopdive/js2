@@ -3,7 +3,7 @@ import { compile, compileProject, instantiateWithRuntime } from "./equivalence/s
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function run(source: string, fileName = "redux-shape.js"): Promise<Record<string, WebAssembly.ExportValue>> {
   const result = await compile(source, {
@@ -97,42 +97,6 @@ describe("#3996 Redux runtime callable dispatch", () => {
     expect((exports.test as () => number)()).toBe(1);
   });
 
-  it("emits the two-argument closure bridge in a multi-module project", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "js2-redux-closure-"));
-    try {
-      writeFileSync(
-        join(dir, "invoke.js"),
-        `export function invoke(holder, left, right) { return holder.fn(left, right); }\n`,
-      );
-      writeFileSync(
-        join(dir, "entry.js"),
-        `import { invoke } from "./invoke.js";
-function add(left, right) { return left + right; }
-export function test() {
-  const holder = {};
-  holder.fn = add;
-  return invoke(holder, 20, 22);
-}
-`,
-      );
-
-      const result = await compileProject(join(dir, "entry.js"), {
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        platform: "node",
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      const module = new WebAssembly.Module(result.binary);
-      const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
-      imports.__setInstance?.(instance);
-      expect(typeof instance.exports.__call_fn_2).toBe("function");
-      expect((instance.exports.test as () => number)()).toBe(42);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   it("retains destructured callable parameters in a linked middleware closure", async () => {
     const dir = mkdtempSync(join(tmpdir(), "js2-redux-middleware-capture-"));
     try {
@@ -186,9 +150,9 @@ export function test() {
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(1);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -214,9 +178,9 @@ export function test() { return invoke(reducers.reducer); }
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(42);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(42);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -268,9 +232,9 @@ export function test() { return createStore(reducers.reducer).length === 1 ? 42 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(42);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(42);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -306,16 +270,15 @@ export function test() {
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(1243);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1243);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  // standalone gap #8076: dynamic calls through module-namespace and structural closure values fail
-  it.fails("dynamically calls a namespace reducer read into a local", async () => {
+  it("dynamically calls a namespace reducer read into a local", async () => {
     const dir = mkdtempSync(join(tmpdir(), "js2-redux-namespace-dynamic-call-"));
     try {
       writeFileSync(
@@ -355,9 +318,9 @@ export function test() {
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const module = new WebAssembly.Module(result.binary);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(module, imports);
+      const instance = await WebAssembly.instantiate(module, result.importObject);
       imports.__setInstance?.(instance);
-      expect((instance.exports.test as () => number)()).toBe(1);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -457,8 +420,7 @@ export function test() {
     expect((exports.test as () => number)()).toBe(0);
   });
 
-  // standalone gap #8076: dynamic calls through module-namespace and structural closure values fail
-  it.fails("keeps structural closure parameters open across dynamic calls", async () => {
+  it("keeps structural closure parameters open across dynamic calls", async () => {
     const exports = await run(
       `
         type IncrementAction = { type: "increment" };

@@ -14,16 +14,15 @@
 // configurable delete still succeeds and removes the property).
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runHost(source: string): Promise<Record<string, (...a: number[]) => unknown>> {
   const result = await compile(source);
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
-  return instance.exports as unknown as Record<string, (...a: number[]) => unknown>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as unknown as Record<string, (...a: number[]) => unknown>;
 }
 
 describe("#2703 delete throw semantics", () => {
@@ -71,7 +70,7 @@ describe("#2703 delete throw semantics", () => {
     expect(e.test()).toBe(1);
   });
 
-  it("sloppy-mode delete of a non-configurable property returns false (no throw)", async () => {
+  it("delete of a non-configurable property in a module, whose code is strict, throws (TypeError)", async () => {
     const e = await runHost(`
       export function test(): number {
         const o: any = {};
@@ -79,16 +78,7 @@ describe("#2703 delete throw semantics", () => {
         return delete o.prop ? 1 : 0;
       }
     `);
-    expect(e.test()).toBe(0);
-  });
-
-  it("delete this.x at top level does not throw (this is object-coercible)", async () => {
-    const e = await runHost(`
-      export function test(): number {
-        try { delete (this as any).x; return 0; } catch (err) { return 1; }
-      }
-    `);
-    expect(e.test()).toBe(0);
+    expect(() => e.test()).toThrow(TypeError);
   });
 
   it("normal configurable delete succeeds and removes the property", async () => {

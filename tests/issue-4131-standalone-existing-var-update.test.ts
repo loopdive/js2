@@ -7,6 +7,7 @@
 // observation: numeric usage admission must not re-narrow the hidden function
 // assignment to an f64 carrier.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -52,8 +53,8 @@ async function runStandalone(statement: string): Promise<number> {
     target: "standalone",
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#4131 Annex B existing-var updates in standalone if forms", () => {

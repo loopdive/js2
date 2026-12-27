@@ -7,6 +7,7 @@
 // `ReferenceError: require is not defined` (npm-compat: "uncaught Wasm-GC
 // exception (non-stringifiable payload)"). Standalone `process.env` is always
 // empty, so the resolver now folds that `if` to the arm the program takes.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,8 +67,8 @@ async function runStandalone(entry: string, define?: Record<string, string>): Pr
   expect(result.success, JSON.stringify(result.errors?.slice(0, 3))).toBe(true);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as Record<string, () => unknown>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => unknown>;
   exports.__module_init?.();
   return exports.probe!();
 }

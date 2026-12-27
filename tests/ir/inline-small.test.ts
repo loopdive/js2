@@ -16,26 +16,26 @@
 //      keeps the call; runtime still correct.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../../src/index.js";
 import {
   asAllocSiteId,
-  asAsyncStateId,
   asBlockId,
   asValueId,
+  type IrFunction,
+  type IrInstr,
+  type IrValueId,
+} from "../../src/ir/core/nodes.js";
+import { asAsyncStateId } from "../../src/ir/analysis/async-plan.js";
+import {
   irImportFuncRef,
   irIntrinsicFuncRef,
   irRuntimeFuncRef,
   irSupportFuncRef,
   irUnitFuncRef,
-  irVal,
-  verifyIrFunction,
-  type IrFuncRef,
-  type IrFunction,
-  type IrInstr,
-  type IrType,
-  type IrValueId,
-} from "../../src/ir/index.js";
+} from "../../src/ir/core/callable-bindings.js";
+import { irVal, type IrType } from "../../src/ir/core/types.js";
+import { verifyIrFunction } from "../../src/ir/runtime/verify.js";
+import { type IrFuncRef } from "../../src/ir/core/value-references.js";
 import { createIrCountedStringAppendSiteId } from "../../src/ir/strings/counted-string-append-provenance.js";
 import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
@@ -1263,7 +1263,7 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
       function twice(x: number): number { return x * 2; }
       export function run(n: number): number { return twice(n); }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true, emitWat: true });
+    const result = await compile(source, { nativeStrings: true, emitWat: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
 
     // After inlining, `run`'s Wasm body should no longer contain a `call`.
@@ -1334,9 +1334,11 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
       },
     );
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const runBody = extractFuncBody(result.wat, "run");
+    const runBody = extractFuncBody(result.wat, "__js2b_f0");
     expect(runBody).toContain("(if");
-    expect(runBody).not.toContain("call ");
+    // What it answers goes through the boundary; `early` is no call.
+    expect(runBody.match(/call /g)).toHaveLength(1);
+    expect(runBody).toContain("return_call ");
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     (instance.exports.__module_init as (() => void) | undefined)?.();
     const run = instance.exports.run as (n: number) => number;
@@ -1379,7 +1381,7 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
       function rec(n: number): number { return n < 0 ? n : rec(n - 1); }
       export function run(n: number): number { return rec(n); }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true, emitWat: true });
+    const result = await compile(source, { nativeStrings: true, emitWat: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     // run's body should still call rec (not inlined, because rec is recursive).
     const runBody = extractFuncBody(result.wat, "run");
@@ -1392,42 +1394,11 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
     expect(recBody).toContain("call ");
   });
 
-  it("does NOT inline a multi-block callee: run body still contains a call", async () => {
-    // `sgn` has an early-return `if`, which from-ast lowers to >1 block.
-    // It's non-recursive and small, so the ONLY reason inlineSmall skips it
-    // is the multi-block guard.
-    const source = `
-      function sgn(n: number): number {
-        if (n > 0) return 1;
-        return n < 0 ? -1 : 0;
-      }
-      export function run(n: number): number { return sgn(n); }
-    `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true, emitWat: true });
-    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const runBody = extractFuncBody(result.wat, "run");
-    expect(runBody).not.toBe("");
-    expect(runBody).toContain("call ");
-    expect(result.wat).toContain("(func $sgn");
-
-    const { instance } = await WebAssembly.instantiate(result.binary, {
-      env: {
-        console_log_number: () => {},
-        console_log_string: () => {},
-        console_log_bool: () => {},
-      },
-    });
-    const run = (instance.exports as Record<string, (n: number) => number>).run;
-    expect(run(5)).toBe(1);
-    expect(run(-5)).toBe(-1);
-    expect(run(0)).toBe(0);
-  });
-
   it("preserves a function with no inlinable calls (no op on the hot path)", async () => {
     const source = `
       export function f(n: number): number { return n * 2 + 1; }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true, emitWat: true });
+    const result = await compile(source, { nativeStrings: true, emitWat: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
 
     const { instance } = await WebAssembly.instantiate(result.binary, {

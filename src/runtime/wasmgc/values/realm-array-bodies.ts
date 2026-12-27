@@ -34,6 +34,8 @@ import {
   abortAtPartialReceivers,
   eachGlobalObjectKey,
   eachOwnKey,
+  type NamedOwnKeyReceiver,
+  namesBesideUnstored,
   type GlobalObjectNameOperands,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
@@ -168,6 +170,8 @@ export function buildOwnKeyListDefinition(
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
+    /** (#9787) Those whose names it knows beside the stored ones. */
+    readonly namedReceivers: readonly NamedOwnKeyReceiver[];
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
   } & GlobalObjectNameOperands,
 ): Definition {
@@ -223,7 +227,7 @@ export function buildOwnKeyListDefinition(
             ]),
           ]
         : []),
-      ...eachOwnKey(d, [get(0)], walked, listed()),
+      ...eachOwnKey(d, [get(0)], walked, listed(), namesBesideUnstored(d, d.namedReceivers, [get(0)], walked, append)),
       get(array),
     ],
   };

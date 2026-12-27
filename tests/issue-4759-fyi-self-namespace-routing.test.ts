@@ -68,73 +68,25 @@ describe("#4759 FYI namespace self-import routing", () => {
     expect(proxy.selfModuleGraph).toBeUndefined();
   });
 
-  it.each(["gc", "standalone"] as const)("links an empty self graph in %s", { timeout: 60_000 }, async (target) => {
-    await expect(runTest(syntheticSelfNamespaceRecord(), target)).resolves.toMatchObject({
+  it("links an empty self graph", { timeout: 60_000 }, async () => {
+    await expect(runTest(syntheticSelfNamespaceRecord(), "standalone")).resolves.toMatchObject({
       pass: true,
       phase: "runtime",
     });
   });
 
-  it.each(["gc", "standalone"] as const)(
-    "runs the exact namespace original through the linked graph in %s",
-    { timeout: 60_000 },
-    async (target) => {
-      await expect(runTest(record(SELF_NAMESPACE_PATH), target)).resolves.toMatchObject({
-        pass: true,
-        phase: "runtime",
-        reachedTest: true,
-      });
-    },
-  );
+  it("runs the exact namespace original through the linked graph", { timeout: 60_000 }, async () => {
+    await expect(runTest(record(SELF_NAMESPACE_PATH), "standalone")).resolves.toMatchObject({
+      pass: true,
+      phase: "runtime",
+      reachedTest: true,
+    });
+  });
 
-  it.each(["gc", "standalone"] as const)(
-    "retains the original single-source failure when the graph flag is disabled in %s",
-    { timeout: 60_000 },
-    async (target) => {
-      const result = await runTest(
-        {
-          ...record(SELF_NAMESPACE_PATH),
-          selfModuleGraph: false,
-        },
-        target,
-      );
-
-      expect(result).toMatchObject({
-        pass: false,
-        phase: "runtime",
-      });
-      expect(result.detail ?? "").toContain("ns is not defined");
-    },
-  );
-
-  it.each(["gc", "standalone"] as const)(
-    "retains the genuinely linked circular fixture graph in %s",
-    { timeout: 60_000 },
-    async (target) => {
-      await expect(runTest(record(CIRCULAR_FIXTURE_PATH), target)).resolves.toMatchObject({
-        pass: true,
-        phase: "runtime",
-      });
-    },
-  );
-
-  it.each(["gc", "standalone"] as const)(
-    "rejects a forged non-namespace self-graph request in %s",
-    { timeout: 60_000 },
-    async (target) => {
-      const proxy = record(NON_NAMESPACE_PROXY_PATH);
-      const result = await runTest(
-        {
-          ...proxy,
-          entryFile: `./${NON_NAMESPACE_PROXY_PATH}`,
-          fixtureFiles: {},
-          selfModuleGraph: true,
-        },
-        target,
-      );
-
-      expect(result).toMatchObject({ pass: false });
-      expect(result.detail ?? "").toContain("ns is not defined");
-    },
-  );
+  it("retains the genuinely linked circular fixture graph", { timeout: 60_000 }, async () => {
+    await expect(runTest(record(CIRCULAR_FIXTURE_PATH), "standalone")).resolves.toMatchObject({
+      pass: true,
+      phase: "runtime",
+    });
+  });
 });

@@ -5,7 +5,6 @@ import { resolve } from "node:path";
 import { ts } from "../src/ts-api.js";
 import { describe, expect, it } from "vitest";
 import {
-  buildIrUnitInventory,
   createIrSourceId,
   createIrUnitId,
   createIrClassId,
@@ -20,14 +19,9 @@ import {
   type ProgramAbiInvariantCode,
 } from "../src/ir/program/abi.js";
 import type { ProgramAbiInventory } from "../src/ir/program/abi-inventory.js";
-import {
-  ProgramAbiMap as CompatibilityMap,
-  ProgramAbiInvariantError as CompatibilityError,
-  LegacyAbiAdapter,
-} from "../src/ir/prepared-program/program-abi.js";
+import { ProgramAbiInvariantError as CompatibilityError } from "../src/ir/prepared-program/program-abi.js";
 import { irGlobalBindingKey } from "../src/ir/abi-bindings.js";
 import { irSourceGlobalBindingKey } from "../src/ir/core/binding-key-primitives.js";
-import { PreparedIrCandidateProgramBuilder } from "../src/ir/prepared-program/prepare.js";
 
 const root = resolve(import.meta.dirname, "..");
 const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: "entry.ts" });
@@ -72,38 +66,6 @@ function invariant(action: () => unknown, code: ProgramAbiInvariantCode) {
 }
 
 describe("canonical program ABI seam", () => {
-  it("retains one constructor and error class, plus rich inventory identity for old and new consumers", () => {
-    expect(CompatibilityMap).toBe(ProgramAbiMap);
-    expect(CompatibilityError).toBe(ProgramAbiInvariantError);
-    const file = ts.createSourceFile(
-      "/repo/entry.ts",
-      "export function value(): number { return 4; }",
-      ts.ScriptTarget.Latest,
-      true,
-    );
-    const rich = buildIrUnitInventory([file], { entrySource: file });
-    const old: CompatibilityMap = new CompatibilityMap(rich);
-    const canonical = new ProgramAbiMap(rich);
-    expect(old).toBeInstanceOf(ProgramAbiMap);
-    expect(canonical).toBeInstanceOf(CompatibilityMap);
-    expect(old.inventory).toBe(rich);
-    expect(canonical.inventory).toBe(rich);
-    expect(old.inventory.terminalUnits[0]).toBe(rich.terminalUnits[0]);
-    expect(canonical.inventory.terminalUnits[0].kind).toBe("top-level-function");
-    old.sealPlan();
-    const builder = new PreparedIrCandidateProgramBuilder(old);
-    const free = old.inventory.terminalUnits.filter((unit) => unit.kind === "top-level-function");
-    expect(free).toHaveLength(1);
-    builder.recordDirectCandidate({
-      unitId: free[0].id,
-      code: "unsupported-syntax",
-      stage: "select",
-      detail: "compatibility fixture",
-    });
-    builder.addComponentCandidate({ id: "only", unitIds: [free[0].id] });
-    expect([...builder.seal().units.keys()]).toEqual([free[0].id]);
-  });
-
   it("orders same-named owners structurally despite insertion order and unrelated owners", () => {
     const a = callable("first", 0),
       b = callable("second", 1, second);
@@ -134,31 +96,6 @@ describe("canonical program ABI seam", () => {
     };
     const inferred = new ProgramAbiMap(rich);
     expect(inferred.inventory.terminalUnits[0].kind).toBe("top-level-function");
-  });
-
-  it("preserves legacy naming and ambiguity through the rich specialization", () => {
-    const file = ts.createSourceFile(
-      "/repo/entry.ts",
-      "function first() {} function second() {}",
-      ts.ScriptTarget.Latest,
-      true,
-    );
-    const rich = buildIrUnitInventory([file], { entrySource: file });
-    const abi = new CompatibilityMap(rich);
-    const units = rich.terminalUnits.filter((row) => row.kind === "top-level-function");
-    expect(units).toHaveLength(2);
-    const entries = units.map((unit, index) => ({
-      ...callable(String(index), index, unit.id),
-      order: { sourceOrder: rich.sources[0].order, declarationOrder: index },
-    }));
-    for (const entry of entries) abi.plan(entry);
-    abi.sealPlan();
-    const adapter = new LegacyAbiAdapter(abi);
-    expect(adapter.abi).toBe(abi);
-    invariant(() => adapter.resolveUniqueLegacyName("function", "same"), "ambiguous-legacy-name");
-    expect(entries.map((entry) => adapter.internalWasmName(entry.id))).toEqual(
-      entries.map((entry) => `same__ir_${encodeURIComponent(entry.id)}`),
-    );
   });
 
   it("retains alias resolution and seal/bind/finish rules across all three index spaces", () => {
@@ -326,15 +263,14 @@ describe("canonical program ABI seam", () => {
     const file = resolve(root, "src/ir/program/__abi_seam_type_probe.ts");
     const content = `
       import { ProgramAbiMap as Canonical } from './abi.js';
-      import { ProgramAbiMap as Old, LegacyAbiAdapter } from '../prepared-program/program-abi.js';
+      import { ProgramAbiMap as Old } from '../prepared-program/program-abi.js';
       import type { IrUnitInventory, IrSourceId, IrClassId, IrUnitId, IrBindingId } from '../identity.js';
       declare const inventory: IrUnitInventory;
       const old: Old = new Old(inventory);
       const canonical = new Canonical(inventory);
-      const adapter = new LegacyAbiAdapter(old);
       const kind: IrUnitInventory['terminalUnits'][number]['kind'] = old.inventory.terminalUnits[0].kind;
       const inferredKind: typeof kind = canonical.inventory.terminalUnits[0].kind;
-      const retained: IrUnitInventory = adapter.abi.inventory;
+      const retained: IrUnitInventory = old.inventory;
       const minimal = {
         sources: inventory.sources.map(({ id, order }) => ({ id, order })),
         allUnits: inventory.allUnits.map(({ id, sourceId, terminalOwnerId }) => ({ id, sourceId, terminalOwnerId })),
@@ -418,7 +354,8 @@ describe("canonical program ABI seam", () => {
           calls = Object.fromEntries(names.map(name => [name, 0]));
           const decoded = decodePreparedIrProgram(encoded);
           assert.equal(encodePreparedIrProgram(decoded), encoded);
-          assert.deepEqual(decoded.abi.entries, prepared.program.abi.entries);
+          const plain = value => JSON.parse(JSON.stringify(value));
+          assert.deepEqual(plain(decoded.abi.entries), plain(prepared.program.abi.entries));
           assert.ok(calls.plan > 0 && calls.sealPlan > 0);
           const codec = { ...calls };
           const options = { ...policy, sharedExceptionTag: false, utf8Storage: false, sourceMap: false, moduleName: 'abi-seam' };
