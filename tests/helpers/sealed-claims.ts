@@ -387,7 +387,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (ts.isFunctionExpression(node) && contextAt(node))
         marks.push({ from: node.getStart(), to: node.end, open: "__check.made(", close: `${contextAt(node)})` });
     }
-    if (ts.isForInOrOfStatement(node) && turnsOf(node.statement).length > 0) {
+    if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && turnsOf(node.statement).length > 0) {
       const { statement } = node;
       const [{ variable }] = turnsOf(statement) as [TurnContext];
       const turn = `__check.turn(${nodes.length},${variable.name}${contextAt(node)})`;

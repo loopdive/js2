@@ -39,16 +39,10 @@
 //      (`extends Array { tag = 3 }` and `extends Uint8Array { tag = 3 }` trap
 //      identically today; `extends Object { tag = 3 }` silently yields NaN).
 //
-// So the refusal now covers ONLY property/accessor declarations. That is
-// deliberately asymmetric with the Array/TypedArray rungs, in the conservative
-// direction: a clean compile error beats the trap those rungs produce. The
-// terminal fix is to repair field storage for externref-backed subclasses across
-// the family, at which point this guard should be deleted for all rungs at once.
-//
 // This file pins: (1) the bare/identity shape now compiles host-free, instantiates
 // against an EMPTY import object, and answers `instanceof` correctly; (2) declared
-// methods and explicit constructors likewise; (3) a declared field/accessor is
-// still a clean CE with no leak and no invalid binary; (4) gc/host mode is
+// methods and explicit constructors likewise; (3) declared
+// fields and accessors likewise; (4) gc/host mode is
 // UNAFFECTED.
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
@@ -87,23 +81,6 @@ async function expectNativeCollectionSubclass(parent: string, body: string, expe
   expect(ex.test!(), `extends ${parent} instanceof answered incorrectly`).toBe(expected);
 }
 
-/** A declared accessor must still be a CLEAN refusal — no leak, no binary. */
-async function expectFieldRefusal(parent: string, body: string): Promise<void> {
-  const targs = TYPE_ARGS[parent as (typeof COLLECTIONS)[number]];
-  const src = `class Sub extends ${parent}${targs} { ${body} }
-    export function test(): number { return 0; }`;
-  const r = await compile(src, { target: "standalone" });
-  expect(r.success, `expected a clean refusal, but compile succeeded for extends ${parent}`).toBe(false);
-  const errs = r.errors.filter((e) => e.severity === "error").map((e) => e.message);
-  expect(
-    errs.some((m) => m.includes("#2620") || m.includes("#3972")),
-    `expected a #2620/#3972 refusal for extends ${parent}, got: ${errs.join(" | ")}`,
-  ).toBe(true);
-  // No env host-import leak survived into the (empty) binary.
-  const env = (r.imports ?? []).filter((i: { module?: string }) => i.module === "env");
-  expect(env.length, `extends ${parent} leaked env imports: ${env.map((i: any) => i.name).join(",")}`).toBe(0);
-}
-
 describe("#2620/#3972 standalone subclass of a native collection", () => {
   for (const parent of COLLECTIONS) {
     it(`standalone: bare 'class Sub extends ${parent} {}' compiles host-free and instantiates (was: env.__new_${parent} leak)`, async () => {
@@ -124,8 +101,8 @@ describe("#2620/#3972 standalone subclass of a native collection", () => {
       await expectNativeCollectionSubclass(parent, "tag: number = 3;", 1);
     });
 
-    it(`standalone: 'class Sub extends ${parent}' with a declared ACCESSOR is still a clean refusal`, async () => {
-      await expectFieldRefusal(parent, "get tag(): number { return 3; }");
+    it(`standalone: 'class Sub extends ${parent}' with a declared ACCESSOR compiles host-free`, async () => {
+      await expectNativeCollectionSubclass(parent, "get tag(): number { return 3; }", 1);
     });
   }
 

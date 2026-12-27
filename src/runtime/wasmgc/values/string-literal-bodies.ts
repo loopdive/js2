@@ -87,14 +87,21 @@ export function selectNativeStringLiteral(
   };
 }
 
+/**
+ * Literal bodies hold one instruction per code unit until the backend can store the text.
+ * Share the common byte values, including offsets and lengths, without retaining unbounded
+ * hashes or source text. A position, when needed, belongs to a copy (atPosition).
+ */
+const immutableI32 = (value: number) => Object.freeze({ op: "i32.const" as const, value });
+const literalBytes = Array.from({ length: 256 }, (_, value) => immutableI32(value));
+const literalI32 = (value: number) =>
+  value >= 0 && value < literalBytes.length ? literalBytes[value]! : immutableI32(value);
+
 /** Raw immutable-global initializer for an i16-backed native literal. */
 export function buildNativeWtf16LiteralInitializer(layout: NativeStringLayout, value: string): NeutralInstr[] {
-  const instrs: NeutralInstr[] = [
-    { op: "i32.const", value: value.length },
-    { op: "i32.const", value: 0 },
-  ];
+  const instrs: NeutralInstr[] = [literalI32(value.length), literalI32(0)];
   for (let index = 0; index < value.length; index++) {
-    instrs.push({ op: "i32.const", value: value.charCodeAt(index) });
+    instrs.push(literalI32(value.charCodeAt(index)));
   }
   instrs.push(
     { op: "sequence.new_fixed", type: layout.nativeStrDataTypeIdx, length: value.length },
@@ -118,8 +125,8 @@ export function wrapNativeWtf16String(
 ): NeutralInstr[] {
   if (layout.hashedStrTypeIdx < 0) return [{ op: "record.new", type: layout.nativeStrTypeIdx }];
   return [
-    { op: "i32.const", value: hash },
-    { op: "i32.const", value: 0 },
+    literalI32(hash),
+    literalI32(0),
     { op: "object.null" },
     { op: "object.null" },
     { op: "object.null" },
@@ -145,12 +152,8 @@ export function withPlaceForHash(
 /** Raw immutable-global initializer for an i8-backed UTF-8 literal. */
 function utf8StringLiteralInstrs(layout: NativeStringLayout, value: string): NeutralInstr[] {
   const bytes = utf8Encode(value);
-  const instrs: NeutralInstr[] = [
-    { op: "i32.const", value: value.length },
-    { op: "i32.const", value: bytes.length },
-    { op: "i32.const", value: 0 },
-  ];
-  for (const byte of bytes) instrs.push({ op: "i32.const", value: byte });
+  const instrs: NeutralInstr[] = [literalI32(value.length), literalI32(bytes.length), literalI32(0)];
+  for (const byte of bytes) instrs.push(literalBytes[byte]!);
   instrs.push(
     { op: "sequence.new_fixed", type: layout.utf8StrDataTypeIdx, length: bytes.length },
     { op: "record.new", type: layout.utf8StrTypeIdx },

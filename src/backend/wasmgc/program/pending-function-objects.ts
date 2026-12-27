@@ -9,7 +9,7 @@
  * the next read. The pass comes after every pass that knows an initializer by its body or a bag by its read.
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -32,6 +32,10 @@ import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { sharedFunctionMetadata } from "./function-metadata.js";
 import { freeName } from "./function-names.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+/** Where a function reads the bag of its closure, and where it initializes one. */
+const SITES = seek(["record.get", "call"]);
 
 type FunctionCode = Pick<WasmFunction<NeutralInstr>, "locals" | "body">;
 
@@ -111,16 +115,12 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
     op.op === "call" ? sites.get(physicalFunctionIndex(mod, op.funcIdx)) : undefined;
   for (const [index, fn] of mod.functions.entries()) {
     if (sites.has(index)) continue;
-    let reads = false,
-      initializes = false;
-    walkInstructionDag(fn.body, (op) => {
-      reads ||= isBagRead(op);
-      initializes ||= initializer(op) !== undefined;
-    });
-    if (!reads && !initializes) continue;
+    const rows = rowsOf(fn.body, SITES);
+    const reads = rows.some((row) => isBagRead(siteAt(row).op));
+    if (!reads && !rows.some((row) => initializer(siteAt(row).op))) continue;
     const { params } = table[fn.typeIdx]!.definition as FuncTypeDef;
     const load = reads ? bagReader(closureRoot, bag, pending, read, params.length + fn.locals.length) : undefined;
-    const rewrite = projectionRewriter((ops, child) => {
+    const rewrite = projectionRewriter(SITES, (ops, child) => {
       const out: NeutralInstr[] = [];
       for (const op of ops) {
         const site = initializer(op);
