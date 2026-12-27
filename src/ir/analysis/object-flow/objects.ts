@@ -2,6 +2,7 @@
 //
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
+import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
@@ -173,6 +174,7 @@ export interface Progress {
   readonly growth: Growth;
   readonly clock: Clock;
   readonly audit?: Audit;
+  readonly work?: AnalysisWork;
   readonly outside: { alsoIn(builtIn: AbstractObject): readonly AbstractObject[] };
 }
 
@@ -333,9 +335,11 @@ export class AbstractObject {
     return this.#shortest === Number.POSITIVE_INFINITY ? undefined : this.#shortest;
   }
 
-  define(accessor: Accessor, key: Key, fn: Known): void {
+  define(accessor: Accessor, key: Key, fn: Known, at: ts.Node): void {
     if (isNothing(fn)) return;
-    this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
+    const cell = this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "");
+    cell.add(fn);
+    this.progress.work?.defines(cell, fn, key, at);
   }
 
   /**

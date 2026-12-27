@@ -5,6 +5,7 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
+import type { AnalysisWork } from "./analysis-work.js";
 import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { Machine } from "./machine.js";
@@ -101,6 +102,8 @@ export class ProgramFlow implements Machine {
   readonly takenApart = new Cell(this.growth);
   /** How many calls it still follows; at none it gives up, and what it knows is not all there is. */
   callsLeft = Number.POSITIVE_INFINITY;
+  /** (#9974) Counts for a report. */
+  work?: AnalysisWork;
   readonly conversions = new Conversions(this);
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
@@ -118,12 +121,13 @@ export class ProgramFlow implements Machine {
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
+    refine: (node: ts.Node, value: Known) => Known,
     private readonly isScript: boolean,
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
     this.at = source;
-    this.outside = new Outside(this, source);
+    this.outside = new Outside(this, source, refine);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
 
@@ -243,7 +247,7 @@ export class ProgramFlow implements Machine {
     const runOn =
       (receiver: Known): Run =>
       (getter) =>
-        this.call(getter, self ?? receiver, { listed: [] }, at);
+        this.#runAccessor(getter, self ?? receiver, { listed: [] }, at);
     for (const each of this.#aboveOpen(of)) each.read(key, runOn(openPart(of)), found, NONE);
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
@@ -295,7 +299,7 @@ export class ProgramFlow implements Machine {
 
   /** `access`: the target, where the file's own code assigns to one. */
   store(into: Known, key: Key, value: Known, access?: ts.Node): void {
-    const runOn = (self: Known) => (setter: Known) => this.call(setter, self, { listed: [value] }, this.source);
+    const runOn = (self: Known) => (setter: Known) => this.#runAccessor(setter, self, { listed: [value] }, this.source);
     this.#put(into, key, value, runOn, access);
   }
 
@@ -326,8 +330,8 @@ export class ProgramFlow implements Machine {
   }
 
   /** The objects get an accessor. */
-  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known): void {
-    for (const object of this.outside.changed(into, key)) object.define(accessor, key, fn);
+  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void {
+    for (const object of this.outside.changed(into, key)) object.define(accessor, key, fn, at);
     // The language itself reads the properties of its own objects.
     if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
   }
@@ -405,6 +409,7 @@ export class ProgramFlow implements Machine {
   call(callee: Known, self: Known, args: Arguments, at: ts.Node, selfOutside = self): Known {
     if (this.callsLeft <= 0) return NONE;
     this.callsLeft -= callee.types.size;
+    this.work?.callsFrom(at, callee);
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
@@ -413,6 +418,11 @@ export class ProgramFlow implements Machine {
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));
     }
     return join(...results);
+  }
+
+  #runAccessor(accessor: Known, self: Known, args: Arguments, at: ts.Node): Known {
+    if (this.callsLeft > 0) this.work?.runs(accessor, at);
+    return this.call(accessor, self, args, at);
   }
 
   /** Each object that `of` can be runs the method it has itself. */

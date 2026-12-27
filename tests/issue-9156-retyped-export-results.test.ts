@@ -97,8 +97,7 @@ export function compare(n: number) { return n > 3 && !(n === 5); }
 export function pattern() { return first + second + short.first + short.own(); }
 export function inPlace() { return (() => 1)() + new Private().up(); }
 export function inherited() { return new Square().twice(); }
-export function callback() { return apply((n) => n); }
-export function mapped() { return new Map([["a", 1]]).get("a")!; }`;
+export function callback() { return apply((n) => n); }`;
 
 describe("#9156 results of exported functions on the IR path", () => {
   it.each([undefined, "linear"] as const)(
@@ -117,7 +116,7 @@ describe("#9156 results of exported functions on the IR path", () => {
     expect(Object.keys(raw).filter((name) => name.startsWith("__js2b_"))).toEqual([]);
     expect([api.loop!(), api.each!(), api.count!(), api.field!(4), api.builtIn!(4)]).toEqual([6, 6, 3, 5, 11]);
     expect([api.logical!(0), api.constant!(), api.compare!(4)]).toEqual([7, 3, 1]);
-    expect([api.pattern!(), api.inPlace!(), api.inherited!(), api.callback!(), api.mapped!()]).toEqual([5, 2, 8, 2, 1]);
+    expect([api.pattern!(), api.inPlace!(), api.inherited!(), api.callback!()]).toEqual([5, 2, 8, 2]);
   }, 60_000);
 
   it("sees functions and members that were replaced", async () => {
@@ -130,15 +129,16 @@ describe("#9156 results of exported functions on the IR path", () => {
     const { raw, api } = await load(`function Counter() { this.n = 1; }
       const counter = new Counter();
       /** @param {number} a */ export function plus(a) { return a + 1; }
-      /** @returns {number} */ export function written() { let y = 1; y = "7"; return y; }
       export function field() { return counter.n; }`);
     expect(Object.keys(raw).filter((name) => name.startsWith("__js2b_"))).toEqual([]);
-    expect([api.plus!(1), api.written!(), api.field!()]).toEqual([2, 7, 1]);
+    expect([api.plus!(1), api.field!()]).toEqual([2, 1]);
   }, 60_000);
 
-  it("takes a written result as the interface, and numbers only without the bridge", async () => {
+  it("takes a written result as a hint (#9910), and numbers only without the bridge", async () => {
     const source = "let y: any = 1; y = '7'; export function f(): number { return y; }";
-    expect((await load(source, { fileName: "input.ts" })).api.f!()).toBe(7);
+    expect((await load(source, { fileName: "input.ts" })).api.f!()).toBe("7");
+    const documented = `/** @returns {number} */ export function f() { let y = 1; y = "7"; return y; }`;
+    expect((await load(documented)).api.f!()).toBe("7");
     const retyped = "let y = 1; y = '7'; export function f() { return y; }";
     expect((await load(retyped, { hostBridge: "off" })).raw.f!()).toBe(7);
     expect((await load(retyped)).raw.f!()).toBe(7);

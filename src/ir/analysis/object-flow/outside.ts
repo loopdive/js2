@@ -42,6 +42,7 @@ import { CONVERSIONS } from "./conversions.js";
 import { Fact } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { handedTo, reachable, sharedPart } from "./provenance.js";
+import { isFunction } from "./source-index.js";
 
 const fromOutside = (at: ts.Node): Known => open(Reason.unseenCaller, at, From.given);
 
@@ -110,6 +111,7 @@ export class Outside {
   constructor(
     private readonly flow: ProgramFlow,
     private readonly source: ts.SourceFile,
+    private readonly refine: (node: ts.Node, value: Known) => Known,
   ) {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
@@ -314,10 +316,20 @@ export class Outside {
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
       else this.touch(result);
     });
-    runEach(this.#exported, ({ code }) =>
-      this.handOut(code!.call(UNDEFINED, { listed: [], more: this.anything }, this.source)),
+    runEach(this.#exported, (object) =>
+      this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.anything), this.source)),
     );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
+  }
+
+  /** What code outside the file passes to the function: values of the types that are proven for its parameters, or any. */
+  #argumentsFor({ origin: { at } }: AbstractObject, any: Known): Arguments {
+    const passed = (parameter: ts.ParameterDeclaration): Known => {
+      const value = this.refine(parameter.name, any);
+      const mayBeOmitted = parameter.questionToken ?? parameter.initializer ?? value.open;
+      return mayBeOmitted ? join(value, UNDEFINED) : value;
+    };
+    return { listed: typeof at === "object" && isFunction(at) ? at.parameters.map(passed) : [], more: any };
   }
 
   #runAccessors(object: AbstractObject): void {
@@ -341,7 +353,7 @@ export class Outside {
     const { code, origin } = object;
     if (!code) return;
     const any = this.given(fromOutside(typeof origin.at === "string" ? this.source : origin.at));
-    const args = { listed: [], more: any };
+    const args = this.#argumentsFor(object, any);
     const isConstructor = this.#isConstructor(object);
     if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
     if (isConstructor && !self.open) return;
