@@ -13,7 +13,7 @@ import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isImportBinding } from "../../modules/module-export-resolution.js";
 import { literalFieldName } from "../../objects/literal-field-name.js";
-import { isGlobalObject, isGlobalObjectName } from "./built-ins.js";
+import { isGlobalObject } from "./built-ins.js";
 import {
   add,
   arithmetic,
@@ -44,7 +44,7 @@ import { keysOfType, prototypeKeyIn, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
-import type { Audit } from "./audit.js";
+import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { Names } from "./names.js";
 import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
@@ -101,7 +101,7 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
-    this.flow = new ProgramFlow(entry, modules.sources, this.valueOf, keysAt, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);

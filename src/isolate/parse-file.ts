@@ -124,7 +124,7 @@ function declaredNames(name: TS.BindingName, kind: ParsedExport): [string, Parse
 }
 
 /** The most arguments that a call of a function without a fixed number of parameters can pass. */
-const MOST_ARGUMENTS = 8;
+export const MOST_ARGUMENTS = 8;
 
 function functionKind(node: TS.SignatureDeclaration): ParsedExport {
   const { asteriskToken } = node as TS.FunctionDeclaration;
