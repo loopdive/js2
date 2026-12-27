@@ -6,7 +6,7 @@ import { hasNodeGlobals, mayImportNodeModule, mayReadGlobal, type NodeImportOpti
 export async function withNodeModules<Program extends ProgramFiles>(
   program: Program,
   options: NodeImportOptions = {},
-): Promise<Program> {
+): Promise<Program & ProgramFiles> {
   const mayUse = mayImportNodeModule(program.files) || (hasNodeGlobals(options) && mayReadGlobal(program.files));
   if (!mayUse) return program;
   const { joinNodeModules } = await import("./module-files.js");
