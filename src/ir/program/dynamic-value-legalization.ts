@@ -862,16 +862,24 @@ export function legalizeDynamicGlobals<Global extends SourceGlobal>(
   globals: readonly Global[],
   storedBy: (global: Global) => IrUnitId | undefined,
 ): { readonly functions: readonly IrFunction[]; readonly globals: readonly Global[] } {
-  const dynamic = globals.filter((global) => global.binding.type.kind === "dynamic");
-  if (dynamic.length === 0) return { functions, globals };
+  if (!globals.some((global) => global.binding.type.kind === "dynamic")) return { functions, globals };
+  const byOwner = new Map<IrUnitId, Global[]>();
+  const legalized = globals.map((global) => {
+    if (global.binding.type.kind !== "dynamic") return global;
+    const owner = storedBy(global);
+    if (owner !== undefined) {
+      const owned = byOwner.get(owner);
+      if (owned) owned.push(global);
+      else byOwner.set(owner, [global]);
+    }
+    return { ...global, binding: { ...global.binding, type: CARRIER } };
+  });
   return {
     functions: functions.map((fn) => {
-      const owned = dynamic.filter((global) => storedBy(global) === fn.unitId);
-      return owned.length === 0 ? fn : storeUndefinedFirst(fn, owned);
+      const owned = byOwner.get(fn.unitId);
+      return owned ? storeUndefinedFirst(fn, owned) : fn;
     }),
-    globals: globals.map((global) =>
-      dynamic.includes(global) ? { ...global, binding: { ...global.binding, type: CARRIER } } : global,
-    ),
+    globals: legalized,
   };
 }
 

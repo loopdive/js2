@@ -1384,7 +1384,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const { sealedFacts, temporaryConstructions } = programObjectFacts(sourceFiles, input, moduleExports);
+    const { sealedFacts, ...unitFacts } = programObjectFacts(sourceFiles, input, moduleExports);
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
@@ -1539,7 +1539,7 @@ function prepareInitializedSources(
       globalByDeclaration,
       postStartupUnits,
       sealed,
-      temporaryConstructions,
+      ...unitFacts,
       moduleInitStatements,
       instantiatingUnit: instantiatingUnit(startup, identity, moduleExports),
       moduleExports,
@@ -1574,7 +1574,7 @@ function prepareInitializedSources(
       if (functions.some((fn) => fn.unitId === unit.id)) continue;
       const { lowered, functions: legalized } = lowerSourceUnit(units, unit);
       functions.push(...legalized);
-      appendLiftedSourceProvenance(lowered.liftedUnitProvenance, inventory, unit, derivedUnits);
+      appendLiftedSourceProvenance(lowered.liftedUnitProvenance, identity.unitByUnitId, unit, derivedUnits);
       if (derivedSourceRows !== undefined) appendSourceMapDerivedRows(derivedSourceRows, lowered, identity, unit);
     }
     // Asked of the lowered functions: the ToPrimitive lift below retargets calls into new function objects.
@@ -1591,7 +1591,7 @@ function prepareInitializedSources(
       const shared = liftSourceSharedFunctions(units, sharedFunctionOwner, functions, derivedUnits);
       functions.splice(0, functions.length, ...shared.functions);
       const owner = identity.terminalByUnitId.get(sharedFunctionOwner)!;
-      appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
+      appendLiftedSourceProvenance(shared.provenance, identity.unitByUnitId, owner, derivedUnits);
     }
     if (nativeDelay)
       validateNativePromiseDelaySourceLowering(
