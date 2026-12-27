@@ -8,16 +8,11 @@ import type { EmittedPreparedIrProgram } from "../ir/prepared-program/program.js
 import { type ProvenOperation, provenOperations } from "../ir/text/type-proofs.js";
 import { costOf, performanceReport, type PerformanceReport, type WasmFunction } from "../ir/text/performance-report.js";
 import { type SourceFunction, sourceFunctions } from "../ir/text/slow-spots.js";
-import type { SourcePlace } from "../ir/text/unknowns.js";
+import type { SourcePlace } from "../ir/text/source-place.js";
 import type { AnnotatedProgram } from "../ir/text/source-units.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
-import {
-  asWritten,
-  type UnknownsOfSources,
-  type UnknownsOfWork,
-  unknownsOfWork,
-  unknownsReport,
-} from "./program-unknowns.js";
+import { type UnknownsOfSources, type UnknownsOfWork, unknownsOfWork, unknownsReport } from "./program-unknowns.js";
+import { asWritten } from "./source-places.js";
 import { operationKeys } from "./typed-operations.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import type { ts } from "../ts-api.js";
