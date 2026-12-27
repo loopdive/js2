@@ -6,7 +6,7 @@ import { wrapCompiledExports } from "../src/runtime.js";
 const source = `
 class Parent {}
 class Child extends Parent {}
-class Present extends Parent { render() { return "ok"; } }
+class Present extends Parent { render() { return this instanceof Present ? "ok" : "wrong receiver"; } }
 
 function invoke(instance) {
   try { return instance.render(); }

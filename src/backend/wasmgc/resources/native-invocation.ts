@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { NOT_A_FUNCTION } from "../../../shared/contracts/dynamic-call-helpers.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { COMPARABLE_OBJECT } from "../../../wasm/model/neutral-instructions.js";
@@ -87,12 +88,13 @@ import {
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";
 
 /**
- * Only dynamic callees can reach the source-call TypeError. Use the same
- * wording as a bare call, keeping the internal accessor-only pack unchanged.
+ * A stored library and its callers reserve the same dispatchers, even
+ * when one side has no dynamic calls. Their bodies must refer to the
+ * same literal. Standalone accessor-only packs keep their own wording.
  */
 export function invocationFailureMessage(requirements: NativeInvocationRequirements | undefined): string {
-  return requirements?.uses.some((use) => use.dynamicCallee)
-    ? "called value is not a function"
+  return requirements?.source.demands.program.wholeRuntime || requirements?.uses.some((use) => use.dynamicCallee)
+    ? NOT_A_FUNCTION
     : "Value is not callable";
 }
 

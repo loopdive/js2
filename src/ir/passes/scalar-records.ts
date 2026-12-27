@@ -8,7 +8,7 @@
  * field the literal defines finds an own data property, so no prototype and no getter is asked.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
+import { calledIntrinsic, isKindQuestion, suspendsFunction } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -21,7 +21,7 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { KIND_QUESTIONS } from "../core/intrinsics.js";
+import { writeSlot } from "../core/statements.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 
 interface RecordLiteral {
@@ -137,10 +137,6 @@ function discardInitialization(creation: IrInstr, facts: FunctionFacts, rewrite:
   }
 }
 
-const isKindQuestion = (instr: IrInstr) =>
-  (instr.kind === "unary" && instr.op === "ref.is_null") ||
-  (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
-
 function recordUse(instr: IrInstr, holders: RecordLiteral["holders"], facts: FunctionFacts): RecordUse | undefined {
   if (isKindQuestion(instr)) return { kind: "question" };
   const feature = calledIntrinsic(instr);
@@ -185,7 +181,7 @@ class RecordRewrite {
       const value = (definition as IrInstrCall).args[2]!;
       fieldValue.set(key, value);
       const slotIndex = slotOf.get(key);
-      this.replacement.set(definition, slotIndex === undefined ? [] : [slotWrite(slotIndex, value)]);
+      this.replacement.set(definition, slotIndex === undefined ? [] : [writeSlot(slotIndex, value)]);
     }
     for (const [instr, use] of uses) {
       if (use.kind === "question") this.replacement.set(instr, [bitConst(instr, 0)]);
@@ -208,7 +204,7 @@ class RecordRewrite {
     } else {
       // [[Set]] of a writable own data property succeeds.
       const succeeded = instr.result === null ? [] : [bitConst(instr, 1)];
-      this.replacement.set(instr, [slotWrite(slotIndex, instr.args[2]!), ...succeeded]);
+      this.replacement.set(instr, [writeSlot(slotIndex, instr.args[2]!), ...succeeded]);
     }
   }
 
@@ -217,10 +213,6 @@ class RecordRewrite {
     this.slots.push({ index, name: key, type: { kind: "externref" } });
     return index;
   }
-}
-
-function slotWrite(slotIndex: number, value: IrValueId): IrInstr {
-  return { kind: "slot.write", slotIndex, value, result: null, resultType: null };
 }
 
 function bitConst(instr: IrInstr, value: number): IrInstr {

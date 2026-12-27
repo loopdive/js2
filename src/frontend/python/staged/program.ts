@@ -11,7 +11,7 @@ import { Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
 import { libraryWith } from "./libraries.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
-import { kernelModule, stagedModule } from "./support.js";
+import { type Accelerator, kernelModule, stagedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
@@ -31,7 +31,7 @@ export interface ResidualProgram {
   readonly callsKernels: boolean;
 }
 
-export function residualProgram(main: SourceFile, find: FindModule): ResidualProgram {
+export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
   const start = { position: { line: 1, column: 1 } };
@@ -52,6 +52,7 @@ export function residualProgram(main: SourceFile, find: FindModule): ResidualPro
     const parent = name.includes(".") ? importModule(name.slice(0, name.lastIndexOf(".")), at) : undefined;
     const library = libraryWith(name);
     if (library?.kernels) kernels.add(library.kernels);
+    if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
     if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
     const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
@@ -69,11 +70,15 @@ export function residualProgram(main: SourceFile, find: FindModule): ResidualPro
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
-    kernelModule(() => run, kernels),
+    kernelModule("kernel_", () => run, kernels),
+  );
+  modules.set(
+    "_webgpu",
+    kernelModule("webgpu_", () => run, kernels),
   );
   modules.set(
     "_staged",
-    stagedModule(() => run),
+    stagedModule(() => run, accelerator),
   );
   try {
     load("__main__", main, false, start);

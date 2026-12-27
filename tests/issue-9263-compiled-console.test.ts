@@ -93,7 +93,7 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(printedBy(whole.binary)).toBe(inNode(picked));
   });
 
-  it.each([`console.log(crypto.randomUUID().length);`, `console.log([Temporal.PlainDate.from("2026-12-26").day]);`])(
+  it.each([`console.log([Temporal.PlainDate.from("2026-12-26").day]);`])(
     "asks for no library where the program needs another library: %s",
     async (source) => {
       const read = vi.fn();

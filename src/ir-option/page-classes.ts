@@ -27,8 +27,9 @@ function knowInstances(member, object, name) {
 
 /**
  * For a program that uses prototypes. Each prototype of the page has one here, with its class and those of the known
- * members that are its own, so that a change to it reaches the objects of its class and no others. The last one,
- * `PageObject.prototype`, has them all: for objects without a class, and for members that an object has itself.
+ * members that are its own, so that a change to it reaches the objects of its class and no others. Programs that
+ * look up names at run time use the proxy for missing members. Other programs keep the accessors on the shared
+ * `PageObject.prototype` for objects without a class, and for members that an object has itself.
  */
 export const PROTOTYPES = {
   /** A class of the page's window is the same function at each read. */
@@ -40,7 +41,7 @@ export const PROTOTYPES = {
 `,
   toPage: `  if (value instanceof PageObject && value.${B}id === undefined) return pagePrototype(value);
 `,
-  helper: `
+  helper: (hasNames: boolean): string => `
 const classes = new Map();
 const prototypes = [];
 
@@ -54,7 +55,7 @@ function addPrototype(number) {
   const prototype = Object.create(prototypeOf(number, ""));
   prototypes[number] = prototype;
   const [className, methods, others] = askEmpty(${operation("members")}, number, "");
-  for (const name of methods) addMember(prototype, name, true);
+  for (const name of methods) addMember(prototype, name, true, number);
   for (const name of others) addMember(prototype, name, false);
   if (className !== "") {
     const value = method({ ${B}id: ${WINDOW} }, className);
@@ -64,9 +65,10 @@ function addPrototype(number) {
 }
 
 /** Some of the page's objects have a method under \`name\`, others a value. */
-function addMember(prototype, name, isMethod) {
-  const known = Object.getOwnPropertyDescriptor(PageObject.prototype, name);
-  if (known === undefined || name === "constructor") return;
+function addMember(prototype, name, isMethod, owner) {
+  if (name === "constructor") return;
+  const known = ${hasNames ? "memberOf(prototype, name, owner)" : "Object.getOwnPropertyDescriptor(PageObject.prototype, name)"};
+  if (known === undefined) return;
   const isOther = isMethod && known.get !== undefined;
   const member = isOther ? { value: methodNamed(name), writable: true, configurable: true } : known;
   Object.defineProperty(prototype, name, member);
