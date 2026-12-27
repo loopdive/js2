@@ -10,7 +10,7 @@
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { ConstantObjects } from "./constant-objects.js";
 import type { CreationOrder, LateSlot } from "./creation-order.js";
-import { type FreeIndices, LoaderModule } from "./loader-module.js";
+import { type FreeIndices, ModuleAdditions } from "../module-additions.js";
 import { OBJECT, repeat, setGlobal } from "./code.js";
 import { call, get, I32, i32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
 import { StreamReader } from "./stream-reader.js";
@@ -29,7 +29,7 @@ export interface Loaded {
 }
 
 export class ObjectLoader {
-  readonly module: LoaderModule;
+  readonly module: ModuleAdditions;
   /** The data that the start function reads. */
   readonly segments: readonly Uint8Array[];
   readonly start: number;
@@ -42,7 +42,7 @@ export class ObjectLoader {
 
   constructor(loaded: Loaded, free: FreeIndices) {
     this.#loaded = loaded;
-    this.module = new LoaderModule(free);
+    this.module = new ModuleAdditions(free);
     this.#reader = new StreamReader(this.module, loaded.types);
     const work = this.#work();
     const { stream, arrays } = this.#stream.segments();

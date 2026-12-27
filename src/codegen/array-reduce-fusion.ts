@@ -54,6 +54,7 @@
  *   - Read loop reads `arr.length` more than once or after the loop
  *   - Index variables shadow outer scopes in surprising ways
  */
+import { transform, visitEachChild } from "../type-checker.js";
 import { ts, forEachChild } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";
 
@@ -558,11 +559,11 @@ function replaceNode(root: ts.Expression, target: ts.Node, replacement: ts.Expre
   if (root === target) return replacement;
   // Hand-implemented for the small set of expression shapes that appear in
   // the read-loop body. ts.transform would also work but is heavier.
-  return ts.transform(root, [
+  return transform(root, [
     (transformContext) => {
       function visit(node: ts.Node): ts.Node {
         if (node === target) return replacement;
-        return ts.visitEachChild(node, visit, transformContext);
+        return visitEachChild(node, visit, transformContext);
       }
       return ((node: ts.Node) => visit(node)) as unknown as ts.Transformer<ts.Node>;
     },
@@ -576,7 +577,7 @@ function replaceNode(root: ts.Expression, target: ts.Node, replacement: ts.Expre
  */
 function alphaRename(expr: ts.Expression, renameMap: Record<string, string>): ts.Expression {
   if (Object.keys(renameMap).length === 0) return expr;
-  const result = ts.transform(expr, [
+  const result = transform(expr, [
     (transformContext) => {
       function visit(node: ts.Node): ts.Node {
         if (
@@ -587,7 +588,7 @@ function alphaRename(expr: ts.Expression, renameMap: Record<string, string>): ts
         ) {
           return ts.factory.createIdentifier(renameMap[node.text]!);
         }
-        return ts.visitEachChild(node, visit, transformContext);
+        return visitEachChild(node, visit, transformContext);
       }
       return ((node: ts.Node) => visit(node)) as unknown as ts.Transformer<ts.Node>;
     },

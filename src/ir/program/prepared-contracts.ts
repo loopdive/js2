@@ -51,6 +51,8 @@ export interface PreparedIrProgramProducerInput {
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
   readonly abi: PreparedComponentAbiLookup;
   readonly policy: RuntimeManifestPolicy;
+  /** `PreparedIrProgram.wholeRuntime`. */
+  readonly wholeRuntime?: true;
 }
 
 export type PreparedIrProgramFailure = IrPreparationFailure & {
