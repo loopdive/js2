@@ -19,6 +19,8 @@ import { prepareNumberFormatRuntimeSupport } from "../../frontend/builtins/prepa
 import { locatedFailure } from "../program/owner.js";
 import { buildChoices } from "../../shared/contracts/build-preference.js";
 import { readCallProfile, type CallTargetProfile } from "../../shared/contracts/prepared-call-profile.js";
+import { askedKeys } from "../realm/asked-keys.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
@@ -44,6 +46,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
         runtimePolicies: policies,
         controls,
         wholeRuntime: input.libraryRole && true,
+        askedKeys: askedKeys(input.sourceFiles, checkerOracleOf(input.checker)),
         ownsFunctions: true,
       },
       counters,
