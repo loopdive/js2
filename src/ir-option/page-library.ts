@@ -13,6 +13,7 @@ import {
   OPERATIONS,
   REPLY,
   SEND,
+  SHORT,
   START,
   TAG,
   TAGS,
@@ -399,40 +400,73 @@ let waiting = 0;
 
 /** What the next request says about the reply before it. */
 let lastReply = ${REPLY.none};
+let shortRequests = false;
 
 const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
 
+/** Zero asks the caller to use the ordinary stream. Preserve negative zero. */
+function shortValue(value) {
+  if (typeof value === "number") {
+    return (value >>> 0) === value && value < ${SHORT.text - 1} && 1 / value > 0 ? value + 1 : 0;
+  }
+  if (typeof value !== "string") return 0;
+  const known = sentTexts.get(value);
+  return known < ${SHORT.slot - SHORT.text} ? ${SHORT.text} + known : 0;
+}
+
+function shortHeader(operation, object, name) {
+  if (!shortRequests || lastReply !== ${REPLY.read} || typeof object !== "number" ||
+      object >= ${SHORT.objects} || (object >>> 0) !== object) return 0;
+  const member = sentTexts.get(name);
+  if (member === undefined || member >= ${SHORT.slot}) return 0;
+  return ${SHORT.start} - ${SHORT.object} * object - ${SHORT.operation} * operation - ${SHORT.member} * member;
+}
+
 /** Convert arguments before starting the request. Conversion can itself call the page. */
 function askEmpty(operation, object, name) {
+  const head = shortHeader(operation, object, name);
+  if (head) return fromPage(finishRequest(head));
   beginRequest(operation, object, name);
-  return fromPage(finishRequest());
+  return fromPage(finishRequest(${SEND}));
 }
 
 function askOne(operation, object, name, value) {
+  const head = shortHeader(operation, object, name);
+  const a = head && shortValue(value);
+  if (a) return fromPage(finishRequest(head - ${SHORT.slot} * a));
   beginRequest(operation, object, name);
   write(value);
-  return fromPage(finishRequest());
+  return fromPage(finishRequest(${SEND}));
 }
 
 function exchange(operation, object, name, values) {
+  const count = values.length;
+  if (count <= 2) {
+    const head = shortHeader(operation, object, name);
+    if (head) {
+      const a = count ? shortValue(values[0]) : 0;
+      const b = count === 2 ? shortValue(values[1]) : 0;
+      if ((!count || a) && (count !== 2 || b)) return finishRequest(head - ${SHORT.slot} * a - b);
+    }
+  }
   beginRequest(operation, object, name);
-  for (let index = 0; index < values.length; index++) write(values[index]);
-  return finishRequest();
+  for (let index = 0; index < count; index++) write(values[index]);
+  return finishRequest(${SEND});
 }
 
 function beginRequest(operation, object, name) {
   if (object === undefined) throw new TypeError("Illegal invocation");
   newTexts = undefined;
-  ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply));
+  shortRequests = ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply)) === ${SHORT.start};
   writeText(name);
 }
 
 /** Send the request and read the value of its reply, or throw it. */
-function finishRequest() {
-  const texts = newTexts;
+function finishRequest(end) {
+  const texts = end <= ${SHORT.start} ? undefined : newTexts;
   lastReply = ${REPLY.lost};
   waiting++;
-  const head = ${EXCHANGE_CALL}(${SEND});
+  const head = ${EXCHANGE_CALL}(+end);
   waiting--;
   // The page may have called the program, whose requests are over.
   lastReply = ${REPLY.lost};

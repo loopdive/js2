@@ -435,9 +435,7 @@ export class IncrementalProjectLanguageService {
     }
 
     const syntacticDiagnostics = program.getSyntacticDiagnostics();
-    const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
-      ? ([] as ts.Diagnostic[])
-      : getUserSemanticDiagnostics(program);
+    const semanticDiagnostics = getUserSemanticDiagnostics(program, analyzeOptions);
     const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
 
     return {

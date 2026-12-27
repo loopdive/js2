@@ -367,3 +367,192 @@ print(1 // 0)
 -->
 !ZeroDivisionError: integer division or modulo by zero
 ====
+def f(a, /, b, *, c, d=4): return (a, b, c, d)
+print(f(1, 2, c=3), f(1, b=2, c=3, d=5))
+g = lambda x, *, y=2: x + y
+print(g(1), g(1, y=5))
+def h(*args, sep="-", **rest): return (args, sep, rest)
+print(h(1, 2, sep="+", z=3))
+-->
+(1, 2, 3, 4) (1, 2, 3, 5)
+3 6
+((1, 2), '+', {'z': 3})
+
+====
+def f(a, /, b): pass
+f(a=1, b=2)
+-->
+!TypeError: f() got some positional-only arguments passed as keyword arguments: 'a'
+====
+def f(a, *, b, c): pass
+f(1)
+-->
+!TypeError: f() missing 2 required keyword-only arguments: 'b' and 'c'
+====
+def f(a, *, b=1): pass
+f(1, 2)
+-->
+!TypeError: f() takes 1 positional argument but 2 were given
+====
+print(5 | 2, 5 & 4, 5 ^ 1, 1 << 10, 1025 >> 3, ~5, -7 >> 1, True | False, True & 1, True ^ True, +True, +2.5)
+x = 6
+x |= 1
+x <<= 2
+x &= 24
+x ^= 3
+x >>= 1
+print(x, 1 | 2 == 3, 1 + 1 << 2, 7 & 3 | 8)
+-->
+7 4 4 1024 128 -6 -4 True 1 False 1 2.5
+13 True 8 11
+
+====
+class Flags:
+    def __init__(self, bits): self.bits = bits
+    def __or__(self, other): return Flags(self.bits | other.bits)
+    def __rand__(self, other): return other & self.bits
+    def __invert__(self): return Flags(~self.bits & 255)
+    def __pos__(self): return self
+    def __abs__(self): return self.bits
+    def __int__(self): return self.bits
+    def __float__(self): return self.bits / 2
+f = Flags(1) | Flags(4)
+f |= Flags(8)
+print(f.bits, 12 & f, (~f).bits, (+f).bits, abs(f), int(f), float(f))
+-->
+13 12 242 13 13 13 6.5
+
+====
+def f(n):
+    try:
+        if n == 0: return "zero"
+        if n == 1: raise ValueError("one")
+        if n == 2: [][5]
+        if n == 3: raise KeyError("three")
+        if n == 4: {}[(1, "k")]
+    except ValueError as e:
+        return f"value {e} {e.args} {e!r}"
+    except (IndexError, KeyError) as e:
+        return "lookup " + str(e) + " " + type(e).__name__
+    else:
+        return "else"
+    finally:
+        print("finally", n)
+for n in range(6): print(f(n))
+-->
+finally 0
+zero
+finally 1
+value one ('one',) ValueError('one')
+finally 2
+lookup list index out of range IndexError
+finally 3
+lookup 'three' KeyError
+finally 4
+lookup (1, 'k') KeyError
+finally 5
+else
+
+====
+class Mine(ValueError):
+    def __init__(self, code):
+        super().__init__(f"code {code}")
+        self.code = code
+class Other(Exception): pass
+try:
+    try:
+        raise Mine(3)
+    except TypeError:
+        print("no")
+except Exception as e:
+    print(e.code, e, isinstance(e, ValueError), isinstance(e, LookupError))
+try:
+    raise Other
+except Other as e:
+    print(repr(e), str(e) == "", e.args)
+try:
+    raise Other(1, "a")
+except Other as e:
+    print(repr(e), e)
+raise Mine(4)
+-->
+3 code 3 True False
+Other() True ()
+Other(1, 'a') (1, 'a')
+!Mine: code 4
+====
+try:
+    int("x")
+except ValueError as error:
+    print("again", error)
+    raise
+-->
+again invalid literal for int() with base 10: 'x'
+!ValueError: invalid literal for int() with base 10: 'x'
+====
+def f():
+    try:
+        1 / 0
+    except ZeroDivisionError as e:
+        raise RuntimeError("wrapped") from e
+try:
+    f()
+except RuntimeError as e:
+    print(e)
+try:
+    print(e)
+except NameError as e:
+    print(e)
+-->
+wrapped
+name 'e' is not defined
+
+====
+raise
+-->
+!RuntimeError: No active exception to reraise
+====
+def f():
+    for i in range(5):
+        try:
+            if i == 1: continue
+            if i == 3: break
+            print(i)
+        finally:
+            print("after", i)
+    try:
+        raise ValueError("x")
+    finally:
+        return i
+print(f())
+-->
+0
+after 0
+after 1
+2
+after 2
+after 3
+3
+
+====
+from typing import Optional, Callable
+def f(x: Optional[int], y: dict[str, list[int]] = None, z: "a b" = 1) -> tuple[int, ...]:
+    a: Callable[[int], int] = lambda v: v
+    return (x, a(2))
+print(f(1))
+-->
+(1, 2)
+
+====
+class E(Exception):
+    def __str__(self): return "own text"
+try:
+    raise E("other")
+except E as e:
+    print(e, e.args)
+raise E("other")
+
+-->
+own text ('other',)
+!E: own text
+====
