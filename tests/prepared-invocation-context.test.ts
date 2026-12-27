@@ -132,25 +132,19 @@ it("saves and restores nothing where no function reads the context", () => {
   expect(execute(base)).toEqual([4, 7, 4, 7]);
   expect(execute(changed)).toEqual(execute(base));
 });
-it("keeps a field that an export reads in its global, where no function called in the adapter reads the context", () => {
-  const observed = (fields: readonly number[]) => {
+it("gives an export that reads the context its start values, also where all of it is passed", () => {
+  for (const fields of [[], [0, 2]]) {
     const m = example();
     m.functions[0]!.body = [{ op: "local.get", index: 0 }];
     m.functions[3]!.body = [
       ...fields.flatMap((index): NeutralInstr[] => [{ op: "global.get", index }, { op: "drop" }]),
       { op: "global.get", index: 1 },
     ];
-    return m;
-  };
-  const count = observed([]);
-  const changed = liftInvocationContext(count);
-  const scope = JSON.stringify(changed.functions[2]!.body);
-  expect(scope).toMatch(/try_table/);
-  expect(scope.match(/"global.set","index":\d/g)?.every((write) => write.endsWith("1"))).toBe(true);
-  expect(execute(count)).toEqual([-1, 7, -1, 7]);
-  expect(execute(changed)).toEqual(execute(count));
-  const all = observed([0, 2]);
-  expect(liftInvocationContext(all)).toBe(all);
+    const changed = liftInvocationContext(m);
+    expect(JSON.stringify(changed.functions[2]!.body)).not.toMatch(/try|global/);
+    expect(execute(m)).toEqual([-1, 7, -1, 7]);
+    expect(execute(changed)).toEqual(execute(m));
+  }
 });
 it("keeps an unscoped publication visible to the next sibling call", () => {
   const base = example();
@@ -473,7 +467,7 @@ it("preserves a partial adapter's observable argument-count publication", () => 
   expect(liftInvocationContext(m)).toBe(m);
 });
 
-it("keeps context visible to a public reader after a trapping invocation", () => {
+it("gives a public reader the start value after a trapping invocation", () => {
   const m = example();
   m.exports[1]!.desc = { kind: "func", index: 0 };
   m.functions[1]!.body = [{ op: "unreachable" }];
@@ -482,8 +476,9 @@ it("keeps context visible to a public reader after a trapping invocation", () =>
     expect(() => (exp.scope as (arg: number) => number)(20)).toThrow(WebAssembly.RuntimeError);
     return (exp.read as (arg: number) => number)(0);
   };
+  // A trap restores nothing, so the ambient context outlives the call. An argument does not.
   expect(run(m)).toBe(20);
-  expect(run(liftInvocationContext(m))).toBe(20);
+  expect(run(liftInvocationContext(m))).toBe(0);
 });
 
 it("wraps an exported address-taken sibling with its original scalar type and alias", () => {

@@ -77,7 +77,7 @@ export function joinArrays(
   };
   for (const element of literal.elements) {
     if (ts.isOmittedExpression(element)) push(elements.hole);
-    else if (!ts.isSpreadElement(element)) push(() => elements.into(source.lower(element)));
+    else if (!ts.isSpreadElement(element)) push(() => elements.into(source.value(element)));
     else {
       const known = iterated(element.expression);
       const list = source.value(element.expression);

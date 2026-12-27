@@ -133,6 +133,11 @@ const JOINED: readonly Program[] = [
     "const a = ['x', null]; const b = [...a, p, undefined]; return all(b) + (b[2] === p);",
     ["['x', null]", "[...a, p, undefined]"],
   ],
+  [
+    "functions",
+    "const a = [(x) => x + 1]; let v = 3; for (const f of [...a, (x) => x * 2]) v = f(v); return v;",
+    ["[(x) => x + 1]", "[...a, (x) => x * 2]"],
+  ],
   ["null", "const a = p.x > 5 ? [1] : null; return thrown(() => [...a].length);", ["[1]", "[...a]"]],
   [
     "undefined later",
