@@ -39,7 +39,7 @@ import { keyOf, type LoopConstant, LoopConstants } from "./loop-constants.js";
 import { type Counters, type Form, LoopForms } from "./loop-forms.js";
 import { LoopReads } from "./loop-reads.js";
 import { isWrittenFirst, seesLoop } from "./loop-slots.js";
-import { calledBy, costOf, type NumberFunctions, onlyComputes, UNKNOWN_PASSES } from "./number-functions.js";
+import { costOf, mayBeInPass, type NumberFunctions, UNKNOWN_PASSES } from "./number-functions.js";
 import { type LoopRange, loopRangeOf, onlyCounts, REPEATABLE } from "./loop-range.js";
 import { type IrLoop, isIrLoop } from "./slot-ssa.js";
 
@@ -96,8 +96,8 @@ export function divisibleLoop(
 ): DivisibleLoop | undefined {
   const range = loopRangeOf(loop, facts);
   if (!range || range.step > GREATEST_STEP) return undefined;
-  const constants = new LoopConstants(loop, facts, types);
-  const reads = new LoopReads(loop, constants, facts);
+  const constants = new LoopConstants(loop, facts, types, costOfCall);
+  const reads = new LoopReads(loop, constants, facts, types);
   const passes = withoutInstructions(loop, reads.instructions);
   if (!onlyCounts(passes, range, REPEATABLE) || !onlyStoresElements(passes, costOfCall)) return undefined;
   if (!passesStartAfresh(loop, range, constants, facts)) return undefined;
@@ -124,14 +124,12 @@ function onlyStoresElements(loop: IrLoop, costOfCall: NumberFunctions): boolean 
     if (instr.kind === "labeled.block") labels.add(instr.label);
   });
   forEachInstrDeep(loop, (instr) => {
-    const callee = calledBy(instr);
+    allowed &&= mayBeInPass(instr, costOfCall);
     if (instr.kind === "br.label")
       allowed &&= labels.has(instr.label) || (instr.label === loop.loopLabel && instr.mode === "continue");
-    else if (isStore(instr)) {
-      stores = true;
-      allowed &&= instr.kind === "buffer.set" || instr.inBounds === true;
-    } else if (callee !== undefined) allowed &&= costOfCall(callee) !== undefined;
-    else allowed &&= instr.kind === "buffer.get" || onlyComputes(instr);
+    if (!isStore(instr)) return;
+    stores = true;
+    allowed &&= instr.kind === "buffer.set" || instr.inBounds === true;
   });
   return allowed && stores;
 }

@@ -42,7 +42,8 @@ and typed arrays, so nothing changes for the helpers.
 | What is the same in all passes, now also fields of such objects and choices between them | `src/ir/analysis/loop-constants.ts` |
 | Which reads can run in front, and what has to hold for that | new, `src/ir/analysis/loop-reads.ts` |
 | The loop without them is what has to be independent | `src/ir/analysis/divisible-loop.ts` |
-| Asks whether that holds, then runs the reads and hands over what they read | `src/ir/passes/divide-loops.ts` |
+| Asks whether that holds, then hands over what they read | `src/ir/passes/divide-loops.ts` |
+| Runs the reads, and what is computed from them, in front | new, `src/ir/passes/constants-in-front.ts` |
 | Takes all that the passes do not compute as parameters | `src/ir/passes/loop-passes-function.ts` |
 
 - **A loop writes no fields**, only variables and elements of typed arrays. So a field of an object that stays the same
@@ -52,17 +53,23 @@ and typed arrays, so nothing changes for the helpers.
   another class than the code expects. So the program asks for the class first, and runs the old loop if it is another one.
 - **`s instanceof Square ? s.side : s.k`**, the form of a getter that a subclass overrides, runs in front as a whole. The
   question is then whether `s` is one of the two classes.
+- **`s instanceof Scene ? s.k : …`** with something behind it that no pass may do, such as a read by name, counts as the
+  read. That is right because there are only two ways: the program asks for the class in front, or the choice stays in the
+  loop, which is not divided then (`isGuard`).
 - **An error that a pass would throw for what stays the same**, such as the one for reading a field of `undefined`, is a
   question too. If it is true, the old loop throws it in the right pass.
 
-Reused: the class tests of the IR (`class.instanceof`), the captures and questions of #9566. Removed: the separate way in
-which globals got into the passes; they are reads like others now.
+Reused: the class tests of the IR (`class.instanceof`), the captures and questions of #9566. What a pass may contain is one
+question now (`mayBeInPass`), for the loop and for the choices in it. Removed: the separate way in which globals got into
+the passes, as they are reads like others, and a second copy of the question whether a cast only changes the type
+(`isView`).
 
 ### Acceptance
 
 - The results of JavaScript, bit for bit, with and without helpers, also for objects of other classes and for `undefined`.
 - Same bytes with the option off.
-- Code quality: what may run in front of a loop is decided in one module; no second copy of the capture of values.
+- Code quality: a value counts as the same in all passes in one module, and what the program has to ask for that is
+  collected in one other; no second copy of the capture of values.
 
 ## Result
 
@@ -78,13 +85,29 @@ Measured 2026-12-27 on this branch: Node 25.9, four virtual cores, `optimize: 3`
 
 Checked:
 
-- 249 random programs with 1,992 functions, whose loops read fields, getters and methods of two classes, one below the
-  other, of objects in their fields, of a module variable and sometimes of `undefined` or an object of a third class. In
-  1,301 of the functions a loop was divided, and those ran again with a real helper. No wrong answer. Without the question
-  for the class, 7 of the first 17 programs stop with a trap.
+- RANDOM
 - The first of these programs found a crash of the compiler: a condition that lost a read inside it counted as computed
   outside the loop.
-- With the option off, none of the changed modules runs.
+- With the option off, none of the changed code runs, except `isView`, which is the old test under a name.
+
+### Review
+
+A fresh reader wrote about 75 programs and found, only with the option on:
+
+- **Wrong numbers, a lost error, and a loop divided whose passes store the same element.** All three came from
+  `lens instanceof Lens ? 1 : x * 3`, the form of a method that two classes have. It counted as a guard whose second arm
+  never runs, although a pass may well do that arm. A guard needs a second arm that no pass may do now.
+- **A compile time that doubled with each choice** that uses the one before in both arms: 58 s and 3.1 MB for 16 of them.
+  What both arms use is computed once, in front of the choice. 24 take as long as without the option now.
+- While repairing that: a choice with a variable written in its second arm could have lost the write.
+- Structure: copying what stays the same is a module of its own now; the question what a read needs has no side effects any
+  more; the classes are looked up where they are asked for; an error behind `else` counts, too.
+
+Each has a test. Neither the reader's random programs nor mine had found the first one. Mine do now: on the version before
+the repair, 2 of 42 programs give wrong numbers.
+
+Not followed: `divisible-loop.ts` keeps the loop with and without its reads. What is known about slots names the
+instructions of the old loop, so the proof has to walk through that one.
 
 ### Not covered
 
@@ -93,5 +116,7 @@ Checked:
 - Methods too large to inline. The functions that a pass may call take only numbers and arrays.
 - A bound that is a field with fractions somewhere (`new Scene(W - 1, H)`, whose field is no `int32` for the compiler): the
   counter stays an `f64`, and such loops are not divided.
+- A method that two classes have if both arms read fields and compute with the counter (`shape.distance(x, y)`). Each arm
+  asks for its own class, so the program never divides that loop.
 - An object in a field that only one of two classes has, read by a getter that the other one overrides.
 - Objects from arrays (`balls[i].x`), objects made in a pass, and fields that hold numbers or strings.

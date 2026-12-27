@@ -25,17 +25,15 @@ import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { typedArrayType } from "../core/number-buffers.js";
 import { irTypeEquals } from "../core/types.js";
 import {
-  collectUses,
   flatMapArray,
   type IrFunction,
   type IrInstr,
-  type IrInstrIf,
   type IrValueId,
   mapArray,
   mapNestedBuffers,
 } from "../core/nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
-import { renameDirectOperands } from "./inline-small.js";
+import { ConstantsInFront } from "./constants-in-front.js";
 import { type LoopPasses, loopPassesFunction } from "./loop-passes-function.js";
 import { type Computation, F64, NewValues } from "./new-values.js";
 
@@ -88,13 +86,13 @@ class LoopFront {
   readonly #loop: IrLoop;
   readonly #found: DivisibleLoop;
   readonly #values: NewValues;
-  readonly #definitions: SlotFacts["defs"];
+  readonly #constants: ConstantsInFront;
 
   constructor(loop: IrLoop, found: DivisibleLoop, values: NewValues, definitions: SlotFacts["defs"]) {
     this.#loop = loop;
     this.#found = found;
     this.#values = values;
-    this.#definitions = definitions;
+    this.#constants = new ConstantsInFront(loop, found.constants, definitions, values);
   }
 
   /** What stands in the place of the loop. */
@@ -114,8 +112,11 @@ class LoopFront {
 
   #holds(expected: Expected, out: IrInstr[]): IrValueId {
     const word = (computation: Computation): IrValueId => this.#values.word(computation, this.#loop, out);
-    if ("error" in expected) return word({ kind: "unary", op: "i32.eqz", rand: this.#valueOf(expected.error, out) });
-    const value = this.#valueOf(expected.object, out);
+    if ("condition" in expected) {
+      const rand = this.#constants.valueOf(expected.condition, out);
+      return expected.holds ? rand : word({ kind: "unary", op: "i32.eqz", rand });
+    }
+    const value = this.#constants.valueOf(expected.object, out);
     return expected.shapes
       .map((targetShape) =>
         this.#values.define({ kind: "class.instanceof", value, targetShape }, irBool(), this.#loop, out),
@@ -160,7 +161,7 @@ class LoopFront {
       wordOf(end),
       this.#values.constantWord(range.step, this.#loop, out),
       work,
-      ...captures.map((constant) => this.#valueOf(constant, out)),
+      ...captures.map((constant) => this.#constants.valueOf(constant, out)),
     ];
     return this.#values.word({ kind: "call", target: irUnitFuncRef(fn), args }, this.#loop, out);
   }
@@ -203,52 +204,13 @@ class LoopFront {
   }
 
   #numberOf(constant: LoopConstant, out: IrInstr[]): IrValueId {
-    const value = this.#valueOf(constant, out);
+    const value = this.#constants.valueOf(constant, out);
     if (irTypeEquals(constant.type, F64)) return value;
     return this.#values.number({ kind: "unary", op: "f64.convert_i32_s", rand: value }, this.#loop, out);
   }
 
   #arrayOf(array: LoopArray, out: IrInstr[]): IrValueId {
-    if (!isBuffer(array)) return this.#valueOf(array, out);
+    if (!isBuffer(array)) return this.#constants.valueOf(array, out);
     return this.#values.define({ kind: "buffer.value", buffer: array }, typedArrayType(array), this.#loop, out);
-  }
-
-  /** What stays the same in the loop, computed once more if only the loop computes it. */
-  #valueOf(constant: LoopConstant, out: IrInstr[]): IrValueId {
-    if (constant.slot !== undefined)
-      return this.#values.define({ kind: "slot.read", slotIndex: constant.slot }, constant.type, this.#loop, out);
-    return this.#computed(constant.value, new Map(), out);
-  }
-
-  /** `value` as it is in all passes, where `known` has what `out` computed before. */
-  #computed(value: IrValueId, known: Map<IrValueId, IrValueId>, out: IrInstr[]): IrValueId {
-    const { constants } = this.#found;
-    const def = this.#definitions.get(value);
-    if (!def || !constants.inside.has(def)) return value;
-    const before = known.get(value);
-    if (before !== undefined) return before;
-    // The object is known to be of the class that a guard asks for.
-    const result =
-      def.kind !== "if"
-        ? this.#repeated(def, known, out)
-        : constants.isGuard(def)
-          ? this.#computed(def.thenValue, known, out)
-          : this.#chosen(def, known, out);
-    known.set(value, result);
-    return result;
-  }
-
-  #repeated(instr: IrInstr, known: Map<IrValueId, IrValueId>, out: IrInstr[]): IrValueId {
-    const operands = new Map(collectUses(instr).map((operand) => [operand, this.#computed(operand, known, out)]));
-    return this.#values.define(renameDirectOperands(instr, operands), instr.resultType!, this.#loop, out);
-  }
-
-  #chosen(choice: IrInstrIf, known: Map<IrValueId, IrValueId>, out: IrInstr[]): IrValueId {
-    const cond = this.#computed(choice.cond, known, out);
-    const [then, otherwise]: [IrInstr[], IrInstr[]] = [[], []];
-    const thenValue = this.#computed(choice.thenValue, new Map(known), then);
-    const elseValue = this.#computed(choice.elseValue, new Map(known), otherwise);
-    const arms = { then, thenValue, else: otherwise, elseValue };
-    return this.#values.define({ kind: "if", cond, ...arms }, choice.resultType!, this.#loop, out);
   }
 }

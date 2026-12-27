@@ -8,10 +8,12 @@ import {
   type IrType,
   type IrValueId,
 } from "../core/nodes.js";
-import type { IrClassShape } from "../core/types.js";
+import { isInstanceViewed } from "../core/frame-forms.js";
+import { isView } from "../core/node-questions.js";
 import type { SlotFacts } from "./affine-index.js";
 import { REPEATABLE } from "./loop-range.js";
 import { slotsWrittenIn } from "./loop-slots.js";
+import { mayBeInPass, type NumberFunctions } from "./number-functions.js";
 import { type IrLoop, unguarded } from "./slot-ssa.js";
 import { neverFails } from "./speculation.js";
 
@@ -28,7 +30,10 @@ export type LoopConstant = { readonly type: IrType } & (
 export const keyOf = ({ value, slot }: LoopConstant): string =>
   value === undefined ? `slot ${slot}` : `value ${value}`;
 
-/** (#10010) What reads objects. It only fails for one of another class than expected, see `loop-reads.ts`. */
+/**
+ * (#10010) What reads objects. A cast fails for an object of another class, and a field is read behind one: `loop-reads.ts`
+ * has the program ask for the class before either runs in front of the loop.
+ */
 export const READS_OBJECTS: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
   "class.get",
   "class.instanceof",
@@ -48,50 +53,68 @@ export class LoopConstants {
   readonly written: ReadonlySet<number>;
   readonly #facts: SlotFacts;
   readonly #types: ReadonlyMap<IrValueId, IrType>;
+  readonly #costOfCall: NumberFunctions;
   readonly #stays = new Map<IrValueId, boolean>();
   readonly #reads = new Map<string, LoopConstant>();
-  #classes: ReadonlyMap<string, IrClassShape> | undefined;
 
-  constructor(loop: IrLoop, facts: SlotFacts, types: ReadonlyMap<IrValueId, IrType>) {
+  constructor(loop: IrLoop, facts: SlotFacts, types: ReadonlyMap<IrValueId, IrType>, costOfCall: NumberFunctions) {
     this.inside = instructionsOf(loop);
     this.written = slotsWrittenIn(loop);
     this.#facts = facts;
     this.#types = types;
+    this.#costOfCall = costOfCall;
   }
 
   /** What `value` is in all passes, if it is the same in them. */
   of(value: IrValueId): LoopConstant | undefined {
+    if (!this.staysTheSame(value)) return undefined;
+    const source = this.sourceOf(value);
+    const def = this.#facts.defs.get(source);
+    const type = this.#types.get(source)!;
+    if (def?.kind === "slot.read" && this.inside.has(def)) return { slot: def.slotIndex, type };
+    return this.#firstLike({ value: source, type }, def);
+  }
+
+  /** Where the loop has `value`, which stays the same, from: what a slot got before, or what a guard reads. */
+  sourceOf(value: IrValueId): IrValueId {
     const def = this.#facts.defs.get(value);
-    const type = this.#types.get(value)!;
-    if (def?.kind !== "slot.read" || !this.inside.has(def)) {
-      if (!this.staysTheSame(value)) return undefined;
-      const isGuard = def?.kind === "if" && this.inside.has(def) && this.isGuard(def);
-      return isGuard ? this.of(def.thenValue) : this.#firstLike({ value, type }, def);
-    }
-    if (!this.written.has(def.slotIndex)) return { slot: def.slotIndex, type };
-    const seen = unguarded(this.#facts.ssa.reaching.get(value)!);
-    return seen.kind === "write" ? this.of(seen.write.value) : undefined;
+    if (!def || !this.inside.has(def)) return value;
+    if (def.kind === "if" && this.isGuard(def)) return this.sourceOf(def.thenValue);
+    if (def.kind === "slot.read" && this.written.has(def.slotIndex)) return this.sourceOf(this.#storedBefore(value)!);
+    return value;
+  }
+
+  /** What the slot that `read` reads always got before, in the same pass. */
+  #storedBefore(read: IrValueId): IrValueId | undefined {
+    const seen = unguarded(this.#facts.ssa.reaching.get(read)!);
+    return seen.kind === "write" ? seen.write.value : undefined;
   }
 
   /** What `constant` is in all passes was read before, if it is a global, a field or the length of an array. */
   #firstLike(constant: LoopConstant, def: IrInstr | undefined): LoopConstant {
-    let read: string | undefined;
-    if (def?.kind === "global.get") read = def.target.binding.bindingId;
-    if (def?.kind === "vec.len") read = `length of ${keyOf(this.of(def.vec)!)}`;
-    if (def?.kind === "class.get")
-      read = `${def.fieldName} of ${keyOf(this.objectBehind(def.value))} as ${this.classOf(this.#types.get(def.value)!)?.classId}`;
-    if (read === undefined || !this.inside.has(def!)) return constant;
+    const read = def && this.inside.has(def) ? this.#nameOfRead(def) : undefined;
+    if (read === undefined) return constant;
     const first = this.#reads.get(read) ?? constant;
     this.#reads.set(read, first);
     return first;
+  }
+
+  /** Two reads with one name read the same. */
+  #nameOfRead(instr: IrInstr): string | undefined {
+    if (instr.kind === "global.get") return instr.target.binding.bindingId;
+    if (instr.kind === "vec.len") return `length of ${keyOf(this.of(instr.vec)!)}`;
+    if (instr.kind !== "class.get") return undefined;
+    // A subclass can have the field elsewhere, and only its own cast lets one read it there.
+    const type = this.#types.get(instr.value)!;
+    const seenAs = type.kind === "class" ? type.shape.classId : "";
+    return `${instr.fieldName} of ${keyOf(this.objectBehind(instr.value))} as ${seenAs}`;
   }
 
   /** What `value`, which stays the same, refers to, without the types that it is seen as on the way. */
   objectBehind(value: IrValueId): LoopConstant {
     const constant = this.of(value)!;
     const def = constant.value === undefined ? undefined : this.#facts.defs.get(constant.value);
-    const isView = def?.kind === "coerce.from_externref" || def?.kind === "coerce.to_externref";
-    return isView ? this.objectBehind(def.value) : constant;
+    return isView(def) ? this.objectBehind(def.value) : constant;
   }
 
   staysTheSame(value: IrValueId): boolean {
@@ -99,43 +122,49 @@ export class LoopConstants {
     if (!def || !this.inside.has(def)) return true;
     let stays = this.#stays.get(value);
     if (stays === undefined) {
-      if (def.kind === "slot.read") stays = !this.written.has(def.slotIndex);
-      else if (def.kind === "if")
-        stays = this.staysTheSame(def.cond) && this.#armStays(def.then) && this.#choiceStays(def);
-      else stays = this.#mayRunEarly(def) && collectUses(def).every((operand) => this.staysTheSame(operand));
+      stays = this.#repeats(value, def);
       this.#stays.set(value, stays);
     }
     return stays;
   }
 
-  #choiceStays(choice: IrInstrIf): boolean {
-    return this.staysTheSame(choice.thenValue) && (this.isGuard(choice) || this.staysTheSame(choice.elseValue));
+  #repeats(value: IrValueId, def: IrInstr): boolean {
+    if (def.kind === "if") return this.#choiceStays(def);
+    if (def.kind !== "slot.read") return this.#mayRunEarly(def) && collectUses(def).every(this.staysTheSame, this);
+    if (!this.written.has(def.slotIndex)) return true;
+    const stored = this.#storedBefore(value);
+    return stored !== undefined && this.staysTheSame(stored);
   }
 
-  readonly #armStays = (arm: readonly IrInstr[]): boolean =>
-    arm.every(({ result }) => result !== null && this.staysTheSame(result));
+  #choiceStays(choice: IrInstrIf): boolean {
+    const { cond, then, thenValue, else: otherwise, elseValue } = choice;
+    if (!this.staysTheSame(cond) || !this.#armStays(then, thenValue)) return false;
+    return this.isGuard(choice) || this.#armStays(otherwise, elseValue);
+  }
 
-  /** (#10010) `object instanceof Class ? read : …`, where the latter is nothing that may run in front of the loop. */
+  #armStays(arm: readonly IrInstr[], value: IrValueId): boolean {
+    return this.staysTheSame(value) && arm.every(({ result }) => result !== null && this.staysTheSame(result));
+  }
+
+  /**
+   * (#10010) `object instanceof Class ? read : …`, where the latter is nothing that a pass may do. It counts as the read:
+   * either the program asks for the class in front of the loop, or this stays in the loop, which is not divided then.
+   */
   isGuard({ cond, else: otherwise }: IrInstrIf): boolean {
-    return this.#facts.defs.get(cond)?.kind === "class.instanceof" && !this.#armStays(otherwise);
+    if (this.#facts.defs.get(cond)?.kind !== "class.instanceof") return false;
+    let isImpossible = false;
+    for (const instr of otherwise)
+      forEachInstrDeep(instr, (nested) => {
+        const stays = nested.result !== null && this.staysTheSame(nested.result);
+        isImpossible ||= !stays && !mayBeInPass(nested, this.#costOfCall);
+      });
+    return isImpossible;
   }
 
   /** On linear memory, where the threads are, an array that is null has some length too. Nobody but the passes uses it. */
   #mayRunEarly(instr: IrInstr): boolean {
-    if (instr.kind === "coerce.from_externref") return this.classOf(instr.resultType!) !== undefined;
+    if (instr.kind === "coerce.from_externref") return isInstanceViewed(instr.resultType!);
     if (READS_OBJECTS.has(instr.kind)) return true;
     return REPEATABLE.has(instr.kind) && (instr.kind === "vec.len" || neverFails(instr, this.#facts.defs));
-  }
-
-  /** The class whose instances a value of `type` refers to. */
-  classOf(type: IrType): IrClassShape | undefined {
-    if (type.kind === "class") return type.shape;
-    if (type.kind !== "val" || type.typeRef?.binding.kind !== "class") return undefined;
-    this.#classes ??= new Map(
-      [...this.#types.values()].flatMap((known) =>
-        known.kind === "class" ? [[known.shape.classId, known.shape]] : [],
-      ),
-    );
-    return this.#classes.get(type.typeRef.binding.classId);
   }
 }
