@@ -21,7 +21,9 @@ import {
 import { EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
 import { number, zero } from "./llvm-constants.js";
+import type { LlvmFunction } from "./llvm-definitions.js";
 import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
+import type { StableGlobalNames } from "./stable-names.js";
 import {
   LLVM_NUMBERS,
   MEMORY_OPERATIONS,
@@ -51,6 +53,7 @@ export interface ModuleNames {
   readonly convention: (type: number) => "fastcc" | "tailcc";
   /** With the `@` in front. */
   readonly functionName: (index: number) => string;
+  readonly globals: StableGlobalNames;
   /** Equal signatures have equal ids, from 1; a call through a table compares them. */
   readonly signatureId: (type: number) => number;
   /** The value of a global that never changes. */
@@ -97,8 +100,8 @@ export function parameters({ params }: Signature): string {
   return params.map((type, i) => `${LLVM_TYPES[type]} %p${i}`).join(", ");
 }
 
-export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): string {
-  return new FunctionTranslation(names, index, fn).text();
+export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): LlvmFunction {
+  return new FunctionTranslation(names, index, fn).translate();
 }
 
 class FunctionTranslation {
@@ -131,7 +134,7 @@ class FunctionTranslation {
     this.#usually = fn.usually;
   }
 
-  text(): string {
+  translate(): LlvmFunction {
     const { params, results } = this.#signature;
     this.#labels.push({
       kind: "function",
@@ -157,10 +160,10 @@ class FunctionTranslation {
     ]);
     const type = resultType(this.#signature);
     const unwind = this.#unwinds ? ["unwind:", `  ret ${type}${type === "void" ? "" : " zeroinitializer"}`] : [];
-    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters(this.#signature)}) nounwind {`;
-    return [head, "entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops, "}"].join(
-      "\n",
-    );
+    return {
+      head: `${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters(this.#signature)})`,
+      body: ["entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops].join("\n"),
+    };
   }
 
   // Values
@@ -640,12 +643,14 @@ class FunctionTranslation {
           this.#push(type, constant);
           return;
         }
-        this.#pushNew(type, `load ${LLVM_TYPES[type]}, ptr @g${index}`);
+        this.#pushNew(type, `load ${LLVM_TYPES[type]}, ptr ${this.#names.globals.usedBy(this.#index, index)}`);
         return;
       }
       case OP.global_set: {
         const index = this.#code.u32();
-        this.#emit(`store ${LLVM_TYPES[module.globals[index]!.type]} ${this.#pop()}, ptr @g${index}`);
+        this.#emit(
+          `store ${LLVM_TYPES[module.globals[index]!.type]} ${this.#pop()}, ptr ${this.#names.globals.usedBy(this.#index, index)}`,
+        );
         return;
       }
       case OP.table_get:

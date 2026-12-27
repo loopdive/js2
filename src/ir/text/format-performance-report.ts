@@ -2,6 +2,7 @@
 //
 // (#9476) A performance report as text for the terminal.
 
+import { formatUnknowns } from "./unknowns.js";
 import type { PerformanceReport, ReportedFunction, ReportedPlace, ReportedTotal } from "./performance-report.js";
 
 const FUNCTIONS = 20;
@@ -65,6 +66,10 @@ export function performanceSummary(report: PerformanceReport): string {
 }
 
 export function formatPerformanceReport(report: PerformanceReport): string {
+  return `${report.unknowns ? `${formatUnknowns(report.unknowns)}\n` : ""}${formatFunctions(report)}`;
+}
+
+function formatFunctions(report: PerformanceReport): string {
   if (slowCount(report) === 0) return `performance: ${performanceSummary(report)}\n`;
   const measured = isMeasured(report);
   const functions = report.functions.filter(({ time, placeCount }) => (measured ? time! > 0 : placeCount > 0));

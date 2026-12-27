@@ -2507,7 +2507,7 @@ function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
  * emit it natively in i32 (the enclosing bitwise op's own ToInt32 is then a
  * no-op, which is exactly the fast path `lower.ts` already recognises for two
  * i32-typed operands); otherwise nothing changes — plain f64 lowering, and
- * `lower.ts` applies its usual `emitJsToInt32`.
+ * `lower.ts` applies its usual `emitWasmInt32Coercion`.
  */
 function lowerBitwiseOperand(e: ts.Expression, parent: ts.BinaryExpression | null, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== e)
@@ -2643,7 +2643,7 @@ function lowerBitwiseAsI32(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   // `x | 0` / `x ^ 0` — OR/XOR with 0 is the identity on the ToInt32 bit
   // pattern, so when `x` is already i32-lowerable the operator disappears
   // entirely. (One level deeper than #3733's `lower.ts` fast path, which still
-  // had to run `emitJsToInt32` on `x`.)
+  // had to run `emitWasmInt32Coercion` on `x`.)
   const identityOperand = i32IdentityBitwiseOperand(expr);
   if (identityOperand !== null && isFusedI32Lowerable(identityOperand, cx)) {
     return lowerAsI32(identityOperand, cx, "wrap");
