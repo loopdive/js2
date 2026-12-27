@@ -8,7 +8,9 @@ import { FORMATS } from "./format-code.js";
 import { ITERABLES } from "./iterables.js";
 import { JSON_MODULE } from "./json-code.js";
 import { LISTS } from "./list-code.js";
+import { MATH } from "./math-code.js";
 import { parsePython } from "./parser.js";
+import { RANDOM } from "./random-code.js";
 import type { ExpressionOf, ImportedNames, Node, Statement } from "./syntax.js";
 import { SETS } from "./set-code.js";
 import { TEXTS } from "./text-code.js";
@@ -32,6 +34,12 @@ export const FORMATS_MODULE = "<formats>";
 /** The name of `list-code.ts`. */
 export const LISTS_MODULE = "<lists>";
 
+/** The name of `math-code.ts`. */
+export const MATH_MODULE = "<math>";
+
+/** The name of `random-code.ts`. */
+export const RANDOM_MODULE = "<random>";
+
 /** The name of `any-code.ts`. */
 export const ANY_MODULE = "<any>";
 
@@ -40,6 +48,8 @@ const OWN: ReadonlyMap<string, string> = new Map([
   [DICTIONARIES_MODULE, DICTIONARIES],
   [SETS_MODULE, SETS],
   [ANY_MODULE, ANY],
+  [RANDOM_MODULE, RANDOM],
+  [MATH_MODULE, MATH],
   [LISTS_MODULE, LISTS],
   [FORMATS_MODULE, FORMATS],
   [TEXTS_MODULE, TEXTS],

@@ -7,6 +7,7 @@ import { parsePython } from "../parser.js";
 import { PRELUDE } from "../prelude.js";
 import type { PythonCompileError } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { OBJECT, type ValueType } from "../types.js";
 import { OBJECT_PRELUDE } from "./prelude.js";
 
 /** Thrown where what was found out makes the rest of the translation useless. */
@@ -23,12 +24,17 @@ export class ObjectKnowledge {
   private isComplete = true;
   /** What came up last concerns more than the function that is being translated. */
   private reachesOthers = false;
-  /** The variables that hold objects, by the function they are in. */
-  private readonly variables = new Map<string, Set<string>>();
+  /** The variables that hold `INTEGER` or `OBJECT`, by the function they are in. */
+  private readonly variables = new Map<string, Map<string, ValueType>>();
   /** The parts of the text that work on objects, though they could have types, with what is against the types. */
   private readonly reasons = new Map<Node, PythonCompileError>();
   /** `Any` is any object: a value has come up that a type with some known ones cannot hold. */
   isAnyObject = false;
+  /** The versions of functions (`../versions.ts`) that return more than was found out at first. */
+  private readonly results = new Map<string, ValueType>();
+  /** The versions that did not work out, whose calls go to the one for objects. */
+  private readonly refused = new Set<string>();
+  private isDropped = false;
 
   /** Run `translate` until it learns nothing new. */
   settle<T>(translate: () => T): T {
@@ -61,16 +67,52 @@ export class ObjectKnowledge {
     this.isComplete = false;
   }
 
-  /** `scope`: the function, or `MODULE` for the variables that every function sees. */
-  variablesOf(scope: string): ReadonlySet<string> {
-    return this.variables.get(scope) ?? new Set();
+  /** No value of the program is an object after all: what needed one is typed by now. Whether that is new. */
+  drop(): boolean {
+    if (this.isDropped) return false;
+    this.isDropped = true;
+    this.isUsed = false;
+    this.isComplete = false;
+    return true;
   }
 
-  /** Whether that is new. */
-  addVariable(scope: string, name: string): boolean {
-    const names = this.variables.get(scope) ?? new Set();
-    if (names.has(name)) return false;
-    this.variables.set(scope, names.add(name));
+  /** What `version` returns, if that is more than its first translation says. */
+  resultOf(version: string): ValueType | undefined {
+    return this.results.get(version);
+  }
+
+  isRefused(version: string): boolean {
+    return this.refused.has(version);
+  }
+
+  /** Let `version` return values of `type`, which is `INTEGER` or `OBJECT`. */
+  widenResult(version: string, type: ValueType): never {
+    this.results.set(version, type);
+    return this.restart();
+  }
+
+  /** Let the version for objects take the calls of `version`, unless what is new by now can be what is against it. */
+  refuseVersion(version: string): never {
+    if (this.isComplete) this.refused.add(version);
+    return this.restart();
+  }
+
+  private restart(): never {
+    this.isComplete = false;
+    this.reachesOthers = true;
+    throw TRANSLATE_AGAIN;
+  }
+
+  /** `scope`: the function, or `MODULE` for the variables that every function sees. */
+  variablesOf(scope: string): ReadonlyMap<string, ValueType> {
+    return this.variables.get(scope) ?? new Map();
+  }
+
+  /** Let the variable hold values of `type`; an object can be an integer, too. Whether that is new. */
+  addVariable(scope: string, name: string, type: ValueType): boolean {
+    const known = this.variables.get(scope) ?? new Map<string, ValueType>();
+    if (known.get(name) === OBJECT || known.get(name) === type) return false;
+    this.variables.set(scope, known.set(name, type));
     this.isComplete = false;
     this.reachesOthers ||= scope === MODULE;
     return true;

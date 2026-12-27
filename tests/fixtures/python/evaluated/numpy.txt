@@ -1327,3 +1327,10 @@ b = np.arange(6.0); m = b[b > 10]; print(m.sum(), m.max())
 -->
 !ValueError: zero-size array to reduction operation maximum which has no identity
 ====
+import numpy as np
+b = np.arange(6); m = b[b > 1]; print(m.tolist(), m.reshape(-1, 2))
+-->
+[2, 3, 4, 5] [[2 3]
+ [4 5]]
+
+====

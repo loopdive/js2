@@ -43,6 +43,8 @@ export interface PreparedBenchmarkProgram {
   readonly entry: string;
   /** A package graph resolved on disk keeps its import edges (`keyedProjectGraph`): bare specifiers need them. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  /** Argument strings observed in a training run, never the result of a call. */
+  readonly observedFunctionTexts?: readonly (readonly string[])[];
 }
 
 /** One numeric export of a typed entry: its name and how many number parameters it takes. */
@@ -206,7 +208,11 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   };
   if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
   const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
-  return compileMulti({ ...program.files }, program.entry, { ...common, wholeProgram });
+  return compileMulti({ ...program.files }, program.entry, {
+    ...common,
+    wholeProgram,
+    ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
+  });
 }
 
 async function buildPrepared(

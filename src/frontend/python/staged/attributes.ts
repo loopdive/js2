@@ -16,6 +16,7 @@ import {
   NONE,
   type Super,
   str,
+  tuple,
   typeName,
   type Value,
 } from "./values.js";
@@ -47,6 +48,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "class": {
       if (name === "__name__") return str(object.name);
       if (name === "__qualname__") return str(object.qualifiedName);
+      if (name === "__mro__") return tuple(object.order);
+      if (name === "__dict__") return dictOf(object.cells);
       if (name === "__class__" && object.metaclass) return object.metaclass;
       const found = object.find(name);
       const { metaclass } = object;
