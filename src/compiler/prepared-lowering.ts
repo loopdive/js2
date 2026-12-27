@@ -26,8 +26,7 @@ import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
-import type { PhysicalModuleStorage } from "../wasm/physical/module-reservations.js";
-import { packModule, type PackedStorage, unpackModule } from "../wasm/physical/packed-code.js";
+import { packModule, type PackedStorage } from "../wasm/physical/packed-code.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
@@ -152,10 +151,7 @@ export function lowerPreparedProgram(
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return { module: toWasiCommand(gcProgram(unpacked(finish(passed))), hidesTime), started: false };
   const services = options.hostServices;
-  const module = finish(
-    passed,
-    services ? (program) => startModule(trappingOnServices(gcProgram(unpackModule(program)))) : startModule,
-  );
+  const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
   if (!services && !separate) return { module, started };
@@ -176,7 +172,7 @@ const MODERN_MODULE = new Uint8Array([
 ]);
 
 /** (#9024) A program that throws or traps does not start, and neither does any where the compiler has no WebAssembly. */
-const startModule = (module: PhysicalModuleStorage | PackedStorage): StartedModule | undefined => {
+const startModule = (module: PackedStorage): StartedModule | undefined => {
   if (typeof WebAssembly === "undefined") return undefined;
   const binary = emitBinary({ ...createEmptyModule(), ...module });
   try {

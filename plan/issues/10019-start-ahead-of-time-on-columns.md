@@ -39,4 +39,21 @@ globals. For Acorn the start takes 0.8 to 0.9 s of 24 s, of which the engine nee
 - `PackedCode` gets what this needs: `copy`, `walk`, `keepOnly`, `prepend`, `instruction`.
 - Acceptance: same bytes in both backends, and the start takes less time. Quality: one version of each step.
 
-RESULT
+## Result (2026-12-27)
+
+Acorn on Node 24, four cores with other work on them, three pairs of builds in turn, in ms:
+
+| Part | Instruction objects | Columns |
+| --- | --- | --- |
+| Writing the columns | part of the long texts | 90, 131, 101 |
+| Start ahead of time | 715, 767, 951 | 472, 653, 612 |
+| Long texts | 143, 90, 117 | 12, 13, 15 |
+| Sum | 858, 857, 1068 | 574, 797, 728 |
+
+So the mean is 0.93 before and 0.70 s now. The whole build takes 26 to 32 s here and scatters more than that.
+
+With host services the start's columns went through instruction objects once more; `trappingOnServices` works on columns,
+too, so this detour is gone.
+
+Same bytes: Acorn, the 805 programs of `scripts/prepared-byte-identity.mts`, and 28 builds for linear memory and with
+host services, with and without a source map, which is the same, too.

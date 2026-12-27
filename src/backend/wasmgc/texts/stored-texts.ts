@@ -10,7 +10,7 @@
 
 import { call, get, I32, op, when } from "../../../wasm/model/instruction-builders.js";
 import { opNumber } from "../../../wasm/physical/operation-numbers.js";
-import type { Packed, PackedFunction } from "../../../wasm/physical/packed-code.js";
+import { type Packed, type PackedFunction, packFunction } from "../../../wasm/physical/packed-code.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -109,7 +109,7 @@ class StoredTexts<M extends ProgramModule> {
     );
     this.#rewriteCode(literals, makers, keepsText);
     const { code } = module;
-    const pack = ({ body, ...fn }: WasmFunction): PackedFunction => ({ ...fn, list: code.pack(body) });
+    const pack = (fn: WasmFunction): PackedFunction => packFunction(code, fn);
     const imported = importCount(module, "func");
     const functions = module.functions.map((fn, index) => {
       const text = makers.get(imported + index);

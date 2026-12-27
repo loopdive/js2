@@ -5,7 +5,7 @@
 
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmExport } from "../../../wasm/model/module-records.js";
-import type { PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import { type PackedFunction, packFunction, type PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { ObjectTypes } from "./object-types.js";
 
@@ -25,7 +25,10 @@ export const isPacked = ({ kind }: ValType): boolean => kind === "i8" || kind ==
 const globalReader = (index: number): string => `global ${index}`;
 const functionExport = (index: number): string => `function ${index}`;
 
-/** `module`, whose code this may add to, with functions that read its objects and globals, and with only what {@link stateReader} needs exported. */
+/**
+ * `module` with functions that read its objects and globals, and with only what {@link stateReader} needs exported.
+ * Their code joins that of `module`.
+ */
 export function withStateReaders(module: PackedStorage, objects: ObjectTypes): PackedStorage {
   const firstType = indexPhysicalTypes(module.types).entries.length;
   const types: FuncTypeDef[] = [];
@@ -36,13 +39,9 @@ export function withStateReaders(module: PackedStorage, objects: ObjectTypes): P
   }));
   const add = (name: string, params: ValType[], result: ValType, body: Instr[]): void => {
     exports.push({ name, desc: { kind: "func", index: module.functions.length + functions.length } });
-    functions.push({
-      name,
-      typeIdx: firstType + types.length,
-      locals: [],
-      list: module.code.pack(body),
-      exported: true,
-    });
+    functions.push(
+      packFunction(module.code, { name, typeIdx: firstType + types.length, locals: [], body, exported: true }),
+    );
     types.push({ kind: "func", params, results: [result] });
   };
   const addForValue = (name: string, params: ValType[], type: ValType, read: Instr[]): void =>

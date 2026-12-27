@@ -7,7 +7,7 @@
 // `code-columns.ts` only describes object operations that stay instruction objects, for the passes before. This is the
 // code itself: it takes over those passes one by one, from the last to the first (#9963).
 
-import { claimWords, withRoomFor } from "../../shared/contracts/word-memory.js";
+import { claimWords, withRoomFor, withRows } from "../../shared/contracts/word-memory.js";
 import { isStructured, type Operand, operandsOf } from "../model/instruction-operands.js";
 import { replaceChildren, walkChildren } from "../model/instruction-walk.js";
 import { type Instr, SOURCE_POS, type SourcePos } from "../model/instructions.js";
@@ -78,7 +78,7 @@ export class PackedCode {
   /** The same code without its positions, to change apart from this one. */
   copy(): PackedCode {
     const copy = new PackedCode(false, 0);
-    [copy.op, copy.first, copy.second] = [this.op.slice(), this.first.slice(), this.second.slice()];
+    [copy.op, copy.first, copy.second] = withRows([this.op, this.first, this.second], this.op.length);
     [copy.#start, copy.#end] = [[...this.#start], [...this.#end]];
     [copy.#kept, copy.#nested] = [[...this.#kept], [...this.#nested]];
     copy.#rows = this.#rows;
@@ -149,7 +149,7 @@ export class PackedCode {
     }
   }
 
-  /** Empties every list that is neither in `roots` nor below them, so that a step that goes over all lists skips it. */
+  /** Empties every list that is neither in `roots` nor below them. A step over all lists would count what it names. */
   keepOnly(roots: Iterable<number>): void {
     const seen = new Set<number>();
     for (const list of roots) this.walk(list, () => {}, seen);
@@ -290,14 +290,18 @@ export type Packed<M extends PhysicalModuleStorage<LoweredInstr>> = Omit<M, "fun
   readonly functions: PackedFunction[];
 };
 
+export const packFunction = (code: PackedCode, { body, ...fn }: WasmFunction<LoweredInstr>): PackedFunction => ({
+  ...fn,
+  list: code.pack(body),
+});
+
 /** `keepsPositions`: whether a source map is wanted. */
 export function packModule<M extends PhysicalModuleStorage<LoweredInstr>>(
   module: M,
   keepsPositions: boolean,
 ): Packed<M> {
   const code = new PackedCode(keepsPositions);
-  const functions = module.functions.map(({ body, ...fn }) => ({ ...fn, list: code.pack(body) }));
-  return { ...module, code, functions };
+  return { ...module, code, functions: module.functions.map((fn) => packFunction(code, fn)) };
 }
 
 export function unpackModule<M extends PhysicalModuleStorage<LoweredInstr>>(module: Packed<M>): M {

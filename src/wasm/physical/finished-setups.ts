@@ -54,6 +54,7 @@ function testedUntilReturn(
   const run = (list: number): "returned" | "went on" | "did more" => {
     for (let row = code.start(list); row < code.end(list); row++) {
       const op = code.op[row]!;
+      const kept = code.kept(row);
       if (op === GLOBAL_GET) {
         const global = code.first[row]!;
         const value = globalValue(global);
@@ -64,8 +65,8 @@ function testedUntilReturn(
       else if (op === EQUAL) {
         const right = stack.pop();
         stack.push(Number(stack.pop() === right));
-      } else if (code.kept(row)?.instr.op === "if") {
-        const arm = code.kept(row)!.nested[stack.pop() ? 0 : 1];
+      } else if (kept?.instr.op === "if") {
+        const arm = kept.nested[stack.pop() ? 0 : 1];
         const end = arm === undefined ? "went on" : run(arm);
         if (end !== "went on") return end;
       } else return op === RETURN && !stack.length ? "returned" : "did more";

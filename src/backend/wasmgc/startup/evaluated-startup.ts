@@ -5,7 +5,7 @@
 
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
 import { opNumber } from "../../../wasm/physical/operation-numbers.js";
-import type { PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import { type PackedCode, packFunction, type PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { ConstantObjects } from "./constant-objects.js";
@@ -90,10 +90,7 @@ function withObjects<M extends PackedStorage>(module: M, heap: StartedHeap, type
     ...evaluated,
     startFuncIdx: start,
     types: [...module.types, ...added.types],
-    functions: [
-      ...evaluated.functions,
-      ...added.functions.map(({ body, ...fn }) => ({ ...fn, list: code.pack(body) })),
-    ],
+    functions: [...evaluated.functions, ...added.functions.map((fn) => packFunction(code, fn))],
     globals: [...evaluated.globals, ...added.globals],
     dataSegments: [...module.dataSegments, ...segments.map((bytes) => ({ offset: 0, bytes, passive: true }))],
   };
@@ -107,8 +104,9 @@ function isUsedTwice({ globals, objects }: StartedHeap, shared: ReadonlySet<numb
 }
 
 /** Rewrites code for a module that has its globals at `positions`. */
-function moveGlobals({ op, first }: PackedCode, positions: ReadonlyMap<number, number>): void {
-  // Rows that no list has any more can name a global that is gone.
-  for (let row = 0; row < op.length; row++)
-    if (op[row] === GLOBAL_GET || op[row] === GLOBAL_SET) first[row] = positions.get(first[row]!) ?? -1;
+function moveGlobals(code: PackedCode, positions: ReadonlyMap<number, number>): void {
+  const { op, first } = code;
+  for (let list = 0; list < code.lists; list++)
+    for (let row = code.start(list); row < code.end(list); row++)
+      if (op[row] === GLOBAL_GET || op[row] === GLOBAL_SET) first[row] = positions.get(first[row]!)!;
 }

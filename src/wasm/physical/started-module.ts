@@ -9,7 +9,7 @@ import type { NeutralInstr } from "../model/neutral-instructions.js";
 import { canonicalTypes } from "./canonical-types.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { opNumber } from "./operation-numbers.js";
-import type { PackedCode, PackedFunction, PackedStorage } from "./packed-code.js";
+import { type PackedCode, type PackedFunction, packFunction, type PackedStorage } from "./packed-code.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 import { importCount, physicalFunctionIndex } from "./validate-module.js";
 
@@ -83,7 +83,7 @@ export function withStepLimit(module: PackedStorage): PackedStorage {
       ...spend([{ op: "local.get", index: 0 }, { op: "i64.extend_i32_u" }, ...steps]),
       { op: "local.get", index: 0 },
     ];
-    return { name: "charge", typeIdx, locals: [], list: code.pack(body), exported: false };
+    return packFunction(code, { name: "charge", typeIdx, locals: [], body, exported: false });
   });
   const global: GlobalDef = {
     name: "steps",
