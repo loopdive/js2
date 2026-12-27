@@ -17,6 +17,13 @@ import {
   REGEX_STEP_CAP_PER_UNIT,
 } from "../../contracts/regexp-bytecode.js";
 import {
+  I32,
+  brIf,
+  loop,
+  resolveLabels,
+  sel,
+  add,
+  gt,
   inc,
   eq,
   lt,
@@ -42,7 +49,7 @@ import {
   anchorArm,
   anyArm,
   charArm,
-  choiceUnitArm,
+  choiceUnitMatches,
   backrefArm,
   classArm,
   clearArm,
@@ -71,6 +78,8 @@ import {
   INB,
   OP,
   PC,
+  REPEAT_COST,
+  PENDING_FIRST,
   PENDING_PC,
   PENDING_SP,
   PROG,
@@ -306,43 +315,22 @@ function stackCheckout(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
 }
 
 function currentUnit(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { strDataTypeIdx: strDataIdx } = operands;
-  return [
-    // Direction-aware bounds + unit read (#1911):
-    // inb = dir>0 ? sp<slen : sp>0
-    { op: "local.get", index: DIR },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "local.get", index: SP }, { op: "local.get", index: SLEN }, { op: "i32.lt_s" }],
-      else: [{ op: "local.get", index: SP }, { op: "i32.const", value: 0 }, { op: "i32.gt_s" }],
-    },
-    { op: "local.set", index: INB },
-    // ch = inb ? strData[soff + sp + (dir>0 ? 0 : -1)] : -1
-    // The offset term is (dir-1)>>1: +1 → 0, -1 → -1.
-    { op: "local.get", index: INB },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: SDATA },
-        { op: "local.get", index: SOFF },
-        { op: "local.get", index: SP },
-        { op: "i32.add" },
-        { op: "local.get", index: DIR },
-        { op: "i32.const", value: 1 },
-        { op: "i32.sub" },
-        { op: "i32.const", value: 1 },
-        { op: "i32.shr_s" },
-        { op: "i32.add" },
-        { op: "sequence.get_unsigned", type: strDataIdx },
-      ],
-      else: [{ op: "i32.const", value: -1 }],
-    },
-    { op: "local.set", index: CH },
+  // The selected unit is at sp forward and sp - 1 in lookbehind.
+  // An unsigned comparison also rejects -1 at the left boundary.
+  const legacy = operands.deferBacktrackFrames === false;
+  const position = add(get(SP), [...get(DIR), ...c(31), { op: "i32.shr_s" }]);
+  const inBounds = legacy
+    ? sel(I32, gt(get(DIR), c(0)), lt(get(SP), get(SLEN)), gt(get(SP), c(0)))
+    : [...tee(CH, position), ...get(SLEN), { op: "i32.lt_u" as const }];
+  const index = legacy
+    ? add(add(get(SOFF), get(SP)), [...sub(get(DIR), c(1)), ...c(1), { op: "i32.shr_s" }])
+    : add(get(SOFF), get(CH));
+  const read: NeutralInstr[] = [
+    ...get(SDATA),
+    ...index,
+    { op: "sequence.get_unsigned", type: operands.strDataTypeIdx },
   ];
+  return [...set(INB, inBounds), ...set(CH, sel(I32, get(INB), read, c(-1)))];
 }
 
 type Arm = readonly [op: ReOp, code: NeutralInstr[]];
@@ -406,16 +394,44 @@ function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   // Opcodes 0 through CLASS consume exactly one unit on success. Leave
   // the last available step to SPLIT itself and let the loop handle exhaustion.
   const fuse = andThen(lt(get(STEPS), get(BUDGET)), lt(tee(OP, next), c(ReOp.CLASS + 1)));
-  const remember = [...spillChoice(operands), ...set(PENDING_PC, get(B)), ...set(PENDING_SP, get(TMPI))];
+  // A preferred unit returns either directly to this split (x+) or
+  // through one jump (x*). Both paths leave captures untouched and
+  // advance by DIR. Charge the unit alone on entry, then the whole cycle.
+  const after = (offset: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + offset, A);
+  const viaJump = and(eq(after(0), c(ReOp.JMP)), eq(after(1), get(PC)));
+  const cost = sel(I32, eq(add(get(A), c(1)), get(PC)), c(2), sel(I32, viaJump, c(3), c(0)));
+  const scan = resolveLabels([
+    ...set(REPEAT_COST, c(1)),
+    ...loop("units", [
+      ...set(STEPS, add(get(STEPS), get(REPEAT_COST))),
+      ...currentUnit(operands),
+      ...if_(
+        choiceUnitMatches(operands),
+        [
+          ...if_(eq(get(REPEAT_COST), c(1)), [...set(REPEAT_COST, cost), ...set(PC, add(get(A), c(1)))]),
+          ...set(SP, add(get(SP), get(DIR))),
+          ...brIf("units", and(ne(get(REPEAT_COST), c(0)), ge(get(BUDGET), add(get(STEPS), get(REPEAT_COST))))),
+        ],
+        [...set(PC, get(B)), ...set(FAILED, eq(get(SP), get(TMPI)))],
+      ),
+    ]),
+  ]);
+  // A miss goes straight to B. Remember only the successful units,
+  // newest first. An unfused split keeps just the original position.
+  // If a full cycle would cross the budget, PC already points at the
+  // next instruction, so ordinary dispatch charges the remaining steps.
+  const remember = [
+    ...spillChoice(operands),
+    ...set(PENDING_PC, get(B)),
+    ...set(PENDING_FIRST, get(TMPI)),
+    ...set(PENDING_SP, sel(I32, eq(get(SP), get(TMPI)), get(SP), sub(get(SP), get(DIR)))),
+  ];
   return [
     ...if_(eq(get(OP), c(ReOp.JMP)), [...jump(), { op: "br", depth: 1 }]),
     ...if_(eq(get(OP), c(ReOp.SPLIT)), [
-      ...jump(),
       ...set(TMPI, get(SP)),
-      ...if_(fuse, [...inc(STEPS), ...currentUnit(operands), ...choiceUnitArm(operands)]),
-      // A miss goes straight to the second path. The earlier pending
-      // choice and all captures are still valid, even in lookbehind.
-      ...if_(get(FAILED), set(PC, get(B)), remember),
+      ...if_(fuse, scan, jump()),
+      ...if_(eqz(get(FAILED)), remember),
       { op: "br", depth: 1 },
     ]),
   ];
@@ -449,8 +465,8 @@ function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   ];
 }
 
-/** The pending pair is always newer than every entry on the stack. Its
- * captures are live and need no restoration until the pair spills. */
+/** The newest run shares live captures until it spills. After a pop,
+ * restore them once and keep any remaining positions in locals again. */
 function backtracking(operands: Readonly<RegExpRunOperands>) {
   const pop = popFrame(operands);
   if (operands.deferBacktrackFrames === false) return { init: [], spill: [], resume: pop };
@@ -462,7 +478,17 @@ function backtracking(operands: Readonly<RegExpRunOperands>) {
   return {
     init: clear(),
     spill: if_(andThen(candidate, changesState), [...spillChoice(operands), ...clear(), ...protectCaptures(operands)]),
-    resume: if_(pendingChoice(), [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP)), ...clear()], pop),
+    resume: [
+      ...if_(
+        pendingChoice(),
+        [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP))],
+        [...pop, ...set(PENDING_FIRST, frameField(operands.frameTypeIdx, 3))],
+      ),
+      ...if_(eq(get(SP), get(PENDING_FIRST)), clear(), [
+        ...set(PENDING_PC, get(PC)),
+        ...set(PENDING_SP, sub(get(SP), get(DIR))),
+      ]),
+    ],
   };
 }
 
