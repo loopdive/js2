@@ -5,12 +5,10 @@ import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-ca
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
-import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { divideIntegers } from "../passes/divide-integers.js";
-import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
@@ -21,17 +19,12 @@ import { guessParameters } from "../passes/guess-parameters.js";
 import { localCallbacks } from "../passes/inline-callbacks.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
-import { joinsInSlots } from "../passes/joins-in-slots.js";
-import { mathToOperators } from "../passes/math-operators.js";
-import { splitTestedValues } from "../passes/split-tested-values.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { widenIntegers } from "../passes/widen-integers.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
-import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
-import { separateUsualTurns } from "../passes/usual-turns.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
@@ -79,9 +72,13 @@ export function optimizePreparedIrProgramIr(
     foldAnswers,
     validate,
     validateStep,
-    withoutBoxes,
     withKnownNumbers,
+    handOn,
+    finish,
     beforeInlining,
+    joined,
+    folded: foldTests,
+    encoded,
     unrolled,
     afterInlining,
     finished,
@@ -103,49 +100,47 @@ export function optimizePreparedIrProgramIr(
     { allocations, counters, finished: new Set() },
   );
   // New lists: the caller froze its own ones, but not yet what they hold.
-  if (!optimizes)
-    return finishOptimization(
-      { ...input, derivedUnits: [...input.derivedUnits] },
-      withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(validate) }),
-      allocations,
-      controls,
-    );
+  if (!optimizes) {
+    const functions = input.ir.functions.map((fn) => encoded(validate(fn)));
+    const ir = withCheckedUnions({ ...input.ir, functions });
+    return finishOptimization({ ...input, derivedUnits: [...input.derivedUnits] }, ir, allocations, controls);
+  }
   const exported = new Set<string>(
     (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
   );
-  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, foldAnswers);
-  for (const fn of hygienic) analyzeEncoding(fn, allocations);
+  const lowered = handOn("lowered", input.ir.functions);
+  const constants = foldProgramConstants(lowered.map(beforeInlining), exported, foldAnswers);
+  const hygienic = handOn("folded", constants).map(encoded);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
-  const inlined = {
-    ...input.ir,
-    ...inlineSmall({ ...input.ir, functions: hygienic }, allocations, {
-      cfg: true,
-      hotCalls,
-      // Preserve the call identity used for fused WasmGC property reads.
-      sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
-      integerPredicates: standalone,
-    }),
-  };
+  const small = inlineSmall({ ...input.ir, functions: hygienic }, allocations, {
+    cfg: true,
+    hotCalls,
+    // Preserve the call identity used for fused WasmGC property reads.
+    sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
+    integerPredicates: standalone,
+  });
+  const inlined = { ...input.ir, ...small, functions: handOn("inlined", small.functions) };
   assertPreparedIrProgramPopulation({ ...input, ir: inlined });
   const expanded = standalone ? localCallbacks(inlined.functions, allocations) : undefined;
   const mono = monomorphize(
     {
       ...inlined,
       functions: (expanded?.functions ?? inlined.functions).map((fn, index) => {
-        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
+        const whole = fn === hygienic[index] ? fn : joined(fn);
         const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validateStep(next);
       }),
     },
     allocations,
   );
+  const versions = handOn("versions", mono.module.functions);
   // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
-  const truthTells = !mono.module.functions.some(makesUndefinedEmulation);
+  const truthTells = !versions.some(makesUndefinedEmulation);
   const unboxBoolean = input.policy.booleanBoundary?.unbox === "native";
   const guessed =
     nativeNumbers && guessesParameters && truthTells
-      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(functions, unboxBoolean), allocations)
-      : { functions: mono.module.functions, derivedUnits: [] };
+      ? guessParameters(versions, (functions) => withKnownNumbers(functions, unboxBoolean), allocations)
+      : { functions: versions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];
   const ownerOf = preparedIrProgramOwners(input);
   const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
@@ -165,14 +160,13 @@ export function optimizePreparedIrProgramIr(
     cloneOwners.set(record.id, owner);
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
-  const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
-  const planned =
-    standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions;
-  const reentryOf = reentryIn(planned);
-  const folded = planned.map((fn) =>
-    // The tests of a copy bound its variables too, so it is made before the tested values are split.
-    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
+  const tagged = withCheckedUnions({ ...inlined, functions: handOn("guessed", guessed.functions) });
+  const planned = handOn(
+    "planned",
+    standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions,
   );
+  const reentryOf = reentryIn(planned);
+  const folded = planned.map(foldTests);
   const foldedRanges = new ProgramRanges(folded, exported);
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;
@@ -181,15 +175,26 @@ export function optimizePreparedIrProgramIr(
     const next = divideIntegers(mathOfIntegers(fn, integers), integers);
     return next === fn ? fn : hygiene(next);
   };
-  const functions = checked ? folded : mapArray(folded, divided);
+  const functions = checked ? folded : handOn("divided", mapArray(folded, divided));
   const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions, exported);
   const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
   const numbered = checked ? checkProofs : narrowIntegers;
-  const optimized = numbered(functions, ranges).map((fn) => {
-    const leadsBack = reentryOf(fn);
-    const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
-    return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
-  });
+  const narrowed = handOn("narrowed", numbered(functions, ranges));
+  const wide = handOn(
+    "widened",
+    narrowed.map((fn) => widened(unrolled(fn))),
+  );
+  const leadsBack = narrowed.map(reentryOf);
+  const single = handOn(
+    "arrays",
+    wide.map((fn, index) => staticArrays(fn, leadsBack[index]!, allocations)),
+  ).map(afterInlining);
+  const unfolded = handOn(
+    "unfolded",
+    single.map((fn, index) => unfoldRecursion(fn, recursionLevels, leadsBack[index]!, allocations)),
+  );
+  const optimized = unfolded.map((fn) => encoded(finished(fn)));
+  finish();
   return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions: optimized }, allocations, controls);
 }
 
@@ -212,12 +217,10 @@ function finishOptimization(
   controls: IrPreparationControls,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation({ inventory, ir, derivedUnits });
-  for (const fn of ir.functions) {
-    analyzeEncoding(fn, allocations);
-    if (controls.ownership || controls.escape) {
+  if (controls.ownership || controls.escape)
+    for (const fn of ir.functions) {
       const ownership = analyzeOwnership(fn, allocations);
       if (controls.escape) analyzeEscape(fn, allocations, ownership);
     }
-  }
   return { ir, derivedUnits };
 }

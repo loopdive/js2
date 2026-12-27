@@ -35,12 +35,24 @@ interface StageAnswer {
   /** Absent where the stage changes nothing. */
   readonly fn?: IrFunction;
   readonly finished: boolean;
-  readonly counted: Readonly<Record<(typeof COUNTERS)[number], number>>;
+  readonly counted: Counted;
   /** The sites that are gone, each with the one that took its place, if any. */
   readonly gone: readonly (readonly [site: number, into?: number])[];
 }
 
 const COUNTERS = ["functions", "merged", "poisoned"] as const;
+export type Counted = Readonly<Record<(typeof COUNTERS)[number], number>>;
+
+/** What `counters` took since they were `before`. */
+export const countedSince = (counters: GvnCounters, before: GvnCounters): Counted => ({
+  functions: counters.functions - before.functions,
+  merged: counters.merged - before.merged,
+  poisoned: counters.poisoned - before.poisoned,
+});
+
+export function addCounts(counters: GvnCounters, counted: Counted): void {
+  for (const name of COUNTERS) counters[name] += counted[name];
+}
 
 /**
  * `variant` names the stage and everything but the function that its result depends on. The result may not depend on
@@ -90,11 +102,7 @@ function answerOf(
   const answer: StageAnswer = {
     ...(result === fn ? {} : { fn: result }),
     finished: finished.has(result),
-    counted: {
-      functions: counters.functions - before.functions,
-      merged: counters.merged - before.merged,
-      poisoned: counters.poisoned - before.poisoned,
-    },
+    counted: countedSince(counters, before),
     gone: sites.values.flatMap((site, number): StageAnswer["gone"] => {
       const now = allocations.resolve(site);
       if (now?.id === site) return [];
@@ -111,7 +119,7 @@ function replay(answer: StageAnswer, fn: IrFunction, symbols: FunctionSymbols, s
     if (into === undefined) allocations.retire(siteOf(site));
     else allocations.alias(siteOf(site), siteOf(into));
   }
-  for (const name of COUNTERS) counters[name] += answer.counted[name];
+  addCounts(counters, answer.counted);
   const result = answer.fn ?? fn;
   if (answer.finished) finished.add(result);
   return result;

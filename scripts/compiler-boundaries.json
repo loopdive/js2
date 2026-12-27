@@ -2803,6 +2803,22 @@
       "nextBoundary": "Moves with the program middle end, whose allocation registry and GVN counters it carries over."
     },
     {
+      "path": "src/ir/rebuild/last-build.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9375",
+      "nextBoundary": "Moves with the program middle end, beside function-stage.ts, whose allocation registry and counters it carries over."
+    },
+    {
+      "path": "src/ir/rebuild/same-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9375",
+      "nextBoundary": "Moves with last-build.ts, its only reader."
+    },
+    {
       "path": "src/ir/function-objects/relocatable-function.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

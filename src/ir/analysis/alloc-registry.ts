@@ -132,6 +132,15 @@ type Provenance =
   /** This allocation was proven dead and removed. */
   | { state: "retired" };
 
+/** What the registry holds of a site. */
+export interface AllocSiteRow {
+  readonly site: AllocSiteId;
+  readonly provenance: Provenance;
+  readonly metadata?: ReadonlyMap<string, unknown>;
+}
+
+const RETIRED: Provenance = { state: "retired" };
+
 /** Structural admission only; final analyses still verify metadata meaning. */
 function assertAllocRegistrySnapshot(snapshot: AllocRegistrySnapshot): void {
   const invalid = (detail: string): never => {
@@ -228,6 +237,11 @@ export class AllocSiteRegistry {
   /** Restored packets may carry a non-index metadata row order. */
   private metadataOrder: readonly number[] | undefined;
 
+  /** Sites `fresh` does not hand out. */
+  private reserved: ReadonlySet<AllocSiteId> = new Set();
+  /** The sites whose rows changed inside the innermost `recorded`. */
+  private changed: Set<AllocSiteId> | undefined;
+
   /** Capture related semantic data and registry evidence with ONE graph identity map. */
   capturePreparationData<T>(data: T): { readonly data: T; readonly allocations: AllocRegistrySnapshot } {
     const captured = copyIrPreparationData({
@@ -283,9 +297,56 @@ export class AllocSiteRegistry {
 
   /** Mint a fresh, live allocation-site id. */
   fresh(kind: AllocKind, type: IrType, origin?: IrSiteId): AllocSiteId {
+    while (this.reserved.has(asAllocSiteId(this.sites.length))) this.sites.push(RETIRED);
     const id = asAllocSiteId(this.sites.length);
     this.sites.push({ state: "live", site: { id, kind, type, origin } });
+    this.changed?.add(id);
     return id;
+  }
+
+  /** (#9897) Keeps `fresh` from handing out `sites`. False, and nothing is kept, if one of them is in use already. */
+  reserve(sites: ReadonlySet<AllocSiteId>): boolean {
+    for (const site of sites) if (this.resolve(site)) return false;
+    this.reserved = sites;
+    return true;
+  }
+
+  /** (#9897) `site` gets the reserved `number`. Its own number means the same site from now on. */
+  renumber(site: AllocSiteId, number: AllocSiteId): void {
+    const { provenance, metadata } = this.rowOf(site);
+    const moved: Provenance =
+      provenance.state === "live" ? { ...provenance, site: { ...provenance.site, id: number } } : provenance;
+    this.write([
+      { site: number, provenance: moved, metadata },
+      { site, provenance: { state: "aliased", to: number } },
+    ]);
+  }
+
+  /** (#9897) What `run` answers, and the rows it changed as it leaves them. */
+  recorded<T>(run: () => T): { readonly result: T; readonly rows: readonly AllocSiteRow[] } {
+    const outer = this.changed;
+    const changed = (this.changed = new Set<AllocSiteId>());
+    try {
+      const result = run();
+      return { result, rows: [...changed].map((site) => this.rowOf(site)) };
+    } finally {
+      this.changed = outer;
+      for (const site of changed) outer?.add(site);
+    }
+  }
+
+  write(rows: readonly AllocSiteRow[]): void {
+    for (const { site, provenance, metadata } of rows) {
+      while (this.sites.length <= (site as number)) this.sites.push(RETIRED);
+      this.sites[site as number] = provenance;
+      this.meta[site as number] = metadata && new Map(metadata);
+      this.changed?.add(site);
+    }
+  }
+
+  private rowOf(site: AllocSiteId): AllocSiteRow {
+    const metadata = this.meta[site as number];
+    return { site, provenance: this.sites[site as number]!, metadata: metadata && new Map(metadata) };
   }
 
   /**
@@ -299,6 +360,7 @@ export class AllocSiteRegistry {
     if (entry?.state !== "live" || entry.site.kind !== kind)
       throw new Error(`alloc registry: ${kind} retype of site ${id}, which is not a live ${kind} site`);
     this.sites[id as number] = { ...entry, site: { ...entry.site, type } };
+    this.changed?.add(id);
   }
 
   /** True iff `id` indexes a known site (any state). */
@@ -370,14 +432,16 @@ export class AllocSiteRegistry {
       this.meta[fromIdx] = undefined;
     }
     this.sites[fromIdx] = { state: "aliased", to: asAllocSiteId(toCanon) };
+    this.changed?.add(from).add(asAllocSiteId(toCanon));
   }
 
   /** Mark an allocation dead and removed (rule 3 — retire). No-op if unknown. */
   retire(id: AllocSiteId): void {
     const idx = id as number;
     if (!this.isKnown(id)) return;
-    this.sites[idx] = { state: "retired" };
+    this.sites[idx] = RETIRED;
     this.meta[idx] = undefined;
+    this.changed?.add(id);
   }
 
   // --- metadata API (namespaced; each analysis owns one namespace) ---
@@ -396,6 +460,7 @@ export class AllocSiteRegistry {
       this.meta[idx] = m;
     }
     m.set(ns, value);
+    this.changed?.add(asAllocSiteId(idx));
   }
 
   /** Read the `ns` annotation on the canonical site behind `id`. */

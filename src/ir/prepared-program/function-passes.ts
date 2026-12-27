@@ -4,6 +4,7 @@
 // the whole program. (#9188) Each run is a stage, so its functions can come from a store.
 
 import { functionStage, type StageState } from "../function-objects/function-stage.js";
+import { analyzeEncoding } from "../analysis/encoding.js";
 import type { IrFunction } from "../nodes.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
@@ -12,19 +13,26 @@ import { cleanUp, type CleanUpChoices } from "../passes/clean-up.js";
 import type { ProgramAnswers } from "../passes/constant-fold.js";
 import { constantSlots } from "../passes/constant-slots.js";
 import { convertIndexes } from "../passes/convert-indexes.js";
+import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { reuseValues, type IrGvnMode } from "../passes/gvn-core.js";
 import { hoistInvariants } from "../passes/hoist-invariants.js";
+import { joinsInSlots } from "../passes/joins-in-slots.js";
+import { mathToOperators } from "../passes/math-operators.js";
 import { projectConversion } from "../passes/project-conversion.js";
+import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { repeatComparisons } from "../passes/repeat-comparisons.js";
 import { searchInRuns } from "../passes/search-in-runs.js";
 import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { plainSlotsToValues, slotsToValues } from "../passes/slots-to-values.js";
 import { splitNumbers } from "../passes/split-numbers.js";
+import { splitTestedValues } from "../passes/split-tested-values.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { unwrapNumbers } from "../passes/unwrap-numbers.js";
+import { separateUsualTurns } from "../passes/usual-turns.js";
 import { widenLoops } from "../passes/widen-loops.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
+import { rebuild } from "../rebuild/last-build.js";
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
@@ -77,20 +85,32 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     specializePreparedKindTests(functions, unboxBoolean, unwrapNumbers).map((fn) =>
       validateStep(hygiene(forwardBoxedNumbers(constantSlots(fn)))),
     );
+  const variant = JSON.stringify(choices);
+  const { handOn, once, finish } = rebuild(variant, state);
   const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>
-    functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
+    once(name, functionStage(`${name} ${variant}`, state, run));
   return {
+    handOn,
+    finish,
     hygiene,
     foldAnswers: (fn: IrFunction, answers: ProgramAnswers) => cleanUp(fn, cleaning, answers),
     validate,
     validateStep,
-    withoutBoxes,
     withKnownNumbers,
     beforeInlining: stage("before inlining", (fn) => {
       const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
       return validateStep(
         hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
       );
+    }),
+    joined: once("joined", (fn) => withoutBoxes(fn, joinsInSlots)),
+    /** The tests of a copy bound its variables too, so it is made before the tested values are split. */
+    folded: once("folded", (fn) =>
+      splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
+    ),
+    encoded: once("encoded", (fn) => {
+      analyzeEncoding(fn, allocations);
+      return fn;
     }),
     /** After the ranges are read, which is what `splitTestedValues` made slots for: they are in the way of all that follows. */
     unrolled: stage("unrolled", (fn) => {

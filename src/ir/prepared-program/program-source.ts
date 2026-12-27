@@ -22,9 +22,10 @@ import {
 import { storingUnit } from "./program-module-plans.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramGlobal, TypedIrProgramInput } from "../program/input-contracts.js";
+import { newAllocations } from "../rebuild/last-build.js";
 import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js";
 import { dropUnreadSourceTexts } from "../program/function-source-demand.js";
-import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "../from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
@@ -1360,7 +1361,7 @@ function prepareInitializedSources(
     sourceMapRequest && buildPreparedSourceMapCatalog(sourceFiles, inventory, sourceMapRequest, identity);
   const derivedSourceRows = sourceMapRequest === undefined ? undefined : new Map<IrUnitId, IrSourceMapDerivedSource>();
   const startup: IrModuleInitPlan[] = [];
-  const allocations = new AllocSiteRegistry();
+  const allocations = newAllocations();
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
   const globalById = new Map<string, PreparedSourceGlobal>();
