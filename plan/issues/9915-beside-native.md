@@ -70,5 +70,5 @@ lacked a step, so the full run keeps its time.
 - A program that lacks a step other than the wide loops is compiled three times when both other targets are asked for.
 - With `-O` Binaryen optimizes the module for WasmGC and the one for linear memory each on its own.
 - Programs that export functions to JavaScript are still compiled twice with target `standalone`.
-- A native program from the shared module fills a number buffer with one instruction from 96 elements on, as WasmGC does,
-  and not from 64 on (#10016). Such a program differs from a compile of its own only in this number.
+- #10016 fills a number buffer with one instruction from 96 elements on for WasmGC and from 64 on for linear memory. A
+  shared module would keep the 96. That follows from the code; the programs tried had the bytes of a compile of their own.
