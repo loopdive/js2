@@ -51,7 +51,6 @@ export function evaluatedProgram(
     ...home,
     storageOwner: start.unitId,
     firstGlobal: kernels.module.globals.length,
-    exportsFunctions: false,
     foreign: kernels,
     unitId: (ordinal) => unitId(() => functionOf(python.functions[ordinal]!)),
   });

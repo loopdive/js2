@@ -4,22 +4,30 @@ import { AllocSiteRegistry } from "../../ir/analysis/alloc-registry.js";
 import type { IrFunction } from "../../ir/core/nodes.js";
 import { createIrSourceId } from "../../shared/contracts/identity-values.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "../program-input.js";
-import { type PlacedFunction, PythonCode } from "./code.js";
+import { type CodeHome, type PlacedFunction, PythonCode } from "./code.js";
 import { parsePython } from "./parser.js";
+import type { Statement } from "./syntax.js";
 
 export const MODULE_INIT = "<module-init>";
 
-export function pythonProgram(source: string, fileName: string): ProgramInput {
+export const pythonProgram = (source: string, fileName: string): ProgramInput =>
+  programOf(parsePython(source), fileName, { exports: (name) => !name.startsWith("_") });
+
+export function programOf(
+  statements: readonly Statement[],
+  fileName: string,
+  border: Pick<CodeHome, "exports" | "foreign">,
+): ProgramInput {
   const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
   const allocations = new AllocSiteRegistry();
   const storageOwner = sourceUnitId(sourceId, "module-init", 0);
-  const code = new PythonCode(parsePython(source), {
+  const code = new PythonCode(statements, {
+    ...border,
     sourceId,
     start: { unitId: storageOwner, name: MODULE_INIT },
     storageOwner,
     allocations,
     firstGlobal: 0,
-    exportsFunctions: true,
     unitId: (ordinal) => sourceUnitId(sourceId, "top-level-function", ordinal),
   });
   const start = startOf(code.translate());

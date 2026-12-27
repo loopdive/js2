@@ -65,8 +65,8 @@ export interface CodeHome {
   readonly allocations: AllocSiteRegistry;
   /** The first ordinal that is free for a global of the source. */
   readonly firstGlobal: number;
-  /** The host can call the functions of numbers. */
-  readonly exportsFunctions: boolean;
+  /** Whether the host can call the function `name` if it takes and returns numbers only. */
+  exports?(name: string): boolean;
   /** Absent for the program itself, `__main__`. */
   readonly moduleName?: string;
   readonly raise?: ModuleStorage["raise"];
@@ -80,8 +80,8 @@ export interface ForeignCode {
   /** What the foreign functions need before the first call. */
   begin?(builder: IrFunctionBuilder): void;
   readonly definitionsOf: ModuleStorage["definitionsOf"];
-  /** The function `id` for a definition that is `foreign`, called like one in Python. */
-  lower(signature: FunctionSignature, id: UnitName): IrFunction;
+  /** The function for a definition that is `foreign`, called like one in Python. `builder` is empty. */
+  lower(signature: FunctionSignature, builder: IrFunctionBuilder): IrFunction;
 }
 
 export interface PlacedFunction {
@@ -198,15 +198,16 @@ export class PythonCode implements ModuleStorage {
     const { foreign } = this.home;
     if (definition.isGenerator) return this.generatorRef(owner, returns as IteratorType);
     if (definition.foreign)
-      return this.place(name, definition, { exported: false, needsLayout: false }, (id) => foreign!.lower(owner, id))
-        .ref;
+      return this.place(name, definition, { exported: false, needsLayout: false }, (id) =>
+        foreign!.lower(owner, this.functionBuilder(id, returns, false)),
+      ).ref;
     // A name of the prelude cannot be one of the program's.
     const isProgram = module.origin === "program";
     const display = isProgram ? name : `${module.name}.${name}${element ? `[${element}]` : ""}`;
-    const isPublic = isProgram && name === definition.name && !name.startsWith("_");
     const isExported =
-      this.home.exportsFunctions &&
-      isPublic &&
+      isProgram &&
+      name === definition.name &&
+      this.home.exports?.(name) === true &&
       [...parameters, returns].every((type) => type === "None" || isNumeric(type));
     return isExported && this.canHandle ? this.reportingRef(owner) : this.placeFunction(display, owner, isExported);
   }
@@ -486,7 +487,7 @@ function translate(placed: PlacedFunction): void {
 }
 
 /** A new struct whose fields have the values of `content`, or are empty. */
-const newStruct = (
+export const newStruct = (
   builder: IrFunctionBuilder,
   { present: { shape } }: StructTypes,
   content: (field: IrClassFieldDescriptor) => IrValueId | undefined = () => undefined,

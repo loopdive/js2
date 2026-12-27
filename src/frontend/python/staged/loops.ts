@@ -4,7 +4,7 @@ import { PythonCompileError, refuse } from "../diagnostics.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { Joiner } from "./branches.js";
 import { Ended, Raised } from "./errors.js";
-import type { Evaluator, Live } from "./evaluator.js";
+import type { Evaluator, Live, LoopSource } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
 import type { Change, Heap, Mark } from "./heap.js";
 import { lengthOf } from "./operators.js";
@@ -51,8 +51,16 @@ export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Co
   };
   if (iterable.kind === "dynamic") return overList(run, iterable, at, pass);
   if (iterable.kind !== "range") {
+    if (run.live && iterable.kind === "list") {
+      const items = iterable;
+      const next: NextPass = (index) => {
+        const value = items.items[index];
+        return value && (() => pass(value));
+      };
+      return repeatedLive(run, run.live, scope, at, next, { items });
+    }
     const values = iteratorOf(run, iterable, at.iterable);
-    return repeated(run, at, () => {
+    return repeated(run, scope, at, () => {
       const value = values.next(at);
       return value && (() => pass(value));
     });
@@ -63,9 +71,11 @@ export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Co
   const { start, step } = iterable as { readonly start: { value: number }; readonly step: { value: number } };
   return repeated(
     run,
+    scope,
     at,
     (index) => (index < length.value ? () => pass(int(start.value + index * step.value)) : undefined),
     rest,
+    { range: { start: start.value, step: step.value, length: length.value } },
   );
 }
 
@@ -94,6 +104,7 @@ export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">)
   let isOver = false;
   return repeated(
     run,
+    scope,
     at,
     () =>
       isOver
@@ -105,12 +116,20 @@ export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">)
             return isOver ? undefined : runStatements(run, scope, at.body);
           },
     rest,
+    {},
   );
 }
 
 /** Run a loop whose passes are known. The first pass that leaves code makes it a loop of the residual program, if there is one. */
-function repeated(run: Evaluator, at: Node, next: NextPass, rest?: Rest): Completion {
-  if (run.live) return repeatedLive(run.live, at, next);
+function repeated(
+  run: Evaluator,
+  scope: Scope,
+  at: StatementOf<"for" | "while">,
+  next: NextPass,
+  rest?: Rest,
+  source?: LoopSource,
+): Completion {
+  if (run.live) return repeatedLive(run, run.live, scope, at, next, source);
   const { heap, residual } = run;
   let copies = 0;
   for (let index = 0; index < MAX_PASSES; index++) {
@@ -147,9 +166,21 @@ function repeated(run: Evaluator, at: Node, next: NextPass, rest?: Rest): Comple
   return refuse("a loop at compile time has too many passes", at);
 }
 
-function repeatedLive(live: Live, at: Node, next: NextPass): Completion {
+function repeatedLive(
+  run: Evaluator,
+  live: Live,
+  scope: Scope,
+  at: StatementOf<"for" | "while">,
+  next: NextPass,
+  source: LoopSource | undefined,
+): Completion {
+  const watch = source && live.tier?.watch(at, scope, source, run.callsLeft);
   for (let index = 0; ; index++) {
     live.proceed(at);
+    for (let skipped = watch?.skip(index); skipped; skipped = watch!.skip(index)) {
+      if (skipped.over) return skipped.over.end;
+      index = skipped.index;
+    }
     const pass = next(index);
     if (!pass) return undefined;
     const end = pass();

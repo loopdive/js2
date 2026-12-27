@@ -360,6 +360,27 @@ keeps what it has done, as one that raises does in Python. An error shows no lin
 Python besides those above: the value that a generator returns is not in its `StopIteration`; `raise ... from` and `except` accept
 what is no exception; of two wrong arguments, the message can name the other one.
 
+### Hot code of a session
+
+`interactive/compiled/` ([#10110](../../../plan/issues/10110-python-hot-code.md)) compiles loops and functions that have taken as long as
+the compiler would. A piece of hot code becomes a typed Python program for the values that are there: a class has the fields that its
+objects have now, with their types. `annotating/` finds the types in between, and the frontend checks them all.
+
+| File | Task |
+| --- | --- |
+| `tier.ts` | what is worth compiling, how many passes run at once, when compiled code is given up |
+| `unit.ts` | one piece of compiled code: whether it still fits, a run of it |
+| `unit-code.ts`, `entries.ts` | the typed program, and its entry: some passes of a loop, or a call |
+| `dependencies.ts` | the functions, classes and variables that the code gets to, and whether they are still the same |
+| `shapes.ts`, `layouts.ts` | the types of values, and one class or table for each |
+| `crossing-code.ts`, `crossing.ts` | values into the program and changes back, by functions of numbers |
+| `program.ts` | the program for the optimizer; `src/compiler/python-session.ts` has the rest of the compiler |
+
+Compiled code works on copies. Only when it has succeeded, its changes go to the objects of the session. After an exception, an `int`
+beyond 2^53 - 1, a full stack or Ctrl-C the copies are dropped and the interpreter does the same part again, so every message and
+every limit is the interpreter's. The compiler refuses more than the interpreter does; such code stays interpreted. That
+includes `__init__` called directly, functions made in functions, and loops that show values. `SessionHost.note` tells the reason.
+
 ## Python's library
 
 `import heapq`, `from bisect import insort`: a module of `third_party/cpython/Lib/`, CPython's own file without a change

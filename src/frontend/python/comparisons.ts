@@ -45,7 +45,7 @@ function compare(
       return unless(body, operator === "not in", contains(body, right, left, at));
     case "is":
     case "is not":
-      if (isList(left.type) && left.type === right.type)
+      if ((isList(left.type) || isDict(left.type)) && left.type === right.type)
         return unless(
           body,
           operator === "is not",

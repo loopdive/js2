@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The kernels as functions that Python code can call: C functions, whose numbers become Python's. */
-import type { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
-import { IrFunctionBuilder } from "../../../ir/builder.js";
+import type { IrFunctionBuilder } from "../../../ir/builder.js";
 import type { ModuleHome } from "../../addressed-module.js";
 import { Code, type CValue } from "../../c/code.js";
 import { CModule } from "../../c/module.js";
@@ -20,13 +19,11 @@ export class KernelCode implements ForeignCode {
   readonly module: CModule;
   /** Sees the kernels of all of them. */
   private readonly unit: TranslationUnit;
-  private readonly allocations: AllocSiteRegistry;
 
   constructor(home: ModuleHome, texts: Iterable<string>) {
     const units = cUnits(Array.from(texts, (text) => ({ name: FILE, text })));
     this.unit = units[0]!;
     this.module = new CModule(units, home);
-    this.allocations = home.allocations;
   }
 
   begin(builder: IrFunctionBuilder): void {
@@ -49,11 +46,9 @@ export class KernelCode implements ForeignCode {
   }
 
   /** The C function behind the conversions of its numbers. */
-  lower: ForeignCode["lower"] = ({ name, definition, returns }, id) => {
+  lower: ForeignCode["lower"] = ({ name, definition, returns }, builder) => {
     const at = { position: { ...definition.position, file: FILE } };
     const { type, ref } = this.module.function(name, this.unit, at);
-    const hasResult = returns !== "None";
-    const builder = new IrFunctionBuilder(id, hasResult ? [F64] : [], false, this.allocations);
     const given = type.parameters.map((_, index) => builder.addParam(`arg${index}`, F64));
     builder.openBlock();
     const code = new Code(builder);
@@ -62,7 +57,7 @@ export class KernelCode implements ForeignCode {
       const number: CValue = { type: DOUBLE, id: given[index]! };
       return converted(isAddress(parameter) ? converted(number, UNSIGNED) : number, parameter).id;
     });
-    if (hasResult) {
+    if (returns !== "None") {
       const result = {
         type: type.returns,
         id: builder.emitCall(ref, args, irTypeOf(kindOf(type.returns as ScalarType))),

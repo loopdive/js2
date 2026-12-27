@@ -1,4 +1,4 @@
-"""What CPython answers to each command of session.txt: python3.13 record.py < commands > session.txt"""
+"""What CPython answers to each command of a file: python3.13 record.py < commands > session.txt"""
 import code
 import contextlib
 import io

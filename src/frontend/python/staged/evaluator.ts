@@ -2,7 +2,7 @@
 /** The state of an evaluation, and the calls of what the program defines. */
 import { PythonCompileError, type PythonPosition, refuse } from "../diagnostics.js";
 import { RAISED } from "../exceptions.js";
-import type { Node } from "../syntax.js";
+import type { Node, StatementOf } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
 import { branched } from "./branches.js";
 import { Ended, raise, Raised } from "./errors.js";
@@ -15,7 +15,7 @@ import { hasClass, objectClass, typeClass } from "./objects.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
-import { runStatements } from "./statements.js";
+import { type Completion, runStatements } from "./statements.js";
 import {
   type Arguments,
   type Cells,
@@ -23,6 +23,7 @@ import {
   type ClassObject,
   type FunctionObject,
   Instance,
+  type ListObject,
   type ModuleObject,
   NONE,
   type Scalar,
@@ -44,6 +45,30 @@ export interface LoopMemory {
   settle(start: Value, kept: readonly Instance[], at: Node): readonly Instance[];
 }
 
+/** What a loop goes over that compiled code can take over; neither for a `while`. */
+export interface LoopSource {
+  readonly items?: ListObject;
+  readonly range?: { readonly start: number; readonly step: number; readonly length: number };
+}
+
+/** The passes up to `index` have run; `over`: the loop has ended, with `end`. */
+export interface Skipped {
+  readonly index: number;
+  readonly over?: { readonly end: Completion };
+}
+
+export interface LoopWatch {
+  /** Asked in front of the pass `index`, which the interpreter runs if this answers nothing. */
+  skip(index: number): Skipped | undefined;
+}
+
+/** Runs parts of a session with compiled code, with the same results. `depth`: how many calls can still be nested. */
+export interface Tier {
+  watch(at: StatementOf<"for" | "while">, scope: Scope, source: LoopSource, depth: number): LoopWatch | undefined;
+  /** A call of `callee`, whose arguments are in `scope`. */
+  call(callee: FunctionObject, scope: Scope, depth: number, at: Node, interpret: () => Value): Value;
+}
+
 /** Somebody waits for what the code does: every value is known, and no program is left. */
 export interface Live {
   readonly heap: Heap;
@@ -55,6 +80,7 @@ export interface Live {
   show(scope: Scope, value: Value, at: Node): void;
   /** What a function of the host gives, which a compiled program would call. */
   kernel(name: string, at: Node): Value;
+  readonly tier?: Tier;
   /** Called again and again while code runs; raises if it has to stop. */
   proceed(at: Node): void;
 }
@@ -150,9 +176,18 @@ export class Evaluator {
       const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
       if (callee.facts.isGenerator)
         return generatorOf(this, scope, body, (node, step) => this.within(callee, node, step));
-      const end = runStatements(this, scope, body);
-      return typeof end === "object" ? end.value : NONE;
+      const interpret = (): Value => {
+        const end = runStatements(this, scope, body);
+        return typeof end === "object" ? end.value : NONE;
+      };
+      const tier = this.live?.tier;
+      return tier ? tier.call(callee, scope, this.callsLeft, at, interpret) : interpret();
     });
+  }
+
+  /** How many calls can still be nested in a session. */
+  get callsLeft(): number {
+    return (this.live?.maxDepth ?? MAX_DEPTH) - this.depth;
   }
 
   /** Run code of `callee`, which `at` asks for. */

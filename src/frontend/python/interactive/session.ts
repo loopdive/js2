@@ -9,6 +9,8 @@ import type { FileScope } from "../staged/scope.js";
 import { runStatements } from "../staged/statements.js";
 import { reprOf } from "../staged/text.js";
 import { float, NONE, type Value } from "../staged/values.js";
+import { CompilingTier, type TierHost } from "./compiled/tier.js";
+import type { Compile } from "./compiled/unit.js";
 import { Descriptions } from "./descriptions.js";
 import { LiveHeap } from "./live-heap.js";
 
@@ -18,6 +20,11 @@ export interface SessionHost {
   readonly find: FindModule;
   /** Whether somebody wants the command that runs to stop. Asking takes this back. */
   isInterrupted?(): boolean;
+  /** Compiles what is hot; without it everything is interpreted. */
+  readonly compile?: Compile;
+  readonly isEager?: TierHost["isEager"];
+  /** Told about each piece of code that is compiled, or why it is not. */
+  note?: TierHost["note"];
 }
 
 export interface Outcome {
@@ -56,7 +63,10 @@ export class PythonSession {
 
   constructor(private readonly host: SessionHost) {
     const descriptions = new Descriptions();
+    const isInterrupted = (): boolean => host.isInterrupted?.() ?? false;
+    const { compile } = host;
     this.evaluation = evaluation(host.find, undefined, {
+      tier: compile && new CompilingTier({ compile, isInterrupted, note: host.note, isEager: host.isEager }),
       heap: new LiveHeap(),
       maxDepth: MAX_DEPTH,
       print: (text) => host.print(text),
@@ -72,7 +82,7 @@ export class PythonSession {
         return float(clock());
       },
       proceed: (at) => {
-        if (host.isInterrupted?.()) raise("KeyboardInterrupt", "", at);
+        if (isInterrupted()) raise("KeyboardInterrupt", "", at);
       },
     });
     const { names, load, open } = this.evaluation;
