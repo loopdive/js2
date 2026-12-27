@@ -2320,7 +2320,8 @@ export function mapNestedBuffers(
  * use-counter's intentional double-count for Wasm-local materialisation stays
  * local to `lowering/buffer-walks.ts`.
  *
- * Three kinds list operands that their own buffers define, their {@link regionResults}.
+ * Three kinds list operands that their own buffers define, which `bufferEndUses`
+ * (`lowering/buffer-walks.ts`) names with their buffers.
  */
 export function directUses(instr: IrInstr): readonly IrValueId[] {
   const uses: IrValueId[] = [];
@@ -2330,19 +2331,6 @@ export function directUses(instr: IrInstr): readonly IrValueId[] {
     else if (operand) for (const use of operand) uses.push(use);
   }
   return uses;
-}
-
-/** The operands of `instr` that it reads at the end of one of its own buffers. */
-export function regionResults(instr: IrInstr): readonly IrValueId[] {
-  switch (instr.kind) {
-    case "if":
-      return [instr.thenValue, instr.elseValue];
-    case "while.loop":
-    case "for.loop":
-      return instr.nexts ? [instr.condValue, ...instr.nexts] : [instr.condValue];
-    default:
-      return [];
-  }
 }
 
 /** The operands of `instr` that it reads before any of its own buffers runs. */

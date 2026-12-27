@@ -4,7 +4,10 @@
 // for a property by name. Each program is checked against node.
 import { describe, expect, it } from "vitest";
 import { arrayIterationIsRealms } from "../src/ir/realm/pristine-prototypes.js";
+import { decodeLibrary } from "../src/compiler/program-library.js";
+import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
 import { ts } from "../src/ts-api.js";
+import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
@@ -116,6 +119,22 @@ describe("#9598 steps of an iteration", () => {
     SLOW,
   );
 
+  it(
+    "a library compiled ahead iterates arrays as the program on it says",
+    async () => {
+      const library = await compileRealmLibrary(
+        `Math.list = function (a) { var all = "", x; for (x of a) all += x; [x] = a; return all + x + [...a]; };`,
+        { scriptGoal: true, fileName: "test.js" },
+      );
+      const program = `Array.prototype[Symbol.iterator] = function* () { yield 9; };
+if (Math.list([1, 2]) !== "999") throw new Error(Math.list([1, 2]));`;
+      const result = await compileOnLibrary(program, decodeLibrary(library));
+      expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+      expect(() => new WebAssembly.Instance(new WebAssembly.Module(result.binary), {})).not.toThrow();
+    },
+    SLOW,
+  );
+
   it("arrays are only walked by index where no code can replace how they are iterated", () => {
     const isRealms = (...texts: string[]): boolean =>
       arrayIterationIsRealms(
@@ -131,6 +150,9 @@ describe("#9598 steps of an iteration", () => {
       "Reflect.ownKeys(x);",
       "new Proxy(x, {});",
       "Array.prototype.next = f;",
+      "Iterator.prototype.return = f;",
+      "const P = globalThis.Iterator.prototype; P[k] = f;",
+      "class I extends Iterator { static p() { return super.prototype; } }",
       "Object.prototype.return = f;",
       "Object.getPrototypeOf([].values()).next = f;",
       "Object.setPrototypeOf(x, y);",

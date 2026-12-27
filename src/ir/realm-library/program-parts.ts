@@ -26,8 +26,11 @@ export function markOnCompiledLibrary(source: ts.SourceFile, globals: readonly s
 /** (#8759) `source` is compiled as a library whose functions are built-ins to every program. */
 export const markBuiltinSource = (source: ts.SourceFile): void => void builtinSources.add(source);
 
+/** Whether `source` is compiled without the programs that will run on it. */
+export const isCompiledAhead = (source: ts.SourceFile): boolean => builtinSources.has(source);
+
 /** Whether the functions of `source` are built-ins to the program. */
-export const holdsBuiltins = (source: ts.SourceFile): boolean => builtinSources.has(source) || isLibrarySource(source);
+export const holdsBuiltins = (source: ts.SourceFile): boolean => isCompiledAhead(source) || isLibrarySource(source);
 
 /** Every question below answers `source` as `library`'s from here on. */
 export function markLibrarySource(source: ts.SourceFile, library: RealmLibrary): void {

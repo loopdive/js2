@@ -320,11 +320,16 @@ const ARRAY_ITERATOR_ROUTES = [
 /** Names that copy the members of a literal onto an object which exists. */
 const MEMBER_COPIERS = ["assign", "defineProperties"];
 
-/** (#9598) Whether the source has a symbol at hand that is the key of a member: no array has an iterator of its own else. */
-export const sourceNamesSymbolKey = (sourceFile: ts.SourceFile): boolean => {
-  const { memberNames, spelledNames } = prototypeUse(sourceFile);
-  return SYMBOL_KEY_ROUTES.some((name) => spelledNames.has(name) || memberNames.has(name));
-};
+/** Whether the source spells one of `routes`, as a member's name or otherwise. */
+const spellsOneOf = ({ memberNames, spelledNames }: PrototypeUse, routes: readonly string[]): boolean =>
+  routes.some((name) => spelledNames.has(name) || memberNames.has(name));
+
+/**
+ * (#9598) Whether the source names a route to what iterates an array: a symbol key, under which an array, a class or a
+ * prototype gets an iterator, or `Iterator`, whose `prototype` every array iterator inherits from.
+ */
+export const sourceNamesIterationRoute = (sourceFile: ts.SourceFile): boolean =>
+  spellsOneOf(prototypeUse(sourceFile), [...SYMBOL_KEY_ROUTES, "Iterator"]);
 
 /**
  * (#8532) Whether the source may replace what a spread takes an array's elements from: the
@@ -339,8 +344,7 @@ export function sourceMayReplaceArrayIterator(
   readsByKey: (names: ReadonlySet<string>) => boolean,
 ): boolean {
   const use = prototypeUse(sourceFile);
-  const names = (routes: readonly string[]): boolean =>
-    routes.some((name) => use.spelledNames.has(name) || use.memberNames.has(name));
+  const names = (routes: readonly string[]): boolean => spellsOneOf(use, routes);
   const copies = names(MEMBER_COPIERS);
   const ownIterator = (use.unspelledChange || (copies && use.unspelledWrite)) && names(SYMBOL_KEY_ROUTES);
   const next = use.writtenNames.has("next") || (copies && use.spelledNames.has("next")) || use.unspelledChange;

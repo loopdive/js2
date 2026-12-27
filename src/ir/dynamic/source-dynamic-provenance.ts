@@ -92,7 +92,7 @@ type Question = "may-carry" | "in-function";
 
 /** (#8624) What the sources leave of the realm's string methods, and (#9598) of its iteration of arrays. */
 interface PristineRealmFacts {
-  /** No code of the program changes how an array is iterated. Not asked where another realm runs: its code is unseen. */
+  /** No code of the program changes how an array is iterated. */
   readonly arrayIterationIsRealms: () => boolean;
   /** No code of the program changes `String.prototype`. */
   readonly stringMethodsArePristine: () => boolean;

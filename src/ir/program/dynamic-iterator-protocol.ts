@@ -244,7 +244,6 @@ const DEFAULT_ITERATOR_ROOTS: readonly (readonly [holds: (program: LegalizationP
   [(program) => holdsFamily(program, "object"), OBJECT_PROTOTYPE_ID],
 ];
 
-/** (#9598) None where the program leaves the iteration of arrays alone: no method is added to the chain there. */
 const defaultIteratorRoot = (b: ObjectStaticBuilders): string | undefined =>
   b.program.arrayIterationIsRealms ? undefined : DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
 
@@ -341,12 +340,30 @@ export function stepInPlace(
   ];
 }
 
+/** Get(answer, "value") of the answer of `step`, and whether it came into `came`; `undefined` where it did not. */
+const valueOfResult =
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    what: string,
+    record: IteratorRecord,
+    step: typeof iteratorStep,
+    came: IrValueId,
+  ): Arm =>
+  (r) => {
+    const answer = b.fresh();
+    const read: Arm = (value) => {
+      const get = getNamedOf(b, answer, "value", value);
+      return [...get.instrs, get.get];
+    };
+    return [...step(b, instr, what, record, answer, came), b.branch(came, read, undefinedAnswer(b, instr), r, CARRIER)];
+  };
+
 /**
- * IteratorStepValue (§7.4.10) of `record`: Get(answer, "value") of the answer of `step` into `value`, and whether it
- * came into `proceed`; `value` is `undefined` where the iterator is done. (#9598) A generator is stepped without a
- * result object.
+ * IteratorStepValue (§7.4.10) of `record` into `value`, and whether it came into `proceed`; `value` is `undefined` where
+ * the iterator is done. (#9598) A generator is stepped without a result object, any other by {@link valueOfResult}.
  */
-function stepValue(
+function steppedValue(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
@@ -355,17 +372,7 @@ function stepValue(
   value: IrValueId,
   proceed: IrValueId,
 ): IrInstr[] {
-  const byResult = (came: IrValueId): Arm => {
-    const answer = b.fresh();
-    const read: Arm = (r) => {
-      const get = getNamedOf(b, answer, "value", r);
-      return [...get.instrs, get.get];
-    };
-    return (r) => [
-      ...step(b, instr, what, record, answer, came),
-      b.branch(came, read, undefinedAnswer(b, instr), r, CARRIER),
-    ];
-  };
+  const byResult = (came: IrValueId) => valueOfResult(b, instr, what, record, step, came);
   if (!holdsFamily(b.program, "generator") || b.program.objects.delegatesYield) return byResult(proceed)(value);
   const cameSlot = b.slot(`${what} value came`, { kind: "i32" });
   const writing =
@@ -385,7 +392,7 @@ function stepValue(
   ];
 }
 
-/** {@link stepValue}, then `proceeds` with the value, or `ends` where the iterator is done. */
+/** {@link steppedValue}, then `proceeds` with the value, or `ends` where the iterator is done. */
 export function iteratorStepValue(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -396,7 +403,7 @@ export function iteratorStepValue(
 ): IrInstr[] {
   const [value, proceed] = [b.fresh(), b.fresh()];
   return [
-    ...stepValue(b, instr, what, record, iteratorStep, value, proceed),
+    ...steppedValue(b, instr, what, record, iteratorStep, value, proceed),
     statementIf(proceed, proceeds(value), ends),
   ];
 }
@@ -421,7 +428,7 @@ export function forEachIteratorValue(
   const [zero, stepped, proceed, value, index, following] = Array.from({ length: 6 }, b.fresh);
   // A call in each step would cost the loop of a built-in, which the program holds once, up to a sixth of its speed.
   const advance: Arm = (r) => [
-    ...stepValue(b, instr, what, record, stepInPlace, stepped, r),
+    ...steppedValue(b, instr, what, record, stepInPlace, stepped, r),
     writeSlot(valueSlot, stepped),
   ];
   const loop = (cond: IrInstr[], steps: IrInstr[]): IrInstr[] => [

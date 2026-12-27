@@ -10,7 +10,6 @@ import {
   directUses,
   entryUses,
   forEachNestedBuffer,
-  regionResults,
 } from "../nodes.js";
 
 /**
@@ -55,7 +54,7 @@ export function collectNestedUses(instr: IrInstr): IrValueId[] {
   forEachNestedBuffer(instr, (buffer) => {
     for (const use of collectBufferUses(buffer)) uses.push(use);
   });
-  for (const use of regionResults(instr)) uses.push(use);
+  for (const [use] of bufferEndUses(instr)) uses.push(use);
   return uses;
 }
 

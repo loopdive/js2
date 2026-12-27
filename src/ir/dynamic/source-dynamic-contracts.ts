@@ -988,7 +988,7 @@ export function programDynamicContracts(
     (program ??= {
       objects,
       stringMethodsArePristine: provenance.stringMethodsArePristine(),
-      arrayIterationIsRealms: !makesRealms(sourceFiles) && provenance.arrayIterationIsRealms(),
+      arrayIterationIsRealms: provenance.arrayIterationIsRealms(),
       memberIsRealms: provenance.memberIsRealms,
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,

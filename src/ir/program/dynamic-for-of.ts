@@ -236,8 +236,7 @@ export function iterationByMethod(
  * (#8083) GetMethod(`object`, @@iterator) for a built-in that iterates an object with an iterator and reads any other as
  * an array-like (Array.from), as far as the realm answers it ({@link symbolMethodOf}). A method that is `undefined` or
  * `null` is `arrayLike`, any other answers {@link iterationByMethod}. `iterated` is told the family of the
- * iterator and the reads of a program iterator's record. (#9598) An array of a program that leaves the iteration of
- * arrays alone is not asked for its method.
+ * iterator and the reads of a program iterator's record.
  */
 export const iteratorMethodOf = (
   b: ObjectStaticBuilders,
