@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9218) The code a program that makes realms gives another realm as text: `new other.Function("return this;")`,
- * `other.eval("(class {})")`. Each text the source spells (`realm-texts.ts`) becomes code of one function at the end of
+ * `other.eval("(class {})")`. Each text found for one (`realm-texts.ts`) becomes code of one function at the end of
  * the Script, `REALM_CODE(kind, count, a, b, c)`, which answers what the built-in `kind` answers for those `count`
  * arguments. The realm's built-in caller and `new` of a value call it (`program/dynamic-realm-code.ts`) in the
  * realm of the built-in, whose copy of the function makes that realm's objects (`realm-copies.ts`).
@@ -22,6 +22,8 @@ import { literalFieldName } from "../objects/literal-field-name.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import {
+  FUNCTION_PARENT,
+  INVALID_REALM_CODE,
   REALM_CODE,
   REALM_CODE_ARGUMENTS,
   REALM_CODE_COUNT,
@@ -34,9 +36,14 @@ import { FUNCTION_HEADS, realmTexts, type FunctionKind } from "./realm-texts.js"
 const PARAMETERS = ["kind", REALM_CODE_COUNT, ...REALM_CODE_ARGUMENTS];
 /** The stop of a call whose code this function does not hold. */
 const STOP = `${UNKNOWN_REALM_CODE}()`;
+/** The stop in the program's own realm, which made this function: in another one a new function has another parent. */
+const STOP_AT_HOME = `if (${FUNCTION_PARENT}(${REALM_CODE}) === ${FUNCTION_PARENT}(() => 0)) ${STOP};`;
 
-/** `text` parsed as sloppy code, if it is a Script without an early error (`frontend/eval/script.ts`). */
-type ParseSloppyScript = (text: string) => ts.SourceFile | undefined;
+/**
+ * `text` parsed as sloppy code, if it is a Script without an early error (`frontend/eval/script.ts`); "error" where it
+ * certainly has one, undefined where neither is proven.
+ */
+type ParseSloppyScript = (text: string) => ts.SourceFile | "error" | undefined;
 
 /** The Script `text` with the function of the texts it gives other realms; itself where it gives none. */
 export function withRealmCode(fileName: string, text: string, parse: ParseSloppyScript): string {
@@ -85,14 +92,14 @@ export const testOf = (kind: FunctionKind | "%eval%", pieces: readonly string[])
     ...pieces.map((piece, at) => `${REALM_CODE_ARGUMENTS[at]} === ${JSON.stringify(piece)}`),
   ].join(" && ");
 
-/** `if` the call is of `kind` with `pieces`, which `file` parses, `then`. */
+/** `if` the call is of `kind` with `pieces`, which `file` parses where they are a program, `then`. */
 export function arm(
   kind: FunctionKind | "%eval%",
   pieces: readonly string[],
-  file: ts.SourceFile,
+  file: ts.SourceFile | undefined,
   then: string,
 ): string {
-  return `if (${testOf(kind, pieces)}) { ${holdsTaggedTemplate(file) ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
+  return `if (${testOf(kind, pieces)}) { ${file && holdsTaggedTemplate(file) ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
 }
 
 /**
@@ -103,6 +110,10 @@ const onlyOnce = (text: string): string => {
   const ran = `${REALM_CODE}[${JSON.stringify(text)}]`;
   return `if (${ran}) ${STOP}; ${ran} = true; `;
 };
+
+/** The arm of `pieces` that are no program. */
+const throwingArm = (kind: FunctionKind | "%eval%", pieces: readonly string[]): string =>
+  arm(kind, pieces, undefined, `return ${INVALID_REALM_CODE}();`);
 
 const holdsTaggedTemplate = (node: ts.Node): boolean =>
   ts.isTaggedTemplateExpression(node) || ts.forEachChild(node, holdsTaggedTemplate) === true;
@@ -117,6 +128,7 @@ function functionArm(
   const parameters = pieces.slice(0, -1).join(",");
   const text = `${FUNCTION_HEADS[kind]} anonymous(${parameters}\n) {\n${pieces.at(-1) ?? ""}\n}`;
   const file = parse(text);
+  if (file === "error") return throwingArm(kind, pieces);
   const made = file?.statements[0];
   if (!file || !made || !ts.isFunctionDeclaration(made) || !made.body) return undefined;
   // The check is written for a text that starts `function `.
@@ -143,6 +155,7 @@ function evalArm(
 ): string | undefined {
   const [text] = pieces;
   const file = text === undefined || pieces.length !== 1 ? undefined : parse(text);
+  if (file === "error") return throwingArm("%eval%", pieces);
   if (!file || hasUseStrictPrologue(file.statements)) return undefined;
   const statements = [...file.statements];
   const last = statements.at(-1);
@@ -163,9 +176,8 @@ function evalArm(
   const declaresFunctionTwice = vars.size < varNames.size + functionNames.length;
   if (declaresFunctionTwice || (functions.length > 0 && (bound.has("Object") || lexicals.has("Object"))))
     return undefined;
-  // A `var` may not meet a lexical binding of the Script, and `in` would find what the global object inherits.
-  if ([...vars].some((name) => bound.lexical.has(name) || bound.inherited.has(name) || name in Object.prototype))
-    return undefined;
+  // `in` would find what the global object inherits.
+  if ([...vars].some((name) => bound.inherited.has(name) || name in Object.prototype)) return undefined;
   const reads = freeNames(file).filter(({ text: name }) => !lexicals.has(name) && (vars.has(name) || bound.has(name)));
   if (!reads.every(isPlainRead)) return undefined;
   const made = functions.map(
@@ -179,16 +191,23 @@ function evalArm(
       .filter(({ initializer }) => initializer)
       .map(({ name, initializer }) => storeOf(name, withReads(file, initializer!, reads)));
   });
-  const hoisted = [...vars].map((name) => {
+  // A Script's `const` may meet no name of its realm, and a second run would find it declared: that one stops in any realm.
+  const met = [...lexicals].map((name) => `if (${JSON.stringify(name)} in globalThis) ${STOP};`);
+  const alone = isAlone && lexicals.size > 0 ? [...met, onlyOnce(JSON.stringify(pieces))] : [];
+  const code = [...alone, ...hoistedVars(bound, vars), ...made, ...run, ...(answers ? [] : ["return void 0;"])];
+  return arm("%eval%", pieces, file, code.join(" "));
+}
+
+/** What makes the `vars` of a text of `eval` properties of the global object before the text runs. */
+function hoistedVars(bound: ScriptNames, vars: ReadonlySet<string>): readonly string[] {
+  // §16.1.7 step 3: at home a `var` may not meet a `let` of the Script.
+  const atHome = [...vars].some((name) => bound.lexical.has(name)) ? [STOP_AT_HOME] : [];
+  const created = [...vars].map((name) => {
     const isAbsent = `if (!(${JSON.stringify(name)} in globalThis))`;
     // It stays absent where the global object is not extensible.
     return `${isAbsent} { globalThis.${name} = void 0; ${isAbsent} ${STOP}; }`;
   });
-  // A Script's `const` may meet no name of its realm, and a second run would find it declared: that one stops in any realm.
-  const met = [...lexicals].map((name) => `if (${JSON.stringify(name)} in globalThis) ${STOP};`);
-  const alone = isAlone && lexicals.size > 0 ? [...met, onlyOnce(JSON.stringify(pieces))] : [];
-  const code = [...alone, ...hoisted, ...made, ...run, ...(answers ? [] : ["return void 0;"])];
-  return arm("%eval%", pieces, file, code.join(" "));
+  return [...atHome, ...created];
 }
 
 /** CreateGlobalFunctionBinding defines the property anew, as a store does to one with the attributes it gives. */

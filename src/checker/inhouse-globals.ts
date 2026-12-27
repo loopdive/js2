@@ -45,6 +45,7 @@ export const GLOBAL_VALUE_TYPE_NAMES: ReadonlyMap<string, string> = new Map([
   ["Uint16Array", "Uint16ArrayConstructor"],
   ["Int32Array", "Int32ArrayConstructor"],
   ["Uint32Array", "Uint32ArrayConstructor"],
+  ["Float16Array", "Float16ArrayConstructor"],
   ["Float32Array", "Float32ArrayConstructor"],
   ["Float64Array", "Float64ArrayConstructor"],
   ["BigInt64Array", "BigInt64ArrayConstructor"],

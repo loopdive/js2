@@ -25,10 +25,10 @@ import { scopeScanClosureHint } from "./analysis/scope-scan-guards.js";
 import {
   globalPropertyStorage,
   lowerAmbientIntrinsicValue,
-  putScriptProperty,
-  scriptProperty,
+  resolveForWrite,
 } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
+import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
 import { counterPlansOf, i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
 import { emitScannerLookahead, readScannerLookahead } from "./strings/scanner-lookahead-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
@@ -3075,7 +3075,7 @@ type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf) => (value) => {
     const boxed = () => boxDynamicStoreOperand(value, leaf.name, cx);
-    if (hoisting.matchingVarBinding(leaf, cx.scope)) return assignmentTargetReference(leaf.name, cx)(boxed());
+    if (hoisting.writesExistingBinding(leaf, cx)) return assignmentTargetReference(leaf.name, cx)(boxed());
     if (initializeEntryLexical(leaf, boxed, cx)) return;
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
@@ -4066,7 +4066,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     return cx.builder.emitStringConst(lit.text);
   }
   if (ts.isTaggedTemplateExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
-    return lowerPreparedTemplate(expr, cx.resolver?.templateHome?.(expr), functionObjectLoweringHost(cx));
+    return lowerPreparedTemplate(expr, cx.resolver?.siteHome?.(expr), functionObjectLoweringHost(cx));
   if (ts.isTemplateExpression(expr)) {
     return lowerTemplateExpression(expr, cx);
   }
@@ -4149,7 +4149,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         return lowerResolvedModuleBindingRead(expr.text, binding, cx);
       }
       case "realm-intrinsic":
-        return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);
+        return lowerRealmIntrinsicRead(read.id, cx.builder);
       case "global-object":
         return cx.builder.emitDynGlobalObject();
       case "global-undefined":
@@ -4160,12 +4160,9 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       case "host-global": {
         // The `global_<name>` handle import, typed as the global's extern class so member access dispatches
         // through the extern arms; the capability gate keeps host-free modes from claiming it.
-        const { global } = read;
+        const { importName, className } = read.global;
         assertNotDeferred(domSurfaceCapability(read.certifiedDom), `host global "${expr.text}"`, cx);
-        return cx.builder.emitCall(irImportFuncRef("env", global.importName), [], {
-          kind: "extern",
-          className: global.className,
-        });
+        return cx.builder.emitCall(irImportFuncRef("env", importName), [], { kind: "extern", className });
       }
       case "global-object-property":
         return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead, read.inherited);
@@ -11572,7 +11569,7 @@ const referenceFormHost = (cx: LowerCtx): ReferenceFormHost => ({
     const host = functionObjectLoweringHost(cx);
     return ts.isCallExpression(expr)
       ? functionObjects.lowerReceiverCall(expr, callee, thisValue, host)
-      : callTemplateTag(expr, callee, thisValue, cx.resolver?.templateHome?.(expr), host);
+      : callTemplateTag(expr, callee, thisValue, cx.resolver?.siteHome?.(expr), host);
   },
 });
 
@@ -11997,11 +11994,9 @@ function storeIdentifierWrite(
   const fromSource = (lowered: IrValueId, box: (source: ts.Expression) => IrValueId) =>
     rhs === undefined ? lowered : box(rhs);
   if (target.kind === "script-property") {
-    const reference = scriptProperty(id.text, cx);
+    const put = resolveForWrite(id, cx);
     const result = lower(irDynamic());
-    const stored = fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx));
-    // (#7372 slice 3) Tested after the right side, as V8 does, where the spec resolves the reference first.
-    putScriptProperty(id, reference, stored, cx);
+    put(fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx)));
     return result;
   }
   if (target.kind === "immutable") {

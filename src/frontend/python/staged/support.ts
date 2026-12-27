@@ -2,14 +2,12 @@
 /** The two modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
 import { dictOf } from "./dicts.js";
 import { collected } from "./loops.js";
-import { KERNELS } from "./torch/kernels.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { calculated } from "./scalars.js";
 import {
   type Arguments,
-  type Builtin,
   Cells,
   bool,
   type ClassObject,
@@ -27,19 +25,25 @@ import {
   type Value,
 } from "./values.js";
 
-/** What each kernel gives, as its declaration in C says: an address is an integer here. */
-const RESULTS: ReadonlyMap<string, "int" | "float"> = new Map(
-  [...KERNELS.matchAll(/^(int |float |void \*)kernel_(\w+)/gm)].map(([, type, name]) => [
-    name!,
-    type === "float " ? "float" : "int",
-  ]),
-);
+const KERNEL = /^(int |float |double |void \*)kernel_(\w+)/gm;
 
 /** Any name is a kernel: the translation of the program that is left finds out whether there is one. */
-export function kernelModule(run: () => Evaluator): ModuleObject {
+export function kernelModule(run: () => Evaluator, texts: ReadonlySet<string>): ModuleObject {
+  /** What each kernel gives, as its declaration in C says: an address is an integer here. */
+  const results = new Map<string, "int" | "float">();
+  const read = new Set<string>();
+  const resultOf = (name: string) => {
+    for (const text of texts) {
+      if (read.has(text)) continue;
+      read.add(text);
+      for (const [, type, kernel] of text.matchAll(KERNEL))
+        results.set(kernel!, type === "float " || type === "double " ? "float" : "int");
+    }
+    return results.get(name);
+  };
   const cells = new (class extends Cells {
     override get(name: string): Value {
-      return { kind: "builtin", name, call: ({ values }, at) => called(run(), name, values, at) };
+      return { kind: "builtin", name, call: ({ values }, at) => called(run(), name, resultOf(name), values, at) };
     }
   })();
   return new ModuleObject("_kernels", cells, "library");
@@ -48,7 +52,13 @@ export function kernelModule(run: () => Evaluator): ModuleObject {
 /** The name of a kernel in the program that is left. */
 const KERNEL_PREFIX = "kernel_";
 
-const called = (run: Evaluator, name: string, values: readonly Value[], at: Parameters<Builtin["call"]>[1]): Value => {
+const called = (
+  run: Evaluator,
+  name: string,
+  type: "int" | "float" | undefined,
+  values: readonly Value[],
+  at: Node,
+): Value => {
   const { residual } = run;
   const args = values.map((value) =>
     residual.of(
@@ -57,7 +67,6 @@ const called = (run: Evaluator, name: string, values: readonly Value[], at: Para
   );
   residual.kernels.add(KERNEL_PREFIX + name);
   const call = residual.call(KERNEL_PREFIX + name, args);
-  const type = RESULTS.get(name);
   if (type) return residual.hold(type, call);
   residual.emit({ kind: "expression", value: call });
   return NONE;
@@ -67,7 +76,7 @@ const nameIn = (value: Value | undefined, at: Node): string =>
   value?.kind === "str" ? value.value : refuse("this takes a name", at);
 
 export function stagedModule(run: () => Evaluator): ModuleObject {
-  const calls: Readonly<Record<string, (args: Arguments, at: Parameters<Builtin["call"]>[1]) => Value>> = {
+  const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
     /** The decorator of a class whose instances never change: see `ClassObject.isValue`. */
     value: ({ values: [type] }) => {
       (type as ClassObject).isValue = true;

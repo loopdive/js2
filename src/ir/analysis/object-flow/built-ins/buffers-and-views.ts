@@ -17,6 +17,7 @@ const ELEMENTS: Readonly<Record<string, Known>> = {
   Uint16Array: INT32,
   Int32Array: INT32,
   Uint32Array: NUMBER,
+  Float16Array: NUMBER,
   Float32Array: NUMBER,
   Float64Array: NUMBER,
   BigInt64Array: BIGINT,
