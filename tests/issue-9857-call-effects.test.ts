@@ -142,6 +142,12 @@ describe("#9857 — a call that says what it does", () => {
     expect(conflict(saying({ reads: ["cell"] }), store)).toBe(true);
     expect(conflict(saying({ reads: ["capture"] }), store)).toBe(false);
   });
+
+  it("reads an element of a record of the realm before another replaces it (#10020)", () => {
+    const element = operation("js.closure.argument", 1, 2);
+    expect(conflict(element, operation("js.object.promise-record-set", 1, 2, 3))).toBe(true);
+    expect(conflict(element, store)).toBe(false);
+  });
 });
 
 describe("#9857 — compiled programs answer what JavaScript answers", () => {
