@@ -186,6 +186,7 @@ export {
   mapNestedBuffers,
   directUses,
   entryUses,
+  regionResults,
   collectUses,
   collectTerminatorUses,
   IrValueIdAllocator,

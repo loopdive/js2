@@ -1,8 +1,9 @@
 ---
 id: 9598
 title: "Every step of a generator or an array iterator allocates and reads a result object"
-status: in-progress
+status: done
 created: 2026-12-25
+completed: 2026-12-27
 priority: high
 feasibility: medium
 reasoning_effort: low
@@ -24,13 +25,11 @@ allocated and its `done` and `value` are read by name. Array patterns also look 
 - `dynamic-generators.ts`: `generatorStepValue` resumes a generator and answers its value without a result object.
 - `dynamic-iterator-protocol.ts`: one `stepValue`, asked by `iteratorStepValue` and `forEachIteratorValue`. It takes the
   direct step only where `next` is the unreplaced %GeneratorPrototype%.next, and not in programs with `yield*`.
-- `pristine-prototypes.ts`: `arrayIterationIsRealms` answers whether no file can replace how arrays are iterated (no
-  route to a symbol key, `Array` prototypes unwritten, a single realm). Then an array is walked by index.
+- `pristine-prototypes.ts`: `arrayIterationIsRealms` answers whether every array is iterated as the realm does it. All the
+  program's code has to be in its files (no library compiled ahead), nothing in them may reach a prototype that takes part,
+  and there is a single realm. Then an array is walked by index.
 - New runtime operation `js.object.dense-element(array, index)`: the element, or null where the specified read is
   needed (holes, inherited indices, accessors).
-- `lower-generic.ts` (`bufferEndUses`, one list for `if` and loops): the condition value of a loop counts as a use at the end of its `cond` buffer. Without it a pure
-  condition value that is also used inside `cond` was emitted twice, together with the reads it depends on, so a getter
-  ran twice. The error is older than this issue; the new tests found it.
 
 Reused: the pristine prototype facts and the indexed iterator record; no second walk of arrays is added.
 
@@ -39,22 +38,32 @@ Reused: the pristine prototype facts and the indexed iterator record; no second 
 - The programs of `tests/issue-9598-iteration-steps.test.ts` print what Node prints, also with fast paths forced to miss.
 - Code quality: one step function for all consumers, one fact for array iteration, no copy of the specified steps.
 
-## Results so far
+## Results
 
-Milliseconds per run, Prepared path, WasmGC, Node 22, main 42e7ee0bfd, 2026-12-25; timings are noisy.
+Milliseconds per run (minimum of 2.5 s, two rounds that agree), Prepared path, WasmGC, Node 22, main 49da0005de without and
+with this change, 2026-12-27:
 
-| Program | main | branch |
-| --- | --- | --- |
-| `for…of` over a generator | 2.29 | 0.69 |
-| `[...generator]` | 1.29 | 0.38 |
-| `for (const [a, b] of pairs)` | 3.38 | 0.88 |
-| rest and spread | 2.00 | 1.71 |
+| Program | main | branch | bytes, main | bytes, branch |
+| --- | --- | --- | --- | --- |
+| `for…of` over a generator, 80,000 steps | 4.59 | 1.84 | 50,583 | 50,515 |
+| `[...generator]`, 80,000 steps | 3.29 | 1.18 | 57,994 | 57,910 |
+| `for (const [a, b] of pairs)`, 200,000 pairs | 10.30 | 5.07 | 60,599 | 60,566 |
+| rest and spread | 4.04 | 3.61 | 70,971 | 70,801 |
+| all of these mixed | 0.60 | 0.36 | 88,874 | 89,942 |
 
-Modules grow by 400 bytes to 1.4 KB. Typecheck, format, the source gates, the stack balance check and `issue-8838` pass.
+Checked:
 
-## Open
+- 965 of 965 official tests on generators, iterators, `for…of`, spreads and array patterns pass (a sample of 3,107).
+- 77 root test files on iterators, generators and patterns: the same 25 tests fail as on plain main, and no other one.
+- `tests/issue-9598-iteration-steps.test.ts`, whose programs also force the direct step to miss.
 
-- Work is paused; there is no pull request yet.
-- Not run yet: the wider iterator, generator and pattern suites, the linear backend and the scoped test262 run.
-- Review by a fresh agent. To be judged there: `x[k] = y` on an unknown object does not count as a change of array
-  iteration, because reaching an iterator prototype already takes a counted route.
+## Review by a fresh agent
+
+Two wrong answers, both fixed and tested: a program that changes `Iterator.prototype` (its `next` or `return` was not
+called), and a program on a library compiled ahead, which may change what the program does not see. Not changed:
+
+- `js.object.dense-element` takes an f64 index, because its caller holds one.
+- The step function keeps its answer in a slot, because one of its two ways to it is a branch.
+
+The first version also repaired the use count of a loop's condition value, which ran a getter twice. #9921 replaced that code
+and counts it right.

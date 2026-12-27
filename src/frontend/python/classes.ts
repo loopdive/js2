@@ -6,7 +6,7 @@ import type { PythonFunction, PythonModule } from "./module.js";
 import { refuse } from "./diagnostics.js";
 import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
-import { EXTERNREF, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
+import { EXTERNREF, OBJECT, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
 
 /** The special methods whose meaning this frontend knows, and what they return. */
 const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
@@ -80,6 +80,7 @@ export class InstanceType extends ReferenceType {
     if (name.startsWith("__")) refuse(`the field '${name}' is not supported`, at);
     if (this.knows(name)) refuse(`the field '${name}' is declared twice`, at);
     if (this.method(name)) refuse(`'${name}' is a field and a method`, at);
+    if (type === OBJECT) refuse(`the field '${name}' needs a type: a field cannot hold any object yet`, at);
     const storage = ownStorage(type);
     this.fields.set(name, type);
     this.layout.push({ name, type: storage });
