@@ -44,8 +44,10 @@ import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupporte
 import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
 import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
+import type { LocatePlace } from "../ir/control-flow/unsupported-throws.js";
 import { compileLinked } from "./linked-packages.js";
 import type { ProgramFiles } from "./module-graph.js";
+import type { ThreadAnswer } from "./part-compile.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -302,7 +304,7 @@ function addBridge(
 }
 
 /** A warning for each piece of code that throws because this path cannot compile it. */
-function unsupportedWarnings(result: CompileResult, entry: string): CompileError[] {
+function unsupportedWarnings(result: object, entry: string): CompileError[] {
   return (requiredPreparedUnsupportedCode(result) ?? [])
     .filter(({ kind }) => kind === "code")
     .map(({ file = entry, line = 1, column = 1, reason }) => ({
@@ -517,30 +519,29 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     entry,
     resolutions: javaScript.resolutions,
   });
-  const compileWith = async ({ files, waits, ...onImage }: OnImage, compiled = wholeProgram(waits || exportsJobs)) =>
-    compileMulti(
-      { ...compiled.files, ...files },
-      compiled.entry,
-      {
-        allowJs: true,
-        enforceJsEarlyErrors: isLoneText(program),
-        ...forwardedOptions(options),
-        ...(compiled.resolutions ? { projectResolutions: compiled.resolutions } : {}),
-        wholeProgram: { kind: "prepared-program-required", version: 1 },
-        ...(opened?.globalNames && { globalNames: opened.globalNames }),
-        joinSources: python.joinSources?.(plain.nameOf),
-        ...(python.image && (await kernelOptions(python.image, options))),
-        unsupportedCode: "throw",
-        exceptionKindExport: true,
-        performanceReport: options.performanceReport !== false,
-        hostServices: true,
-        realmLibraries: library && [library],
-        // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
-        besideLinear: (options.besideLinear || options.besideNative) && !(hasBridgeEntry && hasBridge(options)),
-        ...onImage,
-      },
-      (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
-    );
+  const compileOptions = ({ resolutions }: ProgramFiles): Test262CompileOptions => ({
+    allowJs: true,
+    enforceJsEarlyErrors: isLoneText(program),
+    ...forwardedOptions(options),
+    ...(resolutions ? { projectResolutions: resolutions } : {}),
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+    ...(opened?.globalNames && { globalNames: opened.globalNames }),
+    joinSources: python.joinSources?.(plain.nameOf),
+    unsupportedCode: "throw",
+    exceptionKindExport: true,
+    performanceReport: options.performanceReport !== false,
+    hostServices: true,
+    realmLibraries: library && [library],
+    // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
+    besideLinear: (options.besideLinear || options.besideNative) && !(hasBridgeEntry && hasBridge(options)),
+  });
+  const located: LocatePlace = (place) => (isValueBridgeFile(place.file) ? {} : locate(place));
+  const compileWith = async ({ files, waits, ...onImage }: OnImage) => {
+    const compiled = wholeProgram(waits || exportsJobs);
+    const image = python.image && (await kernelOptions(python.image, options));
+    const all = { ...compileOptions(compiled), ...image, ...onImage };
+    return compileMulti({ ...compiled.files, ...files }, compiled.entry, all, located);
+  };
   // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library or kernels beside
   // it, no text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
   const { freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap, libraryLink } = options;
@@ -549,7 +550,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     options.regExpLink === "separate";
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   // The types of a program in JavaScript say nothing, and those of its TypeScript are judged by the checker.
-  const warningsOf = (result: CompileResult): CompileError[] => [
+  const warningsOf = (result: ThreadAnswer): CompileError[] => [
     ...result.errors
       .filter(({ code }) => !result.success || code === undefined)
       .map(locate)
@@ -573,7 +574,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
               return compiled in files && files[compiled] !== text;
             }),
           ]),
-        compile: compileWith,
+        options: compileOptions,
+        located,
         warningsOf,
         compileWhole,
       })

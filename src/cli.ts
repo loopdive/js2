@@ -628,7 +628,13 @@ const usesLibraries = Boolean(
 );
 if (usesLibraries) {
   const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-  useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));
+  const directory = cacheDirectory ?? defaultCacheDirectory(dirname(absInput));
+  useLibraryStore(openLibraryStore(directory));
+  if (packageLink === "static") {
+    const { usePartThreads } = await import("./ir-option/part-compile.js");
+    const { openPartThreads } = await import("./cli-part-threads.js");
+    usePartThreads(openPartThreads(directory));
+  }
 }
 if (cacheDirectory) {
   const { openBuildStore } = await import("./cli-build-store.js");

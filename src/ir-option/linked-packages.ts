@@ -4,29 +4,29 @@
 // same compiled library, and a part that the store has is not compiled again.
 
 import type { MultiTypedAST } from "../checker/index.js";
-import { type LibraryImageContent, type LibraryImageSource, neededSlots } from "../compiler/library-image.js";
+import { type LibraryImageSource, neededSlots } from "../compiler/library-image.js";
 import { linkParts } from "../compiler/linked-parts.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
-import { librarySupply } from "../compiler/realm-library-supply.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { CompileError, CompileResult } from "../index.js";
+import type { LocatePlace } from "../ir/control-flow/unsupported-throws.js";
 import { globalsReplacedBy } from "../ir/realm/builtin-global-binding.js";
 import { bytesDigest } from "../shared/contracts/text-digest.js";
+import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { compiledLibrary, type LibraryStore, libraryStore } from "./compiled-library-store.js";
-import { cutProgram, PARTS_GLOBAL } from "./cut-program.js";
+import { cutProgram } from "./cut-program.js";
 import { NotLinkable, type ProgramFiles } from "./module-graph.js";
-import { imageFor, librariesOf, type OnImage, type QuickCompile, slowerBuild } from "./on-stored-image.js";
-
-/** Has no code: the first part makes the global, and nowhere else does a program name it. */
-const PARTS_ON_IMAGE = librarySupply("program-parts", "", [PARTS_GLOBAL]);
+import { imageFor, librariesOf, type QuickCompile, slowerBuild } from "./on-stored-image.js";
+import { compilePart, type PartJob, type PartThreads, partThreads, type ThreadAnswer } from "./part-compile.js";
 
 export interface LinkedCompile {
   readonly program: ProgramFiles;
   /** All beside the texts of a part that its compile depends on, as text. */
   readonly settings: (part: ProgramFiles) => string;
-  readonly compile: (onImage: OnImage, part: ProgramFiles) => Promise<CompileResult>;
+  readonly options: (part: ProgramFiles) => Test262CompileOptions;
+  readonly located: LocatePlace;
   /** The warnings of a part. */
-  readonly warningsOf: (result: CompileResult) => readonly CompileError[];
+  readonly warningsOf: (result: ThreadAnswer) => readonly CompileError[];
   readonly compileWhole: () => Promise<QuickCompile>;
 }
 
@@ -59,45 +59,62 @@ function restored(bytes: Uint8Array | undefined): FinishedPart | undefined {
 
 class PartCompiler {
   readonly #base: string;
-  readonly #image: LibraryImageContent;
 
   constructor(
     readonly library: CompiledLibrary,
-    source: LibraryImageContent,
+    readonly source: LibraryImageSource,
     readonly store: LibraryStore,
     readonly replacedGlobals: readonly string[],
     readonly request: LinkedCompile,
   ) {
     this.#base = `${bytesDigest(library.module)} ${library.neededSlots} ${replacedGlobals}`;
-    this.#image = {
-      holds: [...source.holds, PARTS_ON_IMAGE.library.name],
-      globals: [...source.globals, PARTS_GLOBAL],
+  }
+
+  #job(part: ProgramFiles, place: { isFirst: boolean; isLast: boolean }): PartJob {
+    // The report on slow code is that of the last part.
+    const options = { ...this.request.options(part), ...(!place.isLast && { performanceReport: false }) };
+    return {
+      part,
+      options,
+      source: this.source,
+      library: {
+        neededSlots: this.library.neededSlots,
+        part: { ...place, replacedGlobals: this.replacedGlobals },
+      },
     };
   }
 
-  async compile(part: ProgramFiles, place: { isFirst: boolean; isLast: boolean }): Promise<CompileResult> {
-    const load = (): CompiledLibrary => ({
-      ...this.library,
-      part: { ...place, replacedGlobals: this.replacedGlobals },
-    });
-    const result = await this.request.compile(
-      { realmLibraries: [PARTS_ON_IMAGE], libraryImages: [{ source: this.#image, load }], needsImage: true },
-      part,
-    );
-    if (!result.success) throw new NotLinkable(result.errors[0]!.message);
-    return result;
+  async #compile(job: PartJob): Promise<CompileResult> {
+    return linkable(await compilePart(job, this.library, this.request.located));
   }
 
-  /** A part before the last, from the store where that has it. */
-  async early(part: ProgramFiles, isFirst: boolean): Promise<FinishedPart> {
+  last(part: ProgramFiles): Promise<CompileResult> {
+    return this.#compile(this.#job(part, { isFirst: false, isLast: true }));
+  }
+
+  /**
+   * A part before the last, from the store where that has it. The compile begins at once where a thread does it, and
+   * else when the answer is called for.
+   */
+  early(part: ProgramFiles, isFirst: boolean, threads: PartThreads | undefined): () => Promise<FinishedPart> {
     const question = JSON.stringify([this.#base, isFirst, this.request.settings(part), part]);
     const known = restored(this.store.read(question));
-    if (known) return known;
-    const result = await this.compile(part, { isFirst, isLast: false });
-    const finished = { part: result.programPart!, warnings: this.request.warningsOf(result) };
-    this.store.write(question, stored(finished));
-    return finished;
+    if (known) return async () => known;
+    const job = this.#job(part, { isFirst, isLast: false });
+    const begun = threads?.compile(job);
+    return async () => {
+      const answer = await begun;
+      const result = answer ? linkable(answer) : await this.#compile(job);
+      const finished = { part: result.programPart!, warnings: this.request.warningsOf(result) };
+      this.store.write(question, stored(finished));
+      return finished;
+    };
   }
+}
+
+function linkable<Result extends ThreadAnswer>(result: Result): Result {
+  if (!result.success) throw new NotLinkable(result.errors[0]!.message);
+  return result;
 }
 
 async function link(
@@ -114,13 +131,20 @@ async function link(
   const library = { ...compiled, neededSlots: slots };
   const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
   const compiler = new PartCompiler(library, source, store, globalsReplacedBy(ast.checker, own), request);
-  const finished: FinishedPart[] = [];
-  for (const part of cut.slice(0, -1)) finished.push(await compiler.early(part, finished.length === 0));
-  // Its result says what the program exports and asks of its host, so it is not kept: it is what an edit changes most.
-  const result = await compiler.compile(cut.at(-1)!, { isFirst: false, isLast: true });
-  result.binary = linkParts(library, [...finished.map(({ part }) => part), result.programPart!]);
-  result.programPart = undefined;
-  return { result, warnings: [], partWarnings: finished.flatMap(({ warnings }) => warnings) };
+  const threads = partThreads();
+  try {
+    const answers = cut.slice(0, -1).map((part, index) => compiler.early(part, index === 0, threads));
+    await threads?.begun();
+    // Its result says what the program exports and asks of its host, so it is not kept: it is what an edit changes most.
+    const result = await compiler.last(cut.at(-1)!);
+    const finished: FinishedPart[] = [];
+    for (const answer of answers) finished.push(await answer());
+    result.binary = linkParts(library, [...finished.map(({ part }) => part), result.programPart!]);
+    result.programPart = undefined;
+    return { result, warnings: [], partWarnings: finished.flatMap(({ warnings }) => warnings) };
+  } finally {
+    threads?.stop();
+  }
 }
 
 /**
