@@ -115,6 +115,7 @@ export default defineConfig({
     // (#8896) A program that prints an object compiles the console library, 10 to 20 seconds alone and more than a minute
     // beside other tests.
     testTimeout: isTest262Run ? 35_000 : 120_000,
+    hookTimeout: isTest262Run ? 10_000 : 120_000,
     // (#7380) Tests run the Prepared path's self-checks, which a production compile skips
     // (src/shared/contracts/prepared-validation.ts). `JS2WASM_VALIDATE_PREPARED=0` turns them off for a measurement.
     env: {

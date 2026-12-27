@@ -105,13 +105,4 @@ describe("#1104 Phase 1 — wasm-native Error construction (standalone mode)", (
       expect(test()).toBe(42);
     });
   });
-
-  describe("JS-host mode (regression check — unchanged)", () => {
-    for (const ctor of ERROR_CONSTRUCTORS) {
-      // AggregateError uses a different signature path; skip it here — the
-      // generic path covers Error/TypeError/RangeError/SyntaxError/URIError/
-      // EvalError/ReferenceError.
-      if (ctor === "AggregateError") continue;
-    }
-  });
 });

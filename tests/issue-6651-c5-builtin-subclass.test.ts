@@ -211,10 +211,3 @@ export function test() { var s = new f(1, 2); return s.x === 1 && s.y === 2 ? 1 
     });
   }
 });
-
-describe("#6651 C5 — a member-less Date/RegExp/DataView subclass `new` site builds the native carrier (standalone)", () => {
-  const decl = `class D extends Date {}
-class RE extends RegExp {}
-class DV extends DataView {}
-${THROWS_TYPE_ERROR}`;
-});
