@@ -78,9 +78,9 @@ function smallProgramRows(rows) {
 }
 
 /** One row per name of a file that holds each scenario as a row of its own; `coldScenario` is the one shown as cold. */
-function scenarioRows(rows, coldScenario, describe) {
+function scenarioRows(rows, coldScenario, describe, time = "wasmUs") {
   const find = (name, scenario) => rows.find((row) => row.name === name && row.scenario === scenario);
-  const speed = (row) => (row ? relative(row.jsUs, row.wasmUs) : null);
+  const speed = (row) => (row ? relative(row.jsUs, row[time]) : null);
   return [...new Set(rows.map(({ name }) => name))].map((name) => ({
     ...describe(name),
     warm: speed(find(name, "warm")),
@@ -89,7 +89,11 @@ function scenarioRows(rows, coldScenario, describe) {
   }));
 }
 
-const wasmtimeRows = (rows) => scenarioRows(rows, "cold", (program) => ({ program, build: WASMGC }));
+const wasmtimeRows = (rows) =>
+  [
+    [WASMGC, "wasmUs"],
+    [LINEAR, "linearUs"],
+  ].flatMap(([build, time]) => scenarioRows(rows, "cold", (program) => ({ program, build }), time));
 
 /** (#9235) Every lane but JavaScript itself, which is the scale. */
 const acornRows = ({ benchmarks }) =>

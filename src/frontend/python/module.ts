@@ -14,7 +14,6 @@ import { assignedNames, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
 import { isObjectType } from "./objects/names.js";
 import type { ObjectRuntime } from "./objects/runtime.js";
-import { holdsObjects } from "./type-parts.js";
 import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
 import type {
   Annotation,
@@ -27,6 +26,7 @@ import type {
   Parameter,
   Statement,
 } from "./syntax.js";
+import { lengthened } from "./open-types.js";
 import type { OptionalType, OptionalTypes } from "./optionals.js";
 import type { UnionTypes } from "./unions.js";
 import type { DictType, DictTypes } from "./dictionaries.js";
@@ -34,7 +34,7 @@ import type { SetName, SetType, SetTypes } from "./sets.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
-import { isScalar, keyOf, listOf, OBJECT, type ResultType, type ValueType } from "./types.js";
+import { isScalar, keyOf, listOf, OBJECT, type ResultType, type ValueType, holdsObjects } from "./types.js";
 import { codeOfVersion, isUntyped, MAX_VERSIONS, UNFINISHED } from "./versions.js";
 
 /** What a function is before it has a place in the program. */
@@ -183,7 +183,12 @@ export class PythonModule {
 
   /** The library's own code gets a function for each combination of types, and none of them has objects. */
   get objects(): ObjectRuntime | undefined {
-    return this.origin === "library" ? undefined : this.storage.objects;
+    return this.origin === "library" ? undefined : this.runtime;
+  }
+
+  /** What long integers need, which can get everywhere. */
+  get runtime(): ObjectRuntime | undefined {
+    return this.storage.objects;
   }
 
   /** `OBJECT` or `INTEGER` for a variable that has to hold these, as far as that is known. */
@@ -320,9 +325,14 @@ export class PythonModule {
     }
     if (this.unfinished.has(name)) refuse("a function that calls itself needs types", definition);
     this.unfinished.add(name);
-    const returns = this.storage.resultOf({ ...signature, returns: "None", needs: new Set() });
-    this.unfinished.delete(name);
-    return this.add({ ...signature, returns });
+    try {
+      return this.add({
+        ...signature,
+        returns: this.storage.resultOf({ ...signature, returns: "None", needs: new Set() }),
+      });
+    } finally {
+      this.unfinished.delete(name);
+    }
   }
 
   /** The function `name`, which has parameters without types, for arguments of `types`. */
@@ -333,7 +343,8 @@ export class PythonModule {
     const { knowledge } = this.objects!;
     const written = this.definitions.get(name) as FunctionDefinition;
     const count = this.versionCounts.get(name) ?? 0;
-    const isKnown = written.parameters.some(({ annotation }, index) => !annotation && types[index] !== OBJECT);
+    const open = types.filter((_, index) => !written.parameters[index]!.annotation);
+    const isKnown = !open.length || open.some((type) => type !== OBJECT);
     if (!isKnown || count === MAX_VERSIONS || knowledge.isRefused(key)) return this.function(name)!;
     const definition = codeOfVersion(written, key);
     const receiver = receiverOf(name, definition, types);
@@ -390,7 +401,7 @@ export class PythonModule {
       for (const method of definition.methods) this.define(method, methodName(name, method.name));
   }
 
-  /** Whether `name` is a function with parameters without types, which gets a version for each call. */
+  /** Whether `name` is a function with parameters or a result without a type, which gets a version for each call. */
   isUntyped(name: string): boolean {
     const definition = this.definitions.get(name);
     return this.objects !== undefined && definition?.kind === "function" && isUntyped(definition);
@@ -505,21 +516,23 @@ export class PythonModule {
         return refuse(`'${annotation.name}' is only supported as what a function with 'yield' returns`, annotation);
       case "tuple":
         if (this.givesMeaning("tuple")) refuse("the program gives 'tuple' another meaning", annotation);
-        return this.tupleOf(annotation.elements.map((each) => this.typeOf(each, element)));
+        return this.asContainer(
+          this.tupleOf(annotation.elements.map((each) => this.typeOf(each, element))),
+          annotation,
+        );
       case "dict": {
         if (this.givesMeaning("dict")) refuse("the program gives 'dict' another meaning", annotation);
         const [key, value] = [annotation.key, annotation.value].map((each) => this.typeOf(each, element));
-        return this.dictOf(key!, value!, annotation);
+        return this.asContainer(this.dictOf(key!, value!, annotation), annotation);
       }
       case "set": {
         const { name } = annotation;
         if (this.givesMeaning(name)) refuse(`the program gives '${name}' another meaning`, annotation);
-        return this.setOf(name, this.typeOf(annotation.element, element), annotation);
+        return this.asContainer(this.setOf(name, this.typeOf(annotation.element, element), annotation), annotation);
       }
       case "list": {
         if (this.givesMeaning("list")) refuse("the program gives 'list' another meaning", annotation);
-        const inside = this.typeOf(annotation.element, element);
-        return listOf(inside);
+        return this.asContainer(listOf(this.typeOf(annotation.element, element)), annotation);
       }
       case "name": {
         const { name } = annotation;
@@ -534,6 +547,11 @@ export class PythonModule {
         return refuse(`the type '${name}' is not supported`, annotation);
       }
     }
+  }
+
+  /** The library's own code counts on the bound of `int`. */
+  private asContainer<T extends ValueType>(type: T, at: Node): T {
+    return this.origin === "library" ? type : lengthened(this, type, at);
   }
 
   get any(): ValueType {
