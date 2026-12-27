@@ -1,0 +1,4 @@
+server.wasm
+server.imports.js
+server.wat
+server.performance.json

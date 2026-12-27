@@ -8,7 +8,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
 import type { RealmLibrary } from "../ir/realm-library/demand.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile, LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
   CONSOLE_BINARIES,
@@ -89,7 +89,7 @@ export const WHOLE_CONSOLE = libraryText(PARTS.map(([text]) => text));
 
 /** Whether the program holds Node's library, which makes a compile too long to try it without the console library. */
 export const holdsNodeLibrary = ({ sourceFiles }: MultiTypedAST): boolean =>
-  sourceFiles.some(({ fileName }) => isNodeLibraryFile(fileName));
+  sourceFiles.some(({ fileName }) => fileName === LIBRARY_FILE);
 
 /** The library for an analysed program; undefined where its text prints no object. */
 export function consoleLibrary(ast: MultiTypedAST): SourceSupply | undefined {
