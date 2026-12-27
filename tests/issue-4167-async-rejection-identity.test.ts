@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { ASYNC_CALLBACK_EXCEPTION_POLICY } from "../src/ir/async-runtime-providers.js";
-import { normalizeModuleCallbackException } from "../src/runtime/native-function-source.js";
+import { moduleExceptionToHost } from "../src/runtime.js";
 import { compiledExports, itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 describe("#4167 async rejection payload identity", () => {
@@ -52,10 +51,10 @@ export async function fromGetter(): Promise<boolean> {
     const foreignTag = new WebAssembly.Tag({ parameters: ["externref"] });
     const foreign = new WebAssembly.Exception(foreignTag, [payload]);
     const trap = new WebAssembly.RuntimeError("trap");
-    const callbackState = { getExports: () => ({ __exn_tag: tag as unknown as Function }) };
+    const exports = { __exn_tag: tag };
 
-    expect(normalizeModuleCallbackException(own, callbackState, ASYNC_CALLBACK_EXCEPTION_POLICY)).toBe(payload);
-    expect(normalizeModuleCallbackException(foreign, callbackState, ASYNC_CALLBACK_EXCEPTION_POLICY)).toBe(foreign);
-    expect(normalizeModuleCallbackException(trap, callbackState, ASYNC_CALLBACK_EXCEPTION_POLICY)).toBe(trap);
+    expect(moduleExceptionToHost(own, exports)).toBe(payload);
+    expect(moduleExceptionToHost(foreign, exports)).toBe(foreign);
+    expect(moduleExceptionToHost(trap, exports)).toBe(trap);
   });
 });

@@ -102,7 +102,6 @@ export function preparedPipelineArtifacts(
     hasTopLevelStatements: result.hasTopLevelStatements,
     startedWhileCompiling: result.startedWhileCompiling,
     exportSignatures: result.exportSignatures,
-    exportBoundaryPolicies: result.exportBoundaryPolicies,
     adapterManifest: result.adapterManifest,
     explanation: result.explanation,
   };

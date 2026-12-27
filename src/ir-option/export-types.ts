@@ -167,7 +167,8 @@ function flowOver(
   const sources = ownSources(sourceFiles);
   const exports = createModuleExports(checker, sourceFiles);
   const modules = programModules({ sources, entry, isScript: false }, checker, exports);
-  return modules && declaredFlow(entry, checker, { modules, proven });
+  const hasLibrary = sourceFiles.length > sources.length;
+  return modules && declaredFlow(entry, checker, { modules, proven, hasLibrary });
 }
 
 /** The function that the program shows for a declaration, which may be one of its overloads. */

@@ -32,9 +32,9 @@ export function linkLibrary({ name, binary }: LibraryModule, imports: WebAssembl
 /** An engine without the options ignores them, and takes the functions that `imports` has for the same names. */
 const compileModule = WebAssembly.compile as (
   bytes: BufferSource,
-  options: { readonly builtins: readonly string[]; readonly importedStringConstants: string },
+  options: { readonly builtins: readonly string[] },
 ) => Promise<WebAssembly.Module>;
-const BUILTINS = { builtins: ["js-string"], importedStringConstants: "string_constants" };
+const BUILTINS = { builtins: ["js-string"] };
 
 /** The bytes of the library from where `program` came from, or undefined for a response that no address gave. */
 export async function libraryBeside(program: Response, libraryName: string): Promise<ArrayBuffer | undefined> {

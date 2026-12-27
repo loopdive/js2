@@ -3,7 +3,8 @@
 // (#8869) What code outside the file, and built-ins that no table describes, do with the values they get.
 //
 // Code outside the file calls the functions it is handed, and the methods of the objects it is handed, with values of
-// any type and with whatever else it was handed. It may return those objects too, but it stores nothing in them.
+// any type and with whatever else it was handed. It may return those objects too, but it stores nothing in them, except
+// where it is a library's (`mayStore`).
 //
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
@@ -86,10 +87,14 @@ export class Outside {
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
+  /** (#10194) Has all that the file stores under private names: what an unknown object can have there. */
+  readonly privateNames: AbstractObject;
   /** (#9067) What `gatherShared` found, by the key that it is stored under. */
   readonly #shared = new Map<Key, Cell>();
   /** (#9067) What the file gave to code outside it, which can come back from there. */
   readonly #given: Cell;
+  /** (#10151) The code outside the file is a library's, which may store in what it is handed, and in its `this`. */
+  mayStore = false;
   #isCalled = false;
   readonly #firstCall: Fact;
   /** The first moment at which it can be used from outside. */
@@ -110,11 +115,10 @@ export class Outside {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
     this.#firstCall = new Fact(flow.growth);
-    this.#anyHandedOut = new AbstractObject(
-      { at: "outside", site: "outside", isOnlyOne: () => false },
-      { name: OBJECT, isIterable: true },
-      flow,
-    );
+    const anyObject = (site: string): AbstractObject =>
+      new AbstractObject({ at: "outside", site, isOnlyOne: () => false }, { name: OBJECT, isIterable: true }, flow);
+    this.#anyHandedOut = anyObject("outside");
+    this.privateNames = anyObject("private names");
   }
 
   /** From now on, code that the file does not show can use the object in this way. */
@@ -218,6 +222,11 @@ export class Outside {
   /** Code outside the file gets the values for good. */
   giveAway(value: Known): void {
     if (this.flow.audit) this.#given.add(sharedPart(value));
+  }
+
+  /** (#10137) With an audit: the objects of the language, and unknown ones, that code outside the file gets from it. */
+  get gaveAway(): Known {
+    return join(this.#given, sharedPart(reachable(this.flow.thrown)), ...this.#shared.values());
   }
 
   /** A call of `callee`, of which nothing is known, gets the values. Finding what is among them walks all they hold. */
@@ -329,6 +338,7 @@ export class Outside {
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
   #use(object: AbstractObject, holders: Known | undefined): void {
     const self = this.#handedOut.get(object)!;
+    if (this.mayStore) this.flow.store(only(object), ANY, this.anything);
     const { listsReach } = this.flow.audit ?? {};
     for (const key of [ANY, SYMBOL] as const) {
       const value = this.flow.read(only(object), key, this.source);

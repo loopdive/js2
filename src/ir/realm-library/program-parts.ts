@@ -5,7 +5,8 @@
  * (#8374): what the program does to a built-in changes nothing in the library, and the library's names and definitions
  * are no facts about the program's code.
  */
-import type { ts } from "../../ts-api.js";
+import { anyNode } from "../../shared/identifier-positions.js";
+import { ts } from "../../ts-api.js";
 import { markRunsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
 import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
 import type { RealmLibrary } from "./demand.js";
@@ -53,11 +54,12 @@ export const holdsBuiltins = (source: ts.SourceFile): boolean => isCompiledAhead
 /** Every question below answers `source` as `library`'s from here on. */
 export function markLibrarySource(source: ts.SourceFile, library: RealmLibrary): void {
   librarySources.set(source, library);
-  // (#9178) The checker asks for the proven types, which reads the parts, before the libraries are marked.
-  partsOf = new WeakMap();
 }
 
 export const isLibrarySource = (source: ts.SourceFile): boolean => librarySources.has(source);
+
+/** (#10137) Whether `source` is a library's with that proof. */
+export const leavesBuiltIns = (source: ts.SourceFile): boolean => librarySources.get(source)?.leavesBuiltIns === true;
 
 /** The names the libraries among `sources` define on the global object before the program runs. */
 export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly string[] => [
@@ -72,7 +74,7 @@ export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boole
 export const standsApart = (source: ts.SourceFile): boolean => isLibrarySource(source) || isRealmCodeFile(source);
 
 type Sources = readonly ts.SourceFile[];
-let partsOf = new WeakMap<Sources, readonly Sources[]>();
+const partsOf = new WeakMap<Sources, readonly Sources[]>();
 
 /**
  * (#10175) Whether `source` is the Script beside a program's modules with the code for other realms. It is sloppy code,
@@ -96,6 +98,12 @@ export function programParts(sources: Sources): readonly [Sources, ...Sources[]]
 
 /** The program's own sources. */
 export const ownSources = (sources: Sources): Sources => programParts(sources)[0];
+
+/**
+ * Whether a `try` in `sources` can catch something. The runtime has handlers, too, around the body of an async function
+ * for one: a program with only those keeps the whole depth that the engine has.
+ */
+export const tries = (sources: Sources): boolean => sources.some((source) => anyNode(source, ts.isTryStatement));
 
 /** The part of `sources` that `node` belongs to. */
 export function partOf(sources: Sources, node: ts.Node): Sources {

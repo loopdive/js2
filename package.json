@@ -130,6 +130,7 @@
     "c": "tsx scripts/run-c.mts",
     "rust": "tsx scripts/run-rust.mts",
     "python": "tsx scripts/run-python.mts",
+    "build:library-facts": "node --import tsx scripts/build-library-facts.mts",
     "build:python-library": "node scripts/build-python-library.mjs",
     "census:entries": "node scripts/wasm-entry-census.mjs",
     "check:coercion-sites": "node scripts/check-coercion-sites.mjs",

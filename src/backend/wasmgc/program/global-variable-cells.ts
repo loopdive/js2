@@ -18,6 +18,7 @@ import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { stackEffects } from "../../../wasm/physical/stack-effect.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { operandStart } from "./operand-start.js";
@@ -65,6 +66,7 @@ function accessFinder(mod: PhysicalModuleStorage<NeutralInstr>, slots: GlobalVar
   const isCall = directCallMatcher(mod);
   const names = new Set(slots.names);
   const { entries: types } = indexPhysicalTypes(mod.types);
+  const effectOf = stackEffects(mod);
   return (fn: WasmFunction<NeutralInstr>) => {
     const type = types[fn.typeIdx]!.definition;
     const parameters = type.kind === "func" ? type.params.length : 0;
@@ -79,7 +81,7 @@ function accessFinder(mod: PhysicalModuleStorage<NeutralInstr>, slots: GlobalVar
       const reads = isCall(ops[call]!, slots.get);
       if (!reads && !(slots.set !== undefined && isCall(ops[call]!, slots.set))) return undefined;
       if (globalOf(ops[call - 1]) !== slots.object) return undefined;
-      const valueStart = reads ? call - 1 : operandStart(mod, types, ops, call - 1);
+      const valueStart = reads ? call - 1 : operandStart(effectOf, ops, call - 1);
       if (valueStart === undefined) return undefined;
       const name = globalOf(ops[valueStart - 1]);
       if (name === undefined || !names.has(name)) return undefined;
