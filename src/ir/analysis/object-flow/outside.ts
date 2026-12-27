@@ -190,7 +190,7 @@ export class Outside {
 
   /** (#10137) With an audit: the objects of the language, and unknown ones, that code outside the file gets from it. */
   get gaveAway(): Known {
-    return join(this.#given, ...this.#shared.values());
+    return join(this.#given, sharedPart(reachable(this.flow.thrown)), ...this.#shared.values());
   }
 
   /** A call of `callee`, of which nothing is known, gets the values. Finding what is among them walks all they hold. */

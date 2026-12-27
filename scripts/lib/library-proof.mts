@@ -1,28 +1,37 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10137) The proof behind `src/stdlib/generated/library-facts.ts`, by the audit of #9067. */
+import { LIBRARY_GLOBALS } from "../../src/compiler/global-libraries.js";
 import type { SourceSupply } from "../../src/compiler/realm-library-supply.js";
 import type { Finding } from "../../src/ir/analysis/object-flow/audit.js";
+import { engineProperty } from "../../src/ir/analysis/object-flow/engine-properties.js";
 import { auditFile } from "../npm-globals/audit-source.mts";
 
-/** Stands for the program, which can use all that the library defines. Without a call of it no function counts as used. */
-const PROGRAM = "\n__program();";
-
-const isOfHost = (from: readonly string[]): boolean => from.every((each) => each === "host");
+/**
+ * A global of the language, of a library, or of the compiler. Any other is a function of a text that this one is joined
+ * to (`joinWebLibrary`), and what the two do to each other shows in neither.
+ */
+const isGlobal = (name: string): boolean =>
+  engineProperty("", name) !== undefined || LIBRARY_GLOBALS.has(name) || name.startsWith("__");
 
 /**
- * Whether `library` only adds its own globals and members to the realm. The parts of the web library have no proof: they
- * run each other's functions, and one text of them does not show how.
+ * Whether `library` only adds its globals and members to the realm (`leavesBuiltIns`). A program stands behind its text
+ * that gets each of them and stores something there, which runs their accessors.
  */
-export function isProvenHarmless({ library, text }: Pick<SourceSupply, "library" | "text">): boolean {
-  if (library.isLarge || library.name.startsWith("web-")) return false;
-  const holders = ["globalThis", library.holder];
-  const supplied = new Set([...library.globals, ...library.members]);
-  const isHarmless = (finding: Finding): boolean =>
-    finding.kind === "use" ||
-    (finding.kind === "change" &&
-      supplied.has(finding.key ?? "") &&
-      isOfHost(finding.of.from) &&
-      finding.of.builtIns.every((path) => holders.includes(path)));
-  const { findings, gaveAway } = auditFile(text + PROGRAM);
+export function leavesBuiltIns({ library, text }: Pick<SourceSupply, "library" | "text">): boolean {
+  const { globals, members, holder, isLarge } = library;
+  const supplied = [...globals, ...members];
+  if (isLarge || supplied.length === 0) return false;
+  const places = [
+    ...globals.map((name) => `globalThis.${name}`),
+    ...members.map((name) => (holder ? `${holder}.${name}` : name)),
+  ];
+  const program = places.map((place) => `\n__program(${place}); ${place} = __program();`).join("");
+  const isHarmless = (finding: Finding): boolean => {
+    if (finding.kind === "use") return isGlobal(finding.name);
+    if (finding.kind !== "change" || !supplied.includes(finding.key ?? "")) return false;
+    const { builtIns, from } = finding.of;
+    return builtIns.every((path) => path === "globalThis" || path === holder) && from.every((each) => each === "host");
+  };
+  const { findings, gaveAway } = auditFile(text + program);
   return gaveAway === undefined && findings.every(isHarmless);
 }

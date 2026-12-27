@@ -164,6 +164,9 @@ const freezing = (values: readonly string[]): string => `{
 }
 `;
 
+/** Before each library's text in its source. */
+const UNCHECKED = "// @ts-nocheck\n";
+
 /** `files` with the libraries' sources, whose types are checked where they are written. */
 export function withLibrarySources(
   files: Record<string, string>,
@@ -171,7 +174,7 @@ export function withLibrarySources(
   freezeBuiltIns = false,
 ): Record<string, string> {
   const texts = supplies.map(
-    ({ text, inner }) => `// @ts-nocheck\n${text}${freezeBuiltIns && inner?.length ? freezing(inner) : ""}`,
+    ({ text, inner }) => `${UNCHECKED}${text}${freezeBuiltIns && inner?.length ? freezing(inner) : ""}`,
   );
   if (freezeBuiltIns && supplies.length > 0) {
     // One library may add to what another made, so the globals are frozen after the last one.
@@ -185,13 +188,17 @@ export function withLibrarySources(
   };
 }
 
-/** Tell the front end which of `sources` are libraries'. */
+/**
+ * Tell the front end which of `sources` are libraries'. (#10137) What is proven of a library's text does not hold for the
+ * source where more follows, as in a build that freezes.
+ */
 export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: readonly SourceSupply[]): void {
-  for (const [place, { library, text }] of supplies.entries()) {
+  for (const [place, { library }] of supplies.entries()) {
     const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library, place)));
     if (source === undefined)
       throw new Error(`the program's graph lacks the source of the realm library ${library.name}`);
-    markLibrarySource(source, library, LEAVES_BUILT_INS.has(fnv1a64(text)));
+    const leavesBuiltIns = LEAVES_BUILT_INS.has(fnv1a64(source.text.slice(UNCHECKED.length)));
+    markLibrarySource(source, { ...library, leavesBuiltIns });
   }
 }
 

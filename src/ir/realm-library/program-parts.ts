@@ -11,9 +11,6 @@ import type { RealmLibrary } from "./demand.js";
 
 const librarySources = new WeakMap<ts.SourceFile, RealmLibrary>();
 
-/** (#10137) Those whose code is proven to leave the realm's built-ins as they are. */
-const harmlessSources = new WeakSet<ts.SourceFile>();
-
 const compiledGlobals = new WeakMap<ts.SourceFile, readonly string[]>();
 const builtinSources = new WeakSet<ts.SourceFile>();
 
@@ -33,20 +30,16 @@ export const markBuiltinSource = (source: ts.SourceFile): void => void builtinSo
 export const holdsBuiltins = (source: ts.SourceFile): boolean => builtinSources.has(source) || isLibrarySource(source);
 
 /** Every question below answers `source` as `library`'s from here on. */
-export function markLibrarySource(source: ts.SourceFile, library: RealmLibrary, leavesBuiltIns: boolean): void {
+export function markLibrarySource(source: ts.SourceFile, library: RealmLibrary): void {
   librarySources.set(source, library);
-  if (leavesBuiltIns) harmlessSources.add(source);
   // (#9178) The checker asks for the proven types, which reads the parts, before the libraries are marked.
   partsOf = new WeakMap();
 }
 
 export const isLibrarySource = (source: ts.SourceFile): boolean => librarySources.has(source);
 
-/**
- * (#10137) Whether `source` is a library's that defines its globals and members and changes nothing else of the realm,
- * nor gives a program a built-in prototype or constructor that the program does not name.
- */
-export const leavesBuiltIns = (source: ts.SourceFile): boolean => harmlessSources.has(source);
+/** (#10137) Whether `source` is a library's with that proof. */
+export const leavesBuiltIns = (source: ts.SourceFile): boolean => librarySources.get(source)?.leavesBuiltIns === true;
 
 /** The names the libraries among `sources` define on the global object before the program runs. */
 export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly string[] => [

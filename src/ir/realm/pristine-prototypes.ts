@@ -37,11 +37,10 @@ import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { localVarStores } from "../analysis/ast-scope.js";
-import { asksOnlyTruth } from "../analysis/condition-position.js";
+import { asksOnlyTruth, isStrictEqualityOperand } from "../analysis/condition-position.js";
 import { keyValues } from "../objects/key-values.js";
 import { leavesBuiltIns } from "../realm-library/program-parts.js";
 import { computedReadKey } from "./realm-member-writes.js";
-import { isStrictEqualityOperand } from "../analysis/condition-position.js";
 
 /** The constructors whose prototypes matter, with their statics. A method of `Function.prototype` sees each as `this`. */
 const REALM_STATICS: Readonly<Record<"Array" | "Function" | "Object" | "String", readonly string[]>> = {

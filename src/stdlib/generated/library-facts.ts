@@ -6,8 +6,6 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "7fe624b42be21ae8", // timers
   "8f3b1026c10efcd8", // microtasks
   "e653cecb663ec899", // performance
-  "63f08acbe4fbbb8f", // time-origin
   "38f19ae6441b94f4", // text-decoder
   "4a1843cf32eda212", // text-encoder
-  "30feba6fd8df131c", // console-tasks
 ]);
