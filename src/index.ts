@@ -625,6 +625,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
    */
   laneWidth?: LaneWidth;
+  /**
+   * (#9566) With target `linear`: let several threads run the iterations of long loops that are independent
+   * (default: false). They help once the host has lent them, with `startHelpers` from `@loopdive/js2/threads`; without
+   * them the program runs alone. The module then has a shared memory, which its engine has to support. No result changes.
+   */
+  threads?: boolean;
   /** Compile-time constant definitions. Substitutes identifiers/dotted paths with literal values
    *  before TypeScript parsing. Example: `{ "process.env.NODE_ENV": '"production"' }`.
    *  Values must be valid JS expression literals (strings need inner quotes).

@@ -6,7 +6,8 @@
   "exports": {
     ".": "./dist/index.js",
     "./runtime": "./dist/runtime.js",
-    "./optimize": "./dist/optimize.js"
+    "./optimize": "./dist/optimize.js",
+    "./threads": "./dist/threads.js"
   },
   "publish": {
     "include": ["dist/**/*.js", "dist/**/*.d.ts", "README.md", "LICENSE", "package.json", "jsr.json"],

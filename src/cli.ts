@@ -126,6 +126,10 @@ Options:
                     Give a native program navigator.gpu for calculations on the
                     graphics processor. <dir> is an unpacked release of
                     wgpu-native, which the program needs beside it or there.
+  --threads         With --target linear: let several threads run the iterations
+                    of long loops that are independent (#9566). They help once
+                    startHelpers from @loopdive/js2/threads has started them.
+                    The module then has a shared memory.
   --regexp-link <m> standalone, static (default) or separate
                     Emit <name>.regexp.wasm only for runtime RegExp code.
   --host-bridge <m> "auto" (default) exports what wrapCompiledExports() needs to
@@ -235,6 +239,7 @@ let freezeBuiltIns = false;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
+let threads = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
@@ -315,6 +320,8 @@ for (let i = 0; i < args.length; i++) {
     hideTime = true;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
+  } else if (arg === "--threads") {
+    threads = true;
   } else if (arg === "--cache-dir" || arg.startsWith("--cache-dir=")) {
     const dir = arg.startsWith("--cache-dir=") ? arg.slice("--cache-dir=".length) : args[++i];
     if (!dir) {
@@ -493,6 +500,7 @@ const compileOptions = {
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
+  ...(threads ? { threads } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -696,6 +704,8 @@ if (toProvide.length > 0) {
   console.log(
     `Pass the bytes of ${name}.regexp.wasm as options.regExpModule to instantiateBytes in ${name}.imports.js.`,
   );
+} else if (!quiet && threads) {
+  console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
 } else if (!quiet && emittedWasmPath) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }

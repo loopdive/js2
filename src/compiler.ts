@@ -6,7 +6,7 @@ import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import { type TypedAST, type MultiTypedAST } from "./checker/index.js";
 import { getNullablePrimitiveInfo } from "./checker/type-mapper.js";
-import type { WasmModule } from "./ir/types.js";
+import { createEmptyModule, type WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
@@ -53,8 +53,10 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
+import { HELPERS_SECTION } from "./shared/contracts/loop-helpers-abi.js";
 import { appendSourceMapUrl, generateSourceMap, sourceMapUrl } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
+import { withCustomSection } from "./emit/wasm-sections.js";
 import { profilePhase } from "./compile-profile.js";
 import { resolveCompileTargetProfile } from "./target-profile.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
@@ -872,6 +874,10 @@ function finalizePipelineModule(
       binary = appendSourceMapUrl(emitResult.binary, sourceMapUrl(options));
     } else {
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
+    }
+    const { loopHelpers } = encodingModule;
+    if (loopHelpers) {
+      binary = withCustomSection(binary, HELPERS_SECTION, emitBinary({ ...createEmptyModule(), ...loopHelpers }));
     }
   } catch (e) {
     return emitFailed(e);

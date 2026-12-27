@@ -61,6 +61,12 @@ export function exceptionPayload(error, instance) {
 }
 
 /**
+ * Whether only the module may know what `payload` is: a WasmGC reference, or (#9881) an address in linear memory,
+ * which JavaScript receives as a bigint.
+ */
+const moduleReads = (payload) => ["object", "function", "bigint"].includes(typeof payload);
+
+/**
  * A `Name: message` text for a thrown value, used by the npm-compat report, the dogfood lanes and the local
  * runner's compile-crash detail. No runtime-negative verdict reads it: those read `readThrownValue`'s kinds.
  *
@@ -71,7 +77,7 @@ export function exceptionPayload(error, instance) {
 export function renderHarnessThrownText(error, instance) {
   const payload = exceptionPayload(error, instance);
   if (payload !== undefined) {
-    if (payload != null && (typeof payload === "object" || typeof payload === "function")) {
+    if (payload != null && moduleReads(payload)) {
       const name = payload.name;
       const message = payload.message;
       if (typeof name === "string") return `${name}${message ? `: ${String(message)}` : ""}`;
@@ -154,17 +160,18 @@ export function renderHostError(err, abortBodies = [], abortSite) {
  * constructor is not an instance of it). A runtime-negative verdict compares these and never the message, so
  * `new Error("expected a TypeError")` is an `Error`.
  *
- * A host-opaque WasmGC payload has neither; its kinds are then the ones its module answers (`thrownKinds`, #7453), never
- * its rendered text: a thrown string or an object whose `toString` returns "TypeError: x" has no kind.
+ * A host-opaque WasmGC payload has neither, nor does an address in linear memory; its kinds are then the ones its module
+ * answers (`thrownKinds`, #7453), never its rendered text: a thrown string or an object whose `toString` returns "TypeError: x" has no kind.
  *
  * @param {unknown} value
  * @param {any} [instance]
  * @returns {string[]}
  */
 function thrownErrorKinds(value, instance) {
-  if (value === null || typeof value !== "object") return [];
+  if (value === null || typeof value === "function" || !moduleReads(value)) return [];
   try {
-    const kinds = [value.name, value.constructor?.name].filter((kind) => typeof kind === "string");
+    const readable = typeof value === "bigint" ? undefined : value;
+    const kinds = [readable?.name, readable?.constructor?.name].filter((kind) => typeof kind === "string");
     return kinds.length > 0 ? kinds : thrownKinds(instance?.exports, value);
   } catch {
     // A throwing `name`/`constructor` getter: the kind was not read.
@@ -211,8 +218,10 @@ export function readThrownValue(error, { instance, abortBodies = [], abortSites 
     const kinds = thrownErrorKinds(payload, instance);
     if (payload instanceof Error) return { kinds, text: payload.message ?? safeStringifyThrown(payload) };
     // (#2962) A host-opaque GC payload renders through the module's own exports before falling back to the #2870 label.
-    const opaque = typeof payload === "object" || typeof payload === "function";
-    return { kinds, text: (opaque ? tryNativeExnRender(instance, payload) : null) ?? safeStringifyThrown(payload) };
+    return {
+      kinds,
+      text: (moduleReads(payload) ? tryNativeExnRender(instance, payload) : null) ?? safeStringifyThrown(payload),
+    };
   }
   const kinds = thrownErrorKinds(error);
   if (!(error instanceof Error)) return { kinds, text: safeStringifyThrown(error) };

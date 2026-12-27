@@ -5,7 +5,7 @@ import { accessorPairRows } from "./realm-catalog-rows.js";
 import { ERROR_STACK_GETTER_ID, ERROR_STACK_SETTER_ID } from "./realm-error-family.js";
 import { REGEXP_INPUT_SETTER_IDS } from "./realm-regexp-legacy.js";
 
-/** Object.prototype's one accessor property (§20.1.3.8) and its functions' ids, held where a key names it. */
+/** Object.prototype's one accessor property (§20.1.3.8) and its functions' ids, held where a key names it or the program lists all own keys. */
 export const PROTO_KEY = "__proto__";
 export const PROTO_GETTER_ID = `%get Object.prototype.${PROTO_KEY}%`;
 export const PROTO_SETTER_ID = `%set Object.prototype.${PROTO_KEY}%`;
