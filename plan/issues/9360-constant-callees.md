@@ -3,7 +3,7 @@ id: 9360
 title: "Calls of inner functions go through the dispatcher"
 status: done
 created: 2026-12-25
-completed: 2026-12-25
+completed: 2026-12-27
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -13,13 +13,9 @@ language_feature: functions
 goal: performance
 related: [9173, 9296]
 loc-budget-allow:
-  # 2026-12-25: +23, one more form of call beside the others of `lowerCall`; the proof is in its own module.
+  # 2026-12-27: +19, one more form of call beside the others of `lowerCall`; the proof is in its own module.
   - src/ir/from-ast.ts
-  # 2026-12-25: +6, the direct target of a closure call.
-  - src/ir/builder.ts
-  # 2026-12-25: +2, the field it stands in.
-  - src/ir/core/nodes.ts
-  # 2026-12-25: the names a function's `var`s and block functions store into.
+  # 2026-12-27: +22, the names a function's `var`s and block functions store into.
   - src/ir/analysis/ast-scope.ts
 ---
 # #9360 — Calls of inner functions go through the dispatcher
@@ -42,11 +38,12 @@ that writes a captured variable. Node needs 0.7 and 1.3.
 - The function keeps the all-dynamic form that every other caller expects, so it may be used as a value too.
 - A function that reads `this`, `arguments`, `super` or `new.target`, has a rest parameter, or is async or a generator
   is left to the dispatcher.
-- `closure.call` gets an optional `target`: the lowering then calls that function with the closure as its environment.
-  Both backends share this lowering.
+- The call becomes an ordinary `call` of the function's code, with the closure as its first argument, as
+  `inline-callbacks.ts` already does it. So every pass for direct calls applies: copies of small functions into their
+  callers, versions for guessed types, effects across calls. Both backends share it.
 
-Structure: no second call instruction and no second lowering. `readsOwnCall`, which `known-closures.ts` had for itself,
-moves to `src/shared/body-references-own-this.ts` and serves both.
+Structure: no new instruction, no new operand and no new lowering. `readsOwnCall` and `ignoresItsCall` serve
+`known-closures.ts` as well, which had the same tests spelled out.
 
 Acceptance: programs with defaults, missing and extra arguments, recursion, rewritten and redeclared names, calls before
 the declaration, generators and exceptions answer as in the JS engine on both backends (`tests/issue-9360-*.test.ts`).
@@ -54,8 +51,16 @@ The call contains no dispatcher.
 
 ## Result
 
-The pure call takes 4.9 instead of 7.5 ns, the one that writes a captured variable 9.5 instead of 11.7 (same machine
-and program). What is left is the boxing of numbers and booleans in arguments and results.
+Measured 2026-12-27, 4-core cloud machine, Node 22, functions of a function that are used as values too, per call:
+
+| call | before | now |
+| --- | --- | --- |
+| returns its argument | 1.5 ns | 0.7 ns |
+| writes a captured variable | 4.0 ns | 3.0 ns |
+| adds two numbers | 1.0 ns | 0.6 ns |
+
+A first version (2026-12-25) gave `closure.call` an optional `target`. It never landed: no pass for direct calls saw
+such a call.
 
 Found by the tests: a `var` of a function's name has its own symbol in the checker although it writes the same binding,
 so `var f = …; function f() {}` needs a check of its own (`declaresVarNamed`).
