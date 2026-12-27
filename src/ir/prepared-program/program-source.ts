@@ -55,6 +55,7 @@ import { createModuleExports } from "../modules/module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { realmCodeOf } from "../realm/realm-code.js";
+import type { TellLinearOnlyStep } from "./linear-only-steps.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
 import {
@@ -821,6 +822,8 @@ export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices {
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
+  /** (#9668) Present where the program is lowered for linear memory too. */
+  readonly tellLinearOnlyStep?: TellLinearOnlyStep;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
