@@ -41,7 +41,7 @@ export function nativeProgram(binary: Uint8Array, options?: NativeOptions): Nati
   return {
     file,
     run: (args = [], input = "") => {
-      const { stdout, stderr, status } = spawnSync(file, args, { input });
+      const { stdout, stderr, status } = spawnSync(file, args, { input, timeout: 60_000 });
       return { stdout, stderr: String(stderr), status };
     },
     remove: () => rmSync(folder, { recursive: true }),
