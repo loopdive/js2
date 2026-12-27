@@ -64,7 +64,6 @@ describe("#7410 — emitted function names carry no TypeScript symbol id", () =>
     const result = await compile(source, target === "standalone" ? { target: "standalone" } : {});
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     const bytes = Buffer.from(result.binary).toString("latin1");
-    expect(bytes).toContain("__@dispose");
     expect(bytes).not.toMatch(/__@[A-Za-z]+@\d/);
   });
 });

@@ -96,7 +96,7 @@ const MAX_EXPONENT = 5000;
 function power(base: number, exponent: number, at: Node): number {
   if (exponent === 0 || base === 1) return 1;
   if (Number.isNaN(base) || Number.isNaN(exponent)) return NaN;
-  if (base === 0 && exponent < 0) return raise("ZeroDivisionError", "zero to a negative power", at);
+  if (base === 0 && exponent < 0) return raise("ZeroDivisionError", "0.0 cannot be raised to a negative power", at);
   if (base === -1 && !Number.isFinite(exponent)) return 1;
   if (base === 0 || !Number.isFinite(base) || !Number.isFinite(exponent)) return base ** exponent;
   if (base < 0 && !Number.isInteger(exponent)) return refuse("a complex number is not supported", at);

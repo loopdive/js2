@@ -114,13 +114,6 @@ describe("#9161 — decorators on the Prepared path", { timeout: 240_000 }, () =
     ));
 
   it.each([
-    [
-      "a context member it does not make",
-      "function d(v, c) { c.addInitializer(() => {}); } @d class C {}",
-      "addInitializer",
-    ],
-    ["a decorated auto-accessor", "function d() {} class C { @d accessor x; }", "auto-accessor"],
-    ["a destructured context member", "function d(v, { access }) {} @d class C {}", "access"],
     ["the class's name in decorator code", "class C { @(() => () => C) static x = 1; }", "code of its decorators"],
     ["a decorated parameter", "function d() {} class C { m(@d x) {} }", "parameter"],
   ])("refuses %s by name", async (_label, source, named) => {

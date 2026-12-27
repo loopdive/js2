@@ -6,6 +6,7 @@
 //
 // Code that throws, traps or takes too long keeps its place at run time, where its failure belongs.
 
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { constant } from "../../wasm/model/constants.js";
@@ -70,7 +71,7 @@ const MEMORY = "memory";
 const globalExport = (index: number): string => `global ${index}`;
 
 /** `module` with its state exported, and with limits on what its start may take. */
-function observable(module: PhysicalModuleStorage): PhysicalModuleStorage {
+function observable(module: PhysicalModuleStorage): PhysicalModuleStorage<LoweredInstr> {
   const globals = module.globals.flatMap(({ mutable }, index): WasmExport[] =>
     mutable ? [{ name: globalExport(index), desc: { kind: "global", index } }] : [],
   );

@@ -87,7 +87,8 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   future: () => {},
   declaration: () => {},
   expression: (run, scope, { value }) => {
-    evaluate(run, scope, value);
+    const given = evaluate(run, scope, value);
+    run.live?.show(scope, given, value);
   },
   assign: (run, scope, { target, also = [], value }) => {
     const given = evaluate(run, scope, value);
@@ -97,7 +98,9 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
     const place = reference(run, scope, at.target);
     const old = place.read();
     const value = evaluate(run, scope, at.value);
-    place.write(changedInPlace(run, at.operator, old, value, at) ?? operated(run, at.operator, old, value, at));
+    place.write(
+      changedInPlace(run, at.operator, old, value, at) ?? operated(run, at.operator, old, value, at, `${at.operator}=`),
+    );
   },
   assert: (run, scope, at) => {
     const condition = truthOf(run, scope, at.condition);
@@ -165,7 +168,10 @@ function changedInPlace(
 ): Value | undefined {
   if (old.kind !== "list") return run.special(old, `__i${SPECIAL[operator]}__`, [value], at);
   if (operator === "+") run.callMethod(old, "extend", [value], at);
-  else run.heap.set(old.cells, "items", (operated(run, operator, old, value, at) as ListObject).content);
+  else {
+    const { content } = operated(run, operator, old, value, at, `${operator}=`) as ListObject;
+    run.heap.set(old.cells, "items", content);
+  }
   return old;
 }
 

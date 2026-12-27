@@ -14,6 +14,7 @@ import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // Re-run the matcher on the actual lowered factory. Only the copy is altered.
 // In particular an effect inserted after the call must not disappear on a hit.
@@ -300,7 +301,7 @@ it("uses the evaluated constructor operands once and recovers after a prototype 
     const { exports } = new WebAssembly.Instance(wasm);
     (exports.__module_init as () => void)();
     expect((exports.check as () => number)()).toBe(1);
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     expect(verified).toBe(true);
     expect(exits(captured)).toBe(122222111);
@@ -361,7 +362,7 @@ it("returns the initialized record on a false field chain and runs the shared su
     );
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(spy.mock.calls.at(-1)?.[0]);
+    const mod = structuredClone(lastEmitted(spy));
     if (!mod) throw new Error("Missing Wasm emission");
     const suffix = mod.functions.findIndex(({ name }) => name.endsWith("__initialized_record"));
     expect(suffix).toBeGreaterThanOrEqual(0);

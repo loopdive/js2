@@ -9,8 +9,8 @@ import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import { testOf, withArms } from "./realm-code-text.js";
 import { freeNames, namesAtItsEnd } from "./realm-script-names.js";
 
-/** The kind of a call that gives the realm of the global object `a` the library of every realm, and answers `a`. */
-const NEW_REALM = "new realm";
+/** The kind of a call that gives the realm of the global object `a` the library `name`, and answers `a`. */
+const newRealm = (name: string): string => `new realm with ${name}`;
 
 /** A library that each realm of a program has for itself: the code of a function of the one list that they all share. */
 export interface EveryRealmLibrary {
@@ -22,40 +22,46 @@ export interface EveryRealmLibrary {
 /**
  * (#9753) The Script `text`, which makes realms, with a library in the function, so that it is compiled once and runs
  * once in each realm: in the Script's own at its start, in a new one before the Script has it. None where the Script binds
- * a name that the library reads.
+ * a name that the library reads. (#10175) `realms`: how many a program of modules makes, beside which the Script stands.
  */
 export function withEveryRealmLibrary(
   fileName: string,
   text: string,
   { name, parameter, code }: EveryRealmLibrary,
+  realms?: number,
 ): string | undefined {
   const script = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const { binds } = namesAtItsEnd(script);
   const library = `(function (${parameter}) {\n"use strict";\n${code}\n})`;
   const read = freeNames(ts.createSourceFile(name, library, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS));
-  if (read.some((free) => binds(free.text))) return undefined;
+  if (read.some((free) => free.text !== REALM_CODE && binds(free.text))) return undefined;
   // What the realm's `eval` is given: a text that no program has, and that would do nothing.
   const key = JSON.stringify(`js2wasm library: ${name}`);
   const run = `eval(${JSON.stringify(key)})`;
   const arms = [
-    `if (kind === ${JSON.stringify(NEW_REALM)}) { a.${run}; return a; }`,
-    `if (${testOf("%eval%", [key])}) { ${library}(${REALM_CODE}.shared ??= []); return void 0; }`,
+    `if (kind === ${JSON.stringify(newRealm(name))}) { a.${run}; return a; }`,
+    `if (${testOf("%eval%", [key])}) { ${library}(${REALM_CODE}[${key}] ??= []); return void 0; }`,
   ];
-  return withArms(withRuns(script, `globalThis.${run}; `), arms);
+  // The library's own code may make realms.
+  const joined = withArms(text, arms);
+  const whole = ts.createSourceFile(fileName, joined, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return withRuns(whole, `globalThis.${run}; `, (made) => {
+    const entry = realms === undefined ? made : `${CREATE_REALM_ENTRY}(${realms})`;
+    return `${REALM_CODE}(${JSON.stringify(newRealm(name))}, 1, ${entry})`;
+  });
 }
 
 const isDirective = (statement: ts.Statement): boolean =>
   ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression);
 
-/** The text of `script` with `start` before its first statement, whose new realms get their library where they are made. */
-function withRuns(script: ts.SourceFile, start: string): string {
+/** The text of `script` with `start` before its first statement, and `withLibrary` of each call that makes a realm. */
+function withRuns(script: ts.SourceFile, start: string, withLibrary: (made: string) => string): string {
   const first = script.statements.find((statement) => !isDirective(statement))!;
   let at = first.getStart(script);
   let text = `${script.text.slice(0, at)}${start}`;
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === CREATE_REALM_ENTRY) {
-      const made = `${REALM_CODE}(${JSON.stringify(NEW_REALM)}, 1, ${node.getText(script)})`;
-      text += `${script.text.slice(at, node.getStart(script))}${made}`;
+      text += script.text.slice(at, node.getStart(script)) + withLibrary(node.getText(script));
       at = node.end;
     } else ts.forEachChild(node, visit);
   };
