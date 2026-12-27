@@ -121,7 +121,8 @@ export function sourceDynamicLocals(
     if (storesNumbersFirst(declaration)) return false;
     if (ts.isBindingElement(declaration)) return true;
     // Without an initializer a local starts as `undefined`, but its loop binds a head: on the lane to the dynamic value,
-    // by for-of (#9109) and by for-in, whose keys are strings to the checker.
+    // by for-of (#9109) and by for-in, whose keys are strings to the checker. Off
+    // the lane the slot has the type of what the loop gives.
     const { parent: loop } = declaration.parent;
     return dynamicCarrier || !(ts.isForInStatement(loop) || ts.isForOfStatement(loop));
   });

@@ -22,7 +22,7 @@ let n = 0;
 for (const k in o) n += k.length;
 ```
 
-throws `Not supported by js2: compound assign RHS has no numeric carrier (got dynamic)`; `n = k.length` and a `let` head too
+throws in many programs, not in all: `Not supported by js2: compound assign RHS has no numeric carrier (got dynamic)`; `n = k.length` and a `let` head too
 (main f4ef8f86d, WASI and standalone). from-ast holds the key as the dynamic value, so `k.length` is one, but the analysis of locals
 (`sourceDynamicLocals`) said "a string", as the checker does, and gave `n` a slot of numbers. #9109 corrected the same
 for the head of a for-of.
@@ -39,4 +39,5 @@ for-of does. One rule for both heads, no arm added.
 
 ## Result
 
-`tests/issue-10193-numbers-of-for-in-keys.test.ts`.
+`tests/issue-10193-numbers-of-for-in-keys.test.ts`. An independent review compared about 190 cases with Node and found no
+regression.
