@@ -3,6 +3,9 @@
 // #9544 — the clean-up asks a pass again only where an earlier change can give it something to do.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { asBlockId, asValueId, irVal, type IrBlock, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { renameOperands } from "../src/ir/packed/edits.js";
+import { Part } from "../src/ir/packed/fixed-parts.js";
+import type { PackedFunction } from "../src/ir/packed/packed-function.js";
 import { cleanUp } from "../src/ir/passes/clean-up.js";
 import * as dead from "../src/ir/passes/dead-code.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -91,14 +94,14 @@ describe("dead code in one call", () => {
 
 describe("clean-up rounds", () => {
   it("looks for constants alone after dead code is gone", () => {
-    const deadCode = vi.spyOn(dead, "deadCode");
-    const reuseValues = vi.fn((fn: IrFunction) => fn);
+    const dropDeadCode = vi.spyOn(dead, "dropDeadCode");
+    const reuseValues = vi.fn(() => false);
     const finished = new Set<IrFunction>();
     const fn = functionOf({ instrs: [times(2, 0, 1), times(3, 0, 0)], terminator: returns(2) });
     const after = cleanUp(fn, { reuseValues, finished });
     expect(after.blocks[0]!.instrs).toHaveLength(1);
     expect(reuseValues).toHaveBeenCalledTimes(1);
-    expect(deadCode).toHaveBeenCalledTimes(1);
+    expect(dropDeadCode).toHaveBeenCalledTimes(1);
     expect(finished.has(after)).toBe(true);
     expect(cleanUp(after, { reuseValues, finished })).toBe(after);
     expect(reuseValues).toHaveBeenCalledTimes(1);
@@ -107,14 +110,11 @@ describe("clean-up rounds", () => {
   it("folds what reads a reused value that is a constant", () => {
     const fn = functionOf({ instrs: [number(2, 6), times(3, 0, 1), times(4, 3, 2)], terminator: returns(4) });
     // The product `p * q` is the constant, as a number stored and read again is.
-    const reuseValues = (before: IrFunction): IrFunction => {
-      const [block] = before.blocks;
-      const instrs = block!.instrs.map((instr) =>
-        instr.kind === "binary" && instr.lhs === 3 ? times(4, 2, 2) : instr,
-      );
-      return instrs.every((instr, at) => instr === block!.instrs[at])
-        ? before
-        : { ...before, blocks: [{ ...block!, instrs }] };
+    const reuseValues = (packed: PackedFunction): boolean => {
+      const last = packed.blocks[0]!.first + 2;
+      return packed.flagsOf(last) & Part.isFoldable
+        ? renameOperands(packed, packed.uses.at[last]!, 1, new Map([[3, 2]]))
+        : false;
     };
     expect(cleanUp(fn, { reuseValues }).blocks[0]!.instrs).toMatchObject([
       { kind: "const", result: 4, value: { kind: "f64", value: 36 } },
