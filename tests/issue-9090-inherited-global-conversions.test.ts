@@ -91,6 +91,7 @@ it("importing or exporting under such a name holds no more than another name doe
     const globals = {
       isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
       foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+      replacesFunction: () => false,
     };
     return programObjects(sourceFiles, false, globals).realmFamilies.has("object");
   };

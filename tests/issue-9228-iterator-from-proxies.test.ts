@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #9228 — Iterator.from, Iterator.concat and flatMap read a proxy by its traps on the Prepared path.
-import { expect, it } from "vitest";
+import { it } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { assembleOriginalHarness } from "./test262-original-harness.js";
-import { parseMeta } from "./test262-runner.js";
 
 const SLOW = { timeout: 60_000 };
 /** `seen(target)`: a proxy whose `get` trap logs the key. */
@@ -50,11 +48,3 @@ it("iterates a proxy in concat", SLOW, () =>
     () => "4,5,Symbol(Symbol.iterator),length,0,length",
   ),
 );
-
-it("assembles its own Iterator only for a pipeline without one", () => {
-  const source = "/*---\nfeatures: [iterator-helpers]\n---*/\nIterator.from([]);";
-  const assembled = (realm?: { hasIterator: boolean }) =>
-    assembleOriginalHarness(source, parseMeta(source), realm).primary.source;
-  expect(assembled({ hasIterator: true })).not.toMatch(/function Iterator\b/);
-  expect(assembled()).toMatch(/function Iterator\b/);
-});

@@ -5,16 +5,18 @@
  */
 import { parsePython } from "../parser.js";
 import { PythonCompileError, refuse } from "../diagnostics.js";
-import { RANDOM_MODULE } from "../library.js";
+import { libraryCode as typedCode, RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
 import { builtins } from "./builtins.js";
 import { Ended, NeedsFirstPass, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
-import { Evaluator, type LoopMemory, positional } from "./evaluator.js";
+import { Evaluator, type Live, type LoopMemory, positional } from "./evaluator.js";
 import { type FindForeign, foreignModule } from "./foreign.js";
 import { libraryWith } from "./libraries.js";
 import { mathModule } from "./math.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
+import { TEXT_METHODS } from "./standard/text-methods.js";
+import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
@@ -35,74 +37,63 @@ export interface ResidualProgram {
   readonly callsKernels: boolean;
 }
 
-/** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */
-export function residualProgram(
-  main: SourceFile,
-  find: FindModule,
-  accelerator?: Accelerator,
-  findForeign?: FindForeign,
-): ResidualProgram {
-  try {
-    return evaluatedWith(true, main, find, accelerator, findForeign);
-  } catch (error) {
-    if (!(error instanceof PythonCompileError)) throw error;
-    try {
-      return evaluatedWith(false, main, find, accelerator, findForeign);
-    } catch (second) {
-      // The first one knows more of what the program does.
-      throw second instanceof PythonCompileError ? error : second;
-    }
-  }
+export interface Evaluation {
+  readonly run: Evaluator;
+  /** What Python gives a meaning in every module. */
+  readonly names: Map<string, Value>;
+  /** The C of the kernels that the libraries it has imported can call. */
+  readonly kernels: ReadonlySet<string>;
+  /** A module whose code has not run yet, and the names that this code sees. */
+  open(
+    name: string,
+    fileName: string,
+    isLibrary: boolean,
+  ): { readonly module: ModuleObject; readonly scope: FileScope };
+  load(name: string, file: SourceFile, isLibrary: boolean, at: Node): ModuleObject;
 }
 
-/** What stays the same while the evaluation starts again because a loop needs its first pass ahead of it. */
-interface Attempt {
-  readonly hasLaterLists: boolean;
-  readonly parse: (text: string) => readonly Statement[];
-  readonly firstPassAhead: ReadonlySet<Node>;
+export const START: Node = { position: { line: 1, column: 1 } };
+
+interface Setting {
+  readonly find: FindModule;
+  readonly accelerator?: Accelerator;
+  readonly findForeign?: FindForeign;
+  /** The code runs for good while it is evaluated, and leaves no program. */
+  readonly live?: Live;
+  readonly hasLaterLists?: boolean;
+  /** The loops that set something in their first pass which is needed behind them. */
+  readonly firstPassAhead?: ReadonlySet<Node>;
+  readonly parse?: (text: string) => readonly Statement[];
 }
 
-function evaluatedWith(
-  hasLaterLists: boolean,
-  main: SourceFile,
-  find: FindModule,
-  accelerator: Accelerator | undefined,
-  findForeign: FindForeign | undefined,
-): ResidualProgram {
-  const firstPassAhead = new Set<Node>();
-  const parsed = new Map<string, readonly Statement[]>();
-  const parse = (text: string): readonly Statement[] => {
-    let statements = parsed.get(text);
-    if (!statements) parsed.set(text, (statements = parsePython(text)));
-    return statements;
-  };
-  for (;;)
-    try {
-      return evaluated({ hasLaterLists, parse, firstPassAhead }, main, find, accelerator, findForeign);
-    } catch (error) {
-      if (!(error instanceof NeedsFirstPass)) throw error;
-      firstPassAhead.add(error.loop);
-    }
-}
-
-function evaluated(
-  { hasLaterLists, parse, firstPassAhead }: Attempt,
-  main: SourceFile,
-  find: FindModule,
-  accelerator: Accelerator | undefined,
-  findForeign: FindForeign | undefined,
-): ResidualProgram {
+export function evaluation({
+  find,
+  accelerator,
+  findForeign,
+  live,
+  hasLaterLists = false,
+  firstPassAhead = new Set(),
+  parse = parsePython,
+}: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
-  const start = { position: { line: 1, column: 1 } };
 
-  const load = (name: string, file: SourceFile, isLibrary: boolean, at: Node): ModuleObject => {
+  const open: Evaluation["open"] = (name, fileName, isLibrary) => {
     const cells: Cells = new Cells([["__name__", str(name)]]);
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program");
+    return { module, scope: new FileScope(cells, fileName, isLibrary) };
+  };
+
+  const load: Evaluation["load"] = (name, file, isLibrary, at) => {
+    const { module, scope } = open(name, file.name, isLibrary);
     // Before it runs, because another module that it imports can ask for it.
     run.heap.set(modules, name, module);
-    const scope = new FileScope(cells, file.name, isLibrary);
-    run.inFile(scope, at, () => runStatements(run, scope, (isLibrary ? libraryCode : parse)(file.text)));
+    try {
+      run.inFile(scope, at, () => runStatements(run, scope, (isLibrary ? libraryCode : parse)(file.text)));
+    } catch (error) {
+      run.heap.delete(modules, name);
+      throw error;
+    }
     return module;
   };
 
@@ -116,6 +107,7 @@ function evaluated(
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
     const definitionOf = own ? undefined : findForeign?.(name);
     if (!own && !definitionOf && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    if (!own && live && !run.isInLibrary) return refuse(`the module '${name}' is not supported`, at);
     const module = own
       ? load(name, own, library !== undefined, at)
       : definitionOf
@@ -127,6 +119,15 @@ function evaluated(
     return module;
   };
 
+  /** A session runs the code that a compiled program calls. */
+  const twister = (host: Live): ModuleObject => {
+    const { module, scope } = open("_twister", "_twister", true);
+    const name = "_random_bits";
+    module.cells.set(name, { kind: "builtin", name, call: (_, at) => host.kernel(name, at) });
+    run.inFile(scope, START, () => runStatements(run, scope, typedCode(RANDOM_MODULE)!));
+    return module;
+  };
+
   const names = builtins(() => run);
   const run: Evaluator = new Evaluator(
     hasLaterLists,
@@ -134,9 +135,10 @@ function evaluated(
     importModule,
     ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
     firstPassAhead,
+    live,
   );
   names.set("object", run.object);
-  const inPython = importModule("builtins", start).cells;
+  const inPython = importModule("builtins", START).cells;
   for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
   for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
@@ -148,16 +150,63 @@ function evaluated(
     "_webgpu",
     kernelModule("webgpu_", () => run, kernels),
   );
-  modules.set(
-    "_twister",
-    typedModule(RANDOM_MODULE, () => run),
-  );
+  modules.set("_twister", live ? twister(live) : typedModule(RANDOM_MODULE, () => run));
   modules.set(
     "_staged",
     stagedModule(() => run, accelerator),
   );
+  modules.set("_text_parts", textPartsModule());
+  let textMethods: Cells | undefined;
+  run.textMethods = () => {
+    if (textMethods) return textMethods;
+    // Not among the modules: a branch that asks first can be undone.
+    const { module, scope } = open("_text_methods", "_text_methods", true);
+    run.inFile(scope, START, () => runStatements(run, scope, libraryCode(TEXT_METHODS)));
+    return (textMethods = module.cells);
+  };
+  return { run, names, kernels, open, load };
+}
+
+/** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */
+export function residualProgram(
+  main: SourceFile,
+  find: FindModule,
+  accelerator?: Accelerator,
+  findForeign?: FindForeign,
+): ResidualProgram {
+  const setting = { find, accelerator, findForeign };
   try {
-    load("__main__", main, false, start);
+    return evaluatedWith(main, { ...setting, hasLaterLists: true });
+  } catch (error) {
+    if (!(error instanceof PythonCompileError)) throw error;
+    try {
+      return evaluatedWith(main, setting);
+    } catch (second) {
+      // The first one knows more of what the program does.
+      throw second instanceof PythonCompileError ? error : second;
+    }
+  }
+}
+
+/** Starts again with the first pass of a loop ahead of it, where the loop needs that. */
+function evaluatedWith(main: SourceFile, setting: Setting): ResidualProgram {
+  const firstPassAhead = new Set<Node>();
+  // The attempts name loops by their nodes, so they share these.
+  const known = new Map<string, readonly Statement[]>();
+  const parse = (text: string): readonly Statement[] => codeOf(known, text);
+  for (;;)
+    try {
+      return evaluated(main, { ...setting, firstPassAhead, parse });
+    } catch (error) {
+      if (!(error instanceof NeedsFirstPass)) throw error;
+      firstPassAhead.add(error.loop);
+    }
+}
+
+function evaluated(main: SourceFile, setting: Setting): ResidualProgram {
+  const { run, kernels, load } = evaluation(setting);
+  try {
+    load("__main__", main, false, START);
   } catch (error) {
     if (error instanceof Raised) run.raiseLater(error);
     else if (!(error instanceof Ended)) throw error;
@@ -168,9 +217,11 @@ function evaluated(
 const parsed = new Map<string, readonly Statement[]>();
 
 /** The code of a library's module, which is read once however many programs are compiled. */
-function libraryCode(text: string): readonly Statement[] {
-  let code = parsed.get(text);
-  if (!code) parsed.set(text, (code = parsePython(text)));
+const libraryCode = (text: string): readonly Statement[] => codeOf(parsed, text);
+
+function codeOf(known: Map<string, readonly Statement[]>, text: string): readonly Statement[] {
+  let code = known.get(text);
+  if (!code) known.set(text, (code = parsePython(text)));
   return code;
 }
 

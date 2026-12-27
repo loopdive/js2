@@ -7,9 +7,8 @@
  */
 import { ts } from "../../ts-api.js";
 import { planI32Slots } from "../analysis/i32-slots.js";
-import { suspends, type CheckedBounds } from "../analysis/loop-counter.js";
+import { suspends } from "../analysis/loop-counter.js";
 import { writtenInTopLevelFunction } from "../bindings/const-binding-writes.js";
-import type { CounterPlan } from "../control-flow/checked-counter-loop.js";
 import { widensLocalToDynamic } from "../dynamic/dynamic-local-widening.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/prepared-lane.js";
@@ -18,14 +17,13 @@ import { computeI32PureNames, computesWithBigInt, type I32PureNames } from "./i3
 const picksWordsLate = (fn: ts.FunctionLikeDeclaration, resolver: LaneResolver): boolean =>
   onPreparedDynamicLane(resolver) && !suspends(fn);
 
-/** The locals of `fn` that get an i32 slot. With `checked`, the ones that the loop declares whose bounds these are. */
+/** The locals of `fn` that get an i32 slot. */
 export function i32SlotsOf(
   fn: ts.FunctionLikeDeclaration,
   resolver: LaneResolver,
   mutatedLets: ReadonlySet<string>,
-  checked?: CheckedBounds,
 ): ReadonlySet<ts.VariableDeclaration> | undefined {
-  return picksWordsLate(fn, resolver) ? undefined : planI32Slots(fn, mutatedLets, checked);
+  return picksWordsLate(fn, resolver) ? undefined : planI32Slots(fn, mutatedLets);
 }
 
 /**
@@ -37,7 +35,6 @@ export function i32PureNamesOf(
   fn: ts.FunctionLikeDeclaration,
   resolver: IrFromAstResolver | undefined,
   widenedStringLocals?: ReadonlySet<string>,
-  checked?: CheckedBounds,
 ): I32PureNames {
   if (picksWordsLate(fn, resolver)) return new Set();
   return computeI32PureNames(
@@ -47,19 +44,5 @@ export function i32PureNamesOf(
       writtenInTopLevelFunction(d) ||
       (ts.isIdentifier(d.name) && resolver?.resolveModuleBinding?.(d.name)?.type.kind === "dynamic") ||
       (d.initializer !== undefined && computesWithBigInt(d.initializer, resolver?.mayBeBigInt)),
-    checked,
   );
 }
-
-/** (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. */
-export const counterPlansOf =
-  (
-    fn: ts.FunctionLikeDeclaration,
-    { resolver }: { readonly resolver?: IrFromAstResolver },
-    mutatedLets: ReadonlySet<string>,
-    widenedStringLocals: ReadonlySet<string>,
-  ) =>
-  (checked: CheckedBounds): CounterPlan => ({
-    i32PureNames: i32PureNamesOf(fn, resolver, widenedStringLocals, checked),
-    i32Slots: i32SlotsOf(fn, resolver, mutatedLets, checked),
-  });

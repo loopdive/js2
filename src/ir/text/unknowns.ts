@@ -2,15 +2,8 @@
 //
 // (#9864) The unknowns of a program: the few places that keep the compiler from knowing something, each with all that
 // follows from it. `slow-spots.ts` lists what follows, place by place.
-
-/** A place in the source, with the beginning of its code. */
-export interface SourcePlace {
-  readonly file: string;
-  readonly line: number;
-  /** From 1. */
-  readonly column: number;
-  readonly code: string;
-}
+import { type AnalysisCosts, analysisCostLines } from "./analysis-costs.js";
+import { at, INDENT, placeLines, type SourcePlace } from "./source-place.js";
 
 /** What an unknown costs. A share is a part of the whole, from 0 to 1. */
 export type UnknownEffect =
@@ -42,6 +35,7 @@ export interface UnknownsReport {
   readonly unknowns: readonly Unknown[];
   /** The compiler could not follow the values through the program, so those without a known type have no origin here. */
   readonly isUntraced: boolean;
+  readonly analysis: AnalysisCosts;
   readonly awaits: readonly IndependentAwaits[];
 }
 
@@ -49,40 +43,32 @@ const LISTED = 10;
 const PLACES = 3;
 const NO_COST = 0.0005;
 
-const percent = (share: number): string => `${(share * 100).toFixed(1)} %`;
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
-const at = ({ file, line }: SourcePlace): string => `${file}:${line}`;
-const indent = " ".repeat(10);
 
-function effectLines({ effect }: Unknown): string[] {
+function effectLine(effect: UnknownEffect): string {
   if (effect.kind === "keeps")
-    return [`keeps up to ${plural(effect.count, "function or class", "functions and classes")} that nothing else uses`];
+    return `keeps up to ${plural(effect.count, "function or class", "functions and classes")} that nothing else uses`;
   const reaches = effect.reaches.length > 0 ? `, through ${effect.reaches.join(", ")}` : "";
-  return [`slows ${plural(effect.count, "place")}${reaches}`];
+  return `slows ${plural(effect.count, "place")}${reaches}`;
 }
 
-function unknownLines(unknown: Unknown): string[] {
-  const { what, places, effect, fix } = unknown;
+function unknownLines({ what, places, effect, fix }: Unknown): string[] {
   const [first, ...others] = places;
-  return [
-    `${percent(effect.share).padStart(8)}  ${at(first!)}  ${first!.code}`,
-    `${indent}${what}`,
-    ...effectLines(unknown).map((line) => `${indent}${line}`),
-    ...(others.length > 0
-      ? [
-          `${indent}the same at ${others.slice(0, PLACES).map(at).join(", ")}${others.length > PLACES ? ` and ${others.length - PLACES} more` : ""}: only without all of them does this go away`,
-        ]
-      : []),
-    ...(fix ? [`${indent}fix: ${fix}`] : []),
-  ];
+  const same = `the same at ${others.slice(0, PLACES).map(at).join(", ")}${others.length > PLACES ? ` and ${others.length - PLACES} more` : ""}`;
+  return placeLines(
+    effect.share,
+    first!,
+    [what, effectLine(effect), ...(others.length > 0 ? [`${same}: only without all of them does this go away`] : [])],
+    fix,
+  );
 }
 
 const awaitLines = ({ place, lines, together }: IndependentAwaits): string[] => [
-  `${indent}${place.file}, lines ${lines.join(", ")}: no call names what an earlier one gave`,
-  ...(together ? [`${indent}  ${together}`] : []),
+  `${INDENT}${place.file}, lines ${lines.join(", ")}: no call names what an earlier one gave`,
+  ...(together ? [`${INDENT}  ${together}`] : []),
 ];
 
-export function formatUnknowns({ unknowns, isUntraced, awaits }: UnknownsReport): string {
+export function formatUnknowns({ unknowns, isUntraced, analysis, awaits }: UnknownsReport): string {
   const listed = unknowns.filter(({ effect }) => effect.share >= NO_COST);
   const rest = listed.length - LISTED;
   const none = isUntraced ? [] : ["unknowns: none that slows the program down or keeps unused code in it"];
@@ -93,7 +79,7 @@ export function formatUnknowns({ unknowns, isUntraced, awaits }: UnknownsReport)
           "Unknowns, by what follows from each: the share of the estimated cost of slow places that would go at most, or of",
           "the source text for unused code that stays.",
           ...listed.slice(0, LISTED).flatMap(unknownLines),
-          ...(rest > 0 ? [`${indent}and ${rest} more`] : []),
+          ...(rest > 0 ? [`${INDENT}and ${rest} more`] : []),
         ];
   const untraced = isUntraced
     ? [
@@ -109,5 +95,7 @@ export function formatUnknowns({ unknowns, isUntraced, awaits }: UnknownsReport)
           "no call needs an earlier one to be done:",
           ...awaits.flatMap(awaitLines),
         ];
-  return `${[...known, ...untraced, ...waits].join("\n")}\n`;
+  const costs = analysisCostLines(analysis);
+  const slow = costs.length > 0 ? ["", ...costs] : [];
+  return `${[...known, ...untraced, ...slow, ...waits].join("\n")}\n`;
 }

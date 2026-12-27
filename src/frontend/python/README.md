@@ -6,7 +6,8 @@ A second source language on the IR of the Prepared path, as a proof of concept
 compiler stops knowing the source language, and does not load TypeScript.
 
 Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory,
-`-- --evaluate` for a program without types, see [below](#programs-without-types)).
+`-- --evaluate` for a program without types, see [below](#programs-without-types)). Without a file, `pnpm run python`
+runs what you type, see [below](#at-a-prompt).
 
 ## What is shared, and what is not
 
@@ -337,14 +338,14 @@ the capability `webgpu-kernels`; the playground provides it and shows what was p
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
 - `sum` of an empty list of floats that only the run knows is `0.0`, as in typed programs.
-- `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
 - Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
 - Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
 - Without `torch.manual_seed`, every run draws the same random numbers (those of PyTorch's constant
   `default_rng_seed_val`), where PyTorch asks the system for a seed.
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
-- The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
+- The order of a set of texts is that of insertion; Python's changes from run to run. The order of sets of small
+  integers is Python's, that of others is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
 - Arrays of `numpy` hold `bool`, `int64` or `float64`, in rows (order `C`); others are refused, and so is what NumPy
@@ -365,6 +366,58 @@ language. A Python file that TypeScript imports is not evaluated: its callers ar
 
 `--evaluate` is no way for programs that work on their input: it refuses new keys and a depth of recursion that only the
 run knows.
+
+## At a prompt
+
+`interactive/` ([#10090](../../../plan/issues/10090-python-prompt.md)) runs each command when it is typed, in the evaluation of
+`staged/`. Every value is known then, so no program is left; what a command makes is there for the next one. `Live` in
+`staged/evaluator.ts` has all that differs from an evaluation at compile time: where `print` goes, texts of objects with
+an address, clocks, no limit for passes and Python's own for nested calls, and an end by Ctrl-C.
+
+| File | Task |
+| --- | --- |
+| `session.ts` | `PythonSession`: runs a command, keeps the state, reports an error as Python's last line does |
+| `live-heap.ts` | objects that change in place, since nothing is undone |
+| `input.ts` | whether a command is whole or goes on with the next line |
+| `descriptions.ts` | texts such as `<function area at 0x7f0000000010>` |
+
+`scripts/python-prompt.mts` is the prompt in the terminal, `website/playground/python-prompt.ts` the one in the playground
+([#10146](../../../plan/issues/10146-python-prompt-in-the-playground.md)). The session itself needs neither files nor threads.
+What js2 does not support is reported as `js2: ...` and the session goes on. A command that is refused halfway
+keeps what it has done, as one that raises does in Python. An error shows no lines of the code that raised it. Known differences from
+Python besides those above: the value that a generator returns is not in its `StopIteration`; `raise ... from` and `except` accept
+what is no exception; of two wrong arguments, the message can name the other one.
+
+### Hot code of a session
+
+`interactive/compiled/` ([#10110](../../../plan/issues/10110-python-hot-code.md)) compiles loops and functions that have taken as long as
+the compiler would. A piece of hot code becomes a typed Python program for the values that are there: a class has the fields that its
+objects have now, with their types. `annotating/` finds the types in between, and the frontend checks them all.
+
+| File | Task |
+| --- | --- |
+| `tier.ts`, `site.ts` | what is worth compiling, and when compiled code is given up |
+| `passes.ts` | how many passes of a loop run at once |
+| `unit.ts` | one piece of compiled code: whether it still fits, a run of it |
+| `unit-code.ts`, `entries.ts` | the typed program, and its entry: some passes of a loop, or a call |
+| `dependencies.ts`, `effects.ts` | the functions, classes and variables that the code gets to, whether they are still the same, and what it changes |
+| `shapes.ts`, `layouts.ts`, `typed-classes.ts` | the types of values, and one class or table for each |
+| `started-sums.ts` | the sum of an empty list of floats, which is an integer |
+| `crossing-code.ts`, `crossing.ts` | values into the program and changes back, by functions of numbers |
+| `program.ts` | the program for the optimizer; `src/compiler/python-session.ts` has the rest of the compiler |
+
+A browser's stack is too short for Python's 1000 nested interpreted calls. With `SessionHost.safeDepth`, functions that call themselves are compiled from that
+depth on, however rarely they run, because compiled calls take less of it.
+
+Compiled code works on copies. Only when it has succeeded, its changes go to the objects of the session. After an exception, an `int`
+beyond 2^53 - 1, a full stack or Ctrl-C the copies are dropped and the interpreter does the same part again, so every error
+that a session shows is the interpreter's. The compiler refuses other things than the interpreter; what it refuses stays interpreted. That
+includes `__init__` called directly, functions made in functions, and loops that show values. The `else` of a loop is not part
+of its compiled passes. `SessionHost.note` tells the reason.
+
+What compiled code can still change: a number, text or tuple that it has moved is an equal one, so js2 can refuse an `is` that it
+answered before. An object that it has made has its fields in the order of those that were there. Code that the interpreter refuses,
+such as `del items[0]` in a function, can work once it is compiled. A NaN that compiled code makes itself is not found in a list.
 
 ## Values without a known type
 

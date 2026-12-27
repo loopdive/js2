@@ -1,0 +1,739 @@
+total = 0
+-->
+
+====
+for i in range(40):
+    total += i * i % 7
+-->
+
+====
+total, i
+-->
+(79, 39)
+
+====
+class Point:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+        self.tags = []
+    def move(self, d):
+        self.x += d
+        self.tags.append(len(self.tags))
+        return self.x
+    def plus(self, o):
+        return Point(self.x + o.x, self.y + o.y)
+-->
+
+====
+p = Point(0.0, 1.0)
+-->
+
+====
+q = p
+-->
+
+====
+for i in range(20):
+    p.move(0.5)
+    p.y = p.x * 2
+-->
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+3.5
+4.0
+4.5
+5.0
+5.5
+6.0
+6.5
+7.0
+7.5
+8.0
+8.5
+9.0
+9.5
+10.0
+
+====
+p.x, p.y, p.tags[-3:], q is p, q.x
+-->
+(10.0, 20.0, [17, 18, 19], True, 10.0)
+
+====
+for i in range(5):
+    p = p.plus(q)
+-->
+
+====
+p.x, p.y, p.tags, q is p, type(p).__name__
+-->
+(60.0, 120.0, [], False, 'Point')
+
+====
+class Node:
+    def __init__(self, value, next):
+        self.value = value
+        self.next = next
+-->
+
+====
+head = None
+-->
+
+====
+for i in range(9):
+    head = Node(i, head)
+-->
+
+====
+total, node = 0, head
+-->
+
+====
+while node is not None:
+    total += node.value
+    node = node.next
+-->
+
+====
+total, node, head.next.next.value
+-->
+(36, None, 6)
+
+====
+def add(a, b):
+    return a + b
+-->
+
+====
+add(1, 2), add(3, 4)
+-->
+(3, 7)
+
+====
+add(1.5, 2), add("a", "b"), add([1], [2])
+-->
+(3.5, 'ab', [1, 2])
+
+====
+def add(a, b):
+    return a * b
+-->
+
+====
+add(3, 4), add(1.5, 2)
+-->
+(12, 3.0)
+
+====
+for i in range(3):
+    total = add(total, 2)
+-->
+
+====
+total
+-->
+288
+
+====
+def twice(x):
+    return add(x, x)
+-->
+
+====
+twice(3), twice(4)
+-->
+(9, 16)
+
+====
+def add(a, b):
+    return a - b
+-->
+
+====
+twice(3), twice(4)
+-->
+(0, 0)
+
+====
+Point.move = lambda self, d: "replaced"
+-->
+
+====
+q.move(1), q.move(2)
+-->
+('replaced', 'replaced')
+
+====
+xs = [3, 1, 2]
+-->
+
+====
+ys = xs
+-->
+
+====
+rows = [xs, ys, [0]]
+-->
+
+====
+for i in range(6):
+    xs.append(i)
+    ys[0] += 1
+-->
+
+====
+xs, ys is xs, rows[0] is rows[1], rows
+-->
+([9, 1, 2, 0, 1, 2, 3, 4, 5], True, True, [[9, 1, 2, 0, 1, 2, 3, 4, 5], [9, 1, 2, 0, 1, 2, 3, 4, 5], [0]])
+
+====
+for row in rows:
+    row[0] = -row[0]
+-->
+
+====
+rows
+-->
+[[9, 1, 2, 0, 1, 2, 3, 4, 5], [9, 1, 2, 0, 1, 2, 3, 4, 5], [0]]
+
+====
+for x in xs:
+    if x < 4:
+        xs.append(x + 2)
+-->
+
+====
+xs
+-->
+[9, 1, 2, 0, 1, 2, 3, 4, 5, 3, 4, 2, 3, 4, 5, 5, 4, 5]
+
+====
+counts = {}
+-->
+
+====
+for word in "the fox and the dog and the end".split():
+    counts[word] = counts.get(word, 0) + 1
+-->
+
+====
+counts, word
+-->
+({'the': 3, 'fox': 1, 'and': 2, 'dog': 1, 'end': 1}, 'end')
+
+====
+done = 0
+-->
+
+====
+for i in range(100):
+    done += 1
+    if i == 50:
+        done // (i - 50)
+-->
+!ZeroDivisionError: integer division or modulo by zero
+====
+done, i
+-->
+(51, 50)
+
+====
+def find(items, wanted):
+    for k in range(len(items)):
+        if items[k] == wanted:
+            return k
+    return None
+-->
+
+====
+find(xs, 2), find(xs, 99), find(["a", "b"], "b")
+-->
+(2, None, 1)
+
+====
+def depth(n):
+    return 0 if n == 0 else 1 + depth(n - 1)
+-->
+
+====
+depth(10), depth(100)
+-->
+(10, 100)
+
+====
+depth(5000)
+-->
+!RecursionError: maximum recursion depth exceeded
+====
+depth(20)
+-->
+20
+
+====
+seen = 0
+-->
+
+====
+def count():
+    global seen
+    seen += 1
+    return seen
+-->
+
+====
+for i in range(30):
+    last = count()
+-->
+
+====
+seen, last
+-->
+(30, 30)
+
+====
+for i in range(10):
+    if i == 4:
+        continue
+    if i == 7:
+        break
+-->
+
+====
+i
+-->
+7
+
+====
+for i in range(4):
+    count() if i > 5 else i
+-->
+0
+1
+2
+3
+
+====
+grid = [[(x * y) % 5 for x in range(5)] for y in range(5)]
+-->
+
+====
+def step(g):
+    out = []
+    for y in range(len(g)):
+        out.append([(g[y - 1][x] + g[y][x - 1]) % 5 for x in range(len(g[0]))])
+    return out
+-->
+
+====
+for k in range(4):
+    grid = step(grid)
+-->
+
+====
+grid
+-->
+[[3, 1, 4, 2, 0], [1, 0, 4, 3, 2], [4, 4, 4, 4, 4], [2, 3, 4, 0, 1], [0, 2, 4, 1, 3]]
+
+====
+sum = 0
+-->
+
+====
+for i in range(5):
+    sum += i
+-->
+
+====
+sum
+-->
+10
+
+====
+def outer(n):
+    def inner(k):
+        return k + n
+    return inner(1)
+-->
+
+====
+outer(1), outer(2), outer(3)
+-->
+(2, 3, 4)
+
+====
+text = ""
+-->
+
+====
+for i in range(12):
+    if i % 3 == 0:
+        text += chr(97 + i)
+-->
+
+====
+text
+-->
+'adgj'
+
+====
+value = 1
+-->
+
+====
+for i in range(6):
+    value = value / 2 if i > 2 else value + 1
+-->
+
+====
+value, value == 0.5
+-->
+(0.5, True)
+
+====
+best = None
+-->
+
+====
+for x in [2.5, 1.5, 3.5]:
+    if best is None or x > best:
+        best = x
+-->
+
+====
+best
+-->
+3.5
+
+====
+for q.x in range(3):
+    pass
+-->
+
+====
+q.x
+-->
+2
+
+====
+for a, b in [(1, "x"), (2, "y")]:
+    last = a
+-->
+
+====
+a, b, last
+-->
+(2, 'y', 2)
+
+====
+def last_of(a, b, s):
+    t = 0
+    i = 0
+    for i in range(a, b, s):
+        t += i % 7
+    return t, i
+-->
+
+====
+last_of(0, 30, 1), last_of(0, 30, 1), last_of(0, 90, 3), last_of(30, 0, -1)
+-->
+((85, 29), (85, 29), (87, 87), (87, 1))
+
+====
+n = 0
+-->
+
+====
+def now():
+    return n
+-->
+
+====
+class Counter:
+    def bump(self):
+        global n
+        n += 1
+-->
+
+====
+c = Counter()
+-->
+
+====
+for i in range(20):
+    total = now()
+    c.bump()
+-->
+
+====
+n, total
+-->
+(20, 19)
+
+====
+def is_true(x):
+    return 1 if x else 2
+-->
+
+====
+is_true(c), is_true(c)
+-->
+(1, 1)
+
+====
+Counter.__bool__ = lambda self: False
+-->
+
+====
+is_true(c), is_true(c)
+-->
+(2, 2)
+
+====
+class Copied:
+    def __init__(self, x):
+        self.x = x
+    def clone(self):
+        return Copied(self.x + 1)
+-->
+
+====
+def cloned(o):
+    return o.clone().x
+-->
+
+====
+o = Copied(1)
+-->
+
+====
+cloned(o), cloned(o)
+-->
+(2, 2)
+
+====
+class Copied:
+    def __init__(self, x):
+        self.x = x * 100
+-->
+
+====
+cloned(o), cloned(o)
+-->
+(200, 200)
+
+====
+class Empty:
+    pass
+-->
+
+====
+e = Empty()
+-->
+
+====
+e.x = 5
+-->
+
+====
+def both(o):
+    n = Empty()
+    return n.x + o.x
+-->
+
+====
+both(e)
+-->
+!AttributeError: 'Empty' object has no attribute 'x'
+====
+both(e)
+-->
+!AttributeError: 'Empty' object has no attribute 'x'
+====
+del sum
+-->
+
+====
+def mean(v):
+    return sum(v), sum([x * 0.5 for x in v])
+-->
+
+====
+mean([0.5]), mean([0.25, 1.5]), mean([])
+-->
+((0.5, 0.25), (1.75, 0.875), (0, 0))
+
+====
+import math
+-->
+
+====
+r = 0.0
+-->
+
+====
+for i in range(50):
+    r += math.sqrt(i)
+-->
+
+====
+r
+-->
+231.96473279165528
+
+====
+def leaf(n):
+    return n
+-->
+
+====
+def deep(n):
+    return leaf(n) if n == 0 else deep(n - 1)
+-->
+
+====
+deep(3), deep(4)
+-->
+(0, 0)
+
+====
+def ord(c):
+    return 65
+-->
+
+====
+def ends(s):
+    return s + "z", ord(s)
+-->
+
+====
+ends("ac"), ends("bc")
+-->
+(('acz', 65), ('bcz', 65))
+
+====
+def first(limit, wanted):
+    for n in range(limit):
+        if n * n == wanted:
+            break
+    else:
+        return -1
+    return n
+-->
+
+====
+[first(50, 49), first(50, 50), first(0, 0), first(50, 2401)]
+-->
+[7, -1, -1, 49]
+
+====
+found = []
+-->
+
+====
+for a in range(2, 40):
+    for b in range(2, a):
+        if a % b == 0:
+            break
+    else:
+        found.append(a)
+-->
+
+====
+found, a, b
+-->
+([2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37], 39, 3)
+
+====
+for a in range(30):
+    for b in [3, 5, 90]:
+        if a == b:
+            break
+    else:
+        if a > 20:
+            break
+        continue
+    found.append(-a)
+else:
+    found.append("never")
+-->
+
+====
+a, b, found[-3:]
+-->
+(21, 90, [37, -3, -5])
+
+====
+n = 0
+-->
+
+====
+while n < 30:
+    n += 1
+else:
+    fresh = n * 2
+    def made(): return fresh
+    n = -1
+-->
+
+====
+n, fresh, made()
+-->
+(-1, 60, 60)
+
+====
+while True:
+    n += 1
+    if n == 25:
+        break
+else:
+    n = "never"
+-->
+
+====
+n
+-->
+25
+
+====
+for item in [1, 2, 3, 4, 5, 6]:
+    n += item
+else:
+    n = -n
+-->
+
+====
+n, item
+-->
+(-46, 6)
+
+====
+for item in [1, 2, 3, 4, 5, 6]:
+    if item == 5: break
+else:
+    n = "never"
+-->
+
+====
+n, item
+-->
+(-46, 5)
+
+====
+for i in range(30):
+    n += i
+else:
+    n // 0
+-->
+!ZeroDivisionError: integer division or modulo by zero
+====
+n, i
+-->
+(389, 29)
+
+====

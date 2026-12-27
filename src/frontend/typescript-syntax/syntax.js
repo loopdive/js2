@@ -638,6 +638,18 @@ function startsWith(str, prefix, ignoreCase) {
 function isPatternMatch({ prefix, suffix }, candidate) {
   return candidate.length >= prefix.length + suffix.length && startsWith(candidate, prefix) && endsWith(candidate, suffix);
 }
+function or(...fs) {
+  return (...args) => {
+    let lastResult;
+    for (const f of fs) {
+      lastResult = f(...args);
+      if (lastResult) {
+        return lastResult;
+      }
+    }
+    return lastResult;
+  };
+}
 function isNodeLikeSystem() {
   return typeof process !== "undefined" && !!process.nextTick && !process.browser && typeof require !== "undefined";
 }
@@ -8984,6 +8996,14 @@ function getErrorSpanForNode(sourceFile, node) {
   }
   return createTextSpanFromBounds(pos, errorNode.end);
 }
+function isImportCall(n) {
+  if (n.kind !== 214 /* CallExpression */) return false;
+  const e = n.expression;
+  return e.kind === 102 /* ImportKeyword */ || isMetaProperty(e) && e.keywordToken === 102 /* ImportKeyword */ && e.name.escapedText === "defer";
+}
+function isLiteralImportTypeNode(n) {
+  return isImportTypeNode(n) && isLiteralTypeNode(n.argument) && isStringLiteral(n.argument.literal);
+}
 function isPrologueDirective(node) {
   return node.kind === 245 /* ExpressionStatement */ && node.expression.kind === 11 /* StringLiteral */;
 }
@@ -9140,6 +9160,20 @@ function isInJSFile(node) {
 function isInJSDoc(node) {
   return !!node && !!(node.flags & 16777216 /* JSDoc */);
 }
+function isRequireCall(callExpression, requireStringLiteralLikeArgument) {
+  if (callExpression.kind !== 214 /* CallExpression */) {
+    return false;
+  }
+  const { expression, arguments: args } = callExpression;
+  if (expression.kind !== 80 /* Identifier */ || expression.escapedText !== "require") {
+    return false;
+  }
+  if (args.length !== 1) {
+    return false;
+  }
+  const arg = args[0];
+  return !requireStringLiteralLikeArgument || isStringLiteralLike(arg);
+}
 function isStringDoubleQuoted(str, sourceFile) {
   return getSourceTextOfNodeFromSourceFile(sourceFile, str).charCodeAt(0) === 34 /* doubleQuote */;
 }
@@ -9281,6 +9315,24 @@ function getInitializerOfBinaryExpression(expr) {
     expr = expr.right;
   }
   return expr.right;
+}
+function getExternalModuleName(node) {
+  switch (node.kind) {
+    case 273 /* ImportDeclaration */:
+    case 279 /* ExportDeclaration */:
+    case 352 /* JSDocImportTag */:
+      return node.moduleSpecifier;
+    case 272 /* ImportEqualsDeclaration */:
+      return node.moduleReference.kind === 284 /* ExternalModuleReference */ ? node.moduleReference.expression : void 0;
+    case 206 /* ImportType */:
+      return isLiteralImportTypeNode(node) ? node.argument.literal : void 0;
+    case 214 /* CallExpression */:
+      return node.arguments[0];
+    case 268 /* ModuleDeclaration */:
+      return node.name.kind === 11 /* StringLiteral */ ? node.name : void 0;
+    default:
+      return Debug.assertNever(node);
+  }
 }
 function isJSDocTypeAlias(node) {
   return node.kind === 347 /* JSDocTypedefTag */ || node.kind === 339 /* JSDocCallbackTag */ || node.kind === 341 /* JSDocEnumTag */;
@@ -10248,6 +10300,37 @@ function messageTextEqualityComparer(m1, m2) {
 function getLanguageVariant(scriptKind) {
   return scriptKind === 4 /* TSX */ || scriptKind === 2 /* JSX */ || scriptKind === 1 /* JS */ || scriptKind === 6 /* JSON */ ? 1 /* JSX */ : 0 /* Standard */;
 }
+function walkTreeForJSXTags(node) {
+  if (!(node.transformFlags & 2 /* ContainsJsx */)) return void 0;
+  return isJsxOpeningLikeElement(node) || isJsxFragment(node) ? node : forEachChild(node, walkTreeForJSXTags);
+}
+function isFileModuleFromUsingJSXTag(file) {
+  return !file.isDeclarationFile ? walkTreeForJSXTags(file) : void 0;
+}
+function isFileForcedToBeModuleByFormat(file, options) {
+  return (getImpliedNodeFormatForEmitWorker(file, options) === 99 /* ESNext */ || fileExtensionIsOneOf(file.fileName, [".cjs" /* Cjs */, ".cts" /* Cts */, ".mjs" /* Mjs */, ".mts" /* Mts */])) && !file.isDeclarationFile ? true : void 0;
+}
+function getSetExternalModuleIndicator(options) {
+  switch (getEmitModuleDetectionKind(options)) {
+    case 3 /* Force */:
+      return (file) => {
+        file.externalModuleIndicator = isFileProbablyExternalModule(file) || !file.isDeclarationFile || void 0;
+      };
+    case 1 /* Legacy */:
+      return (file) => {
+        file.externalModuleIndicator = isFileProbablyExternalModule(file);
+      };
+    case 2 /* Auto */:
+      const checks = [isFileProbablyExternalModule];
+      if (options.jsx === 4 /* ReactJSX */ || options.jsx === 5 /* ReactJSXDev */) {
+        checks.push(isFileModuleFromUsingJSXTag);
+      }
+      checks.push(isFileForcedToBeModuleByFormat);
+      const combined = or(...checks);
+      const callback = (file) => void (file.externalModuleIndicator = combined(file, options));
+      return callback;
+  }
+}
 function createComputedCompilerOptions(options) {
   return options;
 }
@@ -10488,7 +10571,9 @@ var _computedOptions = createComputedCompilerOptions({
   }
 });
 var getEmitScriptTarget = _computedOptions.target.computeValue;
+var getEmitModuleKind = _computedOptions.module.computeValue;
 var getEmitModuleResolutionKind = _computedOptions.moduleResolution.computeValue;
+var getEmitModuleDetectionKind = _computedOptions.moduleDetection.computeValue;
 var getResolveJsonModule = _computedOptions.resolveJsonModule.computeValue;
 var getAllowJSCompilerOption = _computedOptions.allowJs.computeValue;
 function moduleResolutionSupportsPackageJsonExportsAndImports(moduleResolution) {
@@ -10499,6 +10584,19 @@ function getStrictOptionValue(compilerOptions, flag) {
 }
 function getNameOfScriptTarget(scriptTarget) {
   return forEachEntry(targetOptionDeclaration.type, (value, key) => value === scriptTarget ? key : void 0);
+}
+function getJSXImplicitImportBase(compilerOptions, file) {
+  const jsxImportSourcePragmas = file == null ? void 0 : file.pragmas.get("jsximportsource");
+  const jsxImportSourcePragma = isArray(jsxImportSourcePragmas) ? jsxImportSourcePragmas[jsxImportSourcePragmas.length - 1] : jsxImportSourcePragmas;
+  const jsxRuntimePragmas = file == null ? void 0 : file.pragmas.get("jsxruntime");
+  const jsxRuntimePragma = isArray(jsxRuntimePragmas) ? jsxRuntimePragmas[jsxRuntimePragmas.length - 1] : jsxRuntimePragmas;
+  if ((jsxRuntimePragma == null ? void 0 : jsxRuntimePragma.arguments.factory) === "classic") {
+    return void 0;
+  }
+  return compilerOptions.jsx === 4 /* ReactJSX */ || compilerOptions.jsx === 5 /* ReactJSXDev */ || compilerOptions.jsxImportSource || jsxImportSourcePragma || (jsxRuntimePragma == null ? void 0 : jsxRuntimePragma.arguments.factory) === "automatic" ? (jsxImportSourcePragma == null ? void 0 : jsxImportSourcePragma.arguments.factory) || compilerOptions.jsxImportSource || "react" : void 0;
+}
+function getJSXRuntimeImport(base, options) {
+  return base ? `${base}/${options.jsx === 5 /* ReactJSXDev */ ? "jsx-dev-runtime" : "jsx-runtime"}` : void 0;
 }
 var reservedCharacterPattern = /[^\w\s/]/g;
 var commonPackageFolders = ["node_modules", "bower_components", "jspm_packages"];
@@ -10868,6 +10966,46 @@ function getTextOfJsxNamespacedName(node) {
 var stringReplace = String.prototype.replace;
 function replaceFirstStar(s, replacement) {
   return stringReplace.call(s, "*", replacement);
+}
+function forEachDynamicImportOrRequireCall(file, includeTypeSpaceImports, requireStringLiteralLikeArgument, cb) {
+  const isJavaScriptFile = isInJSFile(file);
+  const r = /import|require/g;
+  while (r.exec(file.text) !== null) {
+    const node = getNodeAtPosition(
+      file,
+      r.lastIndex,
+      /*includeJSDoc*/
+      includeTypeSpaceImports
+    );
+    if (isJavaScriptFile && isRequireCall(node, requireStringLiteralLikeArgument)) {
+      cb(node, node.arguments[0]);
+    } else if (isImportCall(node) && node.arguments.length >= 1 && (!requireStringLiteralLikeArgument || isStringLiteralLike(node.arguments[0]))) {
+      cb(node, node.arguments[0]);
+    } else if (includeTypeSpaceImports && isLiteralImportTypeNode(node)) {
+      cb(node, node.argument.literal);
+    } else if (includeTypeSpaceImports && isJSDocImportTag(node)) {
+      const moduleNameExpr = getExternalModuleName(node);
+      if (moduleNameExpr && isStringLiteral(moduleNameExpr) && moduleNameExpr.text) {
+        cb(node, moduleNameExpr);
+      }
+    }
+  }
+}
+function getNodeAtPosition(sourceFile, position, includeJSDoc) {
+  const isJavaScriptFile = isInJSFile(sourceFile);
+  let current = sourceFile;
+  const getContainingChild = (child) => {
+    if (child.pos <= position && (position < child.end || position === child.end && child.kind === 1 /* EndOfFileToken */)) {
+      return child;
+    }
+  };
+  while (true) {
+    const child = isJavaScriptFile && includeJSDoc && hasJSDocNodes(current) && forEach(current.jsDoc, getContainingChild) || forEachChild(current, getContainingChild);
+    if (!child || isMetaProperty(child)) {
+      return current;
+    }
+    current = child;
+  }
 }
 
 // src/compiler/factory/baseNodeFactory.ts
@@ -28627,6 +28765,23 @@ function loadNodeModuleFromDirectory(extensions, candidate, onlyRecordFailures, 
   const packageInfo = considerPackageJson ? getPackageJsonInfo(candidate, onlyRecordFailures, state) : void 0;
   return withPackageId(packageInfo, loadNodeModuleFromDirectoryWorker(extensions, candidate, onlyRecordFailures, state, packageInfo), state);
 }
+function getTemporaryModuleResolutionState(packageJsonInfoCache, host, options) {
+  return {
+    host,
+    compilerOptions: options,
+    traceEnabled: isTraceEnabled(options, host),
+    failedLookupLocations: void 0,
+    affectingLocations: void 0,
+    packageJsonInfoCache,
+    features: 0 /* None */,
+    conditions: emptyArray,
+    requestContainingDirectory: void 0,
+    reportDiagnostic: noop,
+    isConfigLookup: false,
+    candidateIsFromPackageJsonField: false,
+    resolvedPackageDirectory: false
+  };
+}
 function getPackageScopeForPath(directory, state) {
   return forEachAncestorDirectoryStoppingAtGlobalCache(
     state.host,
@@ -29716,6 +29871,11 @@ function getCommonSourceDirectory(options, emittedFiles, currentDirectory, getCa
 }
 
 // src/compiler/program.ts
+function resolveTripleslashReference(moduleName, containingFile) {
+  const basePath = getDirectoryPath(containingFile);
+  const referencedFileName = isRootedDiskPath(moduleName) ? moduleName : combinePaths(basePath, moduleName);
+  return normalizePath(referencedFileName);
+}
 function computeCommonSourceDirectoryOfFilenames(fileNames, currentDirectory, getCanonicalFileName) {
   let commonPathComponents;
   const failed2 = forEach(fileNames, (sourceFile) => {
@@ -29768,6 +29928,34 @@ function flattenDiagnosticMessageText(diag2, newLine, indent3 = 0) {
     }
   }
   return result;
+}
+function getImpliedNodeFormatForFileWorker(fileName, packageJsonInfoCache, host, options) {
+  const moduleResolution = getEmitModuleResolutionKind(options);
+  const shouldLookupFromPackageJson = 3 /* Node16 */ <= moduleResolution && moduleResolution <= 99 /* NodeNext */ || pathContainsNodeModules(fileName);
+  return fileExtensionIsOneOf(fileName, [".d.mts" /* Dmts */, ".mts" /* Mts */, ".mjs" /* Mjs */]) ? 99 /* ESNext */ : fileExtensionIsOneOf(fileName, [".d.cts" /* Dcts */, ".cts" /* Cts */, ".cjs" /* Cjs */]) ? 1 /* CommonJS */ : shouldLookupFromPackageJson && fileExtensionIsOneOf(fileName, [".d.ts" /* Dts */, ".ts" /* Ts */, ".tsx" /* Tsx */, ".js" /* Js */, ".jsx" /* Jsx */]) ? lookupFromPackageJson() : void 0;
+  function lookupFromPackageJson() {
+    const state = getTemporaryModuleResolutionState(packageJsonInfoCache, host, options);
+    const packageJsonLocations = [];
+    state.failedLookupLocations = packageJsonLocations;
+    state.affectingLocations = packageJsonLocations;
+    const packageJsonScope = getPackageScopeForPath(getDirectoryPath(fileName), state);
+    const impliedNodeFormat = (packageJsonScope == null ? void 0 : packageJsonScope.contents.packageJsonContent.type) === "module" ? 99 /* ESNext */ : 1 /* CommonJS */;
+    return { impliedNodeFormat, packageJsonLocations, packageJsonScope };
+  }
+}
+function getImpliedNodeFormatForEmitWorker(sourceFile, options) {
+  var _a, _b;
+  const moduleKind = getEmitModuleKind(options);
+  if (100 /* Node16 */ <= moduleKind && moduleKind <= 199 /* NodeNext */) {
+    return sourceFile.impliedNodeFormat;
+  }
+  if (sourceFile.impliedNodeFormat === 1 /* CommonJS */ && (((_a = sourceFile.packageJsonScope) == null ? void 0 : _a.contents.packageJsonContent.type) === "commonjs" || fileExtensionIsOneOf(sourceFile.fileName, [".cjs" /* Cjs */, ".cts" /* Cts */]))) {
+    return 1 /* CommonJS */;
+  }
+  if (sourceFile.impliedNodeFormat === 99 /* ESNext */ && (((_b = sourceFile.packageJsonScope) == null ? void 0 : _b.contents.packageJsonContent.type) === "module" || fileExtensionIsOneOf(sourceFile.fileName, [".mjs" /* Mjs */, ".mts" /* Mts */]))) {
+    return 99 /* ESNext */;
+  }
+  return void 0;
 }
 
 // src/services/utilities.ts
@@ -30573,6 +30761,7 @@ export {
   findAncestor,
   flattenDiagnosticMessageText,
   forEachChild,
+  forEachDynamicImportOrRequireCall,
   forEachLeadingCommentRange,
   forEachTrailingCommentRange,
   getAllJSDocTags,
@@ -30583,6 +30772,8 @@ export {
   getDefaultLibFileName,
   getEffectiveConstraintOfTypeParameter,
   getEffectiveTypeParameterDeclarations,
+  getErrorSpanForNode,
+  getImpliedNodeFormatForFileWorker,
   getJSDocAugmentsTag,
   getJSDocClassTag,
   getJSDocCommentsAndTags,
@@ -30604,6 +30795,8 @@ export {
   getJSDocType,
   getJSDocTypeParameterTags,
   getJSDocTypeTag,
+  getJSXImplicitImportBase,
+  getJSXRuntimeImport,
   getLeadingCommentRanges,
   getLineAndCharacterOfPosition,
   getModifiers,
@@ -30612,6 +30805,7 @@ export {
   getOriginalNode,
   getParseTreeNode,
   getPositionOfLineAndCharacter,
+  getSetExternalModuleIndicator,
   getShebang,
   getTextOfJSDocComment,
   getTrailingCommentRanges,
@@ -30924,6 +31118,7 @@ export {
   isWhiteSpaceSingleLine,
   isWithStatement,
   isYieldExpression,
+  libMap,
   parseIsolatedEntityName,
   parseJsonConfigFileContent,
   parseJsonText,
@@ -30932,6 +31127,7 @@ export {
   reduceEachLeadingCommentRange,
   reduceEachTrailingCommentRange,
   resolveModuleName,
+  resolveTripleslashReference,
   setOriginalNode,
   setTextRange,
   skipParentheses,
