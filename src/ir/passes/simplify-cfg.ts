@@ -22,7 +22,7 @@
 import { edgesInto } from "../analysis/dominance.js";
 import type { IrFunction } from "../nodes.js";
 import { join, keepBlocks } from "../packed/edits.js";
-import { onPacked } from "../packed/on-packed.js";
+import { onPacked } from "../packed/reading.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 
 /** `fn` with two trivially linked blocks as one. The same reference when there are none. */

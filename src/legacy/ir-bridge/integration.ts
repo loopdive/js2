@@ -415,7 +415,7 @@ import {
 } from "../../ir/nodes.js";
 import { analyzeEscape } from "../../ir/analysis/escape.js";
 import { analyzeOwnership } from "../../ir/analysis/ownership.js";
-import { hygienePasses } from "../../ir/prepared-program/program-middleend.js";
+import { runHygienePasses } from "../../ir/prepared-program/program-middleend.js";
 import { batchStringConcat } from "../../ir/passes/batch-string-concat.js";
 import { inlineSmall } from "../../ir/passes/inline-small.js";
 import { monomorphize } from "../../ir/passes/monomorphize.js";
@@ -3199,11 +3199,11 @@ export function compileIrPathFunctions(
   // builder (mints ids on value-creating instrs) and every pass (preserve /
   // fork / retire discipline). `alloc` ids are inert at lowering, so wiring the
   // registry does not change emitted Wasm.
+  const allocRegistry = new AllocSiteRegistry();
   // #1588 PR-B: expose the registry on the context so the string-lowering
   // sites (literal / concat materialization) can read the `encoding`
   // annotation when `--utf8-storage` is on. Inert when off (sites never read).
-  const allocRegistry = (ctx.allocRegistry = new AllocSiteRegistry());
-  const cleanUp = hygienePasses(allocRegistry);
+  ctx.allocRegistry = allocRegistry;
 
   // Single shared union-struct registry across all IR-path functions in this
   // compilation. Registering a union once produces one WasmGC struct type;
@@ -4085,7 +4085,7 @@ export function compileIrPathFunctions(
       if (readEnv("JS2WASM_TEST_INJECT_IR_PHASE_THROW") === "hygiene-synthetic" && entry.synthesized) {
         throw new Error("injected synthetic hygiene failure");
       }
-      const optimized = cleanUp(entry.fn);
+      const optimized = runHygienePasses(entry.fn, allocRegistry);
       const postErrors = verifyIrFunction(optimized, undefined, undefined, verifyOptions);
       if (postErrors.length > 0) {
         throw new IrInvariantError(
@@ -4163,7 +4163,7 @@ export function compileIrPathFunctions(
         );
       }
       const changed = after !== before.fn;
-      const final = changed ? cleanUp(after) : after;
+      const final = changed ? runHygienePasses(after, allocRegistry) : after;
       const verifyErrors = verifyIrFunction(final, undefined, declsAfterInline, verifyOptions);
       if (verifyErrors.length > 0) {
         throw new IrInvariantError(
@@ -4450,7 +4450,7 @@ export function compileIrPathFunctions(
         );
       }
       const changed = before === undefined || fn !== before.fn;
-      const hygienic = changed ? cleanUp(fn) : fn;
+      const hygienic = changed ? runHygienePasses(fn, allocRegistry) : fn;
       // Final synchronous parity pass: fuse only after mono/TU has settled.
       // (#3526 F2-S6) Under manifest authority. The four-flag selection and the
       // hand-copied native ceiling are gone: `batch` is the frozen decision and
@@ -4459,7 +4459,7 @@ export function compileIrPathFunctions(
         batchPolicy.batch === "off"
           ? hygienic
           : batchStringConcat(hygienic, allocRegistry, stringConcatManyArityCap(batchPolicy.batch));
-      const final = batched === hygienic ? hygienic : cleanUp(batched);
+      const final = batched === hygienic ? hygienic : runHygienePasses(batched, allocRegistry);
       const verifyErrors = verifyIrFunction(final, undefined, declsAfterTU, verifyOptions);
       if (verifyErrors.length > 0) {
         throw new IrInvariantError(

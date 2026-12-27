@@ -1,5 +1,9 @@
 # Isolated JS-host eval
 
+> This page covers the older JavaScript-host evaluator interface. The
+> [current compiler](compiler.md#compiler-path) targets standalone, WASI or
+> linear memory. The old host targets live on the [js-host-mode branch](https://github.com/loopdive/js2/tree/js-host-mode).
+
 Dynamic `eval` and `new Function` can use another JavaScript realm while the
 ahead-of-time compiled Wasm module remains in its original host. The runtime
 accepts an explicit synchronous evaluator through `buildImports`:

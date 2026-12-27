@@ -15,6 +15,7 @@ import { calledIntrinsic } from "../core/node-questions.js";
 import { IR_TYPED_ARRAY_NEW_PREFIX } from "../core/vector-runtime.js";
 import { addScaled, type Affine, affineForms, type AffineTerm, type SlotFacts } from "./affine-index.js";
 import type { CountedLoop } from "./counted-loop.js";
+import { instructionsOf } from "./loop-constants.js";
 
 /** A loop whose iterations are compared, with the one loop it may have inside. */
 export interface LoopScope {
@@ -36,7 +37,7 @@ export interface VecAccess {
   /** The instruction of the outer body, or of the inner loop, that is or contains the access. */
   readonly part: IrInstr;
   readonly inInner: boolean;
-  /** The instruction that allocates the array; `undefined` when it may be any array. */
+  /** What allocates the array, or is known to be an array of its own; `undefined` when it may be any array. */
   readonly array: IrValueId | undefined;
   /** Its terms are the two counters and what stays the same as long as the outer loop runs. */
   readonly index: Affine | undefined;
@@ -44,21 +45,18 @@ export interface VecAccess {
 
 export function accessesOf({ outer, inner, counter, innerCounter, written, facts }: LoopScope): readonly VecAccess[] {
   const { defs, ssa } = facts;
-  const inside = new Set<IrValueId>();
-  forEachInstrDeep(outer, (instr) => {
-    if (instr.result !== null) inside.add(instr.result);
-  });
+  const inside = instructionsOf(outer);
   const termOf = (value: IrValueId): AffineTerm | undefined => {
-    if (!inside.has(value)) return value;
     const read = defs.get(value);
+    if (!read || !inside.has(read)) return value;
     const seen = ssa.reaching.get(value);
-    if (read?.kind !== "slot.read" || seen?.kind !== "merge") return undefined;
+    if (read.kind !== "slot.read" || seen?.kind !== "merge") return undefined;
     const known = seen === counter.header || seen === innerCounter?.header || !written.has(read.slotIndex);
     return known ? seen : undefined;
   };
   const allocationOf = (vec: IrValueId): IrValueId | undefined => {
     const def = defs.get(vec);
-    if (def && allocatesArray(def)) return vec;
+    if ((def && allocatesArray(def)) || facts.passes?.arrays.has(vec)) return vec;
     const seen = ssa.reaching.get(vec);
     return seen?.kind === "write" ? allocationOf(seen.write.value) : undefined;
   };
@@ -82,7 +80,7 @@ export function accessesOf({ outer, inner, counter, innerCounter, written, facts
   return accesses;
 }
 
-const allocatesArray = (instr: IrInstr): boolean =>
+export const allocatesArray = (instr: IrInstr): boolean =>
   instr.kind === "vec.new_fixed" || calledIntrinsic(instr)?.startsWith(IR_TYPED_ARRAY_NEW_PREFIX) === true;
 
 /** No iteration of a group reads or stores an element another one stores, unless the copies keep the old order. */
@@ -91,6 +89,7 @@ export function elementsAreApart(
   copies: number,
   { counter, innerCounter }: LoopScope,
 ): boolean {
+  if (counter.isDivided) return true;
   const mayMeet = (store: VecAccess, other: VecAccess): boolean => {
     if (store.array !== undefined && other.array !== undefined && store.array !== other.array) return false;
     // The copies of one part outside of the inner loop run one after the other.
