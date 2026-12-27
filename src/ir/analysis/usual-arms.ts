@@ -13,10 +13,12 @@ export function usualArm(branch: IrBranch) {
   return { holds, instrs: holds ? branch.then : branch.else, value };
 }
 
-const throws = (arm: readonly IrInstr[]): boolean => arm.at(-1)?.kind === "throw";
+/** The arm throws, or ends the program with an operation that js2 has no code for. */
+const stops = (arm: readonly IrInstr[]): boolean =>
+  arm.some((instr) => instr.kind === "throw" || (instr.kind === "intrinsic" && instr.id === "js.value.unsupported"));
 
 const rareArmOf = (branch: IrBranch): RareArm | undefined =>
-  branch.rare ?? (throws(branch.then) ? "then" : throws(branch.else) ? "else" : undefined);
+  branch.rare ?? (stops(branch.then) ? "then" : stops(branch.else) ? "else" : undefined);
 
 export const hasRareArm = (instr: IrInstr): instr is IrBranch => isBranch(instr) && rareArmOf(instr) !== undefined;
 

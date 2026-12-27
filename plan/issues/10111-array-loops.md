@@ -36,6 +36,8 @@ Extend that pass; no second pass that copies loops.
 - `passes/usual-turns.ts`: steady steps stand once in front of the copy, behind a first check of the loop condition. A
   position begins as an integer of 31 bits, so that `narrowIntegers` keeps the step to the next one in an i32.
 - `analysis/loop-copies.ts`: the budget counts the instructions that a copy really has, not those of the rare branches.
+- `analysis/usual-arms.ts`, `analysis/speculation.ts`: an arm that throws or ends the program is the rare one, and the tests
+  for undefined and for the shape of an object may run in front of the loop.
 - `classes/proven-array-forms.ts`: that an array has a second part is marked as the rare case in `length` too.
 
 ## Acceptance criteria
