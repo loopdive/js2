@@ -33,7 +33,6 @@ import {
 } from "./own-data-in-order.js";
 import {
   admitPlainObject,
-  ALLOWED_MARKS,
   entryField,
   entryValue,
   objectField,
@@ -69,7 +68,6 @@ export function buildPlainOwnAssign(d: PlainObjectOperands): Definition {
       { cursor: parent, next },
       {
         fail: (depth) => leave(IN_ORDER_DEPTH + 1 + depth),
-        allowed: ALLOWED_MARKS,
         body: [...find(parent), { op: "object.is_null" }, { op: "i32.eqz" }, leave(IN_ORDER_DEPTH + 3)],
       },
     ),
