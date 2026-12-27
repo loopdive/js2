@@ -219,6 +219,8 @@ export interface CompileResult {
   binary: Uint8Array;
   /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
   linear?: CompileResult;
+  /** The module that a native program is made of, where `besideNative` asked for it: `buildExecutable` takes it. */
+  native?: CompileResult;
   /** WAT text representation (debug) */
   wat: string;
   /** TypeScript declaration file for exports and imports */
@@ -423,10 +425,15 @@ export interface CompileOptions extends PreparedProfileOptions {
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * (#9824) Compile for linear memory as well: {@link CompileResult.linear}. The two share all work up to the target's
-   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript. Only with
-   * target "standalone".
+   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript or if linear
+   * memory has a faster form of its loops. Only with target "standalone" or, for a command, "wasi".
    */
   besideLinear?: boolean;
+  /**
+   * (#9915) The same for a command as a native program, {@link CompileResult.native}: what a compile with target "linear",
+   * environment "wasi" and laneWidth "open" gives. Only with target "wasi".
+   */
+  besideNative?: boolean;
   /**
    * (#8980) What to do with a program that needs something js2 lacks, such as the page's `document`. Left out, that is an
    * error that names it. With `true` the program compiles without it, with a warning, and that code throws an Error with

@@ -97,7 +97,9 @@ Options:
                     The JS host mode (web, node, deno, gc) left main with #8057
                     and lives on branch js-host-mode; naming it is an error.
   --beside-linear   Write the program for linear memory too (<name>.linear.wasm),
-                    in one compile with --target standalone (#9824).
+                    in one compile with --target standalone or wasi (#9824).
+  --beside-native   Write the program for this machine too (<name>, see
+                    --native), in one compile with --target wasi (#9915).
   --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
                     no WASI). Forces nativeStrings: true and refuses to emit
                     wasm:js-string or env JS-host imports.
@@ -261,6 +263,7 @@ let omitFunctionSource = false;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
+let besideNative = false;
 let threads = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
@@ -332,7 +335,6 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     nativeOptions = { ...nativeOptions, [isCpu ? "cpu" : "webgpu"]: value };
-    native = true;
   } else if (arg === "--ir") {
     ir = true;
   } else if (arg === "--guard-keys") {
@@ -354,6 +356,8 @@ for (let i = 0; i < args.length; i++) {
     libraryLink = value;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
+  } else if (arg === "--beside-native") {
+    besideNative = true;
   } else if (arg === "--threads") {
     threads = true;
   } else if (arg === "--cache-dir" || arg.startsWith("--cache-dir=")) {
@@ -469,10 +473,24 @@ if (!inputPath) {
   process.exit(1);
 }
 
+native ||= !besideNative && Object.keys(nativeOptions).length > 0;
+
 if (native) {
   const other = args.find((arg) => /^--(target|standalone|wat|emit-wat|host-bridge)\b/.test(arg));
   if (other || explainMode !== undefined) {
     console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
+}
+
+if (besideNative) {
+  const other = args.find((arg) => /^--(native|native-webgpu|wat)(=|$)/.test(arg));
+  if (other || explainMode !== undefined) {
+    console.error(`error: --beside-native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
+  if (target !== "wasi") {
+    console.error("error: --beside-native requires --target wasi");
     process.exit(1);
   }
 }
@@ -510,7 +528,7 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
 const programPath = resolve(dir, name);
-if (native && programPath === absInput) {
+if ((native || besideNative) && programPath === absInput) {
   console.error(`error: the program would replace ${absInput}. Choose another directory with --out`);
   process.exit(1);
 }
@@ -540,6 +558,7 @@ const compileOptions = {
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
+  ...(besideNative ? { besideNative } : {}),
   ...(threads ? { threads } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
@@ -576,8 +595,8 @@ async function print(text: string): Promise<void> {
   await new Promise<void>((done) => process.stdout.write(text, () => done()));
 }
 
-/** The program for linear memory, if one was asked for. */
-const { linear } = result;
+/** The programs for linear memory and for this machine, if they were asked for. */
+const { linear, native: ownModule } = result;
 
 const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const severity = e.severity === "warning" ? "warning" : "error";
@@ -587,7 +606,7 @@ const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
 };
 
-for (const { success, errors } of linear ? [result, linear] : [result]) {
+for (const { success, errors } of [result, linear, ownModule].filter((one) => one !== undefined)) {
   if (success) continue;
   for (const e of errors) printDiagnostic(e);
   process.exit(1);
@@ -670,11 +689,12 @@ if (watOnly) {
 }
 
 mkdirSync(dir, { recursive: true });
-if (native) {
+/** Builds the program for this machine from its module. */
+async function writeProgram(binary: Uint8Array): Promise<void> {
   const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
-    const { compiler } = buildExecutable(result.binary, programPath, nativeOptions);
+    const { compiler } = buildExecutable(binary, programPath, nativeOptions);
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
   } catch (error) {
     if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;
@@ -683,6 +703,9 @@ if (native) {
     console.error(`${absInput}: error: ${reason}`);
     process.exit(1);
   }
+}
+if (native) {
+  await writeProgram(result.binary);
   process.exit(0);
 }
 
@@ -736,6 +759,9 @@ if (performance) {
   writeFileSync(reportPath, `${JSON.stringify(performance)}\n`);
   console.log(`${reportPath}  (${performanceSummary(performance)})`);
 }
+
+// Last, so that all other files are there if clang fails.
+if (ownModule) await writeProgram(ownModule.binary);
 
 // Post-compile run hint (#1590): every target is pure Wasm, runnable directly
 // under Wasmtime with the proposal flags this compiler emits — gc,
