@@ -7678,6 +7678,14 @@
       "nextBoundary": "What Node's process has in a WASI command (#9626); program text, moves with module-files.ts."
     },
     {
+      "path": "src/node-library/global-object.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9899",
+      "nextBoundary": "What a file reads of the global object by name (#9899); pure syntax, moves with module-names.ts."
+    },
+    {
       "path": "src/node-library/global-reads.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
