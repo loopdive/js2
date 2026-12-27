@@ -1510,3 +1510,57 @@ it("keeps a test that is known in one function in the other function with the sa
   expect(countIn(after, knows)).toBe(0);
   expect(countIn(after, asks)).toBe(1);
 });
+
+it("reads a condition as the 32 bits that the program gets", () => {
+  const before = module([
+    nil,
+    set(1),
+    n(2 ** 32),
+    { op: "if", blockType: empty, then: [...record, set(1)] },
+    get(1),
+    isNull,
+  ]);
+  expect(runner(before)(0)).toBe(1);
+  expect(runner(carryLocalReferenceFacts(before))(0)).toBe(1);
+});
+
+it("keeps the declared type where a store on one way and a cast on the other prove less than it", () => {
+  const [base, derived, box] = [3, 4, 5];
+  const before = module(
+    [
+      ...[n(1), n(2)],
+      { op: "record.new", type: derived },
+      { op: "record.new", type: box },
+      { op: "record.get", type: box, field: 0 },
+      set(1),
+      get(0),
+      {
+        op: "if",
+        blockType: empty,
+        then: [get(1), n(3), { op: "record.set", type: base, field: 0 }],
+        else: [get(1), { op: "object.as", type: derived }, { op: "drop" }],
+      },
+      get(1),
+      { op: "object.is", type: base },
+    ],
+    [{ kind: "ref_null", typeIdx: base }],
+  );
+  const number = { name: "number", type: i32, mutable: true };
+  before.types.push(
+    { kind: "sub", superType: null, final: false, type: { kind: "struct", name: "Base", fields: [number] } },
+    {
+      kind: "sub",
+      superType: base,
+      final: false,
+      type: { kind: "struct", name: "Derived", fields: [number, { ...number, name: "more" }] },
+    },
+    {
+      kind: "struct",
+      name: "Box",
+      fields: [{ name: "held", type: { kind: "ref", typeIdx: base }, mutable: false }],
+    },
+  );
+  const after = carryLocalReferenceFacts(before);
+  expect(count(after)).toBe(0);
+  for (const mode of [0, 1]) expect([runner(before)(mode), runner(after)(mode)]).toEqual([1, 1]);
+});

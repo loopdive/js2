@@ -65,7 +65,7 @@ const constant = (value: boolean): NeutralInstr => ({ op: "i32.const", value: Nu
 
 /** Whether two references are the same. `beneath` is the left one, and its push is right before the right one's. */
 function compareReferences(
-  { emit, analysis: { code, excludes, globals } }: FunctionFacts,
+  { analysis: { code, excludes, globals } }: FunctionFacts,
   row: number,
   state: State,
   beneath: Value,
@@ -81,7 +81,7 @@ function compareReferences(
   if (!same && !different) return {};
   const condition: Condition = { known: same };
   const nameAt = (at: number) => (at < from ? undefined : code.name(at));
-  if (!emit || !isRead(nameAt(row - 1)) || out.at(-1) !== row - 1) return { condition };
+  if (!isRead(nameAt(row - 1)) || out.at(-1) !== row - 1) return { condition };
   out.pop(); // The plain right-hand read and its result are dead.
   const producer = row - 2;
   const op = nameAt(producer);
@@ -211,7 +211,7 @@ export function referenceScanner(ctx: FunctionFacts) {
           if (last) done = testReference(ctx, row, state, last, walk);
           break;
         case "i32.const":
-          done = { condition: { known: code.word(row, 0) !== 0 } };
+          done = { condition: { known: (code.word(row, 0) | 0) !== 0 } };
           break;
         case "i32.eqz":
           if (condition) {

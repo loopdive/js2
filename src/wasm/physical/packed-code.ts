@@ -499,3 +499,14 @@ export function innerFirstLists({ code, functions }: PackedStorage): Set<number>
   for (const { list } of functions) code.innerFirst(list, lists);
   return lists;
 }
+
+/** The functions with lists that no other function has: a list that one before has too is copied. */
+export function withOwnLists(code: PackedCode, functions: readonly PackedFunction[]): PackedFunction[] {
+  const taken = new Set<number>();
+  return functions.map((fn) => {
+    const lists = code.innerFirst(fn.list);
+    for (const list of lists) if (taken.has(list)) return { ...fn, list: code.copyOf(fn.list) };
+    for (const list of lists) taken.add(list);
+    return fn;
+  });
+}
