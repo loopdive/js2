@@ -158,7 +158,7 @@ it.each([false, true])("keeps flat-global keys out of the literal key space (utf
       });
   const literalKeys = keysOf(["literal-global", "literal-materializer"]);
   const flatKeys = keysOf(["literal-flat"]);
-  const literalPrefix = /^(u8|u16|__strlit_materialize):/;
+  const literalPrefix = /^((u8|u16)(-digest)?|__strlit_materialize):/;
   // Oversized literals' keys run past 10,000 code units: a failure prints a long key as its first 40 and its length.
   const shortened = (keys: readonly string[]) =>
     keys.map((key) => (key.length > 40 ? `${key.slice(0, 40)}… (${key.length})` : key));
