@@ -12,6 +12,7 @@ import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "..
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
@@ -79,7 +80,7 @@ function preparePropertyReads<
 >(
   original: M,
   lifted: M,
-  training?: PropertyReadTrainingRequest<M>,
+  isTraining: boolean,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
 ) {
   const slots = slotsByTypes.get(original.types);
@@ -167,7 +168,7 @@ function preparePropertyReads<
   const isCall = directCallMatcher(closed);
   const isGlobal = (op: NeutralInstr | undefined): op is Extract<PlainInstr, { op: "global.get" }> =>
     op?.op === "global.get" && !closed.globals[op.index]?.mutable;
-  const owners = training && new Set<number>();
+  const owners = isTraining ? new Set<number>() : undefined;
   const guards = seek([], closed, { calls: [slots.guard] });
   const functions = closed.functions.map((fn, functionIndex) => {
     if (!contains(fn.body, guards)) return fn;
@@ -282,20 +283,21 @@ export function fusePropertyReads<
 >(
   original: M,
   lifted: M,
-  training?: PropertyReadTrainingRequest<M>,
+  /** Puts the module in columns, with the steps that come before the change of the descriptors' shape. */
+  pack: (module: M) => Packed<M>,
+  training?: PropertyReadTrainingRequest<Packed<M>>,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
   compactRecordParentCache = false,
   targetProfile?: CallTargetPlan,
   inlineHeat?: ReturnType<typeof preparedGuardedCallHeat>,
-  populate: (module: M) => M = (module) => module,
-): M {
-  const finish = (module: M, project: (module: M) => M, sites?: OwnDataReadSites) => {
+): Packed<M> {
+  const finish = (module: M, project: (module: M) => Packed<M>, sites?: OwnDataReadSites) => {
     if (!training) return project(module);
     const fingerprint = (baseline: M) => training.fingerprint(project(baseline));
     return project(profileOwnDataReads(module, { ...training, fingerprint }, sites));
   };
-  const prepared = preparePropertyReads(original, lifted, training, finalize);
-  if (prepared.kind === "complete") return finish(prepared.complete, populate);
+  const prepared = preparePropertyReads(original, lifted, !!training, finalize);
+  if (prepared.kind === "complete") return finish(prepared.complete, pack);
   const { slots, helper, emitted, objectTest, receiverReads, fast, getter, owners } = prepared;
   let layout: NativeReceiverSlots | undefined = prepared.layout;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
@@ -509,7 +511,7 @@ export function fusePropertyReads<
     });
     // Place keys after matching general operations. Populate every literal table
     // before changing the descriptor shape, including for the training fingerprint.
-    const filled = populate(recorded.placeKeys?.(complete) ?? complete);
+    const filled = pack(recorded.placeKeys?.(complete) ?? complete);
     return layout && inlineHeat?.size ? liveDataKeys(filled, layout.propEntry, layout.hashedString) : filled;
   };
   const sites = profiledHelpers &&

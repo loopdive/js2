@@ -75,22 +75,23 @@ function runPasses<M extends ClosedProjection>(
   const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
   const populate = (module: M) => {
-    const reads = singletonReads?.(module) ?? module;
+    const reads = pack(singletonReads?.(module) ?? module);
     return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
-  const finish = (literals: M) => {
-    const physical = fuseBoundTypeTests(projectMethodSubtypes(pack(literals)));
+  const finish = (literals: Packed<M>) => {
+    const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
     const facts = carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
     const module = hasTruthinessProfile(mod.types) ? pack(applyTruthinessProfile(mod, unpackModule<M>(facts))) : facts;
     return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   };
   const training = request && {
     ...request,
-    fingerprint: (baseline: M) => request.fingerprint(finish(baseline)),
+    fingerprint: (baseline: Packed<M>) => request.fingerprint(finish(baseline)),
   };
   const projected = fusePropertyReads(
     mod,
     liftInvocationContext(closed, targetProfile),
+    populate,
     training,
     (fused, onProject) =>
       outlineRelationalMissArms(
@@ -104,7 +105,6 @@ function runPasses<M extends ClosedProjection>(
     compactRecordParentCache,
     targetProfile?.size ? targetProfile : undefined,
     preparedGuardedCallHeat(mod.types),
-    populate,
   );
   return finish(projected);
 }

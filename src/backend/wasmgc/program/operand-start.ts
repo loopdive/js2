@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericSignature } from "../../../wasm/physical/numeric-signatures.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { TypedStorage } from "./closed-projection.js";
 
 type Types = ReturnType<typeof indexPhysicalTypes>["entries"];
 /** How many values an instruction takes from the stack and leaves there. */
@@ -14,11 +15,7 @@ export type StackEffect = readonly [taken: number, left: number];
  * The effect of `op`; undefined for one that this function does not know, or behind which nothing runs. Of those it
  * knows, only a call, and what a block, loop or `if` holds, can throw or branch: `literal-tables.ts` relies on it.
  */
-export function stackEffect(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  types: Types,
-  op: NeutralInstr,
-): StackEffect | undefined {
+export function stackEffect(mod: TypedStorage, types: Types, op: LoweredInstr): StackEffect | undefined {
   switch (op.op) {
     case "local.get":
     case "global.get":
