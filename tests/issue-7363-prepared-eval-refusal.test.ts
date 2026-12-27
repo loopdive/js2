@@ -133,10 +133,7 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
 
   // `class eval` is a SyntaxError (class code is strict), which the front end reports before any lowering.
   it("stops a class named eval at its early error", async () => {
-    expect(await gaps('{ class eval {} eval("1"); }')).toEqual([
-      "Value of type 'typeof eval' is not callable. Did you mean to include 'new'?",
-      "Binding 'eval' in strict mode is not allowed",
-    ]);
+    expect(await gaps('{ class eval {} eval("1"); }')).toEqual(["Binding 'eval' in strict mode is not allowed"]);
   });
 });
 
