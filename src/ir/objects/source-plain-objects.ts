@@ -616,7 +616,7 @@ function writtenFamily(
 }
 
 /** {@link writtenFamily}, and the family of the global functions where `node` reads one as a value. */
-function writtenFamilies(node: ts.Node, globals: RealmGlobals): readonly RealmFamily[] {
+function writtenFamilies(node: ts.Node, globals: SurveyedGlobals): readonly RealmFamily[] {
   const written = writtenFamily(node, globals);
   const families: readonly RealmFamily[] = written === undefined ? [] : [written];
   return written === "function" || readsHeldGlobalFunction(node, globals) ? [...families, "globalFunction"] : families;
