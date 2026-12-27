@@ -37,8 +37,7 @@ export function storeInBulk(fn: IrFunction, least: BulkElements): IrFunction {
   const added = new NewValues(fn.valueCount);
   const blocks = rewriteBlocks(fn, (instr, out) => {
     const bulk = isIrLoop(instr) ? bulkLoopOf(instr, facts, types) : undefined;
-    const many = bulk?.source ? least.copy : least.fill;
-    if (bulk && bulk.store.buffer.length >= many) new BulkStore(bulk, instr, added).emit(many, out);
+    if (bulk) new BulkStore(bulk, instr, added).emit(bulk.source ? least.copy : least.fill, out);
     out.push(instr);
   });
   return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount: added.valueCount };
@@ -54,21 +53,19 @@ class BulkStore {
     private readonly loop: IrInstr,
     private readonly added: NewValues,
   ) {
-    const computed = new Map(
-      [...bulk.inside].flatMap((instr) => (instr.result === null ? [] : [[instr.result, instr]])),
-    );
-    this.first = new RecomputedValues(computed, added);
+    this.first = new RecomputedValues(bulk.computed, added);
   }
 
   /** `many` is the least number of elements to store at once. */
   emit(many: number, out: IrInstr[]): void {
+    if (this.bulk.store.buffer.length < many) return;
     const { slot, bound, inclusive } = this.bulk.range;
     const start = this.added.word({ kind: "slot.read", slotIndex: slot }, this.loop, out);
     const last = this.first.of(bound, out);
     const end = inclusive ? this.word("i32.add", last, this.constant(1, out), out) : last;
     const count = this.word("i32.sub", end, start, out);
     const checks: IrInstr[] = [];
-    const runs = this.word(inclusive ? "i32.le_s" : "i32.lt_s", start, last, checks);
+    const runs = this.word("i32.lt_s", start, last, checks);
     const isPossible = this.conditions(count, checks).reduce(
       (all, condition) => this.word("i32.and", all, condition, checks),
       runs,
@@ -77,17 +74,17 @@ class BulkStore {
     this.store(count, stores);
     stores.push({ kind: "slot.write", slotIndex: slot, value: end, ...NOTHING });
     this.branch(isPossible, stores, checks);
-    // A short loop gets no further. A count below zero is a large one here.
+    // A short loop gets no further. One without a pass may: its count is negative, which reads as a large one.
     this.branch(this.word("i32.ge_u", count, this.constant(many, out), out), checks, out);
   }
 
   /** That all elements lie where the loop tests that they do, and a copy reads none that it has stored before. */
   private conditions(count: IrValueId, out: IrInstr[]): IrValueId[] {
     const { store, source, tests } = this.bulk;
-    const conditions = tests.flatMap(({ index, end }) => {
-      const length = this.constant(end | 0, out);
-      const room = this.word("i32.sub", length, count, out);
-      return [this.word("i32.le_u", count, length, out), this.word("i32.le_u", this.first.of(index, out), room, out)];
+    const conditions = tests.flatMap(({ index, length }) => {
+      const all = this.constant(length, out);
+      const room = this.word("i32.sub", all, count, out);
+      return [this.word("i32.le_u", count, all, out), this.word("i32.le_u", this.first.of(index, out), room, out)];
     });
     if (source?.buffer.id === store.buffer.id)
       conditions.push(this.word("i32.le_u", this.first.of(store.index, out), this.first.of(source.index, out), out));

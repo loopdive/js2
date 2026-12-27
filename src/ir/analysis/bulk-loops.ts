@@ -1,24 +1,28 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#10016) The loops that store one value into the elements of a number buffer in a row, or the elements of another one:
+ * (#10016) The loops whose passes store the same value into one element of a number buffer after the other, or copy one
+ * element after the other from a buffer to a buffer:
  *
  *     for (let i = from; i < to; i++) if (base + i < 576) a[base + i] = b[i];
  *
- * They call nothing and write nothing else but their counter. A test that an index lies in a buffer is taken to hold in
- * all passes: the answer lists it, and only a caller that makes sure of it in front of the loop may rely on the rest.
+ * The answer is about a loop in which every test `index < length` holds, and lists these tests. The caller has to make
+ * sure of them in front of the loop.
  */
-import type { IrInstr, IrInstrBufferGet, IrInstrBufferSet, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrBinary, IrInstrBufferGet, IrInstrBufferSet, IrValueId } from "../core/nodes.js";
 import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
 import { asVal, type IrType } from "../core/types.js";
 import type { SlotFacts } from "./affine-index.js";
+import { testedLength } from "./index-conversions.js";
 import { LoopConstants } from "./loop-constants.js";
 import { loopRangeOf, onlyCounts, REPEATABLE, type LoopRange } from "./loop-range.js";
 import type { IrLoop } from "./slot-ssa.js";
+import { neverFails } from "./speculation.js";
+import type { IrDefinitions } from "./value-ranges.js";
 
-/** `index`, which each pass adds one to, has to be less than `end` in all of them, and not to be negative. */
+/** The unsigned test `index < length` of an index that goes up by one with each pass. */
 interface PlaceTest {
   readonly index: IrValueId;
-  readonly end: number;
+  readonly length: number;
 }
 
 export interface BulkLoop {
@@ -28,12 +32,9 @@ export interface BulkLoop {
   /** What the store copies, at an index that goes up as well. Without it, all passes store the same value. */
   readonly source: IrInstrBufferGet | undefined;
   readonly tests: readonly PlaceTest[];
-  /** The instructions of the loop. */
-  readonly inside: ReadonlySet<IrInstr>;
+  /** The definitions of the loop, which each pass computes anew. */
+  readonly computed: IrDefinitions;
 }
-
-/** An i32 that starts here and goes up does not turn negative in front of this. */
-const INT32_END = 2 ** 31;
 
 export function bulkLoopOf(
   loop: IrLoop,
@@ -65,7 +66,9 @@ class BulkBody {
 
   read(body: readonly IrInstr[]): BulkLoop | undefined {
     if (!this.#isBulk(body) || !this.#store || this.#stepOf(this.#store.index) !== 1) return undefined;
-    const answer = { range: this.range, store: this.#store, tests: this.#tests, inside: this.constants.inside };
+    const computed = new Map<IrValueId, IrInstr>();
+    for (const instr of this.constants.inside) if (instr.result !== null) computed.set(instr.result, instr);
+    const answer = { range: this.range, store: this.#store, tests: this.#tests, computed };
     if (this.constants.of(this.#store.newValue)) return { ...answer, source: undefined };
     const source = this.#sourceOf(this.#store);
     return source && this.#stepOf(source.index) === 1 ? { ...answer, source } : undefined;
@@ -85,9 +88,11 @@ class BulkBody {
           return instr.slotIndex === this.range.slot;
         case "if":
         case "if.stmt":
+          // The test holds in all passes, so that the other arm may be anything: it never runs.
           return this.#holds(instr.cond) && this.#isBulk(instr.then);
         default:
-          return REPEATABLE.has(instr.kind);
+          // The caller computes it in front of the loop, maybe one that has no pass.
+          return REPEATABLE.has(instr.kind) && neverFails(instr, this.facts.defs);
       }
     });
   }
@@ -95,25 +100,27 @@ class BulkBody {
   /** Whether `condition` is a test of a place, which then is one of the answer. */
   #holds(condition: IrValueId): boolean {
     const test = this.facts.defs.get(condition);
-    if (test?.kind !== "binary" || test.op !== "i32.lt_u" || this.#stepOf(test.lhs) !== 1) return false;
-    const end = this.facts.defs.get(test.rhs);
-    if (end?.kind !== "const" || end.value.kind !== "i32") return false;
-    this.#tests.push({ index: test.lhs, end: end.value.value });
+    const length = test?.kind === "binary" ? testedLength(test, this.facts.defs) : undefined;
+    if (test?.kind !== "binary" || length === undefined || this.#stepOf(test.lhs) !== 1) return false;
+    this.#tests.push({ index: test.lhs, length });
     return true;
   }
 
   #sourceOf({ buffer, newValue }: IrInstrBufferSet): IrInstrBufferGet | undefined {
-    const { storage } = BUFFER_LAYOUTS[buffer.element];
-    let read = this.#definitionOf(newValue);
-    // A narrow signed element, whose sign the store leaves out again.
-    if (read?.kind === "binary" && read.op === "js.shr_s" && this.#isConstant(read.rhs, SIGN_BITS[storage])) {
-      const shifted = this.#definitionOf(read.lhs);
-      const isSign =
-        shifted?.kind === "binary" && shifted.op === "js.shl" && this.#isConstant(shifted.rhs, SIGN_BITS[storage]);
-      read = isSign ? this.#definitionOf(shifted.lhs) : undefined;
-    }
+    const def = this.#definitionOf(newValue);
+    const read = def?.kind === "binary" ? this.#withoutSign(def) : def;
     if (read?.kind !== "buffer.get") return undefined;
-    return BUFFER_LAYOUTS[read.buffer.element].storage === storage ? read : undefined;
+    return BUFFER_LAYOUTS[read.buffer.element].storage === BUFFER_LAYOUTS[buffer.element].storage ? read : undefined;
+  }
+
+  /** The read of a narrow element whose sign `loadStored` adds with two shifts. A store of its size leaves it out again. */
+  #withoutSign(signed: IrInstrBinary): IrInstrBufferGet | undefined {
+    const shifted = this.#definitionOf(signed.lhs);
+    if (signed.op !== "js.shr_s" || shifted?.kind !== "binary" || shifted.op !== "js.shl") return undefined;
+    const read = this.#definitionOf(shifted.lhs);
+    if (read?.kind !== "buffer.get") return undefined;
+    const { signBits } = BUFFER_LAYOUTS[read.buffer.element];
+    return this.#isConstant(signed.rhs, signBits) && this.#isConstant(shifted.rhs, signBits) ? read : undefined;
   }
 
   /** What defines `value`, behind the tests that hold. */
@@ -139,12 +146,10 @@ class BulkBody {
     if (def?.kind === "slot.read") return this.#isCounter(value) ? 1 : undefined;
     if (def?.kind === "binary") return this.#stepOfSum(def.op, def.lhs, def.rhs);
     if (def?.kind !== "unary") return undefined;
-    // An index that is no i32 then starts as one that is not in its buffer.
+    // Past int32 the conversion answers the end of int32, which is no index of a buffer: the test in front fails.
     if (def.op === "i32.trunc_sat_f64_s") return this.#stepOf(def.rand);
-    if (def.op !== "f64.convert_i32_s" || this.#stepOf(def.rand) !== 1) return undefined;
-    // An i32 starts again at the other end of int32, which an f64 does not. The counter ends in front of that.
-    if (!this.#isCounter(def.rand)) this.#tests.push({ index: def.rand, end: INT32_END });
-    return 1;
+    // Only the counter: another i32 sum may wrap, and the f64 made of it then goes down.
+    return def.op === "f64.convert_i32_s" && this.#isCounter(def.rand) ? 1 : undefined;
   }
 
   #stepOfSum(op: string, lhs: IrValueId, rhs: IrValueId): Step {
@@ -165,6 +170,3 @@ function isWord(def: IrInstr | undefined): boolean {
     return def.value.kind === "f64" && Math.abs(def.value.value) < 2 ** 32 && Number.isInteger(def.value.value);
   return def?.kind === "unary" ? def.op === "f64.convert_i32_s" : def?.kind === "binary" && def.op.startsWith("js.");
 }
-
-/** The bits above a narrow element. */
-const SIGN_BITS: Readonly<Record<string, number>> = { i8: 24, i16: 16 };

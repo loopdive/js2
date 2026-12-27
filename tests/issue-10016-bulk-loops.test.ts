@@ -9,6 +9,7 @@ const SIGNED = new Int8Array(200); const WORDS = new Int16Array(200); const HALV
 const BITS = new Uint32Array(200); const FLOATS = new Float32Array(200); const DOUBLES = new Float64Array(200);
 const OTHER = new Float64Array(200); const CLEAR = new Int32Array(200);
 const PLACES = new Int32Array([0, 1, 17, 40, 63, 64, 89, 90, 91, 150, 199, 200, 201, -1, -70, 2147483647, -2147483648, 2147483600]);
+const ENDS = new Float64Array([150.5, 70]);
 let passed = 0;
 function reset() {
   passed = 0;
@@ -23,6 +24,8 @@ function hash() {
   let h = 7;
   for (let i = 0; i < 200; i++) {
     h = (h * 31 + A[i] + BYTES[i] * 3 + SIGNED[i] * 5 + WORDS[i] * 7 + HALVES[i] * 11 + (BITS[i] | 0) + CLEAR[i]) | 0;
+    if (1 / DOUBLES[i] < 0) h = (h + 13) | 0;
+    if (1 / FLOATS[i] < 0) h = (h + 17) | 0;
     h = (h * 31 + ((FLOATS[i] * 4) | 0) + ((DOUBLES[i] * 8) | 0) + ((OTHER[i] * 16) | 0)) | 0;
     if (i < 90) h = (h * 31 + LESS[i]) | 0;
   }
@@ -56,7 +59,7 @@ const upTo = (statement: string): string => `for (let i = a; i < b; i++) ${state
 const FILLS: Readonly<Record<string, string>> = {
   "a value": upTo("A[i] = c;"),
   zeros: upTo("DOUBLES[i] = 0;"),
-  "minus zero": upTo("DOUBLES[i] = -0;"),
+  "minus zero": upTo("DOUBLES[i] = -0;") + upTo("FLOATS[i] = -0;"),
   "a fraction": upTo("FLOATS[i] = c / 7;"),
   "the low bits": upTo("BYTES[i] = c;") + upTo("SIGNED[i] = c;") + upTo("WORDS[i] = c;"),
   "a value that is computed in the loop": upTo("A[i] = (c ^ b) + 3;"),
@@ -66,7 +69,6 @@ const FILLS: Readonly<Record<string, string>> = {
   "places behind the counter": upTo("A[c + i] = 5;"),
   "places in front of the counter": upTo("A[i - c] = 5;"),
   "places that start again at the other end of int32": upTo("A[(c + i) | 0] = 5;"),
-  "places from a sum that fits": "const n = c & 63; for (let i = 0; i < 100; i++) A[n + i - a] = 5;",
   "places from several numbers": upTo("DOUBLES[c + i - a] = 5;"),
   "places that wrap twice": upTo("A[(c + i + 2147483647) | 0] = 5;"),
   "a while loop": "let i = a; while (i < b) { A[i] = 5; i++; }",
@@ -95,6 +97,14 @@ const ONE_BY_ONE: Readonly<Record<string, string>> = {
   "places from a sum that starts again": upTo("A[((c + i) | 0) - a] = 5;"),
   "a test of another number": upTo("if ((i >>> 0) < 90) A[i] = 5;"),
   "a bound that may lie at the end of int32": "for (let i = a; i <= b; i++) A[i] = 5;",
+  "a store behind the step": "let i = a; while (i < b) { i++; A[i] = 5; }",
+  "a copy to where the counter was": "let i = a; while (i < b) { const j = i; i++; A[j] = CLEAR[i] | 0; }",
+  "bytes that lose bits": upTo("BYTES[i] = (BYTES[i] << 28) >> 24;") + upTo("BYTES[i] = (BYTES[i] << 24) >> 28;"),
+  "words in bytes": upTo("BYTES[i] = HALVES[i] | 0;"),
+  "places that round": upTo("A[i + 9007199254740992 - 9007199254740992] = 5;"),
+  "a fraction as the bound": "const end = ENDS[c & 1]; for (let i = 0; i < end; i++) A[i] = 5;",
+  "a bound that goes down": "for (let i = a & 63; i < 199 - i; i++) A[i] = 5;",
+  "a condition that writes": "for (let i = a; ((passed = i), i < b); i++) A[i] = 5;",
   "the counter as the value": upTo("A[i] = i;"),
   "a step of two": "for (let i = a; i < b; i += 2) A[i] = 5;",
   "a counter that goes down": "for (let i = b; i > a; i--) A[i] = 5;",

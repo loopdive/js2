@@ -8,13 +8,18 @@ import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
 
-type BufferMethod = Extract<keyof BackendEmitter<unknown>, `emitBuffer${string}`>;
+const METHODS = [
+  "emitBufferGet",
+  "emitBufferSet",
+  "emitBufferFill",
+  "emitBufferCopy",
+  "emitBufferMatches",
+] as const satisfies readonly (keyof BackendEmitter<unknown>)[];
 
-/** A backend has all of these methods or none. */
 const hasBuffers = <S>(
   emitter: BackendEmitter<S>,
-): emitter is BackendEmitter<S> & Required<Pick<BackendEmitter<S>, BufferMethod>> =>
-  emitter.emitBufferGet !== undefined;
+): emitter is BackendEmitter<S> & Required<Pick<BackendEmitter<S>, (typeof METHODS)[number]>> =>
+  METHODS.every((method) => emitter[method] !== undefined);
 
 export function emitBufferInstr<S>(
   instr: Extract<IrInstr, { kind: `buffer.${string}` }>,

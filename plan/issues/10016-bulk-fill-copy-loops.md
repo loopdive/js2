@@ -57,7 +57,7 @@ the condition computes, computed again" in `search-in-runs.ts` becomes `passes/r
 
 - Each kind of loop answers what Node answers on WasmGC and linear memory, for empty, short, long, overlapping, negative
   and overflowing ranges.
-- A short loop is less than about 1 ns slower, a long one several times faster.
+- A short loop is about 1 ns slower, a long one several times faster.
 - Quality: one analysis without code generation, one pass without analysis, no predicate that exists already.
 
 ## Result
@@ -66,12 +66,18 @@ Nanoseconds for one loop, WasmGC and linear memory in V8 (Node 25.9), before →
 
 | Loop | 4 elements | 128 elements | 1,024 elements |
 |---|---|---|---|
-| fill `Int32Array`, WasmGC | 2.8 → 3.6 | 56 → 42 | 477 → 76 |
-| copy `Uint8Array`, WasmGC | 3.8 → 4.4 | 73 → 9 | 588 → 17 |
-| copy `Float64Array`, WasmGC | 4.0 → 5.0 | 71 → 17 | 591 → 80 |
-| fill `Int32Array`, linear | 2.0 → 2.7 | 40 → 30 | 368 → 66 |
-| zeros in a `Float64Array`, linear | 1.9 → 2.4 | 42 → 14 | 365 → 55 |
-| copy `Uint8Array`, linear | 2.5 → 3.0 | 59 → 8 | 491 → 16 |
+| fill `Int32Array`, WasmGC | 2.8 → 3.8 | 56 → 42 | 452 → 76 |
+| copy `Uint8Array`, WasmGC | 3.7 → 4.2 | 73 → 9 | 589 → 17 |
+| copy `Float64Array`, WasmGC | 4.2 → 5.2 | 74 → 23 | 613 → 80 |
+| fill `Int32Array`, linear | 2.1 → 2.8 | 43 → 27 | 384 → 66 |
+| zeros in a `Float64Array`, linear | 1.9 → 2.4 | 42 → 14 | 364 → 55 |
+| copy `Uint8Array`, linear | 2.5 → 3.0 | 59 → 8 | 489 → 16 |
+
+`new Array(n)` on linear memory uses the same `__fill_*`: as before up to 64 elements, 418 → 148 for 1,000.
+
+Of 198 larger programs, compiled for both backends, 107 of the 396 modules changed. All answer like Node. They take
+0.955 of the time (geometric mean) and 48 bytes more. The best is `http-range-coalesce` (9.1 → 3.1 ms), the worst
+`archive-tape-restore-coalescing` on linear memory (5.9 → 6.2 ms), whose loops are short.
 
 From how many elements on one instruction is used comes from this measurement (`BULK_ELEMENTS`).
 

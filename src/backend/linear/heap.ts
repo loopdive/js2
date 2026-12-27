@@ -241,7 +241,9 @@ export class Heap {
   fill(type: number): number {
     const layout = this.#layouts.sequence(type);
     const [sequence, start, value, count, first] = [0, 1, 2, 3, 4];
-    return this.#sink.helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], [I32, I32, I32, I32], () => [
+    const locals = { value, count, first, at: 5, end: 6, stop: 7, size: 8 };
+    const bytes = [get(count), i32(layout.elementSize), op("i32.mul")];
+    return this.#sink.helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], Array(5).fill(I32), () => [
       ...checkNonNullRange(sequence, start, count, layout),
       ...this.#regions.written(sequence, value, this.#types.sequence(type).element),
       ...elementAddress(sequence, start, layout),
@@ -249,11 +251,9 @@ export class Heap {
         ? [get(value), get(count), op("memory.fill")]
         : [
             set(first),
-            ...isZero(value, layout.elements.storage),
-            when(
-              [get(first), i32(0), get(count), i32(layout.elementSize), op("i32.mul"), op("memory.fill")],
-              fillElements(first, value, count, layout),
-            ),
+            get(value),
+            ...(ARE_BITS_ZERO[layout.elements.storage] ?? [op("i32.eqz")]),
+            when([get(first), i32(0), ...bytes, op("memory.fill")], fillElements(locals, bytes, layout)),
           ]),
     ]);
   }
@@ -288,50 +288,53 @@ function header(address: number, field: FieldLayout, value: Instr[]): Instr[] {
 /** `[] -> [address]`: where the header field lies, which is before the address of the object. */
 const headerWord = (address: number, { offset }: FieldLayout): Instr[] => [get(address), i32(-offset), op("i32.sub")];
 
-/** `[] -> [i32]`: whether all bytes of the element `value` are zero, which `-0` is not. */
-function isZero(value: number, storage: SequenceLayout["elements"]["storage"]): Instr[] {
-  const isWide = storage === "f64" || storage === "i64";
-  const bits: Instr[] =
-    storage === "f64" ? [op("i64.reinterpret_f64")] : storage === "f32" ? [op("i32.reinterpret_f32")] : [];
-  return [get(value), ...bits, op(isWide ? "i64.eqz" : "i32.eqz")];
-}
+/** `[element] -> [i32]`: whether all of its bytes are zero, which those of `-0` are not. An i32 needs no entry. */
+const ARE_BITS_ZERO: Partial<Record<SequenceLayout["elements"]["storage"], readonly Instr[]>> = {
+  i64: [op("i64.eqz")],
+  f32: [op("i32.reinterpret_f32"), op("i32.eqz")],
+  f64: [op("i64.reinterpret_f64"), op("i64.eqz")],
+};
 
-/** As many elements as one by one are faster than a copy of them. */
-const FILLED_ONE_BY_ONE = 32;
+/** A shorter range is stored one by one: V8 enters a function of its own for `memory.copy`, which takes about 5 ns. */
+const COPIED_FROM = 96;
+/** How many elements of a longer range are stored one by one, for the copies to begin with. */
+const FIRST_ELEMENTS = 32;
+
+type FillLocals = Readonly<Record<"value" | "count" | "first" | "at" | "end" | "stop" | "size", number>>;
 
 /**
- * Stores `value` into `count` elements from the address in `first` on: into some one by one, and then a copy of all that
- * are filled behind them, over and over. Uses the three locals behind `first`.
+ * Stores `value` into the `bytes` from the address `first` on. In a long range, `memory.copy` puts all that is filled
+ * behind itself, over and over: 32 elements become 64, 128, 256 and so on.
  */
-function fillElements(first: number, value: number, count: number, { elements, elementSize }: SequenceLayout): Instr[] {
-  const [at, end, size] = [first + 1, first + 2, first + 3];
-  const isAtEnd: Instr[] = [get(at), get(end), op("i32.eq"), { op: "br_if", depth: 1 }];
+function fillElements(locals: FillLocals, bytes: readonly Instr[], { elements, elementSize }: SequenceLayout): Instr[] {
+  const { value, count, first, at, end, stop, size } = locals;
+  const advance = (step: Instr): Instr[] => [get(at), step, op("i32.add"), set(at)];
+  const leaveAt = (address: number): Instr[] => [get(at), get(address), op("i32.eq"), { op: "br_if", depth: 1 }];
   const filled = [get(at), get(first), op("i32.sub")];
   const missing = [get(end), get(at), op("i32.sub")];
   return [
     get(first),
     tee(at),
-    get(count),
-    i32(elementSize),
-    op("i32.mul"),
+    ...bytes,
     op("i32.add"),
-    set(end),
+    tee(end),
+    get(first),
+    i32(FIRST_ELEMENTS * elementSize),
+    op("i32.add"),
+    get(count),
+    i32(COPIED_FROM),
+    op("i32.lt_u"),
+    op("select"),
+    set(stop),
     loop([
-      ...isAtEnd,
-      ...filled,
-      i32(FILLED_ONE_BY_ONE * elementSize),
-      op("i32.eq"),
-      { op: "br_if", depth: 1 },
+      ...leaveAt(stop),
       get(at),
       get(value),
       ...store({ storage: elements.storage, offset: 0 }),
-      get(at),
-      i32(elementSize),
-      op("i32.add"),
-      set(at),
+      ...advance(i32(elementSize)),
     ]),
     loop([
-      ...isAtEnd,
+      ...leaveAt(end),
       get(at),
       get(first),
       ...filled,
@@ -342,10 +345,7 @@ function fillElements(first: number, value: number, count: number, { elements, e
       op("select"),
       tee(size),
       op("memory.copy"),
-      get(at),
-      get(size),
-      op("i32.add"),
-      set(at),
+      ...advance(get(size)),
     ]),
   ];
 }
