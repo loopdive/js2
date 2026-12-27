@@ -35,6 +35,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   guardKeys: "forwarded",
   freezeBuiltIns: "forwarded",
   target: "forwarded",
+  besideLinear: "read",
   environment: "forwarded",
   webgpu: "read",
   fileName: "read",
@@ -91,6 +92,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   // The output's form.
   prefer: "forwarded",
   laneWidth: "forwarded",
+  threads: "forwarded",
   optimize: "read",
   preserveDebugNames: "read",
   performanceReport: "read",

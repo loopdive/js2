@@ -14,7 +14,7 @@ import {
   unlessSubclassMade,
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
+import { holdsFamily, reachesSymbol, objectKinds } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { isRealmRegExp } from "./is-regexp.js";
 import { bySymbolMethod } from "./string-symbol-protocol.js";
@@ -28,7 +28,7 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
     receiver,
     args: [separator, limit],
   } = call;
-  if (separator === undefined || !mayReplaceSymbolMethod(b.program.objects, "split"))
+  if (separator === undefined || !reachesSymbol(b.program.objects, "split"))
     return ordinarySplit(b, call, result, true);
   // GetMethod before either ToString(receiver) or ToUint32(limit).
   return bySymbolMethod(

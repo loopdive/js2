@@ -15,14 +15,7 @@ import { type IrFunction, type IrType, type IrValueId } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
 import { asVal } from "../core/types.js";
 import { int32Range, uint32Range, withoutNaN, type IntegerRange } from "./integer-range.js";
-import {
-  numberPlaces,
-  parameterPlace,
-  placeReadBy,
-  resultPlace,
-  type KnownFunctions,
-  type PlaceKey,
-} from "./number-places.js";
+import { numberPlaces, parameterPlace, placeReadBy, resultPlace, type PlaceKey } from "./number-places.js";
 import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { IntegerRanges, type ProgramPlaces } from "./value-ranges.js";
@@ -49,28 +42,29 @@ interface CallRanges {
 const MAX_HANDOVERS = 6;
 
 export class ProgramRanges {
-  private readonly known: KnownFunctions;
+  // Keep the call signatures available after a pass replaces the original bodies.
+  private readonly known = new Map<IrUnitId, Pick<IrFunction, "unitId" | "params">>();
   /** A parameter or a result has one if it is an f64. */
   private readonly places = new Map<PlaceKey, Place>();
   private readonly zeros: ProgramZeros;
-  private readonly functions = new Map<IrFunction, IntegerRanges>();
+  private readonly functions = new WeakMap<IrFunction, IntegerRanges>();
   private readonly written = new Map<IntegerRanges, Set<Place>>();
 
   /** The host reads and writes the `exported` globals too, so nothing is known of what they hold. */
   constructor(functions: readonly IrFunction[], exported: ReadonlySet<string> = new Set()) {
     const { known, storage, startsUnseen, ofHost } = numberPlaces(functions, exported);
-    this.known = known;
-    for (const { unitId, params, resultTypes } of this.known.values()) {
+    for (const { unitId, params, resultTypes } of known.values()) {
+      this.known.set(unitId, { unitId, params });
       for (const [index, { type }] of params.entries()) this.addNumber(parameterPlace(unitId, index), [type]);
       this.addNumber(resultPlace(unitId), resultTypes);
     }
-    this.zeros = new ProgramZeros(functions, known, ofHost);
+    this.zeros = new ProgramZeros(functions, this.known, ofHost);
     for (const [key, buffer] of storage) {
       if (ofHost.has(key) || this.places.has(key)) continue;
       this.places.set(key, newPlace(startsUnseen.has(key) ? undefined : initialRange(buffer), buffer));
     }
     for (const fn of functions) this.addSharing(fn);
-    const waiting = new Set(this.functions.values());
+    const waiting = new Set(this.written.keys());
     for (const ranges of waiting) {
       waiting.delete(ranges);
       ranges.grow();
@@ -79,11 +73,17 @@ export class ProgramRanges {
     }
     // First the counters and what is computed from them, then the places that hold it, then their readers.
     const places = [...new Set([...this.written.values()].flatMap((written) => [...written]))];
-    for (const ranges of this.functions.values()) ranges.narrow();
+    for (const ranges of this.written.keys()) ranges.narrow();
     for (let handovers = 0; handovers < MAX_HANDOVERS; handovers++) {
       const readers = new Set(places.filter(takesOver).flatMap((place) => [...place.readers]));
       if (!readers.size) break;
       for (const ranges of readers) ranges.narrow();
+    }
+    // Only the fixpoint needs the edges. Even places without writers may still have readers.
+    this.written.clear();
+    for (const place of this.places.values()) {
+      place.readers.clear();
+      place.writes.clear();
     }
   }
 

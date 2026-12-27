@@ -10,7 +10,10 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
+import {
+  NATIVE_FUNCTION_SOURCE,
+  NATIVE_FUNCTION_SOURCE_AROUND_NAME,
+} from "../../shared/contracts/native-function-source.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
@@ -51,7 +54,7 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
-import { getMethod } from "./dynamic-symbol.js";
+import { getMethod, mayDefineUnder } from "./dynamic-symbol.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
 import { inheritsFrom } from "./prototype-chain.js";
@@ -254,22 +257,38 @@ export const whereSourceClosure =
     ];
   };
 
+type SourceTextBuilders = Pick<Builders, "fresh" | "branch" | "text" | "framed" | "intrinsic" | "program">;
 /** The contract that reads the text a source function keeps. */
 export const SOURCE_TEXT_READ = "js.object.source-text";
 
 /**
  * §20.2.3.5: the text of the function `value`: (#8327) the one a source or bound function keeps, (#8631) a built-in's
- * NativeFunction text, else `unknown` (a function of a TypeScript source, `functionSourceTextOf`). (#8853) Where the build
- * omits the texts, step 4 answers the NativeFunction text for every function.
+ * NativeFunction text (#9741) with its name, else `unknown` (a function of a TypeScript source, `functionSourceTextOf`).
+ * (#8853) Where the build omits the texts, step 4 answers the NativeFunction text for every function.
  */
 export const functionSourceText =
-  (b: Pick<Builders, "fresh" | "branch" | "text" | "program">, value: IrValueId, unknown: Arm): Arm =>
+  (b: SourceTextBuilders, instr: IrInstr, value: IrValueId, unknown: Arm): Arm =>
   (r) => {
-    const native: Arm = (s) => {
+    const nameless: Arm = (s) => {
       const string = b.fresh();
       return [b.text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
     };
-    if (b.program.omitsFunctionSource) return native(r);
+    if (b.program.omitsFunctionSource) return nameless(r);
+    const [name, none] = [b.fresh(), b.fresh()];
+    const named: Arm = (s) => {
+      const [text, string] = [b.fresh(), b.fresh()];
+      const [before, after] = NATIVE_FUNCTION_SOURCE_AROUND_NAME;
+      return [
+        b.intrinsic(instr, "js.value.as_string", [name], text),
+        ...b.framed(before, text, after, string),
+        carried(string, s),
+      ];
+    };
+    const native: Arm = (s) => [
+      realmCall("js.object.built-in-name", [value], name),
+      { kind: "unary", op: "ref.is_null", rand: name, result: none, resultType: BOOLEAN },
+      b.branch(none, nameless, named, s, CARRIER),
+    ];
     const hasText = b.fresh();
     const kept: Arm = (s) => [realmCall(SOURCE_TEXT_READ, [value], s)];
     return [
@@ -580,32 +599,30 @@ function byHasInstance(
  * InstanceofOperator(`value`, `target`) of a `target` that OrdinaryHasInstance does not unwrap. Where the realm holds
  * `Symbol`, a non-object `target` is a TypeError and (#8589) GetMethod(`target`, @@hasInstance) decides: a method other
  * than the realm's own is called, its answer converted by ToBoolean; else OrdinaryHasInstance, whose non-callable
- * `target` is a TypeError only where there is no method (the realm's own, §20.2.3.6, answers false).
+ * `target` is a TypeError only where there is no method (the realm's own, §20.2.3.6, answers false). (#9842) Where the
+ * program cannot reach that symbol there is no other method, so only a non-callable `target` is asked for it.
  */
 function unboundInstanceof(b: Builders, instr: IrInstr, value: IrValueId, target: IrValueId): Arm {
   const notCallable = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
   if (!b.admitted.includes("symbol")) return hasInstanceSteps(b, instr, value, target, notCallable);
-  const byMethod = byHasInstance(
-    b,
-    instr,
-    target,
-    (absent) =>
-      hasInstanceSteps(b, instr, value, target, (r) => [b.branch(absent, notCallable, notInstance, r, BOOLEAN)]),
-    (method) => askHasInstance(b, instr, value, target, method),
-  );
-  return (r) => {
-    const object = b.holds(instr, target, b.objects);
-    return [
-      ...object.instrs,
-      b.branch(
-        object.cond,
-        byMethod,
-        throwing(b, "Right-hand side of 'instanceof' is not an object", unread),
-        r,
-        BOOLEAN,
-      ),
-    ];
-  };
+  /** By the method of an object `target`; without another than the realm's, `steps` of what refuses a non-callable. */
+  const byMethod =
+    (steps: (refusal: Arm) => Arm): Arm =>
+    (r) => {
+      const object = b.holds(instr, target, b.objects);
+      const answer = byHasInstance(
+        b,
+        instr,
+        target,
+        (absent) => steps((s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)]),
+        (method) => askHasInstance(b, instr, value, target, method),
+      );
+      const notObject = throwing(b, "Right-hand side of 'instanceof' is not an object", unread);
+      return [...object.instrs, b.branch(object.cond, answer, notObject, r, BOOLEAN)];
+    };
+  const ordinary = (refusal: Arm): Arm => hasInstanceSteps(b, instr, value, target, refusal);
+  if (mayDefineUnder(b, "hasInstance")) return byMethod(ordinary);
+  return ordinary(byMethod((refusal) => refusal));
 }
 
 /**

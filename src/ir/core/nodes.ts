@@ -13,6 +13,7 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
+import type { IrCallEffects } from "./call-effects.js";
 import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
@@ -241,6 +242,8 @@ export interface IrInstrCall extends IrInstrBase {
   readonly kind: "call";
   readonly target: IrFuncRef;
   readonly args: readonly IrValueId[];
+  /** (#9857) What the call does, if it is known. Whoever gives the call another target drops it. */
+  readonly effects?: IrCallEffects;
 }
 
 /** Backend primitive choices available to the first semantic-intrinsic family. */
@@ -2221,7 +2224,7 @@ const NO_BUFFERS: readonly InstrBuffer[] = [];
  * update; then before else; body/catch/finally) so callers that care about
  * order (def registration) get it for free.
  */
-function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
+export function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
   const names = bufferFields(instr.kind);
   // Most instructions hold no buffer, and every pass walks this way.
   if (names.length === 0) return NO_BUFFERS;

@@ -40,8 +40,8 @@ type Exit =
   | { readonly kind: "return"; readonly value: IrValueId | null }
   | { readonly kind: "break" | "continue"; readonly label: IrLabelId };
 
-/** What the evaluator does not know. */
-class Unknown extends Error {}
+/** A failed constant evaluation unwinds its frames without building a fresh error stack for every miss. */
+const UNKNOWN = new Error("Unknown constant");
 
 export class FunctionEvaluator {
   private stepsLeft = MAX_PROGRAM_STEPS;
@@ -58,7 +58,7 @@ export class FunctionEvaluator {
     try {
       return this.call(call, operands, effort);
     } catch (error) {
-      if (error instanceof Unknown) return undefined;
+      if (error === UNKNOWN) return undefined;
       throw error;
     } finally {
       this.stepsLeft -= steps - effort.stepsLeft;
@@ -67,7 +67,7 @@ export class FunctionEvaluator {
 
   private call(call: IrInstrCall, operands: readonly IrConst[], effort: Effort): IrConst {
     const callee = this.calleeOf(call);
-    if (!callee) throw new Unknown();
+    if (!callee) throw UNKNOWN;
     const nested = (inner: IrInstrCall, values: readonly IrConst[]) => this.call(inner, values, effort);
     return new Frame(callee, operands, effort, nested, this.globalValue).run();
   }
@@ -97,7 +97,7 @@ class Frame {
       if (exit) return this.returned(exit.kind === "return" ? exit.value : null);
       const end = block.terminator;
       if (end.kind === "return") return this.returned(end.values[0] ?? null);
-      if (end.kind === "unreachable") throw new Unknown();
+      if (end.kind === "unreachable") throw UNKNOWN;
       const branch = end.kind === "br" ? end.branch : this.isTrue(end.condition) ? end.ifTrue : end.ifFalse;
       block = blocks.get(branch.target)!;
       this.assign(block.blockArgs, branch.args);
@@ -105,24 +105,24 @@ class Frame {
   }
 
   private returned(value: IrValueId | null): IrConst {
-    if (value === null) throw new Unknown();
+    if (value === null) throw UNKNOWN;
     return this.valueOf(value);
   }
 
   private step(): void {
-    if (this.effort.stepsLeft === 0) throw new Unknown();
+    if (this.effort.stepsLeft === 0) throw UNKNOWN;
     this.effort.stepsLeft--;
   }
 
   private valueOf(id: IrValueId): IrConst {
     const value = this.values.get(id);
-    if (!value) throw new Unknown();
+    if (!value) throw UNKNOWN;
     return value;
   }
 
   private isTrue(id: IrValueId): boolean {
     const truth = truthOf(this.valueOf(id));
-    if (truth === undefined) throw new Unknown();
+    if (truth === undefined) throw UNKNOWN;
     return truth;
   }
 
@@ -133,7 +133,7 @@ class Frame {
   }
 
   private list(instrs: readonly IrInstr[]): Exit | undefined {
-    if (this.effort.nesting === MAX_NESTING) throw new Unknown();
+    if (this.effort.nesting === MAX_NESTING) throw UNKNOWN;
     this.effort.nesting++;
     let exit: Exit | undefined;
     for (let index = 0; !exit && index < instrs.length; index++) {
@@ -195,12 +195,12 @@ class Frame {
   }
 
   private unbroken(instrs: readonly IrInstr[]): void {
-    if (this.list(instrs)) throw new Unknown();
+    if (this.list(instrs)) throw UNKNOWN;
   }
 
   private switch({ disc, tests, bodies, breakLabel }: IrInstrSwitch): Exit | undefined {
     const value = this.valueOf(disc);
-    if (value.kind !== "f64" && value.kind !== "i32") throw new Unknown();
+    if (value.kind !== "f64" && value.kind !== "i32") throw UNKNOWN;
     const matching = tests.findIndex((test) => test === value.value);
     const first = matching < 0 ? tests.indexOf(null) : matching;
     if (first < 0) return undefined;
@@ -213,7 +213,7 @@ class Frame {
 
   private result(instr: IrInstr): IrConst {
     const value = instr.result === null ? undefined : this.answer(instr);
-    if (!value || !NUMBERS.has(value.kind)) throw new Unknown();
+    if (!value || !NUMBERS.has(value.kind)) throw UNKNOWN;
     return value;
   }
 

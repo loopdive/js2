@@ -8,7 +8,8 @@ import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
-import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
+import type { CallContext, Context, TurnContext } from "../../src/ir/analysis/object-flow/contexts.ts";
+import { INDEX, isIndexName, type Key } from "../../src/ir/analysis/object-flow/objects.ts";
 import type { ClassCode, SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
 import { partKey } from "../../src/ir/analysis/object-flow/pattern-parts.ts";
@@ -113,10 +114,16 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   /** What is stated for code that runs in the context: for all its runs, and for the body of its own. */
   const viewsAt = (node: ts.Node, context: Context | undefined): SealedView[] => {
     const own = context && [...facts.bodies].find(([each]) => each.context === context && isInside(node, each.fn));
+    // A turn of a loop also belongs to the call around it.
+    if (!own && context && "loop" in context) return viewsAt(node, context.outer);
     return own ? [facts, own[1]] : [facts];
   };
-  const contextsOf = (fn: ts.Node): Context[] =>
-    contexts.each(fn, () => contexts.current).filter((each): each is Context => each?.fn === fn);
+  const contextsOf = (code: ts.Node): Context[] =>
+    contexts.each(code, () => contexts.current).filter((each): each is Context => each?.fn === code);
+  const callsOf = (fn: ts.Node): CallContext[] =>
+    contextsOf(fn).filter((each): each is CallContext => !("loop" in each));
+  const turnsOf = (body: ts.Node): TurnContext[] =>
+    contextsOf(body).filter((each): each is TurnContext => "loop" in each);
   /** The calls that have contexts and whose function has not started yet, the innermost last. */
   const starting: ts.Node[] = [];
   /** The context that the function was made in. */
@@ -235,10 +242,15 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     },
     /** The context in which the function runs that starts now and was made in `outer`. */
     here(index: number, outer?: Context): Context | undefined {
-      const own = contextsOf(nodes[index]!);
+      const own = callsOf(nodes[index]!);
       const at = starting.findLastIndex((call) => own.some((each) => each.call === call));
       const [start] = at < 0 ? [] : starting.splice(at);
       return own.find((each) => each.call === start && each.outer === outer) ?? outer;
+    },
+    /** (#9878) The turn of a loop in which its variable is `name`. */
+    turn(index: number, name: unknown, outer?: Context): Context | undefined {
+      const isOf = (key: Key): boolean => (key === INDEX ? isIndexName(String(name)) : key === name);
+      return turnsOf(nodes[index]!).find((each) => isOf(each.key) && each.outer === outer) ?? outer;
     },
     made(fn: object, context: Context | undefined): object {
       if (context) madeIn.set(fn, context);
@@ -324,13 +336,13 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   /** Names the context that the code at `node` runs in, where it has one. */
   const contextAt = (node: ts.Node): string => {
     // The variable of the context is one of the body, which code in a parameter does not see.
-    const isIn = (fn: ts.Node): boolean =>
-      fn !== node && contextsOf(fn).length > 0 && isInside(node, (fn as CheckedCode).body!);
+    const isIn = (code: ts.Node): boolean =>
+      code !== node && contextsOf(code).length > 0 && isInside(node, (code as Partial<CheckedCode>).body ?? code);
     const around = ts.findAncestor(node, isIn);
     return around ? `,${nameOf(around)}` : "";
   };
-  /** The variable for the context of the function. */
-  const nameOf = (fn: ts.Node): string => `__context${fn.pos}`;
+  /** The variable for the context of the function, or of the body of a loop. */
+  const nameOf = (code: ts.Node): string => `__context${code.pos}`;
   const mark = (node: ts.Node, at: ts.Node, method: string, { first = "", last = "" } = {}): void => {
     let outer = at;
     while (ts.isAccessExpression(outer.parent) && outer.parent.expression === outer) outer = outer.parent;
@@ -373,6 +385,14 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (ts.isFunctionExpression(node) && contextAt(node))
         marks.push({ from: node.getStart(), to: node.end, open: "__check.made(", close: `${contextAt(node)})` });
     }
+    if (ts.isForInOrOfStatement(node) && turnsOf(node.statement).length > 0) {
+      const { statement } = node;
+      const [{ variable }] = turnsOf(statement) as [TurnContext];
+      const turn = `__check.turn(${nodes.length},${variable.name}${contextAt(node)})`;
+      const open = `{const ${nameOf(statement)}=${turn};`;
+      marks.push({ from: statement.getStart(), to: statement.end, open, close: "}" });
+      nodes.push(statement);
+    }
     if (ts.isClassLike(node)) {
       const at = node.members.pos;
       // The first field of an object: its other fields and a missing constructor work on it already.
@@ -387,7 +407,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const hasContext = new Set<ts.Node>();
   const callingAt = (node: ts.Node): string => (hasContext.has(node) ? `__check.calling(${nodes.length}),` : "");
   const findContexts = (node: ts.Node): void => {
-    if (isChecked(node)) for (const { call } of contextsOf(node)) hasContext.add(call);
+    if (isChecked(node)) for (const { call } of callsOf(node)) hasContext.add(call);
     ts.forEachChild(node, findContexts);
   };
   findContexts(entryFile);

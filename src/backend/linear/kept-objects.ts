@@ -11,7 +11,7 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
-import type { CallGraph } from "./call-graph.js";
+import type { CallGraph, FunctionSet } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
 /** An instruction that puts references somewhere. */
@@ -30,10 +30,10 @@ export function keepsObjects(
 ): boolean {
   const stores = program.functions.map(({ body }) => storesIn(body, program, types));
   const old = typesBeforeCall(program, types, stores.flat());
-  const stays = ({ into, creates }: Store): boolean =>
-    into === undefined || (!creates && old.some((type) => types.isSubtype(type, into)));
+  const changesOld = new Set(types.objects().filter((into) => old.some((type) => types.isSubtype(type, into))));
+  const stays = ({ into, creates }: Store): boolean => into === undefined || (!creates && changesOld.has(into));
   const reaching = calls.reaching(stores.flatMap((each, index) => (each.some(stays) ? [index] : [])));
-  const reachedBy = (functions: ReadonlySet<number>, exports: typeof program.exports): boolean =>
+  const reachedBy = (functions: FunctionSet, exports: typeof program.exports): boolean =>
     exports.some(({ desc }) => desc.kind === "func" && functions.has(physicalFunctionIndex(program, desc.index)));
   // Where no call throws, nothing calls the readers of what one threw.
   const calledOnly = program.exports.filter(({ name }) => !readsThrownValue(name));
@@ -74,6 +74,11 @@ export function storesIn(
   return stores;
 }
 
+/** Stands for the type of a reference that can be to any object. */
+const ANY_OBJECT = -1;
+const declaredType = (type: ValType): number =>
+  type.kind === "ref" || type.kind === "ref_null" ? Math.max(type.typeIdx, ANY_OBJECT) : ANY_OBJECT;
+
 /** The types of the objects that can be there before a call. */
 function typesBeforeCall(
   program: PhysicalModuleStorage<NeutralInstr>,
@@ -89,19 +94,29 @@ function typesBeforeCall(
     });
   /** What functions make. */
   const made = new Set<number>();
-  const referTo = (references: readonly ValType[]): void => {
-    for (const type of references) {
-      const declared = type.kind === "ref" || type.kind === "ref_null" ? type.typeIdx : -1;
-      for (const object of types.objects()) if (declared < 0 || types.isSubtype(object, declared)) made.add(object);
+  /** The declared types of the references that are looked at already: a large program repeats few of them many times. */
+  const referred = new Set<number>();
+  const referTo = (references: Iterable<number>): void => {
+    for (const declared of references) {
+      if (referred.has(declared)) continue;
+      referred.add(declared);
+      for (const object of types.objects())
+        if (declared === ANY_OBJECT || types.isSubtype(object, declared)) made.add(object);
     }
   };
-  for (const { into, creates, references } of stores)
-    if (into === undefined || (!creates && [...initial].some((type) => types.isSubtype(type, into))))
-      referTo(references);
+  /** The declared types of what is written into objects of each type. */
+  const written = new Map<number, Set<number>>();
+  for (const { into, creates, references } of stores) {
+    const declared = references.map(declaredType);
+    if (into === undefined || (!creates && [...initial].some((type) => types.isSubtype(type, into)))) referTo(declared);
+    if (into === undefined) continue;
+    const known = written.get(into);
+    if (known) for (const type of declared) known.add(type);
+    else written.set(into, new Set(declared));
+  }
   // A set hands out what is added while it is walked.
   for (const type of made)
-    for (const { into, references } of stores)
-      if (into !== undefined && types.isSubtype(type, into)) referTo(references);
+    for (const [into, references] of written) if (types.isSubtype(type, into)) referTo(references);
   return [...initial, ...made];
 }
 

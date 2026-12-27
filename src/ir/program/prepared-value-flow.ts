@@ -3,6 +3,7 @@ import { dominanceOf } from "../analysis/dominance.js";
 import { preparedReturnedArguments } from "../analysis/prepared-call-effects.js";
 import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import {
   flatMapArray,
@@ -17,7 +18,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../core/nodes.js";
-import { isBranch } from "../core/node-questions.js";
+import { isBranch, isPlainCarrier } from "../core/node-questions.js";
 import type { IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
@@ -25,6 +26,7 @@ import {
   admittedKinds,
   carrierKindOf,
   KIND_ORDER,
+  madeFunctionKinds,
   madeObjectKinds,
   typeofCanAnswer,
   type CarrierKind,
@@ -144,8 +146,8 @@ interface FlowBody {
   readonly types: ValueTypes;
   readonly definitions: Definitions;
   readonly comparisons?: Comparisons;
-  /** What is known of a value made as an ordinary object. */
-  readonly madeObject?: Fact;
+  /** The facts of the values made as an ordinary object and as a function. */
+  readonly made?: { readonly object: Fact; readonly function: Fact };
   /** Value `v` of the body is the graph node `offset + v`. */
   readonly offset: number;
   /** The node that joins what the body returns. */
@@ -243,7 +245,7 @@ function slotNodes(graph: KindGraph, offset: number, fresh: () => number) {
 }
 
 /** What the definition alone says about a value. */
-function definedFact({ types, definitions, prepared, madeObject }: FlowBody, i: IrInstr): Fact | undefined {
+function definedFact({ types, definitions, prepared, made }: FlowBody, i: IrInstr): Fact | undefined {
   if (prepared) return preparedValueFact(i, definitions);
   const projected = functionValueOperand(i);
   const kind =
@@ -256,7 +258,7 @@ function definedFact({ types, definitions, prepared, madeObject }: FlowBody, i: 
           : i.kind === "dyn.undefined"
             ? "undefined"
             : undefined;
-  if (kind === "object") return madeObject;
+  if (kind === "object" || kind === "function") return made?.[kind];
   if (kind && kind !== "dynamic") return onlyKind[kind];
 }
 
@@ -356,25 +358,14 @@ export function knownKinds(
   comparisons?: Comparisons,
 ): KnownKinds {
   const graph = kindGraph(admittedKinds(program));
-  const madeObject = { kinds: madeObjectKinds(program) };
+  const made = { object: { kinds: madeObjectKinds(program) }, function: { kinds: madeFunctionKinds(program) } };
   // (#9722) `typeof` says nothing of the kind where a function may answer "undefined".
   const telling = program.objects.emulatesUndefined ? undefined : comparisons;
-  addKindFlow(graph, { fn, types, definitions, comparisons: telling, madeObject, offset: 0 });
+  addKindFlow(graph, { fn, types, definitions, comparisons: telling, made, offset: 0 });
   return graph.solve()(0);
 }
 
-export function valueDefinitions(fn: IrFunction): Map<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  for (const block of fn.blocks)
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        if (i.result !== null && i.result !== undefined) definitions.set(i.result, i);
-      });
-  return definitions;
-}
-
-export const preparedCarrier = (type: IrType | null | undefined) =>
-  type?.kind === "val" && type.val.kind === "externref" && !type.typeRef;
+export const preparedCarrier = isPlainCarrier;
 
 export const preparedTagTests: ReadonlyMap<IntrinsicId, CarrierKind> = new Map([
   ["js.value.is_boolean", "boolean"],
@@ -681,6 +672,7 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
 }
 
 export interface PreparedValues extends KnownKinds {
+  readonly definitions: Definitions;
   readonly fn: IrFunction;
   readonly types: ValueTypes;
   readonly path: ReturnType<typeof preparedPath>;
@@ -719,13 +711,22 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
   };
   for (const { fn, offset, returned, aliases } of bodies) {
     const prepared = { directReturn, aliases, fresh: () => next++ };
-    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: valueDefinitions(fn), offset, returned, prepared });
+    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: definitionsOf(fn), offset, returned, prepared });
   }
   const lookup = graph.solve();
   return bodies.map(({ fn, offset, aliases }) => {
     const facts = lookup(offset);
     const types = irValueTypes(fn);
-    return visit({ fn, types, ...facts, path: preparedPath(fn, facts, types, valueDefinitions(fn), aliases) });
+    const definitions = definitionsOf(fn);
+    // Argument and return summaries need no branch or dominance information.
+    let path: PreparedValues["path"] | undefined;
+    return visit({
+      fn,
+      types,
+      definitions,
+      ...facts,
+      path: (block) => (path ??= preparedPath(fn, facts, types, definitions, aliases))(block),
+    });
   });
 }
 

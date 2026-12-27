@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What several passes ask about an instruction or a function. */
+import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { bufferFields } from "./instruction-fields.js";
+import { KIND_QUESTIONS } from "./intrinsics.js";
 import {
   forEachInstrDeep,
   type IrBranch,
@@ -11,12 +13,41 @@ import {
   type IrInstrIfStmt,
   type IrTerminator,
 } from "./nodes.js";
-import type { IrType } from "./types.js";
+import {
+  closureSignatureEquals,
+  irTypeEquals,
+  type IrClassShape,
+  type IrClosureSignature,
+  type IrType,
+} from "./types.js";
+
+/** Whether an instance of `shape` is one of the class, too. */
+export const isA = (shape: IrClassShape | undefined, classId: IrClassId): boolean =>
+  shape !== undefined && (shape.classId === classId || isA(shape.parent, classId));
+
+/** A lifted call includes the closure itself before the declared arguments. */
+export function matchesLiftedSignature(target: IrFunction, signature: IrClosureSignature): boolean {
+  const self = target.params[0]?.type;
+  return (
+    self?.kind === "closure" &&
+    closureSignatureEquals(self.signature, signature) &&
+    target.params.length === signature.params.length + 1 &&
+    signature.params.every((p, k) => irTypeEquals(p, target.params[k + 1]!.type)) &&
+    target.resultTypes.length === 1 &&
+    signature.returnType !== null &&
+    irTypeEquals(target.resultTypes[0]!, signature.returnType)
+  );
+}
 
 /** The symbol of an intrinsic-bound call. */
 export function calledIntrinsic(instr: IrInstr): string | undefined {
   return instr.kind === "call" && instr.target.binding.kind === "intrinsic" ? instr.target.binding.symbol : undefined;
 }
+
+/** Whether it asks of what kind a value is, which is no for an ordinary object. */
+export const isKindQuestion = (instr: IrInstr): boolean =>
+  (instr.kind === "unary" && instr.op === "ref.is_null") ||
+  (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
 
 /** Whether an instruction of its kind runs instructions of its own. */
 export function hasNestedBuffers(instr: IrInstr): boolean {

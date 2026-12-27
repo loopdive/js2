@@ -182,12 +182,10 @@ export function isDecodedSimdOpcode(sub: number): boolean {
   return SIMD_OPERANDS.has(sub);
 }
 
-/** Decode every index immediate of a code section payload, in order. */
-export function codeImmediates(
-  payload: Uint8Array,
-  visit?: (offset: number, opcode: number, subopcode: number | undefined, fn: number) => void,
-  collect = true,
-): CodeImmediate[] {
+type InstructionVisitor = (offset: number, opcode: number, subopcode: number | undefined, fn: number) => void;
+
+/** Reads instructions and value types of a section payload, and collects their index immediates if `collect` says so. */
+function instructionReader(payload: Uint8Array, visit: InstructionVisitor | undefined, collect: boolean) {
   const r = new Reader(payload);
   const out: CodeImmediate[] = [];
   const index = (kind: ImmediateKind) => {
@@ -258,7 +256,8 @@ export function codeImmediates(
         break;
     }
   };
-  const instruction = (fn: number) => {
+  /** Answers the opcode. */
+  const instruction = (fn: number): number => {
     const offset = r.pos;
     const op = r.byte();
     let operands: Operand[] | undefined;
@@ -266,6 +265,10 @@ export function codeImmediates(
       const sub = r.u32();
       operands = SIMD_OPERANDS.get(sub);
       if (!operands) throw new Error("unsupported SIMD opcode " + sub);
+      visit?.(offset, op, sub, fn);
+    } else if (op === 0xfe) {
+      const sub = r.u32();
+      operands = ["memarg"]; // Every atomic operation but `atomic.fence`, which js2 does not write.
       visit?.(offset, op, sub, fn);
     } else if (op === 0xfb || op === 0xfc) {
       const sub = r.u32();
@@ -278,8 +281,26 @@ export function codeImmediates(
       operands = OPERANDS.get(op);
     }
     for (const shape of operands ?? []) operand(shape);
+    return op;
   };
+  return { r, out, valType, instruction };
+}
 
+/** Visit the instructions of the initial values of a global section payload; `fn` is the global's place in it. */
+export function visitGlobalValues(payload: Uint8Array, visit: InstructionVisitor): void {
+  const { r, valType, instruction } = instructionReader(payload, visit, false);
+  const count = r.u32();
+  for (let global = 0; global < count; global++) {
+    valType();
+    r.skip(1); // whether it is mutable
+    while (!closesBlock(instruction(global)));
+  }
+  if (r.pos !== payload.length) throw new Error("Invalid Wasm global section length");
+}
+
+/** Decode every index immediate of a code section payload, in order. */
+export function codeImmediates(payload: Uint8Array, visit?: InstructionVisitor, collect = true): CodeImmediate[] {
+  const { r, out, valType, instruction } = instructionReader(payload, visit, collect);
   const count = r.u32();
   for (let f = 0; f < count; f++) {
     const size = r.u32();

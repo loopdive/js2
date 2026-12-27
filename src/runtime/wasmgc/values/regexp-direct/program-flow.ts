@@ -45,10 +45,44 @@ function patternSteps({ prog, classTable }: Program): PatternStep[] {
   return steps;
 }
 
+/**
+ * A greedy run over whole code points may read UTF-16 units instead when both surrogate halves
+ * and every supplementary point belong to the class. The split goes straight back to the class,
+ * without a capture or assertion between iterations. A disjoint exit can never stop inside a pair.
+ * Keep searches that could begin inside a pair on the interpreter.
+ */
+function delimitedPointRuns(steps: PatternStep[], table: readonly number[]): boolean {
+  const runs: number[] = [];
+  for (const [at, step] of steps.entries()) {
+    if (step.op !== ReOp.CPCLASS) continue;
+    const { a, b } = step;
+    // A single range covering both domains suffices. Other class tables keep their original code.
+    if (b !== 0) return false;
+    let covers = false;
+    for (let i = a + 1; i < a + 1 + 2 * table[a]!; i += 2)
+      if (table[i]! <= 0xd800 && table[i + 1]! >= 0x10ffff) covers = true;
+    if (!covers) return false;
+    steps[at] = { op: ReOp.CLASS, a, b, units: consumedUnits(ReOp.CLASS, a, b, table) };
+    runs.push(at);
+  }
+  const first = firstUnits(steps, 0);
+  if (!first || !disjoint(first, [[0xd800, 0xdfff]])) return false;
+  return runs.every((at) => {
+    const next = steps[at + 1]!;
+    const split = next.op === ReOp.JMP ? next.a : at + 1;
+    const head = steps[split]!;
+    if (head.op !== ReOp.SPLIT || head.a !== at) return false;
+    const exit = firstUnits(steps, head.b);
+    return exit !== undefined && disjoint(steps[at]!.units!, exit);
+  });
+}
+
 /** The steps of a program that becomes a function of its own, or undefined where the interpreter keeps it. */
 export function directPatternSteps(program: Program): readonly PatternStep[] | undefined {
   if (program.isInterpreted || program.prog.length > MAX_INSTRUCTIONS * INSTR_WIDTH) return undefined;
   const steps = patternSteps(program);
+  if (steps.some((step) => step.op === ReOp.CPCLASS) && !delimitedPointRuns(steps, program.classTable))
+    return undefined;
   return steps.every(({ op, b, units }) =>
     op === ReOp.BACKREF ? b === 0 : DIRECT_OPS.has(op) && (!units || testCost(units) <= MAX_TEST_COST),
   )

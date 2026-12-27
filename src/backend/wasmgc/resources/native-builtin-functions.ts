@@ -344,12 +344,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   }
   if (d.regexp) {
     const shape = d.regexp.object;
-    if (
-      shape.kind !== "struct" ||
-      shape.superTypeIdx !== objects.typeIndex ||
-      shape.fields.length !== slot + 1 ||
-      shape.fields[slot]?.type.kind !== "ref"
-    )
+    if (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.fields[slot]?.type.kind !== "ref")
       fail("RegExp is not an ordinary carrier with a private matcher slot");
   }
   if (d.collection) {
@@ -914,7 +909,7 @@ function operands(
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
     ...(owner.dependencies.proxies && { proxyTypeIdx: tx.physicalIndex(owner.dependencies.proxies) }),
-    ...(dd.access.uses.some((use) => use.feature === "js.object.bind-export") && { moduleBindings: true }),
+    ...(pack.requests.requirements.moduleBindings && { moduleBindings: true }),
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
@@ -922,6 +917,13 @@ function operands(
     ...(owner.dependencies.proxyLink && {
       proxyLink: {
         proxyTypeIdx: tx.physicalIndex(owner.dependencies.proxies!),
+        ...(owner.dependencies.derivedConstructor && {
+          functions: {
+            rootTypeIdx: owner.dependencies.closures.root.typeIndex,
+            bagTypeIdx: tx.physicalIndex(owner.dependencies.derivedConstructor),
+            slot: firstSlot(lookup.layouts.object),
+          },
+        }),
         objectTypeIdx: lookup.layouts.object.typeIndex,
         linkTypeIdx: tx.physicalIndex(owner.dependencies.proxyLink.type),
         linked: tx.physicalIndex(owner.dependencies.proxyLink.linked),

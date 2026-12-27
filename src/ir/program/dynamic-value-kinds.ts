@@ -11,7 +11,6 @@
 import { isInstanceViewed } from "../core/frame-forms.js";
 import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
-import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
@@ -19,6 +18,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
+import type { SourceBuiltinCalls } from "./dynamic-builtin-call.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import {
   FUNCTION_KINDS,
@@ -261,12 +261,11 @@ export interface ProgramObjects {
   readonly functions: boolean;
   readonly namesSymbol: boolean;
   /**
-   * (#8389) The methods of RegExp.prototype under a well-known symbol a value may be, by the symbol's name: the source
-   * reads `Symbol.match` or, for `split`, `Symbol.species`, hands `Symbol` on, or asks for an object's symbol keys.
-   * (#9774) Also @@replace and @@split where a RegExp may have an `exec` or flags of the program's, which only their steps read.
-   * Under any other symbol only the realm's own method can be ({@link mayReplaceSymbolMethod}).
+   * (#8389, #9842) The well-known symbols the program may hold (`reachableSymbols`), and (#9774) those of @@replace and
+   * @@split where a RegExp may have an `exec` or flags of the program's, which only their steps read. Under any other
+   * one a property is as the realm made it ({@link reachesSymbol}).
    */
-  readonly regexpSymbolMethods?: ReadonlySet<string>;
+  readonly reachableSymbols: ReadonlySet<WellKnownSymbolName>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
   /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
@@ -314,6 +313,8 @@ export interface ProgramObjects {
   readonly argumentLists?: true;
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
+  /** (#9741) The source lists the own names of an object and reads a member by a computed key: `__proto__` may be one. */
+  readonly readsListedNames?: true;
   /**
    * (#8972) An operation of the program queries every own key of a value: it lists them (`listsOwnKeys`) or copies its
    * properties (an object spread or rest, `Object.assign`, a keyed Promise combinator). The rows such a query can reach
@@ -381,6 +382,11 @@ export interface ProgramObjects {
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
   readonly resizableBuffers?: true;
+  /**
+   * (#9757) A string or template literal holds a combining mark or a text that is not composed: localeCompare then composes
+   * its strings first. In any other program (the text comes from a RegExp or from character codes) such a string ends it by name.
+   */
+  readonly spellsDecomposed?: true;
   /** (#9725) The source names a method that makes an immutable buffer, which every write asks for then. */
   readonly immutableBuffers?: true;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
@@ -464,6 +470,8 @@ export interface SharedNames {
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
+  /** (#9967) Only the source units of a single realm share its built-in call choices. */
+  readonly sourceBuiltins?: () => SourceBuiltinCalls;
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
   /** (#7557) Module-init installs the realm's built-in caller; (#8720) without it a built-in reached by value aborts. */
@@ -519,6 +527,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   wrappers: new Set<PrimitiveObjectConstructor>(),
   mayHoldStringObjects: false,
   onlyRegExpPatterns: false,
+  reachableSymbols: new Set<WellKnownSymbolName>(),
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
@@ -554,11 +563,9 @@ export const holdsOtherFunctionPrototypes = (program: LegalizationProgram): bool
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsIteratorFamily(program.objects.realmFamilies);
-/** (#8395) Whether a method under the symbol `name` is looked up (`regexpSymbolMethods`), not taken as the realm's. */
-export const mayReplaceSymbolMethod = (
-  objects: Pick<ProgramObjects, "regexpSymbolMethods">,
-  name: RegExpSymbolMethod["name"],
-): boolean => objects.regexpSymbolMethods?.has(name) === true;
+/** (#8395) Whether the program can reach the symbol `name`, and so give an object a property of its own under it. */
+export const reachesSymbol = (objects: Pick<ProgramObjects, "reachableSymbols">, name: WellKnownSymbolName): boolean =>
+  objects.reachableSymbols.has(name);
 /** (#8589) Whether the source reads the well-known symbol `name` (`symbolKeys`). */
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
@@ -594,6 +601,14 @@ export const holdsRealmObject = (program: LegalizationProgram): boolean =>
   REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));
 
 /**
+ * (#9756) Whether a function of the program may inherit from a proxy: a class that extends one, or a changed prototype.
+ * Such a function answers the tests of both kinds, and the proxy's comes first.
+ */
+export const linksFunctionsToProxies = (program: LegalizationProgram): boolean =>
+  holdsFamily(program, "proxy") && (program.objects.setsPrototypeOf || program.objects.derivedClasses === true);
+const PROXY_FIRST: readonly CarrierKind[] = ["proxy", ...KIND_ORDER.filter((kind) => kind !== "proxy")];
+
+/**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
  * an error, (#7561) a wrapper, (#7352) an array, (#7574) the realm's root or (#7709) a realm plain object, which are
  * ordinary objects, (F1) the function kind only where it creates function values or (G1) may hold a built-in one (a
@@ -602,7 +617,7 @@ export const holdsRealmObject = (program: LegalizationProgram): boolean =>
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;
-  return KIND_ORDER.filter(
+  return (linksFunctionsToProxies(program) ? PROXY_FIRST : KIND_ORDER).filter(
     (kind) =>
       (kind !== "object" ||
         program.objects.present ||
@@ -627,13 +642,15 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
 }
 
 /**
- * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy or (#9722) a
- * function as its prototype, that makes it a value of the proxy kind, at any time after.
+ * The kinds of a value that was made as an ordinary object or (#9756) a function: (#9401) where the program may give it a
+ * proxy or (#9722) an object a function as its prototype, that makes it a value of the proxy kind, at any time after.
  */
 export const madeObjectKinds = ({ objects }: Pick<LegalizationProgram, "objects">): readonly CarrierKind[] =>
   (objects.setsPrototypeOf || objects.linksFresh) && objects.realmFamilies.has("proxy")
     ? ["proxy", "object"]
     : ["object"];
+export const madeFunctionKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
+  linksFunctionsToProxies(program) ? ["proxy", "function"] : ["function"];
 
 /**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
@@ -642,9 +659,9 @@ export const madeObjectKinds = ({ objects }: Pick<LegalizationProgram, "objects"
  * `js.boolean.box`), `null` (its tag or the null constant, the carrier's null reference), (#7579) an array literal's
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
- * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a function-local one's member
- * access boxes the externref it holds without one) and (#9209) a new promise, (L0a) the carrier the realm's
- * `js.object.get` or a promise's result answered, (#7354 Fa)
+ * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a module's namespace holds it
+ * as an externref) and (#9209) a new promise, (L0a) the carrier the realm's `js.object.get` or a promise's result answered,
+ * (#7354 Fa)
  * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
  * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */

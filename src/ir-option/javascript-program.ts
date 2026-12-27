@@ -7,6 +7,7 @@ import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
+import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";
 
 const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
@@ -20,14 +21,15 @@ export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] =>
 /** The name of a file of the program in its JavaScript form. */
 const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
 
-/** One entry of a source map's `mappings`; `ts.decodeMappings` is not part of TypeScript's declared API. */
-interface Mapping {
-  readonly generatedLine: number;
-  readonly generatedCharacter: number;
-  readonly sourceLine?: number;
-  readonly sourceCharacter?: number;
+/** A resolution table may describe only some imports. Renaming its entries
+ * could redirect an unlisted import to a mapped target. Keep the original
+ * graph keys in that case, and whenever erasure would merge two files. */
+function projectedNames(files: Readonly<Record<string, string>>, resolutions?: ProjectModuleResolutions) {
+  if (resolutions) return undefined;
+  const keys = Object.keys(files);
+  const outputs = new Set(keys.map((name) => normalizeMultiFileName(javaScriptName(name))));
+  return outputs.size === keys.length ? javaScriptName : undefined;
 }
-const { decodeMappings } = ts as unknown as { decodeMappings(mappings: string): Iterable<Mapping> };
 
 /** Whether a declaration only says that something is there. */
 export const isAmbient = (declaration: ts.Declaration): boolean =>
@@ -49,21 +51,6 @@ export interface JavaScriptProgram {
   locate<Row extends Place>(row: Row): Row;
 }
 
-/** `export { T } from "./up"` without `type`: only the checker knows that nothing is left of it in JavaScript. */
-function typeExportEdits(statement: ts.Statement, checker: ts.TypeChecker): TextEdit[] {
-  if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) return [];
-  if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) return [];
-  const isType = (specifier: ts.ExportSpecifier): boolean => {
-    const symbol = checker.getExportSpecifierLocalTargetSymbol(specifier);
-    if (!symbol) return false;
-    const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-    return (target.flags & ts.SymbolFlags.Type) !== 0 && (target.flags & ts.SymbolFlags.Value) === 0;
-  };
-  return statement.exportClause.elements
-    .filter((specifier) => !specifier.isTypeOnly && isType(specifier))
-    .map((specifier) => [specifier.getStart(), specifier.getStart(), "type "]);
-}
-
 /** Whether the statements or the static class members of `source` do something when the program starts. */
 export function runsAtStart(source: ts.SourceFile): boolean {
   const initializes = (member: ts.ClassElement): boolean =>
@@ -76,65 +63,14 @@ export function runsAtStart(source: ts.SourceFile): boolean {
   );
 }
 
-/** The source with the exports the IR path takes; every line stays where it is. */
-function plainExports(source: ts.SourceFile, checker: ts.TypeChecker): EditedText {
-  const edits = source.statements.flatMap((statement) => typeExportEdits(statement, checker));
+/** The source as JavaScript, with a statement for a module that has none; every line that is left stays as it is. */
+function javaScriptText(source: ts.SourceFile, program: TypeErasure): EditedText {
+  const isTypeScript = isTypeScriptName(source.fileName);
+  const edits: TextEdit[] = isTypeScript ? [...typeErasure(source, program)] : [];
   const startsNothing =
     !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);
   return editText(source.text, edits);
-}
-
-function strip(source: ts.SourceFile, checker: ts.TypeChecker): Required<EditedText> {
-  const typed = plainExports(source, checker);
-  const { outputText, sourceMapText } = ts.transpileModule(typed.text, {
-    fileName: source.fileName,
-    compilerOptions: {
-      target: ts.ScriptTarget.ESNext,
-      module: ts.ModuleKind.ESNext,
-      rewriteRelativeImportExtensions: true,
-      sourceMap: true,
-    },
-  });
-  const { locate: untyped } = typed;
-  const untranspiled = mappedPlaces((JSON.parse(sourceMapText!) as { mappings: string }).mappings);
-  return {
-    text: outputText.replace(/\/\/# sourceMappingURL=.*\s*$/, ""),
-    locate: untyped ? (row) => untyped(untranspiled(row)) : untranspiled,
-  };
-}
-
-function stripResolutions(resolutions: ProjectModuleResolutions): ProjectModuleResolutions {
-  return Object.fromEntries(
-    Object.entries(resolutions).map(([importer, edges]) => [
-      javaScriptName(importer),
-      Object.fromEntries(
-        Object.entries(edges).map(([specifier, target]) => [
-          specifier.startsWith(".") ? javaScriptName(specifier) : specifier,
-          javaScriptName(target),
-        ]),
-      ),
-    ]),
-  );
-}
-
-/** Finds the last mapping at or before a place. A source map asks for thousands of places, an error for one. */
-function mappedPlaces(mappings: string): PlacedSource["locate"] {
-  let decoded: Mapping[] | undefined;
-  return (row) => {
-    if (!row.line) return row;
-    const [line, character] = [row.line - 1, (row.column ?? 1) - 1];
-    decoded ??= [...decodeMappings(mappings)].filter(({ sourceLine }) => sourceLine !== undefined);
-    let [low, high] = [0, decoded.length];
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      const { generatedLine, generatedCharacter } = decoded[middle]!;
-      if (generatedLine < line || (generatedLine === line && generatedCharacter <= character)) low = middle + 1;
-      else high = middle;
-    }
-    const { sourceLine = 0, sourceCharacter = 0 } = decoded[low - 1] ?? {};
-    return { ...row, line: sourceLine + 1, column: sourceCharacter + 1 };
-  };
 }
 
 export function javaScriptProgram(
@@ -144,24 +80,32 @@ export function javaScriptProgram(
   resolutions?: ProjectModuleResolutions,
 ): JavaScriptProgram {
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
+  const rename = projectedNames(files, resolutions);
+  const outputOf = (name: string) => (rename ? rename(name) : name);
+  const program: TypeErasure = {
+    checker: ast.checker,
+    javaScriptName: rename,
+    hasEnum: ast.sourceFiles.some(({ text }) => /\benum\b/.test(text)),
+    hasJavaScript: ownSources(ast).some(({ fileName }) => !isTypeScriptName(fileName)),
+  };
   const placed = new Map<string, PlacedSource>();
   const output: Record<string, string> = {};
-  const names = new Map(Object.keys(files).map((name) => [normalizeMultiFileName(name), javaScriptName(name)]));
+  const names = new Map(Object.keys(files).map((name) => [normalizeMultiFileName(name), outputOf(name)]));
   for (const [name, text] of Object.entries(files)) {
     const source = sources.get(normalizeMultiFileName(name));
     if (!source) {
       output[name] = text;
       continue;
     }
-    const outputName = javaScriptName(name);
-    const edited = isTypeScriptName(name) ? strip(source, ast.checker) : plainExports(source, ast.checker);
+    const outputName = outputOf(name);
+    const edited = javaScriptText(source, program);
     output[outputName] = edited.text;
     if (edited.locate) placed.set(normalizeMultiFileName(outputName), { fileName: name, locate: edited.locate });
   }
   return {
     files: output,
-    entry: javaScriptName(entry),
-    ...(resolutions ? { resolutions: stripResolutions(resolutions) } : {}),
+    entry: outputOf(entry),
+    ...(resolutions ? { resolutions } : {}),
     nameOf: (fileName) => names.get(normalizeMultiFileName(fileName))!,
     locate(row) {
       const source = row.file === undefined ? undefined : placed.get(normalizeMultiFileName(row.file));

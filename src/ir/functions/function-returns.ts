@@ -33,10 +33,19 @@ export function tailCallsOf(fn: ts.FunctionLikeDeclaration, strict: boolean | un
   if (!ts.isBlock(fn.body)) return lastCallsOf(fn.body);
   const found: TailCall[] = [];
   everyReturn(fn.body, (value) => {
-    if (value) found.push(...lastCallsOf(value));
+    if (value && !hasWorkBehind(value.parent, fn)) found.push(...lastCallsOf(value));
     return true;
   });
   return found;
+}
+
+/** Whether a `return` of `fn` stands in a `try` block, in front of a `finally`, or in `for…of`, which closes its iterator. */
+function hasWorkBehind(node: ts.Node, fn: ts.Node): boolean {
+  const { parent } = node;
+  if (parent === fn) return false;
+  const isBefore = ts.isTryStatement(parent) && (node === parent.tryBlock || node === parent.catchClause);
+  if (isBefore && (parent.finallyBlock || node === parent.tryBlock)) return true;
+  return ts.isForOfStatement(parent) || hasWorkBehind(parent, fn);
 }
 
 type TailCall = ts.CallExpression | ts.TaggedTemplateExpression;

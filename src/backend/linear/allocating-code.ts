@@ -6,13 +6,13 @@
 import { someInstruction } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { CallGraph, mayReach } from "./call-graph.js";
+import { CallGraph, type FunctionSet, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
 export class AllocatingCode {
   readonly #types: DeclaredTypes;
   readonly #calls: CallGraph;
-  readonly #functions: ReadonlySet<number>;
+  readonly #functions: FunctionSet;
   readonly #tidy: ReadonlySet<number>;
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, tidy: ReadonlySet<number>) {

@@ -24,9 +24,11 @@ export function emitResolvedCall<S>(
   const target = resolver.resolveFunc(instr.target);
   const unitId = resolver.callTargetProfileUnit;
   const { binding } = instr.target;
-  const arity = unitId !== undefined && binding.kind === "intrinsic" ? closureMethodArity(binding.symbol) : undefined;
-  const profile = arity === 1 || (arity !== undefined && instr.prototypeMethod !== undefined);
   const sharedMethodArity = emitter.backend === "wasmgc" ? instr.sharedMethodArity : undefined;
+  const arity = binding.kind === "intrinsic" && unitId !== undefined ? closureMethodArity(binding.symbol) : undefined;
+  const profile =
+    unitId !== undefined &&
+    (arity === 1 || ((arity !== undefined || sharedMethodArity !== undefined) && instr.prototypeMethod !== undefined));
   if (Array.isArray(out) && (profile || sharedMethodArity !== undefined))
     (out as LoweredInstr[]).push({
       op: "call",

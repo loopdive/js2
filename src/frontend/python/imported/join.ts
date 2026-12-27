@@ -10,7 +10,6 @@ import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
-import { parsePython } from "../parser.js";
 import type { ImportedNames, Statement } from "../syntax.js";
 import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
 import type { BorderType, Entry } from "./entries.js";
@@ -27,6 +26,8 @@ export interface ImportedPython {
 }
 
 interface Module {
+  /** Absent for the program's entry. */
+  readonly name: string | undefined;
   readonly statements: readonly Statement[];
   /** The file that each statement imports from. */
   readonly imports: ReadonlyMap<ImportedNames, ImportedFile>;
@@ -34,13 +35,16 @@ interface Module {
 
 /**
  * Throws a `PythonCompileError` for a module the frontend refuses. `fileOf` finds what the module imports from other
- * files.
+ * files; `name` is what Python calls the module, unless it is the program's entry.
  */
-export function importedPython(source: string, fileOf: (statement: ImportedNames) => ImportedFile): ImportedPython {
-  const statements = parsePython(source);
+export function importedPython(
+  statements: readonly Statement[],
+  fileOf: (statement: ImportedNames) => ImportedFile,
+  name: string | undefined,
+): ImportedPython {
   const imports = new Map<ImportedNames, ImportedFile>();
   for (const statement of statements) if (statement.kind === "from") imports.set(statement, fileOf(statement));
-  const module = { statements, imports };
+  const module = { name, statements, imports };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.
   const { facade } = translated(module, placeholderHome(), placeholderOf);
@@ -55,20 +59,28 @@ interface Place extends Pick<IrFunction, "unitId" | "name" | "resultTypes" | "ex
   readonly params: readonly Pick<IrFunction["params"][number], "name" | "type">[];
 }
 
-function translated({ statements, imports }: Module, home: CodeHome, placeOf: (border: Entry | Exit) => Place) {
+/** `placeOf` answers undefined for an entry that the program does not reach. */
+function translated(
+  { name, statements, imports }: Module,
+  home: CodeHome,
+  placeOf: (border: Entry | Exit) => Place | undefined,
+) {
   const exits = new Exits();
   const foreign: ForeignCode = {
     definitionsOf: (statement) => imports.get(statement)!.definitions,
     lower: (signature, id) => {
       const exit = exits.add(signature);
-      return exitCaller(exit, placeOf(exit), id, home);
+      return exitCaller(exit, placeOf(exit)!, id, home);
     },
   };
-  const code = new PythonCode(statements, { ...home, foreign });
+  const code = new PythonCode(statements, { ...home, moduleName: name, foreign });
   code.exposeInstances();
   const start = code.translate();
   const { text, entries } = facadeOf(code, exits.all, [...imports.values()]);
-  const bodies = [...entries, startEntry(start)].map((entry) => entryBody(entry, placeOf(entry), code, home));
+  const bodies = [...entries, startEntry(start)].flatMap((entry) => {
+    const place = placeOf(entry);
+    return place ? [entryBody(entry, place, code, home)] : [];
+  });
   // The entries ask for functions of the prelude and for constructors.
   code.finish();
   return {
@@ -107,8 +119,10 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
   const sourceId = inventory.sources.find((source) => source.originalFileName === fileName)!.id;
   const units = inventory.terminalUnits.filter((unit) => unit.sourceId === sourceId);
   const functions = new Map(program.ir.functions.map((fn) => [fn.unitId, fn]));
-  const functionNamed = (name: string): IrFunction =>
-    functions.get(units.find((unit) => unit.displayName === name)!.id)!;
+  const functionNamed = (name: string): IrFunction | undefined => {
+    const unit = units.find(({ displayName }) => displayName === name);
+    return unit && functions.get(unit.id);
+  };
   const parentId = units.find(({ kind }) => kind === "module-init")!.id;
   const plan = program.startup.find((row) => row.sourceId === sourceId)!;
   const firstGlobal = 1 + Math.max(-1, ...plan.bindings.map((row) => row.declarationOrdinal));
@@ -119,7 +133,7 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
     derived.push({ ...origin, id, sourceId, terminalOwnerId: parentId });
     return id;
   };
-  const raiser = functionNamed(RAISE);
+  const raiser = functionNamed(RAISE)!;
   const home: CodeHome = {
     sourceId,
     start: { unitId: unitId(0), name: "python.<module>" },
