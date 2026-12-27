@@ -18,6 +18,7 @@ import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-la
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, TypeDef } from "../../../wasm/model/module-records.js";
@@ -80,7 +81,7 @@ function absenceWindow(body: NeutralInstr[], slots: NativeReceiverSlots) {
     saveProbe?.op !== "local.set" ||
     search?.op !== "block" ||
     search.blockType.kind !== "empty" ||
-    search.body.at(-1)?.op !== "br_if"
+    search.body.at(-1)?.op !== "loop"
   )
     return;
   const start = at - 2,
@@ -478,19 +479,7 @@ export function installSourceClosureCallProof(
     },
     eqz,
     ifEmpty([
-      ...slow.map(
-        (op): NeutralInstr =>
-          op.op === "br_if"
-            ? { ...op, depth: 1 }
-            : {
-                ...op,
-                ...(op.op === "block" && {
-                  body: op.body.map(
-                    (step): NeutralInstr => (step.op === "br_if" && step.depth === 1 ? { ...step, depth: 2 } : step),
-                  ),
-                }),
-              },
-      ),
+      ...oneBlockDeeper(slow),
       get(eligible),
       ifEmpty([get(bag), objectAs(typeIdx), n(1), { op: "record.set", type: typeIdx, field: fieldIdx }]),
     ]),

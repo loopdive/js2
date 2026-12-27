@@ -81,7 +81,7 @@ function duplicateSource(files: IrPathProgram["files"]): string | undefined {
 }
 
 /** What the caller asked for and this path does not have. */
-function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
+function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
@@ -92,17 +92,21 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
   if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
-  if (options.webgpu && !isWasiCommand(options)) reasons.push("'webgpu' for anything but a WASI command");
+  if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
+    reasons.push("'webgpu' for anything but a WASI command or a Python program");
+  }
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
 /**
- * The checker's errors in the sources `judged` names, as the legacy compiler grades them. A name that only the checker
- * misses is none: `setImmediate` is Node's, but here, and the `libraries` of a command bring `process` and WebGPU.
+ * TypeScript's errors in the sources `judged` names, those of types only with `checkTypes` (#9870), as the legacy
+ * compiler grades them. A name that only the checker misses is none: `setImmediate` is Node's, but here, and the
+ * `libraries` of a command bring `process` and WebGPU.
  */
 function checkerErrors(
-  { diagnostics, checker }: MultiTypedAST,
+  { diagnostics, syntacticDiagnostics, checker }: MultiTypedAST,
   judged: (source: ts.SourceFile) => boolean,
+  { checkTypes }: CompileOptions,
   libraries: CommandLibraries,
 ): CompileError[] {
   const { system, webgpu } = libraries;
@@ -110,7 +114,7 @@ function checkerErrors(
     missesLibraryName(GLOBAL_LIBRARIES, diagnostic) ||
     (system !== undefined && missesSystem(diagnostic)) ||
     (webgpu !== undefined && missesWebgpu(diagnostic));
-  return diagnostics
+  return (checkTypes ? diagnostics : syntacticDiagnostics)
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && judged(file))
     .filter((diagnostic) => !isServed(diagnostic))
     .map((diagnostic) => ({
@@ -129,9 +133,9 @@ const judgesLostTypes = ({ code, file }: CompileError): boolean =>
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
 
 /**
- * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: syntax and
- * types of each TypeScript source, syntax alone of a lone JavaScript text. JavaScript in a graph of files is tolerated:
- * a CommonJS file there may return at its top level.
+ * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: the syntax
+ * of each TypeScript source and of a lone JavaScript text, and with `checkTypes` (#9870) TypeScript's types. JavaScript
+ * in a graph of files is tolerated: a CommonJS file there may return at its top level.
  */
 function sourceErrors(
   ast: MultiTypedAST,
@@ -142,7 +146,7 @@ function sourceErrors(
   const judged = (source: ts.SourceFile): boolean =>
     isTypeScriptSource(source) || (isLoneText(program) && source === ast.entryFile);
   const fails = (source: ts.SourceFile): boolean =>
-    isTypeScriptSource(source)
+    options.checkTypes && isTypeScriptSource(source)
       ? sourceFailsCompileGates(source, ast, options)
       : sourceFailsToParse(source, ast, options);
   const sources = ast.sourceFiles.filter(judged);
@@ -150,20 +154,38 @@ function sourceErrors(
   const early = sources.flatMap((source) =>
     sourceEarlyErrors(source, options).map((error) => ({ ...error, file: source.fileName })),
   );
-  return [...checkerErrors(ast, judged, libraries), ...early];
+  return [...checkerErrors(ast, judged, options, libraries), ...early];
 }
 
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
+/**
+ * Errors that say nothing about the type of a value: an unknown name or module, a value used where it may be missing,
+ * a case that cannot match, a type used as a value.
+ */
+const NO_WRONG_TYPE = new Set([2304, 2307, 2531, 2532, 2533, 2571, 2580, 2678, 2693, 18046, 18047, 18048, 18049]);
+const isNoWrongType = ({ code }: ts.Diagnostic): boolean => NO_WRONG_TYPE.has(code) || (code >= 7000 && code < 8000);
+
+/** (#9870) Whether TypeScript finds a value of another type than a source declares: then a declared result is a guess. */
+const wrongTypes = ({ diagnostics }: MultiTypedAST): boolean =>
+  diagnostics.some(
+    (found) =>
+      found.category === ts.DiagnosticCategory.Error &&
+      found.file !== undefined &&
+      isTypeScriptSource(found.file) &&
+      !isNoWrongType(found),
+  );
+
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+  const { entryFile, checker, sourceFiles } = ast;
   const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
     ...target,
     localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
   }));
   if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
-  const mayAnswerOther = otherResults(checker, sourceFiles);
+  const mayAnswerOther = wrongTypes(ast) ? () => true : otherResults(checker, sourceFiles);
   return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
 
@@ -347,7 +369,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
     ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
   ];
   if (refused.length > 0) return failResult(refused);
-  const python = await withPythonModules({ ...provided, files });
+  const python = await withPythonModules({ ...provided, files }, options.webgpu ? "webgpu" : undefined);
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   if (python.withKernels) {
@@ -418,7 +440,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const image = isOther || usesHost ? undefined : imageFor(ast);
   const diagnostics = [
-    ...checkerErrors(ast, isTypeScriptSource, libraries).map(undefine),
+    ...checkerErrors(ast, isTypeScriptSource, options, libraries).map(undefine),
     ...lost.map((symbol) => ({
       ...entryRow(
         program.entry,

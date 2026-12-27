@@ -1168,6 +1168,8 @@ export function lowerIrFunctionBody<S, Slot>(
       case "buffer.value":
       case "buffer.get":
       case "buffer.set":
+      case "buffer.fill":
+      case "buffer.copy":
       case "buffer.matches":
         emitBufferInstr(instr, bodyContext, out);
         return;
