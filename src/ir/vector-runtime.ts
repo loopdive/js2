@@ -10,6 +10,5 @@ export {
   irTypedArrayNewSymbol,
   irVecNewSizedSymbol,
   irVecOperationSymbol,
-  parseIrVectorRuntimeElement,
 } from "./core/vector-runtime.js";
 export type { IrVectorOperation, IrVectorRuntimeElementKind } from "./core/vector-runtime.js";

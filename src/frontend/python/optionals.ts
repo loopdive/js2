@@ -32,6 +32,10 @@ export class OptionalType extends ReferenceType {
     return this.box.irType;
   }
 
+  override get inside(): readonly ValueType[] {
+    return [this.element];
+  }
+
   override get key(): string {
     return `${keyOf(this.element)} | ${this.nothing}`;
   }
