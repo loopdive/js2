@@ -7,14 +7,14 @@ import { CONSOLE_IMAGE, type LibraryImage } from "../compiler/library-image.js";
 import type { CompileError, CompileResult } from "../index.js";
 import { compiledLibrary } from "./compiled-library-store.js";
 
-/** What may ask the host for the time, or needs a library that the image lacks. */
-const NEEDS_MORE = new RegExp(`\\b(?:Date|Atomics|${[...LIBRARY_GLOBALS].join("|")})\\b`);
+/** What needs a library that the image lacks. */
+const NEEDS_MORE = new RegExp(`\\b(?:${[...LIBRARY_GLOBALS].join("|")})\\b`);
 
 /**
- * (#9263) The compile of a program with the compiled console library, where there is a library store and the program may
- * print objects. A module on a library is finished, so nothing connects it to its host: a program that may need one, by
- * the names it uses or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known
- * about it (`requiredPreparedUnsupportedCode`) hangs on that.
+ * (#9263) The compile of a program with the compiled console library, where there is a library store and the program
+ * may print objects. A program that needs more than that, by the names it uses or as `fitsNone` says, is compiled as
+ * ever. The result stays the object the compiler made: what is known about it (`requiredPreparedUnsupportedCode`) hangs
+ * on that.
  */
 export async function compileOnStoredImage(
   { sourceFiles, checker, entryFile }: MultiTypedAST,

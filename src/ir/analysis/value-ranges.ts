@@ -12,7 +12,6 @@
 //
 // Behind a branch, its condition bounds the slots that it compared.
 
-import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import {
   forEachNestedBuffer,
   type IrFunction,
@@ -38,23 +37,19 @@ import {
   type IntegerRange,
   type NumberRange,
 } from "./integer-range.js";
+import { rememberedByFunction } from "./function-answers.js";
 import { binaryRange, HOLDS, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
 import { numberChoiceOf } from "./number-choices.js";
 import { quotientOf, roundedQuotientOf, signedRemainderOf, type RoundedQuotient } from "./integer-divisions.js";
-import { slotSsaOf, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
+import { computeSlotSsa, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
 import type { SlotTest } from "./slot-tests.js";
 
 export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
 
-// Rewrites replace the function. Only its block definitions survive across passes, never the inferred ranges.
-const definitions = new WeakMap<IrFunction, IrDefinitions>();
-
 /** The instruction defining each value of a function, in the order in which they get their values. */
-export function definitionsOf(fn: IrFunction): IrDefinitions {
-  const cached = definitions.get(fn);
-  if (cached && !preparedValidationEnabled()) return cached;
+export const definitionsOf = rememberedByFunction((fn): IrDefinitions => {
   const defs = new Map<IrValueId, IrInstr>();
   const walk = (buffer: readonly IrInstr[]): void => {
     for (const instr of buffer) {
@@ -63,17 +58,10 @@ export function definitionsOf(fn: IrFunction): IrDefinitions {
     }
   };
   for (const { instrs } of fn.blocks) walk(instrs);
-  if (cached) {
-    const order = cached.keys();
-    if (
-      cached.size !== defs.size ||
-      [...defs].some(([id, instr]) => order.next().value !== id || cached.get(id) !== instr)
-    )
-      throw new Error(`value definitions: ${fn.name} changed in place`);
-  }
-  definitions.set(fn, defs);
   return defs;
-}
+});
+
+const testedSlotSsaOf = rememberedByFunction((fn) => computeSlotSsa(fn, definitionsOf(fn)));
 
 /** Where a slot gets a range of its own. */
 type SlotPlace = SlotMerge | SlotGuard;
@@ -110,7 +98,7 @@ export class IntegerRanges {
   ) {
     this.defs = definitionsOf(fn);
     this.parameters = new Map(fn.params.map(({ value }, index) => [value, index]));
-    this.reaching = slotSsaOf(fn, this.defs)?.reaching ?? new Map();
+    this.reaching = testedSlotSsaOf(fn)?.reaching ?? new Map();
     for (const [value, def] of this.defs) {
       this.addPlaces(this.reaching.get(value));
       this.steps.push(def);

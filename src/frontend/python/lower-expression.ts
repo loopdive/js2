@@ -71,7 +71,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   },
   name: (body, at) =>
     at.name === "__name__" && !body.isVariable(at.name)
-      ? { type: "str", id: body.builder.emitStringConst("__main__") }
+      ? { type: "str", id: body.builder.emitStringConst(body.module.moduleName) }
       : body.read(at.name, at),
   list: (body, at, expected) => {
     if (at.elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);

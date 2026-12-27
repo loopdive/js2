@@ -43,6 +43,9 @@ var $262 = {
   // read path `global: globalThis` used to serve — never bare-identifier
   // value reads, whose standalone lowering differs per builtin.
   //
+  // A host defines `$262` in each realm, so the copy's global object holds the
+  // new realm's: `other.$262.detachArrayBuffer(buffer)`.
+  //
   // (#6651 U1) The `Object` forward was held back after the 2026-08-23
   // PR #4794 merge_group park (js-host `dynamic-import/assignment-
   // expression/import-meta.js` lost its TypeError). Lane S1 re-measured
@@ -101,6 +104,7 @@ var $262 = {
       gc: $262.gc,
       detachArrayBuffer: $262.detachArrayBuffer,
     };
+    if (typeof __js2wasm_create_realm === "function") realmGlobal.$262 = realm;
     return realm;
   },
   evalScript: function (sourceText) {
