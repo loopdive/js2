@@ -9,6 +9,7 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import { callsOfProgram, reentryAmong, reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
+import { deadCode } from "../passes/dead-code.js";
 import { describeCalls } from "../passes/describe-calls.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
@@ -41,6 +42,7 @@ import { separateUsualTurns } from "../passes/usual-turns.js";
 import { type BuildLimits, buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
+import { type LinearLoopSteps, type TellLinearOnlyStep, tellLinearOnlyLoops } from "./linear-only-steps.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import { DerivedUnits } from "./derived-units.js";
 import { PreparedIrProgramInvariantError, type PreparedIrProgramProducerInput } from "./program.js";
@@ -70,6 +72,8 @@ interface Pipeline {
   readonly unboxesBooleans: boolean;
   readonly exported: ReadonlySet<string>;
   readonly inlineHeat?: PreparedCallHeat;
+  readonly linearLoopSteps: LinearLoopSteps;
+  readonly tellLinearOnlyStep?: TellLinearOnlyStep;
 }
 
 export function optimizePreparedIrProgramIr(
@@ -81,6 +85,7 @@ export function optimizePreparedIrProgramIr(
   inlineHeat?: PreparedCallHeat,
   /** Gives the private draft of the preparation the list that the stages work on, in the place of the input list. */
   adoptFunctions?: (functions: readonly IrFunction[]) => void,
+  tellLinearOnlyStep?: TellLinearOnlyStep,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
   const { backend, target, numberBoundary } = input.policy;
@@ -91,6 +96,10 @@ export function optimizePreparedIrProgramIr(
   const nativeBoolean = input.policy.booleanBoundary?.box === "native";
   const limits = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
+  const linearLoopSteps: LinearLoopSteps = {
+    widensLoops: limits.groupsIterations && standalone && controls.laneWidth !== "open",
+    searchesInRuns: true,
+  };
   const passes = functionPasses(
     {
       standalone,
@@ -98,8 +107,7 @@ export function optimizePreparedIrProgramIr(
       nativeBoolean,
       gvnMode,
       groupsIterations: limits.groupsIterations,
-      widensLoops: limits.groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
-      searchesInRuns: backend === "linear",
+      ...(backend === "linear" ? linearLoopSteps : { widensLoops: false, searchesInRuns: false }),
       bulkElements: limits.groupsIterations ? BULK_ELEMENTS[backend] : undefined,
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
@@ -109,11 +117,15 @@ export function optimizePreparedIrProgramIr(
     },
     { allocations, counters, finished: new WeakSet() },
   );
-  // New lists: the caller froze its own ones, but not yet what they hold.
+  // New lists: the caller froze its own ones, but not yet what they hold. Lowering makes a value where it is used, so one
+  // that only a dead value uses would be lost with its effects.
   if (!limits.optimizes)
     return finishOptimization(
       { ...input, derivedUnits: [...input.derivedUnits] },
-      withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(passes.validate) }),
+      withCheckedUnions({
+        ...input.ir,
+        functions: input.ir.functions.map((fn) => passes.validate(deadCode(fn, allocations))),
+      }),
       allocations,
       controls,
     );
@@ -134,6 +146,8 @@ export function optimizePreparedIrProgramIr(
     unboxesBooleans: input.policy.booleanBoundary?.unbox === "native",
     exported,
     inlineHeat,
+    linearLoopSteps,
+    tellLinearOnlyStep,
   };
   // (#9931) One list, in which every stage puts its functions in the place of those it got. A list for each stage would
   // hold all versions of the program until the last one is done, which was more than half of a large compile's memory.
@@ -281,14 +295,16 @@ function finishFunctions(
   reentryOfThem: ReturnType<typeof reentryAmong>,
   pipeline: Pipeline,
 ): void {
-  const { allocations, controls, limits, passes } = pipeline;
+  const { allocations, controls, limits, passes, linearLoopSteps, tellLinearOnlyStep } = pipeline;
   const { hygiene, cleanedAfter, unrolled, afterInlining, finished } = passes;
   const widened = (fn: IrFunction) => (controls.checkProofs ? fn : hygiene(widenIntegers(fn, ranges, cleanedAfter)));
   replaceEach(functions, (fn) => widened(unrolled(fn)));
   const reentryOf = specializeDirectCalls(functions, pipeline) ? reentryIn(functions) : reentryOfThem;
   replaceEach(functions, (fn) => {
     const leadsBack = reentryOf(fn);
-    const single = afterInlining(staticArrays(fn, leadsBack, allocations));
+    const flat = staticArrays(fn, leadsBack, allocations);
+    if (tellLinearOnlyStep) tellLinearOnlyLoops(flat, linearLoopSteps, tellLinearOnlyStep);
+    const single = afterInlining(flat);
     return finished(unfoldRecursion(single, limits.recursionLevels, leadsBack, allocations));
   });
 }

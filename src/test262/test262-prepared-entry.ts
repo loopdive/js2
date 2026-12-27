@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { LinearOnlyStep } from "../ir/prepared-program/linear-only-steps.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import { ConsoleAborts, consoleLibrary, holdsNodeLibrary } from "../compiler/console-library.js";
 import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
@@ -33,6 +34,7 @@ import { withDeferredModules } from "./deferred-modules.js";
 import { sloppyScriptOrError } from "../frontend/eval/script.js";
 import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { elideDeadCode } from "./prepared-dead-bindings.js";
+import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inlined-evals.js";
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
@@ -87,6 +89,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly backend?: "wasmgc" | "linear";
   /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  /** Candidate argument lists for dynamic Function calls in imported modules. */
+  readonly observedFunctionTexts?: readonly (readonly string[])[];
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
   readonly realmLibraries?: readonly RealmLibrarySupply[];
   /** (#9482) For a build whose size does not count: a program goes on one of them where it holds what the program needs. */
@@ -379,12 +383,19 @@ interface ResultRecord extends Partial<ProgramSpeed> {
   readonly unsupportedCode?: readonly UnsupportedCode[];
 }
 const results = new WeakMap<CompileResult, ResultRecord>();
-const linearResults = new WeakMap<CompileResult, CompileResult>();
+const linearResults = new WeakMap<
+  CompileResult,
+  { readonly linear: CompileResult; readonly lacks: ReadonlySet<LinearOnlyStep> }
+>();
 /**
  * (#9668) The program of `result`, compiled with `besideLinear`, for linear memory: what a compile with
- * `target: "linear"` answers. Undefined where such a compile could go another way, so it has to be made.
+ * `target: "linear"` and `laneWidth` answers. Undefined where such a compile goes another way, so it has to be made.
  */
-export const linearResult = (result: CompileResult): CompileResult | undefined => linearResults.get(result);
+export function linearResult(result: CompileResult, laneWidth: LaneWidth = 128): CompileResult | undefined {
+  const { linear, lacks } = linearResults.get(result) ?? {};
+  const isLacking = lacks && [...lacks].some((step) => !(step === "wide loops" && laneWidth === "open"));
+  return isLacking ? undefined : linear;
+}
 function current(result: CompileResult): ResultRecord | undefined {
   const record = results.get(result);
   if (!record) return undefined;
@@ -779,6 +790,7 @@ function planWithTexts(
           analyzedFiles[entryKey]!,
           isolatedEval,
           sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
+          options.observedFunctionTexts,
         ).filter(({ kind }) => kind === "function" || options.inferModuleStrictArguments !== true);
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
@@ -897,23 +909,23 @@ function withLibraryInScript(files: Record<string, string>, entryKey: string, so
 
 /**
  * The libraries that the program of `ast` may name. (#9390) One that the caller brings takes the place of the compiler's
- * own with the same globals, (#9594) also for a program that names only a member of that one. (#9753) A program that
+ * own with the same name or globals, (#9594) also for a program that names only a member of that one. (#9753) A program that
  * `makesOthers`, more realms, has the compiler's own instead of a compiled one, whose realm has no copies.
  */
-function suppliesOf(
-  { realmLibraries = [] }: Test262CompileOptions,
+export function suppliesOf(
+  { realmLibraries = [] }: Pick<Test262CompileOptions, "realmLibraries">,
   intl: SourceSupply,
   makesOthers: boolean,
 ): readonly RealmLibrarySupply[] {
   const own = [...GLOBAL_LIBRARIES, intl];
-  const hasGlobalOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
-    one.library.globals.some((name) => library.globals.includes(name));
+  const takesPlaceOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
+    one.library.name === library.name || one.library.globals.some((name) => library.globals.includes(name));
   const given = realmLibraries.filter(
-    (supply) => !makesOthers || supply.kind === "source" || !own.some((one) => hasGlobalOf(one, supply)),
+    (supply) => !makesOthers || supply.kind === "source" || !own.some((one) => takesPlaceOf(one, supply)),
   );
-  const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => hasGlobalOf(one, supply));
+  const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => takesPlaceOf(one, supply));
   const brought = given.map((supply) => {
-    const members = own.filter((one) => hasGlobalOf(one, supply)).flatMap(({ library }) => library.members);
+    const members = own.filter((one) => takesPlaceOf(one, supply)).flatMap(({ library }) => library.members);
     return { ...supply, library: { ...supply.library, members: [...supply.library.members, ...members] } };
   });
   // (#9549) Intl is the last: it writes methods of Temporal.
@@ -1135,7 +1147,7 @@ function presentAnalyzed(
   // What a compile does next, such as joining the console library, depends on these two.
   const linear = outcome.linearArtifacts;
   if (linear?.success && linear.startedWhileCompiling === result.startedWhileCompiling)
-    linearResults.set(result, withEvidence(linear, "linear", "linear"));
+    linearResults.set(result, { linear: withEvidence(linear, "linear", "linear"), lacks: outcome.linearLacks });
   return result;
 }
 

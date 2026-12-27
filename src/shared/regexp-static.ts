@@ -30,8 +30,7 @@ export function isValidRegExpLiteral(text: string): boolean {
 /**
  * The (pattern, flags) of a static construction, or undefined. `new RegExp()`
  * is the empty pattern. The `RegExp` it names must be the built-in
- * (`isUnshadowedLibBinding`); the selector and the builder pass the same
- * module-binding resolver's `isLibOnlyBinding`.
+ * (`isUnshadowedLibBinding`), as the lane answers it (`regExpPairOf`).
  */
 export function staticRegExpPair(
   expr: ts.Expression,
