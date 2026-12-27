@@ -58,11 +58,16 @@ globals and older objects can lead there, and the collector already knows how to
 `ofProgram` marks a function that was lowered from source, as it does a loop. That includes what the runtime has in
 JavaScript, such as the function behind `JSON.stringify`, so deep JSON frees memory, too.
 
-**When it collects:** the function has allocated 1 MB, and twice as much as the work costs. The work is to read what lies in
-front of its start, and to copy what is in use: twice what the last such function kept. What lies in front does not count
-when the function has allocated half of the addresses that are left, because then there would soon be no room for the
-copies. A limit for the heap, as loops have, was tried first. It let garbage of earlier calls in front of a function raise
-the limit again and again: one program needed 137 MB instead of 22.
+**When it collects:** the function has allocated 1 MB, and four times as much as the work costs. The work is to read what
+lies in front of its start, and to copy what is in use: twice what the last such function kept. What lies in front does not
+count when the function has allocated half of the addresses that are left, because then there would soon be no room for the
+copies.
+
+The functions that have ended since the last collection must have allocated as much as the work, too. In a chain of calls
+that allocate on the way down, all memory is there before the first one ends. Collecting on the way up only costs time.
+
+A limit for the heap, as loops have, was tried first. It let garbage of earlier calls in front of a function raise the limit
+again and again: one program needed 137 MB instead of 22.
 
 **Reused:** the collector, `strongComponents`, `CallGraph`, the exit code of #9205.
 
@@ -85,21 +90,24 @@ processes' medians, taken in turns.
 
 | Program | Memory, MB | Time, ms |
 |---|---|---|
-| `split`: halves a range, 200,000 leaves with small objects | 298 → 5.4 | 66 → 53 |
-| `fold`: the same, each call returns an object | 135 → 3.1 | 26 → 16 |
+| `split`: halves a range, 200,000 leaves with small objects | 298 → 5.4 | 66 → 51 |
+| `fold`: the same, each call returns an object | 135 → 3.1 | 27 → 16 |
 | `fix`: Towers of Hanoi with an array in each call | 81 → 3.5 | 25 → 18 |
-| `quick`: a quicksort that makes new arrays, 20 times | 183 → 99 | 88 → 99 |
-| `grow`: builds one tree of a million nodes, all in use | 228 → 190 | 77 → 80 |
-| `trees`: 1,000 calls in a chain, each leaves a tree behind | 410 → 342 | **94 → 159** |
-| `levels`: 400 calls in a chain, each holds a tree until it returns | 711 → 595 | **135 → 221** |
+| `quick`: a quicksort that makes new arrays, 20 times | 183 → 120 | 87 → 94 |
+| `grow`: builds one tree of a million nodes, all in use | 228 → 190 | 75 → 79 |
+| `trees`: 1,000 calls in a chain, each leaves a tree behind | 410 → 411 | 94 → 103 |
+| `levels`: 400 calls in a chain, each holds a tree until it returns | 711 → 711 | 144 → 145 |
 | Acorn parses itself | 16.1 → 16.1 | 21.8 → 20.0 (noise) |
 | Octane Splay, RayTrace, DeltaBlue | same | 9.3 → 9.5, 24.2 → 24.3, 8.6 → 8.6 |
 
+In Acorn and the Octane programs Richards, DeltaBlue, Splay, RayTrace, NavierStokes, Crypto and RegExp no recursive function
+allocates 1 MB in one call, so none of them collects at an end.
+
 **Where it gets worse:**
 
-- `trees` and `levels` make their garbage on the way down. It is collected on the way up, when nobody needs the room any
-  more. One run then reads and copies for nothing. The next run finds free memory.
-- Copies need room beside the originals. The first run of `levels` alone takes 593 MB instead of 356.
+- `quick`, `grow` and `trees` take 5 to 10 % longer: each end looks how much was allocated, and some collections find little.
+  The first version made `trees` and `levels` 1.6 to 1.7 times slower. The second condition of the rule repaired that.
+- Copies need room beside the originals.
 - Each recursive function that allocates has one more local. The greatest depth before the stack overflows: 9,032 → 8,642
   (returns an object), 5,957 → 5,664 (texts), 37,541 → 37,541 (nested arrays).
 - Modules on linear memory grow by 0.3 to 1 kB, Acorn by 2.2 kB (0.2 %).
@@ -108,9 +116,9 @@ processes' medians, taken in turns.
 
 - 11 new tests. At least one fails when nothing collects, when results are not moved, when free blocks of the time before are
   used again, when a region stays open that an exception left, and without mutual recursion.
-- No test fails without the parts that only save time or room: what the last function kept, how little room is left, and
-  the lower limit for loops after a collection. Without the first, `grow` took 190 ms.
-- 262 random recursive programs agree with JavaScript, and 513 that collected after every 64 bytes.
+- No test fails without the parts that only save time or room: what the last function kept, what the ended
+  ones allocated, how little room is left, and the lower limit for loops after a collection. Without the first, `grow` took 190 ms.
+- 438 random recursive programs agree with JavaScript, and 684 that collected after every 64 bytes.
 - The tests about linear memory, also with a collection at every end of a recursive function. One test fails in that mode:
   #9616 stops the program at each call, there also within the collector. A real stop cannot happen there, because the
   collector tests the stack before it begins. With its functions left out, that test passes.

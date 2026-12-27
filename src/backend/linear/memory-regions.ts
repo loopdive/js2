@@ -311,19 +311,17 @@ export class MemoryRegions {
   #endOfRecursion(types: readonly ValType[]): Instr {
     const results = types.map((type, index) => ({ type, read: get(index), write: set(index) }));
     const references = results.filter(({ type }) => this.#types.isReference(type));
-    const [start, allocated] = [types.length, types.length + 1];
+    const start = types.length;
     const kinds = types.map(
       (type) => (this.#types.isReference(type) ? "reference_" : "") + this.#types.carrier(type).kind,
     );
     const carriers = types.map((type) => this.#types.carrier(type));
     const body = (): Instr[] => [
-      ...this.#collector.isDueAtEnd(start, allocated),
+      ...this.#collector.isDueAtEnd(start),
       when(this.#endingAll(start, this.#collector.atEnd(start, references))),
       ...results.map(({ read }) => read),
     ];
-    return call(
-      this.#sink.helper(["__end_of_recursion", ...kinds].join("_"), [...carriers, I32], carriers, [I32], body),
-    );
+    return call(this.#sink.helper(["__end_of_recursion", ...kinds].join("_"), [...carriers, I32], carriers, [], body));
   }
   /**
    * `[patience] -> [limit, patience]`: the loop tries a region sooner than before. A collection comes in the place of one

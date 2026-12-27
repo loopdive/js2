@@ -64,7 +64,7 @@ describe("#10017 what a recursive call leaves behind", () => {
           (to - from === 1024 ? digest(chain, 30) : 0)) % 1000003;
       }
       function run(n) { return work(0, n, []); }`;
-    expect(await agree(source, [1, 1000, 65_536, 65_536])).toBeLessThan(12 * MEGABYTE);
+    expect(await agree(source, [1, 1000, 65_536, 65_536])).toBeLessThan(24 * MEGABYTE);
   });
 
   /** Each kind of result, and how the caller reads it after it has allocated something else. */

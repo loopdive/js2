@@ -84,6 +84,10 @@ const START = {
   loopLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.loop),
   /** So many bytes the last recursive function that collected had to keep. */
   kept: (): number => 0,
+  /** So many bytes were allocated since then by recursive functions that have ended. */
+  ended: (): number => 0,
+  /** Where the heap ended when the last of them ended. */
+  lastEnd: (): number => 0,
   /** Objects from this address on move. */
   from: (): number => 0,
   /** While objects move, a copy lies so many bytes behind its place. */
@@ -223,22 +227,38 @@ export class Collector {
    * `start`. What it has allocated has to pay for the work, or a function around it may collect more at once. The work is
    * to copy what is in use, perhaps as much as the last such function kept, and to read what lies in front of `start`. The
    * latter does not count when there would soon be no room for the copies.
+   *
+   * What the functions allocated that have ended has to pay for the work, too. Otherwise a chain of calls returns that all
+   * allocated before the last one ended, and probably nobody needs the memory any more.
    */
-  isDueAtEnd(start: number, allocated: number): Instr[] {
-    const reading = [i32(0), get(start), this.#read("base"), op("i32.sub")];
+  isDueAtEnd(start: number): Instr[] {
+    const { top } = this.#allocator;
+    const [allocated, from, work] = [1, 2, 3];
+    const [ended, lastEnd] = [this.#read("ended"), this.#read("lastEnd")];
     const hasLittleRoom = [get(allocated), ...this.#rest(2), op("i32.ge_u")];
-    const copying = [this.#read("kept"), i32(1), op("i32.shl")];
+    const body = (): Instr[] => [
+      ...[top, get(0), op("i32.sub"), set(allocated)],
+      // New is what lies behind the last end, or behind `start` when the last end was before or the heap has shrunk since.
+      ...[lastEnd, get(0), lastEnd, get(0), op("i32.sub"), get(allocated), op("i32.le_u"), op("select"), set(from)],
+      ...[ended, top, get(from), op("i32.sub"), op("i32.add"), this.#write("ended"), top, this.#write("lastEnd")],
+      ...[i32(0), get(0), this.#read("base"), op("i32.sub"), ...hasLittleRoom, op("select")],
+      ...[this.#read("kept"), i32(1), op("i32.shl"), op("i32.add"), set(work)],
+      ...[get(allocated), i32(2), op("i32.shr_u"), get(work), op("i32.ge_u")],
+      ...[ended, get(work), op("i32.ge_u"), op("i32.and")],
+    ];
+    const isDue = call(this.#sink.helper("__collect_is_due_at_end", [I32], [I32], [I32, I32, I32], body));
     return [
-      ...[this.#allocator.top, get(start), op("i32.sub"), tee(allocated)],
-      ...[i32(1), op("i32.shr_u"), ...reading, ...hasLittleRoom, op("select"), ...copying, op("i32.add")],
-      ...[op("i32.ge_u"), get(allocated), i32(LEAST_GROWTH.loop), op("i32.ge_u"), op("i32.and")],
+      ...[top, get(start), op("i32.sub"), i32(LEAST_GROWTH.loop), op("i32.ge_u")],
+      when([get(start), isDue], [i32(0)], I32),
     ];
   }
   /** `[] -> []`: collects what such a function has allocated. `results` are its variables that are read again. */
   atEnd(start: number, results: readonly Variable[]): Instr[] {
+    const { top } = this.#allocator;
     return [
       ...this.#move([get(start)], results),
-      ...[this.#allocator.top, get(start), op("i32.sub"), this.#write("kept")],
+      ...[top, get(start), op("i32.sub"), this.#write("kept")],
+      ...[i32(0), this.#write("ended"), top, this.#write("lastEnd")],
       this.lowerLoopLimit(),
     ];
   }
