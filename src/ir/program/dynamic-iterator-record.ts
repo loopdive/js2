@@ -20,6 +20,7 @@
  *
  * A built-in that consumes an iterable holds its whole loop (`overIterable`, `dynamic-iterated-values.ts`), over the same record.
  */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { getIndex } from "./dynamic-index-operations.js";
@@ -38,11 +39,12 @@ import {
   type RecordRead,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { recordIn } from "./dynamic-iterator-pair.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { SHARED_ITERATION, WHAT } from "./dynamic-shared-iteration.js";
 import { I32, byCode, i32Const, type Arm, type CodeTest } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
+import { crossesRealms, holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { sharedCall } from "./shared-function-family.js";
 
@@ -162,12 +164,30 @@ export function openRecord(
   result: IrValueId,
 ): IrInstr[] {
   // Written out, the loop over a short array literal is an eighth faster, for 3.5 KB more at the site.
-  if (!sharesProtocol(b) || b.kinds.kindsOf(iterable).length === 1)
-    return getIterator(b, instr, iterable, what, opened, result);
-  const answer = b.fresh();
-  return [
-    sharedCall(instr, SHARED_ITERATION.helperOf("open"), [iterable], answer, CARRIER),
-    ...openedAs(b, instr, answer, opened)(result),
+  const specified: Arm =
+    !sharesProtocol(b) || b.kinds.kindsOf(iterable).length === 1
+      ? (r) => getIterator(b, instr, iterable, what, opened, r)
+      : (r) => {
+          const answer = b.fresh();
+          return [
+            sharedCall(instr, SHARED_ITERATION.helperOf("open"), [iterable], answer, CARRIER),
+            ...openedAs(b, instr, answer, opened)(r),
+          ];
+        };
+  return unlessByIndices(b, iterable, opened("array"), specified)(result);
+}
+
+/**
+ * (#10062) `byIndices` where the realm knows at once that iterating `iterable` walks an array, else `specified`. (#8781) The
+ * copies of a function for further realms would share what the test keeps.
+ */
+function unlessByIndices(b: ObjectStaticBuilders, iterable: IrValueId, byIndices: Arm, specified: Arm): Arm {
+  const mayWalk = holdsFamily(b.program, "array") && b.kinds.kindsOf(iterable).includes("object");
+  if (!mayWalk || crossesRealms(b.program) || forcesMiss()) return specified;
+  const known = b.fresh();
+  return (r) => [
+    realmCall("js.object.iterates-by-indices", [iterable], known),
+    b.branch(known, byIndices, specified, r, CARRIER),
   ];
 }
 
