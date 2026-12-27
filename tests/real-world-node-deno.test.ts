@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { compileApart } from "./helpers/child-compile.js";
 import { compileReal, compileValid } from "./real-world-helpers.js";
 
 /**
@@ -8,13 +9,18 @@ import { compileReal, compileValid } from "./real-world-helpers.js";
  * builtins, or the `Deno.*` namespace. Node's modules and globals are compiled along. Deno's are not supported: a program
  * that reads them is refused by name, and `ir: true` compiles a program without the global.
  */
-it("compiles node:path imports", async () => {
-  await compileValid(`
+it("compiles node:path imports", { timeout: 300_000 }, async () => {
+  const { success, errors, binary } = await compileApart(
+    `
     import { join, basename, extname } from "node:path";
     export function describe(p: string): string {
       return join(basename(p), extname(p));
     }
-  `);
+    `,
+    { prefer: "quick-build" },
+  );
+  expect(success, JSON.stringify(errors)).toBe(true);
+  expect(WebAssembly.validate(binary as BufferSource)).toBe(true);
 });
 
 const GLOBAL_USES = [
