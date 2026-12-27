@@ -7,7 +7,7 @@ import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
 import { globalVariableSlots } from "./global-variable-slots.js";
-import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots, type RecordField } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -96,7 +96,7 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
-  OWN_VALUE_ELEMENTS,
+  OWN_ELEMENTS,
   arrayReadSlots,
   fillNativeIndexKeys,
   fillNativeRealmArrays,
@@ -1242,7 +1242,10 @@ export function requireCompletedNativeRuntimeSlots(
       : undefined;
   const initFunctions = intrinsicIndices(functionInitializers);
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
-  const ownElements = k && nativeSourceObjectHelper(tx, k.sourceObjects, OWN_VALUE_ELEMENTS);
+  const ownElements = (listed: RecordField) => {
+    const helper = k && nativeSourceObjectHelper(tx, k.sourceObjects, OWN_ELEMENTS[listed]);
+    return helper && tx.physicalIndex(helper);
+  };
   const records =
     create !== undefined && set !== undefined && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
@@ -1261,7 +1264,7 @@ export function requireCompletedNativeRuntimeSlots(
           copyFour: intrinsicIndex("js.object.try-copy-four-own-data"),
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
-          ownElements: ownElements && tx.physicalIndex(ownElements),
+          ownElements: { keys: ownElements("keys"), values: ownElements("values") },
           set,
           define: element,
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),

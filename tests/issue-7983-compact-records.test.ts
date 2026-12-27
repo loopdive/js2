@@ -669,6 +669,8 @@ it("keeps live values and enumeration order through profiled reads and materiali
       total += read(item);
     }
     note(total); note(alias.f); note(mixed(item)); keys(alias);
+    // Unlike the list of the keys, this one builds the property table.
+    note(Object.getOwnPropertyNames(alias).length);
     item.amount = 91; note(mixed(alias)); keys(item);
     Object.defineProperty(alias, "amount", { get: function() { return 73; } });
     note(mixed(item));
