@@ -8,6 +8,7 @@ import { type WrapperNames, wrapperNames } from "../cjs-wrapper-names.js";
 import { resolvesToSourceBinding } from "../ir/analysis/ast-scope.js";
 import { importSpecifier } from "../resolve/module-specifiers.js";
 import { ts } from "../ts-api.js";
+import { transpileModule } from "../type-checker.js";
 import type { PackageFile, PackageFiles } from "./package-files.js";
 
 /** What another package or a module of Node gives. */
@@ -57,7 +58,7 @@ function withoutTypes(fileName: string, text: string): string {
   const isCommonJs = /\bimport\s+\w+\s*=\s*require\b|^\s*export\s*=/m.test(text);
   const module = isCommonJs ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
   const compilerOptions: ts.CompilerOptions = { module, target: ts.ScriptTarget.ESNext, jsx: ts.JsxEmit.React };
-  const { outputText, diagnostics } = ts.transpileModule(text, { fileName, compilerOptions, reportDiagnostics: true });
+  const { outputText, diagnostics } = transpileModule(text, { fileName, compilerOptions, reportDiagnostics: true });
   // Of a file with an error, the text as it stands has one too.
   return diagnostics?.length ? text : outputText;
 }
