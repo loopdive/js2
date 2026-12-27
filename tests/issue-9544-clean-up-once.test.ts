@@ -111,9 +111,9 @@ describe("clean-up rounds", () => {
     const fn = functionOf({ instrs: [number(2, 6), times(3, 0, 1), times(4, 3, 2)], terminator: returns(4) });
     // The product `p * q` is the constant, as a number stored and read again is.
     const reuseValues = (packed: PackedFunction): boolean => {
-      const last = packed.blocks[0]!.first + 2;
+      const last = packed.blockFirst[0]! + 2;
       return packed.flagsOf(last) & Part.isFoldable
-        ? renameOperands(packed, packed.uses.at[last]!, 1, new Map([[3, 2]]))
+        ? renameOperands(packed, packed.uses[last]!, 1, new Map([[3, 2]]))
         : false;
     };
     expect(cleanUp(fn, { reuseValues }).blocks[0]!.instrs).toMatchObject([

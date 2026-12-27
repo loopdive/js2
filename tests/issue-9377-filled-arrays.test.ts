@@ -37,6 +37,10 @@ describeVectorPrograms(
       `const m = n | 0, d = new Array(m).fill(3).map((x, i) => i).slice(-2); for (let i = 0; i < d.length; i++) d[i] += i; ${TELL}`,
       "6",
     ),
+    "the chosen elements of one, stored into as far as the whole": calls(
+      `const m = n | 0, d = new Array(m).fill(1).filter((x, i) => i > 3); for (let i = 0; i < m; i++) d[i] = i; ${TELL}`,
+      "6",
+    ),
     "one as long as another one": calls(
       `const a = new Array(n).fill(3), d = new Array(a.length + 1).fill(0); for (let i = 0; i < a.length; i++) d[i + 1] = d[i] + a[i]; ${TELL}`,
       "6",
@@ -88,10 +92,6 @@ describeVectorPrograms(
     ),
     "a part of one, read as far as the whole": calls(
       `const m = n | 0, d = new Array(m).fill(4).slice(2); for (let i = 0; i < m; i++) if (d[i] === undefined) return i; return -1;`,
-      "6",
-    ),
-    "the chosen elements of one, stored into as far as the whole": calls(
-      `const m = n | 0, d = new Array(m).fill(1).filter((x, i) => i > 3); for (let i = 0; i < m; i++) d[i] = i; ${TELL}`,
       "6",
     ),
     "one filled with strings afterwards": calls(

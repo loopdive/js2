@@ -4,17 +4,18 @@
  * program binds. A call of one is a helper call of the same name, which the dynamic-value legalization writes.
  */
 import type { IrFunctionBuilder } from "../builder.js";
-import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { emitUnsupportedValue } from "../dynamic/unsupported-value.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
-import { UNKNOWN_REALM_CODE } from "../program/dynamic-realm-code.js";
+import { FUNCTION_PARENT, INVALID_REALM_CODE, UNKNOWN_REALM_CODE } from "../program/dynamic-realm-code.js";
 import { HAS_SLOT_ENTRY, SLOT_ENTRY, slotHelper } from "../program/dynamic-internal-slots.js";
 import { RUN_JOBS_ENTRY } from "../program/dynamic-promise-jobs.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import { lowerCreateRealmCall } from "../realm/realm-entry.js";
+import { throwRealmError } from "../realm/realm-intrinsics.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
@@ -65,6 +66,14 @@ const internalSlot =
     return builder.emitBox(answer(irBool()), irDynamic(JS_TAG_IDS.Boolean));
   };
 
+/** (#9773) [[GetPrototypeOf]] of its argument, whatever the program does to `Object`. */
+const functionParent: Entry = ({ arguments: args }, builder, operand) =>
+  builder.emitCall(
+    irIntrinsicFuncRef("js.object.get-prototype-of"),
+    [firstOperand(args, builder, operand)],
+    irDynamic(),
+  )!;
+
 const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [DETACH_ARRAY_BUFFER_ENTRY, detachArrayBuffer],
   [RUN_JOBS_ENTRY, runJobs],
@@ -72,6 +81,8 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
   [CREATE_REALM_ENTRY, lowerCreateRealmCall],
   [UNKNOWN_REALM_CODE, (_, builder) => emitUnsupportedValue(builder)],
+  [INVALID_REALM_CODE, (_, builder) => throwRealmError("%SyntaxError%", "Invalid text of dynamic code", builder)],
+  [FUNCTION_PARENT, functionParent],
   ...[...Object.values(AGENT_ENTRIES), TRACK_REJECTIONS_ENTRY, ASYNC_CONTEXT_ENTRY, EMULATES_UNDEFINED_ENTRY].map(
     (name) => [name, hostEntry(name)] as const,
   ),

@@ -41,7 +41,8 @@ export function optimizedFunction(named: Uint8Array, name: string): string {
   return text.map((line) => line.replace(/^ /, "")).join("\n");
 }
 
-const median = (values: number[]): number => values.sort((a, b) => a - b)[values.length >> 1]!;
+/** Sorts `values`. */
+export const median = (values: number[]): number => values.sort((a, b) => a - b)[values.length >> 1]!;
 
 /** The median times of each build. `script` prints those of the build it is given, in a process of its own. */
 export function measureBuilds(script: string, builds: readonly string[], ...args: readonly string[]) {

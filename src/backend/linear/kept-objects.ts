@@ -11,7 +11,7 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
-import type { CallGraph } from "./call-graph.js";
+import type { CallGraph, FunctionSet } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
 /** An instruction that puts references somewhere. */
@@ -33,7 +33,7 @@ export function keepsObjects(
   const changesOld = new Set(types.objects().filter((into) => old.some((type) => types.isSubtype(type, into))));
   const stays = ({ into, creates }: Store): boolean => into === undefined || (!creates && changesOld.has(into));
   const reaching = calls.reaching(stores.flatMap((each, index) => (each.some(stays) ? [index] : [])));
-  const reachedBy = (functions: ReadonlySet<number>, exports: typeof program.exports): boolean =>
+  const reachedBy = (functions: FunctionSet, exports: typeof program.exports): boolean =>
     exports.some(({ desc }) => desc.kind === "func" && functions.has(physicalFunctionIndex(program, desc.index)));
   // Where no call throws, nothing calls the readers of what one threw.
   const calledOnly = program.exports.filter(({ name }) => !readsThrownValue(name));

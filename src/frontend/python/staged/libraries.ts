@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The libraries that evaluated programs can import. */
 import { NUMPY } from "./numpy/library.js";
-import { FORMATTING } from "./standard/formats.js";
 import { STANDARD } from "./standard/library.js";
 import { TORCH } from "./torch/library.js";
 
@@ -14,7 +13,7 @@ export interface StagedLibrary {
   readonly webgpuKernels?: string;
 }
 
-const LIBRARIES: readonly StagedLibrary[] = [STANDARD, FORMATTING, NUMPY, TORCH];
+const LIBRARIES: readonly StagedLibrary[] = [STANDARD, NUMPY, TORCH];
 
 /** The library that has the module `name`. */
 export const libraryWith = (name: string): StagedLibrary | undefined =>

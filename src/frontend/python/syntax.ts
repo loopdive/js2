@@ -8,7 +8,11 @@ import type { PythonPosition } from "./diagnostics.js";
 export type NumberOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@";
 export type BitOperator = "|" | "^" | "&" | "<<" | ">>";
 export type ArithmeticOperator = NumberOperator | BitOperator;
-export type NumberComparison = "==" | "!=" | "<" | "<=" | ">" | ">=";
+export type OrderComparison = "<" | "<=" | ">" | ">=";
+export type NumberComparison = OrderComparison | "==" | "!=";
+export const isShift = (op: ArithmeticOperator): op is "<<" | ">>" => op === "<<" || op === ">>";
+export const isBitOperator = (op: ArithmeticOperator): op is BitOperator =>
+  op === "|" || op === "^" || op === "&" || isShift(op);
 export type ComparisonOperator = NumberComparison | "is" | "is not" | "in" | "not in";
 
 export interface Node {
@@ -26,13 +30,16 @@ export type Expression = Node &
     | { readonly kind: "ellipsis" }
     | { readonly kind: "list"; readonly elements: readonly Expression[] }
     | { readonly kind: "tuple"; readonly elements: readonly Expression[] }
-    | { readonly kind: "set"; readonly elements: readonly Expression[] }
     /** An entry without a key is `**value`. */
+    | {
+        readonly kind: "set";
+        readonly elements: readonly Expression[];
+        /** Only a loop sees it. */
+        readonly isIterated?: boolean;
+      }
     | { readonly kind: "dict"; readonly entries: readonly DictEntry[] }
     /** `(name := value)` */
     | { readonly kind: "named"; readonly target: ExpressionOf<"name">; readonly value: Expression }
-    /** `yield value` and `yield from value`. */
-    | { readonly kind: "yield"; readonly isFrom: boolean; readonly value: Expression }
     /** `*value` among the elements of a list or the arguments of a call. */
     | { readonly kind: "starred"; readonly value: Expression }
     | {
@@ -49,6 +56,8 @@ export type Expression = Node &
         readonly element: Expression;
         readonly clauses: readonly ComprehensionClause[];
       }
+    /** Without a value it gives None; `isFrom`: all that `value` gives. */
+    | { readonly kind: "yield"; readonly value: Expression | undefined; readonly isFrom: boolean }
     | { readonly kind: "lambda"; readonly parameters: readonly Parameter[]; readonly body: Expression }
     /** `{value!r:spec}` in an f-string, with a conversion or a format. */
     | {
@@ -130,8 +139,15 @@ export type Annotation = Node &
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "none" }
     | { readonly kind: "list"; readonly element: Annotation }
+    | { readonly kind: "tuple"; readonly elements: readonly Annotation[] }
+    /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
+    | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
+    | { readonly kind: "set"; readonly name: "set" | "frozenset"; readonly element: Annotation }
+    | { readonly kind: "dict"; readonly key: Annotation; readonly value: Annotation }
     /** `X | None` */
     | { readonly kind: "optional"; readonly type: Annotation }
+    /** `X | Y` */
+    | { readonly kind: "union"; readonly types: readonly Annotation[] }
     /** `"X"`, which Python does not evaluate. */
     | { readonly kind: "quoted"; readonly type: Annotation }
     /** Any other expression. `detail`: why the typed translation refuses it. */
@@ -171,6 +187,8 @@ export interface FunctionDefinition extends Node {
   readonly returns: Annotation | undefined;
   readonly decorators?: readonly Expression[];
   readonly body: readonly Statement[];
+  /** There is a `yield` in its code. */
+  readonly isGenerator?: boolean;
 }
 
 export interface ClassDefinition extends Node {
@@ -191,12 +209,13 @@ export type Definition = FunctionDefinition | ClassDefinition;
 
 /** `except type as name:` */
 export interface Handler extends Node {
+  /** One exception or a tuple; without it, every one. */
   readonly type: Expression | undefined;
   readonly name: string | undefined;
   readonly body: readonly Statement[];
 }
 
-/** `from module import name as local` */
+/** `from module import name as local`; all names are the one name `*`. */
 export interface ImportedNames extends Node {
   readonly kind: "from";
   /** With the dots in front. */
@@ -249,8 +268,10 @@ export type Statement =
         | { readonly kind: "return"; readonly value: Expression | undefined }
         | {
             readonly kind: "raise";
-            /** Without one, the exception that is being handled. */
+            /** Without it, the exception that the `except` around it handles. */
             readonly error: Expression | undefined;
+            /** `raise error from cause` */
+            readonly cause?: Expression;
             /** Any exception, with its text as the whole message: `KeyError` would quote it. */
             readonly isWhole?: boolean;
           }

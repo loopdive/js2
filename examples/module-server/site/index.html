@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>TypeScript without a bundler</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
+      pre { padding: 1rem; border: 1px solid #8886; border-radius: 6px; overflow-x: auto; }
+      dt { font-weight: 600; }
+      dd { margin: 0 0 0.5rem; }
+    </style>
+  </head>
+  <body>
+    <h1>TypeScript without a bundler</h1>
+    <p>
+      This page imports <a href="/app/app.ts">/app/app.ts</a> as it is written. The server follows its imports, checks
+      each package against <a href="/app/modules.json">modules.json</a> and compiles all files together to one
+      WebAssembly module that imports nothing.
+    </p>
+    <pre><code>import { receipt } from "/m/<span id="origin"></span>/app/app.ts";</code></pre>
+    <h2>What <code>receipt</code> gives</h2>
+    <pre id="result">Loading …</pre>
+    <dl>
+      <dt>Loaded in</dt>
+      <dd id="time">…</dd>
+      <dt>Build</dt>
+      <dd id="build">…</dd>
+    </dl>
+    <p>Reload the page: the first visit starts the optimized build, and later visits get it from the store.</p>
+    <script type="module">
+      const show = (id, text) => (document.getElementById(id).textContent = text);
+      show("origin", location.origin);
+      const url = `/m/${location.origin}/app/app.ts`;
+      const began = performance.now();
+      try {
+        const { receipt } = await import(url);
+        show("time", `${Math.round(performance.now() - began)} ms`);
+        const items = [
+          { name: "Espresso", price: 240, count: 2 },
+          { name: "Espresso machine", price: 129900, count: 1 },
+        ];
+        show("result", receipt(items));
+        const { headers } = await fetch(url);
+        show("build", `now in the store: ${headers.get("x-js2-build")}`);
+      } catch (error) {
+        show("result", error.message);
+      }
+    </script>
+  </body>
+</html>
