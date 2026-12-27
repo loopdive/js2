@@ -110,6 +110,11 @@ export class Outside {
     this.flow.growth.count++;
   }
 
+  /** Whether code that the file does not show can get the object. */
+  has(object: AbstractObject): boolean {
+    return this.#handedOut.has(object);
+  }
+
   /** Code that gets an object may read and write its properties, which runs the accessors. */
   touch(values: Known): void {
     for (const object of objectsOf(values))

@@ -19,6 +19,7 @@ import {
   arithmetic,
   BOOLEAN,
   From,
+  isNothing,
   join,
   type Known,
   logical,
@@ -299,9 +300,22 @@ export class Evaluation {
     }
   }
 
+  /**
+   * (#9999) What decides in a compiled program: only that a name has no declaration, as `process` in `typeof process`.
+   * Without an audit, a value can lack a type that it may have: all symbols are one key.
+   */
+  readonly #absentName = (node: ts.Expression): Known => {
+    const isAbsent =
+      api.isIdentifier(node) &&
+      isNothing(this.valueOf(node)) &&
+      this.symbolOf(node) === undefined &&
+      !this.names.isDeclaredSomewhere(node.text);
+    return isAbsent ? UNDEFINED : open("value of a condition", node);
+  };
+
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return this.flow.audit && decided(condition, this.valueOf);
+    return decided(condition, this.flow.audit ? this.valueOf : this.#absentName);
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
