@@ -1342,9 +1342,15 @@ goes through §8, not through a workflow edit.
 
 `quality-lane (speed)` compiles six Octane programs and Acorn (WasmGC and linear memory) with the compiler of the
 commit a queue entry is built on and with the entry's own, and times both builds in turns on the same runner
-(`benchmarks/speed-guard/`). It fails when a program takes 1.25 times as long or no longer runs. Only entries that
+(`benchmarks/speed-guard/`). It fails when a program takes more than 1.25 times as long or no longer runs. Only entries that
 change `src/` are measured. It runs in the queue, not on main. A timed call has to contain several garbage collections
 (#9914), so keep `CALL_MS` far above the 25 ms that one takes in Splay.
+
+Every selected name gets a row. The timed count includes regressions. Equal bytes establish unchanged output
+without a timing. A loss accepted by name is still counted as regressed or broken. A missing source, failing base
+or invalid timing stays unavailable after retries. Partial coverage raises a warning and all available comparisons
+still count. If no timing or byte comparison survives and an input is unavailable, the lane exits 2 (incomplete).
+An unaccepted loss always takes priority and exits 1. Empty or unknown names in `--only` are errors.
 
 - Reproduce: `pnpm run check:speed --base <commit> [--only richards,acorn-linear]`.
 - Accept a loss in the PR's own issue file, by program and with a reason:
