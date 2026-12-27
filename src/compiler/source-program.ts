@@ -7,6 +7,7 @@ import { prepareTypedIrProgram } from "../ir/prepared-program/program-prepare-ir
 import type { WasmModule } from "../ir/types.js";
 import { pagesOf } from "../backend/linear/memory-image.js";
 import { resolveCompileTargetProfile } from "../target-profile.js";
+import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { preparedBackendOptions } from "./ir-program-presentation.js";
 import { IrProgramDriverInvariantError } from "./ir-program-result.js";
@@ -38,5 +39,5 @@ export function compileSourceProgram(
   widenNonDefaultableTypes(module);
   if (memorySize !== undefined) module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
   const profile = resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "standalone" });
-  return lowerPreparedProgram(module, profile, { hostServices: true }).module;
+  return gcProgram(lowerPreparedProgram(module, profile, { hostServices: true }).module);
 }

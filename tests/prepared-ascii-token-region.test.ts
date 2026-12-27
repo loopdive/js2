@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { lastEmitted } from "./helpers/emitted-module.js";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { compileFixture, regionPlans, scanner } from "./helpers/prepared-ascii-scanner.js";
@@ -685,7 +686,7 @@ it("uses the native string offset for flat inputs and materializes only non-flat
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(emit.mock.calls.at(-1)?.[0]);
+    const mod = structuredClone(lastEmitted(emit));
     if (!mod) throw new Error("Missing compiled module");
     const flatten = mod.functions.findIndex(({ name }) => name === "__str_flatten");
     const dispatch = mod.functions.find(({ name }) => name.includes("source-objects:js.object.try-ascii-token-region"));

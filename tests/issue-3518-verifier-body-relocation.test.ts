@@ -402,7 +402,6 @@ type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
 type Must<T extends true> = T;
 type Errors = Must<Same<oldV.IrVerifyError, newV.IrVerifyError>>;
 type Options = Must<Same<oldV.IrVerificationOptions, newV.IrVerificationOptions>>;
-type Status = Must<Same<oldV.TypeRuleStatus, newV.TypeRuleStatus>>;
 type AllocErrors = Must<Same<oldA.AllocVerifyError, newA.AllocVerifyError>>;
 const verifyOld: typeof oldV.verifyIrFunction = newV.verifyIrFunction;
 const verifyNew: typeof newV.verifyIrFunction = oldV.verifyIrFunction;

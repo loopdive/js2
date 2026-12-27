@@ -423,6 +423,8 @@ export interface AnalyzeOptions {
    * the user already declares `process`, so it never creates a dup-identifier error.
    */
   emulateNode?: boolean;
+  /** (#10162) Check decorators as TypeScript's older ones. */
+  experimentalDecorators?: boolean;
   /**
    * Host environment scoping the AMBIENT global surface (#2528/#2645), unified
    * under `--target {web,node,deno}` (#2736; `--platform` is a deprecated
@@ -1221,6 +1223,7 @@ export function analyzeMultiSource(
     strict: true,
     noImplicitAny: false,
     noEmit: true,
+    ...(analyzeOptions?.experimentalDecorators ? { experimentalDecorators: true } : {}),
     // Enable JSX parsing when any input file is .tsx/.jsx (#1531).
     ...(hasJsxFile ? { jsx: ts.JsxEmit.ReactJSX } : {}),
   };

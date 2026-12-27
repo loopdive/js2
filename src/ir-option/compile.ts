@@ -7,6 +7,7 @@
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
+import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
@@ -451,6 +452,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       skipSemanticDiagnostics: options.skipSemanticDiagnostics || (options.checkTypes ? "of-javascript" : true),
       platform: options.platform,
       emulateNode: options.emulateNode,
+      experimentalDecorators: options.experimentalDecorators,
     },
     program.resolutions,
   );
@@ -460,9 +462,15 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   };
   const refusal = sourceErrors(ast, program, options, libraries);
   if (refusal) return failResult(refusal.map(undefine));
-  const stores = planFixedWidthTypes(ast.checker, ast.sourceFiles.filter(isTypeScriptSource));
-  if (stores.refusals.length > 0)
-    return failResult(stores.refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
+  const typed = ast.sourceFiles.filter(isTypeScriptSource);
+  const stores = planFixedWidthTypes(ast.checker, typed);
+  const olderDecorators = options.experimentalDecorators === true;
+  const refusals = [
+    ...stores.refusals,
+    ...(olderDecorators ? misplacedDecorators(typed) : olderDecoratorErrors(ast.checker, typed)),
+  ];
+  if (refusals.length > 0)
+    return failResult(refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);
@@ -487,7 +495,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     at: lack.at!,
     message: unsupportedInPackage(lack.what, packageOf(lack)!),
   }));
-  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
+  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, {
+    resolutions: program.resolutions,
+    olderDecorators,
+  });
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
   if (webgpu) joinWebgpu(javaScript, webgpu);

@@ -47,6 +47,7 @@ function hintedReadSteps(
   const occupiedKey = firstLocal + 4;
   const occupiedHash = firstLocal + 5;
   const probe = firstLocal + 6;
+  const parentOf = firstLocal + 7;
   const miss: NeutralInstr = { op: "br_if", depth: 0 };
   const mask = (): NeutralInstr[] => [get(map), { op: "sequence.length" }, n(1), { op: "i32.sub" }];
   const objectField = (fieldIdx: number): NeutralInstr[] => [
@@ -92,11 +93,19 @@ function hintedReadSteps(
           },
           miss,
         ];
-  const rejectIdentityOnly = (): NeutralInstr[] => [
+  const isIdentityOnly = (): NeutralInstr[] => [
     ...objectField(OBJECT_FIELD.flags),
     n(BUILTIN_IDENTITY_ONLY_FLAG),
     { op: "i32.and" },
-    miss,
+  ];
+  /** `holder` is the value whose properties the object in `base` holds: a function, whose bag that is, or the object. */
+  const rejectIdentityOnly = (
+    holder: readonly NeutralInstr[] = [get(base), { op: "value.from_object" }],
+  ): NeutralInstr[] => [
+    ...isIdentityOnly(),
+    ...(d.heldInPartMiss === undefined
+      ? [miss]
+      : [ifEmpty([...holder, get(1), call(d.heldInPartMiss), { op: "i32.eqz" }, { op: "br_if", depth: 1 }])]),
   ];
   const returnHintedData = (): NeutralInstr => ({
     op: "block",
@@ -152,7 +161,7 @@ function hintedReadSteps(
   /** Leaves, unless the table of the object in `base` proves that it has no such key. */
   const requireOwnMiss = (): NeutralInstr[] => [
     // An identity-only object may have unknown keys, and one stands for a proxy that is a parent (#9401): its live data
-    // hits count, its misses do not.
+    // hits count, its misses only where the key is known to be none of those it has.
     ...rejectIdentityOnly(),
     // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
     // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
@@ -160,6 +169,14 @@ function hintedReadSteps(
     ...rejectElement(),
     ...rejectElementKey(),
     ...requireAbsent(),
+  ];
+  const goUp = (atEnd: NeutralInstr[]): NeutralInstr[] => [
+    ...objectField(OBJECT_FIELD.proto),
+    { op: "local.tee", index: parentOf },
+    { op: "object.is_null" },
+    ...atEnd,
+    get(parentOf),
+    set(base),
   ];
   return {
     base,
@@ -169,30 +186,29 @@ function hintedReadSteps(
     ready,
     checkedKey,
     readTable,
+    isIdentityOnly,
     rejectIdentityOnly,
     requireAbsent,
     requireOwnMiss,
+    goUp,
   };
 }
 
 type ReadSteps = ReturnType<typeof hintedReadSteps>;
 
-/** Reads the receiver or up its chain, or proves a miss in all of it up to the realm's Object.prototype. */
-function readUpTheChain(
+/** No object up to the realm's Object.prototype has the key. */
+const answerMiss = (d: BuiltinFunctionPrototypeOperands, emitStatus: EmitStatus): NeutralInstr[] => [
+  ...emitStatus(ROOT_MISS),
+  ...builtinUndefined(d),
+  { op: "return" },
+];
+
+/** Reads from the object in `base` up, or proves a miss in all of the chain up to the realm's Object.prototype. */
+function upTheChain(
   d: BuiltinFunctionPrototypeOperands,
-  steps: ReadSteps,
-  parentOf: number,
+  { base, readTable, requireOwnMiss, goUp }: ReadSteps,
   emitStatus: EmitStatus,
 ): NeutralInstr {
-  const { base, miss, objectField, readTable, requireOwnMiss } = steps;
-  const goUp = (atEnd: NeutralInstr[]): NeutralInstr[] => [
-    ...objectField(OBJECT_FIELD.proto),
-    { op: "local.tee", index: parentOf },
-    { op: "object.is_null" },
-    ...atEnd,
-    get(parentOf),
-    set(base),
-  ];
   // Only the realm's Object.prototype ends a chain. Another object without a parent may have one elsewhere.
   const answerAtRoot: NeutralInstr = ifEmpty([
     get(base),
@@ -201,13 +217,10 @@ function readUpTheChain(
     { op: "object.same" },
     { op: "i32.eqz" },
     { op: "br_if", depth: 1 },
-    ...emitStatus(ROOT_MISS),
-    ...builtinUndefined(d),
-    { op: "return" },
+    ...answerMiss(d, emitStatus),
   ]);
-  // Most reads end at the object or its parent, so the object is asked before the loop and the parent in its first pass: a
-  // branch of its own is foreseen better. The way out of the inner block ends the loop, which leaves the read to the lookup.
-  const upTheChain: NeutralInstr = {
+  // The way out of the inner block ends the loop, which leaves the read to the lookup.
+  return {
     op: "loop",
     blockType: empty,
     body: [
@@ -218,6 +231,14 @@ function readUpTheChain(
       },
     ],
   };
+}
+
+/**
+ * Reads an ordinary object. Most reads end at it or its parent, so it is asked before the loop and its parent in the
+ * first pass: a branch of its own is foreseen better.
+ */
+function readObject(d: BuiltinFunctionPrototypeOperands, steps: ReadSteps, emitStatus: EmitStatus): NeutralInstr {
+  const { base, miss } = steps;
   return {
     op: "block",
     blockType: empty,
@@ -230,22 +251,34 @@ function readUpTheChain(
       { op: "i32.eqz" },
       miss,
       ...steps.checkedKey(),
-      ...readTable(),
-      ...requireOwnMiss(),
-      ...goUp([miss]),
-      upTheChain,
+      ...steps.readTable(),
+      ...steps.requireOwnMiss(),
+      ...steps.goUp([miss]),
+      upTheChain(d, steps, emitStatus),
     ],
   };
 }
 
-/** Reads a function's own bag, unless only its parent counts, and then the live Function.prototype. */
+/** Reads a function's own bag and up its chain, or only the live data of Function.prototype. */
 function readClosure(
   d: BuiltinFunctionPrototypeOperands,
   steps: ReadSteps,
   parent: BuiltinFunctionPrototypeOperands["entries"][number],
+  emitStatus: EmitStatus,
   closurePrototypeOnly: boolean,
 ): NeutralInstr {
-  const { base, map, miss, objectField, ready, checkedKey, readTable, rejectIdentityOnly, requireAbsent } = steps;
+  const {
+    base,
+    map,
+    miss,
+    objectField,
+    ready,
+    checkedKey,
+    readTable,
+    isIdentityOnly,
+    rejectIdentityOnly,
+    requireAbsent,
+  } = steps;
   // Source closures store own properties in a bag. Its null prototype is not
   // the closure's implicit Function.prototype, whose bag must be read live.
   const bag = (typeIdx: number, readOwn: boolean): NeutralInstr[] => [
@@ -269,12 +302,29 @@ function readClosure(
         ]),
   ];
   // (#9593) An authentic builtin's parent counts where it is %Function.prototype% (`hasOwnProperty.call`).
+  const functionPrototype = [{ op: "global.get", index: parent.singleton }, { op: "value.from_object" }] as const;
   const hasOtherParent = [
-    ...isHeldObject(
-      [get(0), call(d.getPrototypeOf)],
-      [{ op: "global.get", index: parent.singleton }, { op: "value.from_object" }],
-    ),
+    ...isHeldObject([get(0), call(d.getPrototypeOf)], functionPrototype),
     { op: "i32.eqz" } as const,
+  ];
+  // The read of Function.prototype alone keeps the plain test, which `source-closure-call-proof.ts` recognises.
+  const rejectPartOfBag = (): NeutralInstr[] =>
+    closurePrototypeOnly ? [...isIdentityOnly(), miss] : rejectIdentityOnly([get(0)]);
+  const root = { op: "global.get", index: d.objectPrototype } as const;
+  // Function.prototype's own parent is the root, unless the program changed it.
+  const pastFunctionPrototype = (): NeutralInstr[] => [
+    ...rejectIdentityOnly(functionPrototype),
+    ...requireAbsent(),
+    ...isHeldObject([...functionPrototype, call(d.getPrototypeOf)], [root]),
+    { op: "i32.eqz" },
+    miss,
+    root,
+    { op: "value.to_object" },
+    set(base),
+    ...readTable(),
+    ...rejectIdentityOnly(),
+    ...requireAbsent(),
+    ...answerMiss(d, emitStatus),
   ];
   return {
     op: "block",
@@ -295,7 +345,7 @@ function readClosure(
       get(base),
       { op: "object.as", type: d.rootTypeIdx },
       ...bag(d.rootTypeIdx, !closurePrototypeOnly),
-      ...(d.entries.some(({ identityOnly }) => identityOnly) ? rejectIdentityOnly() : []),
+      ...(d.entries.some(({ identityOnly }) => identityOnly) ? rejectPartOfBag() : []),
       // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
       ...(d.generatorFunctionPrototype !== undefined
         ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
@@ -311,6 +361,7 @@ function readClosure(
       ...requireAbsent(),
       { op: "global.get", index: parent.singleton },
       ...bag(parent.typeIdx, true),
+      ...(closurePrototypeOnly ? [] : pastFunctionPrototype()),
     ],
   };
 }
@@ -324,10 +375,10 @@ export function buildHintedDataGet(
   closurePrototypeOnly = false,
 ): BuiltinFunctionDefinition {
   const steps = hintedReadSteps(d, entry, firstLocal, emitStatus);
-  const body = closurePrototypeOnly ? [] : [readUpTheChain(d, steps, firstLocal + 7, emitStatus)];
+  const body = closurePrototypeOnly ? [] : [readObject(d, steps, emitStatus)];
   const parent = d.entries[0];
   if (parent?.behavior === "function-prototype" && !d.makesRealms) {
-    body.push(readClosure(d, steps, parent, closurePrototypeOnly));
+    body.push(readClosure(d, steps, parent, emitStatus, closurePrototypeOnly));
   }
   return {
     locals: [

@@ -75,7 +75,7 @@ var out = "<" + S() + S(undefined) + N() + N("7") + ">" + map.call(["1", "2"], N
           .concat(["String.prototype.concat", "String.prototype.lastIndexOf"])
           .map((name) => `${SHARED}%${name}%`),
       );
-      expect(many.called).toEqual(many.functions);
+      expect(many.called).toEqual(added);
       // An identity test and a call per built-in; each of the six algorithms is longer.
       expect(many.lines - few.lines).toBeLessThan(40 * added.length);
     },
