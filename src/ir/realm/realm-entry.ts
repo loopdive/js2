@@ -12,6 +12,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { VM_FILE } from "../../shared/contracts/node-library-files.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import { FUNCTION_REALM_MASK } from "../../shared/contracts/realm-brands.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
@@ -35,28 +36,50 @@ const createsRealm = (node: ts.Node): boolean =>
 export function realmCopyCount(file: ts.SourceFile): number {
   let count = counts.get(file);
   if (count === undefined) {
-    const sites: ts.Node[] = [];
-    const calls = new Map<string, ts.Node[]>();
-    const lists = new Map<string, number>();
-    let names = false;
-    const visit = (node: ts.Node): void => {
-      names ||= ts.isIdentifier(node) && node.text === CREATE_REALM_ENTRY;
-      if (createsRealm(node)) sites.push(node);
-      else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        const { text } = node.expression;
-        calls.set(text, [...(calls.get(text) ?? []), node]);
-      } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
-        const length = listLength(node.initializer);
-        if (length !== undefined) lists.set(node.name.text, length);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(file);
-    const runs = names ? sites.reduce((sum, site) => sum + timesRun(site, { calls, lists }, new Set()), 0) : 0;
-    count = Math.min(runs, FUNCTION_REALM_MASK);
+    count = countRealmSites(file);
     counts.set(file, count);
   }
   return count;
+}
+
+/** The private Node module carries the count of calls found across its importers. */
+function vmRequest(node: ts.Node): number | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.expression.text !== CREATE_REALM_ENTRY ||
+    node.getSourceFile().fileName !== VM_FILE ||
+    node.arguments.length !== 1
+  )
+    return;
+  const [arg] = node.arguments;
+  return arg && ts.isNumericLiteral(arg) ? Number(arg.text) : undefined;
+}
+
+/** The same call and loop analysis for the host's createRealm and the sites of a Node module. */
+export function countRealmSites(file: ts.SourceFile, vmSites?: ReadonlySet<ts.Node>): number {
+  const sites: ts.Node[] = [];
+  let requested = 0;
+  const calls = new Map<string, ts.Node[]>();
+  const lists = new Map<string, number>();
+  let names = false;
+  const visit = (node: ts.Node): void => {
+    names ||= ts.isIdentifier(node) && node.text === CREATE_REALM_ENTRY;
+    if (vmSites ? vmSites.has(node) : createsRealm(node)) sites.push(node);
+    else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      requested ||= vmRequest(node) ?? 0;
+      const { text } = node.expression;
+      calls.set(text, [...(calls.get(text) ?? []), node]);
+    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const length = listLength(node.initializer);
+      if (length !== undefined) lists.set(node.name.text, length);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  if (!vmSites && !names) return 0;
+  const runs = sites.reduce((sum, site) => sum + timesRun(site, { calls, lists }, new Set()), requested);
+  return vmSites ? runs : Math.min(runs, FUNCTION_REALM_MASK);
 }
 
 /** What the count reads of the source, by name: the calls of each function, and the length of each list. */
@@ -122,7 +145,7 @@ export const createRealmEntryTypeof = (id: ts.Identifier): "function" | "undefin
  */
 export function lowerCreateRealmCall(expr: ts.CallExpression, builder: IrFunctionBuilder): IrValueId {
   const count = realmCopyCount(expr.getSourceFile());
-  if (count === 0 || expr.arguments.length > 0)
+  if (count === 0 || (expr.arguments.length > 0 && vmRequest(expr) !== count))
     demoteToLegacy("call-resolution-unsupported", `${CREATE_REALM_ENTRY} outside a $262.createRealm of its Script`);
   const copies = builder.emitConst({ kind: "i32", value: count }, irVal({ kind: "i32" }));
   return builder.emitCall(irRuntimeFuncRef(CREATE_REALM_ENTRY), [copies], irDynamic(JS_TAG_IDS.Object))!;

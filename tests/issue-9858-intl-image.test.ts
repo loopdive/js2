@@ -9,6 +9,7 @@ import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
 import { compileOnStoredImage } from "../src/ir-option/on-stored-image.js";
 import { selectNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
+import { instantiateProject } from "./helpers/instantiate-project.js";
 import { HOST_CLOCK, stdoutOf } from "./helpers/prepared-stdout.js";
 import { storedLibrary } from "./helpers/stored-library.js";
 
@@ -31,6 +32,7 @@ describe("the image a program asks for", () => {
     await compileOnStoredImage(
       analyzeMultiSource({ "input.js": source }, "input.js", undefined, { allowJs: true }),
       false,
+      undefined,
       async () => ({}) as CompileResult,
     );
     return asked[0] && IMAGES.get(asked[0]);
@@ -64,7 +66,7 @@ describe("a program on the image", { timeout: 120_000 }, () => {
     try {
       const compiled = await storedLibrary(INTL_IMAGE.text, "mjs", { asksHost: true, holds: INTL_IMAGE.holds });
       useLibraryStore({ read: () => compiled, write: () => expect.unreachable("a build of the library") });
-      for (const [source, printed] of [
+      for (const [source, printed, libraryLink] of [
         [
           `const tag = ["d", "e"].join(""); console.log(new Intl.NumberFormat(tag).format(1234.5), (0.5).toLocaleString("fr"));`,
           "1.234,5 0,5\n",
@@ -81,12 +83,18 @@ describe("a program on the image", { timeout: 120_000 }, () => {
           `try { String.prototype.localeCompare.call(undefined, "b", "de"); } catch (e) { console.log(e.name, typeof isDigit, typeof digits); }`,
           "TypeError undefined undefined\n",
         ],
-      ]) {
+        [
+          `console.log((1234.5).toLocaleString("de"), Temporal.PlainDate.from("2026-12-26").toLocaleString("en"));`,
+          "1.234,5 12/26/2026\n",
+          "dynamic",
+        ],
+      ] as const) {
         await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
-        const { binary, errors } = await compile(source!, { ir: true, fileName: "input.js", target: "standalone" });
-        expect(errors.filter(({ message }) => message.includes("compiled librar"))).toEqual([]);
-        const { exports } = await WebAssembly.instantiate(new WebAssembly.Module(binary as BufferSource), HOST_CLOCK);
-        expect(stdoutOf(exports)).toBe(printed);
+        const result = await compile(source, { ir: true, fileName: "input.js", target: "standalone", libraryLink });
+        expect(result.errors.filter(({ message }) => message.includes("compiled librar"))).toEqual([]);
+        expect(result.libraryModule !== undefined).toBe(libraryLink === "dynamic");
+        const { instance } = await instantiateProject(result, { ...HOST_CLOCK });
+        expect(stdoutOf(instance.exports)).toBe(printed);
       }
     } finally {
       setPreparedValidation(checksItself);

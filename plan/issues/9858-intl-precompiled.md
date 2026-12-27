@@ -67,3 +67,5 @@ Acceptance criteria
   known only at run time stays for that reason (docs/cli.md).
 - Four programs without a library were compiled before and after the change of the keys: the same bytes.
 - Not done: a program that imports modules of Node and uses `Intl` too is on no library.
+
+2026-12-27, merged with #9862 (PR 9661): `--library-link dynamic` works with this library too; one program of the test is linked so.

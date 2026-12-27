@@ -12,8 +12,9 @@ import { demandedLibraries } from "../compiler/realm-library-supply.js";
 import type { CompileError, CompileResult } from "../index.js";
 import { suppliesOf, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
+import { compiledLibrary, ensureLibraryStore, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
+import type { LibraryLink } from "../shared/contracts/library-link.js";
 
 /**
  * Whether a program can obtain a timer without a name that tells: the host could not resume it (`mayRunLater`). Only on
@@ -97,12 +98,17 @@ async function compileOn(
 export async function compileOnStoredImage(
   ast: MultiTypedAST,
   fitsNone: boolean,
+  libraryLink: LibraryLink | undefined,
   compileWith: CompileWith,
 ): Promise<QuickCompile> {
-  if (!fitsNone && hasLibraryStore()) {
-    if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
-    const source = imageFor(ast);
-    if (source) return compileOn(source, ast, compileWith);
+  // (#9862) Who asks for a link gets it without a store too.
+  if (!fitsNone && libraryLink !== "whole-program") {
+    if (libraryLink) ensureLibraryStore();
+    if (hasLibraryStore()) {
+      if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
+      const source = imageFor(ast);
+      if (source) return compileOn(source, ast, compileWith);
+    }
   }
   return { result: await compileWith({}), warnings: [] };
 }

@@ -18,6 +18,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { irVal, type IrType } from "../core/types.js";
+import type { PackedFunction } from "../packed/packed-function.js";
 
 export const I32 = irVal({ kind: "i32" });
 export const I64 = irVal({ kind: "i64" });
@@ -100,5 +101,16 @@ export class NewValues {
     const result = this.next();
     out.push({ ...computation, result, resultType, site } as IrInstr);
     return result;
+  }
+}
+
+/** The same for a function that is changed in place, which counts its values itself. */
+export class PackedNewValues extends NewValues {
+  constructor(private readonly packed: PackedFunction) {
+    super(packed.valueCount);
+  }
+
+  override next(): IrValueId {
+    return asValueId(this.packed.newValue());
   }
 }

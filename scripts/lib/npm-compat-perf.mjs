@@ -234,10 +234,11 @@ export const O4_BR_ON_FLATTEN_OMISSION =
 
 /**
  * (#8054) One package's perf record: the two standalone lanes, keyed `standalone` and `standaloneDynamic`, and for
- * Acorn the linear-memory lane `linearDynamic`.
+ * Acorn the linear-memory lane `linearDynamic`. Give a changed operation its own stable workloadId even
+ * when no lane measured a speed, so the chart cannot show a previous operation under the new label.
  */
-export function packagePerfRecord(sampleOp, lanes) {
-  return { sampleOp, lanes };
+export function packagePerfRecord(sampleOp, lanes, workloadId) {
+  return { sampleOp, ...(workloadId && { workloadId }), lanes };
 }
 
 export function npmPerfRows(packages) {
@@ -267,6 +268,7 @@ export function npmPerfRows(packages) {
         warmupRounds: lane.warmupRounds,
         measuredRounds: lane.measuredRounds,
         sampleOp: lane.sampleOp,
+        ...(pkg.perf.workloadId && { workloadId: pkg.perf.workloadId }),
         harnessPlacement: lane.placement,
         inputMode: lane.inputMode,
         ...(lane.compilerPath ? { compilerPath: lane.compilerPath } : {}),
@@ -316,7 +318,7 @@ export function npmPerfHistoryPoint(packages, generatedAt, sourceRevision = null
       snapshot[target] = { ...snapshot[target], [input]: ratio };
       measured = true;
     }
-    if (measured) snapshots[pkg.name] = snapshot;
+    if (measured) snapshots[pkg.name] = perf.workloadId ? { ...snapshot, workloadId: perf.workloadId } : snapshot;
   }
 
   return {
