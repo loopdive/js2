@@ -103,13 +103,13 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a property of globalThis",
-      "export function f(): number { return globalThis.structuredClone ? 1 : 2; }",
-      "'structuredClone'",
+      "export function f(): number { return globalThis.reportError ? 1 : 2; }",
+      "'reportError'",
     ],
     [
       "a use its `typeof` does not guard",
-      "const has = typeof structuredClone; export function f(): string { structuredClone(1); return has; }",
-      "'structuredClone'",
+      "const has = typeof reportError; export function f(): string { reportError(1); return has; }",
+      "'reportError'",
     ],
     [
       "a declared function",
@@ -138,8 +138,8 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a property of a cast globalThis",
-      "export function f(): void { (globalThis as any).structuredClone(1); }",
-      "'structuredClone'",
+      "export function f(): void { (globalThis as any).reportError(1); }",
+      "'reportError'",
     ],
     [
       "a module of import()",
@@ -173,7 +173,7 @@ describe("#9177 the IR path is the default", () => {
   it("names the place of each need, in its own file and once", async () => {
     const files = {
       "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Buffer.from('x');\n}`,
-      "./later.ts": "export const later = (): void => {\n  structuredClone(1);\n  structuredClone(2);\n};",
+      "./later.ts": "export const later = (): void => {\n  reportError(1);\n  reportError(2);\n};",
     };
     const { errors } = await compileMulti(files, "./main.ts");
     expect(errors.map(({ file, line, column, severity }) => [file, line, column, severity])).toEqual([
