@@ -12,20 +12,25 @@ import { IMPORT_SPACES } from "../../link/layout.js";
 import { type ParsedObject, parseObject, SYMBOL_UNDEFINED, SYMTAB_FUNCTION } from "../../link/reader.js";
 import { type NativeModule, NativeUnsupportedError, supported } from "../decode-module.js";
 import type { ModuleNames } from "../function-to-llvm.js";
-import { exceptionCells, globalsFor, makeBorder } from "./border.js";
+import { globalsFor, makeBorder, type NamedCell } from "./border.js";
 import { cellSymbol } from "./wasm-machine.js";
 
 /** Sections about functions and places in the code, which are others now. */
 const OUTDATED: ReadonlySet<string> = new Set(["name", BRANCH_HINT_SECTION]);
 
-export function joinObject(module: NativeModule, names: ModuleNames, object: Uint8Array): Uint8Array {
+/** `cells` are the globals that `object` needs besides the module's own. */
+export function joinObject(
+  module: NativeModule,
+  names: ModuleNames,
+  cells: readonly NamedCell[],
+  object: Uint8Array,
+): Uint8Array {
   const own = supported(() => parseObject("the module", module.bytes));
   const made = parseObject("LLVM's object", object);
   if (made.data.length > 0) throw new NativeUnsupportedError("a function for which LLVM wants data of its own");
 
   const functions = functionPlaces(module, names, made);
   const placeOf = (index: number): number => known(functions, names.functionName(index));
-  const cells = exceptionCells(module);
   const globals = new Map(
     [
       ...module.globals.map(({ type }, global) => cellSymbol({ global }, type)),

@@ -40,6 +40,9 @@ every address, because LLVM's data overlapped the program's.
   functions that a host calls.
 - Exceptions: as in native programs, an exception on its way is a value in a global and calls are followed by a test.
   An exported function that may throw gets a function in front of it that really throws.
+- Tail calls between different signatures: `tail-calls.ts`. LLVM keeps a tail call for sure only between equal
+  signatures, so any other goes through a relay with the caller's signature. The arguments that do not fit wait in
+  globals of the module.
 - `applyOptimize` runs LLVM before Binaryen, which makes the result smaller and adds the branch hints.
 - Quality: no second translation of instructions, no second linker, no second search for clang; native programs keep
   their LLVM text byte for byte.
@@ -51,6 +54,8 @@ every address, because LLVM's data overlapped the program's.
   classes and `JSON` crashed.
 - **LLVM's own variables in address space 1** (they become `global.get`): the optimizer merges two stores into one with
   a chosen address, and the backend stops with a fatal error (LLVM 18).
+- **`tail call` without `musttail`.** LLVM merges the places where a function returns, and what stands in front of the
+  merged one is a plain call: 300,000 calls from method to method overflowed the stack.
 - **`-O3`**: 5 to 18 % larger than `-O2`, a longer build and no faster program. So levels 2 to 4 are all LLVM's `-O2`.
 
 ## Results
@@ -79,10 +84,15 @@ Acorn parsing its own source, median of the last 20 of 40 rounds, two runs: 28 m
 
 - Every number and vector instruction with edge values gives the bits that V8 gives for the original module
   (`tests/issue-9357-native-instructions.test.ts`).
-- A trap stays a trap, but its message may become `unreachable`.
+- An access that the program uses and that lies outside the memory, a division and a conversion trap as before, but
+  the message may become `unreachable`. LLVM leaves out what nobody uses: a read or a conversion without a use, a fill
+  or copy of 0 bytes, or a copy of bytes onto themselves does not trap, and what a function wrote shortly before a trap
+  may be missing in the memory. js2's own code relies on none of that.
 - The LLVM text of native programs is identical to main's for five modules (JSON, iterators, regular expressions,
   richards, Acorn).
 
 ## Not covered
 
-Source maps, several memories, tables that a host sees, and imports besides those of WASI are refused with an error.
+Source maps, several memories, tables that a host sees, references as values, and imports besides those of WASI are
+refused with an error. So are the option values and combinations with which LLVM would be left out. An exception that a
+host's own WASI function throws passes by the handlers of the program.

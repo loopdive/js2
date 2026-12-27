@@ -637,7 +637,7 @@ export interface CompileOptions extends PreparedProfileOptions {
   /**
    * (#10170) What optimizes the finished module before `wasm-opt` does (default: nothing). `"llvm"` gives its functions to
    * the `clang` of this machine, 18 or newer: often a faster and a larger program, for a longer build. Only for linear
-   * memory; the compile fails where no such clang is found. It turns `optimize` on, unless that is `false`.
+   * memory; the compile fails where no such clang is found. It turns `optimize` on and fails where that is `false`.
    */
   optimizer?: ModuleOptimizer;
   /**

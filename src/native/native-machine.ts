@@ -6,14 +6,15 @@
 import type { NativeModule } from "./decode-module.js";
 import { LLVM_TYPES } from "./llvm-constants.js";
 import type { Cell, Lines, Machine } from "./machine.js";
+import { resultType, typed } from "./signature-text.js";
 
 const pagesOf = (memory: number): string => `getelementptr inbounds (i8, ptr @memory${memory}, i64 8)`;
 
 function pointer(cell: Cell): string {
   if (cell === "thrown tag") return "@thrown";
-  return "global" in cell
-    ? `@g${cell.global}`
-    : `getelementptr inbounds (i8, ptr @thrown, i64 ${8 + 8 * cell.payload})`;
+  if ("global" in cell) return `@g${cell.global}`;
+  if ("handed" in cell) throw new Error("a native program hands every argument to the function itself");
+  return `getelementptr inbounds (i8, ptr @thrown, i64 ${8 + 8 * cell.payload})`;
 }
 
 /** The address of a table's entry. */
@@ -38,11 +39,12 @@ export function checkedCallee(lines: Lines, reference: string, signature: number
 export function nativeMachine(module: NativeModule, signatureId: (type: number) => number): Machine {
   return {
     attributes: "nounwind",
-    hasReferences: true,
+    refused: new Map(),
     numbers: new Map(),
     vectors: new Map(),
     tailConvention: "tailcc",
-    tailCall: () => "musttail",
+    tailCall: (_lines, { called, convention, callee, operands }) =>
+      `musttail call ${convention} ${resultType(called)} ${callee}(${typed(called.params, operands)})`,
     read: (cell, type) => `load ${LLVM_TYPES[type]}, ptr ${pointer(cell)}`,
     write: (cell, type, value) => `store ${LLVM_TYPES[type]} ${value}, ptr ${pointer(cell)}`,
     pages: (memory) => `load i32, ptr ${pagesOf(memory)}`,

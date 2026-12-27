@@ -114,11 +114,49 @@ describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => 
     expect(even).toBe(0);
   });
 
+  it("keeps such a call where a function returns in several places", async () => {
+    // LLVM merges the places and then makes plain calls, unless a relay stands between the two signatures.
+    const results = await expectSame(
+      `(module (type $two (func (param i32 f64) (result i32 i64))) (type $one (func (param i32) (result i32 i64)))
+        (type $many (func (param f64 i64 i32 f32 i32 v128) (result i32 i64)))
+        (table 4 funcref) (elem (i32.const 0) $first $second $third) (global $sum (mut f64) (f64.const 0))
+        (func $first (export "first") (param i32) (result i32 i64)
+          (if (i32.eqz (local.get 0)) (then (return (i32.const 1) (i64.trunc_f64_s (global.get $sum)))))
+          (if (i32.eq (local.get 0) (i32.const 5)) (then (return_call $second (i32.const 4) (f64.const 0.5))))
+          (if (i32.and (local.get 0) (i32.const 1))
+            (then (return_call $second (i32.sub (local.get 0) (i32.const 1)) (f64.const 2))))
+          (return_call_indirect (type $many) (f64.const 3) (i64.const 4) (i32.sub (local.get 0) (i32.const 1))
+            (f32.const 5) (local.get 0) (v128.const i64x2 6 7) (i32.const 2)))
+        (func $second (param i32 f64) (result i32 i64)
+          (global.set $sum (f64.add (global.get $sum) (local.get 1)))
+          (if (i32.eqz (local.get 0)) (then (return (i32.const 2) (i64.const 0))))
+          (return_call_indirect (type $one) (i32.sub (local.get 0) (i32.const 1)) (i32.const 0)))
+        (func $third (param f64 i64 i32 f32 i32 v128) (result i32 i64)
+          (global.set $sum (f64.add (f64.add (global.get $sum) (local.get 0)) (f64.convert_i32_s (i32.wrap_i64
+            (i64.add (local.get 1) (i64x2.extract_lane 1 (local.get 5)))))))
+          (if (i32.eqz (local.get 2)) (then (return (i32.const 3) (i64.const 0))))
+          (if (i32.ne (local.get 2) (i32.sub (local.get 4) (i32.const 1))) (then (unreachable)))
+          (return_call $first (i32.sub (local.get 2) (i32.trunc_f32_s (f32.sub (local.get 3) (f32.const 5))))))
+        (func (export "wrong") (param i32) (result i32 i64)
+          (if (local.get 0) (then (return (i32.const 1) (i64.const 1))))
+          (return_call_indirect (type $two) (i32.const 1) (f64.const 1) (i32.const 0))))`,
+      [
+        ["first", 3000000],
+        ["first", 3000001],
+        ["first", 3],
+        ["wrong", 0],
+      ],
+    );
+    expect(results[0]).not.toBe("a trap");
+    expect(results[3]).toBe("a trap");
+  });
+
   it("stops where WebAssembly stops, and grows the same memory", async () => {
     const results = await expectSame(
       `(module (memory (export "memory") 1 3) (data (i32.const 65532) "abcd")
         (func (export "read") (param i32) (result i32) (i32.load offset=4 (local.get 0)))
         (func (export "furthest") (result i32) (i32.load offset=4294967295 (i32.const -1)))
+        (func (export "far") (param i32) (result i32) (i32.load offset=2147483648 (local.get 0)))
         (func (export "fill") (param i32 i32) (memory.fill (local.get 0) (i32.const 7) (local.get 1)))
         (func (export "copy") (param i32 i32 i32) (memory.copy (local.get 0) (local.get 1) (local.get 2)))
         (func (export "grow") (param i32) (result i32) (memory.grow (local.get 0)))
@@ -136,6 +174,8 @@ describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => 
         ["read", 65526],
         ["grow", 5],
         ["furthest"],
+        ["far", -2147483640],
+        ["far", 8],
         ["divide", 1, 0],
         ["divide", -2147483648, -1],
         ["wide", -1234567890123456789n],
@@ -143,7 +183,7 @@ describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => 
         ["whole", -7.9],
       ],
     );
-    expect(results.map((result) => result === "a trap").lastIndexOf(true)).toBe(13);
+    expect(results.map((result) => result === "a trap").lastIndexOf(true)).toBe(15);
     expect(results[1]).toBe("a trap");
   });
 
@@ -176,6 +216,13 @@ describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => 
       [`(module (memory 1) (memory 1))`, "more than one memory"],
       [`(module (table (export "t") 1 funcref))`, "an exported table"],
       [`(module (memory 1) (data "later"))`, "a passive data segment"],
+      [`(module (memory 1) (data (i32.const 0) "") (func (data.drop 0)))`, "an instruction for a data segment"],
+      [`(module (func (export "f") (param externref)))`, "a value of the type externref"],
+      [`(module (global (export "g") funcref (ref.null func)))`, "a value of the type funcref"],
+      [
+        `(module (func (drop (block (result exnref) (try_table (catch_all_ref 0)) (unreachable)))))`,
+        "a function or an exception as a value",
+      ],
     ] as const)
       await expect(optimized(text)).rejects.toThrow(new NativeUnsupportedError(reason));
   });
@@ -204,7 +251,16 @@ describe("#10170: the option", { timeout: 240_000 }, () => {
     expect(Buffer.from(llvm.binary).equals(own.binary)).toBe(false);
   });
 
-  it("fails without a clang, for another target and with a source map", async () => {
+  it("returns by calls through methods without a deeper stack", async () => {
+    const source = `"use strict";
+      class A { m(n, o) { return n === 0 ? 1 : o.m(n - 1, this); } }
+      class B extends A { m(n, o) { return n === 0 ? 2 : o.m(n - 1, this); } }
+      console.log(new A().m(300000, new B()));`;
+    const { binary } = await compile(source, { ...linear, optimizer: "llvm" });
+    expect(String(writtenInV8(binary))).toBe("1\n");
+  });
+
+  it("fails without a clang, and where LLVM would be left out", async () => {
     const source = "export function f(a) { return a + 1; }";
     const failure = async (options: Parameters<typeof compile>[1]) => {
       const { success, errors } = await compile(source, { fileName: "f.js", optimizer: "llvm", ...options });
@@ -212,6 +268,10 @@ describe("#10170: the option", { timeout: 240_000 }, () => {
       return errors.map(({ message }) => message).join();
     };
     expect(await failure({ target: "standalone" })).toContain(`'optimizer' with target "standalone"`);
+    expect(await failure({ target: "standalone", besideLinear: true })).toContain(`only with target "linear"`);
+    for (const without of [{ optimize: false }, { prefer: "quick-build" }] as const)
+      expect(await failure({ target: "linear", ...without })).toContain("'optimizer' in a build without optimizers");
+    expect(await failure({ target: "linear", optimizer: "foo" as "llvm" })).toContain("the optimizer 'foo'");
     expect(await failure({ target: "linear", sourceMap: true })).toContain("'optimizer' with a source map");
     const { PATH: path } = process.env;
     const empty = mkdtempSync(join(tmpdir(), "js2-no-clang-"));

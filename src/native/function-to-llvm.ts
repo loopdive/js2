@@ -25,6 +25,7 @@ import type { Lines, Machine } from "./machine.js";
 import { checkedCallee, tableEntry } from "./native-machine.js";
 import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
 import { MEMORY_OPERATIONS, type MemoryOperation, NUMERIC_OPERATIONS, type Operation } from "./numeric-operations.js";
+import { parameters, resultType, typed } from "./signature-text.js";
 import {
   LANE_OPERATIONS,
   LANES_IN_MEMORY,
@@ -76,15 +77,6 @@ interface Label {
   /** Of a loop: the values at its start, and the line in front of which they are defined. */
   readonly start?: { readonly names: readonly string[]; readonly line: number };
   otherwise?: true;
-}
-
-export function resultType({ results }: Signature): string {
-  if (results.length === 0) return "void";
-  return results.length === 1 ? LLVM_TYPES[results[0]!] : `{ ${results.map((type) => LLVM_TYPES[type]).join(", ")} }`;
-}
-
-export function parameters({ params }: Signature): string {
-  return params.map((type, i) => `${LLVM_TYPES[type]} %p${i}`).join(", ");
 }
 
 export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): string {
@@ -395,6 +387,7 @@ class FunctionTranslation {
       }
       const values = tag === undefined ? [] : this.#payload(tag, block);
       if (withReference) {
+        this.#refuse(OP.throw_ref);
         values.push(`%${block}_whole`);
         lines.push(`  %${block}_whole = load %exception, ptr @thrown`);
       }
@@ -424,15 +417,14 @@ class FunctionTranslation {
   #call(called: number, callee: string, throws: boolean, tail: boolean): void {
     const signature = this.#names.module.types[called]!;
     const { params, results } = signature;
-    const values = this.#popMany(params.length);
-    const operands = values.map((value, i) => `${LLVM_TYPES[params[i]!]} ${value}`).join(", ");
+    const operands = this.#popMany(params.length);
     const type = resultType(signature);
-    const call = `call ${this.#names.convention(called)} ${type} ${callee}(${operands})`;
+    const convention = this.#names.convention(called);
     if (tail) {
       // More than fit in registers everywhere: LLVM cannot leave them where the caller's caller expects them.
       if (results.length > 3) throw new NativeUnsupportedError("a tail call with more than three results");
-      const same = this.#names.signatureId(called) === this.#names.signatureId(this.#type);
-      const text = `${this.#machine.tailCall(same)} ${call}`;
+      const call = { caller: this.#signature, called: signature, convention, callee, operands };
+      const text = this.#machine.tailCall(this.#writer, call);
       if (results.length) this.#emit(`ret ${type} ${this.#define(text)}`);
       else {
         this.#emit(text);
@@ -441,6 +433,7 @@ class FunctionTranslation {
       this.#unreachable();
       return;
     }
+    const call = `call ${convention} ${type} ${callee}(${typed(params, operands)})`;
     let result = "";
     if (results.length) result = this.#define(call);
     else this.#emit(call);
@@ -479,9 +472,12 @@ class FunctionTranslation {
 
   // Instructions
 
+  #refuse(op: number): void {
+    const what = this.#machine.refused.get(op);
+    if (what !== undefined) throw new NativeUnsupportedError(what);
+  }
   #instruction(op: number): void {
-    if (!this.#machine.hasReferences && USES_REFERENCES.has(op))
-      throw new NativeUnsupportedError("a function or an exception as a value");
+    this.#refuse(op);
     const numeric = this.#numeric(op);
     if (numeric) {
       // A test of a test: `!(a < b)`.
@@ -535,8 +531,7 @@ class FunctionTranslation {
         this.#unreachable();
         return;
       }
-      case 0x0a: {
-        // throw_ref
+      case OP.throw_ref: {
         const value = this.#pop();
         const tag = this.#define(`extractvalue %exception ${value}, 0`);
         this.#trapIf(this.#define(`icmp eq i32 ${tag}, 0`), "null reference");
@@ -749,6 +744,7 @@ class FunctionTranslation {
     return this.#machine.range(this.#writer, memory, at, length);
   }
   #bulk(op: number): void {
+    this.#refuse(0xfc00 + op);
     const saturating = op < 8 && this.#numeric(0xfc00 + op);
     if (saturating) {
       this.#operate(saturating);
@@ -864,18 +860,6 @@ function phi({ carried, incoming }: Label, index: number): string {
   const ways = incoming.map(({ from, values }) => `[ ${values[index]}, %${from} ]`).join(", ");
   return `phi ${LLVM_TYPES[carried[index]!]} ${ways}`;
 }
-/** Instructions that take or give a function or an exception as a value. */
-const USES_REFERENCES: ReadonlySet<number> = new Set([
-  0x0a, // throw_ref
-  OP.call_ref,
-  OP.return_call_ref,
-  OP.table_get,
-  OP.table_set,
-  OP.ref_null,
-  OP.ref_is_null,
-  OP.ref_func,
-  OP.ref_as_non_null,
-]);
 const trapLabel = (reason: Trap): string => reason.replace(/ /g, "_");
 
 export function functionReference(names: ModuleNames, index: number): string {

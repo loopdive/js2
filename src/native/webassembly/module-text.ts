@@ -4,23 +4,31 @@
 
 import { hostModule } from "../../shared/contracts/system-calls.js";
 import { type NativeModule, NativeUnsupportedError } from "../decode-module.js";
-import { functionToLlvm, type ModuleNames, resultType } from "../function-to-llvm.js";
+import { functionToLlvm, type ModuleNames } from "../function-to-llvm.js";
 import { LLVM_TYPES } from "../llvm-constants.js";
 import { BRANCH_WEIGHTS, libraryFor } from "../llvm-library.js";
+import { resultType } from "../signature-text.js";
 import { WASI_FUNCTIONS } from "../wasi-c.js";
-import { exceptionCells } from "./border.js";
+import { exceptionCells, type NamedCell, numeric } from "./border.js";
+import type { TailCalls } from "./tail-calls.js";
 import { cellSymbol } from "./wasm-machine.js";
 
-export function moduleText(module: NativeModule, names: ModuleNames): string {
+/** The text, and the globals that it needs besides the module's own. */
+export function moduleText(
+  module: NativeModule,
+  names: ModuleNames,
+  tailCalls: TailCalls,
+): { readonly text: string; readonly cells: readonly NamedCell[] } {
   refuseUnknown(module);
   const first = module.imports.length;
   const functions = module.functions.map((fn, i) => functionToLlvm(names, first + i, fn)).join("\n");
+  const cells = [...exceptionCells(module), ...tailCalls.cells()];
   const globals = [
     ...module.globals.map(({ type }, global) => ({ symbol: cellSymbol({ global }, type), type })),
-    ...exceptionCells(module),
+    ...cells,
   ];
   const kept = keptFunctions(module).map((index) => `ptr ${names.functionName(index)}`);
-  return `${[
+  const text = `${[
     'target triple = "wasm32-unknown-unknown"',
     ...globals.map(({ symbol, type }) => `module asm ".globaltype ${symbol}, ${type}"`),
     // Nothing calls these inside the module, or something does through the table.
@@ -39,23 +47,28 @@ export function moduleText(module: NativeModule, names: ModuleNames): string {
     "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
     ...libraryFor(functions),
     functions,
+    ...tailCalls.relays(),
     WIDE_PRODUCT,
     ...BRANCH_WEIGHTS,
   ].join("\n")}\n`;
+  return { text, cells };
 }
 
 /** The functions that something else than a direct call names. */
-export function keptFunctions({ exports, elements, start }: NativeModule): number[] {
+function keptFunctions({ exports, elements, start }: NativeModule): number[] {
   const kept = new Set<number>(start === undefined ? [] : [start]);
   for (const { kind, index } of exports) if (kind === "func") kept.add(index);
   for (const { items } of elements) for (const item of items) if (item.kind === "function") kept.add(item.index);
   return [...kept];
 }
 
-function refuseUnknown({ memories, tables, data, exports, imports }: NativeModule): void {
+function refuseUnknown({ memories, tables, data, exports, imports, types, functions, globals }: NativeModule): void {
   const refuse = (what: string): never => {
     throw new NativeUnsupportedError(what);
   };
+  for (const { params, results } of types) [...params, ...results].forEach(numeric);
+  for (const { locals } of functions) locals.forEach(numeric);
+  for (const { type } of globals) numeric(type);
   if (memories.length > 1) refuse("more than one memory");
   if (tables.length > 1) refuse("more than one table");
   if (data.some(({ offset }) => !offset)) refuse("a passive data segment");

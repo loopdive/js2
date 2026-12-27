@@ -5,16 +5,18 @@
 // of its own into the memory, where they could lie on top of the program's data.
 
 import type { ValueType } from "../decode-module.js";
-import { SIMD } from "../../emit/opcodes.js";
+import { OP, SIMD } from "../../emit/opcodes.js";
 import { LLVM_NUMBERS, LLVM_TYPES } from "../llvm-constants.js";
 import { intrinsic, VECTOR } from "../llvm-library.js";
 import type { Cell, Machine } from "../machine.js";
 import type { Operation } from "../numeric-operations.js";
+import type { TailCalls } from "./tail-calls.js";
 
-/** The names that cells have in the object file, by which `join.ts` finds the module's globals. */
+/** The names that cells have in the object file, by which `join-object.ts` finds the module's globals. */
 export function cellSymbol(cell: Cell, type: ValueType): string {
   if (cell === "thrown tag") return "thrown";
-  return "global" in cell ? `g${cell.global}` : `thrown_${cell.payload}_${type}`;
+  if ("global" in cell) return `g${cell.global}`;
+  return "handed" in cell ? `handed_${cell.handed}_${type}` : `thrown_${cell.payload}_${type}`;
 }
 
 /** Conversions and choices that WebAssembly defines for every number, so that LLVM needs no tests around them. */
@@ -67,19 +69,38 @@ const VECTORS: ReadonlyMap<number, Operation> = new Map([
  */
 const ACCESS = "nounwind willreturn memory(inaccessiblemem: ";
 
-export const wasmMachine: Machine = {
-  // The address 0 is an address like any other.
-  attributes: "nounwind null_pointer_is_valid",
-  hasReferences: false,
-  numbers: NUMBERS,
-  vectors: VECTORS,
-  tailConvention: "fastcc",
-  // LLVM allows the guaranteed form only between equal signatures. Its backend keeps the other one all the same.
-  tailCall: (sameSignature) => (sameSignature ? "musttail" : "tail"),
+/** A function of WebAssembly has no address for LLVM, and a segment that the module uses up at its start has no size. */
+const REFUSED: ReadonlyMap<number, string> = new Map([
+  ...[
+    OP.throw_ref,
+    OP.call_ref,
+    OP.return_call_ref,
+    OP.table_get,
+    OP.table_set,
+    OP.ref_null,
+    OP.ref_is_null,
+    OP.ref_func,
+    OP.ref_as_non_null,
+  ].map((op): [number, string] => [op, "a function or an exception as a value"]),
+  ...[0xfc08, 0xfc09].map((op): [number, string] => [op, "an instruction for a data segment"]),
+]);
+
+export const CELL_ACCESS: Pick<Machine, "read" | "write"> = {
   read: (cell, type) =>
     `call ${LLVM_TYPES[type]} asm sideeffect "global.get ${cellSymbol(cell, type)}\\0Alocal.set $0", "=r"() ${ACCESS}read)`,
   write: (cell, type, value) =>
     `call void asm sideeffect "local.get $0\\0Aglobal.set ${cellSymbol(cell, type)}", "r"(${LLVM_TYPES[type]} ${value}) ${ACCESS}write)`,
+};
+
+export const wasmMachine = (tailCalls: TailCalls): Machine => ({
+  ...CELL_ACCESS,
+  // The address 0 is an address like any other.
+  attributes: "nounwind null_pointer_is_valid",
+  refused: REFUSED,
+  numbers: NUMBERS,
+  vectors: VECTORS,
+  tailConvention: "fastcc",
+  tailCall: (lines, call) => tailCalls.instruction(lines, call),
   pages: () => intrinsic("llvm.wasm.memory.size.i32", "i32", "i32 0"),
   grow: (_memory, pages) => intrinsic("llvm.wasm.memory.grow.i32", "i32", "i32 0", `i32 ${pages}`),
   address: (lines, _memory, offset, address) => {
@@ -88,6 +109,11 @@ export const wasmMachine: Machine = {
       if (at >= 1n << 32n) lines.trapIf("true", "memory access out of bounds");
       return lines.define(`inttoptr i32 ${BigInt.asIntN(32, at)} to ptr`);
     }
+    // For LLVM an offset has a sign, so one from 2 GB would be a step back.
+    if (offset >= 2 ** 31) {
+      lines.trapIf(lines.define(`icmp ugt i32 ${address}, ${2 ** 32 - 1 - offset}`), "memory access out of bounds");
+      return lines.define(`inttoptr i32 ${lines.define(`add nuw i32 ${address}, ${offset - 2 ** 32}`)} to ptr`);
+    }
     const at = lines.define(`inttoptr i32 ${address} to ptr`);
     return offset ? lines.define(`getelementptr inbounds i8, ptr ${at}, i32 ${offset}`) : at;
   },
@@ -95,4 +121,4 @@ export const wasmMachine: Machine = {
   range: (lines, _memory, at) => lines.define(`inttoptr i32 ${at} to ptr`),
   // So does the call of an entry.
   callee: (lines, _table, index) => lines.define(`inttoptr i32 ${index} to ptr`),
-};
+});

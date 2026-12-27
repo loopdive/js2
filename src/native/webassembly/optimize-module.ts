@@ -11,6 +11,7 @@ import { decodeModule } from "../decode-module.js";
 import { moduleNames } from "../module-to-llvm.js";
 import { joinObject } from "./join-object.js";
 import { moduleText } from "./module-text.js";
+import { TailCalls } from "./tail-calls.js";
 import { wasmMachine } from "./wasm-machine.js";
 
 /** Apple's own clang makes no WebAssembly, and older ones than 18 are not tested. */
@@ -47,13 +48,15 @@ export const findLlvm = (wanted = process.env.CC?.trim()): string => findClang(w
 /** `binary`, a module that keeps its objects in linear memory, with LLVM's functions in the place of its own. */
 export function optimizeModule(binary: Uint8Array, level: LlvmLevel, compiler = findLlvm()): Uint8Array {
   const module = decodeModule(binary);
-  const names = moduleNames(module, () => wasmMachine);
+  const tailCalls = new TailCalls();
+  const names = moduleNames(module, () => wasmMachine(tailCalls));
+  const { text, cells } = moduleText(module, names, tailCalls);
   const folder = mkdtempSync(join(tmpdir(), "js2-llvm-"));
   try {
-    const [text, object] = [join(folder, "module.ll"), join(folder, "module.o")];
-    writeFileSync(text, moduleText(module, names));
-    run(compiler, [...FLAGS, level, text, "-o", object]);
-    return joinObject(module, names, readFileSync(object));
+    const [source, object] = [join(folder, "module.ll"), join(folder, "module.o")];
+    writeFileSync(source, text);
+    run(compiler, [...FLAGS, level, source, "-o", object]);
+    return joinObject(module, names, cells, readFileSync(object));
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

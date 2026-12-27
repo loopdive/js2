@@ -11,13 +11,14 @@ import {
   NativeUnsupportedError,
   type ValueType,
 } from "./decode-module.js";
-import { functionReference, functionToLlvm, type ModuleNames, parameters, resultType } from "./function-to-llvm.js";
+import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
 import { CodeReader } from "./code-reader.js";
 import { walk } from "./immediates.js";
 import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
+import { parameters, resultType } from "./signature-text.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
