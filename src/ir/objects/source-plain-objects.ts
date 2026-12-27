@@ -811,6 +811,7 @@ export function programObjects(
   let [storesAccessor, namesArrayIterationKind] = [false, false];
   const iterableCollections = new Set<string>(COLLECTION_ITERATOR_KINDS.filter(readsGlobal));
   const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
+  let weakCollections = globalConstructors.some(isWeakCollection);
   const newTargets = newTargetSurvey(globalConstructors);
   const functionPrototypes = functionPrototypeSurvey(globalConstructors);
   let iterates = globalConstructors.some(iteratesArgument);
@@ -842,6 +843,7 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) addFamilies(realmFamilies, ctor.family, read?.member);
+    weakCollections ||= isWeakCollection(ctor);
     if (read !== undefined) methods.noteComputed(read, node);
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     newTargets.note(node, ctor, use === "value");
@@ -1021,6 +1023,7 @@ export function programObjects(
       argumentsObjects,
       argumentLists,
       listsOwnKeys,
+      weakCollections,
       readsListedNames: computedRead && identifiers.has(OWN_KEY_LISTS["js.object.own-names"].method),
       iteratorKey,
       delegatesYield,
@@ -1320,6 +1323,10 @@ function reserveGlobalNames(
     wrappers.add(wrapper);
     if (VALUE_CONSTRUCTORS.some(({ name }) => name === wrapper)) methodValues.add(wrapper);
   }
+}
+
+function isWeakCollection(ctor: RealmConstructor | undefined): boolean {
+  return ctor?.name === "WeakMap" || ctor?.name === "WeakSet";
 }
 
 /** The families a read of a constructor's `member` reaches: its `constructor` is %Function% (`Error.constructor`). */
