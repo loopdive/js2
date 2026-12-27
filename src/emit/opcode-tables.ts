@@ -12,9 +12,14 @@ function simd(code: number): number[] {
   return bytes;
 }
 
+export type Opcode = number | readonly number[];
+
+/** Instructions that `encodeInstr` spells out: they hold nested code or a list of numbers, or end in a fixed byte. */
+export type StructuredOp = "block" | "loop" | "if" | "try" | "try_table" | "br_table" | "i8x16.shuffle" | "memory.init";
+
 /**
- * The opcode of every instruction that `encodeInstr` does not spell out: one byte, or a fixed byte sequence (a prefix
- * plus a sub-opcode, or an opcode plus constant operand bytes). Immediates that vary are written by `encodeInstr`.
+ * The opcode of every other instruction: one byte, or a fixed byte sequence (a prefix plus a sub-opcode, or an opcode
+ * plus constant operand bytes). What varies behind it is in `operands.ts`.
  */
 const OPCODE = {
   br: OP.br,
@@ -31,10 +36,22 @@ const OPCODE = {
   "global.set": OP.global_set,
   "struct.get": [GC.prefix, GC.struct_get],
   "struct.set": [GC.prefix, GC.struct_set],
+  return: OP.return,
+  call_indirect: OP.call_indirect,
+  return_call_indirect: OP.return_call_indirect,
+  throw: OP.throw,
+  "i32.const": OP.i32_const,
+  "i64.const": OP.i64_const,
+  "f32.const": OP.f32_const,
+  "f64.const": OP.f64_const,
+  "ref.null": OP.ref_null,
+  "array.new_data": [GC.prefix, GC.array_new_data],
+  "array.new_fixed": [GC.prefix, GC.array_new_fixed],
+  "array.copy": [GC.prefix, GC.array_copy],
+  "data.drop": [OP.misc_prefix, 0x09],
+  "v128.const": simd(SIMD.v128_const),
   unreachable: OP.unreachable,
   nop: OP.nop,
-  block: OP.block,
-  loop: OP.loop,
   drop: OP.drop,
   select: OP.select,
   "i64.add": OP.i64_add,
@@ -57,6 +74,8 @@ const OPCODE = {
   "i64.eqz": OP.i64_eqz,
   "i64.clz": OP.i64_clz,
   "i64.ctz": OP.i64_ctz,
+  "i64.popcnt": OP.i64_popcnt,
+  "i64.rotl": OP.i64_rotl,
   "i64.and": OP.i64_and,
   "i64.or": OP.i64_or,
   "i64.xor": OP.i64_xor,
@@ -91,6 +110,8 @@ const OPCODE = {
   "i32.shr_u": OP.i32_shr_u,
   "i32.clz": OP.i32_clz,
   "i32.ctz": OP.i32_ctz,
+  "i32.popcnt": OP.i32_popcnt,
+  "i32.rotl": OP.i32_rotl,
   "f64.eq": OP.f64_eq,
   "f64.ne": OP.f64_ne,
   "f64.lt": OP.f64_lt,
@@ -137,6 +158,30 @@ const OPCODE = {
   "i32.lt_u": OP.i32_lt_u,
   "i32.le_u": OP.i32_le_u,
   "i32.gt_u": OP.i32_gt_u,
+  "f32.add": OP.f32_add,
+  "f32.sub": OP.f32_sub,
+  "f32.mul": OP.f32_mul,
+  "f32.div": OP.f32_div,
+  "f32.copysign": OP.f32_copysign,
+  "f32.eq": OP.f32_eq,
+  "f32.ne": OP.f32_ne,
+  "f32.lt": OP.f32_lt,
+  "f32.le": OP.f32_le,
+  "f32.gt": OP.f32_gt,
+  "f32.ge": OP.f32_ge,
+  "f32.neg": OP.f32_neg,
+  "f32.ceil": OP.f32_ceil,
+  "f32.floor": OP.f32_floor,
+  "f32.trunc": OP.f32_trunc,
+  "f32.nearest": OP.f32_nearest,
+  "f32.abs": OP.f32_abs,
+  "f32.sqrt": OP.f32_sqrt,
+  "f32.convert_i32_s": OP.f32_convert_i32_s,
+  "f32.convert_i32_u": OP.f32_convert_i32_u,
+  "f32.convert_i64_s": OP.f32_convert_i64_s,
+  "f32.convert_i64_u": OP.f32_convert_i64_u,
+  "i64.trunc_sat_f64_u": [OP.misc_prefix, OP.i64_trunc_sat_f64_u],
+  "i32.load16_s": OP.i32_load16_s,
   "f64.load": OP.f64_load,
   "f64.store": OP.f64_store,
   "f32.load": OP.f32_load,
@@ -173,6 +218,15 @@ const OPCODE = {
   "array.fill": [GC.prefix, GC.array_fill],
   "memory.size": [OP.memory_size, 0x00],
   "memory.grow": [OP.memory_grow, 0x00],
+  "memory.atomic.notify": [OP.atomic_prefix, 0x00],
+  "memory.atomic.wait32": [OP.atomic_prefix, 0x01],
+  "i32.atomic.load": [OP.atomic_prefix, 0x10],
+  "i64.atomic.load": [OP.atomic_prefix, 0x11],
+  "i32.atomic.store": [OP.atomic_prefix, 0x17],
+  "i64.atomic.store": [OP.atomic_prefix, 0x18],
+  "i32.atomic.rmw.add": [OP.atomic_prefix, 0x1e],
+  "i32.atomic.rmw.cmpxchg": [OP.atomic_prefix, 0x48],
+  "i64.atomic.rmw.cmpxchg": [OP.atomic_prefix, 0x49],
   "v128.load": simd(SIMD.v128_load),
   "v128.store": simd(SIMD.v128_store),
   "v128.not": simd(SIMD.v128_not),
@@ -258,21 +312,16 @@ const OPCODE = {
   "v128.load64_splat": simd(SIMD.v128_load64_splat),
   "v128.load32_zero": simd(SIMD.v128_load32_zero),
   "v128.load64_zero": simd(SIMD.v128_load64_zero),
-} as const satisfies Partial<Record<Instr["op"], number | readonly number[]>>;
-
-export type TabledOp = keyof typeof OPCODE;
+} as const satisfies Record<Exclude<Instr["op"], StructuredOp>, Opcode>;
 
 /** The ops whose instruction carries nothing but the op: only these may be encoded from the table alone. */
 export type BareOp = {
   [K in Instr["op"]]: Exclude<keyof Extract<Instr, { op: K }>, "op" | typeof SOURCE_POS> extends never ? K : never;
 }[Instr["op"]];
 
-const OPCODE_BY_OP = new Map<string, number | readonly number[]>(Object.entries(OPCODE));
+export const OPCODES: ReadonlyMap<string, Opcode> = new Map(Object.entries(OPCODE));
 
-/** Write the opcode of `op`. An op the table does not list is a codegen bug (#1939: fail loud, never skip). */
-export function writeOpcode(enc: WasmEncoder, op: TabledOp): void {
-  const code = OPCODE_BY_OP.get(op);
+export function writeCode(enc: WasmEncoder, code: Opcode): void {
   if (typeof code === "number") enc.byte(code);
-  else if (code) for (const byte of code) enc.byte(byte);
-  else throw new Error(`encodeInstr: unknown op "${op ?? "<no op>"}"`);
+  else for (const byte of code) enc.byte(byte);
 }

@@ -1,10 +1,11 @@
 ---
 id: 7203
 title: "A static method called through an `any`-typed class value receives the class as its first argument"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -39,3 +40,7 @@ accident; it also answered true for `A.has({})`.
 2. Pass the receiver as `this` and the user arguments unchanged.
 3. Tests on all 3 lanes against node: an `any` alias, a factory class, a class
    made in a loop, and a static method that reads `this`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7203.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

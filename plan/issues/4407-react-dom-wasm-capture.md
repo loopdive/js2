@@ -1,7 +1,9 @@
 ---
 id: 4407
 title: "React and React DOM WasmGC capture forwarding"
-status: in-review
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 created: 2026-08-14
 priority: high
@@ -38,3 +40,7 @@ writes use the same storage.
   `externref`/`ref` call mismatch.
 - The bridge regression suites for issues 2714 and 2804 pass with the real
   `setInstance` lifecycle hook.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4407.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

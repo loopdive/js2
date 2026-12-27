@@ -2,7 +2,12 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
-import { moduleBesideScript, moduleFile, typedModuleName } from "../../shared/contracts/typed-module.js";
+import {
+  isJsonFileModule,
+  moduleBesideScript,
+  moduleFile,
+  typedModuleName,
+} from "../../shared/contracts/typed-module.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "./module-binding-script-var.js";
@@ -45,6 +50,12 @@ export interface ModuleExports {
   /** An import binding's resolution, for an import of a program module. */
   importBinding(binding: ImportBinding): ExportResolution | undefined;
   /**
+   * The declaration of the value that `symbol`, an import, leads to. The checker's answer, and this resolution's where
+   * the checker finds none: a name that comes back to its own module through an import cycle, or that two `export *`
+   * lead to one namespace.
+   */
+  importedDeclaration(symbol: ts.Symbol): ts.Declaration | undefined;
+  /**
    * Whether code of `module` can run before a module it imports has run: `module` lies on an import cycle, or a
    * module on one imports it, directly or not. Outside a cycle a module evaluates after every module it imports
    * (§16.2.1.5.3.1 InnerModuleEvaluation), but its functions exist from link time (§16.2.1.6.4
@@ -85,15 +96,12 @@ export function programModuleOf(checker: ts.TypeChecker, sourceFiles: readonly t
     const module = specifier && checkedModule(checker, specifier);
     if (!module || programSources.get(module.fileName) !== module) return undefined;
     const type = requestedType(specifier);
-    // A project's loader supplies a `.json` file under its own name, with the source of its value.
-    if (type === "other" || (type === "json" && isJsonFile(module.fileName))) return module;
+    if (type === "other" || (type === "json" && isJsonFileModule(module.fileName))) return module;
     const file = moduleFile(module.fileName);
     if (type !== "javascript") return programSources.get(typedModuleName(file, type));
     return programSources.get(moduleBesideScript(file)) ?? programSources.get(file);
   };
 }
-
-const isJsonFile = (name: string): boolean => /\.json(\.ts)?$/.test(name);
 
 /** `resolvedDependencies`: the import edges the driver resolved on disk, which the checker may not know. */
 export function createModuleExports(
@@ -122,6 +130,11 @@ export function createModuleExports(
     const module = namespace && moduleOf(namespace.parent.parent.moduleSpecifier);
     return module && resolve(module, access.name.text);
   };
+  const importBinding = (binding: ImportBinding): ExportResolution | undefined => {
+    const declaration = ts.isImportClause(binding) ? binding.parent : binding.parent.parent.parent;
+    const module = moduleOf(declaration.moduleSpecifier);
+    return module && resolve(module, importedName(binding));
+  };
   const importsMayReadEarly = (module: ts.SourceFile): boolean =>
     imports().get(module)?.includes(module) === true || mayRunBeforeItsImports(module);
   let earlyReads: ReadonlySet<ts.Declaration> | undefined;
@@ -144,10 +157,13 @@ export function createModuleExports(
         callsWithReceiver(checker, access, member)
       );
     },
-    importBinding(binding) {
-      const declaration = ts.isImportClause(binding) ? binding.parent : binding.parent.parent.parent;
-      const module = moduleOf(declaration.moduleSpecifier);
-      return module && resolve(module, importedName(binding));
+    importBinding,
+    importedDeclaration(symbol) {
+      const { valueDeclaration } = checker.getAliasedSymbol(symbol);
+      if (valueDeclaration) return valueDeclaration;
+      const binding = symbol.declarations?.find(isImportBinding);
+      const resolution = binding && importBinding(binding);
+      return resolution !== undefined && isResolvedBinding(resolution) ? resolution : undefined;
     },
     mayRunBeforeItsImports,
     importsMayReadEarly,

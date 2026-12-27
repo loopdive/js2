@@ -1,0 +1,190 @@
+{
+  "function": "(func $Summary.spread (type $96) (param $0 (ref null $15)) (result f64)\n (f64.sub\n  (struct.get $15 3\n   (local.get $0)\n  )\n  (struct.get $15 2\n   (local.get $0)\n  )\n )\n)",
+  "builds": {
+    "javascript": {
+      "files": [
+        {
+          "file": "main.js",
+          "bytes": 1021,
+          "gzipBytes": 494
+        },
+        {
+          "file": "readings.js",
+          "bytes": 1409,
+          "gzipBytes": 528
+        }
+      ]
+    },
+    "typescript": {
+      "files": [
+        {
+          "file": "typescript.wasm",
+          "bytes": 88816,
+          "gzipBytes": 37661
+        }
+      ]
+    },
+    "python": {
+      "files": [
+        {
+          "file": "python.wasm",
+          "bytes": 92786,
+          "gzipBytes": 39386
+        }
+      ]
+    },
+    "linear": {
+      "files": [
+        {
+          "file": "python-linear.wasm",
+          "bytes": 134601,
+          "gzipBytes": 51068
+        }
+      ]
+    },
+    "inside": {
+      "files": [
+        {
+          "file": "python-inside.wasm",
+          "bytes": 39135,
+          "gzipBytes": 20950
+        }
+      ]
+    },
+    "waspy": {
+      "files": [
+        {
+          "file": "program.wasm",
+          "bytes": 9388,
+          "gzipBytes": 3422
+        }
+      ]
+    },
+    "py2wasm": {
+      "files": [
+        {
+          "file": "whole.wasm",
+          "bytes": 24390549,
+          "gzipBytes": 9778008
+        }
+      ]
+    },
+    "pyodide": {
+      "files": [
+        {
+          "file": "pyodide.mjs",
+          "bytes": 17758,
+          "gzipBytes": 7119
+        },
+        {
+          "file": "pyodide.asm.mjs",
+          "bytes": 1250259,
+          "gzipBytes": 261215
+        },
+        {
+          "file": "pyodide.asm.wasm",
+          "bytes": 9597892,
+          "gzipBytes": 3593128
+        },
+        {
+          "file": "python_stdlib.zip",
+          "bytes": 2545550,
+          "gzipBytes": 2503691
+        },
+        {
+          "file": "pyodide-lock.json",
+          "bytes": 119077,
+          "gzipBytes": 25492
+        }
+      ]
+    },
+    "componentize": {
+      "files": [
+        {
+          "file": "app.wasm",
+          "bytes": 17254081,
+          "gzipBytes": 5949734
+        }
+      ]
+    },
+    "rustpython": {
+      "files": [
+        {
+          "file": "rustpython.wasm",
+          "bytes": 33595446,
+          "gzipBytes": 12907505
+        }
+      ]
+    },
+    "micropython": {
+      "files": [
+        {
+          "file": "micropython.mjs",
+          "bytes": 110120,
+          "gzipBytes": 31120
+        },
+        {
+          "file": "micropython.wasm",
+          "bytes": 449553,
+          "gzipBytes": 200232
+        }
+      ]
+    }
+  },
+  "measured": {
+    "date": "2026-12-27",
+    "engine": "Node 22.24.0, Python 3.14.6",
+    "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "samples": 9,
+    "times": {
+      "javascript": {
+        "cold": 1.2,
+        "warm": 7.52
+      },
+      "typescript": {
+        "cold": 2.48,
+        "warm": 19.2
+      },
+      "python": {
+        "cold": 2.45,
+        "warm": 12
+      },
+      "linear": {
+        "cold": 2.01,
+        "warm": 11.9
+      },
+      "inside": {
+        "cold": 1.35,
+        "warm": 8.14
+      },
+      "waspy": {
+        "cold": 0.82,
+        "warm": 10
+      },
+      "py2wasm": {
+        "cold": 120,
+        "warm": 596
+      },
+      "pyodide": {
+        "cold": 1940,
+        "warm": 358
+      },
+      "componentize": {
+        "cold": 90.5,
+        "warm": 344
+      },
+      "rustpython": {
+        "cold": 211,
+        "warm": 1000
+      },
+      "micropython": {
+        "cold": 30,
+        "warm": 1880
+      },
+      "cpython": {
+        "cold": 15.3,
+        "warm": 163
+      }
+    }
+  }
+}

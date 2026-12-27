@@ -16,7 +16,9 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { STRING_TOO_LONG } from "../../../shared/contracts/longest-string.js";
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
+import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
 import {
   ownRegExpMethodBody,
   ownRegExpProtocol,
@@ -28,11 +30,11 @@ import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import {
-  fillMathRandom,
-  MATH_RANDOM_ROWS,
-  reserveMathRandom,
-  type MathRandomReservations,
-} from "./native-math-random.js";
+  fillStatefulNumbers,
+  reserveStatefulNumbers,
+  STATEFUL_NUMBER_ROWS,
+  type StatefulNumberReservations,
+} from "./native-stateful-numbers.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -144,6 +146,7 @@ import {
   BUFFER_FAMILY_CONTRACTS,
   NATIVE_VALUE_INTRINSICS,
   realmIntrinsicSelector,
+  NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_INTRINSIC_SELECTORS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
@@ -190,9 +193,11 @@ import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./nativ
 import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
 import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { SUM_PRECISE_ROWS, type SumPreciseDependencies } from "./native-realm-sum-precise.js";
+import { ARRAY_ITERATION_ROWS, type ArrayIterationDependencies } from "./native-realm-array-iteration.js";
 import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join-stack.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PAGE_ROWS } from "./native-page.js";
+import { RANDOM_ROWS } from "./native-random.js";
 import { TEXT_COPY_ROWS } from "./native-text-copies.js";
 import { SYSTEM_ROWS } from "./native-system-calls.js";
 import { IO_ROWS } from "./native-realm-io.js";
@@ -207,6 +212,8 @@ import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
 import {
   adoptRegExpMatcher,
+  disownRegExp,
+  recompilesBody,
   type reserveNativeRealmRegExpMatch,
   type reserveNativeRealmRegExpResources,
 } from "./native-realm-regexp.js";
@@ -225,6 +232,7 @@ export interface NativeSourceObjectDependencies
     ProxyDependencies,
     PromiseDependencies,
     SumPreciseDependencies,
+    ArrayIterationDependencies,
     JoinStackDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
@@ -257,6 +265,7 @@ export interface NativeSourceObjectDependencies
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
   readonly regexpShared?: ReturnType<typeof reserveSharedRegExpLiterals>;
+  readonly regexpLegacy?: NativeRealmRegExpLegacy;
   /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
   readonly toBoolean?: FunctionReservation;
   readonly falseBoolean?: GlobalReservation;
@@ -300,6 +309,11 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/**
+ * (#9218) The intrinsics `js.object.intrinsic` answers only where the program asks for them. Many programs hold them and
+ * few ask, so an answer in each would be dead code.
+ */
+const WHERE_ASKED: ReadonlySet<string> = new Set(NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`));
 /** The realm's global object, whatever the function's operands. */
 const globalObject: Body = ({ kernel }, tx) => ({ locals: [], body: heldObject(tx, kernel, GLOBAL_OBJECT_ID) });
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
@@ -345,6 +359,8 @@ interface OwnHelper {
     lowerLibrary: LowerLibraryFunction,
   ) => NeutralFunction & { readonly ordinaryHits?: number };
   readonly servedAs?: OrdinaryObjectRuntimeFeature;
+  /** Its text is the compiler's own, so no program changes its body: a compiled library that carries it has the same. */
+  readonly isLibraryText?: boolean;
 }
 export type NativeSourceObjectOwnHelper = OwnHelper;
 /** An operation that is a row of its own where the program calls it, and a helper of the adapters that call it. */
@@ -392,6 +408,9 @@ function objectIntegrityOperands(
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
+    globalObject: d.globalObject,
+    storedOwnKeys: d.storedOwnKeys,
+    unmodelled: d.unmodelled,
     partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
     ...(d.freezesBuiltIns && { isFrozenBuiltIn: isFrozenBuiltIn(d) }),
   };
@@ -528,6 +547,8 @@ type Row =
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
       readonly own?: readonly OwnHelper[];
+      /** {@link OwnHelper.isLibraryText}. */
+      readonly isLibraryText?: boolean;
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
@@ -621,6 +642,9 @@ const ROWS = {
     binds: ({ regexpShared }) => regexpShared?.shared ?? fail("missing shared RegExps"),
     literals: ["lastIndex"],
   },
+  "js.object.set-regexp-input": {
+    binds: ({ regexpLegacy }) => regexpLegacy?.setInput ?? fail("missing RegExp.input"),
+  },
   // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
   // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
   "js.object.is-regexp": {
@@ -668,6 +692,18 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ regexp }) => adoptRegExpMatcher(regexp ?? fail("missing RegExp storage")),
   },
+  "js.object.regexp-recompiles": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel, regexp }, tx) => {
+      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+      const prototype = readBuiltinRealmGlobal(operands, heldPrototype(operands.objects, REGEXP_PROTOTYPE_ID));
+      return recompilesBody(regexp ?? fail("missing RegExp storage"), prototype);
+    },
+  },
+  "js.object.regexp-disown": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ regexp }) => disownRegExp(regexp ?? fail("missing RegExp storage")),
+  },
   "js.object.try-regexp-line-terminator-range": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
     literals: ["exec", "slice", "lastIndex", REGEXP_LINE_TERMINATOR_SOURCE],
@@ -708,7 +744,7 @@ const ROWS = {
   "js.object.regexp-exec": regexpVmRow("exec", ["index", "input", "groups"]),
   "js.object.regexp-split": regexpVmRow("split"),
   "js.object.regexp-global": regexpVmRow("global"),
-  "js.object.regexp-replace": regexpVmRow("replace"),
+  "js.object.regexp-replace": regexpVmRow("replace", [STRING_TOO_LONG]),
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -742,9 +778,10 @@ const ROWS = {
   ...IO_ROWS,
   ...TIME_ROWS,
   ...PAGE_ROWS,
+  ...RANDOM_ROWS,
   ...TEXT_COPY_ROWS,
   ...SYSTEM_ROWS,
-  ...MATH_RANDOM_ROWS,
+  ...STATEFUL_NUMBER_ROWS,
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
@@ -755,6 +792,7 @@ const ROWS = {
   ...PROMISE_ROWS,
   ...SUM_PRECISE_ROWS,
   ...JOIN_STACK_ROWS,
+  ...ARRAY_ITERATION_ROWS,
   "js.object.try-ascii-token-region": asciiRow(
     "dispatch",
     ASCII_TOKEN_REGION_BITMAP,
@@ -1034,6 +1072,7 @@ const ROWS = {
       const { root, intrinsics } = kernel.requests.requirements;
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       const value = (id: string): readonly NeutralInstr[] | undefined => {
+        if (WHERE_ASKED.has(id) && !intrinsicSelectors.has(realmIntrinsicSelector(id))) return undefined;
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
         // (#9214) The other bootstrap entry, %ThrowTypeError%, is a value of every realm.
@@ -1218,8 +1257,8 @@ interface Owner {
   /** (#9239) The writer of plain data (`native-json-plain.ts`), when the program calls `js.object.json-plain-text`. */
   readonly jsonPlain?: ReturnType<typeof reserveJsonPlainWriter>;
   readonly casing?: ReturnType<typeof reserveStringCase>;
-  /** (#8402) The Math.random generator and its state, when the program calls `js.object.math-random`. */
-  readonly random?: MathRandomReservations;
+  /** (#8402) The Math.random generator and (#9537) the clock, each when the program calls it. */
+  readonly statefulNumbers: StatefulNumberReservations;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -1291,8 +1330,8 @@ export function reserveNativeSourceObjectResources(
   if (jsonPlain) own.set("js.object.json-plain-text", [jsonPlain.functions.text]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
-  const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
-  if (random) own.set("js.object.math-random", [random.next]);
+  const statefulNumbers = reserveStatefulNumbers(tx, realmKey, features);
+  for (const { feature, next } of statefulNumbers) own.set(feature, [next]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
@@ -1302,7 +1341,7 @@ export function reserveNativeSourceObjectResources(
     json,
     jsonPlain,
     casing,
-    random,
+    statefulNumbers,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -1319,14 +1358,14 @@ const ownedHelpers = ({
   json,
   jsonPlain,
   casing,
-  random,
+  statefulNumbers,
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
   ...(json ? Object.values(json.f) : []),
   ...(jsonPlain ? Object.values(jsonPlain.functions) : []),
   ...(casing?.functions ?? []),
-  ...(random ? [random.next] : []),
+  ...statefulNumbers.map(({ next }) => next),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
 ];
 /** Physical types allocated only by the requested JSON and String algorithms. */
@@ -1336,8 +1375,8 @@ export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: Na
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { casing, random } = requireOwner(tx, pack);
-  return [...(casing?.globals.map(({ token }) => token) ?? []), ...(random ? [random.state] : [])];
+  const { casing, statefulNumbers } = requireOwner(tx, pack);
+  return [...(casing?.globals.map(({ token }) => token) ?? []), ...statefulNumbers.map(({ state }) => state)];
 }
 
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
@@ -1374,8 +1413,9 @@ export function fillNativeSourceObjectResources(
     const key = literalKey(tx, owner.dependencies)(TO_JSON);
     fillJsonPlainWriter(tx, owner.jsonPlain, owner.dependencies, key, numberToString);
   }
-  if (owner.random) fillMathRandom(tx, owner.random);
+  fillStatefulNumbers(tx, owner.statefulNumbers);
   for (const [helper, token] of owner.helpers) {
+    if (helper.isLibraryText && tx.fillsFromLibrary(token)) continue;
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
     const definition = helper.body(owner.dependencies, tx, needs, lowerLibrary);
     const { servedAs } = helper;
@@ -1387,7 +1427,7 @@ export function fillNativeSourceObjectResources(
   const realmValues = new Map<number, readonly NeutralInstr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (!adapter) continue;
+    if (!adapter || (adapter.isLibraryText && tx.fillsFromLibrary(token))) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
     const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
     tx.fillFunction(token, withTypedArrayAccessOf(tx, owner.dependencies, feature, { ...rest, body }));

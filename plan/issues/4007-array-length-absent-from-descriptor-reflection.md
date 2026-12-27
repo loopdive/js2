@@ -1,10 +1,11 @@
 ---
 id: 4007
 title: "Array length is absent from descriptor reflection entirely in standalone (gOPD undefined, gOPN omits it) while hasOwnProperty says true"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-01
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -46,3 +47,7 @@ to measure that one directly on standalone.
 
 Found by `g-arraylen` 2026-08-01. Standalone-only. Together with the `writable`
 defect it gates most of the files the array-`length` routing fix did not flip.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4007.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

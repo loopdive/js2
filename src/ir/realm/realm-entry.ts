@@ -12,7 +12,9 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { VM_FILE } from "../../shared/contracts/node-library-files.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
+import { FUNCTION_REALM_MASK } from "../../shared/contracts/realm-brands.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 
 const counts = new WeakMap<ts.SourceFile, number>();
@@ -26,24 +28,102 @@ const createsRealm = (node: ts.Node): boolean =>
   node.expression.expression.text === "$262";
 
 /**
- * The realms `file` makes, where it names the entry: its `$262.createRealm(…)` call sites, a bound, since a site runs
- * once per copy at most (a call past the copies stops, `realm-copies.ts`); none elsewhere.
+ * The realms `file` makes, where it names the entry: each `$262.createRealm(…)` call site as often as the source calls
+ * the function it stands in, and once per element of a list a `for`-`of` around it walks, up to the most realms a
+ * function can name. A call past the copies (also in another loop or by a callback) stops, `realm-copies.ts`. None
+ * elsewhere.
  */
 export function realmCopyCount(file: ts.SourceFile): number {
   let count = counts.get(file);
   if (count === undefined) {
-    let calls = 0;
-    let names = false;
-    const visit = (node: ts.Node): void => {
-      names ||= ts.isIdentifier(node) && node.text === CREATE_REALM_ENTRY;
-      if (createsRealm(node)) calls++;
-      ts.forEachChild(node, visit);
-    };
-    visit(file);
-    count = names ? calls : 0;
+    count = countRealmSites(file);
     counts.set(file, count);
   }
   return count;
+}
+
+/** The private Node module carries the count of calls found across its importers. */
+function vmRequest(node: ts.Node): number | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.expression.text !== CREATE_REALM_ENTRY ||
+    node.getSourceFile().fileName !== VM_FILE ||
+    node.arguments.length !== 1
+  )
+    return;
+  const [arg] = node.arguments;
+  return arg && ts.isNumericLiteral(arg) ? Number(arg.text) : undefined;
+}
+
+/** The same call and loop analysis for the host's createRealm and the sites of a Node module. */
+export function countRealmSites(file: ts.SourceFile, vmSites?: ReadonlySet<ts.Node>): number {
+  const sites: ts.Node[] = [];
+  let requested = 0;
+  const calls = new Map<string, ts.Node[]>();
+  const lists = new Map<string, number>();
+  let names = false;
+  const visit = (node: ts.Node): void => {
+    names ||= ts.isIdentifier(node) && node.text === CREATE_REALM_ENTRY;
+    if (vmSites ? vmSites.has(node) : createsRealm(node)) sites.push(node);
+    else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      requested ||= vmRequest(node) ?? 0;
+      const { text } = node.expression;
+      calls.set(text, [...(calls.get(text) ?? []), node]);
+    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const length = listLength(node.initializer);
+      if (length !== undefined) lists.set(node.name.text, length);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  if (!vmSites && !names) return 0;
+  const runs = sites.reduce((sum, site) => sum + timesRun(site, { calls, lists }, new Set()), requested);
+  return vmSites ? runs : Math.min(runs, FUNCTION_REALM_MASK);
+}
+
+/** What the count reads of the source, by name: the calls of each function, and the length of each list. */
+interface NamedRuns {
+  readonly calls: ReadonlyMap<string, readonly ts.Node[]>;
+  readonly lists: ReadonlyMap<string, number>;
+}
+
+/** The elements of the list that `node` writes out. */
+const listLength = (node: ts.Expression | undefined): number | undefined =>
+  node && ts.isArrayLiteralExpression(node) && !node.elements.some(ts.isSpreadElement)
+    ? node.elements.length
+    : undefined;
+
+/** How often `site` runs if each call of its function runs once; `within` are the functions being counted. */
+function timesRun(site: ts.Node, named: NamedRuns, within: ReadonlySet<ts.Node>): number {
+  const fn = ts.findAncestor(site, ts.isFunctionLike);
+  const rounds = roundsAround(site, fn, named.lists);
+  if (!fn || within.has(fn)) return rounds;
+  const name = fn.name ?? (ts.isVariableDeclaration(fn.parent) ? fn.parent.name : undefined);
+  const callers = (name && ts.isIdentifier(name) && named.calls.get(name.text)) || [];
+  const inside = new Set([...within, fn]);
+  return (
+    rounds *
+    Math.max(
+      1,
+      callers.reduce((sum, call) => sum + timesRun(call, named, inside), 0),
+    )
+  );
+}
+
+/** More copies than this for one site would make a large module of a loop that may well skip the site. */
+const MAX_ROUNDS = 16;
+
+/** The rounds that the `for`-`of` loops around `site`, inside `fn`, make over lists of the source. */
+function roundsAround(site: ts.Node, fn: ts.Node | undefined, lists: NamedRuns["lists"]): number {
+  let rounds = 1;
+  for (let node = site; node.parent && node !== fn; node = node.parent) {
+    const loop = node.parent;
+    if (!ts.isForOfStatement(loop) || loop.statement !== node) continue;
+    const walked = loop.expression;
+    rounds *= Math.max(1, (ts.isIdentifier(walked) ? lists.get(walked.text) : listLength(walked)) ?? 1);
+  }
+  return Math.min(rounds, MAX_ROUNDS);
 }
 
 /**
@@ -65,7 +145,7 @@ export const createRealmEntryTypeof = (id: ts.Identifier): "function" | "undefin
  */
 export function lowerCreateRealmCall(expr: ts.CallExpression, builder: IrFunctionBuilder): IrValueId {
   const count = realmCopyCount(expr.getSourceFile());
-  if (count === 0 || expr.arguments.length > 0)
+  if (count === 0 || (expr.arguments.length > 0 && vmRequest(expr) !== count))
     demoteToLegacy("call-resolution-unsupported", `${CREATE_REALM_ENTRY} outside a $262.createRealm of its Script`);
   const copies = builder.emitConst({ kind: "i32", value: count }, irVal({ kind: "i32" }));
   return builder.emitCall(irRuntimeFuncRef(CREATE_REALM_ENTRY), [copies], irDynamic(JS_TAG_IDS.Object))!;

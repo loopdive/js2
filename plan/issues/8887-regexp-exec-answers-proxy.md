@@ -1,9 +1,10 @@
 ---
 id: 8887
 title: "A RegExp method stops at a proxy that the program's own exec returns"
-status: ready
+status: done
+completed: 2026-12-26
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-26
 priority: low
 horizon: s
 complexity: S
@@ -54,3 +55,8 @@ abort (read from the code, not traced).
 - Check every read of the answer after it: `0`, `index`, `length`, the captures and `groups` in `match`, `matchAll`,
   `replace`, `search` and `split` must go through the proxy's traps. The elements do since #8552 (`getIndex`).
 - Test: the programs above and a proxy whose traps log, compared with Node on both backends.
+
+## Result
+
+Built in #9624, for a proxy as the receiver of the RegExp methods as well. `tests/issue-9624-staging-gaps.test.ts` compares the
+traps with node. The five files `staging/sm/RegExp/{match,replace,search,split}-trace.js` and `toString.js` pass.

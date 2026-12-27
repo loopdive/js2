@@ -6,6 +6,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { subtypesOf } from "./canonical-gc-types.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 /** Only the authenticated native dispatch can carry a checked parent into a nested
@@ -67,13 +68,7 @@ export function asciiDispatchParent(
     initialized.then[0]?.op !== "return"
   )
     return;
-  const descendants = new Set([canonical[slots.object]!]);
-  for (const { typeIndex, definition } of indexPhysicalTypes(mod.types).entries) {
-    const base =
-      definition.kind === "sub" ? definition.superType : definition.kind === "struct" ? definition.superTypeIdx : null;
-    if (typeof base === "number" && base >= 0 && descendants.has(canonical[base]!))
-      descendants.add(canonical[typeIndex]!);
-  }
+  const objects = subtypesOf(indexPhysicalTypes(mod.types).entries, canonical, slots.object);
   // Both locals are initialized in the native entry block, never in a
   // shared child array or a loop that could assign them after the proof.
   const writes = (op: NeutralInstr, local: number) =>
@@ -93,29 +88,35 @@ export function asciiDispatchParent(
   }
   for (const op of root.body) checkNested(op);
   if (reassigned || mod.functions[id]!.body.slice(1).some((op) => writes(op, owner) || writes(op, parent))) return;
-  const reachable = new Set([id]);
-  const seen = new WeakSet<NeutralInstr[]>();
-  let safe = true;
-  for (const index of reachable) {
-    if (!safe) return;
-    if (index === slots.initialize) continue;
-    walkInstructionDag(
-      mod.functions[index]!.body,
-      (op) => {
-        if (op.op === "call" || op.op === "return_call") reachable.add(physicalFunctionIndex(mod, op.funcIdx));
-        if (
-          op.op === "call_indirect" ||
-          op.op === "function.call" ||
-          op.op === "function.tail_call" ||
-          (op.op === "global.set" && op.index === slots.state) ||
-          (op.op === "record.set" &&
-            descendants.has(canonical[op.type]!) &&
-            (op.field === O.proto || op.field === O.flags))
-        )
-          safe = false;
-      },
-      seen,
-    );
+  // An immediate throw has no path back to a later probe unless a handler
+  // can resume execution. Defer those callees, even if a handler might be
+  // discovered later. A returning use of the same callee always queues it.
+  const pending = new Set([mod.functions[id]!.body]);
+  let exits: Set<NeutralInstr[]> | undefined = new Set();
+  for (const ops of pending) {
+    for (const [at, op] of ops.entries()) {
+      if (exits && op.op === "try_table") {
+        for (const body of exits) pending.add(body);
+        exits = undefined;
+      }
+      if (op.op === "call" || op.op === "return_call") {
+        const target = physicalFunctionIndex(mod, op.funcIdx);
+        if (target === slots.initialize) continue;
+        const body = mod.functions[target]!.body;
+        if (exits && op.op === "call" && ops[at + 1]?.op === "throw") exits.add(body);
+        else pending.add(body);
+      }
+      if (
+        op.op === "call_indirect" ||
+        op.op === "return_call_indirect" ||
+        op.op === "function.call" ||
+        op.op === "function.tail_call" ||
+        (op.op === "global.set" && op.index === slots.state) ||
+        (op.op === "record.set" && objects.has(op.type) && (op.field === O.proto || op.field === O.flags))
+      )
+        return;
+      walkChildren(op, (child) => pending.add(child));
+    }
   }
-  if (safe) return { owner, parent };
+  return { owner, parent };
 }

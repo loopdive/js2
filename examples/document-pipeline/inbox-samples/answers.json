@@ -1,0 +1,19 @@
+{
+  "stadtwerke.txt": {
+    "kind": "invoice",
+    "sender": "Stadtwerke Musterstadt GmbH",
+    "number": "SW-2026-0417",
+    "date": "3.4.2026",
+    "total": "1.084,50",
+    "iban": "DE89370400440532013000"
+  },
+  "tampered.txt": {
+    "kind": "invoice",
+    "sender": "Bürobedarf Beispiel OHG",
+    "number": "5521",
+    "date": "12.05.2026",
+    "total": "89,90",
+    "iban": "GB82 WEST 1234 5698 7654 32"
+  },
+  "letter.txt": { "kind": "letter" }
+}

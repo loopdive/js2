@@ -1,7 +1,9 @@
 ---
 id: 3885
 title: "Bare compile() + buildImports silently returns wrong values for host-lane Object.* statics — invalidates any measurement taken through it"
-status: ready
+status: wont-fix
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-31
 priority: high
 feasibility: medium
@@ -106,3 +108,7 @@ compile" is the wrong lesson and a per-run control is the right one.
 - A permanent test asserting the 7 rows on host, so the harness cannot silently
   regress into this state again.
 - The control convention documented where probe authors will find it.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

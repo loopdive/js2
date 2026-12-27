@@ -20,7 +20,7 @@ import {
   irVec,
 } from "../core/types.js";
 import { createDerivedIrClassId } from "../identity.js";
-import type { ElementKind } from "../analysis/object-flow/proven-arrays.js";
+import type { ArrayKind, ElementKind } from "../analysis/object-flow/proven-arrays.js";
 import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
@@ -70,7 +70,7 @@ export type HiddenStorage =
   | { readonly kind: "elements"; readonly type: IrType; readonly element: IrType }
   | { readonly kind: "object"; readonly type: IrType };
 
-/** One struct under the header: its slots, after the prototype's. */
+/** One struct under the header: its slots, after the prototype's. A fixed array has no header and no slots. */
 export interface StructShape {
   readonly shape: IrClassShape;
   readonly slots: ReadonlyMap<string, { readonly storage: SlotStorage | HiddenStorage }>;
@@ -88,8 +88,8 @@ export interface SealedShape extends StructShape {
 export interface SealedShapes {
   readonly header: IrClassShape;
   readonly of: ReadonlyMap<SealedConstructor, SealedShape>;
-  /** An array by what it holds (`proven-array-sites.ts`). */
-  readonly arrays: Readonly<Record<ElementKind, StructShape>>;
+  /** The arrays of a kind (`proven-array-forms.ts`). */
+  arrayOf(kind: ArrayKind): StructShape;
   storageOf(type: FieldType): SlotStorage;
   /** The closest class of all the constructors, with the slots that all of them have in the same place. */
   commonOf(makers: readonly SealedConstructor[]): SealedShape;
@@ -148,7 +148,15 @@ export const OPTIONAL_NUMBER = { kind: "optional-f64", type: F64, absent: "undef
 const NULLABLE_NUMBER = { kind: "optional-f64", type: F64, absent: "null" } as const;
 const OBJECT_OR_NULL = { kind: "object", type: CARRIER } as const;
 
-function arrayShape(classId: IrClassId, element: IrType, header: IrClassShape): StructShape {
+/** What the vector holds for an element, by kind. */
+export const ELEMENT_TYPES: Readonly<Record<ElementKind, IrType>> = { number: F64, value: CARRIER, int32: I32 };
+
+const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => ({
+  shape: { ...shapeOf(classId, "FixedArray", []), elements },
+  slots: new Map(),
+});
+
+function growingArrayShape(classId: IrClassId, element: IrType, header: IrClassShape): StructShape {
   const elements = { kind: "elements", type: irVec(element), element } as const;
   const fields = [HEADER, { name: ELEMENTS_SLOT, type: elements.type }, { name: OTHERS_SLOT, type: CARRIER }];
   return {
@@ -180,7 +188,17 @@ export function sealedShapes(
     HEADER,
   ]);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
-  const arrays = { number: arrayShape(arrayId(0), F64, header), value: arrayShape(arrayId(1), CARRIER, header) };
+  const growingArrays = {
+    number: growingArrayShape(arrayId(0), ELEMENT_TYPES.number, header),
+    value: growingArrayShape(arrayId(1), ELEMENT_TYPES.value, header),
+  };
+  const fixedArrays = {
+    number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
+    value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
+    int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
+  };
+  const arrayOf = (kind: ArrayKind): StructShape =>
+    kind.form === "fixed" ? fixedArrays[kind.elements] : growingArrays[kind.elements];
 
   const families = sealedFamilies(facts);
   const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([
@@ -211,7 +229,9 @@ export function sealedShapes(
   };
   const storage = (type: FieldType): SlotStorage => {
     if (type.kind === "array") {
-      const array = arrays[type.elements];
+      const array = arrayOf(type);
+      // No instance of it could stand for undefined beside null.
+      if (type.form === "fixed" && type.nullable === "both") return { kind: "dynamic", type: CARRIER };
       return referenceTo(array.shape.classId, () => array, type.nullable);
     }
     // What the elements of these arrays give goes on into fields and variables.
@@ -240,7 +260,7 @@ export function sealedShapes(
   return {
     header,
     of: new Map(constructors.map((maker) => [maker, shapes.get(maker)!])),
-    arrays,
+    arrayOf,
     storageOf: storage,
     commonOf(makers) {
       const target = closest(makers);

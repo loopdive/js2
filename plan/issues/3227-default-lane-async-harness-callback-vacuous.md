@@ -1,7 +1,8 @@
 ---
 id: 3227
 title: "default (JS-host) lane: async-completion harness callbacks never execute → 1,690 vacuous fails (#2940 detector), dominated by for-await-of / dynamic-import / Promise"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 loc-budget-allow:
   - src/codegen/async-cps.ts
   - src/codegen/expressions.ts
@@ -20,7 +21,7 @@ area: codegen
 language_feature: async, promises, for-await-of, dynamic-import, test262-harness
 related: [3074, 3086, 3001, 2940, 2903, 2939, 1014, 1116, 1326c]
 created: 2026-07-13
-updated: 2026-07-16
+updated: 2026-12-25
 origin: "2026-07-13 /harvest-errors. Baselines run 20260713-085257 (gitHash bb27494f, 32,990 pass), default lane test262-current.jsonl. Count unchanged from run 179d73ca."
 ---
 
@@ -381,3 +382,7 @@ sampled async rows; once promote-baseline re-seeds at v7 the two agree again.
 - `tests/issue-1862.test.ts` has 2 failures **pre-existing on upstream/main**
   (its searched source-shape strings were removed by earlier PRs; verified
   against `upstream/main` blobs — untouched by this PR).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

@@ -1,9 +1,9 @@
 ---
 id: 1240
 title: "perf: per-iteration eval compile budget for `comments/S7.4_A6.js` (still ~25s with #1229 cache)"
-status: in-progress
+status: ready
 created: 2026-05-02
-updated: 2026-08-25
+updated: 2026-12-25
 priority: low
 feasibility: medium
 reasoning_effort: medium
@@ -122,3 +122,7 @@ specific test.
 - #1229 — original eval/RegExp cluster fix (6 of 7 tests resolved)
 - #1207 — original `compile_timeout` cluster analysis
 - #1227 — pool dispatch-time-timer fix
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

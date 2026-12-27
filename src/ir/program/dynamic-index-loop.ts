@@ -10,11 +10,13 @@
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import { argumentCountOf, closureCall } from "./dynamic-realm-calls.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { readSlot, writeSlot } from "../core/statements.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, difference, numberConst } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
+
+export { readSlot, writeSlot };
 
 type Builders = Pick<ObjectStaticBuilders, "fresh" | "branch" | "slot">;
 /** The slot type of an index, and of a value an algorithm keeps across a loop's rounds. */
@@ -35,14 +37,6 @@ export interface Direction {
 export const UP: Direction = { within: "f64.lt", step: "f64.add" };
 export const DOWN: Direction = { within: "f64.gt", step: "f64.sub" };
 
-/** The read of the slot `slotIndex` (of type `resultType`, an index by default) into `result`. */
-export const readSlot = (slotIndex: number, result: IrValueId, resultType: IrType = F64): IrInstr => ({
-  kind: "slot.read",
-  slotIndex,
-  result,
-  resultType,
-});
-
 /** A read of a slot into a value of known kinds. */
 export interface SlotValue {
   readonly value: IrValueId;
@@ -59,15 +53,6 @@ export function slotValue(
   b.kinds.learn(value, kinds);
   return { value, read: readSlot(slot, value, CARRIER) };
 }
-
-/** The write of `value` into the slot `slotIndex`. */
-export const writeSlot = (slotIndex: number, value: IrValueId): IrInstr => ({
-  kind: "slot.write",
-  slotIndex,
-  value,
-  result: null,
-  resultType: null,
-});
 
 /** `for (index = start; index < end; index++) body(index)` (or down, by `direction`), in the slot named `name`. */
 export const indexLoop = (

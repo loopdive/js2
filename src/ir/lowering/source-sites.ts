@@ -246,13 +246,19 @@ function withClosureCreationSite<T>(scope: FrontendSourceScope, declaration: ts.
   return withNodeSourceSite(scope, evaluation, invoke);
 }
 
+/** Where the lowering of `node` stands: what a statement consists of has its own place, without the `;`. */
+export function placeOfStatement(node: ts.Statement | ts.Expression): ts.Node {
+  if (ts.isExpressionStatement(node)) return node.expression;
+  return ts.isVariableStatement(node) ? node.declarationList : node;
+}
+
 /** Lowers `stmt` with it as the position of what it emits; false when it is that already, and the caller lowers it. */
 export function entersSourceSite<C extends FrontendSourceScope, S extends ts.Statement | ts.Expression>(
   cx: C,
   stmt: S,
   lower: (stmt: S, cx: C) => void,
 ): boolean {
-  if (loweringTrace.misses(stmt)) loweringTrace.within(stmt, () => lower(stmt, cx));
+  if (loweringTrace.misses(stmt)) loweringTrace.within(stmt, () => lower(stmt, cx), placeOfStatement(stmt));
   else if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt)
     withNodeSourceSite(cx, stmt, () => lower(stmt, cx));
   else return false;

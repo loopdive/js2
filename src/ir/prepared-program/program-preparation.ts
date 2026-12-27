@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { prepareIrProgramSources, captureTypedIrProgramInput, type IrProgramSourceInput } from "./program-source.js";
+import {
+  prepareIrProgramSources,
+  captureTypedIrProgramInput,
+  type IrProgramSourceInput,
+  type IrProgramSourcePreparation,
+} from "./program-source.js";
 import { resolveIrPreparationControlsFromEnv } from "./program-middleend.js";
 import { createGvnCounters } from "../passes/gvn-core.js";
 import { recordLegacyGvnCountersOnce } from "../passes/gvn.js";
@@ -12,12 +17,15 @@ import { observePreparedIrProgram } from "./program-observation.js";
 import type { RuntimeManifestPolicy } from "../runtime-manifest.js";
 import { prepareNumberFormatRuntimeSupport } from "../../frontend/builtins/prepare-number-format.js";
 import { locatedFailure } from "../program/owner.js";
+import { buildChoices } from "../../shared/contracts/build-preference.js";
 import { readCallProfile, type CallTargetProfile } from "../../shared/contracts/prepared-call-profile.js";
 import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
+  /** (#9504) Adds code of another source language to the lowered sources, before anything looks at the whole program. */
+  readonly joinSources?: (sources: IrProgramSourcePreparation) => IrProgramSourcePreparation;
   readonly inlineProfile?: {
     readonly profile: CallTargetProfile;
     readonly hashesByFile: ReadonlyMap<string, string>;
@@ -26,6 +34,41 @@ export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
 
 /** One complete preparation before any backend has permission to allocate or emit. */
 export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): IrProgramPreparationResult {
+  const request = lowerProgram(input);
+  if (request.kind !== "lowered") return request;
+  const { typed, policies, controls, counters, inlineHeat } = request;
+  let result: IrProgramPreparationResult;
+  try {
+    result = prepareTypedIrProgram(
+      typed,
+      {
+        policy: input.policy,
+        runtimePolicies: policies,
+        controls,
+        wholeRuntime: input.libraryRole && true,
+        ownsFunctions: true,
+      },
+      counters,
+      inlineHeat,
+      (ir) => {
+        typed.ir = ir;
+      },
+    );
+  } finally {
+    recordLegacyGvnCountersOnce(counters);
+  }
+  if (result.kind === "prepared")
+    observePreparedIrProgram({
+      phase: "prepared",
+      program: result.program,
+      backend: input.policy.backend,
+      target: input.policy.target,
+    });
+  return result;
+}
+
+/** End the lowering frame before optimization. A joined source or regex table may share the original bodies. */
+function lowerProgram(input: IrWholeProgramPreparationInput) {
   const policies = input.runtimePolicies ?? [input.policy];
   const keys = new Set(policies.map((policy) => `${policy.backend}:${policy.target}`));
   if (
@@ -63,8 +106,9 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "invalid-prepared-data",
       "native string output projection cannot request a runtime projection outside the standalone target",
     );
-  const source = prepareIrProgramSources(input);
-  if (source.kind !== "prepared") return source;
+  const sources = prepareIrProgramSources(input);
+  if (sources.kind !== "prepared") return sources;
+  const source = input.joinSources?.(sources) ?? sources;
   const regexp =
     input.policy.target === "standalone" && input.policy.stringConst?.storage === "native"
       ? realizeRegExpLiteralCalls(source.ir.functions, source.allocations)
@@ -89,7 +133,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "formatter runtime support cannot request a runtime projection outside the standalone target",
     );
   const typed = captureTypedIrProgramInput(withRegexp, runtimeSupport);
-  const controls = { ...resolveIrPreparationControlsFromEnv(), prefer: input.prefer };
+  const controls = { ...resolveIrPreparationControlsFromEnv(), ...buildChoices(input) };
   const counters = createGvnCounters();
   let inlineHeat: PreparedCallHeat | undefined;
   if (
@@ -111,29 +155,6 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       inlineHeat = (caller, call, target) =>
         call.result === null ? 0 : (rows.get(caller.unitId)?.get(call.result)?.get(target.unitId) ?? 0);
   }
-  let result: IrProgramPreparationResult;
-  try {
-    result = prepareTypedIrProgram(
-      typed,
-      {
-        policy: input.policy,
-        runtimePolicies: policies,
-        controls,
-        wholeRuntime: input.libraryRole && true,
-        ownsFunctions: true,
-      },
-      counters,
-      inlineHeat,
-    );
-  } finally {
-    recordLegacyGvnCountersOnce(counters);
-  }
-  if (result.kind === "prepared")
-    observePreparedIrProgram({
-      phase: "prepared",
-      program: result.program,
-      backend: input.policy.backend,
-      target: input.policy.target,
-    });
-  return result;
+  // Only this fresh packet may exchange its IR reference. Never write to a source module or one of its lists.
+  return { kind: "lowered" as const, typed: { ...typed }, policies, controls, counters, inlineHeat };
 }

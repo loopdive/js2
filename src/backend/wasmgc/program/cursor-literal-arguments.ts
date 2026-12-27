@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { isLocalAccess, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { callersOf, holdersOf, localsWritten, valuesIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -57,13 +58,10 @@ export function cursorLiteralArguments(
       !adapter.body.slice(0, arity).every((op, i) => op.op === "local.get" && op.index === i)
     )
       continue;
-    const mutable = new Set<number>();
-    walkInstructionDag(helper.body, (op) => {
-      if (isLocalAccess(op) && op.op !== "local.get") mutable.add(op.index);
-    });
+    const mutable = localsWritten(helper.body);
     const constants = new Map<number, Constant | undefined>();
     for (const [i, param] of from.params.entries()) {
-      if ((param.kind === "anyref" || param.kind === "i32") && !mutable.has(i)) constants.set(i, undefined);
+      if ((param.kind === "anyref" || param.kind === "i32") && !mutable.includes(i)) constants.set(i, undefined);
     }
     const family = { original, projected, constants, calls: 0 };
     owners.set(original, family);
@@ -78,12 +76,12 @@ export function cursorLiteralArguments(
     for (const handle of element.funcIndices) markEscaped(physicalFunctionIndex(mod, handle));
   for (const handle of mod.declaredFuncRefs) markEscaped(physicalFunctionIndex(mod, handle));
   if (mod.startFuncIdx !== undefined) markEscaped(physicalFunctionIndex(mod, mod.startFuncIdx));
-  for (const { init } of mod.globals)
-    walkInstructionDag(init, (op) => {
-      if (op.op === "function.value") markEscaped(indexOf(op));
-    });
+  for (const { init } of mod.globals) for (const id of valuesIn(init)) markEscaped(physicalFunctionIndex(mod, id));
 
+  const calls = callersOf(mod, owners);
+  const holds = holdersOf(mod, owners);
   for (const [caller, fn] of mod.functions.entries()) {
+    if (!calls(fn.body) && !holds(fn.body)) continue;
     const pending = [fn.body];
     const seen = new WeakSet<NeutralInstr[]>();
     while (pending.length) {

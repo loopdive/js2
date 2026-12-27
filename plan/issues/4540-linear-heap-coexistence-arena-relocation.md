@@ -1,10 +1,10 @@
 ---
 id: 4540
 title: "Heap coexistence in one linear memory: relocate the bump arena above the engine's heap base, passive data segments only"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-08-17
-updated: 2026-08-17
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -523,3 +523,7 @@ five was removed rather than left to drift out of sync with them.
 
 - Reference-count correctness (#4542) and value representation (#4541). This
   slice is purely about two allocators not destroying each other.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-19. The open points above are unchanged.

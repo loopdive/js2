@@ -24,9 +24,7 @@ import {
   type SequenceLayout,
   store,
 } from "./record-layout.js";
-
-/** The longest sequence: its size in bytes stays below 2 GiB, which `__alloc` needs, for every element size. */
-const MAX_LENGTH = 0x0fffffff;
+import { addressOf } from "./weak-records.js";
 
 /** The most fields one function gets: with an address that is 1,000 parameters, above which V8 refuses a module. */
 const MAX_FIELDS = 999;
@@ -119,11 +117,55 @@ export class Heap {
     });
   }
 
+  /** The `code` of a tidy function, and the memory it allocated goes. The local `start` is for its beginning. */
+  leavingNothing(code: Instr, start: number): Instr[] {
+    return [this.#allocator.top, set(start), code, ...this.#allocator.releaseAny(get(start))];
+  }
   /** `[] -> []`: the record in the local `address`, or none where that is 0, is no longer in use. */
   giveBack(type: number, address: number): Instr[] {
+    return [get(address), when([get(address), call(this.#giveBackBlock(type))])];
+  }
+
+  /** `[address] -> []`: the record is the first one to use again, unless it is older than the innermost region. */
+  #giveBackBlock(type: number): number {
     const free = this.#free.of(type);
-    const body = (): Instr[] => [...header(0, HEADER_COUNT, [free.read]), get(0), free.write];
-    return [get(address), when([get(address), call(this.#sink.helper(`__free_${type}`, [I32], [], [], body))])];
+    return this.#sink.helper(`__free_${type}`, [I32], [], [], () => [
+      ...[...this.#regions.isOlder(0), when([op("return")])],
+      ...header(0, HEADER_COUNT, [free.read]),
+      get(0),
+      free.write,
+    ]);
+  }
+
+  /** `[value of `type`] -> [address]`, or 0 for a value that is no object. */
+  addressOf(type: ValType): Instr[] {
+    return addressOf(type, this.#sink, this.#types);
+  }
+  /** The type of the JavaScript objects whose blocks come back (`giveBackObject`), if any do. */
+  get reusedObject(): number | undefined {
+    return this.#free.object;
+  }
+  /**
+   * (#9568) `[] -> []`: the object in the local `address`, or none where that is 0, is no longer in use. It stays where it
+   * is of another type, or where its properties are in a table, because a cache of the runtime can refer to it then.
+   */
+  giveBackObject(address: number): Instr[] {
+    const type = this.reusedObject;
+    if (type === undefined) return [];
+    const { fields } = this.#layouts.record(type);
+    const body = (): Instr[] => [
+      ...headerWord(0, HEADER_TYPE),
+      ...load({ ...HEADER_TYPE, offset: 0 }),
+      i32(this.#types.range(type).first),
+      op("i32.ne"),
+      get(0),
+      ...load(fields[1]!),
+      op("i32.or"),
+      when([op("return")]),
+      get(0),
+      call(this.#giveBackBlock(type)),
+    ];
+    return [get(address), when([get(address), call(this.#sink.helper("__free_object", [I32], [], [], body))])];
   }
 
   /** `[fields from first…, address] -> [address]`. */
@@ -175,11 +217,11 @@ export class Heap {
   zeroed(type: number): number {
     const [length, address] = [0, 1];
     return this.#sink.helper(`__new_${type}`, [I32], [I32], [I32], () => {
-      const { elements, elementSize, length: lengthField } = this.#layouts.sequence(type);
+      const { elements, elementSize, length: lengthField, longest } = this.#layouts.sequence(type);
       const inHeader = lengthField === HEADER_COUNT;
       return [
         get(length),
-        i32(MAX_LENGTH),
+        i32(longest),
         op("i32.gt_u"),
         trapIf(),
         get(length),
@@ -198,30 +240,21 @@ export class Heap {
   /** `[sequence, start, value, count] -> []`. */
   fill(type: number): number {
     const layout = this.#layouts.sequence(type);
-    const [sequence, start, value, count, at, end] = [0, 1, 2, 3, 4, 5];
-    return this.#sink.helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], [I32, I32], () => [
+    const [sequence, start, value, count, first] = [0, 1, 2, 3, 4];
+    const locals = { value, count, first, at: 5, end: 6, stop: 7, size: 8 };
+    const bytes = [get(count), i32(layout.elementSize), op("i32.mul")];
+    return this.#sink.helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], Array(5).fill(I32), () => [
       ...checkNonNullRange(sequence, start, count, layout),
       ...this.#regions.written(sequence, value, this.#types.sequence(type).element),
       ...elementAddress(sequence, start, layout),
-      tee(at),
-      get(count),
-      i32(layout.elementSize),
-      op("i32.mul"),
-      op("i32.add"),
-      set(end),
-      loop([
-        get(at),
-        get(end),
-        op("i32.eq"),
-        { op: "br_if", depth: 1 },
-        get(at),
-        get(value),
-        ...store({ storage: layout.elements.storage, offset: 0 }),
-        get(at),
-        i32(layout.elementSize),
-        op("i32.add"),
-        set(at),
-      ]),
+      ...(layout.elementSize === 1
+        ? [get(value), get(count), op("memory.fill")]
+        : [
+            set(first),
+            get(value),
+            ...(ARE_BITS_ZERO[layout.elements.storage] ?? [op("i32.eqz")]),
+            when([get(first), i32(0), ...bytes, op("memory.fill")], fillElements(locals, bytes, layout)),
+          ]),
     ]);
   }
 
@@ -254,6 +287,68 @@ function header(address: number, field: FieldLayout, value: Instr[]): Instr[] {
 }
 /** `[] -> [address]`: where the header field lies, which is before the address of the object. */
 const headerWord = (address: number, { offset }: FieldLayout): Instr[] => [get(address), i32(-offset), op("i32.sub")];
+
+/** `[element] -> [i32]`: whether all of its bytes are zero, which those of `-0` are not. An i32 needs no entry. */
+const ARE_BITS_ZERO: Partial<Record<SequenceLayout["elements"]["storage"], readonly Instr[]>> = {
+  i64: [op("i64.eqz")],
+  f32: [op("i32.reinterpret_f32"), op("i32.eqz")],
+  f64: [op("i64.reinterpret_f64"), op("i64.eqz")],
+};
+
+/** A shorter range is stored one by one: V8 enters a function of its own for `memory.copy`, which takes about 5 ns. */
+const COPIED_FROM = 96;
+/** How many elements of a longer range are stored one by one, for the copies to begin with. */
+const FIRST_ELEMENTS = 32;
+
+type FillLocals = Readonly<Record<"value" | "count" | "first" | "at" | "end" | "stop" | "size", number>>;
+
+/**
+ * Stores `value` into the `bytes` from the address `first` on. In a long range, `memory.copy` puts all that is filled
+ * behind itself, over and over: 32 elements become 64, 128, 256 and so on.
+ */
+function fillElements(locals: FillLocals, bytes: readonly Instr[], { elements, elementSize }: SequenceLayout): Instr[] {
+  const { value, count, first, at, end, stop, size } = locals;
+  const advance = (step: Instr): Instr[] => [get(at), step, op("i32.add"), set(at)];
+  const leaveAt = (address: number): Instr[] => [get(at), get(address), op("i32.eq"), { op: "br_if", depth: 1 }];
+  const filled = [get(at), get(first), op("i32.sub")];
+  const missing = [get(end), get(at), op("i32.sub")];
+  return [
+    get(first),
+    tee(at),
+    ...bytes,
+    op("i32.add"),
+    tee(end),
+    get(first),
+    i32(FIRST_ELEMENTS * elementSize),
+    op("i32.add"),
+    get(count),
+    i32(COPIED_FROM),
+    op("i32.lt_u"),
+    op("select"),
+    set(stop),
+    loop([
+      ...leaveAt(stop),
+      get(at),
+      get(value),
+      ...store({ storage: elements.storage, offset: 0 }),
+      ...advance(i32(elementSize)),
+    ]),
+    loop([
+      ...leaveAt(end),
+      get(at),
+      get(first),
+      ...filled,
+      ...missing,
+      ...filled,
+      ...missing,
+      op("i32.lt_u"),
+      op("select"),
+      tee(size),
+      op("memory.copy"),
+      ...advance(get(size)),
+    ]),
+  ];
+}
 
 /** Null traps for an empty range, too. */
 const checkNonNullRange = (sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] => [

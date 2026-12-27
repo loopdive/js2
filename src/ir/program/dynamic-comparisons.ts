@@ -31,6 +31,7 @@ import {
 import { objectKinds, sharesConverting, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { booleanOf, numberConst } from "./dynamic-value-types.js";
 import { realmCall } from "./dynamic-realm-calls.js";
+import { whereEmulating } from "./dynamic-undefined-emulation.js";
 import { numbersOrShared, type OperatorCall, type OperatorExpansion } from "./shared-operator-site.js";
 import { SHARED_LOOSE_EQUALITY_HELPER, sharedOperatorHelper } from "./to-primitive-variants.js";
 
@@ -204,8 +205,14 @@ export function comparisonBuilders(
   const generalLooseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
     const type = instr.resultType!;
     const answer = (value: boolean) => (r: IrValueId) => [booleanConst(value, r)];
-    const bothNullish = (r: IrValueId): IrInstr[] =>
+    // (#9722) Beside a nullish operand, the object that emulates `undefined` is equal too (steps 2-4).
+    const emulating =
+      (operand: IrValueId, otherwise: Arm): Arm =>
+      (r) =>
+        whereEmulating({ ...builders, program }, instr, operand, answer(true), otherwise, r, type);
+    const everyNullish: Arm = (r) =>
       choose(builders, operandsHold(builders, instr, "every", operands, NULLISH), answer(true), answer(false), r, type);
+    const bothNullish = emulating(operands[0], emulating(operands[1], everyNullish));
     const objects = objectKinds(admitted);
     const identity = (r: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", operands, r)];
     const converted = (r: IrValueId): IrInstr[] => {

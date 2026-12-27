@@ -1,11 +1,12 @@
 ---
 id: 7339
 title: "IR: `x.hasOwnProperty(k)` / `x.propertyIsEnumerable(k)` on any dynamic module binding, as rows of the object-statics table"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/senior-dev
 sprint: current
 created: 2026-11-12
-updated: 2026-11-15
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -818,3 +819,7 @@ Changes before release; behaviour is unchanged:
 - Fold #7335's arm into the row once the row can serve the dynamic-home receivers the way legacy does (i32 answer, open `$Object`) without losing units.
   - Gate: the #7335 suite, plus `cases.json` main-admitted routing identity.
   - Then delete `dynamic-home-open-object.ts` and its WeakMap.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `400018ff69` (2026-11-15).

@@ -8,7 +8,6 @@ import { checkCanonicalIrDialect, DIALECT_NAMES } from "../scripts/lib/check-can
 
 const repo = resolve(import.meta.dirname, "..");
 const canonical = "ir/core/dialect/js.ts";
-const legacy = "ir/dialect/js.ts";
 const host = "ir/core/nodes.ts";
 const roots: string[] = [];
 afterEach(() => {
@@ -26,29 +25,27 @@ function fixture() {
     (name: string) => `export interface ${name} { readonly kind: '${name}'; }`,
   ).join("\n");
   const names = DIALECT_NAMES.join(", ");
-  const forwarder = `export type { ${names} } from '../core/dialect/js.js';`;
   const assembly = `import type { ${names} } from './dialect/js.js';\nexport type { ${names} } from './dialect/js.js';`;
   put(canonical, declarations);
-  put(legacy, forwarder);
   put(host, assembly);
   put("ir/nodes.ts", `export type { ${names} } from './core/nodes.js';`);
-  return { root, put, declarations, forwarder, assembly, run: () => checkCanonicalIrDialect(root) };
+  return { root, put, declarations, assembly, run: () => checkCanonicalIrDialect(root) };
 }
 
 function positive(f: ReturnType<typeof fixture>) {
   const report = f.run();
   expect(report.failures).toEqual([]);
-  expect(report.declarations).toBe(41);
+  expect(report.declarations).toBe(43);
 }
 
 describe("#3518 complete nodes preserves a single dialect assembly boundary", () => {
-  it("pins the nonempty 41-interface contract", () => {
-    expect(DIALECT_NAMES).toHaveLength(41);
-    expect(new Set(DIALECT_NAMES).size).toBe(41);
+  it("pins the nonempty 43-interface contract", () => {
+    expect(DIALECT_NAMES).toHaveLength(43);
+    expect(new Set(DIALECT_NAMES).size).toBe(43);
     positive(fixture());
   });
 
-  it.each([canonical, legacy, host])("fails closed if required %s disappears", (file) => {
+  it.each([canonical, host])("fails closed if required %s disappears", (file) => {
     const f = fixture();
     positive(f);
     rmSync(resolve(f.root, file));
@@ -63,7 +60,6 @@ describe("#3518 complete nodes preserves a single dialect assembly boundary", ()
     ["dynamic import", "const hidden = import('../ir/core/dialect/js.js');"],
     ["require", "const hidden = require('../ir/core/dialect/js.js');"],
     ["import equals", "import hidden = require('../ir/core/dialect/js.js');"],
-    ["legacy facade import", "import type { IrInstrAwait } from '../ir/dialect/js.js';"],
   ])("rejects an outside %s", (_name, source) => {
     const f = fixture();
     positive(f);
@@ -85,20 +81,6 @@ describe("#3518 complete nodes preserves a single dialect assembly boundary", ()
     expect(f.run().failures.join("\n")).toContain("imports the JS dialect outside");
   });
 
-  it.each([
-    (source: string) => source.replace("export type", "export"),
-    (source: string) => `${source}\nexport const hidden = 1;`,
-    (source: string) => `${source}\nexport interface Duplicate { readonly kind: 'duplicate'; }`,
-    () => "export type * from '../core/dialect/js.js';",
-    (source: string) => source.replace("IrInstrAwait,", ""),
-    (source: string) => source.replace("IrInstrAwait,", "IrInstrAwait as Alias,"),
-  ])("requires an exact legacy forwarder, not an implementation or partial facade", (change) => {
-    const f = fixture();
-    positive(f);
-    f.put(legacy, change(f.forwarder));
-    expect(f.run().failures.join("\n")).toContain("exact 41-name type-only compatibility forwarder");
-  });
-
   it("rejects an omitted canonical re-export", () => {
     const f = fixture();
     positive(f);
@@ -110,9 +92,9 @@ describe("#3518 complete nodes preserves a single dialect assembly boundary", ()
     const f = fixture();
     positive(f);
     f.put(canonical, f.declarations.replace("IrInstrAwait", "RenamedAwait"));
-    expect(f.run().failures.join("\n")).toContain("exactly the 41 reviewed dialect interfaces");
+    expect(f.run().failures.join("\n")).toContain("exactly the 43 reviewed dialect interfaces");
     f.put(canonical, `${f.declarations}\nexport interface IrInstrAwait { readonly kind: 'await'; }`);
-    expect(f.run().failures.join("\n")).toContain("exactly the 41 reviewed dialect interfaces");
+    expect(f.run().failures.join("\n")).toContain("exactly the 43 reviewed dialect interfaces");
   });
 
   it("ignores an unrelated directory with the same name", () => {

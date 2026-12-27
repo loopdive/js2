@@ -10,7 +10,7 @@ import {
   whereModuleBinding,
 } from "./module-namespace-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildBuiltinVectorCall,
   type BuiltinCallArguments,
@@ -56,7 +56,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
-    /** The well-known keys proven absent initially. Live descriptors take precedence. */
+    /** The well-known keys that a miss in the storage proves absent: never there, or stored and deleted since. */
     readonly absentSymbolIds: readonly number[];
     readonly hiddenKeys: readonly NeutralInstr[][];
     readonly whole?: true;
@@ -128,10 +128,15 @@ type EffectiveWriteOperands = Pick<
  * bag or (#7826) a plain object. On fixed storage (`BUILTIN_FIXED_FLAG`) it aborts: the Prepared path answers its
  * fixed properties without reading them, so no define, [[Set]] or delete may change one, whatever route reached the
  * object. (#8150) It clears the guard mark (`BUILTIN_GUARDED_FLAG`), so the RegExp VM's gate sees the change. Each
- * emitted only where the realm holds such a row. The written key is local 1 in every caller.
+ * emitted only where the realm holds such a row. The written key is local 1 in every caller. `onHeld`: what
+ * stops a write that replaces a built-in others read; (#9787) not every define does.
  */
-export const beforeEffectiveWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] => [
-  ...abortOnHeldGlobalWrite(d, storage),
+export const beforeEffectiveWrite = (
+  d: EffectiveWriteOperands,
+  storage: readonly NeutralInstr[],
+  onHeld: readonly NeutralInstr[] = abortOnHeldGlobalWrite(d, storage),
+): NeutralInstr[] => [
+  ...onHeld,
   ...(holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : []),
@@ -155,12 +160,18 @@ const whereObjectIs = (
 ];
 /**
  * (#8551) The abort of a write that would replace a built-in the global object holds, where some read
- * (`Map`) or call (`parseInt()`) of the bare name takes the realm's built-in without asking the object.
+ * (`Map`) or call (`parseInt()`) of the bare name takes the realm's built-in without asking the object. `replaces`: turns
+ * whether the key is such a one into whether the write replaces its value too, where not every write does.
  */
-const abortOnHeldGlobalWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] =>
+const abortOnHeldGlobalWrite = (
+  d: EffectiveWriteOperands,
+  storage: readonly NeutralInstr[],
+  replaces: readonly NeutralInstr[] = [],
+): NeutralInstr[] =>
   d.globalObject?.holdsNames
     ? whereObjectIs(d, storage, d.globalObject.object, [
         ...isHeldGlobalKey(d.globalObject, 1),
+        ...replaces,
         { op: "if", blockType: empty, then: abortUnmodelledRow(d, storage) },
       ])
     : [];
@@ -293,16 +304,16 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
         ]);
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
-/**
- * `then` where SameValue holds of the local `subject` and the value `value` pushes. (#7692) With {@link testEachKey},
- * the test of a listed (object, key) pair the proven own misses and the realm's unheld keys share.
- */
-export const ifSameValue = (
-  sameValue: FuncHandle,
-  subject: number,
-  value: readonly NeutralInstr[],
-  then: NeutralInstr[],
-): NeutralInstr[] => [get(subject), ...structuredClone(value), call(sameValue), { op: "if", blockType: empty, then }];
+const COMPARABLE: readonly NeutralInstr[] = [{ op: "value.to_object" }, { op: "object.as", type: COMPARABLE_OBJECT }];
+/** `then` where the local `subject`, an object, is the object that `value` pushes. */
+export const ifSameObject = (subject: number, value: readonly NeutralInstr[], then: NeutralInstr[]): NeutralInstr[] => [
+  get(subject),
+  ...COMPARABLE,
+  ...structuredClone(value),
+  ...COMPARABLE,
+  { op: "object.same" },
+  { op: "if", blockType: empty, then },
+];
 /** `matched` (which takes an i32) after each SameValue of the local `key` and one of `keys`. */
 export const testEachKey = (
   sameValue: FuncHandle,
@@ -338,20 +349,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
             ],
     },
   ]);
-  // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
-  // well-known Symbols may be omitted. A function's storage is complete for every Symbol (`symbolStorageIsComplete`).
-  const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): NeutralInstr[] => {
-    if (!identityOnly || d.boxFamilySymbol === undefined) return [];
-    const keys = properties.flatMap(({ key, configurable }): NeutralInstr[] =>
-      typeof key === "number" && configurable
-        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
-        : [],
-    );
-    return keys.length
-      ? [...isHeldObject([get(0)], [{ op: "global.get", index: global }]), { op: "if", blockType: empty, then: keys }]
-      : [];
-  });
-  const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
+  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
     ...isHeldObject([get(0)], [{ op: "global.get", index: singleton }]),
     {
       op: "if",
@@ -369,7 +367,6 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ],
     },
   ]);
-  const shapeMiss = [...deletedSymbols, ...stringMiss];
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
     {
       op: "block",
@@ -423,12 +420,28 @@ export function buildBuiltinFunctionDefine(
   const bindings = d.moduleBindings === true && kind !== "attributes";
   const [value, word, entry, bits, getter, current] = [2, count - 1, count, count + 1, count + 2, count + 3];
   const local = { value, word, entry, bits, current };
+  const givesValue: NeutralInstr[] = [
+    n(0),
+    { op: "i32.ne" },
+    get(word),
+    { op: "i32.trunc_f64_s" },
+    n(flags.hasValue),
+    { op: "i32.and" },
+    n(0),
+    { op: "i32.ne" },
+    { op: "i32.and" },
+  ];
+  const onHeld = {
+    data: abortOnHeldGlobalWrite(d, bag(d), givesValue),
+    accessor: abortOnHeldGlobalWrite(d, bag(d)),
+    attributes: [],
+  }[kind];
   const adjustDefine = kind === "accessor" ? refuseModuleBindingAccessor : relaxModuleBindingDefine;
   return {
     locals: bindings ? moduleBindingDefineLocals(d.entryTypeIdx) : [],
     body: [
       ...(bindings ? adjustDefine(d, local, readModuleBinding(d, 0, entry, getter)) : []),
-      ...beforeEffectiveWrite(d, bag(d)),
+      ...beforeEffectiveWrite(d, bag(d), onHeld),
       ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as NeutralInstr] : []),
       get(0),
       call(d.bag),

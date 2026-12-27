@@ -5,7 +5,7 @@
 // below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
 
 import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
-import { identifierWritesOf, isNonReferenceName } from "./shared/binding-writes.js";
+import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 
 type WrapperName = "require" | "module" | "exports" | "__filename" | "__dirname" | "arguments";
@@ -85,6 +85,28 @@ const literalArgument = (call: ts.CallExpression | ts.NewExpression): string | u
 const isMachineFile = (specifier: string): boolean =>
   /^(?:[\\/]|[A-Za-z]:[\\/])/.test(specifier) && !/\.(?:[cm]?js|json)$/.test(specifier);
 
+/** The name in a call that may be one of a `require` held as a value. */
+export function passedSpecifier(node: ts.Node): string | undefined {
+  if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return undefined;
+  if (!ts.isIdentifier(node.expression) && memberName(node.expression) !== "require") return undefined;
+  const specifier = literalArgument(node);
+  return specifier === undefined || isMachineFile(specifier) ? undefined : specifier;
+}
+
+/** The call of `callee`, a `require`, by the name of a module. */
+export function requireCall(callee: ts.Expression): RequireCall | undefined {
+  const call = callee.parent;
+  const specifier = ts.isCallExpression(call) && call.expression === callee ? literalArgument(call) : undefined;
+  return specifier === undefined ? undefined : { specifier, call: call as ts.CallExpression };
+}
+
+/** The use of a member of `require` or `module` that the loaders do not provide. */
+export function memberUse(object: ts.Identifier, what: string): UnsupportedUse {
+  const { parent } = object;
+  const isCallee = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+  return { node: isCallee ? (parent as ts.Expression) : object, isCallee, what };
+}
+
 class WrapperNamesReader implements WrapperNames {
   readonly requires: RequireCall[] = [];
   readonly passedSpecifiers = new Set<string>();
@@ -127,16 +149,14 @@ class WrapperNamesReader implements WrapperNames {
   private readUses(node: ts.Node): void {
     if (ts.isIdentifier(node)) this.readName(node);
     else if (memberName(node) === "require") this.readRequireMember(node as ts.AccessExpression);
-    else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-      const specifier = literalArgument(node);
-      const callee = ts.isIdentifier(node.expression) || memberName(node.expression) === "require";
-      if (specifier !== undefined && callee && !isMachineFile(specifier)) this.passedSpecifiers.add(specifier);
-    }
+    const passed = passedSpecifier(node);
+    if (passed !== undefined) this.passedSpecifiers.add(passed);
     ts.forEachChild(node, (child) => this.readUses(child));
   }
 
   private readName(name: ts.Identifier): void {
-    if (name.text === "process") this.readsProcess ||= !isNonReferenceName(name) && !resolvesToSourceBinding(name);
+    if (name.text === "process")
+      this.readsProcess ||= !isNonReferenceName(name) && !isTypePosition(name) && !resolvesToSourceBinding(name);
     if (this.functions.has(name.text)) return;
     const { text } = name;
     const member = memberName(name.parent);
@@ -153,13 +173,8 @@ class WrapperNamesReader implements WrapperNames {
   private readModule(name: ts.Identifier, member: string | undefined): void {
     const isReplaced = this.replaced.has("module");
     this.passesModule ||= isReplaced || member === undefined;
-    if (!isReplaced && member !== undefined && MODULE_MEMBERS.has(member)) this.refuseMember(name, `module.${member}`);
-  }
-
-  private refuseMember(object: ts.Identifier, what: string): void {
-    const { parent } = object;
-    const isCallee = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
-    this.unsupported.push({ node: isCallee ? (parent as ts.Expression) : object, isCallee, what });
+    if (!isReplaced && member !== undefined && MODULE_MEMBERS.has(member))
+      this.unsupported.push(memberUse(name, `module.${member}`));
   }
 
   private readRequire(name: ts.Identifier, member: string | undefined): void {
@@ -171,7 +186,7 @@ class WrapperNamesReader implements WrapperNames {
     } else if (this.linkCall(name)) return;
     else if (member === "main") this.mainReads.push(name.parent as ts.Expression);
     else if (member !== undefined && (name.parent as ts.AccessExpression).expression === name)
-      this.refuseMember(name, `require.${member}`);
+      this.unsupported.push(memberUse(name, `require.${member}`));
     else {
       this.keepsRequire = true;
       this.passesRequire ||= !ts.isTypeOfExpression(name.parent);
@@ -186,12 +201,10 @@ class WrapperNamesReader implements WrapperNames {
 
   /** Whether `callee` is called with the name of a module, which makes the call one of {@link requires}. */
   private linkCall(callee: ts.Expression): boolean {
-    const call = callee.parent;
     const isDirect = ts.isIdentifier(callee) || !this.declared.has("require");
-    const specifier =
-      isDirect && ts.isCallExpression(call) && call.expression === callee ? literalArgument(call) : undefined;
-    if (specifier !== undefined) this.requires.push({ specifier, call: call as ts.CallExpression });
-    return specifier !== undefined;
+    const call = isDirect ? requireCall(callee) : undefined;
+    if (call) this.requires.push(call);
+    return call !== undefined;
   }
 }
 

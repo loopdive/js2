@@ -1,10 +1,11 @@
 ---
 id: 7030
 title: "standalone: `Reflect.apply(f, thisArg, [x])` compiles since #5140 but throws for ordinary closures — the #1905/#2046 refusal tests still expect a compile refusal"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -43,3 +44,7 @@ The same with `experimentalIR: false`, so it is the legacy arm.
 
 - t3/t4 return 42 standalone; the #1905 / #2046 refusal tests are rewritten
   to assert the native behaviour (they are red on main since #5140).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7030.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with `c2c7c31ea6` (2026-11-01).

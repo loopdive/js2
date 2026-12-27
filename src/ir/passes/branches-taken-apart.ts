@@ -4,22 +4,36 @@
  * jump for each operand (`branch-on-operands.ts`). A comparison with an element of a typed array, which is NaN where
  * the index is outside, moves into the arms, where the element stays an integer (`fold-into-arms.ts`).
  */
-import { usesOf, type FunctionUses } from "../analysis/function-uses.js";
-import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
-import { isComparison } from "../core/node-questions.js";
-import type { IrFunction, IrInstrIf } from "../core/nodes.js";
-import { irTypeIsBoolean } from "../core/types.js";
-import { isNaNConstant } from "./constant-fold.js";
+import { Part } from "../packed/fixed-parts.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
 
-export function branchesTakenApart(fn: IrFunction): (branch: IrInstrIf) => boolean {
-  let defs: IrDefinitions | undefined;
-  let uses: FunctionUses | undefined;
-  const mayBeMissing = ({ thenValue, elseValue }: IrInstrIf): boolean =>
-    [thenValue, elseValue].some((value) => {
-      const def = (defs ??= definitionsOf(fn)).get(value);
-      return def?.kind === "const" && isNaNConstant(def.value);
-    });
-  const isOnlyCompared = ({ result }: IrInstrIf): boolean =>
-    (uses ??= usesOf(fn)).users.get(result!)?.every(isComparison) ?? false;
-  return (branch) => irTypeIsBoolean(branch.resultType!) || (mayBeMissing(branch) && isOnlyCompared(branch));
+/** How a value is used, and whether it is NaN. */
+const Fact = { isCompared: 1, isUsedOtherwise: 2, isNaN: 4 } as const;
+
+/**
+ * Answers for the `if`s of `packed`, by what it holds at the first question. The caller may give a value another name
+ * for its later uses in between. Poisoned value reuse also replaces constants, which only makes it show more.
+ */
+export function branchesTakenApart(packed: PackedFunction): (branch: number) => boolean {
+  let facts: Uint8Array | undefined;
+  return (branch) => {
+    if (packed.flagsOf(branch) & Part.isBoolean) return true;
+    facts ??= factsOfValues(packed);
+    const result = packed.result[branch]!;
+    const start = packed.uses[branch]!;
+    const arms = facts[packed.operands[start + 1]!]! | facts[packed.operands[start + 2]!]!;
+    const uses = Fact.isCompared | Fact.isUsedOtherwise;
+    return (arms & Fact.isNaN) !== 0 && result !== NONE && (facts[result]! & uses) === Fact.isCompared;
+  };
+}
+
+function factsOfValues(packed: PackedFunction): Uint8Array {
+  const facts = new Uint8Array(packed.valueRange);
+  packed.forEachInstruction((instr) => {
+    const flags = packed.flagsOf(instr);
+    const use = flags & Part.isComparison ? Fact.isCompared : Fact.isUsedOtherwise;
+    packed.forEachOperand(instr, (value) => (facts[value]! |= use));
+    if (flags & Part.isNaN) facts[packed.result[instr]!]! |= Fact.isNaN;
+  });
+  return facts;
 }

@@ -1,12 +1,12 @@
 ---
 id: 2135
 title: "Single IR capability predicate shared by selector and builder (retire select.ts/from-ast.ts drift)"
-status: in-progress
+status: ready
 assignee: ttraenkler/dev-2138f
 pipeline_unblocked: 1927
 sprint: 67
 created: 2026-06-12
-updated: 2026-07-02
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: max
@@ -145,3 +145,7 @@ over-claims (`%`, `**`, `in`, `instanceof`: selector accepted, builder threw
 - Pre-existing `__unbox_number` harness LinkErrors in
   `tests/ir-numeric-bool-equivalence.test.ts` (28) are unchanged and
   identical on the merge base — not introduced by this slice.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-02. The open points above are unchanged.

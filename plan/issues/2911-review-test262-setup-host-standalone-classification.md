@@ -1,7 +1,9 @@
 ---
 id: 2911
 title: "Review: test262 setup + host-vs-standalone classification and pass-rate computation"
-status: in-review
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 priority: medium
 sprint: current
 created: 2026-07-01
@@ -232,3 +234,7 @@ comparable, with three enumerated caveats.**
 - None of the three breaks host↔standalone comparability (they hit both lanes
   symmetrically, or only the standalone *edition* sub-view). The core headline
   (host 76.8%, standalone host-free ~34% official) is directionally sound.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the review and its findings are on main (PR 2409, `9eea7ed27d`), with the defects filed as #2912 to #2914.

@@ -183,6 +183,34 @@ const PROGRAMS: Record<string, Files> = {
     "nested.json": `{ "list": [{ "b": 1, "__proto__": null }] }`,
     "value.json": `{ "a": "__proto__" }`,
   },
+  "an ES module that creates its require (#9551)": {
+    ...main(`import { version } from "./version.mjs";\nimport log from "./log.js";`, `version + "," + log.join("")`),
+    ...LOG,
+    "version.mjs":
+      "import { createRequire } from 'module';\nconst require = createRequire(import.meta.url);\nrequire('./log').push('v');\nexport const { version } = require('./data.json');\nif (version === '0') require('./other');\nrequire('./log').push('w');",
+    "data.json": `{ "version": "1.2.3" }`,
+    "other.js": "require('./log').push('o');",
+  },
+  "a created require by another name, of modules and of missing ones (#9551)": {
+    ...main(
+      `import { createRequire as make } from "node:module";\nimport * as own from "./b.mjs";\nconst load = make(import.meta.url);
+const code = (id) => { try { return typeof load("./missing"); } catch (error) { return error.code; } };
+function shadowed(load) { return load("./b.mjs"); }`,
+      `[code(), load("./b.mjs").b === own.b, load("./a").a, shadowed((id) => id.length), load("./a") === load("./a.js")].join()`,
+    ),
+    "a.js": "exports.a = 'a';",
+    "b.mjs": "export const b = {};",
+  },
+  "what an ES module imports runs before what its created require loads (#9551)": {
+    ...main(
+      `import "./x1.js";\nimport "./x2.js";\nimport log from "./log.js";\nimport module from "node:module";\nconst load = module.createRequire(import.meta.url);`,
+      `[load("./x2.js"), load("./y.js"), log.join("")].join()`,
+    ),
+    ...LOG,
+    "x1.js": "require('./log').push('1');",
+    "x2.js": "require('./log').push('2');\nmodule.exports = 2;",
+    "y.js": "require('./log').push('y');\nmodule.exports = require('./x2.js') + 1;",
+  },
   "JSON that is not valid throws where it is required": {
     ...main(`import a from "./a.js";`, `a`),
     "a.js": "try { module.exports = require('./bad.json').a; } catch (error) { module.exports = error.name; }",
@@ -330,24 +358,47 @@ module.exports = function (what) {
     expect(await runCompiled(graph, key)).toBe([...missing, "function"].join());
   });
 
-  it("gives a CommonJS file util by require and process as a global (#9439)", async () => {
-    const root = writeTree({
-      ...main(`import facts from "dep";`, `facts()`),
-      "node_modules/dep/index.js": `const util = require("util");
+  it.each([
+    [
+      "a CommonJS file util by require and process as a global (#9439)",
+      {
+        "index.js": `const util = require("util");
 const own = (function (process) { return process; })("own");
 const windows = typeof process === "object" && process.platform === "win32";
 function A() {}
 function B() {}
 util.inherits(B, A);
 module.exports = () => [new B() instanceof A, windows, process.version.split(".")[0], own].join();`,
-    });
+      },
+      "true,false,v24,own",
+    ],
+    [
+      "an ES module process as a global, also where it creates its require (#9551)",
+      {
+        "package.json": `{ "type": "module", "main": "index.js" }`,
+        "index.js": `import { createRequire } from "node:module";
+import { own } from "./own.js";
+const require = createRequire(import.meta.url);
+const [major] = process.version.split(".");
+export default () => [major, require("./data.json").a, own].join();`,
+        "own.js": `const process = "own";\nexport { process as own };`,
+        "data.json": `{ "a": 1 }`,
+      },
+      "v24,1,own",
+    ],
+  ])("gives %s, in a package", async (_what, files, expected) => {
+    const dependency = Object.entries(files).map(([name, text]) => [`node_modules/dep/${name}`, text]);
+    const root = writeTree({ ...main(`import facts from "dep";`, `facts()`), ...Object.fromEntries(dependency) });
     const { graph, key } = graphOf(root, "main.mjs");
-    const { files, resolutions } = await withNodeModules({ ...graph, resolutions: graph.projectResolutions });
+    const program = await withNodeModules({ ...graph, resolutions: graph.projectResolutions });
     // The compiler finds the library by its name, Node by an edge.
     const library = "<node-library>.js";
-    const toLibrary = Object.keys(files).map((name) => [name, { ...resolutions![name], [library]: library }]);
-    const projectResolutions = Object.fromEntries(toLibrary);
-    expect(runGraphInNode({ ...graph, files, projectResolutions }, key)).toBe("true,false,v24,own");
+    const edges = Object.keys(program.files).map((name) => [
+      name,
+      { ...program.resolutions![name], [library]: library },
+    ]);
+    const joined = { ...graph, files: program.files, projectResolutions: Object.fromEntries(edges) };
+    expect(runGraphInNode(joined, key)).toBe(expected);
   });
 
   it.each([
@@ -396,6 +447,23 @@ module.exports = () => [new B() instanceof A, windows, process.version.split("."
     });
     const { graph, key } = graphOf(root, "main.mjs");
     expect(runGraphInNode(graph, key)).toBe("b");
+  });
+
+  it("links what a created require loads that is no constant, passed on, exported or called at once (#9551)", () => {
+    const root = writeTree({
+      ...main(
+        `import { createRequire } from "node:module";\nimport { createRequire as made, load as other } from "./other.mjs";
+let load = createRequire(import.meta.url);\nconst first = load("./a.js").a;\nload = (id) => "mine " + id;
+const held = createRequire ? createRequire(import.meta.url) : undefined;
+const call = (f, id) => f(id);\nconst passed = createRequire(import.meta.url);`,
+        `[typeof createRequire, typeof made, passed.main, first, load("./a.js"), held("./a.js").a, call(passed, held.name && "./a.js").a, createRequire(import.meta.url)("./a.js").a, other("./a.js").a].join()`,
+      ),
+      "a.js": "exports.a = 'a';",
+      "other.mjs":
+        "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nload('./a.js');\nexport { createRequire, load };",
+    });
+    const { graph, key } = graphOf(root, "main.mjs");
+    expect(runGraphInNode(graph, key)).toBe(runInNode(join(root, "main.mjs")));
   });
 
   it("takes no file of the machine for a module, in a file that passes require on (#9094)", () => {

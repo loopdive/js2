@@ -7,6 +7,7 @@
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
+import { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
@@ -23,7 +24,7 @@ import {
 } from "./dynamic-define-property.js";
 import { defineProperties } from "./dynamic-define-properties.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
-import { withProxies } from "./proxy-dispatch.js";
+import { byLinkHolder, withProxies } from "./proxy-dispatch.js";
 import { proxyHasIntegrity, proxyIntegrity } from "./proxy-integrity.js";
 import { proxyDescriptor, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
@@ -34,6 +35,8 @@ import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-se
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
+  hasBrand,
+  namedKey,
   realmCall,
   typeErrorAnswer,
   typeErrorThen,
@@ -54,10 +57,10 @@ import {
   type Conversion,
   type conversionBuilders,
 } from "./dynamic-value-chains.js";
-import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { bindsFunctions, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynamic-index-operations.js";
 import { unnamedAccessError } from "./dynamic-property-errors.js";
-import { heldPrototype } from "./dynamic-member-reads.js";
+import { heldPrototype, whereProxyAbove } from "./dynamic-member-reads.js";
 import { preventExtensionsOrThrow } from "./dynamic-typed-array-resize.js";
 import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
 import {
@@ -66,6 +69,7 @@ import {
   ownPropertyOfKind,
   unlessStringObject,
   unlessUnheldOwnKey,
+  type OwnPropertyKey,
 } from "./own-property-guards.js";
 import {
   computedMemberAccess,
@@ -75,9 +79,11 @@ import {
   type MemberAccessBuilders,
   type ProxyArms,
 } from "./dynamic-member-access.js";
+import { whereTypedArrayElement } from "./typed-array-element-keys.js";
 import { unlessUnpinned } from "./unmodelled-keys.js";
 import {
   IS_OBJECT,
+  isOrdinaryObject,
   MEMBER_ACCESS_ARM,
   article,
   holdsFamily,
@@ -164,6 +170,24 @@ export function toPropertyKey(
   }
   return keyKeeping(b, instr, value, key, isSymbolKind);
 }
+
+/** Whether the property key `key` is one of `names`, which are property keys too. */
+export const isOneOfKeys = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  key: IrValueId,
+  names: readonly IrValueId[],
+): Arm =>
+  names.reduce<Arm>(
+    (rest, name) => (r) => {
+      const same = b.fresh();
+      return [
+        b.intrinsic(instr, "js.value.strict_eq", [key, name], same),
+        b.branch(same, (s) => [booleanConst(true, s)], rest, r, BOOLEAN),
+      ];
+    },
+    (r) => [booleanConst(false, r)],
+  );
 
 /**
  * `PROPERTY_KEY_HELPER(value)`: (#8159) {@link toPropertyKey} of `value` into the call's result, which holds a string
@@ -301,7 +325,7 @@ export const ownPropertyKeys = (
     instr,
     object,
     (proxies, proxy) => proxyKeyList(b, instr, proxies, proxy, contract),
-    (ordinary) => ownKeyList(b, instr, b.program, ordinary, contract),
+    (ordinary) => ownKeyList(ordinary, contract),
     CARRIER,
   );
 
@@ -336,12 +360,14 @@ function hasByKey(
     known !== undefined &&
     !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
     !(b.memberAccess.errors && V8_ERROR_KEYS.has(known));
-  const [key, found] = [b.fresh(), b.fresh()];
-  const query = [
-    ...toPropertyKey(b, instr, operand, key, known),
-    realmCall("js.object.has", [receiver, key], safeMiss ? result : found),
+  const key = b.fresh();
+  const converted = toPropertyKey(b, instr, operand, key, known);
+  const has = (r: IrValueId) => realmCall("js.object.has", [receiver, key], r);
+  const answered = (byRealm: Arm) => [
+    ...converted,
+    ...hasAboveTypedArray(b, instr, receiver, { key, known }, byRealm)(result),
   ];
-  if (safeMiss) return query;
+  if (safeMiss) return answered((r) => [has(r)]);
   const refuse: Arm = (s) => {
     const unread = b.fresh();
     return [
@@ -349,9 +375,28 @@ function hasByKey(
       { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
     ];
   };
+  const present: Arm = (s) => [booleanConst(true, s)];
   const absent: Arm = (s) => [booleanConst(false, s)];
-  // A miss is certain unless a member the realm left out would answer the key, as for a read of it.
-  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, s, BOOLEAN);
+  // A member that the realm left out answers the key too, where a read would find it. Of the Error constructor's own
+  // keys the realm does not know whether a bound function inherits them (`unheldKeysOf`).
+  const unlessOfError: Arm = (s) => {
+    const names = [...V8_ERROR_KEYS].map((name) => namedKey(b, name));
+    const ofError = b.fresh();
+    return [
+      ...names.flatMap(({ instrs }) => instrs),
+      ...isOneOfKeys(
+        b,
+        instr,
+        key,
+        names.map((name) => name.key),
+      )(ofError),
+      b.branch(ofError, refuse, present, s, BOOLEAN),
+    ];
+  };
+  const mayBeOfError =
+    b.memberAccess.errors && bindsFunctions(b.program) && (known === undefined || V8_ERROR_KEYS.has(known));
+  const unheld = mayBeOfError ? unlessOfError : present;
+  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, unheld, s, BOOLEAN);
   const miss: Arm = (s) => {
     if (known !== undefined || !b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
@@ -368,7 +413,39 @@ function hasByKey(
       );
     return [b.intrinsic(instr, "js.value.is_string", [key], string), b.branch(string, named, symbol, s, BOOLEAN)];
   };
-  return [...query, b.branch(found, (s) => [booleanConst(true, s)], miss, result, BOOLEAN)];
+  return answered((r) => {
+    const found = b.fresh();
+    return [has(found), b.branch(found, present, miss, r, BOOLEAN)];
+  });
+}
+
+/**
+ * (#9757) `ordinary`, but where `object` is a TypedArray that a program gave a proxy for its prototype: the proxy answers a
+ * key that `object` lacks and that names no element (§10.4.5.2).
+ */
+function hasAboveTypedArray(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  name: OwnPropertyKey,
+  ordinary: Arm,
+): Arm {
+  const { proxies, objects } = b.memberAccess;
+  if (proxies === undefined || !objects.setsPrototypeOf || !holdsFamily(b.program, "typedArray")) return ordinary;
+  const absent: Arm = (r) => [booleanConst(false, r)];
+  const proxied = (proxy: IrValueId): Arm =>
+    whereTypedArrayElement(
+      b,
+      object,
+      name,
+      () => absent,
+      (r) => proxies.has(instr, proxy, name.key, r),
+      BOOLEAN,
+    );
+  // A function or a proxy, which `in` also takes, has no brand.
+  const branded: Arm = (r) => hasBrand(b, object, REALM_BRAND.typedArray, r);
+  const isTypedArray: Arm = (r) => b.splitKinds(instr, object, isOrdinaryObject, branded, () => absent, r, BOOLEAN);
+  return whereProxyAbove(b.memberAccess, instr, object, name.key, proxied, ordinary, BOOLEAN, isTypedArray);
 }
 
 /**
@@ -418,6 +495,7 @@ const PROXY_ANSWERS = [
   "preventExtensions",
   "getOwnPropertyDescriptor",
   "defineProperty",
+  "defineProperties",
   "setPrototypeOf",
   "getOwnPropertyDescriptors",
   "getOwnPropertyNames",
@@ -450,7 +528,8 @@ export function objectStatic(
   if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
-  return withProxies(
+  const dispatch = name === "setPrototypeOf" ? byLinkHolder : withProxies;
+  return dispatch(
     b,
     instr,
     first,
@@ -510,6 +589,8 @@ function proxyStatic(
       const define = defineOnProxy(b, instr, proxies, proxy, key, attributes);
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
     }
+    case "defineProperties":
+      return defineProperties(b, instr, name, proxy, operands[0]!, proxies);
     case "setPrototypeOf": {
       const [proto] = operands as readonly [IrValueId];
       const set = orThrow(b, instr, falsish(name), proxy, (s) => proxies.internal(instr, name, proxy, [proto], s));
@@ -631,7 +712,7 @@ function ordinaryObjectStatic(
       // The realm defines the whole map: it stores entries alone.
       const define = defineProperties(b, instr, "defineProperties", first, second);
       const supported = unlessStringObject(b, instr, b.program, first, undefined, define);
-      return onObject(unlessUnheldOwnKey(b, instr, b.program, first, undefined, supported));
+      return onObject(unlessUnheldOwnKey(b, instr, b.program, first, "any", supported));
     }
     case "fromEntries":
       return objectFromEntries(b, instr, first)(result);
@@ -658,7 +739,7 @@ function ordinaryObjectStatic(
     case "keys":
       return byConverted(
         first,
-        (object) => ownKeyList(b, instr, b.program, object, ownKeyListOf("Object", name)!),
+        (object) => ownKeyList(object, ownKeyListOf("Object", name)!),
         (kind, r) => {
           if (isUncoercible(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
           const length = b.fresh();
@@ -672,7 +753,7 @@ function ordinaryObjectStatic(
       return byConverted(
         first,
         (object) => (r) => {
-          const list = ownKeyList(b, instr, b.program, object, "js.object.own-keys");
+          const list = ownKeyList(object, "js.object.own-keys");
           return ownPropertyDescriptors(b, instr, list, ordinaryDescriptor(b, object), r);
         },
         (kind, r) =>

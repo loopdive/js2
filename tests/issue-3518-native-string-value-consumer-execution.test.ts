@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
@@ -81,8 +82,7 @@ async function execute(
     const demands = collectNativeStringValueDemands(program, accepted.runtime);
     const unboxes = demands.intrinsics.filter(
       (entry) =>
-        entry.instruction.id === "js.number.unbox" &&
-        demands.buffers[demands.occurrences[entry.occurrence]!.bufferIndex]!.view === "projection",
+        entry.instruction.id === "js.number.unbox" && occurrenceBuffer(demands, entry.occurrence).view === "projection",
     );
     expect(unboxes.length).toBeGreaterThan(0);
     for (const entry of unboxes)

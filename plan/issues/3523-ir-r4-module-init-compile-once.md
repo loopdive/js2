@@ -1,10 +1,10 @@
 ---
 id: 3523
 title: "IR-only R4: typed ordered module-init compile-once ownership"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-07-21
-updated: 2026-09-05
+updated: 2026-12-25
 priority: critical
 horizon: xl
 complexity: XL
@@ -5469,3 +5469,7 @@ This remains **queued** if any consumer's ownership contract is unclassified,
 class retention needs fabricated identity, or runtime order changes. The future
 implementer is not alone: preserve peers' edits, use a verified isolated
 worktree and do not take over W2-B's live storage claim.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-26. The open points above are unchanged.

@@ -1,10 +1,11 @@
 ---
 id: 4665
 title: "ES5 standalone: the dynamic-pattern refusal is the GENERAL runtime-grammar gap — regexp-dynamic-pattern.ts recognises only literals, `.`, `|` and CharacterEscapes"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-24
-updated: 2026-08-24
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: medium
@@ -93,3 +94,7 @@ compile to something that silently matches differently.
   parser that gates a whole backend, so the sweep covers `built-ins/RegExp`,
   `annexB/built-ins/RegExp` and `language/literals/regexp`.
 - The three not-in-scope rows above are **not** claimed as fixed by this issue.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4882 (`02db64c27d`, 2026-08-25); 5 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25.

@@ -1,10 +1,10 @@
 ---
 id: 6920
 title: "Native Linear numeric-vector shared source handoff and integration plan"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-10-08
-updated: 2026-10-08
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -2907,3 +2907,7 @@ inventory remains valid but architecture-incomplete, with graphComplete false;
 it is not full IR acceptance. The original first 50/51 run is retained in
 private evidence, including the explicit-undefined fixture-construction defect
 fixed in the new suite. No existing failure or fixture was rewritten.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-10. The open points above are unchanged.

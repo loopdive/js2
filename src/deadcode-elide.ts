@@ -12,7 +12,6 @@ import {
 import { hasOtherBindingOrWrite, isNumericLoopIndex } from "./shared/numeric-loop-index.js";
 import { outermostTransparent } from "./shared/transparent-expressions.js";
 import { isInertFunctionMention } from "./shared/function-mention.js";
-import type { CompileTargetProfile } from "./target-profile.js";
 
 export interface DeadBindingElisionResult {
   source: string;
@@ -274,24 +273,6 @@ function mayRecoverUnspelledCapability(node: ts.Node): boolean {
     ts.isElementAccessExpression(node) &&
     !ts.isStringLiteralLike(node.argumentExpression) &&
     !isNumericLoopIndex(node.argumentExpression)
-  );
-}
-
-/**
- * The ordinary compiles that run this pass; the Prepared front door runs it on every target. Host-free
- * targets elide so unreachable bodies do not register host imports (#3418). (#6898) The native regime in a
- * JS environment elides too: which bindings are dead is a question of the implementation, not of the
- * embedder; without it the unused test262 `$262.evalScript` shim kept a live direct `eval` and put every
- * regime row into runtime-eval mode. Context-owned Script vars (`standaloneScriptVarBindings`) stay
- * observable from later Scripts even when this source never reads them, so their programs keep every binding.
- */
-export function deadBindingElisionApplies(
-  profile: Pick<CompileTargetProfile, "environment" | "nativeRegime">,
-  standaloneScriptVarBindings: boolean | undefined,
-): boolean {
-  return (
-    !standaloneScriptVarBindings &&
-    (profile.environment === "none" || profile.environment === "wasi" || profile.nativeRegime)
   );
 }
 
@@ -620,22 +601,33 @@ export function elideDeadTopLevelBindings(
   if (dropped.length === 0) return identityResult(source);
 
   // ── Blank: `;` + same-length whitespace, newlines preserved ──────────
-  let out = source;
-  for (const cand of dropped) {
-    const region = out.slice(cand.start, cand.end);
-    let blank = ";";
-    for (let i = 1; i < region.length; i++) {
-      const ch = region[i];
-      blank += ch === "\n" || ch === "\r" ? ch : " ";
-    }
-    out = out.slice(0, cand.start) + blank + out.slice(cand.end);
-  }
-
   return {
-    source: out,
+    source: withBlanks(
+      source,
+      dropped.map(({ start, end }) => ({ start, end, text: ";" })),
+    ),
     positionMap: PositionMap.identity(),
     elided: dropped.flatMap((c) => c.names),
   };
+}
+
+/** A piece of a text to blank out, and the `text` that starts in its place. */
+export interface Blank {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+/** `source` with its `blanks`, which are given in order and do not overlap. Every other character keeps its place. */
+export function withBlanks(source: string, blanks: readonly Blank[]): string {
+  const pieces: string[] = [];
+  let done = 0;
+  for (const { start, end, text } of blanks) {
+    const spaces = source.slice(start + text.length, end).replace(/[^\r\n\u2028\u2029]/g, " ");
+    pieces.push(source.slice(done, start), text, spaces);
+    done = end;
+  }
+  return pieces.join("") + source.slice(done);
 }
 
 /**
@@ -668,7 +660,7 @@ const PURE_IDENTIFIER_READS = new Set(["undefined", "globalThis", "NaN", "Infini
  * (no TDZ reads: arbitrary identifier reads are NOT pure; shorthand object
  * properties are excluded for the same reason).
  */
-function isPureInitializer(expr: ts.Expression): boolean {
+export function isPureInitializer(expr: ts.Expression): boolean {
   switch (expr.kind) {
     case ts.SyntaxKind.FunctionExpression:
     case ts.SyntaxKind.ArrowFunction:

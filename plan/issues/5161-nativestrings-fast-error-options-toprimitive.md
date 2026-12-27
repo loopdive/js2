@@ -1,10 +1,11 @@
 ---
 id: 5161
 title: "nativeStrings and fast host configs throw on new Error(msg, {cause}) — opaque-struct ToPrimitive at the constructor boundary"
-status: blocked
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -259,3 +260,7 @@ Adjacent native-lane defects surfaced by the same sweep, none touched here:
 - An **object** message (`{toString(){…}}`) still throws in these lanes: that
   needs the compiled module's own method dispatch, a different boundary from the
   native-string decode fixed here.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

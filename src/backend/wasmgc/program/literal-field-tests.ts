@@ -16,9 +16,10 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -379,12 +380,9 @@ export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
     op?.op === "object.is_null" ||
     (op?.op === "object.is" && op.type === SMALL_INTEGER) ||
     (test.isNumber !== undefined && match(op, test.isNumber));
+  const readsFields = callersOf(mod, [fused]);
   const functions = mod.functions.map((fn) => {
-    let hasRead = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (match(op, fused)) hasRead = true;
-    });
-    if (!hasRead) return fn;
+    if (!readsFields(fn.body)) return fn;
     let changed = false;
     let repeated: Set<number> | undefined;
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
@@ -479,14 +477,11 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
   const test = slots.fieldTest;
   if (!test || predicate === undefined) return mod;
   const match = directCallMatcher(mod);
+  const testsFields = callersOf(mod, [predicate]);
   const roots = new Map<number, Set<number>>();
   const candidates = new Map<number, Map<NeutralInstr[], Map<number, number>>>();
   for (const [id, fn] of mod.functions.entries()) {
-    let possible = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (match(op, predicate)) possible = true;
-    });
-    if (!possible) continue;
+    if (!testsFields(fn.body)) continue;
     const pending = [fn.body],
       seen = new Set<NeutralInstr[]>();
     while (pending.length) {

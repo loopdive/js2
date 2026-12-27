@@ -4,19 +4,19 @@
 // instruction read/write/keep-alive", consumed by every pass that makes a
 // decision based on effects:
 //
-//   - the emission scheduler (`lower.ts` anchor pass) — may a single-use def
+//   - the emission scheduler (`emission-schedule.ts`) — may a single-use def
 //     be deferred to its use site, or must it anchor at def position?
 //   - dead-code elimination (`passes/dead-code.ts`) — may an unused result's
 //     instruction be dropped?
-//   - the schedule verifier (#2134 slice 2, `verifyEmissionSchedule` below) —
+//   - the schedule verifier (#2134 slice 2, `emission-schedule-check.ts`) —
 //     did the scheduler's output preserve program order for conflicting ops?
 //   - future consumers: the #2135 capability table and the #2856 selector
 //     arms may consult effect facets; neither imports this file's consumers
 //     (this imports only the IR core and its own two tables).
 //
 // One table (`ownEffectsOf`) answers all of them (#9052): a new instruction kind is a compile error there (`never`),
-// and a full barrier that is always kept until it is classified. What the runtime operations behind a `call` do is in
-// `runtime-operations.ts`.
+// and a full barrier that is always kept until it is classified. What a `call` does is what it carries (#9857,
+// `call-effects.ts`); the runtime operations that run no code of the program are in `runtime-operations.ts`.
 //
 // Slots are Wasm locals of the current function: nothing but `slot.write`
 // (and the loop headers that own dedicated slot indices) can modify them —
@@ -33,12 +33,13 @@ import {
   globalMemory,
   joinMemory,
   memoryOf,
+  addressedMemory,
   memoryOverlaps,
   NO_MEMORY,
   touchesMemory,
   type IrMemory,
 } from "./memory-kinds.js";
-import { runtimeOperation } from "./runtime-operations.js";
+import { closedOperation } from "./runtime-operations.js";
 
 /**
  * Per-instruction effect summary. (#1982 introduced this as `SchedFx`,
@@ -71,20 +72,22 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
   if (hit) return hit;
   const fx = ownEffectsOf(instr);
   forEachNestedBuffer(instr, (body) => {
-    for (const sub of body) {
-      const s = effectsOf(sub, cache);
-      fx.reads = joinMemory(fx.reads, s.reads);
-      fx.writes = joinMemory(fx.writes, s.writes);
-      fx.control ||= s.control;
-      fx.throws ||= s.throws;
-      fx.creates ||= s.creates;
-      fx.allSlots ||= s.allSlots;
-      for (const x of s.readSlots) fx.readSlots.add(x);
-      for (const x of s.writeSlots) fx.writeSlots.add(x);
-    }
+    for (const sub of body) addEffects(fx, effectsOf(sub, cache));
   });
   cache.set(instr, fx);
   return fx;
+}
+
+/** Adds to `fx` what `more` does. */
+export function addEffects(fx: IrEffects, more: IrEffects): void {
+  fx.reads = joinMemory(fx.reads, more.reads);
+  fx.writes = joinMemory(fx.writes, more.writes);
+  fx.control ||= more.control;
+  fx.throws ||= more.throws;
+  fx.creates ||= more.creates;
+  fx.allSlots ||= more.allSlots;
+  for (const slot of more.readSlots) fx.readSlots.add(slot);
+  for (const slot of more.writeSlots) fx.writeSlots.add(slot);
 }
 
 /**
@@ -117,6 +120,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     // Pure: constants, arithmetic, allocation of fresh objects, immutable
     // string content ops. Re-ordering these is unobservable.
     case "const":
+    case "buffer.value":
     case "string.const":
     case "binary":
     case "unary":
@@ -142,6 +146,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "intrinsic":
       fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
       break;
+    case "object.temporary": // (#9568) It never does, but only an instruction with an effect stays without a result.
     case "string.repeat": // a negative or an infinite count
       fx.throws = true;
       break;
@@ -202,7 +207,25 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       fx.reads = memoryOf(bufferMemory(instr.buffer));
       break;
     case "buffer.set":
+    case "buffer.fill":
       fx.writes = memoryOf(bufferMemory(instr.buffer));
+      break;
+    case "buffer.copy":
+      fx.reads = memoryOf(bufferMemory(instr.source));
+      fx.writes = memoryOf(bufferMemory(instr.buffer));
+      break;
+    case "memory.load":
+      fx.reads = addressedMemory(instr);
+      break;
+    case "memory.store":
+      fx.writes = addressedMemory(instr);
+      break;
+    case "memory.bulk":
+      fx.writes = addressedMemory();
+      if (instr.operation === "copy") fx.reads = fx.writes;
+      break;
+    case "memory.grow":
+      fx.reads = fx.writes = addressedMemory();
       break;
     // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
     // steps 10-11): call-like. Strict `===` (§7.2.15) never enters user code,
@@ -213,9 +236,19 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     // Call-like: may read AND write arbitrary heap state. `extern.prop` can
     // trigger a host getter; iterator ops advance host iterator state.
     case "call": {
-      const operation = runtimeOperation(instr);
-      if (operation) Object.assign(fx, operation);
-      else fx.reads = fx.writes = "any";
+      const { effects } = instr;
+      const operation = effects ? undefined : closedOperation(instr);
+      if (effects) {
+        fx.reads = memoryOf(...effects.reads);
+        fx.writes = memoryOf(...effects.writes);
+        fx.throws = effects.throws;
+        fx.creates = effects.creates;
+      } else if (operation) {
+        fx.reads = operation.reads;
+        fx.writes = operation.writes;
+        fx.throws = operation.throws;
+        fx.creates = operation.creates;
+      } else fx.reads = fx.writes = "any";
       break;
     }
     case "class.call":
@@ -362,7 +395,7 @@ function isOrderedWithControl(fx: IrEffects): boolean {
 }
 
 /** Whether it writes to memory or to a slot. */
-function writesSomething(fx: IrEffects): boolean {
+export function writesSomething(fx: IrEffects): boolean {
   return writesMemory(fx) || fx.allSlots || fx.writeSlots.size > 0;
 }
 
@@ -395,28 +428,6 @@ export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
 }
 
 /**
- * The `if` in `before` that gives `value`, where it can run behind all that follows it there. The last one runs in the same
- * place, whatever it does. Another one must only read: it would not run any more where what follows it jumps.
- */
-export function movableBranch(
-  value: IrValueId,
-  before: readonly IrInstr[],
-  cache: Map<IrInstr, IrEffects>,
-): IrInstrIf | undefined {
-  let position = before.length - 1;
-  while (position >= 0 && before[position]!.result !== value) position--;
-  const branch = before[position];
-  if (branch?.kind !== "if") return undefined;
-  if (position === before.length - 1) return branch;
-  const effects = effectsOf(branch, cache);
-  if (effects.control || writesSomething(effects)) return undefined;
-  for (let behind = position + 1; behind < before.length; behind++) {
-    if (effectsConflict(effects, effectsOf(before[behind]!, cache))) return undefined;
-  }
-  return branch;
-}
-
-/**
  * May an operand with these effects be evaluated in the middle of `consumer`? An access to an element takes the data of its
  * vector first, and a push in the index or the value may give the vector new data.
  */
@@ -424,123 +435,18 @@ export function canRunInside(operand: IrEffects, consumer: IrInstr): boolean {
   return !writesMemory(operand) || (consumer.kind !== "vec.get" && consumer.kind !== "vec.set");
 }
 
-// ── #2134 slice 2 — emission-schedule verification ──────────────────────────
-
-/** One program-order violation found in a computed emission schedule. */
-export interface EmissionScheduleViolation {
-  /** Program-order index of the instruction that was moved. */
-  readonly defIndex: number;
-  /** Program-order index of the conflicting instruction it crossed. */
-  readonly pastIndex: number;
-  readonly reason: string;
-}
-
-/**
- * Independent post-hoc check of the scheduler's output (#2134 acceptance
- * criterion 2). The anchor pass in `lower.ts` DECIDES which single-use defs
- * may defer to their use site; this function RE-DERIVES legality from first
- * principles — pairwise over the emitted effectful instructions, not a re-run
- * of the anchor loop — so a bug in the pass cannot hide itself:
- *
- *   For every pair `i < k` (program order) of emitted instructions whose
- *   effects conflict, `i` must execute no later than `k`. Execution point is
- *   `emissionIdx[]`; an equal index means both execute within one lazy tree,
- *   which is legal only when `k`'s tree transitively consumes `i`'s result
- *   (operands execute before their consumer, unless `canRunInside` says that
- *   it reads before them; `i` can never consume `k` — SSA def-before-use).
- *
- * `emissionIdx[i] === Infinity` marks a never-emitted instruction (dead pure
- * value, or a read consumed only by dead chains) — it executes nowhere and
- * constrains nothing. `usesOf` is injected by the caller so this leaf module
- * mirrors the scheduler's exact operand-surface semantics (`collectIrUses`)
- * without importing `lower.ts`.
- */
-export function verifyEmissionSchedule(
-  instrs: readonly IrInstr[],
-  emissionIdx: readonly number[],
-  isLazyAt: readonly boolean[],
-  usesOf: (instr: IrInstr) => readonly IrValueId[],
-  cache: Map<IrInstr, IrEffects> = new Map(),
-): EmissionScheduleViolation[] {
-  const out: EmissionScheduleViolation[] = [];
-  const n = instrs.length;
-
-  // Only emitted, non-pure instructions participate — a pure effect summary
-  // conflicts with nothing (`effectsConflict` is false against it).
-  const effectful: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if (!Number.isFinite(emissionIdx[i])) continue; // never emitted
-    if (!effectsArePure(effectsOf(instrs[i], cache))) effectful.push(i);
-  }
-  if (effectful.length < 2) return out;
-
-  const defIdxOf = new Map<IrValueId, number>();
-  instrs.forEach((instr, i) => {
-    if (instr.result !== null) defIdxOf.set(instr.result, i);
-  });
-  /** Does the lazy tree rooted at `k` transitively consume `target`? */
-  const treeConsumes = (k: number, target: IrValueId): boolean => {
-    const seen = new Set<number>();
-    const stack = [k];
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      if (seen.has(cur)) continue;
-      seen.add(cur);
-      for (const u of usesOf(instrs[cur])) {
-        if (u === target) return true;
-        const d = defIdxOf.get(u);
-        if (d !== undefined && isLazyAt[d]) stack.push(d);
-      }
-    }
-    return false;
-  };
-
-  // (#8962) The earliest execution from each effectful instruction on: past the last one that executes no later than
-  // `i`, every pair keeps program order.
-  const earliest = effectful.map((i) => emissionIdx[i]!);
-  for (let b = earliest.length - 2; b >= 0; b--) earliest[b] = Math.min(earliest[b]!, earliest[b + 1]!);
-
-  for (let a = 0; a < effectful.length; a++) {
-    const i = effectful[a]!;
-    const ei = emissionIdx[i]!;
-    for (let b = a + 1; b < effectful.length && earliest[b]! <= ei; b++) {
-      const k = effectful[b]!;
-      const ek = emissionIdx[k]!;
-      if (ei < ek) continue; // program order preserved
-      const fi = effectsOf(instrs[i]!, cache);
-      if (!effectsConflict(fi, effectsOf(instrs[k]!, cache))) continue;
-      if (ei === ek) {
-        const r = instrs[i]!.result;
-        if (r !== null && treeConsumes(k, r) && canRunInside(fi, instrs[k]!)) continue; // operand-before-consumer
-        out.push({
-          defIndex: i,
-          pastIndex: k,
-          reason:
-            `conflicting ${instrs[i]!.kind}@${i} and ${instrs[k]!.kind}@${k} emitted in the same ` +
-            `tree (idx ${ei}) out of program order`,
-        });
-        continue;
-      }
-      out.push({
-        defIndex: i,
-        pastIndex: k,
-        reason: `deferred ${instrs[i]!.kind}@${i} (emits at ${ei}) crosses conflicting ${instrs[k]!.kind}@${k} (emits at ${ek})`,
-      });
-    }
-  }
-  return out;
-}
-
 /**
  * Whether an instruction runs even if nothing reads its result, and so keeps its operands. Its effects say so
  * (`effectsOf`, the nested buffers included); a read may go, also one that would trap. A statement that runs nested
- * buffers stays whatever they hold, because the values they use are found through it.
+ * buffers stays whatever they hold.
  */
 export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new Map()): boolean {
-  const fx = effectsOf(i, cache);
-  if (writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0) return true;
-  return i.result === null && hasNestedBuffers(i);
+  return changesAnything(effectsOf(i, cache)) || (i.result === null && hasNestedBuffers(i));
 }
+
+/** Whether effects are more than an answer that code may do without. */
+export const changesAnything = (fx: IrEffects): boolean =>
+  writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0;
 
 /**
  * The slots an instruction keeps its own state in and writes without a

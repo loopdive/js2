@@ -3,7 +3,7 @@
 // The wasm32 memory layouts of quickjs-ng v0.16.1 (954dc53628e36891f93c359aa60895c2ae3dac6b), the engine ADR-0020 pins.
 // The linear backend lays its own values and strings out at these offsets, so that a pointer to one of them can be read
 // with the engine's own field offsets. `quickjs.h` and `quickjs.c` of that commit are the source
-// of every number here; `scripts/quickjs-artifact/extract-abi.mjs` reads the value encoding out of a built artifact.
+// of every number here.
 
 /** `JS_TAG_*`: the high word of a NaN-boxed `JSValue`. Negative tags carry a pointer in the low word. */
 export const JS_TAG = Object.freeze({
@@ -11,6 +11,8 @@ export const JS_TAG = Object.freeze({
   STRING_ROPE: -6,
   /** `JS_TAG_MODULE` is engine-internal: no JavaScript value carries it. */
   MODULE: -3,
+  /** A JS object address in the allocating heap. Crossing heaps still requires an owned handle. */
+  OBJECT: -1,
   INT: 0,
   BOOL: 1,
   NULL: 2,

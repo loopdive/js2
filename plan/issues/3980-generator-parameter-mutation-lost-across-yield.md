@@ -1,10 +1,11 @@
 ---
 id: 3980
 title: "A generator PARAMETER mutated in the body reverts to `undefined` after the first `yield` — locals survive, parameters do not"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-01
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -100,3 +101,7 @@ local or in a non-generator function is fine.
 - [ ] An equivalence test covers read-after-yield for a mutated parameter,
       including the loop-bound shape — the case that fails silently rather than
       trapping.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3980.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with `341aa4d022` (2026-08-01).

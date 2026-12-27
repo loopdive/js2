@@ -1,10 +1,10 @@
 ---
 id: 1472
 title: "host-independence: eliminate JS host object/property ops for standalone Wasm"
-status: in-progress
+status: ready
 pr: 1047
 created: 2026-05-20
-updated: 2026-10-10
+updated: 2026-12-25
 completed: 2026-06-04
 priority: high
 feasibility: medium
@@ -1631,3 +1631,7 @@ other `__extern_method_call` site is unchanged.
 
 - #1472 itself stays open (Phase B and the other `__get_builtin` sites).
 - Raytrace next: the prototype-literal write on a call-result closure (above).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

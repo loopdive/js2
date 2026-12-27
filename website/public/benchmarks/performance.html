@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
     <title>JS² — Benchmarks</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -42,7 +42,7 @@
         max-width: 1400px;
         margin: 0 auto;
         padding: 88px 56px;
-        scroll-margin-top: 40px;
+        scroll-margin-top: 72px;
       }
       section + section {
         position: relative;
@@ -57,7 +57,15 @@
         border-top: 1px solid var(--line);
       }
       section:first-of-type {
-        padding-top: 136px;
+        padding-top: 48px;
+      }
+      /* Below the navigation while the sections scroll by. */
+      benchmark-targets {
+        position: sticky;
+        top: 76px;
+        z-index: 10;
+        width: fit-content;
+        margin: 96px auto 0;
       }
       h1,
       h2 {
@@ -106,13 +114,15 @@
           padding: 64px 24px;
         }
         section:first-of-type {
-          padding-top: 104px;
+          padding-top: 32px;
         }
       }
     </style>
   </head>
   <body>
     <site-nav base="../"></site-nav>
+
+    <benchmark-targets></benchmark-targets>
 
     <section>
       <h1>Every benchmark, cold and warm.</h1>
@@ -128,14 +138,18 @@
         is the speed after enough runs for V8 to optimize the program. The trend is the warm speed over time, with the
         change since its first run.
       </p>
+      <p class="lead">
+        js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
+        memory, or to a native executable.
+      </p>
       <benchmark-table section="overview"></benchmark-table>
     </section>
 
     <section id="acorn">
       <h2>Acorn</h2>
       <p>
-        The unchanged JavaScript parser from npm reads its own 230 kB of source, in Node.js and in Wasmtime. Cold starts
-        with opening the parser's file in a new process.
+        The unchanged JavaScript parser from npm reads its own 230 kB of source, in Node.js, in Wasmtime and as a native
+        program. Cold starts with opening the parser's file in a new process.
       </p>
       <benchmark-table section="acorn" columns="cold warm"></benchmark-table>
     </section>
@@ -186,7 +200,7 @@
     <section id="wasmtime">
       <h2>In Wasmtime, without a JavaScript engine</h2>
       <p>
-        What one request costs on an edge server. AOT is the program compiled by js2, Interpreter a small module that
+        What one request costs on an edge server. WasmGC is the program compiled by js2, Interpreter a small module that
         uses an interpreter loaded before, Engine a module with a whole JavaScript engine inside. The bars compare with
         JavaScript in V8.
       </p>

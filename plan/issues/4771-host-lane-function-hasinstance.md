@@ -1,10 +1,11 @@
 ---
 id: 4771
 title: "Host lane: `f[Symbol.hasInstance]` is null — the method-CALL form never reaches the runtime"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -245,3 +246,7 @@ lands there. Measurement showed the receiver is not a wasm struct at that point
 (`_isWasmStruct(rawTarget) === false` — the plain host read already finds the
 handler whenever the predicate is reached at all), so the arm fired nowhere. It
 is recorded here so it is not rebuilt.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `2764f527be` (2026-08-27); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

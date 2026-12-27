@@ -1,10 +1,11 @@
 ---
 id: 6718
 title: "standalone: `shift` / `unshift` on an `any` Array receiver do not mutate (`id([1,2,3]).unshift(0)` leaves length 3)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -38,3 +39,7 @@ method-call route is missing.
 ## Acceptance
 
 - Both rows answer the Node values in `--target standalone`, no new host import.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6718.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

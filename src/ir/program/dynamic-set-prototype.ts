@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { GLOBAL_OBJECT_ID } from "./builtin-prototype-keys.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { orThrow } from "./dynamic-define-property.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -7,7 +8,8 @@ import { tagSourceIds } from "./dynamic-object-tag.js";
 import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { whereSourceClosure } from "./dynamic-function-operations.js";
-import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, madeObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { withProxies } from "./proxy-dispatch.js";
 
 /** The TypeError of a new prototype that is neither an object nor null. */
 export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
@@ -48,6 +50,19 @@ function unlessTagSource(b: ObjectStaticBuilders, instr: IrInstr, target: IrValu
   return (r) => [...source.instrs, b.branch(source.cond, source.answer, change, r, BOOLEAN)];
 }
 
+/**
+ * `unsupported`, but `false` where `target` is the global object, which refuses a proxy: the names of a program that
+ * resolve to it would have to ask the proxy. §9.3.3 leaves the kind of the global object and so its [[SetPrototypeOf]] to
+ * the host; a browser's refuses every change (§10.4.7), this one takes an ordinary object.
+ */
+function unlessGlobal(b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, unsupported: Arm): Arm {
+  if (!b.program.objects.globalObject) return unsupported;
+  return (r) => {
+    const { instrs, cond, answer } = identityTest(b, instr, GLOBAL_OBJECT_ID, target, (s) => [booleanConst(false, s)]);
+    return [...instrs, b.branch(cond, answer, unsupported, r, BOOLEAN)];
+  };
+}
+
 /** The abort of a change the realm cannot store. */
 export const unsupportedChange =
   (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
@@ -55,27 +70,28 @@ export const unsupportedChange =
     b.abortAs(instr, "a prototype change of or to an object that is no ordinary one", r, BOOLEAN);
 
 /** How the realm changes the [[Prototype]] of one kind of target. */
-interface PrototypeLink {
+export interface PrototypeLink {
   /** Whether a new prototype inherits from the target, which would close a cycle. */
   readonly inherits: "js.object.inherits" | "js.object.function-inherits";
   readonly store: "js.object.set-prototype-link" | "js.object.link-constructor-heritage";
   /** Whether the link can hold a function. */
   readonly holdsFunction: boolean;
 }
-const OBJECT_LINK: PrototypeLink = {
+export const OBJECT_LINK: PrototypeLink = {
   inherits: "js.object.inherits",
   store: "js.object.set-prototype-link",
   holdsFunction: false,
 };
 /** (#9020) A source function's link: the bag that a derived class's constructor keeps its heritage in. */
-const FUNCTION_LINK: PrototypeLink = {
+export const FUNCTION_LINK: PrototypeLink = {
   inherits: "js.object.function-inherits",
   store: "js.object.link-constructor-heritage",
   holdsFunction: true,
 };
 
-/** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object or null, and (#9020) for a source
- * function a function. The current link wins even on a non-extensible object. Every check precedes the single mutation. */
+/** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object, (#9401) a proxy, a function
+ * where the program holds what links one, or null. The current link wins even on a non-extensible object. Every check
+ * precedes the single mutation. */
 export function ordinarySetPrototype(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -87,12 +103,15 @@ export function ordinarySetPrototype(
     (r) => [booleanConst(value, r)];
   const denied = answer(false);
   const unsupported = unsupportedChange(b, instr);
+  const linksFunctions = madeObjectKinds(b.program).includes("proxy");
   const guard =
     (
       condition:
         | "js.object.same-value"
         | "js.object.is-extensible"
         | "js.object.is-ordinary-carrier"
+        | "js.object.closes-cycle"
+        | "js.object.link-proxy"
         | PrototypeLink["inherits"],
       args: IrValueId[],
       yes: Arm,
@@ -116,14 +135,33 @@ export function ordinarySetPrototype(
       );
   const link = ({ inherits, store, holdsFunction }: PrototypeLink): Arm => {
     const write: Arm = (r) => [realmCall(store, [target, proto]), booleanConst(true, r)];
-    const acyclic = guard(
-      "js.object.same-value",
-      [target, proto],
-      denied,
-      guard(inherits, [proto, target], denied, write),
-    );
+    const unlessCycle = (search: Parameters<typeof guard>[0], change: Arm): Arm =>
+      guard("js.object.same-value", [target, proto], denied, guard(search, [proto, target], denied, change));
+    const acyclic = unlessCycle(inherits, write);
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
-    return whereKind(proto, "null", write, holdsFunction ? whereKind(proto, "function", acyclic, object) : object);
+    // (#9401) An object whose prototypes end at a proxy is a record that the link holds, or none (`link-proxy`).
+    // (#9756) A function's link holds a proxy as any other object.
+    const linkProxy = (unlinked: Arm): Arm =>
+      unlessCycle(
+        "js.object.closes-cycle",
+        holdsFunction
+          ? write
+          : guard(
+              "js.object.is-ordinary-carrier",
+              [proto],
+              write,
+              guard("js.object.link-proxy", [target, proto], answer(true), unlinked),
+            ),
+      );
+    const toFunction = holdsFunction ? acyclic : linksFunctions ? linkProxy(unsupported) : unsupported;
+    return withProxies(
+      b,
+      instr,
+      proto,
+      () => linkProxy(unlessGlobal(b, instr, target, unsupported)),
+      () => whereKind(proto, "null", write, whereKind(proto, "function", toFunction, object)),
+      BOOLEAN,
+    );
   };
   const unlessCurrent =
     (change: Arm): Arm =>

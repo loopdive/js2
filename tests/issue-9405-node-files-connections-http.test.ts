@@ -3,6 +3,7 @@
 // #9405: the files and the connections that a program on Node's modules has within itself, and HTTP/1 on them. Neither a
 // checkout of Node nor a compile: js2's own files run in the Node that runs the tests, against its `fs` where it can say
 // what is right.
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -216,6 +217,30 @@ describe("#9405 connections", () => {
     new TCP(0).connect(request, "127.0.0.1", place.port);
     node.settle();
     expect(heard).toEqual(["server", "client"]);
+  });
+
+  it("(#9540) calls each end with the stores it was made with, whoever wrote", () => {
+    const { node, server, place, TCP, TCPConnectWrap, WriteWrap } = connect();
+    const storage = new AsyncLocalStorage<string>();
+    const heard: string[] = [];
+    const log = (name: string) => heard.push(`${name} ${storage.getStore()}`);
+    server.onconnection = (_: number, other: any) => {
+      log("connection");
+      other.onread = () => log("server");
+      other.readStart();
+      storage.run("answer", () => other.writeUtf8String(new WriteWrap(), "pong"));
+    };
+    const client = storage.run("client", () => new TCP(0));
+    client.onread = () => log("client");
+    const oncomplete = () => {
+      log("request");
+      client.readStart();
+      client.writeUtf8String(new WriteWrap(), "ping");
+    };
+    const request = Object.assign(new TCPConnectWrap(), { oncomplete });
+    storage.run("connect", () => client.connect(request, "127.0.0.1", place.port));
+    node.settle();
+    expect(heard).toEqual(["connection undefined", "request connect", "client client", "server undefined"]);
   });
 
   it("tells a client that closes before it hears of its connection that this was canceled", () => {

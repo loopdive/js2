@@ -44,6 +44,7 @@ import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toI
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Audit } from "./audit.js";
 import type { Names } from "./names.js";
+import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
@@ -78,10 +79,9 @@ export class Evaluation {
   readonly stores: Stores;
   /** By expression, over all contexts, and by its copy in each. */
   readonly #values = new Map<object, Cell>();
+  readonly #walks = new Map<ts.Statement, Walk>();
   /** What the checker answers for a name does not change from round to round. */
   readonly #symbols = new Map<ts.Identifier, ts.Symbol | undefined>();
-  /** The keys a `for … in` steps through, one at a time. */
-  readonly constants = new Map<ts.Symbol, string>();
   place: Place = {};
 
   constructor(
@@ -93,6 +93,8 @@ export class Evaluation {
     private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
     private readonly isScript: boolean,
+    /** A key counts as known only where the source spells it. */
+    readonly guardsKeys: boolean,
     audit?: Audit,
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
@@ -105,21 +107,34 @@ export class Evaluation {
   }
 
   /** What the walked code gave `node`: nothing where no value reaches it. */
-  readonly valueOf = (node: ts.Expression): Known => this.#values.get(skipOuterExpressions(node)) ?? NONE;
+  readonly valueOf = (node: ts.Expression): Known => this.#valueAt(skipOuterExpressions(node));
 
   /** The same in the current context alone, where the code belongs to it. */
-  valueHere(outer: ts.Expression): Known {
+  readonly valueHere = (outer: ts.Expression): Known => {
     const node = skipOuterExpressions(outer);
     return this.#values.get(this.flow.contexts.copy(node, node)) ?? NONE;
+  };
+
+  #valueAt(key: object): Cell {
+    if (!this.#values.has(key)) this.#values.set(key, this.flow.cell());
+    return this.#values.get(key)!;
   }
 
-  /** One round over all code that is reached so far. */
-  round(functions: readonly ts.Node[]): void {
+  /** One round over the code that is reached so far: over all of it, or where something it has read has changed. */
+  round(functions: readonly ts.Node[], isFull: boolean): void {
+    const { contexts, functions: reached, growth } = this.flow;
+    const walkIfDue = (walk: Walk, run: () => void): void => {
+      if (isFull || walk.isDue) growth.during(walk, run);
+    };
     this.place = {};
-    for (const { statements } of this.modules.sources) statements.forEach(this.statements.atTop);
+    for (const { statements } of this.modules.sources)
+      for (const statement of statements) {
+        if (!this.#walks.has(statement)) this.#walks.set(statement, new Walk());
+        walkIfDue(this.#walks.get(statement)!, () => this.statements.atTop(statement));
+      }
     for (const fn of functions)
       if (isFunction(fn))
-        this.flow.contexts.each(fn, () => this.flow.functions.whenReached(fn, () => this.definitions.body(fn)));
+        contexts.each(fn, () => reached.whenReached(fn, (walk) => walkIfDue(walk, () => this.definitions.body(fn))));
   }
 
   within<T>(place: Place, walk: () => T): T {
@@ -136,7 +151,7 @@ export class Evaluation {
   };
 
   #resolved(node: ts.Identifier): ts.Symbol | undefined {
-    const isDeclared = node.parent && api.isVariableDeclaration(node.parent);
+    const isDeclared = node.parent && api.isVariableDeclaration(node.parent) && node.parent.name === node;
     if (!this.#symbols.has(node))
       this.#symbols.set(
         node,
@@ -180,7 +195,7 @@ export class Evaluation {
     const node = spelled && skipOuterExpressions(spelled);
     if (node && api.isNumericLiteral(node)) return [node.text];
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
-    const constant = symbol && this.constants.get(symbol);
+    const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
     const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (texts.length > 0) return texts;
@@ -205,10 +220,7 @@ export class Evaluation {
 
   #record(node: ts.Expression, given: Known): Known {
     const value = this.refine(node, given);
-    for (const key of new Set([node, this.flow.contexts.copy(node, node)])) {
-      if (!this.#values.has(key)) this.#values.set(key, this.flow.cell());
-      this.#values.get(key)!.add(value);
-    }
+    for (const key of this.flow.contexts.copies(node, node)) this.#valueAt(key).add(value);
     return value;
   }
 
@@ -284,7 +296,7 @@ export class Evaluation {
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
     const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
-    this.flow.store(parts, "raw", parts);
+    this.flow.define(parts, "raw", parts);
     const spans = api.isTemplateExpression(node.template) ? node.template.templateSpans : [];
     const listed = [parts, ...spans.map(({ expression }) => this.expression(expression))];
     return this.#invoke(node.tag, { listed }, node);
@@ -499,7 +511,10 @@ export class Evaluation {
     else if (api.isElementAccessExpression(node)) {
       const object = this.expression(node.expression);
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
-    } else this.expression(node);
+    } else {
+      this.expression(node);
+      if (api.isIdentifier(node)) this.names.changeGlobal(node.text);
+    }
     return BOOLEAN;
   }
 }

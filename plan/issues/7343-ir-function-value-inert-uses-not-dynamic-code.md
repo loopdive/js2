@@ -1,11 +1,12 @@
 ---
 id: 7343
 title: "IR: a `Function` value in an inert position is not dynamic code"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/senior-dev
 sprint: current
 created: 2026-11-13
-updated: 2026-11-13
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -424,3 +425,7 @@ tree, `TEST262_FULL_RUNTIME_EVAL=1`:
   sampled. With the fix, 127 pass.
 - The other 227: the fix matches base row for row.
 - The 9 ES5 files gained stay IR-only, with 0 post-claim errors.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `99e4232cd6` (2026-11-15); the test262 file it names passes in the standalone baseline of 2026-12-25.

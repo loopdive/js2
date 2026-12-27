@@ -1,12 +1,12 @@
 ---
 id: 7014
 title: "ci: the post-merge `issue-tests` detector has not passed since 2026-07-19 — single-fork shards OOM, missing compiler bundle, 66 unpromoted it.fails sentinels, ~800 files red against a July baseline"
-status: in-progress
+status: ready
 sprint: Backlog
 assignee: "ttraenkler/issue-tests-red"
 branch: "issue-7014-issue-tests-red"
 created: 2026-10-16
-updated: 2026-10-16
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -178,3 +178,7 @@ The `gate` verdict (advisory on PRs) is still red, for two reasons:
 - The gate's remaining failures are named (REGRESSION lines with error text,
   and the remaining unexpected passes above), not a skipped job.
 - Done (green on main) only after the "plan to green" steps above.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-16. The open points above are unchanged.

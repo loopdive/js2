@@ -1,10 +1,11 @@
 ---
 id: 4231
 title: "`with` statement, ES5 standalone: runtime scope-resolution defects in the closed-shape route — `var` names wrongly shadow the object environment record, `delete` returns a number, `with(null)` does not throw"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-08
-updated: 2026-08-08
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -201,3 +202,7 @@ none of them is the one #4206's handoff named.
 5. The 39 `#1387` gate refusals stay out of scope, and #4206 measured them
    **downstream** of this cohort, so they should not be staffed until the above
    land.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `cf85eae77d` (2026-08-08); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

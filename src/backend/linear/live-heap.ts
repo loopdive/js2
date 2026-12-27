@@ -3,7 +3,6 @@
 // (#9024) The objects a running program can still reach, copied out of its memory. Static data stays where it is, since
 // code holds its addresses. Behind it the other objects lie without gaps, in the order in which they are found.
 
-import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
@@ -21,6 +20,7 @@ export class LiveHeap {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #source: DataView;
+  readonly #staticStart: number;
   readonly #staticEnd: number;
   /** The new address of every copied object. */
   readonly #moved = new Map<number, number>();
@@ -29,12 +29,14 @@ export class LiveHeap {
   #copy: DataView<ArrayBuffer>;
   #end: number;
 
-  constructor(types: DeclaredTypes, layouts: Layouts, memory: ArrayBuffer, staticEnd: number) {
+  /** Static data lies from `staticStart` to `staticEnd`. */
+  constructor(types: DeclaredTypes, layouts: Layouts, memory: ArrayBuffer, staticStart: number, staticEnd: number) {
     this.#types = types;
     this.#layouts = layouts;
     this.#source = new DataView(memory);
+    this.#staticStart = staticStart;
     this.#staticEnd = staticEnd;
-    this.#typeOfNumber = new Map(types.objects().map((type) => [types.range(type).first, type]));
+    this.#typeOfNumber = types.byNumber();
     this.#copy = new DataView(memory.slice(0, staticEnd));
     this.#end = staticEnd;
   }
@@ -50,32 +52,31 @@ export class LiveHeap {
    * more than `room` bytes behind the static data.
    */
   image(room: number): Uint8Array | undefined {
-    for (let at = FIRST_ADDRESS; at < this.#end; ) {
+    for (let at = this.#staticStart; at < this.#end; ) {
       if (this.#end - this.#staticEnd > room) return undefined;
       const address = at + BLOCK_HEADER.size;
       const type = this.#type(this.#copy, address);
       const size = this.#size(this.#copy, address, type);
       if (this.#types.definition(type).kind === "struct")
-        for (const { offset, isValue } of this.#fields(type)) this.#follow(address + offset, isValue);
-      else this.#followElements(address, size, type);
+        for (const { offset, isValue } of this.#fields(type)) this.#reference(address + offset, type, isValue);
+      else this.#elements(address, size, type);
       at = align(address + size, 8);
     }
     return new Uint8Array(this.#copy.buffer, 0, this.#end);
   }
 
-  #followElements(address: number, size: number, type: number): void {
+  #elements(address: number, size: number, type: number): void {
     const { element } = this.#types.sequence(type);
     if (!this.#types.isReference(element)) return;
     const { elements, elementSize } = this.#layouts.sequence(type);
     const isValue = this.#types.isValue(element);
-    const isCache = this.#types.role(type) === "cache";
-    for (let at = address + elements.offset; at < address + size; at += elementSize)
-      if (isCache) this.#forget(at, isValue);
-      else this.#follow(at, isValue);
+    for (let at = address + elements.offset; at < address + size; at += elementSize) this.#reference(at, type, isValue);
   }
 
-  #forget(at: number, isValue: boolean): void {
-    if (isValue) this.#copy.setBigInt64(at, this.#types.encoding.nil, true);
+  /** An object of `type` holds a reference at `at`. A cache begins without it. */
+  #reference(at: number, type: number, isValue: boolean): void {
+    if (this.#types.role(type) !== "cache") this.#follow(at, isValue);
+    else if (isValue) this.#copy.setBigInt64(at, this.#types.encoding.nil, true);
     else this.#copy.setInt32(at, 0, true);
   }
 

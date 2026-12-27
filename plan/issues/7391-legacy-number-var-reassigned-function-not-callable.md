@@ -1,10 +1,11 @@
 ---
 id: 7391
 title: "Legacy: a var initialised with a number and then assigned a function throws `g is not a function` when called"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -52,3 +53,7 @@ function assignment is coerced into that slot, so the call sees a number.
   callable", read the slot as a dynamic value and call through the dynamic
   call path (`__apply_closure`), not a static throw.
 - **Test:** pin the repro on standalone and gc.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7391.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

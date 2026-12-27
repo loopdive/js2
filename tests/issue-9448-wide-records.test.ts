@@ -13,11 +13,11 @@ import { watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 
-// 128 written names give a strict program receiver layouts. The constructors are chosen at run time, as the nodes of
+// 128 written names of an object that is no struct (#9433), for the `delete`, give a strict program receiver layouts. The constructors are chosen at run time, as the nodes of
 // TypeScript's own compiler are.
 const names = Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" ");
 const PROGRAM = `"use strict";
-(function (o) { ${names} })({});
+(function (o) { ${names} delete o.wide0; })({});
 var out = "";
 function put(v) { out += String(v) + ";"; }
 function held(f) { return f; }

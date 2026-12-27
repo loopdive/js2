@@ -2,7 +2,7 @@
 //
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import type ts from "typescript";
-import { decoratorsOf } from "../../../shared/class-syntax.js";
+import { decoratorsOf, isClassConstructor } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
@@ -79,8 +79,9 @@ export class Definitions {
       const own = isStatic ? self : instance;
       const home = isStatic ? object : this.evaluation.flow.functions.prototypeOf(node);
       const place: Place = { own, inClass: node, home };
-      // The names are evaluated with the class, outside of its members.
-      const keys = member.name ? this.evaluation.nameKeys(member.name) : [];
+      // The names are evaluated with the class, outside of its members. The parser gives a static method named
+      // `constructor` no name.
+      const keys = member.name ? this.evaluation.nameKeys(member.name) : ["constructor"];
       this.evaluation.within(place, () => {
         if (api.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
         if (api.isPropertyDeclaration(member)) {
@@ -91,7 +92,7 @@ export class Definitions {
           };
           // That of an instance runs for each `new`.
           clock.at(clock.now, store, isStatic ? clock.stores : undefined);
-        } else if (isFunction(member) && !api.isConstructorDeclaration(member)) this.member(only(home), keys, member);
+        } else if (isFunction(member) && !isClassConstructor(member)) this.member(only(home), keys, member);
         else if (isFunction(member)) this.#enclosed(member);
       });
     }
@@ -129,9 +130,13 @@ export class Definitions {
 
   /** Creates a property with its object; `isAlways` where nothing can see the object without it. */
   define(target: Known, keys: readonly Key[], value: Known, isAlways: boolean): void {
-    for (const key of keys) this.evaluation.flow.store(target, key, value);
-    const [name] = keys;
-    if (isAlways && keys.length === 1 && typeof name === "string")
-      for (const object of objectsOf(target)) object.always(name);
+    for (const key of keys) this.evaluation.flow.define(target, key, value);
+    const names = keys.filter((key) => typeof key === "string");
+    const isCertain = keys.length === 1;
+    for (const object of objectsOf(target))
+      for (const name of names) {
+        object.definesItself(name, isCertain);
+        if (isAlways && isCertain) object.always(name);
+      }
   }
 }

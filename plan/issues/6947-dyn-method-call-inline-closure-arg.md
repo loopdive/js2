@@ -1,10 +1,11 @@
 ---
 id: 6947
 title: "An inline `function(){…}` argument to a method call on an `any` receiver is host-wrapped (`__make_callback_ctor`), and the callee's `f(x)` traps `dereferencing a null pointer` instead of taking the host-callable arm (Octane splay `traverse_`)"
-status: backlog
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-10
-updated: 2026-10-10
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: medium
@@ -229,3 +230,7 @@ standalone defect: the closure's `(root, externref)` signature matches no typed
 dispatch entry (`reserveUnmatchedClosureHostCall`). It does not block Octane
 splay on standalone (#6950 does), so it is parked as `backlog`, priority low.
 The budget grants above became unused with the revert.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6947.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `452c37a243` (2026-10-10).

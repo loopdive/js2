@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8886) from-ast's reads, stores and fills of a number buffer (`core/number-buffers.ts`), which has no value: the access
+ * (#8886) from-ast's reads and stores of a number buffer (`core/number-buffers.ts`), which has no value: the access
  * names the buffer; and (#9091) of a typed array that is a value (`number-memory-access.ts`). Every element is loaded and
  * converted where it is used. An index that names no element reads `undefined` and stores nothing.
  */
@@ -8,14 +8,14 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { ts } from "../../ts-api.js";
 import { isDiscardedValue } from "../analysis/i32-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { BUFFER_LAYOUTS, holdsIntegers, type IrNumberBuffer } from "../core/number-buffers.js";
+import { holdsIntegers, type IrNumberBuffer } from "../core/number-buffers.js";
 import { PROPERTY_PLACES } from "../dynamic/undefined-property.js";
 import type { NumberBufferAccess, NumberMemory } from "../dynamic/source-number-buffers.js";
 import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { emitF64IsIntegral } from "../numeric/numeric-slot-coercion.js";
-import { accessMemory, type NumberMemoryHost } from "./number-memory-access.js";
-import { I32, i32, placeLoop, when } from "./place-loops.js";
+import { accessMemory, loadNumber, loadStored, type NumberMemoryHost } from "./number-memory-access.js";
+import { I32, i32, when } from "./place-loops.js";
 import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.js";
 
 /** The resolver's number buffers, on the lane that has them. */
@@ -57,6 +57,14 @@ export interface NumberBufferLoweringHost extends NumberMemoryHost {
 
 const F64 = irVal({ kind: "f64" });
 const BOOL = irBool();
+
+/** (#9472) The value of the buffer that the program passes on by its `name`. */
+export function lowerPassedBuffer(name: ts.Identifier, host: NumberBufferLoweringHost): IrValueId | undefined {
+  const buffer = host.resolver?.numberVectors?.buffers.passedBuffer(name);
+  if (!buffer) return undefined;
+  host.checkInitialized(name);
+  return host.builder.emitBufferValue(buffer);
+}
 
 /** An element or the `length`; `undefined` for another array. */
 export function lowerNumberBufferRead(
@@ -159,18 +167,6 @@ const isMissing = (builder: IrFunctionBuilder, value: IrValueId): IrValueId =>
     ? builder.emitTagTest(value, JS_TAG_IDS.Undefined)
     : builder.emitBinary("f64.ne", value, value, BOOL);
 
-/** The statement `array.fill(value)`: whether `call` is one. */
-export function lowerNumberBufferFill(call: ts.CallExpression, host: NumberBufferLoweringHost): boolean {
-  const fill = host.resolver?.numberVectors?.buffers.fillOf(call);
-  if (!fill) return false;
-  const { builder } = host;
-  const { memory, array, value } = fill;
-  const elements = accessMemory(array, memory, host);
-  const number = asStored(lowerStoredValue(value, memory, host), memory, builder);
-  placeLoop(builder, i32(builder, 0), elements.length(), (place) => elements.set(place, number));
-  return true;
-}
-
 /** A value whose only use is to be stored into `memory`. */
 export function lowerStoredValue(
   value: ts.Expression,
@@ -190,14 +186,23 @@ const isDynamic = (value: IrValueId, builder: IrFunctionBuilder): boolean => bui
 /** An i32 or an f64. */
 export const toNumber = (value: IrValueId, builder: IrFunctionBuilder): IrValueId =>
   isDynamic(value, builder) ? builder.emitDynToNumber(value) : value;
-/** ToNumber of a dynamic value that is a number or `undefined`. */
+/** The number `value` is, or `missing` for the dynamic value `undefined`. */
+export const numberUnlessMissing = (
+  value: IrValueId,
+  missing: () => IrValueId,
+  builder: IrFunctionBuilder,
+): IrValueId =>
+  isDynamic(value, builder)
+    ? builder.emitIfElseValue(
+        isMissing(builder, value),
+        missing,
+        () => builder.emitUnbox(value, JS_TAG_IDS.NumberF64),
+        F64,
+      )
+    : value;
+/** ToNumber of a number or `undefined`. */
 const numberOrNaN = (value: IrValueId, builder: IrFunctionBuilder): IrValueId =>
-  builder.emitIfElseValue(
-    isMissing(builder, value),
-    () => builder.emitConst({ kind: "f64", value: NaN }, F64),
-    () => builder.emitUnbox(value, JS_TAG_IDS.NumberF64),
-    F64,
-  );
+  numberUnlessMissing(value, () => builder.emitConst({ kind: "f64", value: NaN }, F64), builder);
 const boxed = (builder: IrFunctionBuilder, number: IrValueId): IrValueId =>
   builder.emitBox(number, irDynamic(JS_TAG_IDS.NumberF64));
 const isI32 = (value: IrValueId, builder: IrFunctionBuilder): boolean => asVal(builder.typeOf(value))?.kind === "i32";
@@ -245,7 +250,7 @@ function elementOf(access: ts.ElementAccessExpression, found: NumberBufferAccess
   const { memory } = found;
   const elements = accessMemory(access.expression, memory, host);
   const { key: named, integral, proven } = host.lowerKey(access);
-  const key = isDynamic(named, builder) ? numberOrNaN(named, builder) : named;
+  const key = numberOrNaN(named, builder);
   const isWord = isI32(key, builder);
   const index = isWord ? key : builder.emitUnary("i32.trunc_sat_f64_s", key, I32);
   const isBelowLength = (): IrValueId => builder.emitBinary("i32.lt_u", index, elements.length(), I32);
@@ -255,32 +260,14 @@ function elementOf(access: ts.ElementAccessExpression, found: NumberBufferAccess
     return builder.emitIfElseValue(exact, isBelowLength, () => exact, I32);
   };
   const inRange = proven ? undefined : inRangeTest();
-  const { value: held, signBits } = BUFFER_LAYOUTS[memory.element];
 
   const whenInRange = (then: () => IrValueId, otherwise: () => IrValueId, type: IrType): IrValueId =>
     inRange === undefined ? then() : builder.emitIfElseValue(inRange, then, otherwise, type);
-  /** An integer has the element's sign, but that a `uint32` is the i32 with its bits. */
-  const loadStored = (): IrValueId => {
-    const value = elements.get(index);
-    if (signBits === undefined) return value;
-    return builder.emitBinary(
-      "js.shr_s",
-      builder.emitBinary("js.shl", value, i32(builder, signBits), I32),
-      i32(builder, signBits),
-      I32,
-    );
-  };
-  /** The element as a JavaScript number. */
-  const load = (): IrValueId => {
-    const value = loadStored();
-    if (held === "f64") return value;
-    if (memory.element === "uint32") return builder.emitBinary("js.shr_u", value, i32(builder, 0), F64);
-    return builder.emitUnary("f64.convert_i32_s", value, F64);
-  };
+  const load = (): IrValueId => loadNumber(elements, index, memory, builder);
   const { read: readMissing, readValue, store: storeMissing } = missingOf(found, named, builder);
   return {
     whenInRange,
-    loadStored,
+    loadStored: (): IrValueId => loadStored(elements, index, memory, builder),
     load,
     readMissing,
     readValue: (): IrValueId => whenInRange(() => boxed(builder, load()), readValue, irDynamic()),

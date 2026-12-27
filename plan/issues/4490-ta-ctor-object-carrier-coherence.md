@@ -1,10 +1,10 @@
 ---
 id: 4490
 title: "standalone: builtin ctor own-property coherence — delete/gOPD disagree on synthetic meta arms; needs D7 ctor-value-as-real-$Object (one ctor per PR)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-15
-updated: 2026-08-25
+updated: 2026-12-25
 loc-budget-allow:
   - src/codegen/dataview-native.ts
   - src/codegen/expressions/call-receiver-method.ts
@@ -122,3 +122,7 @@ still require their own carrier slices.  `Int8Array/prototype/{proto,BYTES_PER_E
 retain pre-existing prototype/native-proto gaps and are not part of this
 own-property carrier change.  The issue stays `in-progress` until those
 ctor-specific PRs land.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-25. The open points above are unchanged.

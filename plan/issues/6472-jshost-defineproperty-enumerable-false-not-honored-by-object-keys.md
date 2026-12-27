@@ -1,7 +1,9 @@
 ---
 id: 6472
 title: "JS-host: Object.keys/values/entries and propertyIsEnumerable ignore a compile-time-known enumerable:false flag"
-status: ready
+status: wont-fix
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 created: 2026-09-13
 priority: medium
@@ -62,3 +64,7 @@ check is unaffected and (per #6451) now passes once the harness uses
   (a class of struct generally, not specifically `Date`), same symptom class
   (enumeration surfaces disagreeing with the property's real enumerable
   status).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

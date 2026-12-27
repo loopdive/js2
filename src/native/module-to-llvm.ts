@@ -24,19 +24,27 @@ import { CodeReader } from "./code-reader.js";
 import { walk } from "./immediates.js";
 import { libraryFor, RARELY, trap } from "./llvm-library.js";
 import { throwingFunctions } from "./throwing-functions.js";
+import { hostModule } from "../shared/contracts/system-calls.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
 
 const MOST_PAGES = 65536;
 
-/** Each of the exported functions `entries` becomes a function `js2_<name>` for C, after `js2_initialize`. */
-export function moduleToLlvm(bytes: Uint8Array, entries: readonly string[] = ["_start"]): string {
+/** What C beside the module can call, after `js2_initialize`. */
+export interface NativeEntries {
+  /** Exported functions, each of which becomes `js2_<name>`. */
+  readonly names: readonly string[];
+  /** The exported tag whose exceptions C reads from `js2_thrown`. Without it an exception that leaves an entry ends the program. */
+  readonly thrown?: string;
+}
+
+export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names: ["_start"] }): string {
   const module = decodeModule(bytes);
   const names = moduleNames(module);
   const functions = [
     ...systemCalls(module, names),
     ...module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn)),
     initialize(module, names),
-    ...entries.map((name) => entryPoint(module, names, name)),
+    ...entries.names.map((name) => entryPoint(module, names, name, entries.thrown === undefined)),
   ].join("\n");
   const slots = Math.max(1, ...module.tags.map((tag) => module.types[tag]!.params.length));
   return `${[
@@ -45,6 +53,7 @@ export function moduleToLlvm(bytes: Uint8Array, entries: readonly string[] = ["_
     "; The exception on its way to its handler: tag 0 is none, otherwise the tag's number from 1.",
     `%exception = type { i32, [${slots} x i64] }`,
     "@thrown = internal global %exception zeroinitializer, align 8",
+    ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
     ...memories(module),
     ...module.globals.map(
       ({ type, mutable, init }, i) =>
@@ -185,7 +194,7 @@ function systemCalls(module: NativeModule, names: ModuleNames): string[] {
   const memory = module.exports.find(({ kind, name }) => kind === "memory" && name === "memory")?.index;
   const declared = new Set<string>();
   const functions = module.imports.map(({ module: from, name, type }, index) => {
-    const known = from === "wasi_snapshot_preview1" ? WASI_FUNCTIONS.get(name) : undefined;
+    const known = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
     const signature = module.types[type]!;
     const answers = name === "proc_exit" ? "" : "i32";
     if (!known) throw new NativeUnsupportedError(`the import ${from}.${name}`);
@@ -236,7 +245,16 @@ function initialize(module: NativeModule, names: ModuleNames): string {
   );
 }
 
-function entryPoint(module: NativeModule, names: ModuleNames, name: string): string {
+/** The exception on its way, and the tag whose exceptions carry a value of the program. */
+function thrownForC(module: NativeModule, name: string): string[] {
+  const tag = module.exports.find((candidate) => candidate.kind === "tag" && candidate.name === name);
+  return [
+    "@js2_thrown = alias %exception, ptr @thrown",
+    `@js2_thrown_value = constant i32 ${tag ? tag.index + 1 : -1}`,
+  ];
+}
+
+function entryPoint(module: NativeModule, names: ModuleNames, name: string, stopsOnThrow: boolean): string {
   const entry = module.exports.find((candidate) => candidate.kind === "func" && candidate.name === name);
   if (!entry) throw new NativeUnsupportedError(`a program without the export ${name}`);
   const type = module.functionTypes[entry.index]!;
@@ -248,7 +266,7 @@ function entryPoint(module: NativeModule, names: ModuleNames, name: string): str
   return [
     `define ${result} @js2_${name}(${parameters(signature)}) nounwind {`,
     `  ${result === "void" ? "" : "%r = "}${call}`,
-    ...TEST_THROWN,
+    ...(stopsOnThrow ? TEST_THROWN : []),
     `  ret ${result}${result === "void" ? "" : " %r"}`,
     "}",
   ].join("\n");

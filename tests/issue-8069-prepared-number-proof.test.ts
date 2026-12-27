@@ -3,7 +3,7 @@
 import { expect, it } from "vitest";
 import { registerNumberSlots } from "../src/backend/wasmgc/program/number-projection.js";
 import { specializeNumberRegions } from "../src/backend/wasmgc/program/number-regions.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { ValType } from "../src/ir/types.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";

@@ -1,9 +1,9 @@
 ---
 id: 7489
 title: "Prepared path: a function's `caller`, and Function.prototype.call / apply / bind"
-status: in-progress
+status: ready
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -352,3 +352,7 @@ Branch `claude/s20-fn-members`, measured against main `c3b7be66`.
 - **Re-measured**: the census of `candidates.txt` is unchanged (43 / 100 /
   409, zero row differences). The 87 test files that use the Prepared fixtures
   fail exactly main's set (93 tests, same names).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-27. The open points above are unchanged.

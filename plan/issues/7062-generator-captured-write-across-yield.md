@@ -1,10 +1,11 @@
 ---
 id: 7062
 title: "codegen: a closure whose captured variable is moved into its ref cell AFTER a `yield` (native generators) reads a stale value or emits invalid Wasm (`struct.set expected (ref null N), found f64`) — generator spill planning fixes the saved slots before the lazy capture boxing runs (#6991/#6993 generator variants)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-18
-updated: 2026-10-18
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -50,3 +51,7 @@ after a `yield`. Node gives 2, then 5:
 ```js
 function* g() { let s = 0; const f = () => s; s += 2; yield 1; s += 3; yield s; }   // the second value is NaN
 ```
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7062.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

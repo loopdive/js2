@@ -37,7 +37,7 @@ import {
   requireCompletedNativeStringFlatten,
   type NativeStringFlattenReservations,
 } from "./native-string-flatten.js";
-import { createTailStringShape } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { createRoomyStringShape, createTailStringShape } from "../../../runtime/wasmgc/values/string-layouts.js";
 import {
   buildStringConcatDefinition,
   buildStringBatchedConcatDefinition,
@@ -47,6 +47,7 @@ import {
   buildStdoutPrepareDefinition,
   buildStdoutCharDefinition,
 } from "../../../runtime/wasmgc/values/stdout-bodies.js";
+import type { CopyingConcatSlots } from "../../../wasm/model/module-records.js";
 
 function fail(detail: string): never {
   throw new Error("native string output: " + detail);
@@ -100,8 +101,11 @@ export function declareNativeStringOutputResources(
   ) => add({ key: `${key}:${suffix}`, role: ["output", ...role], space: "function", name, signature }, signatureName);
   if (selected.binaryConcat) {
     const data = { kind: "ref" as const, typeKey: keys.data };
-    const shape = createTailStringShape(data, { kind: "resource" as const, typeKey: keys.flat });
-    add({ key: `${key}:tail`, role: ["output", "tail"], space: "type", shape });
+    const parent = (typeKey: string) => ({ kind: "resource" as const, typeKey });
+    const tail = createTailStringShape(data, parent(keys.flat));
+    add({ key: `${key}:tail`, role: ["output", "tail"], space: "type", shape: tail });
+    const roomy = createRoomyStringShape(data, parent(keys.hashed));
+    add({ key: `${key}:roomy`, role: ["output", "roomy"], space: "type", shape: roomy });
     fn("concat", ["concat"], "__str_concat", { params: [ref, ref], results: [ref] });
   }
   for (const arity of selected.batchArities)
@@ -160,6 +164,8 @@ export interface NativeStringOutputDependencies {
 export interface NativeStringOutputReservations {
   /** The growing right part of ropes. */
   readonly tail: TypeReservation;
+  /** Short texts with room for more. */
+  readonly roomy: TypeReservation;
   readonly concat: FunctionReservation;
   readonly batches: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly stdout?: {
@@ -265,6 +271,7 @@ export function reserveNativeStringOutputResources(
   const global = (role: string) => requireNativeDeclaredReservation(records, `${plan.key}:${role}`, "global");
   const pack = Object.freeze({
     tail: requireNativeDeclaredReservation(records, `${plan.key}:tail`, "type"),
+    roomy: requireNativeDeclaredReservation(records, `${plan.key}:roomy`, "type"),
     concat: fn("concat"),
     batches: Object.freeze(plan.batchArities.map((arity) => Object.freeze({ arity, function: fn(`batch:${arity}`) }))),
     ...(plan.stdout
@@ -293,13 +300,6 @@ export function reserveNativeStringOutputResources(
   });
   return pack;
 }
-export function requireNativeStringOutputReservations(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringOutputReservations,
-): NativeStringOutputReservations {
-  ownerFor(tx, pack);
-  return pack;
-}
 export function nativeStringOutputReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeStringOutputReservations,
@@ -310,26 +310,44 @@ export function nativeStringOutputReservationInventory(
   return owner.rows;
 }
 
-export function fillNativeStringOutputResources(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringOutputReservations,
-  /** Whether ropes grow a shared tail. Linear memory keeps the rope layout of its strings, which has no such tail. */
-  growsTails = true,
-): void {
-  const owner = ownerFor(tx, pack);
-  if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
-  const { strings, flatten } = owner.dependencies;
+/** What the bodies of `pack` are built from, in a transaction whose text literals and flattening are complete. */
+function outputInputs(tx: PhysicalModuleReservations, { strings, flatten }: NativeStringOutputDependencies) {
   requireCompletedNativeStringLiterals(tx, strings);
   requireCompletedNativeStringFlatten(tx, flatten, strings);
   const l = strings.layout;
-  const layout = {
-    strTypeIdx: l.nativeStrTypeIdx,
-    strDataTypeIdx: l.nativeStrDataTypeIdx,
-    anyStrTypeIdx: l.anyStrTypeIdx,
-    consStrTypeIdx: l.consStrTypeIdx,
-    hashedStrTypeIdx: l.hashedStrTypeIdx,
-    ...(growsTails && { tailStrTypeIdx: pack.tail.typeIndex }),
+  return {
+    layout: {
+      strTypeIdx: l.nativeStrTypeIdx,
+      strDataTypeIdx: l.nativeStrDataTypeIdx,
+      anyStrTypeIdx: l.anyStrTypeIdx,
+      consStrTypeIdx: l.consStrTypeIdx,
+      hashedStrTypeIdx: l.hashedStrTypeIdx,
+    },
+    flattenIdx: flatten.flatten.handle,
   };
+}
+
+/** The concatenation for a string layout without texts that grow in shared data, as in linear memory. */
+export function copyingConcatSlots(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringOutputReservations,
+): CopyingConcatSlots {
+  const { dependencies, plan } = ownerFor(tx, pack);
+  const { layout, flattenIdx } = outputInputs(tx, dependencies);
+  const { emptyIdentity } = plan.options;
+  return { concat: pack.concat.handle, ...buildStringConcatDefinition(layout, { flattenIdx, emptyIdentity }) };
+}
+
+export function fillNativeStringOutputResources(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringOutputReservations,
+): void {
+  const owner = ownerFor(tx, pack);
+  if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
+  const { strings } = owner.dependencies;
+  const { layout, flattenIdx } = outputInputs(tx, owner.dependencies);
+  const l = strings.layout;
+  const growing = { tail: pack.tail.typeIndex, roomy: pack.roomy.typeIndex };
   const literal = (): NeutralInstr[] => {
     const binding = requireNativeStringLiteral(tx, strings, "undefined");
     return binding.kind === "global"
@@ -342,16 +360,16 @@ export function fillNativeStringOutputResources(
   }
   tx.fillOwnedFunction(
     pack.concat,
-    buildStringConcatDefinition(layout, {
-      flattenIdx: flatten.flatten.handle,
-      emptyIdentity: owner.plan.options.emptyIdentity,
-    }),
+    buildStringConcatDefinition(
+      { ...layout, growing },
+      { flattenIdx, emptyIdentity: owner.plan.options.emptyIdentity },
+    ),
   );
   for (const batch of pack.batches)
     tx.fillOwnedFunction(
       batch.function,
       buildStringBatchedConcatDefinition(layout, batch.arity, {
-        flattenIdx: flatten.flatten.handle,
+        flattenIdx,
         concatIdx: pack.concat.handle,
         undefinedLiterals: Array.from({ length: batch.arity }, literal),
       }),
@@ -369,7 +387,7 @@ export function fillNativeStringOutputResources(
         accGlobalIdx,
         flatGlobalIdx,
         flatTypeIdx: l.nativeStrTypeIdx,
-        flattenIdx: flatten.flatten.handle,
+        flattenIdx,
       }),
     );
     tx.fillOwnedFunction(

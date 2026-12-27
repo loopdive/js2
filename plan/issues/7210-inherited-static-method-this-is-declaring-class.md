@@ -1,10 +1,11 @@
 ---
 id: 7210
 title: "Inherited static method sees the declaring class as `this`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -40,3 +41,7 @@ easiest way to see it; any static method that reads `this` is affected
    callee is reached through a subclass.
 2. Tests on 3 lanes against node: `this === D`, `this.name`, a static
    property shadowed on `D`, and `#st in this`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7210.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

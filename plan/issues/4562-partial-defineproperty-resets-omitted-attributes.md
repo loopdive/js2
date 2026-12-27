@@ -1,10 +1,10 @@
 ---
 id: 4562
 title: "STANDALONE + HOST: a function's intrinsic `length`/`name` are not materialised as property records, so the first partial define over them loses every omitted field"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-19
-updated: 2026-08-19
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -172,3 +172,7 @@ placeholder answers "the bag never owns this key", which would re-fire the seed
 on every define and silently revert a second define — a wrong value rather than
 a missing one. `fillFnIntrinsicSeed` now refuses to fill while the placeholder
 stands, degrading to no seed.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-22. The open points above are unchanged.

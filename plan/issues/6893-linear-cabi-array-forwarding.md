@@ -1,9 +1,10 @@
 ---
 id: 6893
 title: "Linear C ABI: resolve forwarded array headers before export return marshaling"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 sprint: Backlog
 priority: medium
 horizon: s
@@ -838,3 +839,7 @@ PR6568 is now closed as ancestry-verified superseded; its branch is retained.
 A received the checkpoint and dependencies in GitHub comment6043613775, with
 no response when checked. Main has independently advanced to3146af9a349bb20a5a398fba37e8b69b16fb4ab9;
 that later epoch is not relabeled as these frozen results.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6587 (`0a60976d75`, 2026-10-07).

@@ -10,23 +10,14 @@ import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-tr
 import {
   collectNativePromiseSourceCensus,
   assertNativePromiseSourceCensusIssued,
-  nativePromiseUnshadowedFields,
-  compareNativePromiseMethodCoverage,
-  type PromiseLookupFacts,
 } from "../src/ir/program/native-promise-inventory.js";
-import {
-  observeNativeStringValueProducer,
-  validateNativePromiseLookupFacts,
-  type CarrierRow,
-  assertNativeStringValueProducerObservationCurrent,
-} from "../src/backend/wasmgc/resources/native-promise-inventory.js";
+import { observeNativeStringValueProducer } from "../src/backend/wasmgc/resources/native-promise-inventory.js";
 import {
   planNativeStringValuePhysical,
   type NativeStringValueReservationInput,
 } from "../src/backend/wasmgc/program/native-string-values.js";
 import { deriveNativeValueResourcePlan } from "../src/ir/program/native-value-resources.js";
 import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-string-output-requirements.js";
-import { planNativePromiseResources } from "../src/ir/prepared-program/program-native-async-resources.js";
 import { asAllocSiteId } from "../src/ir/core/nodes.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { createEmptyModule } from "../src/ir/types.js";
@@ -183,47 +174,6 @@ describe("bounded source inventory, unchanged full async family", () => {
       }),
     ).toBeDefined();
   });
-  for (const gvn of ["off", "on"] as const)
-    for (const decoded of [false, true])
-      // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
-      it.fails(
-        `complete borrowed census GVN=${gvn}, decoded=${decoded}`,
-        () => {
-          const { program, projection, census, input } = prepare(gvn, decoded);
-          expect(census.required).toBe(true);
-          expect(census.demands.owners).toHaveLength(16);
-          expect(program.inventory.allUnits).toHaveLength(7);
-          expect(program.inventory.terminalUnits).toHaveLength(5);
-          expect(census.allocations).toBe(program.allocations);
-          expect(census.abiEntries).toBe(program.abi.entries);
-          expect(census.supportFunctions).toHaveLength(1);
-          expect(census.supportBuffers).toHaveLength(75);
-          expect(census.supportOccurrences).toHaveLength(402);
-          expect(census.demands.buffers).toHaveLength(80);
-          expect(census.demands.occurrences).toHaveLength(216);
-          const promise = planNativePromiseResources(program, options, projection, {
-            hooks: "disabled",
-            unhandledRejections: "disabled",
-          });
-          expect(promise.owners.flatMap((row) => row.calls)).toHaveLength(33);
-          const observation = observeNativeStringValueProducer(
-            collectNativePromiseSourceCensus(program, projection, options),
-            input,
-          );
-          expect(observation.declarations).toHaveLength(24);
-          expect(observation.reservationSteps).toHaveLength(27);
-          expect(observation.carriers).toHaveLength(6);
-          expect(observation.input).toBe(input);
-          expect(observation.declarations).toBe(input.plan.declarations);
-          expect(observation.reservationSteps).toBe(input.plan.reservationSteps);
-          expect(observation.carriers.length).toBeGreaterThan(0);
-          expect(observation.carriers.some((row) => row.declaration.shape.kind === "array")).toBe(true);
-          expect(observation.carriers.some((row) => row.declaration.shape.kind === "struct")).toBe(true);
-          assertNativePromiseSourceCensusIssued(census);
-          assertNativeStringValueProducerObservationCurrent(observation);
-        },
-        120000,
-      );
   it("collects no-demand synchronous source", () => {
     const program = requireProgram(prepareTypedIrProgram(sourcePacket().packet, typedOptions));
     expect(collectNativePromiseSourceCensus(program, program.runtime[0]!, options).required).toBe(false);
@@ -284,17 +234,6 @@ describe("bounded source inventory, unchanged full async family", () => {
       }),
     ).toThrow(/census/);
   });
-  it("checks the exact producer plan association after a genuine observation", () => {
-    const { program, projection, input } = actual();
-    const selectedOptions = { ...options, utf8Storage: false };
-    const mutable = { ...input };
-    const observed = observeNativeStringValueProducer(
-      collectNativePromiseSourceCensus(program, projection, selectedOptions),
-      mutable,
-    );
-    mutable.plan = { ...input.plan };
-    expect(() => assertNativeStringValueProducerObservationCurrent(observed)).toThrow(/detached/);
-  });
   for (const change of ["omit", "reverse", "duplicate", "empty", "sparse"] as const)
     it(`rejects ${change} selected owners`, () => {
       const { program, projection } = actual();
@@ -324,80 +263,4 @@ describe("bounded source inventory, unchanged full async family", () => {
         }),
       ).toThrow("native string values: demand/plan mismatch");
     });
-  it("rejects substituted buffers, occurrences, options and foreign producer observations", () => {
-    const { program, projection, input } = actual();
-    const buffers = [...input.demands.buffers];
-    buffers[0] = { ...buffers[0]!, instructions: [...buffers[0]!.instructions] };
-    expect(() =>
-      observeNativeStringValueProducer(collectNativePromiseSourceCensus(program, projection, options), {
-        ...input,
-        demands: { ...input.demands, buffers },
-      }),
-    ).toThrow(/detached/);
-    const occurrences = [...input.demands.occurrences];
-    occurrences[0] = { ...occurrences[0]!, instruction: { ...occurrences[0]!.instruction } };
-    expect(() =>
-      observeNativeStringValueProducer(collectNativePromiseSourceCensus(program, projection, options), {
-        ...input,
-        demands: { ...input.demands, occurrences },
-      }),
-    ).toThrow(/detached/);
-    expect(() =>
-      observeNativeStringValueProducer(
-        collectNativePromiseSourceCensus(program, projection, { ...options, utf8Storage: true }),
-        input,
-      ),
-    ).toThrow(/recipe/);
-    const observation = observeNativeStringValueProducer(
-      collectNativePromiseSourceCensus(program, projection, options),
-      input,
-    );
-    expect(() => assertNativeStringValueProducerObservationCurrent({ ...observation })).toThrow(/unobserved/);
-  });
-});
-
-describe("detached descriptive overlap controls; no executable inventory issuance", () => {
-  const evidence = { kind: "recipe", producer: 0, declaration: 0 } as const;
-  const carriers: CarrierRow[] = [
-    {
-      key: "object",
-      declaration: {
-        key: "object",
-        space: "type",
-        role: [],
-        shape: {
-          kind: "struct",
-          name: "object",
-          fields: [{ name: "then", type: { kind: "externref" }, mutable: true }],
-        },
-      },
-      evidence: [evidence],
-    },
-  ];
-  const facts: PromiseLookupFacts = {
-    methods: [],
-    accessors: [{ carrier: "object", getterGlobalKey: "getter", evidence }],
-    fields: [{ carrier: "object", fieldIndex: 0, evidence }],
-    callableRoots: [],
-  };
-  it("retains accessor/field overlap and does not infer callable roots from shapes", () => {
-    validateNativePromiseLookupFacts(carriers, facts);
-    expect(nativePromiseUnshadowedFields(facts)).toEqual(facts.fields);
-    expect(facts.callableRoots).toHaveLength(0);
-    expect(() =>
-      validateNativePromiseLookupFacts(carriers, { ...facts, fields: [...facts.fields, ...facts.fields] }),
-    ).toThrow(/duplicate/);
-    expect(() => validateNativePromiseLookupFacts([...carriers, ...carriers], facts)).toThrow(/ownership/);
-  });
-  it("method shadowing preserves underlying field accounting", () => {
-    const { program } = actual();
-    const callable = program.abi.entries.find((row) => row.contract.kind === "callable")!.contract;
-    if (callable.kind !== "callable") throw new Error("missing real callable reference");
-    const overlap = { ...facts, methods: [{ carrier: "object", target: callable.ref, evidence }] };
-    validateNativePromiseLookupFacts(carriers, overlap);
-    compareNativePromiseMethodCoverage(overlap, [{ carrier: "object", target: callable.ref }]);
-    expect(() => compareNativePromiseMethodCoverage(overlap, [])).toThrow(/coverage/);
-    expect(nativePromiseUnshadowedFields(overlap)).toHaveLength(0);
-    expect(overlap.fields).toHaveLength(1);
-  });
 });

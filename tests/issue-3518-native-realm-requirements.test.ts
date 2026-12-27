@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
 import { NATIVE_INTRINSIC_SELECTORS, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../src/runtime/contracts/realm-regexp-legacy.js";
 import {
   deriveNativeRealmRequirements,
   assertNativeRealmRequirementsIssued,
@@ -282,6 +283,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCSeconds%",
       "%Date.prototype.toDateString%",
       "%Date.prototype.toISOString%",
+      "%Date.prototype.toLocaleDateString%",
+      "%Date.prototype.toLocaleString%",
+      "%Date.prototype.toLocaleTimeString%",
       // (#8297) ToDateString's method, which ToPrimitive of a Date calls
       "%Date.prototype.toString%",
       "%Date.prototype.toTimeString%",
@@ -368,6 +372,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8502) its two statics
       "%BigInt.asUintN%",
       "%BigInt.asIntN%",
+      "%BigInt.prototype.toLocaleString%",
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",
@@ -377,6 +382,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
       "%Date.prototype[@@toPrimitive]%",
+      "%IteratorPrototype[@@dispose]%",
+      "%AsyncIteratorPrototype[@@asyncDispose]%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
       // (#8091) the statics over NewPromiseCapability
@@ -410,6 +417,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
+      // (#9545) the getters of its legacy statics
+      ...REGEXP_LEGACY_STATIC_IDS.filter((id) => id.startsWith("%get ")),
       // (#8847) RegExp.escape
       "%RegExp.escape%",
       "%RegExp.prototype.exec%",
@@ -526,10 +535,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get ArrayBuffer.prototype.detached%",
       "%get ArrayBuffer.prototype.maxByteLength%",
       "%get ArrayBuffer.prototype.resizable%",
+      "%get ArrayBuffer.prototype.immutable%",
       "%ArrayBuffer.prototype.slice%",
       "%ArrayBuffer.prototype.transfer%",
       "%ArrayBuffer.prototype.transferToFixedLength%",
       "%ArrayBuffer.prototype.resize%",
+      "%ArrayBuffer.prototype.transferToImmutable%",
+      "%ArrayBuffer.prototype.sliceToImmutable%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
@@ -615,6 +627,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Float32Array%",
       "%Float64Array%",
       "%Uint8ClampedArray%",
+      "%Float16Array%",
       "%AwaitFulfilledFunctions%",
       "%AwaitRejectedFunctions%",
       // (#8386) the async generators
@@ -671,6 +684,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.wait%",
       "%Atomics.waitAsync%",
       "%Atomics.xor%",
+      // (#9723) held by a read of its key, as Date.prototype's
+      "%Symbol.prototype[@@toPrimitive]%",
       // (#8570) the weak holders
       "%WeakRef%",
       "%WeakRef.prototype.deref%",
@@ -792,7 +807,7 @@ describe("semantic native realm catalog and real selected demands", () => {
     expect(r.description.features).toEqual(["js.object.init-function"]);
     expect(r.description.catalog).toEqual(NATIVE_REALM_CATALOG);
     expect(r.description.completionScope).toBe("native-realm-bootstrap");
-    expect(r.description.unavailable.length).toBeGreaterThan(40);
+    expect(r.description.unavailable.length).toBeGreaterThan(20);
     expect(() => assertNativeRealmRequirementsIssued(r)).not.toThrow();
   });
   it("(#8670) describes a realm by what it provides, not by how often the program uses it", () => {

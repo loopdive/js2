@@ -15,6 +15,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { definitionParts, isInitializerCode } from "../../shared/class-syntax.js";
+import { isDescendantOf, isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
   isInWithBody,
@@ -26,10 +27,17 @@ import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/des
 import {
   argumentsUsePlan,
   collectPatternBindingNames,
+  collectReferencedIdentifiers,
   mappedArgumentNames,
   rebindsStableArguments,
 } from "../analysis/ast-scope.js";
-import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "../bindings/binding-pattern-plan.js";
+import {
+  bindingDeclarationList,
+  isBindingLeaf,
+  patternLeaves,
+  patternRootDeclaration,
+  type BindingLeaf,
+} from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
@@ -41,7 +49,7 @@ import { isRepeatedVarBinding } from "./function-local-var.js";
 import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
-import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
+import { isFunctionScopeBoundary, parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
 /**
  * The binding in `scope` that a `var` declarator or a leaf of its pattern writes where it stands: its function's var ({@link bodyVarBinding}), or
@@ -99,7 +107,7 @@ export function executableStatements(
     (d) => {
       if (matchingVarBinding(d, cx.scope)?.bodyVar !== undefined) return true;
       if (!prepared) return false;
-      if (sharesSimpleParameter(d)) return true;
+      if (sharesParameter(d)) return true;
       for (let env = cx.objectEnvironment; env; env = env.outer)
         if (matchingVarBinding(d, env.entryScope)?.bodyVar !== undefined) return true;
       return false;
@@ -109,34 +117,28 @@ export function executableStatements(
 }
 
 /**
- * Whether the `var` declarator `d` makes no binding of its own, so that its initializer is an assignment. On the Prepared
+ * Whether the `var` declarator or leaf `d` makes no binding of its own, so that its value is an assignment. On the Prepared
  * lane that is also (#8232, #8300) one of a Script function's or an undeletable global's name, and (#8952) one of a
- * simple formal's.
+ * formal's.
  */
 export function writesExistingBinding(
-  d: ts.VariableDeclaration,
+  d: ts.VariableDeclaration | BindingLeaf,
   { scope, resolver }: { readonly scope: ReadonlyMap<string, ScopeBinding>; readonly resolver?: LaneResolver },
 ): boolean {
   if (matchingVarBinding(d, scope)) return true;
-  return (
-    onPreparedDynamicLane(resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d) || sharesSimpleParameter(d))
-  );
+  return onPreparedDynamicLane(resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d) || sharesParameter(d));
 }
 
-/** A simple formal and a same-named var share the incoming binding (§10.2.11). */
-function sharesSimpleParameter(
-  d: ts.VariableDeclaration,
-): d is ts.VariableDeclaration & { readonly name: ts.Identifier } {
-  const name = d.name;
-  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(d.parent) || !isVarDeclarationList(d.parent))
-    return false;
+/**
+ * Whether the `var` has the name of a formal, whose binding it shares (§10.2.11); a var that stands apart from it
+ * (`functionEntry`) has a binding of the body's own.
+ */
+function sharesParameter(d: ts.VariableDeclaration | BindingLeaf): d is typeof d & { readonly name: ts.Identifier } {
+  const { name } = d;
+  const list = bindingDeclarationList(d);
+  if (!ts.isIdentifier(name) || !list || !isVarDeclarationList(list)) return false;
   const fn = enclosingFunctionBody(d)?.parent;
-  return (
-    !!fn &&
-    ts.isFunctionLike(fn) &&
-    isSimpleParameterList(fn.parameters) &&
-    fn.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === name.text)
-  );
+  return !!fn && ts.isFunctionLike(fn) && parameterNames(fn.parameters).has(name.text);
 }
 
 /**
@@ -150,20 +152,22 @@ export function parameterNames(formals: readonly { readonly name: ts.BindingName
   return new Set(formals.flatMap((formal) => [...collectPatternBindingNames(formal.name)]));
 }
 
-/**
- * Whether one of a body's function `declarations` has the name of a formal of a list that is not simple: its binding
- * is then the body's own, apart from the parameter's (§10.2.11 steps 27-28), which no entry makes.
- */
-export function declaresOverNonSimpleParameters(
-  formals: readonly ts.ParameterDeclaration[],
-  declarations: readonly ts.FunctionDeclaration[],
-): boolean {
-  if (isSimpleParameterList(formals)) return false;
-  const names = parameterNames(formals);
-  return declarations.some((declaration) => names.has(declaration.name!.text));
+/** What functions in the parameter list name. */
+export function namedInListClosures(parameters: readonly ts.ParameterDeclaration[]): ReadonlySet<string> {
+  const named = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (isFunctionScopeBoundary(node)) collectReferencedIdentifiers(node, named);
+    else ts.forEachChild(node, collect);
+  };
+  parameters.forEach(collect);
+  return named;
 }
 
-/** Parameter bindings and admitted function declarations established at the body's entry. */
+/**
+ * Parameter bindings and admitted function declarations established at the body's entry. The `var`s that stand `apart`
+ * from the parameter of their name start with its value (§10.2.11 step 28): the others can share its binding, as no
+ * code sees the two. The `var` of an eval is not one of the body's (`bindsInListAlone`).
+ */
 export function functionEntry(
   body: ts.Block,
   resolver: (Pick<IrFromAstResolver, "dynamicClosureSignature"> & InPlaceResolver) | undefined,
@@ -175,12 +179,15 @@ export function functionEntry(
   );
   const formals = parametersOf(body.parent as VarScope);
   const parameters = parameterNames(formals);
-  const overlapsNonSimpleParameters = declaresOverNonSimpleParameters(formals, declarations);
   const names = new Map(hoistedBodyNames(body, checker, resolver));
   // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
   for (const name of parameters) names.delete(name);
   for (const declaration of declarations) names.set(declaration.name!.text, "cell");
-  return { declarations, parameters, names, overlapsNonSimpleParameters };
+  const { vars } = bodyBindings(body, checker);
+  const inClosures = namedInListClosures(formals);
+  const entryNames = rebindsStableArguments(body.parent) ? [...parameters, "arguments"] : [...parameters];
+  const apart = entryNames.filter((name) => inClosures.has(name) && vars.has(name) && !names.has(name));
+  return { declarations, parameters, names, apart };
 }
 
 /** Statements whose bindings and values have already been established at entry. */
@@ -206,6 +213,8 @@ export function alreadyHoistedStatements(
 
 interface BodyBindings {
   readonly hoisted: ReadonlySet<string>;
+  /** Every name a `var` of the body declares. */
+  readonly vars: ReadonlySet<string>;
   /** Where functions inside the body name something, by that name. */
   readonly namedInFunction: ReadonlyMap<string, readonly ts.Identifier[]>;
   /**
@@ -244,6 +253,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const readByFunction = new Set<ts.Symbol>();
   const namedInFunction = new Map<string, ts.Identifier[]>();
   const hoisted = new Set<string>();
+  const vars = new Set<string>();
   const exits = new Map<ts.Block, ts.Statement | undefined>();
   const add = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
     const list = map.get(key);
@@ -251,13 +261,16 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     else list.push(value);
   };
   const visit = (node: ts.Node, inFunction: boolean): void => {
-    const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
-    if (symbol !== undefined) {
-      add(references, symbol, node as ts.Identifier);
-      if (inFunction) readByFunction.add(symbol);
+    if (isNonPropertyIdentifier(node)) {
+      const symbol = identifierValueSymbol(checker, node);
+      if (symbol !== undefined) {
+        add(references, symbol, node);
+        if (inFunction) readByFunction.add(symbol);
+      }
+      if (inFunction && !isOwnName(node)) add(namedInFunction, node.text, node);
     }
-    if (ts.isIdentifier(node) && inFunction && !isOwnName(node)) add(namedInFunction, node.text, node);
     for (const name of bodyVarNames(node, body)) {
+      vars.add(name.text);
       // A suffix initializer never runs, but FunctionDeclarationInstantiation still creates its binding.
       const block = node.parent.parent.parent;
       if (ts.isBlock(block)) {
@@ -286,7 +299,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
       hoisted.add(symbol.name);
   }
   const entryBound = new Set(rebindsStableArguments(body.parent) ? ["arguments"] : []);
-  const bindings = { hoisted, namedInFunction, entryBound };
+  const bindings = { hoisted, vars, namedInFunction, entryBound };
   analysed.set(body, bindings);
   return bindings;
 }
@@ -296,23 +309,20 @@ function isOwnName(identifier: ts.Identifier): boolean {
   return ts.isFunctionLike(identifier.parent) && identifier.parent.name === identifier;
 }
 
-/** A `var` declaration whose function body binds its name at entry: the provenance's dynamic local. */
-export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
-  const body = enclosingFunctionBody(declaration);
-  if (body === undefined || !ts.isBlock(body) || !isBodyVar(declaration, body)) return false;
+/** A name of a `var` declaration whose function body binds it at entry: the provenance's dynamic local. */
+export function isHoistedVar({ name }: ts.VariableDeclaration | ts.BindingElement, checker: ts.TypeChecker): boolean {
+  if (!ts.isIdentifier(name)) return false;
+  const body = enclosingFunctionBody(name.parent);
+  const root = ts.isBindingElement(name.parent) ? patternRootDeclaration(name.parent) : name.parent;
+  if (body === undefined || !ts.isBlock(body) || !isBodyVarDeclarator(root, body)) return false;
   const { hoisted, entryBound } = bodyBindings(body, checker);
-  return hoisted.has(declaration.name.text) || entryBound.has(declaration.name.text);
+  return hoisted.has(name.text) || entryBound.has(name.text);
 }
 
 /** The names a `var` declarator of `body`'s function binds: its plain name, or the leaves of its pattern. */
 function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
   if (!isBodyVarDeclarator(node, body)) return [];
   return ts.isIdentifier(node.name) ? [node.name] : [...patternLeaves(node.name)].map((leaf) => leaf.name);
-}
-
-/** A `var` declarator with a plain name whose function is `body`'s. */
-function isBodyVar(node: ts.Node, body: ts.Block): node is ts.VariableDeclaration & { name: ts.Identifier } {
-  return isBodyVarDeclarator(node, body) && ts.isIdentifier(node.name);
 }
 
 /** A `var` declarator whose function is `body`'s. */
@@ -329,13 +339,15 @@ function isBodyVarDeclarator(
 }
 
 /**
- * Whether `reference` lies before `declaration` or outside the statement from-ast binds it in: its block, case block,
- * loop or `if` arm. A declaration that is a statement of the function body itself is bound for all the code after it.
+ * Whether `reference` lies before `declaration`, (#9687) in its initializer (`var ns = ns || {}`), or outside the
+ * code from-ast binds it for: its block, loop, `if` arm, or clause of a `switch`, since a later clause also runs without
+ * it. A declaration that is a statement of the function body itself is bound for all the code after it.
  */
 function outside(reference: ts.Identifier, declaration: ts.VariableDeclaration): boolean {
-  if (reference.end <= declaration.pos) return true;
+  const { initializer } = declaration;
+  if (reference.end <= declaration.pos || (initializer && isDescendantOf(reference, initializer))) return true;
   const container = bindingContainer(declaration);
-  return container !== undefined && ts.findAncestor(reference, (node) => node === container) === undefined;
+  return container !== undefined && !isDescendantOf(reference, container);
 }
 
 function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefined {
@@ -343,7 +355,6 @@ function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefi
   if (ts.isForStatement(statement)) return statement;
   let container = statement.parent;
   while (ts.isLabeledStatement(container)) container = container.parent;
-  if (ts.isCaseClause(container) || ts.isDefaultClause(container)) return container.parent;
   return container === enclosingFunctionBody(declaration) ? undefined : container;
 }
 
@@ -432,6 +443,10 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
     : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
+/** Whether `node` declares a name together with a value for it: a declarator with an initializer, or a pattern's leaf. */
+const declaresValue = (node: ts.Node): node is ts.VariableDeclaration | BindingLeaf =>
+  ts.isBindingElement(node) ? isBindingLeaf(node) : ts.isVariableDeclaration(node) && node.initializer !== undefined;
+
 /**
  * Locals and parameters explicitly assigned within this body, excluding nested functions but (#8537) for those lowered
  * in place. (#7377, #8113) On the Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's
@@ -463,8 +478,7 @@ export function collectMutatedLetNames(
     }
     if (prepared && ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
       writes.add(node.text);
-    if (prepared && ts.isVariableDeclaration(node) && node.initializer && sharesSimpleParameter(node))
-      writes.add(node.name.text);
+    if (prepared && declaresValue(node) && sharesParameter(node)) writes.add(node.name.text);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (

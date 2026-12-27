@@ -3,6 +3,9 @@
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../../src/ir/nodes.js";
 import type { IrSourceId, IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { IrTerminalUnitRecord } from "../../src/ir/identity.js";
+import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
+import type { GvnCounters, IrGvnMode } from "../../src/ir/passes/gvn-core.js";
+import { functionPasses } from "../../src/ir/prepared-program/function-passes.js";
 import type { PreparedIrProgramProducerInput } from "../../src/ir/prepared-program/program.js";
 
 export const f64 = irVal({ kind: "f64" });
@@ -57,16 +60,23 @@ export function duplicateFunction(): IrFunction {
   };
 }
 
-/** The getter is encountered only after the preceding real duplicate merged. */
+/** Value numbering asks for the parameters only at a write, after the preceding real duplicate merged. */
 export function throwingDuplicate(sentinel: object): IrFunction {
   const fn = duplicateFunction();
-  const tail = { ...fn.blocks[0]!.instrs[2]! };
-  Object.defineProperty(tail, "kind", {
+  const write: IrInstr = {
+    kind: "refcell.set",
+    cell: asValueId(0),
+    value: asValueId(1),
+    result: null,
+    resultType: null,
+  };
+  const throwing = { ...fn, blocks: [{ ...fn.blocks[0]!, instrs: [...fn.blocks[0]!.instrs, write] }] };
+  Object.defineProperty(throwing, "params", {
     get() {
       throw sentinel;
     },
   });
-  return { ...fn, blocks: [{ ...fn.blocks[0]!, instrs: [...fn.blocks[0]!.instrs.slice(0, 2), tail] }] };
+  return throwing;
 }
 
 /** Tiny fixture evaluator, not a compiler/backend or general IR interpreter. */
@@ -147,4 +157,22 @@ export function oneAwaitFunction(): IrFunction {
       },
     ],
   };
+}
+
+/** `fn` after the clean-up of the Prepared middle end. */
+export function cleanedUp(fn: IrFunction, gvnMode: IrGvnMode, counters: GvnCounters): IrFunction {
+  const choices = {
+    standalone: true,
+    nativeNumbers: true,
+    nativeBoolean: true,
+    gvnMode,
+    jamsLoops: false,
+    batch: "off",
+    verifyDominanceNaive: false,
+    verifyIntermediateAllocations: false,
+    validatesSteps: false,
+  } as const;
+  return functionPasses(choices, { allocations: new AllocSiteRegistry(), counters, finished: new WeakSet() }).hygiene(
+    fn,
+  );
 }

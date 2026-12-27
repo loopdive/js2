@@ -1,10 +1,11 @@
 ---
 id: 7038
 title: "with: nested dynamic scopes resolve the outer object, a call-expression target misses names, and @@unscopables is ignored (issue-2663, issue-2663-unscopables red)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: medium
@@ -43,3 +44,7 @@ related: [2663, 7029]
 
 - [ ] both files green
 - [ ] no test262 regression in `language/statements/with`
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5e1543ba03` (2026-11-01).

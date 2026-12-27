@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { codeRows, LOCAL_READS, mayContain, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, supertypeOf } from "../../../wasm/physical/type-layout.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
 import { projectClosedEqref } from "./closed-eqref.js";
@@ -50,8 +51,7 @@ function unusedEnvironment(
   function accepts(carrier: number, target: number): boolean {
     while (carrier >= 0 && ids[carrier] !== undefined) {
       if (ids[carrier] === ids[target]) return true;
-      const d = entries[carrier]?.definition;
-      const parent = d?.kind === "sub" ? d.superType : d?.kind === "struct" ? d.superTypeIdx : undefined;
+      const parent = supertypeOf(entries[carrier]?.definition);
       if (parent == null || parent >= carrier) break;
       carrier = parent;
     }
@@ -82,16 +82,18 @@ function unusedEnvironment(
       const self = sig.params[0];
       if (self?.kind !== "ref_null" || ids[self.typeIdx] !== ids[cast.type]) return;
       if (!reads.has(index)) {
-        let used = false;
-        walkInstructionDag(fn.body, (op) => {
-          if (op.op === "local.get" && op.index === 0) used = true;
-        });
-        reads.set(index, used);
+        reads.set(
+          index,
+          rowsOf(fn.body, LOCAL_READS).some((row) => codeRows().operand[row] === 0),
+        );
       }
       return reads.get(index) ? undefined : self.typeIdx;
     }
   };
 }
+
+/** What makes a method object with its tag or tests for one. */
+const METHOD_TAGS = seek(["record.new", "object.is"]);
 
 // A closed projection excludes incoming foreign references. Keep the tag for
 // polymorphic readers and only collapse adjacent guards with the same miss.
@@ -113,7 +115,7 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
   };
   while (pending.length) {
     const ops = pending.pop()!;
-    if (visited.has(ops)) continue;
+    if (visited.has(ops) || !mayContain(ops, METHOD_TAGS)) continue;
     visited.add(ops);
     for (const [i, op] of ops.entries()) {
       walkChildren(op, inspect);
@@ -209,6 +211,7 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
   const unused = unusedEnvironment(mod, entries, after);
   const cache = new Map<NeutralInstr[], NeutralInstr[]>();
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(ops, METHOD_TAGS)) return ops;
     const prior = cache.get(ops);
     if (prior) return prior;
     const result: NeutralInstr[] = [];
@@ -243,7 +246,7 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
   return {
     ...mod,
     types,
-    functions: mod.functions.map((f) => ({ ...f, body: rewrite(f.body) })),
+    functions: mod.functions.map((f) => withBody(f, rewrite(f.body))),
     globals: mod.globals.map((g) => ({ ...g, init: rewrite(g.init) })),
     elements: mod.elements.map((e) => ({ ...e, offset: rewrite(e.offset) })),
   };

@@ -1,10 +1,11 @@
 ---
 id: 4785
 title: "ES2015 standalone WeakMap/WeakSet reject primitive insertion keys"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -197,3 +198,7 @@ this cohort to #4785; the local `--against-open-prs` gate passes with no
 collisions. The final pushed checkpoint is now ready for a fresh CI run;
 leave PR #5077 draft+`hold` with no queue entry until that run is green and
 GitHub reports current, mergeable, and thread-clean.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5077 (`738179a6b1`, 2026-08-27); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

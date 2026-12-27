@@ -2,9 +2,9 @@
 horizon: m
 id: 4134
 title: "Codegen leaves out-of-frame local references; reproduces in ONE file (uri.all.js)"
-status: in-progress
+status: ready
 created: 2026-08-02
-updated: 2026-08-04
+updated: 2026-12-25
 assignee: unassigned  # partial slice landed in PR #4074; remainder needs a spec
 priority: critical
 feasibility: hard
@@ -1679,3 +1679,7 @@ Validation runs:
 - Multi-activation declaring frames: deliberately ineligible; their unreachable
   uses become the diagnostic. If real code hits it, that is a new issue with
   its own design (likely an environment-record object, not globals).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-04. The open points above are unchanged.

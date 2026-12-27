@@ -1,10 +1,11 @@
 ---
 id: 3382
 title: "Baseline goes stale under high PR velocity — main-audit push loses all retries; make baselines-repo push resilient"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-17
-updated: 2026-07-17
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -129,3 +130,7 @@ it is now safe because standalone heals
   (defense-in-depth) was considered but NOT taken — it runs full test262 (now 2x
   the shards after #3381) and (a)+(b) are the real fix. Left as a possible
   follow-up if freshness floor proves insufficient.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `7d9b4e4238` (2026-07-17).

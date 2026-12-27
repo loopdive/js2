@@ -1,10 +1,11 @@
 ---
 id: 2200
 title: "Annex B B.3.3 block-level function declaration hoisting — outer binding created/initialized incorrectly (~186 test262 fails)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-06-19
-updated: 2026-08-08
+updated: 2026-12-25
 phase1: done
 phase2_rework: 2552
 has_impl_plan: true
@@ -1215,3 +1216,7 @@ baseline drift, not a win from this change.
   host for all four catch-parameter shapes.
 - `npx tsc --noEmit` clean. `check:loc-budget` / `check:func-budget` green
   (emitter growth covered by this file's `loc-budget-allow`).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5e17558271` (2026-08-08); 7 of the 7 test262 files it names pass in the standalone baseline of 2026-12-25.

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9004: an expression that is missing in the source is an error at its place, on both paths.
+// #9004: an expression that is missing in the source is an error at its place.
 import { Script } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { detectEarlyErrors } from "../src/compiler/early-errors/index.js";
@@ -57,13 +57,8 @@ describe("#9004 a missing expression", () => {
     expect(errors(source)).toEqual([]);
   });
 
-  it.each([
-    ["a.js", false],
-    ["a.ts", false],
-    ["a.js", true],
-    ["a.ts", true],
-  ])("is not compiled (%s, ir: %s)", async (fileName, ir) => {
-    const result = await compile("let x = ;\nconsole.log(x);", { fileName, ir });
+  it.each(["a.js", "a.ts"])("is not compiled (%s)", async (fileName) => {
+    const result = await compile("let x = ;\nconsole.log(x);", { fileName });
     expect(result.success).toBe(false);
     expect(result.errors).toContainEqual(
       expect.objectContaining({ message: "Expression expected", severity: "error" }),

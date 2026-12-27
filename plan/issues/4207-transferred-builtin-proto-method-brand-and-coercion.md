@@ -1,11 +1,12 @@
 ---
 id: 4207
 title: "A builtin prototype method reached by property TRANSFER (not `.call`) skips both the [[Class]] brand check and the primitive-receiver coercion — 70 ES5 standalone files"
-status: ready
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/W28
 sprint: current
 created: 2026-08-07
-updated: 2026-08-07
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -355,3 +356,7 @@ make the refusal body throw a **RangeError** instead of a TypeError, re-run,
 and every currently-passing file that flips was passing *because* the feature
 is missing. **Filed as #4209** — the 825 above is the candidate pool it should
 start from, and it is an upper bound, not a count.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4207.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with `b732ee8e32` (2026-08-07); the test262 file it names passes in the standalone baseline of 2026-12-25.

@@ -1,9 +1,9 @@
 ---
 id: 4395
 title: "Native semantic core with explicit host capability and value-interop providers"
-status: in-progress
+status: ready
 created: 2026-08-13
-updated: 2026-08-13
+updated: 2026-12-25
 priority: critical
 feasibility: hard
 reasoning_effort: max
@@ -259,3 +259,7 @@ reduction of 95 runtime-source lines without deleting boundary behavior.
 - Replacing explicit platform imports with ambient authority.
 - A big-bang rewrite of `runtime.ts` or simultaneous conversion of every
   builtin family.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-13. The open points above are unchanged.

@@ -1,10 +1,11 @@
 ---
 id: 7392
 title: "Legacy: `.length` of a var holding a function reads a stale arity (first assigned function, or a builtin of the same name)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -55,3 +56,7 @@ node passes every one:
   binding has exactly one write, and that write is a function expression in
   the same file.
 - **Test:** pin the four rows on standalone and gc.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7392.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

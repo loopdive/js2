@@ -1,10 +1,10 @@
 ---
 id: 7338
 title: "IR: `Object.<static>(…)` calls through the dynamic carrier, one table (defineProperty, defineProperties, getOwnPropertyDescriptor, create)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-11
-updated: 2026-11-15
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -766,3 +766,7 @@ Size: `descriptor-literal.ts` +61 net, `object-statics.ts` +28,
 `open-object-carrier.ts` +4, `throw-type-error.ts` +9,
 `binding-pattern-lowering.ts` −6, `from-ast.ts` and `object-create-call.ts`
 0. There is no budget grant.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-15. The open points above are unchanged.

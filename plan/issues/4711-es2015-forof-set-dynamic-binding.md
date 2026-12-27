@@ -1,10 +1,11 @@
 ---
 id: 4711
 title: "ES2015 for-of Set dynamic and mutable binding values"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -117,3 +118,7 @@ remained unchanged: both owned rows passed in both lanes, both standalone
 native-mutation controls retained their expected #4708 failures, and all other
 controls passed. Full standalone control closure depends on #4930 (the #4708
 live native Set iteration PR).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4934 (`ed7ecba7c9`, 2026-08-25); 12 of the 12 test262 files it names pass in the standalone baseline of 2026-12-25.

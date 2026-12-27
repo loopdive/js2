@@ -7,6 +7,7 @@ import {
   WEB_ABORT,
   WEB_BASE64,
   WEB_BLOBS,
+  WEB_CLONE,
   WEB_CRYPTO,
   WEB_EVENTS,
   WEB_EXCEPTION,
@@ -30,6 +31,7 @@ const URLS = part("urls", WEB_URLS, ["URL", "URLSearchParams"], [VALUES, UTF8]);
 const HEADERS = part("headers", WEB_HEADERS, ["Headers"], [VALUES]);
 const EXCEPTION = part("exception", WEB_EXCEPTION, ["DOMException"], [VALUES]);
 const BASE64 = part("base64", WEB_BASE64, ["btoa", "atob"], [EXCEPTION]);
+const CLONE = part("clone", WEB_CLONE, ["structuredClone"], [EXCEPTION]);
 const EVENTS = part(
   "events",
   WEB_EVENTS,
@@ -47,7 +49,13 @@ const BLOBS = part("blobs", WEB_BLOBS, ["Blob", "File"], [UTF8, STREAMS]);
 const FORMS = part("forms", WEB_FORMS, ["FormData"], [BLOBS]);
 const MESSAGES = part("messages", WEB_MESSAGES, ["Request", "Response"], [URLS, HEADERS, ABORT, FORMS]);
 
-const CRYPTO = part("crypto", WEB_CRYPTO, ["crypto", "Crypto", "CryptoKey", "SubtleCrypto"], [EXCEPTION]);
+/** Its random bits come from the host. */
+export const CRYPTO_LIBRARY = part(
+  "crypto",
+  WEB_CRYPTO,
+  ["crypto", "Crypto", "CryptoKey", "SubtleCrypto"],
+  [EXCEPTION],
+);
 
 /** A part after those it uses. */
 export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
@@ -57,13 +65,14 @@ export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
   HEADERS,
   EXCEPTION,
   BASE64,
+  CLONE,
   EVENTS,
   ABORT,
   STREAMS,
   BLOBS,
   FORMS,
   MESSAGES,
-  CRYPTO,
+  CRYPTO_LIBRARY,
 ];
 
 /** `supplies` with the parts of the web library among them joined to one, whose parts share their functions. */

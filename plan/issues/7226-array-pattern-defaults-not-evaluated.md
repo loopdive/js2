@@ -1,10 +1,11 @@
 ---
 id: 7226
 title: "Array-pattern defaults are never evaluated (`[a = 5] = []` leaves `a` as NaN)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -36,3 +37,7 @@ too (`[a = (g.length += 7)] = []`).
    exactly once, in order.
 2. Tests on 3 lanes against node: declaration vs assignment patterns, nested
    patterns, defaults with side effects, holes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7226.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

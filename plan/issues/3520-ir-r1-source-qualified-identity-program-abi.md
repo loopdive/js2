@@ -1,7 +1,7 @@
 ---
 id: 3520
 title: "IR-only R1: source-qualified unit identity and whole-program ABI map"
-status: in-progress
+status: ready
 assignee: ttraenkler/fable-lead
 claimed_by: fable-lead
 claimed_at: 2026-07-21T20:23:19Z
@@ -10,7 +10,7 @@ pr: 4733
 last_merged_pr: 4733
 sprint: current
 created: 2026-07-21
-updated: 2026-09-05
+updated: 2026-12-25
 priority: critical
 horizon: l
 complexity: L
@@ -5800,3 +5800,7 @@ These controls apply to tracked and untracked public compilation; telemetry
 must not change compiler decisions or bytes. The final R1 audit additionally
 must enumerate remaining display-name and module-array consumers across both
 backends; this bounded continuation is not that exhaustive census.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-28. The open points above are unchanged.

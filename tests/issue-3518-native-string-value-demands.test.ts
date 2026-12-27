@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { censusRows } from "./helpers/census-occurrences.js";
 import { describe, it, expect } from "vitest";
 import { freezePreparedIrRuntimeValue } from "../src/ir/program/data.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
@@ -168,17 +169,23 @@ describe("genuine preparation and decoded population", () => {
             }));
           }),
         );
-        const expectedOccurrences = expectedBuffers.flatMap((buffer, bufferIndex) =>
-          buffer.instructions.map((instruction, instructionIndex) => ({ bufferIndex, instructionIndex, instruction })),
-        );
+        const expectedOccurrences = expectedBuffers
+          .flatMap((buffer, bufferIndex) =>
+            buffer.instructions.map((instruction, instructionIndex) => ({
+              bufferIndex,
+              instructionIndex,
+              instruction,
+            })),
+          )
+          .map((row, occurrence) => ({ occurrence, ...row }));
         expect(result.buffers).toHaveLength(expectedBuffers.length);
         expect(result.buffers).toEqual(expectedBuffers);
         result.buffers.forEach((buffer, index) =>
           expect(buffer.instructions).toBe(expectedBuffers[index]!.instructions),
         );
-        expect(result.occurrences).toHaveLength(expectedOccurrences.length);
-        expect(result.occurrences).toEqual(expectedOccurrences);
-        result.occurrences.forEach((row, index) =>
+        expect(censusRows(result)).toHaveLength(expectedOccurrences.length);
+        expect(censusRows(result)).toEqual(expectedOccurrences);
+        censusRows(result).forEach((row, index) =>
           expect(row.instruction).toBe(expectedOccurrences[index]!.instruction),
         );
         const expectedLiterals = expectedOccurrences.flatMap((row, occurrence) =>
@@ -291,7 +298,7 @@ describe("ordered borrowed buffers and occurrences", () => {
     };
     const fixture = data([owner([literal(), instruction, instruction])]);
     const result = collect(fixture.program);
-    expect(result.occurrences.map((row) => row.instruction.kind)).toEqual([
+    expect(censusRows(result).map((row) => row.instruction.kind)).toEqual([
       "string.const",
       "intrinsic",
       "intrinsic",
@@ -355,7 +362,7 @@ describe("ordered borrowed buffers and occurrences", () => {
     expect(r.buffers[1]!.instructions).toBe(empty);
     expect(r.buffers[3]!.instructions).toBe(shared);
     expect(r.buffers[4]!.instructions).toBe(shared);
-    expect(r.occurrences.map((o) => o.instruction)).toEqual([
+    expect(censusRows(r).map((o) => o.instruction)).toEqual([
       loop,
       branch,
       leaf,
@@ -399,7 +406,7 @@ describe("ordered borrowed buffers and occurrences", () => {
     };
     const fixture = data([owner([intrinsic, regex])]),
       r = collect(fixture.program);
-    expect(r.occurrences).toHaveLength(4);
+    expect(censusRows(r)).toHaveLength(4);
     expect(r.intrinsics.map((d) => d.instruction)).toEqual([intrinsic, intrinsic]);
     expect(r.literals.map((d) => (d.kind === "extern.regex" ? [d.occurrence, d.part, d.value] : null))).toEqual([
       [1, "pattern", "a.*"],
@@ -443,8 +450,8 @@ describe("ordered borrowed buffers and occurrences", () => {
       ["program", "block", 0, 0],
       ["projection", "block", 0, 0],
     ]);
-    expect(r.occurrences).toHaveLength(6);
-    r.occurrences.forEach((o) => expect(o.instruction).toBe(leaf));
+    expect(censusRows(r)).toHaveLength(6);
+    censusRows(r).forEach((o) => expect(o.instruction).toBe(leaf));
   });
   it("rejects a cyclic child buffer instead of deduplicating it to empty", () => {
     const a: IrInstr[] = [],

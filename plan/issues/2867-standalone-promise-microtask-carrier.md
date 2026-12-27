@@ -1,9 +1,9 @@
 ---
 id: 2867
 title: "Standalone: Promise / async microtask leaks Promise_resolve/reject/then + __make_callback host imports"
-status: in-progress
+status: ready
 created: 2026-06-30
-updated: 2026-08-25
+updated: 2026-12-25
 priority: high
 feasibility: hard
 model: fable
@@ -480,3 +480,7 @@ protocol (~54 rows in the #3390 measure), which needs dynamic constructor
 invocation, observable `resolve` lookup, and callable element functions. It is
 not part of this slice and does not overlap the active async-drive work. No
 status change to `done` is warranted for #2867.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-25. The open points above are unchanged.

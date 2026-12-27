@@ -1,10 +1,11 @@
 ---
 id: 3796
 title: "Receiver-correct stable named FunctionDeclaration.call"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-30
-updated: 2026-07-30
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: hard
@@ -112,3 +113,7 @@ has receiver-correct semantics.
   retirement gates pass.
 - Equivalence gate: 1,611 passing, 32 baseline failures, four baseline failures
   now passing, and zero new regressions.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3838 (`f7991c11e3`, 2026-07-30).

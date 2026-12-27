@@ -6,105 +6,112 @@
  * Where `b` comes from such a branch too, that one moves into the arm and gets the operator in turn. An operator on the
  * answer of a folded one stays behind it, or a chain of sums would nest as deep as it is long.
  */
-import { isSideEffecting, movableBranch, type IrEffects } from "../analysis/effects.js";
-import { useCountsOf } from "../analysis/function-uses.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
-import {
-  asValueId,
-  directUses,
-  type IrConst,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrBinary,
-  type IrInstrConst,
-  type IrInstrIf,
-  type IrInstrUnary,
-  type IrValueId,
-} from "../core/nodes.js";
-import { foldOperator } from "./constant-fold.js";
-import { renameDirectOperands } from "./inline-small.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { foldOperator } from "../analysis/operator-results.js";
+import type { IrConst, IrFunction, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { copyInstruction, recastInstruction, rewriteInstructions } from "../packed/edits.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { onPacked } from "../packed/reading.js";
+import { objectOf } from "../packed/unpack-function.js";
+import { MovableBranches } from "./movable-branches.js";
 
 type Operator = IrInstrBinary | IrInstrUnary;
 
-export function foldIntoArms(fn: IrFunction): IrFunction {
-  return new ArmFolding(fn).apply();
-}
+export const foldIntoArms = (fn: IrFunction): IrFunction => onPacked(fn, (packed) => new ArmFolding(packed).run());
 
 class ArmFolding {
-  private readonly defs: Map<IrValueId, IrInstr>;
-  private readonly useCounts: ReadonlyMap<IrValueId, number>;
-  private readonly effects = new Map<IrInstr, IrEffects>();
-  private valueCount: number;
+  readonly #constants = new Map<number, IrConst>();
+  readonly #branches: MovableBranches;
+  #changed = false;
 
-  constructor(private readonly fn: IrFunction) {
-    this.defs = new Map(definitionsOf(fn));
-    this.useCounts = useCountsOf(fn);
-    this.valueCount = fn.valueCount;
-  }
-
-  apply(): IrFunction {
-    const blocks = rewriteBlocks(this.fn, (instr, out) => {
-      const folded = instr.kind === "binary" || instr.kind === "unary" ? this.foldOperand(instr, out) : undefined;
-      out.push(folded ?? instr);
-      if (folded) this.defs.set(folded.result!, folded);
-    });
-    return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.valueCount };
-  }
-
-  /** Takes the branch that gives `operator` an operand out of `before` and answers the one that gives its result. */
-  private foldOperand(operator: Operator, before: IrInstr[]): IrInstrIf | undefined {
-    for (const operand of directUses(operator)) {
-      const branch = this.branchOf(operand, before);
-      if (!branch) continue;
-      const thenConstant = this.foldedWith(operator, operand, branch.thenValue);
-      const elseConstant = this.foldedWith(operator, operand, branch.elseValue);
-      if (!thenConstant && !elseConstant) continue;
-      // Only an arm without a constant answer needs the other operand.
-      const others = thenConstant && elseConstant ? [] : this.otherBranches(operator, operand, before);
-      for (const taken of [branch, ...others]) before.splice(before.lastIndexOf(taken), 1);
-      const { result, resultType, site } = operator;
-      const armWith = (instrs: readonly IrInstr[], value: IrValueId, constant: IrConst | null) => {
-        const answer = { result: asValueId(this.valueCount++), resultType, site };
-        if (constant) return this.armEnding(instrs, { kind: "const", value: constant, ...answer });
-        const operands = new Map([[operand, value]]);
-        return this.armEnding([...instrs, ...others], {
-          ...renameDirectOperands(operator, operands),
-          ...answer,
-        } as Operator);
-      };
-      const [then, thenValue] = armWith(branch.then, branch.thenValue, thenConstant);
-      const [otherwise, elseValue] = armWith(branch.else, branch.elseValue, elseConstant);
-      return { ...branch, then, thenValue, else: otherwise, elseValue, result, resultType, site };
+  constructor(private readonly packed: PackedFunction) {
+    this.#branches = new MovableBranches(packed);
+    for (const instr of packed.inOrder()) {
+      const source = packed.sources[instr]!;
+      if (source.kind === "const") this.#constants.set(packed.result[instr]!, source.value);
     }
-    return undefined;
   }
 
-  /** The branch in `before` that gives `operand` to its one user, if it can run right before that. */
-  private branchOf(operand: IrValueId, before: readonly IrInstr[]): IrInstrIf | undefined {
-    return this.useCounts.get(operand) === 1 ? movableBranch(operand, before, this.effects) : undefined;
+  run(): boolean {
+    rewriteInstructions(this.packed, (instr, out) => {
+      const { kind } = this.packed.sources[instr]!;
+      const folded = kind === "binary" || kind === "unary" ? this.#foldOperand(instr, out) : NONE;
+      out.add(folded === NONE ? instr : folded);
+    });
+    return this.#changed;
+  }
+
+  /**
+   * Takes the branch that gives `operator` an operand out of `before` and answers it, as the one that gives the result
+   * from now on, or `NONE`.
+   */
+  #foldOperand(operator: number, before: BufferWriter): number {
+    const { packed } = this;
+    for (let place = 0; place < packed.useCount[operator]!; place++) {
+      const operand = packed.operandOf(operator, place);
+      const branch = this.#branches.find(operand, before);
+      if (branch === NONE) continue;
+      const constants = [1, 2].map((arm) => this.#foldedWith(operator, operand, packed.operandOf(branch, arm)));
+      if (!constants[0] && !constants[1]) continue;
+      // Only an arm without a constant answer needs the other operand.
+      const others = constants[0] && constants[1] ? [] : this.#otherBranches(operator, operand, before);
+      before.takeOut(branch);
+      for (const other of others) before.takeOut(other);
+      for (const arm of [0, 1]) this.#foldArm(operator, place, branch, arm, constants[arm]!, others);
+      const { resultType, site } = packed.sources[operator]!;
+      recastInstruction(packed, branch, { ...packed.sources[branch]!, resultType, site } as IrInstr);
+      packed.result[branch] = packed.result[operator]!;
+      this.#branches.replace(branch);
+      this.#changed = true;
+      return branch;
+    }
+    return NONE;
+  }
+
+  /** `branch` answers at the end of its `arm` what `operator` does with the value of the arm in its operand at `place`. */
+  #foldArm(
+    operator: number,
+    place: number,
+    branch: number,
+    arm: number,
+    constant: IrConst | null,
+    others: readonly number[],
+  ): void {
+    const { packed } = this;
+    const out = new BufferWriter(packed, packed.bufferOf(branch, arm));
+    const answer = packed.newValue();
+    if (constant) {
+      const { resultType, site } = packed.sources[operator]!;
+      const result = answer as IrValueId;
+      out.push({ kind: "const", value: constant, result, resultType, site });
+      this.#constants.set(answer, constant);
+    } else {
+      for (const other of others) out.add(other);
+      const inner = copyInstruction(packed, operator, answer);
+      packed.setOperand(inner, place, packed.operandOf(branch, 1 + arm));
+      const folded = this.#foldOperand(inner, out);
+      out.add(folded === NONE ? inner : folded);
+    }
+    packed.setOperand(branch, 1 + arm, answer);
+    packed.setBuffer(branch, arm, out.first);
   }
 
   /** The branches that give `operator` its other operands, if nobody notices where they do not run. */
-  private otherBranches(operator: Operator, operand: IrValueId, before: readonly IrInstr[]): readonly IrInstrIf[] {
-    return directUses(operator).flatMap((other) => {
-      const branch = other === operand ? undefined : this.branchOf(other, before);
-      return branch && !isSideEffecting(branch, this.effects) ? [branch] : [];
-    });
+  #otherBranches(operator: number, operand: number, before: BufferWriter): readonly number[] {
+    const { packed } = this;
+    const others: number[] = [];
+    for (let place = 0; place < packed.useCount[operator]!; place++) {
+      const other = packed.operandOf(operator, place);
+      const branch = other === operand ? NONE : this.#branches.find(other, before);
+      if (branch !== NONE && this.#branches.isNeedless(branch)) others.push(branch);
+    }
+    return others;
   }
 
   /** What `operator` answers where `operand` is `value`, if that is a constant. */
-  private foldedWith(operator: Operator, operand: IrValueId, value: IrValueId): IrConst | null {
-    return foldOperator(operator, (each) => {
-      const def = this.defs.get(each === operand ? value : each);
-      return def?.kind === "const" ? def.value : undefined;
-    });
-  }
-
-  private armEnding(instrs: readonly IrInstr[], answer: Operator | IrInstrConst): readonly [IrInstr[], IrValueId] {
-    const arm = [...instrs];
-    arm.push((answer.kind !== "const" && this.foldOperand(answer, arm)) || answer);
-    this.defs.set(answer.result!, arm.at(-1)!);
-    return [arm, answer.result!];
+  #foldedWith(operator: number, operand: number, value: number): IrConst | null {
+    return foldOperator(objectOf(this.packed, operator) as Operator, (each) =>
+      this.#constants.get(each === operand ? value : each),
+    );
   }
 }

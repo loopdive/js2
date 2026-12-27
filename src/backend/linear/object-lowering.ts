@@ -47,12 +47,18 @@ export interface FunctionLocals {
   fresh(kind: CoreKind): number;
   /** The variable that holds the field in the loops around. */
   kept(field: FieldOfLocal): number | undefined;
-  /** (#9205) A new local for a record that the function gives back when it returns, or undefined where it cannot. */
-  temporary(type: number): number | undefined;
+  /**
+   * (#9205) A new local for the address of a record that the function gives back when it returns, with that code; or
+   * undefined where it cannot.
+   */
+  temporary(giveBack: (address: number) => Instr[]): number | undefined;
 }
 
+const V128: ValType = { kind: "v128" };
 const JS_VALUE: ValType = { kind: "externref" };
 const OBJECT: ValType = { kind: "anyref" };
+/** The numbers behind each sequence among a scan's operands, the last sequence first. */
+const NUMBERS_BEHIND_SEQUENCES = { equal: [2, 1], search: [4, 1], find: [3] } as const;
 const reference = (typeIdx: number): ValType => ({ kind: "ref", typeIdx });
 
 export class ObjectLowering {
@@ -125,8 +131,9 @@ export class ObjectLowering {
   /** `[fields…] -> [address]`. */
   #makeRecord({ type, isTemporary }: { readonly type: number; readonly isTemporary?: boolean }): Instr[] {
     const { heap } = this.#module;
-    const held = isTemporary ? this.#locals.temporary(type) : undefined;
-    return held === undefined ? heap.record(type) : [...heap.temporaryRecord(type), tee(held)];
+    const held = isTemporary ? this.#locals.temporary((address) => heap.giveBack(type, address)) : undefined;
+    if (held !== undefined) return [...heap.temporaryRecord(type), tee(held)];
+    return type === heap.reusedObject ? heap.temporaryRecord(type) : heap.record(type);
   }
 
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
@@ -177,6 +184,19 @@ export class ObjectLowering {
       case "sequence.set":
         this.#writeElement(instr, stack);
         break;
+      case "sequence.get_lanes": {
+        const element = this.#elementAddress(instr.type, stack);
+        this.#produce(stack, [{ op: "v128.load", ...element }], V128);
+        break;
+      }
+      case "sequence.set_lanes": {
+        const value = this.#locals.scratch("v128");
+        this.popAs(stack, V128);
+        stack.emit([set(value)]);
+        const element = this.#elementAddress(instr.type, stack);
+        stack.emit([get(value), { op: "v128.store", ...element }]);
+        break;
+      }
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
         this.#popAddress(stack);
@@ -196,11 +216,10 @@ export class ObjectLowering {
         stack.emit([call(heap.fill(instr.type))]);
         break;
       case "sequence.scan": {
-        const numbers = instr.scan === "search" ? [I32, I32, I32, I32] : [I32, I32];
-        for (const type of numbers) this.popAs(stack, type);
-        this.#unboxBelow(stack);
-        this.popAs(stack, I32);
-        this.#unboxBelow(stack);
+        for (const numbers of NUMBERS_BEHIND_SEQUENCES[instr.scan]) {
+          for (let count = 0; count < numbers; count++) this.popAs(stack, I32);
+          this.#unboxBelow(stack);
+        }
         this.#produce(stack, [call(this.#module.scans[instr.scan](instr.type))], I32);
         break;
       }
@@ -220,6 +239,12 @@ export class ObjectLowering {
           of,
           known: { ...known, nonNull: true },
         });
+        break;
+      }
+      case "object.temporary": {
+        const { type } = stack.pop();
+        const held = this.#locals.temporary((address) => heap.giveBackObject(address));
+        stack.emit(held === undefined ? [op("drop")] : [...heap.addressOf(type), set(held)]);
         break;
       }
       case "object.same":
@@ -414,6 +439,15 @@ export class ObjectLowering {
   #elementBase(type: number, inBounds?: true): Instr[] {
     const { elementSize } = this.#module.layouts.sequence(type);
     return [...(inBounds ? [] : this.#testIndex(type)), i32(elementSize), op("i32.mul"), op("i32.add")];
+  }
+
+  /** `[sequence, index] -> [address]` of an index that is in bounds, and how an instruction names the element there. */
+  #elementAddress(type: number, stack: OperandStack): { readonly align: number; readonly offset: number } {
+    this.popAs(stack, I32);
+    this.#unboxBelow(stack);
+    stack.emit(this.#elementBase(type, true));
+    const { elements, elementSize } = this.#module.layouts.sequence(type);
+    return { align: Math.log2(elementSize), offset: elements.offset };
   }
 
   #readElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {

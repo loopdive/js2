@@ -1,10 +1,11 @@
 ---
 id: 4651
 title: "standalone: Object.getOwnPropertyNames(this) TRAPS with illegal cast at module top level — uncatchable, kills the whole module"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-23
-updated: 2026-08-23
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -56,3 +57,7 @@ currently attributed to it.
 4. Pins: tests/issue-4651.test.ts — the pin must EXECUTE
    `Object.getOwnPropertyNames(this)` and consume the result
    (pin-exercises-the-shape rule); verified failing on base.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4806 (`9402b3b048`, 2026-08-23); the test262 file it names passes in the standalone baseline of 2026-12-25.

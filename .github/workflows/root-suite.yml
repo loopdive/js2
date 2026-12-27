@@ -6,7 +6,7 @@ name: Root suite (reusable)
 # that no required check ran. `scripts/known-failures-gate.mjs` scores each
 # FILE red or green against scripts/issue-tests-baseline.json (the files
 # red on main): green → red fails, a baseline file gone green is reported
-# "newly fixed" and banked post-merge (test262-sharded.yml promote-baseline).
+# "newly fixed" and banked post-merge (baseline-summary-sync.yml).
 #
 # Sharded exactly like equivalence-shard / equivalence-gate (#6785): each
 # shard gates its own files and uploads a partial; `issue-tests-gate`
@@ -57,8 +57,6 @@ jobs:
         # near the 100-minute step limit and 14 of 15 main runs lost a shard to it.
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
-      # Same toolchain-light engine as the changed-root gate in `quality`.
-      JS2WASM_EVAL_ENGINE: interpreter
       # (#7860) The shard step's timeout, and the one input of the gate's own deadline (15 minutes earlier).
       KNOWN_FAILURES_STEP_TIMEOUT_MIN: "100"
     steps:
@@ -73,13 +71,10 @@ jobs:
       - name: Prepare the Test262 harness inputs and bundles root tests read
         run: |
           # Same preparation as the changed-root gate in `quality`: some root
-          # files execute pinned test262 inputs, the compiler/runtime bundles,
-          # or the runtime-eval refusal provider (#4234).
+          # files execute pinned test262 inputs or the compiler bundle.
           git submodule update --init --checkout test262
           git submodule update --init --checkout test262-fyi/data
           pnpm run build:compiler-bundle
-          pnpm exec esbuild scripts/runtime-bundle-entry.ts --bundle --platform=node --format=esm --outfile=scripts/runtime-bundle.mjs --external:typescript --external:binaryen
-          node scripts/build-runtime-eval-provider.mjs --refusal-only
       - name: Seed mode or enforce mode
         id: mode
         run: |
@@ -129,11 +124,7 @@ jobs:
         with:
           fetch-depth: 2
           sparse-checkout: |
-            scripts/known-failures-gate.mjs
-            scripts/equivalence-gate.mjs
-            scripts/lib/change-scope.mjs
-            scripts/lib/known-failures-reporter.mjs
-            scripts/issue-tests-baseline.json
+            /scripts/
             tests/*.test.ts
             tests/ir/*.test.ts
             plan/issues/
@@ -173,7 +164,7 @@ jobs:
           MERGE_PARTIALS_DIR: issue-tests-partials
           KNOWN_FAILURES_FETCH_BASE: "1"
         run: node scripts/known-failures-gate.mjs --suite issue-tests
-      # The post-merge bank (test262-sharded.yml promote-baseline) downloads
+      # The post-merge bank (baseline-summary-sync.yml) downloads
       # this by name for the SHA that landed on main — the merge_group run's
       # or the push run's, whichever finished.
       - name: Keep the merged partials for the post-merge bank (#6783)

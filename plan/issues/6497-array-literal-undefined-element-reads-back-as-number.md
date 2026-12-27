@@ -1,10 +1,11 @@
 ---
 id: 6497
 title: "`[7, undefined]` element read-back answers `typeof \"number\"` — an explicit `undefined` in an f64 vec loses its identity on INDEX read"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-17
-updated: 2026-09-17
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -73,3 +74,7 @@ spread and every HOF callback see `NaN`-the-number instead of `undefined`.
       returns the INPUT bits unchanged.
 - [ ] Sparse holes keep their existing behaviour (`1 in [1, , 3]` false).
 - [ ] Measured on both test262 lanes; a scoped honest slice shows no losses.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6497.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

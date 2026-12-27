@@ -1,10 +1,11 @@
 ---
 id: 4370
 title: "codegen: materialize externref array receivers for Array.prototype.map"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-11
-updated: 2026-08-11
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -79,3 +80,7 @@ mapped `[path, route]` tuple shape in JS-host and zero-import standalone modes.
 The pinned Hono workload no longer traps in `__closure_156`. It compiles and
 validates, then advances to the independent router-state failure
 `No active router has been determined yet.`
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4430 (`32af18f7c7`, 2026-08-13).

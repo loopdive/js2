@@ -1,10 +1,10 @@
 ---
 id: 5385
 title: "Merge JS-host and standalone modes: one native semantic core, host semantics only as opt-in accelerators"
-status: in-progress
+status: ready
 assignee: ttraenkler/codex-5385
 created: 2026-09-07
-updated: 2026-10-18
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -1080,3 +1080,7 @@ wait on S7-b..d.
 
 **Still open for the stakeholder:** schedule-only regime test262 lane; PR
 6707 (#7010) on `hold`.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-05. The open points above are unchanged.

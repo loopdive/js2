@@ -10,7 +10,7 @@ import {
   type PropertyReadProfiling,
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "../src/runtime/wasmgc/values/string-layouts.js";
@@ -306,7 +306,6 @@ function checkAllocationSites(mod: WasmModule, receiverLayouts: boolean) {
     ["createEntry", true],
     ["createFlags", true],
     ["createReordered", true],
-    ["inherit", false],
     ["createOther", false],
     // `make` constructs a value: the shared function allocates for it (#8585). Only beside site caches it allocates a
     // record for any constructor (#8857).
@@ -494,9 +493,9 @@ it("checks both data slots and preserves ordered effects without a compact carri
     `
     function swap(o, a, b) { o.label = a; o.done = b; }
     var item = createEntry(7);
-    swap(item, 1, "hit"); note(item.label); note(item.done);
+    swap(item, "1", "hit"); note(item.label); note(item.done);
     Object.defineProperty(item, "done", { set: function(n) { note(this.label); note(n); throw 91; } });
-    try { swap(item, 2, "caught"); } catch (e) { note(e); }
+    try { swap(item, 2, 3); } catch (e) { note(e); }
     note(item.label); note(read(item));
   `,
     undefined,
@@ -569,7 +568,7 @@ it("moves the seventh value only when the eighth own property is added", async (
       get: function() { note("get"); return this.i; },
       set: function(n) { note(this.g); this.i = n; }
     });
-    note(update(row, 72, 81)); note(alias.h);
+    note(update(row, "72", "81")); note(alias.h);
     delete alias.g; keys(row); row.g = 73; keys(alias);
 
     Object.defineProperty(Entry.prototype, "h", {

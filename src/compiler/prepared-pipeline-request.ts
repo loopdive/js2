@@ -3,10 +3,16 @@
 // What the compiler's options and checked sources ask of the prepared driver, and which fields of its output a caller sees.
 
 import type { PipelineInput } from "../compiler.js";
-import type { CompileResult } from "../index.js";
+import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import type { AbortBodies } from "../ir/control-flow/abort-bodies.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
-import { defersTopLevelInit, preparedBackendTarget, type resolveCompileTargetProfile } from "../target-profile.js";
+import type { WasmModule } from "../ir/types.js";
+import {
+  type CompileTargetProfile,
+  defersTopLevelInit,
+  preparedBackendTarget,
+  resolveCompileTargetProfile,
+} from "../target-profile.js";
 import {
   preparedBackendOptions,
   type IrProgramPresentationRequest,
@@ -18,14 +24,16 @@ import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type PreparedPipelineInput = PipelineInput &
-  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
+  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
+    /** (#9668) Lower the program for linear memory too, or (#9840) make a library that such programs can be on. */
+    readonly besideLinear?: boolean;
   };
 
 export function preparedPresentationRequest(
   input: PreparedPipelineInput,
-  targetProfile: ReturnType<typeof resolveCompileTargetProfile>,
+  targetProfile: CompileTargetProfile,
   unlowerableBodies: AbortBodies | undefined,
 ): IrProgramPresentationRequest {
   const { options, entryAst, multiAst, errors, literalDynamicCodeSources } = input;
@@ -50,6 +58,7 @@ export function preparedPresentationRequest(
       isCommand: targetProfile.environment === "wasi",
       yieldsToHost: options.hostServices === true && targetProfile.environment !== "wasi",
       literalDynamicCodeSources,
+      joinSources: input.joinSources,
     },
     backendOptions,
     output: {
@@ -58,7 +67,6 @@ export function preparedPresentationRequest(
       entryAst,
       diagnosticAnchor: input.diagnosticAnchor,
       sourcesContent: input.sourcesContent,
-      codegenOptions: Object.freeze({ link: input.codegenOptions.link }),
     },
   };
 }
@@ -69,6 +77,8 @@ export function preparedPipelineArtifacts(
 ): Extract<PreparedIrPipelinePresentationResult, { kind: "artifacts" }>["artifacts"] {
   return {
     binary: result.binary,
+    ...(result.regExpModule && { regExpModule: result.regExpModule }),
+    ...(result.libraryModule && { libraryModule: result.libraryModule }),
     wat: result.wat,
     dts: result.dts,
     importsHelper: result.importsHelper,
@@ -83,7 +93,6 @@ export function preparedPipelineArtifacts(
     hostImportSummary: result.hostImportSummary,
     capabilityRequirements: result.capabilityRequirements,
     capabilityProviderDiagnostics: result.capabilityProviderDiagnostics,
-    cHeader: result.cHeader,
     wit: result.wit,
     hasMain: result.hasMain,
     hasTopLevelStatements: result.hasTopLevelStatements,
@@ -93,4 +102,14 @@ export function preparedPipelineArtifacts(
     adapterManifest: result.adapterManifest,
     explanation: result.explanation,
   };
+}
+
+/** (#9668) What finalizes a module for linear memory, from what finalized it for WasmGC. */
+export function inLinearMemory<
+  Output extends { readonly options: CompileOptions; readonly errors: CompileError[] },
+  Form extends { targetProfile: CompileTargetProfile },
+>(output: Output, form: Form): { output: Output; form: Form } {
+  const options: CompileOptions = { ...output.options, target: "linear" };
+  const targetProfile = resolveCompileTargetProfile(options);
+  return { output: { ...output, options, errors: [...output.errors] }, form: { ...form, targetProfile } };
 }

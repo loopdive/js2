@@ -31,8 +31,9 @@ it.each([
   'var b = "return 1"; var b = other; Function(b);',
   'var Infinity = "return 1"; Function(Infinity);',
   'Function(b); var b = "return 1";',
-])("does not capture an unproven string in %s", (text) => {
-  expect(literalDynamicCodeTexts("test.js", text, true)).toEqual([]);
+])("compares an unproven string with the argument when %s runs", (text) => {
+  // (#9563) A trial run of the program may offer candidates, which have the arguments they are compared by.
+  expect(literalDynamicCodeTexts("test.js", text, true).filter(({ pieces }) => !pieces)).toEqual([]);
 });
 
 it("resolves the most recent direct declaration and refuses a shadowed constructor", () => {

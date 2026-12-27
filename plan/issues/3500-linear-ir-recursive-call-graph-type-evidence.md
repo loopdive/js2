@@ -1,10 +1,11 @@
 ---
 id: 3500
 title: "Carry checker-backed type evidence through recursive linear-IR call-graph closure"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-20
-updated: 2026-07-20
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: hard
@@ -162,3 +163,7 @@ This issue was allocated from #3498's post-#3497 exact `fib-recursive.js`
 native-route probe, where the unannotated recursive `fib` was rejected and
 `run` closed with `select:call-graph-closure`. The implementation above resolves
 that backend-neutral evidence gap without benchmark-specific type guesses.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3452 (`f26fb33351`, 2026-07-20).

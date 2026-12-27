@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { transform } from "esbuild";
 import ts from "typescript";
+import { withoutComments } from "./lib/declaration-comments.mjs";
 
 const distRoot = resolve("dist");
 const entries = ["index", "runtime", "optimize"];
@@ -152,10 +153,17 @@ console.log(
   `JSR declaration closure: retained ${rebuiltClosure.size.toLocaleString()} / ${allDeclarations.length.toLocaleString()} files; registry-forbidden syntax: none`,
 );
 
+// An editor shows the comments of the public entries. Those of the files behind them are about 7 % of the package.
+for (const path of rebuiltClosure) {
+  if (!declarationEntries.includes(path)) writeFileSync(path, withoutComments(path, readFileSync(path, "utf8")));
+}
+
 // Vite never strips whitespace from an ES-format library build, so its
 // `minify` leaves indentation and comments in, about a third of the package.
 for (const path of listFiles(distRoot, ".js")) {
   const { code } = await transform(readFileSync(path, "utf8"), {
+    // As it stands and not as `\u4e00`: the languages of Intl are about 0.9 million such characters.
+    charset: "utf8",
     format: "esm",
     legalComments: "none",
     minifyWhitespace: true,

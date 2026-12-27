@@ -1,10 +1,10 @@
 ---
 id: 5269
 title: "ES2015 standalone: Function / Error / Symbol / String / JSON / Number built-ins — r2 residual pass"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-01
-updated: 2026-09-20
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -2082,3 +2082,7 @@ It also changes `type-coercion.ts` and IR-owned files, which this slice must
 not touch. This is a narrow current-hunk observation, not clearance for
 unpublished work: recheck the exact overlap after synchronization before any
 implementation or publication.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-20. The open points above are unchanged.

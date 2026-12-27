@@ -4,6 +4,7 @@ import {
   DATE_COMPONENT_SETTERS,
   DATE_COMPONENTS,
   DATE_LEGACY_YEAR_BASE,
+  DATE_LOCALE_TEXTS,
   DATE_PART_TEXTS,
   DATE_SET_YEAR,
   DATE_TO_ISO_STRING,
@@ -11,6 +12,7 @@ import {
   type DateComponentGetter,
   type DateComponentSetter,
   type DateFieldMethod,
+  type DateLocaleText,
   type DatePartText,
 } from "../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
@@ -19,7 +21,7 @@ import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
-import { branded, receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
+import { branded, receiverKinds, requireBrand, type BrandBuilders } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   argumentCount,
@@ -28,7 +30,7 @@ import {
   realmCall,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 import { argumentString } from "./string-operands.js";
@@ -151,7 +153,7 @@ export function dynamicDateConstruction(
  * the text as NaN (`number`).
  */
 function valueTime(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     value,
     result,
@@ -177,7 +179,7 @@ function valueTime(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, re
  * coerced.
  */
 const thisTimeValue = (
-  b: ChainBuilders,
+  b: BrandBuilders,
   instr: IrInstr,
   receiver: IrValueId,
   kinds: readonly CarrierKind[],
@@ -187,7 +189,7 @@ const thisTimeValue = (
 
 /** ThisTimeValue of a built-in call's receiver (`thisTimeValue`). */
 const thisTimeValueOfCall = (
-  b: ChainBuilders,
+  b: BrandBuilders,
   { instr, receiver, detached }: InPlaceCall,
   access: Arm,
   result: IrValueId,
@@ -195,7 +197,7 @@ const thisTimeValueOfCall = (
 
 /** The time value of the Date `receiver`, boxed: `getTime`'s and `valueOf`'s answer. */
 const timeValue =
-  (b: ChainBuilders, instr: IrInstr, receiver: IrValueId): Arm =>
+  (b: BrandBuilders, instr: IrInstr, receiver: IrValueId): Arm =>
   (r) => {
     const time = b.fresh();
     return [realmCall("js.object.date-time", [receiver], time), b.intrinsic(instr, "js.number.box", [time], r)];
@@ -226,7 +228,7 @@ export function dateTimeMethod(
  * Date calls): `valueOf`'s time value (§21.4.4.44) and `toString`'s ToDateString (§21.4.4.41).
  */
 export function dateMethodAnswer(
-  b: ChainBuilders,
+  b: BrandBuilders,
   instr: IrInstr,
   name: "toString" | "valueOf",
   receiver: IrValueId,
@@ -320,10 +322,12 @@ function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, res
 const isGetter = (name: DateFieldMethod): name is DateComponentGetter => name in DATE_COMPONENT_GETTERS;
 const isPartText = (name: DateFieldMethod): name is DatePartText =>
   (DATE_PART_TEXTS as readonly DateFieldMethod[]).includes(name);
+const isLocaleText = (name: DateFieldMethod): name is DateLocaleText =>
+  (DATE_LOCALE_TEXTS as readonly DateFieldMethod[]).includes(name);
 
 /**
  * (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, (#8713) `toISOString`, or
- * (#9406) a text of the day, the time of day or both in UTC.
+ * (#9406, #9605) a text of the day, the time of day or both, in UTC or as people of the United States write it.
  */
 export function dateFieldMethod(
   b: ObjectStaticBuilders,
@@ -340,6 +344,8 @@ export function dateFieldMethod(
       if (name === DATE_TO_ISO_STRING) return [read, ...isoString(b, call.instr, time, r)];
       if (isPartText(name))
         return [read, ...b.selectorCall("js.object.date-part-text", [time], DATE_PART_TEXTS.indexOf(name), r)];
+      if (isLocaleText(name))
+        return [read, ...b.selectorCall("js.object.date-locale-text", [time], DATE_LOCALE_TEXTS.indexOf(name), r)];
       return [
         read,
         ...(isGetter(name) ? getterValue(b, time, name, value) : setComponents(b, call, time, name, value)),

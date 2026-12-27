@@ -1,7 +1,9 @@
 ---
 id: 5238
 title: "Host-lane reflective surface gaps on compiled classes: accessor descriptors lack get, Symbol.toStringTag is undefined, Object.create proto identity lost"
-status: ready
+status: wont-fix
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: medium
 horizon: m
@@ -57,3 +59,7 @@ prototype object identity.
   single-module host-lane gaps.
 - Id reserved with a degraded PR scan; manually checked against open PR head
   branches 2026-08-31.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

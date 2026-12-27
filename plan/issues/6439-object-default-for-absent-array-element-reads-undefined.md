@@ -1,10 +1,11 @@
 ---
 id: 6439
 title: "An OBJECT default for an absent array-destructuring element still reads back `undefined`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-13
-updated: 2026-09-13
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -89,3 +90,7 @@ Close this issue as `already-fixed` (or re-title it as a measurement note). No r
 ## Dispatch
 
 sonnet — close-out only: mark the issue `wont-fix`/`already-fixed` with the table above and file the three sibling findings as new issues via `claim-issue.mjs --allocate`; no compiler change.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6439.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

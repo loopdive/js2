@@ -1,7 +1,8 @@
 ---
 id: 3487
 title: "String.prototype.valueOf non-generic receiver traps illegal_cast (uncatchable) instead of throwing catchable TypeError"
-status: blocked
+status: done
+completed: 2026-12-25
 sprint: Backlog
 priority: high
 horizon: l
@@ -10,7 +11,7 @@ task_type: bug
 area: test262-conformance
 goal: test262-conformance
 created: 2026-07-20
-updated: 2026-08-27
+updated: 2026-12-25
 assignee: ttraenkler/codex-es6-string-valueof
 related: [1917, 3189, 3335, 3524]
 blocked_on: "host-only builtin-prototype closure carrier/receiver ABI; standalone row is already passing"
@@ -258,3 +259,7 @@ summary-sync, which was healthy). A low-velocity freeze (~4–6 merges) stayed
 under the 25-commit `baseline-floor-staleness-alert` threshold, so it went
 unnoticed for hours — see the companion observability change (loud ntfy at the
 trap-gate refusal point) that surfaces a future occurrence within one push.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `2f4135f4e7` (2026-07-20); the test262 file it names passes in the standalone baseline of 2026-12-25.

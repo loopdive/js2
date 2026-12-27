@@ -7,18 +7,14 @@
 //   logic (pass/fail/compile_error), the negative-test matcher, or a vacuity/
 //   honesty reclassifier — the new-policy results diff against the OLD-policy
 //   committed baseline as a mass pass→fail cluster. If the change does NOT bump
-//   the `oracle_version`, the push-to-main run's Catastrophic regression guard
-//   (#1668) sees the huge delta and FAILS → `promote-baseline` never runs →
-//   the baseline stays old-policy → EVERY subsequent merge_group diffs
-//   new-policy-vs-old-policy → the identical cluster signature → auto-park →
-//   the whole merge queue wedges against a baseline that can only be fixed by
-//   the very promote the guard is blocking. This happened TWICE in 2026-07 (the
+//   the `oracle_version`, the queue compares its merge group with the old-policy
+//   measurement of the base commit and parks it. This happened TWICE in 2026-07 (the
 //   −439 strict-negative-verdict change and PR #2463's vacuity scorer). See the
 //   postmortem in plan/issues/3003-*.md.
 //
 //   Bumping the oracle is the clean fix: `diff-test262.ts` REFUSES a
 //   cross-oracle_version diff (unless ORACLE_REBASE=1), so the guards treat the
-//   change as a re-baseline instead of catastrophic-blocking the promote.
+//   change as a re-baseline.
 //
 // THIS GATE (wired into the required `quality` job): for the current PR/commit
 // diff vs origin/main —
@@ -64,8 +60,9 @@ export const PURE_VERDICT_FILES = ["scripts/negative-verdict.mjs", "scripts/test
 // machinery — only a change to a VERDICT-SIGNAL line counts.
 export const MIXED_VERDICT_FILES = [
   "scripts/test262-worker.mjs",
+  "scripts/test262-row.mjs",
   "tests/test262-shared.ts",
-  "tests/test262-vitest.test.ts",
+  "tests/test262-recorder.ts",
   "tests/test262-runner.ts",
 ];
 
@@ -270,8 +267,7 @@ function main() {
   log("  ✖ FAIL: a test262 verdict-logic change does NOT bump ORACLE_VERSION and has no override.");
   log("");
   log("  A change to how a per-test result is SCORED diffs new-policy-vs-old-policy as a mass");
-  log("  pass→fail cluster. Without an oracle bump this trips the #1668 catastrophic guard on the");
-  log("  push-to-main run, `promote-baseline` never runs, and the merge queue WEDGES (#3003).");
+  log("  pass→fail cluster. Without an oracle bump the merge queue parks it as a regression (#3003).");
   log("");
   log("  Do ONE of:");
   log(`    (a) Bump ORACLE_VERSION in ${ORACLE_FILE} (increment the integer + append to`);

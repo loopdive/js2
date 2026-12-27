@@ -5,9 +5,11 @@
 // is individually unit-testable. None of these mutate shared state — they are
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
+import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
-import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isRealmCode } from "../../ir/realm/realm-code.js";
 
 /** Text that holds a LineTerminator (§12.3). */
 export const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
@@ -104,18 +106,6 @@ export function markModuleGoalSourceFile(sourceFile: ts.SourceFile): void {
   moduleGoalSourceFiles.add(sourceFile);
 }
 
-/** Leading "use strict" directive scan (directives must be at the top). */
-function hasUseStrictDirective(stmts: readonly ts.Statement[]): boolean {
-  for (const stmt of stmts) {
-    if (ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) {
-      if (stmt.expression.text === "use strict") return true;
-    } else {
-      break; // Directives must be at the top
-    }
-  }
-  return false;
-}
-
 export function isStrictMode(node: ts.Node): boolean {
   // Check for "use strict" directives and class context
   const chain: ts.Node[] = [];
@@ -151,11 +141,16 @@ export function isStrictMode(node: ts.Node): boolean {
       // export {} synthetically for TS, but the source may be a sloppy-mode
       // script (test262 noStrict tests). An EXPLICIT module-goal mark is a
       // different thing and does make the file strict (§11.2.2).
-      result = moduleGoalSourceFiles.has(current) || hasUseStrictDirective(current.statements);
+      result = moduleGoalSourceFiles.has(current) || hasUseStrictPrologue(current.statements);
       break;
     }
     if (ts.isClassDeclaration(current) || ts.isClassExpression(current)) {
       result = true;
+      break;
+    }
+    // (#10058) The texts given to another realm are sloppy code of their own, whatever the Script they stand in.
+    if (isRealmCode(current)) {
+      result = false;
       break;
     }
     if (
@@ -163,7 +158,7 @@ export function isStrictMode(node: ts.Node): boolean {
       isFunctionScopeBoundary(current) &&
       current.body &&
       ts.isBlock(current.body) &&
-      hasUseStrictDirective(current.body.statements)
+      hasUseStrictPrologue(current.body.statements)
     ) {
       result = true;
       break;
@@ -187,20 +182,6 @@ export function isArgumentsOrEval(node: ts.Node): string | null {
     return isArgumentsOrEval(node.expression);
   }
   return null;
-}
-
-/**
- * Check if an expression is a "simple assignment target" per ES spec.
- * Only identifiers and property accesses are valid assignment targets.
- */
-export function isSimpleAssignmentTarget(node: ts.Node): boolean {
-  if (ts.isIdentifier(node)) return true;
-  if (ts.isPropertyAccessExpression(node)) return true;
-  if (ts.isElementAccessExpression(node)) return true;
-  if (ts.isParenthesizedExpression(node)) {
-    return isSimpleAssignmentTarget(node.expression);
-  }
-  return false;
 }
 
 /** Collect binding names and report duplicates. */
@@ -303,10 +284,6 @@ export function hasOptionalChain(node: ts.Expression): boolean {
     return hasOptionalChain(expr.expression);
   }
   return false;
-}
-
-export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableStatement {
-  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
 }
 
 // Each of the three predicates below is a pure function of a node's ancestor

@@ -1,10 +1,11 @@
 ---
 id: 3024
 title: "codegen: invalid Wasm binary emission residual — default (JS-host) lane (~131 fails, externref/f64 type-mismatch emitter bugs)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-07-03
-updated: 2026-07-24
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -1021,3 +1022,7 @@ merged tree — see the `## Test Results` section appended below.
 
 - `super.x` in a static method (`C_method`, 1 file) and `DisposableStack.move`
   (`__closure_9`, 1 file) — separate arity mechanisms, not the dispatcher.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

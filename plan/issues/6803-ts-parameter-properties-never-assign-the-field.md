@@ -1,10 +1,11 @@
 ---
 id: 6803
 title: "codegen: TypeScript parameter properties (`constructor(public n: number) {}`) never assign the field — every read is NaN"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-01
-updated: 2026-10-01
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -63,3 +64,7 @@ same way or route it through the same helper.
   variant, are asserted in a new `tests/equivalence/` file.
 - `pnpm run -s test:guard` unchanged; the row is added to
   `tests/guard-suite.json` (class syntax this common must stay pinned).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6803.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

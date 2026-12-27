@@ -1,10 +1,11 @@
 ---
 id: 7220
 title: "`Object.defineProperties` onto a class instance leaves the typed field stale"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -38,3 +39,7 @@ the same way reads `undefined`.
    a declared field are represented (fall back to the dynamic object, or
    reject with the existing path).
 2. Tests on 3 lanes against node, including `Object.defineProperty`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7220.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

@@ -10,11 +10,14 @@ import {
   HOST_ONLY_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
+import { bindingNames } from "../resolve/module-specifiers.js";
+import { isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
 import { isTypeScriptName, ownSources } from "./javascript-program.js";
-import { isGuarded, valueSymbol } from "./name-reads.js";
+import { isGuarded, isInheritedGlobal, valueSymbol } from "./name-reads.js";
 import { isBareProcess, type SystemUse } from "./system-program.js";
+import { isWebgpuName, type WebgpuUse } from "./webgpu-program.js";
 
 /** What a program asks for, in words, and the first place that does. */
 export interface ProgramNeed {
@@ -26,17 +29,23 @@ const isDeclaredOnly = (node: ts.Node): boolean =>
   ts.canHaveModifiers(node) &&
   ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.DeclareKeyword) === true;
 
-/** The names of variables, functions and classes that the statements declare. */
-function declaredNames(statements: readonly ts.Statement[]): string[] {
-  return statements
-    .flatMap((statement): readonly ts.Node[] =>
-      ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement],
-    )
-    .map((declaration) => (declaration as Partial<ts.NamedDeclaration>).name)
-    .flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : []));
+/** The names of variables, functions and classes that the statements declare, those in patterns too. */
+function declaredNames(statements: readonly ts.Statement[]): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const statement of statements)
+    if (ts.isVariableStatement(statement))
+      for (const { name } of statement.declarationList.declarations) bindingNames(name, names);
+    else {
+      const { name } = statement as Partial<ts.NamedDeclaration>;
+      if (name && ts.isIdentifier(name)) bindingNames(name, names);
+    }
+  return names;
 }
 
-/** The names the program declares without a value: a `declare function` and its like, also inside `declare global`. */
+/**
+ * The names the program declares without a value: a `declare function` and its like, also inside `declare global`. A
+ * built-in declared again, as `declare const Math: any`, is still the built-in.
+ */
 function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
   const declared = files.flatMap((file) => file.statements.filter(isDeclaredOnly));
   const inGlobal = declared.flatMap((statement) =>
@@ -48,7 +57,9 @@ function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
   const values = [...declared, ...inGlobal].filter(
     (statement) => !ts.isInterfaceDeclaration(statement) && !ts.isEnumDeclaration(statement),
   );
-  return new Set(declaredNames(values));
+  return new Set(
+    [...declaredNames(values)].filter((name) => !GLOBAL_VALUE_NAMES.has(name) && !LIBRARY_GLOBALS.has(name)),
+  );
 }
 
 /** The names Node, Deno and Bun define beyond the ones the checker's library or {@link HOST_ONLY_GLOBAL_NAMES} has. */
@@ -58,7 +69,7 @@ const HOST_NAMES = [HOST_ONLY_GLOBAL_NAMES, STANDALONE_ABSENT_GLOBAL_NAMES, RUNT
 
 /** Whether the realm lacks the global `name`, which the page's or Node's has. */
 function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
-  if (LIBRARY_GLOBALS.has(name)) return false;
+  if (LIBRARY_GLOBALS.has(name) || isInheritedGlobal(name)) return false;
   if (HOST_NAMES.some((names) => names.has(name))) return true;
   if (GLOBAL_VALUE_NAMES.has(name)) return false;
   const global = checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
@@ -125,14 +136,20 @@ function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | und
   return isOwnMember ? `'${name.text}.${parent.name.text}'` : undefined;
 }
 
+/** The libraries that a command has, each where the program uses it. */
+export interface CommandLibraries {
+  readonly system?: SystemUse;
+  readonly webgpu?: WebgpuUse;
+}
+
 /**
- * The needs, each once. `joined` names the globals that the program gets from its page, and from a library, and `system`
- * what a command gets of `process` and `node:fs`.
+ * The needs, each once. `joined` names the globals that the program gets from its page, and from a library, and the
+ * libraries what a command gets of `process`, `node:fs` and WebGPU.
  */
 export function programNeeds(
   ast: MultiTypedAST,
   joined: { readonly page?: ReadonlySet<string>; readonly library?: readonly string[] },
-  system: SystemUse | undefined,
+  { system, webgpu }: CommandLibraries,
 ): ProgramNeed[] {
   const { sourceFiles, checker } = ast;
   const own = new Set(sourceFiles);
@@ -142,7 +159,7 @@ export function programNeeds(
     ...(joined.library ?? []),
     ...sourceFiles
       .filter((file) => !ts.isExternalModule(file))
-      .flatMap((file) => declaredNames(file.statements.filter((statement) => !isDeclaredOnly(statement)))),
+      .flatMap((file) => [...declaredNames(file.statements.filter((statement) => !isDeclaredOnly(statement)))]),
   ]);
   const comesFromProgram = (symbol: ts.Symbol | undefined): boolean =>
     symbol?.declarations?.some(
@@ -172,16 +189,15 @@ export function programNeeds(
       // A property of `globalThis` has no symbol: the page's globals are names only.
       const isOfPage = symbol !== undefined && joined.page?.has(node.text) === true;
       const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
-      const isServed = system !== undefined && isBareProcess(node);
-      if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node))
+      const isServed = (system && isBareProcess(node)) || (webgpu && isWebgpuName(node));
+      if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node, checker))
         add({ what, at: node });
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
-      if (node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))
-        missingModule(node.arguments[0], checker).forEach(add);
+    if (isImportExpression(node) && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))
+      missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
-  system?.missing.forEach(add);
+  for (const library of [system, webgpu]) library?.missing.forEach(add);
   for (const file of ownSources(ast)) {
     missingModules(file, checker, system).forEach(add);
     visit(file);

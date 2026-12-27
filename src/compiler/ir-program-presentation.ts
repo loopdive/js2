@@ -46,6 +46,7 @@ import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
+import { regExpEngineSlots } from "./regexp-link.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import { importCount } from "../wasm/physical/validate-module.js";
 import type { WasmModule } from "../ir/types.js";
@@ -79,17 +80,15 @@ import {
 } from "../backend/wasmgc/program/builtin-singleton-reads.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 import { copyTruthinessProfile, registerTruthinessProfile } from "../backend/wasmgc/program/truthiness-profile.js";
-import { bundleArtifactHash } from "../bundle-manifest.js";
+import { artifactHash } from "./artifact-hash.js";
 import {
   copyCallTargetProfile,
   guardedCallFacts,
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
-import type { SourceFunction } from "../ir/text/slow-spots.js";
-import { reportedFunctions } from "./program-performance-report.js";
+import { type ReportedProgram, reportedProgram } from "./program-performance-report.js";
 import { loweringTrace } from "../ir/lowering/lowering-trace.js";
-import { buildLinearOptions } from "./linear-options.js";
 import {
   boundaryEntryTarget,
   moduleGuardHolds,
@@ -98,6 +97,8 @@ import {
 } from "../backend/wasmgc/program/module-boundary.js";
 
 export interface PreparedProfileOptions {
+  /** Keep the interpreter in the same binary (default) or emit it separately when needed. */
+  regExpLink?: "static" | "separate";
   /** Map final Prepared ToBoolean sites or consume native Boolean training counts. */
   truthinessProfiling?: import("../backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
   /** Profiled source targets for the guarded native Function.prototype.call path. */
@@ -117,10 +118,17 @@ export interface PreparedProfileOptions {
    */
   experimentalCompactRecordParentCache?: boolean;
   /**
-   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, time
-   * stands still and there is no page.
+   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, only
+   * its own questions let time pass, and there is no page.
    */
   hostServices?: boolean;
+  /**
+   * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
+   * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes
+   * attacks such as Spectre harder and does not prevent them: whoever sees from outside how long the program runs can
+   * still measure. Keep secrets in another process. See docs/untrusted-code.md.
+   */
+  hideTime?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -130,7 +138,7 @@ export function preparedBackendOptions(
 ): PreparedIrBackendOptions {
   const native = backend === "wasmgc" && target === "standalone";
   return {
-    ...(options.exceptionKindExport === true && native ? { exceptionKindExport: true as const } : {}),
+    ...(options.exceptionKindExport === true && target === "standalone" ? { exceptionKindExport: true as const } : {}),
     backend,
     target,
     sharedExceptionTag: options.sharedExceptionTag === true,
@@ -140,7 +148,6 @@ export function preparedBackendOptions(
     ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
     ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
     ...preparedNumberFormatOptions(target),
-    ...(backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
 }
 
@@ -181,7 +188,7 @@ export type IrProgramPresentationStartup =
  */
 export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi"> & {
   /** (#9476) What the performance report needs of the bodies, for a compile that asks for one. */
-  readonly sourceFunctions?: readonly SourceFunction[];
+  readonly reported?: ReportedProgram;
 };
 export type IrProgramPresentationResult =
   | {
@@ -198,6 +205,8 @@ export type IrProgramPresentationResult =
 export type PreparedIrPresentationArtifacts = Pick<
   CompileResult,
   | "binary"
+  | "regExpModule"
+  | "libraryModule"
   | "wat"
   | "dts"
   | "importsHelper"
@@ -213,7 +222,6 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "capabilityRequirements"
   | "capabilityProviderDiagnostics"
   | "explanation"
-  | "cHeader"
   | "wit"
   | "hasMain"
   | "hasTopLevelStatements"
@@ -229,6 +237,8 @@ export type PreparedIrPipelinePresentationResult =
       readonly emission: EmittedPreparedIrProgram;
       readonly startup: IrProgramPresentationStartup;
       readonly artifacts: PreparedIrPresentationArtifacts;
+      /** (#9668) The same program in linear memory, for a compile that asks for it. */
+      readonly linearArtifacts?: PreparedIrPresentationArtifacts;
       readonly finalization?: PreparedPresentationFinalizationReceipt;
     }
   | {
@@ -414,7 +424,6 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   const context: PipelineOutputContext = {
     ...output,
     options,
-    codegenOptions: Object.freeze({ link: output.codegenOptions.link }),
   };
   if (
     output.entryAst.sourceFile !== input.entrySource ||
@@ -445,7 +454,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
-    (options.exceptionKindExport === true && backend.backend === "wasmgc" && backend.target === "standalone") !==
+    (options.exceptionKindExport === true && backend.target === "standalone") !==
       (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
@@ -457,18 +466,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       "option-association",
       "resolved backend/module/storage/startup options disagree with presentation options",
     );
-  if (options.abi === "c" || options.optimize)
-    gap(
-      "options",
-      "unproved-output-option",
-      "C ABI and optimization require a separate complete presentation contract",
-    );
-  const expectedLinks = [...new Set(options.link ?? [])];
-  if (
-    expectedLinks.length !== (context.codegenOptions.link?.length ?? 0) ||
-    expectedLinks.some((link, index) => link !== context.codegenOptions.link?.[index])
-  )
-    gap("codegenOptions.link", "option-association", "resolved link collection must agree with captured options");
+  if (options.optimize)
+    gap("options", "unproved-output-option", "optimization requires a separate complete presentation contract");
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
   for (const source of input.sourceFiles) {
@@ -488,7 +487,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       const kind = ts.isBindingElement(declaration)
         ? undefined
         : primitiveKind(input.checker.getTypeAtLocation(declaration));
-      const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+      const slot = kind === "number" ? "number" : kind !== "boolean" && values ? "value" : undefined;
       const modified = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
       if (modified && exportLeavesProgram(declaration, input) && !slot)
         gap(
@@ -513,9 +512,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
         // (#9348) Nor does one that leads with its function object.
-        const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
-        const signature =
-          leadsWithNewTarget || takesFunctionObject(node) ? undefined : primitiveSignature(input.checker, node);
+        const lane = createsFunctionObjects(input.policy);
+        const leads = newTargetParameter(node, lane) || takesFunctionObject(node, lane ? input.checker : undefined);
+        const signature = leads ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
@@ -523,18 +522,20 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         // (#8330) A Promise result is a host export's presentation: inside the program its declaration is a function
         // value whose call answers the promise object.
         const typedAsync = keepsTypedAsyncContract(input.policy, node);
-        const presented = signature?.result === "promise" && !hostExport && !typedAsync ? undefined : signature;
+        const exportsValue = hostExport && exportsAsValue(input.checker, node, input);
+        const presented =
+          signature?.result === "promise" && !typedAsync && (!hostExport || exportsValue) ? undefined : signature;
         // (#8038, #8386) A generator is a function value too: its call answers a generator object; (#8330) so is an
         // async function where the lane makes function objects.
         const value = createsFunctionObjects(input.policy) ? !typedAsync : !isAsyncFunction(node);
-        if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : value))
+        if (!presented && (hostExport ? exportsValue : value))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
           gap(
             "declaration",
             "non-numeric-boundary",
-            leadsWithNewTarget
-              ? "an exported function that reads new.target has no slot for it in its export's signature (#7844)"
+            leads
+              ? "an exported function that reads new.target or its function object has no slot for it in its export's signature (#7844)"
               : "complete synchronous numeric or Boolean function declarations are required",
             { sourceFile: source.fileName },
           );
@@ -623,12 +624,17 @@ function checkAbiExports(
   const closureBodies = new Set<IrUnitId | undefined>(
     native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
   );
+  // (#9569) Only bodies call the versions of a function, so one gets whatever the function holds: a closure's captures.
+  const versions = new Set<IrUnitId | undefined>(
+    program.derivedUnits.filter(({ role }) => role === "parameter-guess").map(({ id }) => id),
+  );
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
     if (contract.kind === "callable") {
       const unitId =
         plan.intent.kind === "callable" && plan.intent.origin === "source" ? plan.intent.unitId : undefined;
-      if (contract.promise || !callableCarried(program, contract, inCall, closureBodies.has(unitId)))
+      const isCarried = versions.has(unitId) || callableCarried(program, contract, inCall, closureBodies.has(unitId));
+      if (contract.promise || !isCarried)
         gap(
           "abi.callable",
           "non-numeric-contract",
@@ -999,10 +1005,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const { callTargetProfiling: callTargets, truthinessProfiling: truthiness } = capture.context.options;
   const hashesByFile = new Map(
     capture.backend.mapCallTargetSites || capture.backend.mapTruthinessSites
-      ? [...capture.context.sourcesContent].map(([file, text]) => [
-          file,
-          bundleArtifactHash(new TextEncoder().encode(text)),
-        ])
+      ? [...capture.context.sourcesContent].map(([file, text]) => [file, artifactHash(new TextEncoder().encode(text))])
       : [],
   );
   const input =
@@ -1012,7 +1015,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
   const isReported = capture.context.options.performanceReport === true;
   const isTraced = capture.backend.sourceMap || isReported;
-  const result = isTraced ? loweringTrace.record(run) : run();
+  const result = isTraced ? loweringTrace.record(run, { placesCode: capture.backend.sourceMap }) : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1148,10 +1151,14 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       units,
       derivedUnits,
       abi,
-      ...(isReported && { sourceFunctions: reportedFunctions(program, capture.context.sourcesContent) }),
+      ...(isReported && { reported: reportedProgram(program, capture.input.sourceFiles) }),
     }),
     emission,
-    output: Object.freeze({ ...capture.context, preparedStartup: startup }),
+    output: Object.freeze({
+      ...capture.context,
+      preparedStartup: startup,
+      ...(capture.context.options.regExpLink === "separate" && { regExpSlots: regExpEngineSlots(support) }),
+    }),
     startup,
     ...(detached ? { requiresDetachedFinalization: true as const } : {}),
   });

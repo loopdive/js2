@@ -5,6 +5,7 @@
 // than dropped by the typed-dispatch fallback.  Each case compiles and runs a
 // standalone Wasm module; these are not compiler-shape-only assertions.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -36,8 +37,12 @@ async function compileStandalone(source: string, fileName: string): Promise<Stan
     .map((entry) => `${entry.module}.${entry.name}`);
   expect(functionImports).toEqual([]);
 
-  const instance = await WebAssembly.instantiate(module, {});
-  return { exports: instance.exports as Record<string, unknown>, functionImports, wat: result.wat };
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return {
+    exports: wrapCompiledExports(result, instance) as Record<string, unknown>,
+    functionImports,
+    wat: result.wat,
+  };
 }
 
 function watFunctionBody(wat: string, name: string): string {

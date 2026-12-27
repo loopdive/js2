@@ -1,10 +1,11 @@
 ---
 id: 6918
 title: "Prepared IR recursive class detection must not invoke getters"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-08
-updated: 2026-10-08
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -96,3 +97,7 @@ Issue allocation was verified on upstream `issue-assignments` at
 Only the new issue file, predicate hunk, and focused tests belong to this
 independent delivery. Existing held claims and pending allocation ownership
 handoffs remain intact.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `bec8ac0034` (2026-10-08).

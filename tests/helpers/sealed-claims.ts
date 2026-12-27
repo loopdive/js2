@@ -8,14 +8,16 @@ import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
-import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
-import type { SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
+import type { CallContext, Context, TurnContext } from "../../src/ir/analysis/object-flow/contexts.ts";
+import { INDEX, isIndexName, type Key } from "../../src/ir/analysis/object-flow/objects.ts";
+import type { ClassCode, SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
+import { partKey } from "../../src/ir/analysis/object-flow/pattern-parts.ts";
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
 import { isInside } from "../../src/ir/analysis/loop-shape.ts";
 import { isSuperCall } from "../../src/ir/objects/super-syntax.ts";
-import { isDerivedConstructor } from "../../src/shared/class-syntax.ts";
+import { classHeritage, isDerivedConstructor } from "../../src/shared/class-syntax.ts";
 import { ts } from "../../src/ts-api.ts";
 
 export interface CheckedStructs {
@@ -66,12 +68,10 @@ const isStoreOnly = (node: ts.Node): boolean =>
   node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 
 /** (#9150) The code of a class too, where `this` is there from the start or after a leading `super(…)`. */
-const isChecked = (
-  node: ts.Node,
-): node is ts.FunctionDeclaration | ts.FunctionExpression | ts.MethodDeclaration | ts.ConstructorDeclaration =>
+const isChecked = (node: ts.Node): node is ts.FunctionDeclaration | ts.FunctionExpression | ClassCode =>
   (ts.isFunctionDeclaration(node) ||
     ts.isFunctionExpression(node) ||
-    (ts.isMethodDeclaration(node) && ts.isClassLike(node.parent)) ||
+    ((ts.isMethodDeclaration(node) || ts.isAccessor(node)) && ts.isClassLike(node.parent)) ||
     (ts.isConstructorDeclaration(node) && (!isDerivedConstructor(node) || startsWithSuper(node)))) &&
   node.body !== undefined;
 
@@ -82,6 +82,10 @@ const startsWithSuper = ({ body }: ts.ConstructorDeclaration): boolean => {
 
 const keyOf = (node: ts.AccessExpression): string =>
   ts.isPropertyAccessExpression(node) ? node.name.text : (node.argumentExpression as ts.StringLiteral).text;
+
+/** A private name cannot be read from outside, so the access brings a function that reads it. */
+type ReadPrivate = (value: unknown) => unknown;
+const isPrivate = (key: string): boolean => key.startsWith("#");
 
 /** `driver` runs after the program, as calls of its exports do. */
 export function checkStructs(source: string, driver = ""): CheckedStructs {
@@ -110,10 +114,16 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   /** What is stated for code that runs in the context: for all its runs, and for the body of its own. */
   const viewsAt = (node: ts.Node, context: Context | undefined): SealedView[] => {
     const own = context && [...facts.bodies].find(([each]) => each.context === context && isInside(node, each.fn));
+    // A turn of a loop also belongs to the call around it.
+    if (!own && context && "loop" in context) return viewsAt(node, context.outer);
     return own ? [facts, own[1]] : [facts];
   };
-  const contextsOf = (fn: ts.Node): Context[] =>
-    contexts.each(fn, () => contexts.current).filter((each): each is Context => each?.fn === fn);
+  const contextsOf = (code: ts.Node): Context[] =>
+    contexts.each(code, () => contexts.current).filter((each): each is Context => each?.fn === code);
+  const callsOf = (fn: ts.Node): CallContext[] =>
+    contextsOf(fn).filter((each): each is CallContext => !("loop" in each));
+  const turnsOf = (body: ts.Node): TurnContext[] =>
+    contextsOf(body).filter((each): each is TurnContext => "loop" in each);
   /** The calls that have contexts and whose function has not started yet, the innermost last. */
   const starting: ts.Node[] = [];
   /** The context that the function was made in. */
@@ -143,13 +153,20 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     for (const key of Reflect.ownKeys(object))
       if (!layout.fields.some(({ name }) => name === key)) wrong.add(`${layout.name} has no field ${String(key)}`);
     for (const { name, type } of layout.fields)
-      if ((isWhole || Object.hasOwn(object, name)) && !holds(type, (object as Record<string, unknown>)[name]))
+      if (
+        !isPrivate(name) &&
+        (isWhole || Object.hasOwn(object, name)) &&
+        !holds(type, (object as Record<string, unknown>)[name])
+      )
         wrong.add(`${layout.name}.${name} is no ${JSON.stringify(type.kind)}`);
   };
   const keep = (maker: SealedConstructor, what: string, value: unknown): void => {
     if (!kept.has(maker)) kept.set(maker, new Map());
     const own = kept.get(maker)!;
-    if (own.has(what) && !Object.is(own.get(what), value)) wrong.add(`${maker.layout.name}.${what} changes`);
+    const before = own.get(what);
+    // (#9454) What is not there yet can come later, where the facts say so.
+    const isStored = before === undefined && maker.kept.get(what.slice("prototype.".length))?.types.has("undefined");
+    if (own.has(what) && !isStored && !Object.is(before, value)) wrong.add(`${maker.layout.name}.${what} changes`);
     own.set(what, value);
   };
   /** Whether `value` is the function: the first check that its text holds is its own. */
@@ -161,11 +178,14 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     called++;
     const maker = call.access && made.get(receivers.get(call.access) as object);
     const target = call.targets.find((each) => !call.access || each.receivers.includes(maker!));
-    const isRight = target ? isFunction(method, target.callable) : call.mayLackMethod && method == null;
+    const mayLack = call.lacksMethod === "until stored" || (call.lacksMethod === "on others" && !target);
+    const isRight = method == null ? mayLack : target !== undefined && isFunction(method, target.callable);
     if (!isRight) wrong.add(`${place(node)}: another function`);
   };
+  const valueAt = (value: unknown, key: string, read: ReadPrivate): unknown =>
+    isPrivate(key) ? read(value) : (value as Record<string, unknown>)[key];
   /** The access is the callee of a direct call. */
-  const checkCallee = (node: ts.Node, value: unknown, views: readonly SealedView[]): void => {
+  const checkCallee = (node: ts.Node, value: unknown, views: readonly SealedView[], read: ReadPrivate): void => {
     const { parent } = node;
     if (value == null || !ts.isCallExpression(parent) || parent.expression !== node) return;
     const key = keyOf(node as ts.AccessExpression);
@@ -173,7 +193,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       const call = calls.get(parent);
       if (!call) continue;
       const isPlain = call.access ? call.access === node : call.args === parent.arguments;
-      checkCall(parent, call, isPlain ? (value as Record<string, unknown>)[key] : value);
+      checkCall(parent, call, isPlain ? valueAt(value, key, read) : value);
     }
   };
   const checkInputs = ({ fn, self, parameters }: SealedCallable, given: unknown, passed: ArrayLike<unknown>): void => {
@@ -182,7 +202,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (!holds(type, passed[at])) wrong.add(`${place(fn)}: another argument ${at}`);
     });
   };
-  const checkReceiver = (node: ts.Node, value: unknown, { accesses }: SealedView): void => {
+  const checkReceiver = (node: ts.Node, value: unknown, { accesses }: SealedView, read: ReadPrivate): void => {
     const access = accesses.get(node);
     const maker = made.get(value as object);
     if (!maker) {
@@ -195,11 +215,26 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       return;
     }
     const { key } = access;
-    const content = (value as Record<string, unknown>)[key];
     const field = maker.layout.fields.find(({ name }) => name === key);
-    if (field && !isStoreOnly(node) && !holds(field.type, content))
-      wrong.add(`${place(node)}: a field of another type`);
-    if (!field && maker.keptKeys.has(key)) keep(maker, `prototype.${key}`, content);
+    if (field && isStoreOnly(node)) return;
+    const content = valueAt(value, key, read);
+    if (field && !holds(field.type, content)) wrong.add(`${place(node)}: a field of another type`);
+    if (!field && maker.kept.has(key)) keep(maker, `prototype.${key}`, content);
+  };
+  /** (#9495) The same for each part of a pattern that takes `value` apart. What a default gives is not at hand. */
+  const checkParts = (pattern: ts.BindingName, value: unknown, views: readonly SealedView[]): void => {
+    if (ts.isIdentifier(pattern) || value === undefined) return;
+    if (ts.isArrayBindingPattern(pattern)) {
+      for (const [index, part] of pattern.elements.entries())
+        if (Array.isArray(value) && ts.isBindingElement(part)) checkParts(part.name, value[index], views);
+      return;
+    }
+    if (made.has(value as object)) met += pattern.elements.length;
+    for (const part of pattern.elements) {
+      for (const view of views) checkReceiver(part, value, view);
+      const key = partKey(part);
+      if (key !== undefined && value !== null) checkParts(part.name, (value as Record<string, unknown>)[key], views);
+    }
   };
   const runtime = {
     calling(index: number): void {
@@ -207,10 +242,15 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     },
     /** The context in which the function runs that starts now and was made in `outer`. */
     here(index: number, outer?: Context): Context | undefined {
-      const own = contextsOf(nodes[index]!);
+      const own = callsOf(nodes[index]!);
       const at = starting.findLastIndex((call) => own.some((each) => each.call === call));
       const [start] = at < 0 ? [] : starting.splice(at);
       return own.find((each) => each.call === start && each.outer === outer) ?? outer;
+    },
+    /** (#9878) The turn of a loop in which its variable is `name`. */
+    turn(index: number, name: unknown, outer?: Context): Context | undefined {
+      const isOf = (key: Key): boolean => (key === INDEX ? isIndexName(String(name)) : key === name);
+      return turnsOf(nodes[index]!).find((each) => isOf(each.key) && each.outer === outer) ?? outer;
     },
     made(fn: object, context: Context | undefined): object {
       if (context) madeIn.set(fn, context);
@@ -222,7 +262,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     entered(index: number, self: object, target: unknown, passed: ArrayLike<unknown>, context?: Context): void {
       const node = nodes[index]!;
       // Where the analysis takes code for dead, every claim about what that code does can be wrong.
-      if (!isReached(node)) wrong.add(`${place(node)}: runs`);
+      if (ts.isFunctionLike(node) && !isReached(node)) wrong.add(`${place(node)}: runs`);
       if (facts.receivesObject(node) && Object(self) !== self) wrong.add(`${place(node)}: this`);
       // Behind `super(…)` it runs on the object of another class, and one that is made to be a prototype has no struct.
       const maker = constructorAt((target && classes.get(target)) ?? node, context);
@@ -231,17 +271,19 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
         made.set(self, maker);
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
       }
+      const { parameters = [] } = node as Partial<ts.FunctionLikeDeclaration>; // a class has none
+      parameters.forEach(({ name }, at) => checkParts(name, passed[at], viewsAt(node, context)));
       // The body for the context runs for no `new` that makes a prototype.
       for (const callable of new Set([callableAt(node, undefined), callableAt(node, isHeir ? undefined : context)]))
         if (callable) checkInputs(callable, self, passed);
     },
-    receiver(index: number, value: unknown, context?: Context): unknown {
+    receiver(index: number, value: unknown, context: Context | undefined, read: ReadPrivate): unknown {
       const node = nodes[index]!;
       const views = viewsAt(node, context);
       receivers.set(node, value);
       if (made.has(value as object)) met++;
-      for (const view of views) checkReceiver(node, value, view);
-      checkCallee(node, value, views);
+      for (const view of views) checkReceiver(node, value, view, read);
+      checkCallee(node, value, views, read);
       return value;
     },
     returned(index: number, value: unknown, context?: Context): unknown {
@@ -265,6 +307,12 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       }
       return value;
     },
+    /** What a declaration takes apart. */
+    apart(index: number, value: unknown, context?: Context): unknown {
+      const { name } = nodes[index] as ts.VariableDeclaration;
+      checkParts(name, value, viewsAt(nodes[index]!, context));
+      return value;
+    },
     constructing(index: number): void {
       running.push(nodes[index]!);
     },
@@ -277,7 +325,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (maker) {
         isDone.add(value);
         checkFields(value, maker, true);
-        for (const key of maker.keptKeys) keep(maker, `prototype.${key}`, (value as Record<string, unknown>)[key]);
+        for (const key of maker.kept.keys())
+          if (!isPrivate(key)) keep(maker, `prototype.${key}`, (value as Record<string, unknown>)[key]);
       }
       return value;
     },
@@ -286,27 +335,36 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const marks: Mark[] = [];
   /** Names the context that the code at `node` runs in, where it has one. */
   const contextAt = (node: ts.Node): string => {
-    const isIn = (fn: ts.Node): boolean => fn !== node && contextsOf(fn).length > 0;
+    // The variable of the context is one of the body, which code in a parameter does not see.
+    const isIn = (code: ts.Node): boolean =>
+      code !== node &&
+      contextsOf(code).length > 0 &&
+      isInside(node, (code as Partial<ts.FunctionLikeDeclaration>).body ?? code);
     const around = ts.findAncestor(node, isIn);
     return around ? `,${nameOf(around)}` : "";
   };
-  /** The variable for the context of the function. */
-  const nameOf = (fn: ts.Node): string => `__context${fn.pos}`;
-  const mark = (node: ts.Node, at: ts.Node, method: string, first = ""): void => {
+  /** The variable for the context of the function, or of the body of a loop. */
+  const nameOf = (code: ts.Node): string => `__context${code.pos}`;
+  const mark = (node: ts.Node, at: ts.Node, method: string, { first = "", last = "" } = {}): void => {
     let outer = at;
     while (ts.isAccessExpression(outer.parent) && outer.parent.expression === outer) outer = outer.parent;
     // `new f(…).C()` calls `f` with `new`; elsewhere a parenthesis could go on with the line above.
     const isInCallee = ts.isNewExpression(outer.parent) && outer.parent.expression === outer;
     const [before, after] = isInCallee ? ["(", ")"] : ["", ""];
     const open = `${before}__check.${method}(${nodes.length},(${first}`;
-    marks.push({ from: at.getStart(), to: at.end, open, close: `)${contextAt(node)})${after}` });
+    marks.push({ from: at.getStart(), to: at.end, open, close: `)${contextAt(node) || ",undefined"}${last})${after}` });
     nodes.push(node);
   };
   const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer)
+      mark(node, node.initializer, "apart");
     if (ts.isAccessExpression(node)) {
-      if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) mark(node, node.expression, "receiver");
+      const last = ts.isPrivateIdentifier((node as ts.PropertyAccessExpression).name ?? node)
+        ? `,(each)=>each.${keyOf(node)}`
+        : "";
+      if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) mark(node, node.expression, "receiver", { last });
     } else if (ts.isNewExpression(node))
-      mark(node, node, "constructed", `__check.constructing(${nodes.length}),${callingAt(node)}`);
+      mark(node, node, "constructed", { first: `__check.constructing(${nodes.length}),${callingAt(node)}` });
     else if (ts.isObjectLiteralExpression(node) && views.some(({ literals }) => literals.has(node)))
       mark(node, node, "literal");
     else if (
@@ -314,7 +372,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       !isSuperCall(node) &&
       (hasContext.has(node) || views.some(({ calls }) => calls.has(node)))
     )
-      mark(node, node, "returned", callingAt(node));
+      mark(node, node, "returned", { first: callingAt(node) });
     else if (isChecked(node)) {
       const directives = node.body!.statements.filter(
         (each) => ts.isExpressionStatement(each) && ts.isStringLiteral(each.expression),
@@ -329,9 +387,20 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (ts.isFunctionExpression(node) && contextAt(node))
         marks.push({ from: node.getStart(), to: node.end, open: "__check.made(", close: `${contextAt(node)})` });
     }
+    if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && turnsOf(node.statement).length > 0) {
+      const { statement } = node;
+      const [{ variable }] = turnsOf(statement) as [TurnContext];
+      const turn = `__check.turn(${nodes.length},${variable.name}${contextAt(node)})`;
+      const open = `{const ${nameOf(statement)}=${turn};`;
+      marks.push({ from: statement.getStart(), to: statement.end, open, close: "}" });
+      nodes.push(statement);
+    }
     if (ts.isClassLike(node)) {
       const at = node.members.pos;
-      marks.push({ from: at, to: at, open: `static{__check.defined(${nodes.length},this)}`, close: "" });
+      // The first field of an object: its other fields and a missing constructor work on it already.
+      const first = `#__first=__check.entered(${nodes.length},this,Object.getPrototypeOf(this).constructor,[]${contextAt(node)});`;
+      const open = `static{__check.defined(${nodes.length},this)}${classHeritage(node) ? "" : first}`;
+      marks.push({ from: at, to: at, open, close: "" });
       nodes.push(node);
     }
     ts.forEachChild(node, visit);
@@ -340,7 +409,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const hasContext = new Set<ts.Node>();
   const callingAt = (node: ts.Node): string => (hasContext.has(node) ? `__check.calling(${nodes.length}),` : "");
   const findContexts = (node: ts.Node): void => {
-    if (isChecked(node)) for (const { call } of contextsOf(node)) hasContext.add(call);
+    if (isChecked(node)) for (const { call } of callsOf(node)) hasContext.add(call);
     ts.forEachChild(node, findContexts);
   };
   findContexts(entryFile);
@@ -355,7 +424,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     thrown = error;
   }
   for (const [object, maker] of made) checkFields(object, maker, isDone.has(object));
-  const keptKeys = facts.constructors.reduce((sum, maker) => sum + maker.keptKeys.size, 0);
+  const keptKeys = facts.constructors.reduce((sum, maker) => sum + maker.kept.size, 0);
   const direct = [
     ...new Set(views.flatMap(({ calls }) => [...calls.keys()]).map(({ expression }) => expression.getText())),
   ].sort();

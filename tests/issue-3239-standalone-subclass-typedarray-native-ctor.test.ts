@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #3239 — native `class Sub extends <TypedArray | SharedArrayBuffer>` parent
@@ -87,7 +88,7 @@ describe("#3239 — TypedArray/SharedArrayBuffer subclass native ctor (standalon
       labels.filter((l) => l === "env::__new_Uint8Array"),
       "leaked env::__new_Uint8Array (WASI)",
     ).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     const ex = instance.exports as Record<string, () => number>;
     expect(ex.implicitParent!()).toBe(1);
   });

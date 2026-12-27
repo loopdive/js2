@@ -1,10 +1,11 @@
 ---
 id: 6696
 title: "standalone: string[].filter(cb) with a dynamic callback silently evaluates to null (the call is dropped)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-09-26
-updated: 2026-09-26
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -44,3 +45,7 @@ fallback that discards the call.
 Find where the native-string-element receiver + externref callback leaves
 `compileArrayMethodCall` (`src/codegen/array-methods.ts`) without a result and
 route it through `setupArrayCallback`'s dynamic-callback arm (#3015/#6690).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6696.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

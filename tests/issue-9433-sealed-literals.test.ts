@@ -209,6 +209,37 @@ describe("#9433 object literals as structs", { timeout: 120_000 }, () => {
       "function R(v, d) { this.value = v; this.done = d; } function it() { var n = 0, i = { next: function () { return new R(n, n++ > 2); } }, o = {}; o[Symbol.iterator] = function () { return i; }; return o; }",
       "(function () { var s = ''; for (var v of it()) s += v; return s; })()",
     ],
+    // (#9512, #9530) Literals beside classes with getters and private fields.
+    [
+      "a literal in a private field and in a getter",
+      "class C { #p; constructor(v) { this.#p = { a: v, b: 'b' }; } get pair() { return this.#p; } get sum() { return this.#p.a + this.pair.b; } } var c = new C(3), o = { a: c.sum, c: c };",
+      "[o.a, o.c.pair.a, o.c.pair.b, c.sum].join()",
+    ],
+    [
+      "one variable for a literal and an instance with a getter",
+      "class C { constructor(v) { this.b = v; } get a() { return this.b * 2; } } var s = ''; function f(o) { s += o.a + ':' + o.b + ' '; } f(new C(4)); f({ a: 1, b: 2 }); f(new C(5));",
+      "s",
+    ],
+    [
+      "functions that return a literal's or a getter's value to each other",
+      "class C { constructor(v) { this.v = v; } get next() { return this.v > 0 ? { a: new C(this.v - 1).v } : { a: 9 }; } } function g(c) { 'use strict'; return c.next; } var o = g(new C(1));",
+      "o.a + ' ' + g(new C(0)).a",
+    ],
+    [
+      "a getter of Object.prototype",
+      "Object.defineProperty(Object.prototype, 'z', { get: function () { return this.a; }, configurable: true }); var o = { a: 1 };",
+      "o.z",
+    ],
+    [
+      "a name of a private element as a key",
+      "class C { #a = 1; get v() { return this.#a; } } var o = { '#a': 5, a: 2 };",
+      "[o['#a'], o.a, new C().v].join()",
+    ],
+    [
+      "a class prototype under a literal",
+      "class C { constructor() { this.q = 1; } get w() { return this.a; } } var o = { __proto__: C.prototype, a: 7 };",
+      "[o.w, new C().w, o.a].join()",
+    ],
   ])("answers like node with %s", async (_, code, value = "o.a") => {
     const source = program(code, value);
     expect((await run(source)).answer).toBe(engineAnswerOf(source));

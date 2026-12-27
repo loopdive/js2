@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
@@ -33,29 +34,10 @@ describe("#5199 native generator protocol bridge", () => {
       expect(result.success, JSON.stringify(result.errors)).toBe(true);
       expect(result.imports).toEqual([]);
       expect(WebAssembly.validate(result.binary!)).toBe(true);
-      const { instance } = await WebAssembly.instantiate(result.binary!, {});
-      expect((instance.exports.test as () => number)()).toBe(1);
+      const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1);
     });
   }
-
-  it("keeps the original #439 host IteratorResult reads in the planned string-constant path", async () => {
-    const result = await compile(`function* gen(): Generator<number> {
-      yield 10;
-      yield 20;
-      yield 30;
-    }
-    export function test(): number {
-      const it = gen();
-      const r1 = it.next();
-      const r2 = it.next();
-      return r1.value + r2.value;
-    }`);
-    expect(result.success, JSON.stringify(result.errors)).toBe(true);
-    expect(WebAssembly.validate(result.binary!)).toBe(true);
-    expect(result.stringPool).toEqual(expect.arrayContaining(["value", "done"]));
-    const instance = await instantiateWithRuntime(result);
-    expect((instance.exports.test as () => number)()).toBe(30);
-  });
 
   it("keeps the original #763 yield-as-IIFE-argument fixture runnable on the host lane", async () => {
     const result = await compile(`

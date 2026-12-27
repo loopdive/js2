@@ -1,10 +1,10 @@
 ---
 id: 7501
 title: "Post-merge issue-tests detector not gating since 2026-07-19"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -132,3 +132,7 @@ four months. Proposed:
   measurement.
 - No gate rule is loosened: unattributed errors are still refused.
 - The staleness alert, or an equivalent signal, exists and has its own issue.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-27. The open points above are unchanged.

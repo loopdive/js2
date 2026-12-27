@@ -1,10 +1,11 @@
 ---
 id: 7184
 title: "Reads of a widened binding still use the initializer's checker type"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -76,3 +77,7 @@ These reads are still wrong (measured on PR #6954, both lanes, node as oracle;
   - Each row is right on 4/4 cells (standalone and gc, module and function).
   - The playground corpus stays byte-identical.
   - **Quality:** each call site is a one-line swap, and the logic lives beside the guard.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7184.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

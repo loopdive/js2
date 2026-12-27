@@ -4,18 +4,11 @@ import { finalizeInternalGcProgram, internalGcCarriers } from "../src/backend/wa
 import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.js";
 import { readIdentityComparison } from "../src/backend/wasmgc/program/receiver-paths.js";
 import { emitWat } from "../src/emit/wat.js";
+import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
 import type { ValType } from "../src/ir/types.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
-import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
-import {
-  createAnyStringType,
-  createHashedStringType,
-  createNativeStringType,
-  createStringDataType,
-} from "../src/runtime/wasmgc/values/string-layouts.js";
 import { buildBooleanBoxInitializer, buildBoxBooleanBody } from "../src/runtime/wasmgc/values/boolean-bodies.js";
-
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
@@ -164,8 +157,16 @@ it("keeps an internal thrown value on the GC heap through its matching catch", (
   expect(final.types[1]).toEqual({ kind: "func", params: [eq], results: [] });
   expect(read(final)).toBe(27);
 });
-it("preserves reference-bearing exports, tables, tags and import interfaces", () => {
-  for (const kind of ["global", "tag", "table"] as const) {
+it("projects an exported global with the others", () => {
+  const m = example();
+  m.exports.push({ name: "view", desc: { kind: "global", index: 0 } });
+  expect(m.globals[0]!.type).toEqual(ext);
+  const projected = internalGcCarriers(m);
+  expect(projected.globals[0]!.type).toEqual(any);
+  expect(projectClosedEqref(projected).globals[0]!.type).toEqual(eq);
+});
+it("preserves reference-bearing tables, tags, functions and import interfaces", () => {
+  for (const kind of ["tag", "table"] as const) {
     const m = example();
     if (kind === "tag") {
       m.types.push({ kind: "func", params: [ext], results: [] });
@@ -287,10 +288,11 @@ it("retains potentially observable type collisions and closed-world boundary exc
   m.elements.push({ tableIdx: 0, offset: [{ op: "i32.const", value: 0 }], funcIndices: [1] });
   expect(projectClosedEqref(m)).toBe(m);
   m.tables.length = m.elements.length = 0;
-  m.exports.push({ name: "hostValue", desc: { kind: "global", index: 0 } });
+  m.exports.push({ name: "accept", desc: { kind: "func", index: 1 } });
   expect(projectClosedEqref(m)).toBe(m);
   m.exports.pop();
   m.functions[0]!.body.unshift({ op: "value.null" }, { op: "value.to_object" }, { op: "drop" });
+  forgetCode();
   expect(projectClosedEqref(m)).toBe(m);
 });
 
@@ -470,81 +472,3 @@ it("uses native String equality for an immutable literal without coercing the le
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary));
   expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
 });
-
-it.each(["ref", "ref_null"] as const)(
-  "partially evaluates only directly initialized immutable native string literals (%s)",
-  (kind) => {
-    const m = example();
-    const layout = {
-      nativeStrDataTypeIdx: 1,
-      anyStrTypeIdx: 2,
-      nativeStrTypeIdx: 3,
-      hashedStrTypeIdx: 4,
-      consStrTypeIdx: -1,
-      utf8StrDataTypeIdx: -1,
-      utf8StrTypeIdx: -1,
-    };
-    const string = { kind: "ref_null", typeIdx: layout.anyStrTypeIdx } as const;
-    const init = buildNativeWtf16LiteralInitializer(layout, "ab");
-    const native = createNativeStringType(layout);
-    const hashed = createHashedStringType(layout);
-    if (native.kind !== "struct" || hashed.kind !== "struct") throw new Error("expected native string structs");
-    for (const type of [native, hashed]) {
-      type.fields[2] = { ...type.fields[2]!, type: { kind, typeIdx: layout.nativeStrDataTypeIdx } };
-    }
-    m.types.push(
-      createStringDataType(),
-      createAnyStringType(),
-      native,
-      hashed,
-      { kind: "func", params: [ext, ext], results: [i32] },
-      { kind: "func", params: [string, string], results: [i32] },
-    );
-    m.globals.push(
-      { name: "literal", type: string, mutable: false, init },
-      { name: "mutable", type: string, mutable: true, init },
-      { name: "alias", type: string, mutable: false, init: [{ op: "global.get", index: 1 }] },
-    );
-    const strict = m.functions.length;
-    const equals = strict + 1;
-    const compare = strict + 2;
-    m.functions.push(
-      { name: "strict", typeIdx: 5, exported: false, locals: [], body: [{ op: "i32.const", value: 0 }] },
-      { name: "equals", typeIdx: 6, exported: false, locals: [], body: [{ op: "i32.const", value: 0 }] },
-      {
-        name: "compare",
-        typeIdx: 0,
-        exported: false,
-        locals: [],
-        body: [
-          ...[1, 2, 3].flatMap((global): NeutralInstr[] => [
-            { op: "global.get", index: 1 },
-            { op: "value.from_object" },
-            { op: "global.get", index: global },
-            { op: "value.from_object" },
-            { op: "call", funcIdx: strict },
-            { op: "drop" },
-          ]),
-          { op: "i32.const", value: 0 },
-        ],
-      },
-    );
-    m.literalStringEquality = {
-      strictEq: strict,
-      equals,
-      string: layout.anyStrTypeIdx,
-      hashedString: layout.hashedStrTypeIdx,
-    };
-
-    const projected = internalGcCarriers(m);
-    const helper = projected.functions.findIndex((fn) => fn.name === "__strict_eq_string_literal");
-    expect(helper).toBeGreaterThanOrEqual(0);
-    expect(projected.functions[compare]!.body.filter((op) => op.op === "call").map((op) => op.funcIdx)).toEqual([
-      helper,
-      strict,
-      strict,
-    ]);
-    expect(projected.functions[compare]!.body).toContainEqual({ op: "i32.const", value: 2 });
-    expect(read(projected)).toBe(-42);
-  },
-);

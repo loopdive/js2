@@ -1,10 +1,10 @@
 ---
 id: 3525
 title: "IR-only R5: whole-program single- and multi-source Prepared ownership"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-07-21
-updated: 2026-10-07
+updated: 2026-12-25
 assignee: ttraenkler/codex
 branch: codex/3525-m1a3-same-spelling-callables
 priority: critical
@@ -7142,3 +7142,7 @@ Proof records: root review scratch `pr6554-main-refresh/2ac-impact-plan.json` SH
 ## 2026-10-07 renewed cross-machine coordination
 
 A fresh canonical shared-register read at 03:14 UTC verified all eleven current finite claims at `24705037f322a3ec348da2f23f893a6e08d09f2c`. This session retains integration and publication ownership for ready PR6554, published head `7c3ce0007c4ee828f9b80847fb21201f7934c629`; the isolated e24 refresh remains uncommitted and unqualified. The other machine's claim owner or branch has been requested. Available chats did not identify that session, so no unknown session was messaged, no foreign claim was changed and no competing package was dispatched. The handoff requires distinct machine assignees, disjoint file ownership, exact dependency commits and canonical claim verification before editing. Existing prepared source-map/allocation packages and the public legacy compiler remain preserved.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-19. The open points above are unchanged.

@@ -7,12 +7,16 @@ import { TYPED_ARRAY_NAMES, VALUE_BRIDGE_PREFIX as B, VALUE_KIND as K } from "./
 
 export type ParamType = "any" | "number" | "string" | "boolean" | "void" | "Map<any, any>" | "Set<any>";
 
+/** What a helper that returns a value makes: a primitive or an object that nobody has seen; absent, any value. */
+export type Made = "primitive" | "object";
+
 /** Writes one exported helper of the bridge. */
 export type HelperWriter = (
   name: string,
   params: Readonly<Record<string, ParamType>>,
   result: string,
   body: string,
+  made?: Made,
 ) => string;
 
 /** What the bridge is written for: the entry's language, and which names the program's source mentions. */
@@ -106,17 +110,23 @@ export function valueHelpers(target: PreludeTarget): string {
 }
 
 function kindHelper({ helper }: PreludeTarget, instanceKinds: readonly { kind: number; test: string }[]): string {
-  return helper(
-    "kind",
-    { v: "any" },
-    "number",
-    `if (v === undefined) return ${K.undefined}; if (v === null) return ${K.null}; const t = typeof v; ` +
-      `if (t === "number") return ${K.number}; if (t === "string") return ${K.string}; ` +
-      `if (t === "boolean") return ${K.boolean}; if (t === "bigint") return ${K.bigint}; ` +
-      `if (t === "function") return ${K.function}; if (t === "symbol") return ${K.symbol}; ` +
-      `if (Array.isArray(v)) return ${K.array}; ` +
-      instanceKinds.map(({ kind, test }) => `if (${test}) return ${kind}; `).join("") +
-      `return ${K.object};`,
+  const plain = `const ${B}plain = Object.prototype;\n`;
+  return (
+    plain +
+    helper(
+      "kind",
+      { v: "any" },
+      "number",
+      `if (v === undefined) return ${K.undefined}; if (v === null) return ${K.null}; const t = typeof v; ` +
+        `if (t === "number") return ${K.number}; if (t === "string") return ${K.string}; ` +
+        `if (t === "boolean") return ${K.boolean}; if (t === "bigint") return ${K.bigint}; ` +
+        `if (t === "function") return ${K.function}; if (t === "symbol") return ${K.symbol}; ` +
+        // Most are plain objects: they should not pay for the search that each of the other questions is.
+        `if (Object.getPrototypeOf(v) === ${B}plain) return ${K.object}; ` +
+        `if (Array.isArray(v)) return ${K.array}; ` +
+        instanceKinds.map(({ kind, test }) => `if (${test}) return ${kind}; `).join("") +
+        `return ${K.object};`,
+    )
   );
 }
 
@@ -129,13 +139,13 @@ function primitiveHelpers({ helper, annotation, names }: PreludeTarget): string 
     "string",
     `if (typeof v !== "string") throw new TypeError("Expected a string"); return v;`,
   );
-  text += helper("from_undefined", {}, "any", "return undefined;");
-  text += helper("from_null", {}, "any", "return null;");
+  text += helper("from_undefined", {}, "any", "return undefined;", "primitive");
+  text += helper("from_null", {}, "any", "return null;", "primitive");
   // Through a variable: a JavaScript function that returns a number returns it raw, whatever its JSDoc says.
-  text += helper("from_number", { n: "number" }, "any", `${B}box = n; return ${B}box;`);
-  text += helper("from_boolean", { n: "number" }, "any", `${B}box = n !== 0; return ${B}box;`);
+  text += helper("from_number", { n: "number" }, "any", `${B}box = n; return ${B}box;`, "primitive");
+  text += helper("from_boolean", { n: "number" }, "any", `${B}box = n !== 0; return ${B}box;`, "primitive");
   if (names(/\bBigInt\b|\bbigint\b|\b\d+n\b/)) {
-    text += helper("bigint", {}, "any", `return BigInt(${B}text);`);
+    text += helper("bigint", {}, "any", `return BigInt(${B}text);`, "primitive");
   }
   return text;
 }
@@ -149,9 +159,9 @@ function recordHelpers({ helper, annotation }: PreludeTarget): string {
   text += helper("at", { v: "any", i: "number" }, "any", "return v[i];");
   text += helper("keys", { v: "any" }, "any", "return Object.keys(v);");
   text += helper("get", { v: "any", k: "any" }, "any", "return v[k];");
-  text += helper("array", {}, "any", `const a${annotation("any[]")} = []; return a;`);
+  text += helper("array", {}, "any", `const a${annotation("any[]")} = []; return a;`, "object");
   text += helper("push", { a: "any", v: "any" }, "void", "a.push(v);");
-  text += helper("object", {}, "any", `const o${annotation("any")} = {}; return o;`);
+  text += helper("object", {}, "any", `const o${annotation("any")} = {}; return o;`, "object");
   text += helper("set", { o: "any", k: "any", v: "any" }, "void", "o[k] = v;");
   return text;
 }
@@ -159,7 +169,7 @@ function recordHelpers({ helper, annotation }: PreludeTarget): string {
 function builtinHelpers({ helper, annotation, names }: PreludeTarget, kinds: ReadonlySet<number>): string {
   let text = "";
   if (kinds.has(K.map)) {
-    text += helper("map", {}, "any", "return new Map();");
+    text += helper("map", {}, "any", "return new Map();", "object");
     text += helper("map_set", { m: "Map<any, any>", k: "any", v: "any" }, "void", "m.set(k, v);");
     text += helper(
       "map_entries",
@@ -169,7 +179,7 @@ function builtinHelpers({ helper, annotation, names }: PreludeTarget, kinds: Rea
     );
   }
   if (kinds.has(K.set)) {
-    text += helper("new_set", {}, "any", "return new Set();");
+    text += helper("new_set", {}, "any", "return new Set();", "object");
     text += helper("set_add", { s: "Set<any>", v: "any" }, "void", "s.add(v);");
     text += helper(
       "set_values",
@@ -179,7 +189,7 @@ function builtinHelpers({ helper, annotation, names }: PreludeTarget, kinds: Rea
     );
   }
   if (kinds.has(K.date)) {
-    text += helper("date", { t: "number" }, "any", "return new Date(t);");
+    text += helper("date", { t: "number" }, "any", "return new Date(t);", "object");
     text += helper("date_time", { d: "any" }, "number", "return d.getTime();");
   }
   // A program that only writes literals does without the compiler for patterns that a new RegExp needs.
@@ -204,7 +214,7 @@ function typedArrayHelpers({ helper }: PreludeTarget, typedArrays: readonly stri
   let text = "";
   for (const name of typedArrays) {
     const element = name.startsWith("Big") ? "any" : "number";
-    text += helper(`new_${name}`, { n: "number" }, "any", `return new ${name}(n);`);
+    text += helper(`new_${name}`, { n: "number" }, "any", `return new ${name}(n);`, "object");
     text += helper(`put_${name}`, { a: "any", i: "number", v: element }, "void", "a[i] = v;");
   }
   return text;

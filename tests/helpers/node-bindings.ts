@@ -3,6 +3,7 @@
  * js2's bindings for Node's modules in the Node that runs the tests: a program without Node's own files, whose event
  * loop goes on only where a test says so (`settle`).
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import buffer from "node:buffer";
 import fs from "node:fs";
 
@@ -18,11 +19,17 @@ export class UVException extends Error {
 
 export function nodeBindings() {
   const completions: (() => void)[] = [];
+  const completer =
+    (inFrame = AsyncLocalStorage.snapshot()) =>
+    (completion: () => void) =>
+      completions.push(() => inFrame(completion));
   const activeHandles = new Set<unknown>();
   const loaded: Record<string, any> = {
     constants: { fs: fs.constants },
     timers: {
-      complete: (completion: () => void) => completions.push(completion),
+      completer: () => completer(),
+      complete: (completion: () => void) => completer()(completion),
+      completeForSystem: completer(),
       getLibuvNow: () => Date.now(),
       setHandleActive: (handle: unknown, isActive: boolean) =>
         isActive ? activeHandles.add(handle) : activeHandles.delete(handle),

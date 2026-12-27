@@ -30,16 +30,10 @@ const options = {
   allowJs: true,
 } as Test262CompileOptions;
 
-/** (#9226) The rewritten call asks for the callee, which a write of `globalThis.eval` alone does not give a home. */
-const noCallee = (owner: string) => `ir/from-ast: identifier "eval" is not in scope in ${owner}`;
 const INVARIANT = "certified global eval lost an owning predicate";
-const refusal = (owner: string) => `ir/from-ast: eval statement has no eval provider in ${owner}`;
 const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has no exact AST-site plan in ${owner}`;
-// (#7354 F2) A call through the catch binding: no function value in the program, so always the TypeError.
-const DYNAMIC_CALL =
-  "dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic";
 const EARLY_READ = "script var 'eval' binds the global's existing eval, which this path does not read through it";
-/** The call lowers as a call of the binding: the program compiles with no literal eval source. */
+/** The call lowers as a call of the binding, (#9577) a run-time abort without a function value: the program compiles with no literal eval source. */
 const COMPILES = Symbol("compiles");
 
 /**
@@ -64,21 +58,17 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     expect(await gaps('var s = "1";\neval(s);')).toEqual([]);
   });
 
-  // The rebinding rows call from a function: a top-level site would add a source, and then a script `var` has no
-  // home until #7363 A3, so the compile would stop at the `var` first.
   it.each([
-    // Not lexical: what the global binding holds when the call runs is slice 2's question.
-    ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
+    // Not lexical: the call asks what the global object holds when it runs (#9812).
+    [
+      "a write through globalThis",
+      'function f() { return eval("1"); }\nglobalThis.eval = function (x) { return "own" + x; };\nvar out = f();',
+    ],
     [
       "a computed source beside such a write",
-      "function f(s) { eval(s); }\nglobalThis.eval = f;",
-      "f__closure_0__closure_1",
+      'function f(s) { return eval(s); }\nglobalThis.eval = (x) => "own" + x;\nvar out = f("1") + f("2");',
     ],
-    // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
-    // call of f, which reads `this` through the eval.
-  ])("refuses %s", async (_label, source, owner) => {
-    expect(await gaps(source)).toEqual([noCallee(owner)]);
-  });
+  ])("runs %s", (_label, source) => agreesWithNode(source));
 
   // (#8958) Nothing writes `eval`, so the caller holds the text.
   it.each([
@@ -105,13 +95,13 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', EARLY_READ],
     // (#7672) Such a `var` binds nothing, but the call is still taken for one of it.
     ["a top-level var without a value", 'var eval;\neval("1");', ordinaryCall("<module-init>")],
-    ["a var hoisted out of a block", 'eval("1");\nif (true) { var eval = 1; }', ordinaryCall("<module-init>")],
+    ["a var hoisted out of a block", 'eval("1");\nif (true) { var eval = 1; }', EARLY_READ],
     ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', ordinaryCall("f")],
-    ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', ordinaryCall("<module-init>")],
-    ["an array pattern var", 'eval("1");\nvar [eval] = [1];', ordinaryCall("<module-init>")],
-    ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', ordinaryCall("<module-init>")],
+    ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', EARLY_READ],
+    ["an array pattern var", 'eval("1");\nvar [eval] = [1];', EARLY_READ],
+    ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', COMPILES],
     ["a hoisted local function", 'function f() { eval("1"); function eval(v) { return v; } }', COMPILES],
-    ["a hoisted local var", 'function f() { eval("1"); var eval = 1; }', DYNAMIC_CALL],
+    ["a hoisted local var", 'function f() { eval("1"); var eval = 1; }', COMPILES],
     ["a block function, for its function", 'function f() { eval("1"); { function eval() {} } }', COMPILES],
     // (#7372) A script-level Annex B block function named after a built-in global refuses the program by name first.
     [
@@ -122,16 +112,12 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a parameter", 'function f(eval) { eval("1"); }\nf(1);', COMPILES],
     ["a destructured parameter", 'function f({ eval }) { eval("1"); }\nf({ eval: 1 });', COMPILES],
     ["a default-valued parameter", 'function f(eval = 1) { eval("1"); }\nf();', COMPILES],
-    ["a catch binding", 'try { throw 1; } catch (eval) { eval("1"); }', DYNAMIC_CALL],
-    ["a destructured catch binding", 'try { throw 1; } catch ({ eval }) { eval("1"); }', DYNAMIC_CALL],
-    ["a block let", '{ let eval = 1; eval("1"); }', DYNAMIC_CALL],
-    ["a block const", '{ const eval = 1; eval("1"); }', DYNAMIC_CALL],
-    ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', DYNAMIC_CALL],
-    [
-      "a switch let",
-      'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }',
-      `dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic`,
-    ],
+    ["a catch binding", 'try { throw 1; } catch (eval) { eval("1"); }', COMPILES],
+    ["a destructured catch binding", 'try { throw 1; } catch ({ eval }) { eval("1"); }', COMPILES],
+    ["a block let", '{ let eval = 1; eval("1"); }', COMPILES],
+    ["a block const", '{ const eval = 1; eval("1"); }', COMPILES],
+    ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', COMPILES],
+    ["a switch let", 'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }', COMPILES],
   ])("does not take %s for the global eval", async (_label, source, gap) => {
     if (gap !== COMPILES) return expect(await gaps(source)).toEqual([gap]);
     const result = await compile(source, options, undefined, "refuse");
@@ -146,10 +132,7 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
 
   // `class eval` is a SyntaxError (class code is strict), which the front end reports before any lowering.
   it("stops a class named eval at its early error", async () => {
-    expect(await gaps('{ class eval {} eval("1"); }')).toEqual([
-      "Value of type 'typeof eval' is not callable. Did you mean to include 'new'?",
-      "Binding 'eval' in strict mode is not allowed",
-    ]);
+    expect(await gaps('{ class eval {} eval("1"); }')).toEqual(["Binding 'eval' in strict mode is not allowed"]);
   });
 });
 

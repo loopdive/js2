@@ -1,10 +1,11 @@
 ---
 id: 7919
 title: "Prepared IR path: an assignment to an undeclared name is a property of the global object (#7372 slice 3)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/claude-es5-ir
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -78,3 +79,7 @@ Acceptance:
 ## Result
 
 See the PR description for the measured ES5 delta (local IR standalone runs of base and branch).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `af2031856c` (2026-12-08).

@@ -1,10 +1,11 @@
 ---
 id: 7261
 title: "IR: a dynamic method call `o.f()` on an object-literal method traps in an IR body"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -85,3 +86,7 @@ The bodies that main already claims, listed above, still trap.
   on gc, standalone and wasi, IR-claimed or not.
 - Typed corpus byte-identical.
 - Afterwards, #7258's `callsDynamicMethod` withdrawal can be removed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7261.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with `8f73907612` (2026-11-06).

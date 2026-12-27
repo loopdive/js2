@@ -1,10 +1,10 @@
 ---
 id: 4554
 title: "A declared address domain for the linear lane: ptr/size/handle instead of literal i32, so handles stop riding as f64 and memory64 stays reachable"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-08-17
-updated: 2026-08-17
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -124,3 +124,7 @@ cannot miscompile — and that guard should be reused rather than reinvented.
 - [ ] Tier 2: switching the address model to i64 changes the emitted types with
       no other source edit — the property that makes this "prepared" rather
       than "hard-coded differently".
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-17. The open points above are unchanged.

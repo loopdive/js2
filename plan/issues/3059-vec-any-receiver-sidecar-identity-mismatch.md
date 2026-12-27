@@ -1,10 +1,11 @@
 ---
 id: 3059
 title: "codegen: concrete-vec any-receiver — dynamic property-write and dynamic method-call box the receiver with different host identities (sidecar prop lost); breaks aliased-function-property idiom (~19+ slice/toString test262)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-07-06
-updated: 2026-07-06
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 model: fable
@@ -124,3 +125,7 @@ fable`.
    method returns `"[object Array]"`.
 4. No regression in the any-receiver native method-call path (`arr.push`,
    `arr.map`, Map/Set iteration, #2836 acorn arrow params).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3059.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the test262 file it names passes in the standalone baseline of 2026-12-25.

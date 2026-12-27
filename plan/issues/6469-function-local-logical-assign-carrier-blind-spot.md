@@ -1,10 +1,11 @@
 ---
 id: 6469
 title: "function-local `var x = 0; x ||= obj` — the mixed-assignment carrier indexes only `=`, so logical assignments never widen the slot"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-13
-updated: 2026-09-13
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -75,3 +76,7 @@ initializer shape alone. #6434's module fix admits a `void 0` initializer as a
 widening *candidate* and still leaves a never-rebound `void 0` on its i32 slot;
 the same split is what keeps the change from costing representation on hot
 numeric locals.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6469.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

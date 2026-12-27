@@ -1,10 +1,10 @@
 ---
 id: 3954
 title: "Name the IR's ambient ECMAScript assumptions: factor the JS value model behind a tag-domain seam"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-01
-updated: 2026-08-17
+updated: 2026-12-25
 assignee: "ttraenkler/claude-js-ir-generalization"
 priority: high
 horizon: l
@@ -699,3 +699,7 @@ linked one); `__getattribute__` + descriptor protocol vs JS property lookup on
   already-neutral half of the pipeline.
 - `docs/architecture/codegen-axes.md` — the two existing orthogonal axes this
   adds a third to.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-21. The open points above are unchanged.

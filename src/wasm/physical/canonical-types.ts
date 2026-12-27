@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../model/instructions.js";
 import type { TypeDef } from "../model/module-records.js";
-import { indexPhysicalTypes, planPhysicalTypeSection } from "./type-layout.js";
+import { indexPhysicalTypes, type PhysicalTypeEntry, planPhysicalTypeSection, supertypeOf } from "./type-layout.js";
 
 /**
  * Intern physical rec groups structurally. A reference within the group is relative to its start;
@@ -23,7 +23,7 @@ export function canonicalTypes(
       type.kind === "ref" || type.kind === "ref_null" ? [type.kind, ref(type.typeIdx)] : type.kind;
     const members = table.entries.slice(start, end + 1).map(({ definition: d }, member) => {
       const t = d.kind === "sub" ? d.type : d;
-      const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : null;
+      const parent = supertypeOf(d);
       const final = d.kind === "sub" ? d.final : d.kind === "struct" && d.superTypeIdx !== undefined ? !!d.final : true;
       const shape =
         t.kind === "func"
@@ -39,4 +39,18 @@ export function canonicalTypes(
     ids.push(...canonical);
   }
   return ids;
+}
+
+/** The indices of `root`, of its subtypes, and of the types `canonical` ({@link canonicalTypes}) does not tell from them. */
+export function subtypesOf(
+  entries: readonly PhysicalTypeEntry[],
+  canonical: readonly number[],
+  root: number,
+): ReadonlySet<number> {
+  const ids = new Set([canonical[root]!]);
+  for (const { typeIndex, definition } of entries) {
+    const parent = supertypeOf(definition);
+    if (parent != null && parent >= 0 && ids.has(canonical[parent]!)) ids.add(canonical[typeIndex]!);
+  }
+  return new Set(entries.flatMap(({ typeIndex }) => (ids.has(canonical[typeIndex]!) ? [typeIndex] : [])));
 }

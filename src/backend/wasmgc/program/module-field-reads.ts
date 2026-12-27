@@ -2,6 +2,7 @@
 
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { callersOf, holding } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -9,6 +10,8 @@ import type { createReceiverLayoutBodies, NativeReceiverSlots } from "./receiver
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { ModuleFieldStorage } from "./module-field-storage.js";
 import { specializeModuleSwitches } from "./module-field-switch.js";
+
+const writesGlobals = holding("global.set");
 
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -31,7 +34,7 @@ function moduleOwner(ops: NeutralInstr[], i: number): number | undefined {
   if (save?.op === "local.set" && save.index === base.index && source?.op === "global.get") return source.index;
 }
 
-/** One live descriptor per (private global, literal), shared across all callers. Run
+/** One live descriptor per (variable's global, literal), shared across all callers. Run
  * after compact lowering so the binder can test for lazy storage without exposing it.
  * The receiver pass already checked descriptor identity and all structural writers. */
 export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralInstr>>(
@@ -44,12 +47,13 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
   publishStorage?: (plan: ModuleFieldStorage) => void,
 ): M {
   if (mod.imports.length) return mod;
-  const external = new Set(mod.exports.flatMap((e) => (e.desc.kind === "global" ? [e.desc.index] : [])));
   const roots = new Map<number, Root>();
   const sites = new WeakMap<NeutralInstr[], Map<number, Root>>();
   const affected = new Set<number>();
   const writes = new Map<number, Set<number>>();
+  const readsFields = callersOf(mod, [fused]);
   for (const [index, fn] of mod.functions.entries()) {
+    if (!readsFields(fn.body) && !writesGlobals(fn.body)) continue;
     const seen = new WeakSet<NeutralInstr[]>();
     function scan(ops: NeutralInstr[]) {
       if (seen.has(ops)) return;
@@ -66,7 +70,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
         if (key?.op !== "global.get" || ops[i - 1]?.op !== "i32.const") continue;
         if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) continue;
         const owner = moduleOwner(ops, i - 3);
-        if (owner === undefined || external.has(owner) || !mod.globals[owner]?.mutable) continue;
+        if (owner === undefined || !mod.globals[owner]?.mutable) continue;
         let root = roots.get(owner);
         if (!root) roots.set(owner, (root = { reads: 0, keys: new Map(), start: 0 }));
         root.reads++;
@@ -137,7 +141,17 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
     if (reads || writes) functions[index] = { ...fn, body, locals };
   }
   const complete = { ...mod, globals: [...mod.globals, fields.vector], functions: [...functions, fields.bind] };
-  publishStorage?.({ vector, length, sentinel: bodies.sentinel, binder: bind });
+  publishStorage?.({
+    vector,
+    length,
+    sentinel: bodies.sentinel,
+    binder: bind,
+    object: slots.object,
+    propMap: slots.propMap,
+    propEntry: slots.propEntry,
+    hashedString: slots.hashedString,
+    fields: [...roots.values()].flatMap((root) => [...root.keys.keys()].map((key) => ({ key }))),
+  });
   return identity === undefined
     ? complete
     : specializeModuleSwitches(complete, slots, vector, length, bind, identity, affected, children);

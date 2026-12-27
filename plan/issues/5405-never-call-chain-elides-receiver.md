@@ -1,7 +1,9 @@
 ---
 id: 5405
 title: "codegen (BOTH lanes): a property read on the result of a `never`-returning call ELIDES the whole receiver expression — `(new C).m().p` never runs `C`'s constructor, so its throw is silently lost and the read answers a non-`undefined` placeholder"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: high
 horizon: m
@@ -93,3 +95,7 @@ control cannot continue past it.
 - `Temporal.Now.timeZoneId()` raises the shim's `RangeError` in a standalone
   build of the polyfill (measured in #5383 as `no-throw` today).
 - No change to any module that has no `never`-returning member call: byte A/B.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5405.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

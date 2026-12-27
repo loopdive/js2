@@ -31,11 +31,32 @@
       "bytes": 11175
     },
     {
+      "path": "pinned-input/calendarPreferenceData.json",
+      "sourcePath": "cldr-json/cldr-core/supplemental/calendarPreferenceData.json",
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-core/supplemental/calendarPreferenceData.json",
+      "sha256": "62ff01888eaadc48876b3b02fe0305229cfdc1015d308962da7c44e34b6f12fe",
+      "bytes": 5369
+    },
+    {
       "path": "pinned-input/likelySubtags.json",
       "sourcePath": "cldr-json/cldr-core/supplemental/likelySubtags.json",
       "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-core/supplemental/likelySubtags.json",
       "sha256": "38345946ad457213fb39e9645ab50f36b61681bf674b2eef2979a3b58d04afc8",
       "bytes": 220093
+    },
+    {
+      "path": "pinned-input/scriptMetadata.json",
+      "sourcePath": "cldr-json/cldr-core/scriptMetadata.json",
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-core/scriptMetadata.json",
+      "sha256": "9160c07c87f58495f57076c88231f63c1c062672991822671c9e99697b5e5cda",
+      "bytes": 62446
+    },
+    {
+      "path": "pinned-input/timeData.json",
+      "sourcePath": "cldr-json/cldr-core/supplemental/timeData.json",
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-core/supplemental/timeData.json",
+      "sha256": "2962960c14e40ffb09526e33832fe60ff932ba1b41a01f4964c601c2274ac61d",
+      "bytes": 22206
     },
     {
       "path": "pinned-input/transform-destination.json",
@@ -106,6 +127,13 @@
       "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-bcp47/bcp47/variant.json",
       "sha256": "d7c128971823aabd0f204349175302608f028e360161f74bfddc25d8e2db2497",
       "bytes": 1513
+    },
+    {
+      "path": "pinned-input/weekData.json",
+      "sourcePath": "cldr-json/cldr-core/supplemental/weekData.json",
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-core/supplemental/weekData.json",
+      "sha256": "b28ea2cedf6da29e9b93d7492e0f0a8a6852fe49f7990c58f9fc57531bf7c6b3",
+      "bytes": 11204
     }
   ]
 }

@@ -15,6 +15,7 @@
 // assertion below is meaningless unless that precondition holds, so it is
 // asserted rather than assumed. Without it a fixture that never reaches the
 // carrier would pass on unpatched main and prove nothing.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -25,8 +26,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success).toBe(true);
   // Host-free: a standalone verdict may never depend on a JS-host import (#2961).
   expect(result.imports ?? []).toHaveLength(0);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => number>;
   exports.__module_init?.();
   return exports.test!();
 }

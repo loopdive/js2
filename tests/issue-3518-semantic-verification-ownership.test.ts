@@ -5,8 +5,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as oldBindings from "../src/ir/callable-bindings.js";
 import * as bindings from "../src/ir/core/callable-bindings.js";
-import * as oldEffects from "../src/ir/effects.js";
 import * as effects from "../src/ir/analysis/effects.js";
+import { checkForged } from "./helpers/forged-schedule.js";
 import * as oldIntrinsics from "../src/ir/intrinsics.js";
 import * as catalog from "../src/ir/core/intrinsics.js";
 import * as intrinsic from "../src/ir/analysis/intrinsics.js";
@@ -102,29 +102,8 @@ describe("canonical export identities and complete catalogs", () => {
   it.each(Object.keys(bindings) as (keyof typeof bindings)[])("forwards callable %s without a wrapper", (name) => {
     expect(oldBindings[name]).toBe(bindings[name]);
   });
-  it("keeps the callable export denominator, provenance and compatibility names", () => {
-    expect(Object.keys(bindings)).toHaveLength(12);
-    expect(Object.keys(oldBindings).sort()).toEqual(Object.keys(bindings).sort());
-    const left = bindings.irUnitFuncRef({ unitId: owner, name: "left" });
-    const right = bindings.irUnitFuncRef({ unitId: owner, name: "right" });
-    expect(bindings.sameIrCallableBinding(left.binding, right.binding)).toBe(true);
-    expect(Object.isFrozen(left)).toBe(true);
-    expect(Object.isFrozen(left.binding)).toBe(true);
-    const plain = bindings.irImportFuncRef("env", "f");
-    const capability = bindings.irCapabilityImportFuncRef("env", "f", "cap", "provider");
-    expect(bindings.sameIrCallableBinding(plain.binding, capability.binding)).toBe(false);
-    expect(() => bindings.irImportFuncRef("", "f")).toThrow("import module must be a non-empty string");
-    expect(() =>
-      Reflect.apply(bindings.irCallableBindingKey, undefined, [
-        { kind: "import", module: "env", field: "f", capabilityId: "cap" },
-      ]),
-    ).toThrow("callable import capability and provider provenance must be paired");
-  });
-  // (#8117) The facades export three functions and one table more than this counts.
-  it.fails("forwards all five effect functions and every intrinsic signature/catalog object", () => {
-    expect(Object.keys(oldEffects)).toHaveLength(5);
-    for (const name of Object.keys(oldEffects) as (keyof typeof oldEffects)[])
-      expect(oldEffects[name]).toBe(effects[name]);
+  // (#8117) The facade exports one table more than this counts.
+  it.fails("forwards every intrinsic signature/catalog object", () => {
     for (const name of Object.keys(catalog) as (keyof typeof catalog)[])
       expect(oldIntrinsics[name]).toBe(catalog[name]);
     expect(oldIntrinsics.IntrinsicEffectEvidence).toBe(intrinsic.IntrinsicEffectEvidence);
@@ -153,8 +132,6 @@ describe("canonical export identities and complete catalogs", () => {
       "verifyIrAsyncPlan",
       "assertIrAsyncPlan",
       "createIrAsyncPlan",
-      "serializeIrAsyncPlan",
-      "hashIrAsyncPlan",
     ] as const;
     expect(Object.keys(asyncPlan).sort()).toEqual([...names].sort());
     for (const name of names) expect(oldAsync[name], name).toBe(asyncPlan[name]);
@@ -176,8 +153,8 @@ describe("semantic diagnostics and shared effect authority", () => {
     expect(effects.effectsOf(readSlot, cache)).toBe(readEffect);
     expect(effects.effectsArePure(readEffect)).toBe(false);
     expect(effects.effectsConflict(readEffect, effects.effectsOf(writeSlot))).toBe(true);
-    expect(effects.verifyEmissionSchedule([readSlot, writeSlot], [0, 1], [false, false], () => [])).toEqual([]);
-    expect(effects.verifyEmissionSchedule([readSlot, writeSlot], [1, 0], [true, false], () => [])).toEqual([
+    expect(checkForged([readSlot, writeSlot], [0, 1])).toEqual([]);
+    expect(checkForged([readSlot, writeSlot], [1, 0])).toEqual([
       {
         defIndex: 0,
         pastIndex: 1,
@@ -259,33 +236,6 @@ describe("semantic diagnostics and shared effect authority", () => {
 });
 
 describe("nonempty async plan preservation", () => {
-  it("preserves suspension/spill/handler data, canonical ordering, deep freeze and exact old serialization/hash", () => {
-    const input = plan();
-    expect(input.states).toHaveLength(3);
-    expect(input.spills).toHaveLength(1);
-    expect(input.handlers).toHaveLength(1);
-    expect(input.states.flatMap((state) => state.body)).toHaveLength(1);
-    expect(asyncPlan.verifyIrAsyncPlan(input)).toEqual([]);
-    expect(asyncPlan.irAsyncPlanNeedsNumberBridge(input)).toBe(true);
-    const reversed = {
-      ...input,
-      values: [...input.values].reverse(),
-      states: [...input.states].reverse(),
-      runtimeIntents: [...input.runtimeIntents].reverse(),
-    };
-    const canonical = asyncPlan.createIrAsyncPlan(reversed);
-    expect(canonical).not.toBe(input);
-    expect(Object.getPrototypeOf(canonical)).toBeNull();
-    expect(Object.isFrozen(canonical.states[1]!.body[0])).toBe(true);
-    expect(canonical.states.map((state) => state.id)).toEqual([0, 1, 2]);
-    expect(asyncPlan.serializeIrAsyncPlan(reversed)).toBe(oldAsync.serializeIrAsyncPlan(input));
-    expect(asyncPlan.hashIrAsyncPlan(reversed)).toBe(oldAsync.hashIrAsyncPlan(input));
-    expect(asyncPlan.hashIrAsyncPlan(reversed)).toMatch(/^ir-async-plan:v1:[0-9a-f]{16}$/);
-    expect(asyncPlan.serializeIrAsyncPlan(canonical)).toBe(asyncPlan.serializeIrAsyncPlan(input));
-    expect(asyncPlan.hashIrAsyncPlan({ ...input, ownerUnitId: identity.unit(1) })).not.toBe(
-      asyncPlan.hashIrAsyncPlan(input),
-    );
-  });
   it("retains exact missing-spill and liveness diagnostics", () => {
     const missing = { ...plan(), spills: [] };
     expect(asyncPlan.verifyIrAsyncPlan(missing)).toEqual([
@@ -440,7 +390,6 @@ it("actually compiles legacy/core types, wider runtime features and located nega
       'import * as Catalog from "../src/ir/core/intrinsics.js";',
       'import * as Intrinsic from "../src/ir/analysis/intrinsics.js";',
       'import * as Effects from "../src/ir/analysis/effects.js";',
-      'import * as OldEffects from "../src/ir/effects.js";',
       'import * as Bindings from "../src/ir/core/callable-bindings.js";',
       'import * as OldBindings from "../src/ir/callable-bindings.js";',
     ].join("\n") + "\n";
@@ -457,11 +406,9 @@ it("actually compiles legacy/core types, wider runtime features and located nega
   pairs.push(
     ["Runtime.IntrinsicDefinition", "Core.IntrinsicDefinition<Runtime.RuntimeFeature>"],
     ["Legacy.IntrinsicDefinition", "Runtime.IntrinsicDefinition"],
-    ["OldEffects.IrEffects", "Effects.IrEffects"],
-    ["OldEffects.EmissionScheduleViolation", "Effects.EmissionScheduleViolation"],
     ["typeof Legacy.IntrinsicEffectEvidence", "typeof Intrinsic.IntrinsicEffectEvidence"],
   );
-  expect(pairs).toHaveLength(15);
+  expect(pairs).toHaveLength(13);
   const equalities = pairs.map(
     ([left, right], index) => "const identity" + index + ": Equal<" + left + ", " + right + "> = true;",
   );
@@ -477,9 +424,8 @@ it("actually compiles legacy/core types, wider runtime features and located nega
       "const oldTable: typeof Legacy.INTRINSIC_DEFINITIONS = runtimeTable;",
       "const bindingApi: typeof OldBindings = Bindings;",
       "const reverseBindingApi: typeof Bindings = OldBindings;",
-      "const effectApi: typeof OldEffects = Effects;",
       "const effectVerifier: typeof Legacy.verifyIntrinsicUse = Intrinsic.verifyIntrinsicUse;",
-      "void [coreWide, oldTable, bindingApi, reverseBindingApi, effectApi, effectVerifier];",
+      "void [coreWide, oldTable, bindingApi, reverseBindingApi, effectVerifier];",
     ].join("\n");
   const negatives = [
     {
@@ -534,7 +480,6 @@ it("actually compiles legacy/core types, wider runtime features and located nega
     "src/ir/core/callable-bindings.ts",
     "src/ir/runtime/contracts/intrinsics.ts",
     "src/ir/intrinsics.ts",
-    "src/ir/effects.ts",
     "src/ir/callable-bindings.ts",
   ])
     expect(report.loadedFiles).toContain(resolve(root, path));

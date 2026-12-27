@@ -10,14 +10,23 @@ import {
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { builtinOwnData } from "./builtin-own-data.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { FunctionObjectSlots } from "./pending-function-objects.js";
+import type { LiteralTableSlots } from "./literal-tables.js";
 
 export interface BuiltinSingletonReadSlots {
+  readonly ownData?: { readonly get: number | undefined; readonly object: number };
+  readonly literals?: LiteralTableSlots;
   readonly state: number;
   readonly initialize: number;
   readonly getters: ReadonlyMap<number, number>;
+  /** (#9471) Where the program holds source function objects: what makes them. */
+  readonly functionObjects?: FunctionObjectSlots;
 }
 interface Sites extends BuiltinSingletonReadSlots {
   readonly program: ReadonlySet<number>;
@@ -73,9 +82,10 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage<Neutra
   if (!slots || original.imports.length || !slots.getters.size) return;
   const { state: realmState } = slots;
   const sourceCalls = new WeakSet<NeutralInstr>();
+  const readsOriginal = callersOf(original, slots.getters);
   for (const index of slots.program) {
     const fn = original.functions[index];
-    if (!fn) continue;
+    if (!fn || !readsOriginal(fn.body)) continue;
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "call" && slots.getters.has(physicalFunctionIndex(original, op.funcIdx))) sourceCalls.add(op);
     });
@@ -121,13 +131,18 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage<Neutra
       readers.set(getter, { load: body.slice(4), blockType: { kind: "val", type: result } });
     }
     if (!readers.size) return mod;
+    const ownData = builtinOwnData(mod, types, slots);
+    const reads = callersOf(mod, readers);
     let changed = false;
     const functions = mod.functions.map((fn, index) => {
       const originalSource = slots.program.has(index);
       const signature = types[fn.typeIdx]?.definition;
-      if (signature?.kind !== "func") return fn;
+      if (signature?.kind !== "func" || !reads(fn.body)) return fn;
       const local = signature.params.length + fn.locals.length;
-      let shared = false;
+      const extra: LocalDef[] = [];
+      const allocate = (slot: LocalDef) => local + extra.push(slot) - 1;
+      const inline = originalSource && ownData?.(allocate);
+      let shared: number | undefined;
       let count = 0;
       const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
       function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
@@ -137,7 +152,8 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage<Neutra
         let priorCheck: number | undefined;
         const out: NeutralInstr[] = [];
         memo.set(ops, out);
-        for (const [at, op] of ops.entries()) {
+        for (let at = 0; at < ops.length; at++) {
+          const op = ops[at]!;
           const reader =
             op.op === "call" && (originalSource || sourceCalls.has(op))
               ? readers.get(physicalFunctionIndex(mod, op.funcIdx))
@@ -146,20 +162,28 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage<Neutra
             count++;
             if (knownReady) {
               out.push(...reader.load);
-              continue;
-            }
-            if (priorCheck !== undefined) {
-              if (priorCheck >= 0) out.splice(priorCheck, 0, tee(local));
-              shared = true;
-              priorCheck = -1;
-              out.push(get(local));
             } else {
-              out.push(globalGet(realmState), n(BUILTIN_REALM_INITIALIZED), { op: "i32.eq" });
-              priorCheck = out.length;
+              if (priorCheck !== undefined) {
+                shared ??= allocate({ name: "builtinRealmReady", type: i32 });
+                if (priorCheck >= 0) out.splice(priorCheck, 0, tee(shared));
+                priorCheck = -1;
+                out.push(get(shared));
+              } else {
+                out.push(globalGet(realmState), n(BUILTIN_REALM_INITIALIZED), { op: "i32.eq" });
+                priorCheck = out.length;
+              }
+              // A false cached result only takes the original getter. It cannot
+              // claim readiness after reentry or if only part of bootstrap ran.
+              out.push({ op: "if", blockType: reader.blockType, then: reader.load, else: [op] });
             }
-            // A false cached result only takes the original getter. It cannot
-            // claim readiness after reentry or if only part of bootstrap ran.
-            out.push({ op: "if", blockType: reader.blockType, then: reader.load, else: [op] });
+            const site = inline && inline(ops, at, reader.load[0]!);
+            if (site) {
+              out.push(...site.body);
+              at = site.end;
+              // The original Get can call user code on a miss.
+              knownReady = false;
+              priorCheck = undefined;
+            }
           } else {
             if (!straightLine.has(op.op)) {
               knownReady =
@@ -177,7 +201,7 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage<Neutra
       const body = rewrite(fn.body);
       if (!count) return fn;
       changed = true;
-      return { ...fn, body, locals: shared ? [...fn.locals, { name: "builtinRealmReady", type: i32 }] : fn.locals };
+      return { ...fn, body, locals: extra.length ? [...fn.locals, ...extra] : fn.locals };
     });
     return changed ? { ...mod, functions } : mod;
   };

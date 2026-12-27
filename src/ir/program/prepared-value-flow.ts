@@ -3,10 +3,10 @@ import { dominanceOf } from "../analysis/dominance.js";
 import { preparedReturnedArguments } from "../analysis/prepared-call-effects.js";
 import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import {
-  forEachInstrDeep,
-  forEachNestedBuffer,
+  asBlockId,
   type IrBlockId,
   type IrBranch,
   type IrFunction,
@@ -14,10 +14,25 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../core/nodes.js";
+import { isPlainCarrier } from "../core/node-questions.js";
 import type { IrType } from "../core/types.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { Part } from "../packed/fixed-parts.js";
+import { operation } from "../packed/operations.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { readingOf } from "../packed/reading.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
-import { carrierKindOf, KIND_ORDER, typeofCanAnswer, type CarrierKind } from "./dynamic-value-kinds.js";
+import {
+  admittedKinds,
+  carrierKindOf,
+  KIND_ORDER,
+  madeFunctionKinds,
+  madeObjectKinds,
+  typeofCanAnswer,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { typeofComparisons } from "./typeof-comparisons.js";
 
@@ -53,11 +68,15 @@ function forEachBranch(
 
 function kindGraph(admitted: Kinds) {
   const known = new Map<number, Fact>();
+  /** What holds of a value by its type alone, where nothing else is known of it. */
+  const typed = new Map<number, Fact>();
   const joins = new Set<number>();
   const outgoing = new Map<number, Flow>();
   const unknown: Fact = { kinds: admitted };
+  const factOf = (value: number): Fact => known.get(value) ?? typed.get(value) ?? unknown;
   return {
     seed: (value: number, fact: Fact) => known.set(value, fact),
+    seedType: (value: number, fact: Fact) => typed.set(value, fact),
     seedUnknown: (value: number) => known.set(value, unknown),
     join: (value: number) => joins.add(value),
     edge(source: number, target: number, accepts?: KindFilter) {
@@ -70,7 +89,7 @@ function kindGraph(admitted: Kinds) {
       const pending = new Set([...outgoing.keys()].filter((value) => !joins.has(value) || known.has(value)));
       for (const value of pending) {
         pending.delete(value);
-        const source = known.get(value) ?? unknown;
+        const source = factOf(value);
         for (let flow = outgoing.get(value); flow; flow = flow.next) {
           const { target, accepts } = flow;
           const incoming = accepts ? source.kinds.filter(accepts) : source.kinds;
@@ -104,7 +123,7 @@ function kindGraph(admitted: Kinds) {
       return (offset: number): KnownKinds => {
         const learned = new Map<IrValueId, Kinds>();
         return {
-          kindsOf: (value) => learned.get(value) ?? known.get(offset + value)?.kinds ?? admitted,
+          kindsOf: (value) => learned.get(value) ?? factOf(offset + value).kinds,
           learn: (value, kinds) => learned.set(value, kinds),
           boundsOf: (value) => (learned.has(value) ? undefined : known.get(offset + value)?.bounds),
         };
@@ -128,6 +147,8 @@ interface FlowBody {
   readonly types: ValueTypes;
   readonly definitions: Definitions;
   readonly comparisons?: Comparisons;
+  /** The facts of the values made as an ordinary object and as a function. */
+  readonly made?: { readonly object: Fact; readonly function: Fact };
   /** Value `v` of the body is the graph node `offset + v`. */
   readonly offset: number;
   /** The node that joins what the body returns. */
@@ -178,10 +199,12 @@ function aliasSlotReads(
   reaching: ReadonlyMap<IrValueId, SlotDef>,
   aliases: PreparedFlow["aliases"],
 ): void {
-  const pending = fn.blocks.map((block) => block.instrs);
-  for (const buffer of pending) {
+  const packed = readingOf(fn);
+  const pending = [...packed.blockFirst.subarray(0, packed.blockCount)];
+  for (const first of pending) {
     const writes = new Set<IrInstr>();
-    for (const op of buffer) {
+    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
+      const op = packed.sources[instr]!;
       if (op.kind === "slot.write") writes.add(op);
       if (op.kind === "slot.read") {
         const def = reaching.get(op.result!);
@@ -195,7 +218,7 @@ function aliasSlotReads(
         )
           aliases.set(op.result!, def.write.value);
       }
-      forEachNestedBuffer(op, (child) => pending.push(child));
+      packed.forEachBuffer(instr, (nested) => pending.push(nested));
     }
   }
 }
@@ -225,7 +248,7 @@ function slotNodes(graph: KindGraph, offset: number, fresh: () => number) {
 }
 
 /** What the definition alone says about a value. */
-function definedFact({ types, definitions, prepared }: FlowBody, i: IrInstr): Fact | undefined {
+function definedFact({ types, definitions, prepared, made }: FlowBody, i: IrInstr): Fact | undefined {
   if (prepared) return preparedValueFact(i, definitions);
   const projected = functionValueOperand(i);
   const kind =
@@ -238,6 +261,7 @@ function definedFact({ types, definitions, prepared }: FlowBody, i: IrInstr): Fa
           : i.kind === "dyn.undefined"
             ? "undefined"
             : undefined;
+  if (kind === "object" || kind === "function") return made?.[kind];
   if (kind && kind !== "dynamic") return onlyKind[kind];
 }
 
@@ -300,22 +324,23 @@ function addKindFlow(graph: KindGraph, body: FlowBody): void {
   const { fn, types, offset, returned } = body;
   const edges = bodyEdges(graph, body);
   const results = forwardedResults(graph, body, edges);
+  if (body.prepared)
+    for (const [value, type] of types) if (type.kind === "string") graph.seedType(offset + value, onlyKind.string);
   const returnValue = (value: IrValueId | null | undefined) => {
     if (returned === undefined) return;
     if (value === null || value === undefined || !edges.carrier(types.get(value))) graph.seedUnknown(returned);
     else edges.connect(value, returned);
   };
-  for (const block of fn.blocks) {
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        const fact = definedFact(body, i);
-        if (fact && i.result !== null) graph.seed(offset + i.result, fact);
-        if (i.kind === "early.return") returnValue(i.value);
-        if (i.kind === "raw.wasm" && returned !== undefined) graph.seedUnknown(returned);
-        if (!fn.asyncPlan) results.visit(i);
-      });
-    if (block.terminator.kind === "return") returnValue(block.terminator.values[0]);
+  const packed = readingOf(fn);
+  for (const instr of packed.inOrder()) {
+    const i = packed.sources[instr]!;
+    const fact = definedFact(body, i);
+    if (fact && i.result !== null) graph.seed(offset + i.result, fact);
+    if (i.kind === "early.return") returnValue(i.value);
+    if (i.kind === "raw.wasm" && returned !== undefined) graph.seedUnknown(returned);
+    if (!fn.asyncPlan) results.visit(i);
   }
+  for (const { terminator } of fn.blocks) if (terminator.kind === "return") returnValue(terminator.values[0]);
   results.finish();
   if (!fn.asyncPlan && fn.blocks.length > 1) addBlockArguments(graph, body, edges);
 }
@@ -331,26 +356,18 @@ export function knownKinds(
   fn: IrFunction,
   types: ValueTypes,
   definitions: Definitions,
-  admitted: Kinds,
+  program: LegalizationProgram,
   comparisons?: Comparisons,
 ): KnownKinds {
-  const graph = kindGraph(admitted);
-  addKindFlow(graph, { fn, types, definitions, comparisons, offset: 0 });
+  const graph = kindGraph(admittedKinds(program));
+  const made = { object: { kinds: madeObjectKinds(program) }, function: { kinds: madeFunctionKinds(program) } };
+  // (#9722) `typeof` says nothing of the kind where a function may answer "undefined".
+  const telling = program.objects.emulatesUndefined ? undefined : comparisons;
+  addKindFlow(graph, { fn, types, definitions, comparisons: telling, made, offset: 0 });
   return graph.solve()(0);
 }
 
-export function valueDefinitions(fn: IrFunction): Map<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  for (const block of fn.blocks)
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        if (i.result !== null && i.result !== undefined) definitions.set(i.result, i);
-      });
-  return definitions;
-}
-
-export const preparedCarrier = (type: IrType | null | undefined) =>
-  type?.kind === "val" && type.val.kind === "externref" && !type.typeRef;
+export const preparedCarrier = isPlainCarrier;
 
 export const preparedTagTests: ReadonlyMap<IntrinsicId, CarrierKind> = new Map([
   ["js.value.is_boolean", "boolean"],
@@ -367,7 +384,7 @@ export function preparedTagProbe(i: IrInstr): { value: IrValueId; tag: CarrierKi
   if (tag !== undefined) return { value: i.args[0]!, tag };
 }
 
-interface PreparedPath {
+export interface PreparedPath {
   branch(condition: IrValueId, taken: boolean): PreparedPath;
   kindsOf(value: IrValueId): Kinds;
   truthOf(value: IrValueId): boolean | undefined;
@@ -379,6 +396,14 @@ type Equality = { left: IrValueId; right: IrValueId; equal: boolean };
 type PathState = { values: Map<IrValueId, PathFact>; equals: Map<string, Equality> };
 const emptyPath = (): PathState => ({ values: new Map(), equals: new Map() });
 const copyPath = ({ values, equals }: PathState): PathState => ({ values: new Map(values), equals: new Map(equals) });
+/** A function with one of these goes on in the middle of a block, or in no way that its edges show. */
+const ENTERED_OTHERWISE: ReadonlySet<number> = new Set([
+  operation("try"),
+  operation("raw.wasm"),
+  operation("await"),
+  operation("gen.yield"),
+  operation("gen.yieldStar"),
+]);
 const pairKey = (a: IrValueId, b: IrValueId) => (a < b ? a + "/" + b : b + "/" + a);
 const maxPathFacts = 64;
 type Literal = { kind: CarrierKind; value: null | undefined | boolean | number | string };
@@ -572,17 +597,11 @@ function joinPath(path: PathState, other: PathState): PathState {
 }
 
 /** Whether every way into a block is an edge of the block graph. */
-function entersOnlyByEdges(fn: IrFunction, definitions: Definitions): boolean {
-  if (fn.asyncPlan || fn.funcKind === "async" || fn.funcKind === "generator") return false;
-  for (const op of definitions.values())
-    if (op.kind === "await" || op.kind === "gen.yield" || op.kind === "gen.yieldStar") return false;
-  let opaque = false;
-  for (const block of fn.blocks)
-    for (const op of block.instrs)
-      forEachInstrDeep(op, (i) => {
-        if (i.kind === "try" || i.kind === "raw.wasm") opaque = true;
-      });
-  return !opaque;
+function entersOnlyByEdges(packed: PackedFunction): boolean {
+  const { asyncPlan, funcKind } = packed.fn;
+  if (asyncPlan || funcKind === "async" || funcKind === "generator") return false;
+  for (const instr of packed.inOrder()) if (ENTERED_OTHERWISE.has(packed.operationOf(instr))) return false;
+  return true;
 }
 
 /** The targets of edges that go back in `rpo`. This cut includes every cycle. */
@@ -599,7 +618,7 @@ function backedgeTargets(fn: IrFunction, rpo: readonly number[]): ReadonlySet<Ir
 // A path fact describes an evaluated SSA snapshot. Effects can change fields
 // or future reads, but cannot change that value or strict equality on it.
 function preparedPath(
-  fn: IrFunction,
+  packed: PackedFunction,
   facts: KnownKinds,
   types: ValueTypes,
   definitions: Definitions,
@@ -612,8 +631,9 @@ function preparedPath(
     branch: (condition, taken) => scope(refinePath(reader, definitions, path, condition, taken)),
     strictEqual: (left, right) => strictEqualOn(reader, path, left, right),
   });
+  const { fn } = packed;
   const initial = scope(emptyPath());
-  if (fn.blocks.length < 2 || !entersOnlyByEdges(fn, definitions)) return () => initial;
+  if (fn.blocks.length < 2 || !entersOnlyByEdges(packed)) return () => initial;
   const { rpo } = dominanceOf(fn);
   const cut = backedgeTargets(fn, rpo);
   const incoming = new Map<IrBlockId, PathState>();
@@ -656,10 +676,12 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
   }
 }
 
-interface PreparedValues extends KnownKinds {
+export interface PreparedValues extends KnownKinds {
+  readonly definitions: Definitions;
   readonly fn: IrFunction;
   readonly types: ValueTypes;
-  readonly path: ReturnType<typeof preparedPath>;
+  /** What is known on the way to each block of `packed`, which is the function as it was. */
+  readonly pathsOf: (packed: PackedFunction) => ReturnType<typeof preparedPath>;
 }
 
 /** Solve kinds and bounds on the legalized Prepared IR. Only nominal unit references
@@ -695,12 +717,70 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
   };
   for (const { fn, offset, returned, aliases } of bodies) {
     const prepared = { directReturn, aliases, fresh: () => next++ };
-    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: valueDefinitions(fn), offset, returned, prepared });
+    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: definitionsOf(fn), offset, returned, prepared });
   }
   const lookup = graph.solve();
   return bodies.map(({ fn, offset, aliases }) => {
     const facts = lookup(offset);
     const types = irValueTypes(fn);
-    return visit({ fn, types, ...facts, path: preparedPath(fn, facts, types, valueDefinitions(fn), aliases) });
+    const definitions = definitionsOf(fn);
+    return visit({
+      fn,
+      types,
+      definitions,
+      ...facts,
+      pathsOf: (packed) => preparedPath(packed, facts, types, definitions, aliases),
+    });
   });
+}
+
+/**
+ * Puts something else in the place of `instr`: adds that to `out` and answers yes. A no keeps the instruction. `scope`
+ * knows the kinds as they are on the way there. It is asked before the buffers in an instruction, and not for branches.
+ */
+export type ReplaceOnPath = (instr: number, scope: PreparedPath, out: BufferWriter) => boolean;
+
+/** Changes `packed`, the function of `values`, in place, and answers whether `replace` replaced anything. */
+export function rewriteByPath(values: PreparedValues, packed: PackedFunction, replace: ReplaceOnPath): boolean {
+  const pathTo = values.pathsOf(packed);
+  const rewriting = new PathRewriting(packed, replace);
+  for (let block = 0; block < packed.blockCount; block++) {
+    const first = rewriting.buffer(packed.blockFirst[block]!, pathTo(asBlockId(block)));
+    packed.blockFirst[block] = first;
+  }
+  return rewriting.changed;
+}
+
+class PathRewriting {
+  changed = false;
+
+  constructor(
+    private readonly packed: PackedFunction,
+    private readonly replace: ReplaceOnPath,
+  ) {}
+
+  /** Answers the first instruction of the buffer afterwards. */
+  buffer(first: number, scope: PreparedPath): number {
+    const { packed } = this;
+    const out = new BufferWriter(packed);
+    for (let instr = first; instr !== NONE; ) {
+      const following = packed.next[instr]!;
+      if (packed.flagsOf(instr) & Part.isBranch) {
+        const condition = packed.operandOf(instr, 0);
+        for (const arm of [0, 1])
+          if (packed.bufferOf(instr, arm) !== NONE) this.#nested(instr, arm, scope.branch(condition, arm === 0));
+        out.add(instr);
+      } else if (this.replace(instr, scope, out)) this.changed = true;
+      else {
+        for (let place = 0; place < packed.bufferCount[instr]!; place++) this.#nested(instr, place, scope);
+        out.add(instr);
+      }
+      instr = following;
+    }
+    return out.first;
+  }
+
+  #nested(instr: number, place: number, scope: PreparedPath): void {
+    this.packed.setBuffer(instr, place, this.buffer(this.packed.bufferOf(instr, place), scope));
+  }
 }

@@ -1,10 +1,11 @@
 ---
 id: 7940
 title: "WASI/standalone: JSON.stringify writes an undefined-valued property as `null` instead of omitting it"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -52,3 +53,7 @@ cannot tell it from `null`, so the serializer sees `null`. #6734 lists
 
 - `{x: undefined}`, `{x: undefined, y: 1}` and a class with an undefined field
   stringify like node on wasi and standalone.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7940.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

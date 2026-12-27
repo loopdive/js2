@@ -1,10 +1,11 @@
 ---
 id: 5307
 title: "Standalone: an array-like hole reaching a string-typed element position traps `illegal cast` instead of throwing"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-03
-updated: 2026-09-03
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -70,3 +71,7 @@ compile time.
   path; its round-3 report is where this row is recorded.
 - #5296 — sibling "one representation, two meanings" defect in
   `__to_primitive`, filed the same day.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5307.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

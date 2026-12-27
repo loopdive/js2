@@ -130,7 +130,7 @@ r.push(mixed.round({ largestUnit: "year", relativeTo: end }).toString(), mixed.r
 r.push(mixed.total({ unit: "day", relativeTo: end }), mixed.total({ unit: "month", relativeTo: end }), Span.from("-P1Y").total({ unit: "week", relativeTo: leap }), Span.from({ hours: 36 }).total({ unit: "day", relativeTo: { year: 2019, month: 1, day: 1 } }));
 r.push(Span.compare("P1M", "P30D", { relativeTo: end }), Span.compare("P1M", "P30D", { relativeTo: leap }), Span.compare("P12M", "P1Y", { relativeTo: end }), attempt(() => Span.compare("P1M", "P30D")));
 r.push(attempt(() => Span.compare("P1M", "P30D", { relativeTo: "2019-01-31T00:00Z" })), Span.compare("P1M", "P30D", { relativeTo: { year: 2019, month: 2, day: 31 } }), attempt(() => Span.compare("P1D", "P1D", { relativeTo: 5 })));
-// a calendar without arithmetic, and the order of the checks in a difference
+// another calendar, and the order of the checks in a difference
 var refused = 0;
 var fields = ["era", "eraYear", "year", "month", "monthCode", "day", "dayOfWeek", "dayOfYear", "weekOfYear", "yearOfWeek", "daysInWeek", "daysInMonth", "daysInYear", "monthsInYear", "inLeapYear"];
 for (var i = 0; i < fields.length; i++) if (attempt(() => gregorian[fields[i]]) === "RangeError") refused++;
@@ -139,7 +139,7 @@ r.push(attempt(() => leap.until(leap.withCalendar("gregory"))), attempt(() => le
 r.push(Span.compare({ days: 1 }, { hours: 23 }, { relativeTo: gregorian }), attempt(() => Span.compare({ weeks: 1 }, { hours: 23 }, { relativeTo: gregorian })));
 var out = r.join();`;
 
-/** The js-temporal polyfill 0.5.1 gives the same, but it knows the calendar gregory and writes toLocaleString its own way. */
+/** The js-temporal polyfill 0.5.1 gives the same, but writes toLocaleString its own way. */
 const ANSWER =
   "2024-02-29,2019-01-31,RangeError,RangeError,TypeError,2023-02-28,RangeError,TypeError,RangeError," +
   "RangeError,2024-02-29,RangeError,2024-02-29,iso8601,2024,2,M02,29,4,60,,,7,29,366,12,true,false,53,2020," +
@@ -147,8 +147,8 @@ const ANSWER =
   "2025-02-28,RangeError,2019-03-08,2019-12-31,RangeError,2024-02-01,2023-12-29,TypeError,TypeError,1,-1," +
   "true,false,TypeError,P1855D,P5Y29D,-P265W,P60M28D,P61M,-P5Y3W,RangeError,RangeError,PT0S,0,2024-02-29," +
   "TypeError,2024-02-29,P1Y4M1DT6H,P1Y4M,RangeError,487.25,16.041666666666668,-52.285714285714285,1.5,-1," +
-  "-1,0,RangeError,RangeError,-1,TypeError,15,RangeError,RangeError,RangeError,PT0S,RangeError," +
-  "RangeError,RangeError,2024-02-29,1,RangeError";
+  "-1,0,RangeError,RangeError,-1,TypeError,0,2024-05-01[u-ca=gregory],2024-05-07[u-ca=gregory],P1D,PT0S,RangeError," +
+  "RangeError,RangeError,2024-02-29,1,1";
 
 describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {

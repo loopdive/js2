@@ -16,32 +16,25 @@
 //   7. taggedUnions: reports unsupported unions as non-fatal errors.
 
 import { describe, expect, it } from "vitest";
-
 import {
   asAllocSiteId,
-  asAsyncStateId,
   asBlockId,
   asValueId,
-  createDerivedIrUnitId,
   irDynamic,
-  irIntrinsicFuncRef,
-  irUnitFuncRef,
   irVal,
-  lowerIrFunctionToWasm,
-  verifyIrFunction,
   type IrFunction,
   type IrInstr,
-  type IrLowerResolver,
   type IrType,
-  type IrUnionLowering,
   type IrValueId,
-} from "../../src/ir/index.js";
+} from "../../src/ir/nodes.js";
+import { asAsyncStateId } from "../../src/ir/async-plan.js";
+import { createDerivedIrUnitId } from "../../src/ir/identity.js";
+import { irIntrinsicFuncRef, irUnitFuncRef } from "../../src/ir/callable-bindings.js";
+import { verifyIrFunction } from "../../src/ir/verify.js";
 import { createIrCountedStringAppendSiteId } from "../../src/ir/strings/counted-string-append-provenance.js";
 import { monomorphize } from "../../src/ir/passes/monomorphize.js";
-import { runTaggedUnions, taggedUnions } from "../../src/ir/passes/tagged-unions.js";
-import { UnionStructRegistry } from "../../src/legacy/ir-bridge/tagged-union-types.js";
+import { runTaggedUnions } from "../../src/ir/passes/tagged-unions.js";
 import { IR_STRING_REPEAT_FN } from "../../src/ir/string-runtime.js";
-import type { StructTypeDef, ValType } from "../../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("ir/phase3c");
@@ -521,14 +514,6 @@ describe("#1167c — monomorphize (unit)", () => {
 // ---------------------------------------------------------------------------
 
 describe("#1167c — taggedUnions (unit)", () => {
-  it("returns the module unchanged when nothing to rewrite", () => {
-    const fn = makeIdentity("id", F64);
-    const mod = { functions: [fn] };
-    expect(taggedUnions(mod)).toBe(mod);
-    const { errors } = runTaggedUnions(mod);
-    expect(errors).toEqual([]);
-  });
-
   it("accepts box-to-dynamic without consulting the tagged-union registry", () => {
     const dynamicType = irDynamic();
     const fn: IrFunction = {
@@ -584,76 +569,6 @@ describe("#1167c — taggedUnions (unit)", () => {
     const { errors } = runTaggedUnions({ functions: [fn] });
     expect(errors).toHaveLength(1);
     expect(errors[0]!.message).toMatch(/union or dynamic/);
-  });
-
-  it("a value typed union<f64, i32> lowers via `$union_*` struct ops, not __box_number", () => {
-    // Hand-build an IrFunction whose param is `union<f64, i32>`. Its body
-    // emits a `tag.test` over the param and returns the i32 tag-test result.
-    // We run taggedUnions (no-op in V1), then lower with a registry-backed
-    // resolver, then inspect the emitted Wasm ops for `struct.get`/`i32.eq`
-    // and the absence of any `call` to an externref boxing helper.
-    // #1926 — union members are IrTypes (wrapped via irVal).
-    const unionType = { kind: "union" as const, members: [irVal({ kind: "f64" }), irVal({ kind: "i32" })] };
-    const paramId = asValueId(0);
-    const testResult = asValueId(1);
-    const fn: IrFunction = {
-      ...irIdentities.next("discriminate"),
-      params: [{ value: paramId, type: unionType, name: "v" }],
-      resultTypes: [I32],
-      blocks: [
-        {
-          id: asBlockId(0),
-          blockArgs: [],
-          blockArgTypes: [],
-          instrs: [
-            {
-              kind: "tag.test",
-              value: paramId,
-              tag: { kind: "f64" },
-              result: testResult,
-              resultType: I32,
-            },
-          ],
-          terminator: { kind: "return", values: [testResult] },
-        },
-      ],
-      exported: true,
-      valueCount: 2,
-    };
-
-    const mod = { functions: [fn] };
-    // taggedUnions is identity in V1.
-    expect(taggedUnions(mod)).toBe(mod);
-
-    // Build the registry-backed resolver + lower the function.
-    const pushed: StructTypeDef[] = [];
-    const registry = new UnionStructRegistry({
-      push(def) {
-        pushed.push(def);
-        return pushed.length - 1;
-      },
-    });
-    const resolver: IrLowerResolver = {
-      resolveFunc: () => 0,
-      resolveGlobal: () => 0,
-      resolveType: () => 0,
-      internFuncType: () => 0,
-      resolveUnion(members: readonly ValType[]): IrUnionLowering | null {
-        return registry.resolve(members);
-      },
-    };
-    const { func } = lowerIrFunctionToWasm(fn, resolver);
-
-    // Registry emitted exactly one `$union_f64_i32` struct type.
-    expect(pushed).toHaveLength(1);
-    expect(pushed[0]!.name).toBe("$union_f64_i32");
-
-    // Body contains struct.get + i32.const + i32.eq — the tag.test pattern —
-    // and no `call` op (no __box_number / __unbox_number import roundtrip).
-    const ops = func.body.map((op) => op.op);
-    expect(ops).toContain("struct.get");
-    expect(ops).toContain("i32.eq");
-    expect(ops).not.toContain("call");
   });
 
   it("flags an unsupported union (externref member) as a pass error", () => {

@@ -1,10 +1,11 @@
 ---
 id: 4219
 title: "standalone `for…in` over a STRUCT-TYPED receiver enumerates nothing, and host `Object.keys` under-reports — the two cells #3920 left"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-08
-updated: 2026-08-08
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -154,3 +155,7 @@ receiver onto the dynamic `__object_keys_forin` path PR #4219 armed.
       explicitly rather than assuming the whitelist covers it.
 - [ ] Cell 2 (host `Object.keys`) either fixed or split out with its own repro.
 - [ ] No standalone test262 regression.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4219.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

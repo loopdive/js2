@@ -1,10 +1,11 @@
 ---
 id: 4582
 title: "STANDALONE: `Object(true).valueOf()` works — until the module also mentions `Boolean.prototype`, which switches it onto the refusing reflective glue"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -92,3 +93,7 @@ next attempt needs that this one did not have:
 
 Until a body is proven to return the right value, the refusal is the better
 behaviour: it is loud, catchable, and cannot be mistaken for a correct answer.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4582.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with `2019f85c81` (2026-08-21).

@@ -1,51 +1,43 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // ---------------------------------------------------------------------------
-// The five-part backend contract — v1 FREEZE (#3029-S1 / #3029-S4).
+// The backend contract — v1 FREEZE (#3029-S1 / #3029-S4).
 //
 // Normative companion: docs/architecture/target-architecture.md ("The backend
 // contract") and src/ir/backend/README.md (ownership + operand-order rules).
 //
 // A backend — WasmGC, linear, bytecode, or a future MLIR/Cranelift lowering —
-// is exactly FIVE declared parts, all consulted through the interfaces in
+// is these declared parts, all consulted through the interfaces in
 // this file, none through imports of another backend's internals:
 //
 //   1. TypeConverter        IR type        → backend value slots
-//   2. BackendLegality      IR function    → "is this legal for me?"
-//   3. BackendEmitter<Sink> IR instruction → terminal backend ops on a sink
-//   4. LayoutResolver       IR shape       → memoized layout handles
-//   5. ModuleAssembler      module records → index identity + final layout
+//   2. BackendEmitter<Sink> IR instruction → terminal backend ops on a sink
+//   3. LayoutResolver       IR shape       → memoized layout handles
+//   4. ModuleAssembler      module records → index identity + final layout
 //
 // WHAT "FREEZE" MEANS (and does not mean)
 // ---------------------------------------
 // This file freezes the SHAPE of the seam, not its completeness:
-//   - Methods may be ADDED to any of the five interfaces (additive change,
+//   - Methods may be ADDED to any of the interfaces (additive change,
 //     as #2953/#2956 discover needs). Removing or re-typing a frozen member
 //     is a breaking change and needs an issue + migration wave.
 //   - What the freeze forbids is new BYPASSES around the seam: new backend
 //     work must be expressible as an implementation of (a subset of) these
-//     five interfaces, never as a fourth hand-rolled path.
+//     interfaces, never as another hand-rolled path.
 //   - The freeze is call-site-neutral: nothing in this file changes any
 //     existing behavior. Where a live interface already realizes a contract
 //     part (`BackendEmitter`, `IrLowerResolver`), the contract re-exports it
 //     as the canonical name rather than duplicating it (duplication would
 //     drift; see the per-part notes below).
-//
-// Conformance: src/ir/backend/contract-conformance.ts compiles a stub
-// backend against every interface here (tsc-enforced via the `quality`
-// gate's `pnpm run typecheck`; tsconfig covers src/**). Runtime smoke lives
-// in tests/backend-contract.test.ts.
 // ---------------------------------------------------------------------------
 
-import type { IrFunction, IrType } from "../nodes.js";
+import type { IrType } from "../nodes.js";
 import type { FuncHandle, GlobalDef, GlobalHandle, TypeDef, TypeHandle, ValType, WasmFunction } from "../types.js";
 import type { ModuleLayout } from "../../emit/resolve-layout.js";
-import type { BackendEmitter } from "./emitter.js";
-import type { IrLowerResolver } from "./lower-contracts.js";
-import { type IrBackendKind, type IrBackendLegalityError, verifyIrBackendLegality } from "./legality.js";
+import { type IrBackendKind } from "./legality.js";
 
 // ---------------------------------------------------------------------------
-// Part 3 — BackendEmitter<Sink> (already live; re-exported as contract surface)
+// Part 2 — BackendEmitter<Sink> (already live; re-exported as contract surface)
 // ---------------------------------------------------------------------------
 // The instruction-level half of a backend: typed emission *intents*
 // (`emitVecGet`, `emitBox`, `emitClosureNew`, …) pushing terminal ops onto an
@@ -61,7 +53,7 @@ export type { BackendEmitter } from "./emitter.js";
 export type { IrBackendKind, IrBackendLegalityError } from "./legality.js";
 
 // ---------------------------------------------------------------------------
-// Part 4 — LayoutResolver (live as `IrLowerResolver`; canonical contract name)
+// Part 3 — LayoutResolver (live as `IrLowerResolver`; canonical contract name)
 // ---------------------------------------------------------------------------
 // The layout-handle factory: resolves IR shapes (vec / object / closure /
 // refcell / union / boxed / class / string / dynamic) to memoized layout
@@ -83,10 +75,9 @@ export type {
   IrObjectStructLowering,
   IrRefCellLowering,
   IrUnionLowering,
+  IrVecLayout,
   IrVecLowering,
   LinearMemoryFieldLowering,
-  LinearObjectLowering,
-  LinearRefCellLowering,
   LinearVecLowering,
 } from "./handles.js";
 
@@ -125,41 +116,7 @@ export interface TypeConverter<Slot = ValType> {
 }
 
 // ---------------------------------------------------------------------------
-// Part 2 — BackendLegality (promotes legality.ts onto the contract)
-// ---------------------------------------------------------------------------
-
-/**
- * The per-backend legality declaration: which IR functions this backend can
- * lower at its function-lowering boundary. "Lowering finished" for a backend
- * means *only ops it declares legal remain* — checked before lowering so an
- * unsupported surface is a localized diagnostic, not a late raw-emitter
- * throw or malformed output (#1850/#1851 L4).
- *
- * The frozen surface is the whole-function check. Per-instruction /
- * per-type predicates stay implementation details of legality.ts today; if
- * a consumer needs them they are ADDED here (additive), not reached around.
- */
-export interface BackendLegality {
-  readonly backend: IrBackendKind;
-  /** Empty array = the function is fully legal for this backend. */
-  checkFunction(func: IrFunction): readonly IrBackendLegalityError[];
-}
-
-/**
- * The canonical `BackendLegality` for one of the four registered backends,
- * realized over the existing `verifyIrBackendLegality` free function
- * (call-site-neutral: lower.ts keeps calling the free function directly;
- * new consumers and out-of-tree backends use this interface form).
- */
-export function legalityFor(backend: IrBackendKind): BackendLegality {
-  return {
-    backend,
-    checkFunction: (func: IrFunction): readonly IrBackendLegalityError[] => verifyIrBackendLegality(func, backend),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Part 5 — ModuleAssembler (#3029-S4: the index-identity design)
+// Part 4 — ModuleAssembler (#3029-S4: the index-identity design)
 // ---------------------------------------------------------------------------
 //
 // The module-level half of a backend: ownership of function slots,
@@ -283,34 +240,4 @@ export interface ModuleAssembler<FuncDefT = WasmFunction, GlobalDefT = GlobalDef
    * seam this contract's finalize is built on.
    */
   finalize(): ModuleLayout;
-}
-
-// ---------------------------------------------------------------------------
-// The bundle — what "a backend" is, as one value
-// ---------------------------------------------------------------------------
-
-/**
- * A complete backend: the five parts under one roof. In-tree backends may
- * keep implementing the parts separately (the contract is the seam, not a
- * class hierarchy); the bundle type exists so a NEW backend has a single
- * concrete answer to "what do I implement", and so conformance tests can
- * range over the whole contract at once.
- *
- * `Sink` is the emitter's output representation (part 3); `Slot` the value
- * representation (part 1); the three `*DefT` payloads the module-record
- * shapes (part 5).
- */
-export interface BackendContract<
-  Sink = unknown,
-  Slot = ValType,
-  FuncDefT = WasmFunction,
-  GlobalDefT = GlobalDef,
-  TypeDefT = TypeDef,
-> {
-  readonly backend: IrBackendKind;
-  readonly types: TypeConverter<Slot>;
-  readonly legality: BackendLegality;
-  readonly emitter: BackendEmitter<Sink>;
-  readonly layouts: IrLowerResolver;
-  readonly assembler: ModuleAssembler<FuncDefT, GlobalDefT, TypeDefT>;
 }

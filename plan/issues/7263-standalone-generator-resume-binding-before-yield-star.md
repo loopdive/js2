@@ -1,10 +1,11 @@
 ---
 id: 7263
 title: "Standalone generator: a `const x = yield …` resume binding before a `yield*` is refused (#680) instead of lowered"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -55,3 +56,7 @@ regressed before #6979 S7-f, which only marked the row.
 
 - The program compiles standalone with zero imports and answers `5`.
 - The witness row passes as a plain `it`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7263.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

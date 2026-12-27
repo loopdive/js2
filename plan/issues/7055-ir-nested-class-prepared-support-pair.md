@@ -1,10 +1,11 @@
 ---
 id: 7055
 title: "ir: a class nested in a function body fails the compile — prepared implicit constructor without an installed support pair / class method without an exact source slot"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -75,3 +76,7 @@ route skipped the direct bodies without having installed its own pair.
 5. Acceptance: `issue-2818` and `issue-1702-strict-this` fully green on both
    lanes; `issue-3522-nested-class-static` / `issue-4259` no worse; IR fallback
    gate unchanged or lower.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7055.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

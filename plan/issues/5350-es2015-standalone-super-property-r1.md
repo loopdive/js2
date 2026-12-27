@@ -1,10 +1,10 @@
 ---
 id: 5350
 title: "ES2015 standalone super property access — r1: class [[HomeObject]] read, dynamic-key base-before-key, extends null, uninitialised this, object-literal super calls"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-05
-updated: 2026-09-30
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -1396,3 +1396,7 @@ class rows and `object/method-definition/yield-weak-binding.js`): both trees
 report "Expression expected." as a non-fatal diagnostic and return
 `success=true`, which is why the body runs. Not this change. **Zero class rows
 lost.** The in-process peak was ~6.3 GB RSS.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-30. The open points above are unchanged.

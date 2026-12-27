@@ -45,6 +45,8 @@ import { binderFor, isBindingReferencePosition, sourceFileOf, type Binding, type
 import {
   BUILTIN_NAMES,
   jsTagOfFact,
+  OBJECT_OR_FUNCTION,
+  partsOfFact,
   type JsTag,
   type OracleTypeKey,
   type SignatureFact,
@@ -582,6 +584,7 @@ export class InHouseOracle implements TypeOracle {
       case ts.SyntaxKind.UnknownKeyword:
         return { kind: "unknown" };
       case ts.SyntaxKind.ObjectKeyword:
+        return OBJECT_OR_FUNCTION;
       case ts.SyntaxKind.TypeLiteral:
         return { kind: "object" };
       case ts.SyntaxKind.NullKeyword:
@@ -641,7 +644,7 @@ export class InHouseOracle implements TypeOracle {
           undefinable = true;
           continue;
         }
-        parts.push(fact);
+        parts.push(...partsOfFact(fact));
       }
       if (parts.length === 1 && !nullable && !undefinable) return parts[0]!;
       return { kind: "union", parts, nullable, undefinable };

@@ -1,42 +1,55 @@
 # Contributing to js2wasm
 
-`js2wasm` is an open-source project stewarded by **Loopdive GmbH** — a technical foundation for the next generation of the internet, developed fully in the open. This guide covers the technical workflow and the contributor licensing terms required for accepted contributions.
+Start with the [compiler tour](docs/compiler.md) for a runnable example and a
+map of the source tree. Read the [contributor terms](#contributor-license-agreement-cla)
+before opening a pull request.
 
 ## Development Setup
 
+Use a Node.js release with WasmGC and exception handling, such as Node.js
+25.9.0. Use the pnpm version pinned in [package.json](package.json).
+
 ```bash
-git clone https://github.com/loopdive/js2wasm.git
+git clone https://github.com/loopdive/js2.git
 cd js2
 pnpm install
+node --import tsx src/cli.ts --help
 ```
+
+This runs the compiler from the checkout. Use `pnpm dev` for playground work.
 
 ## Minimum Local Checks
 
-Run these before opening a pull request:
+Run the checks for your change. For example, a change to the shared compilation
+of WasmGC and linear memory can start with the following commands.
 
 ```bash
 pnpm typecheck
 pnpm lint
-npm test
+npm test -- tests/issue-9824-beside-linear-option.test.ts
 ```
 
-For playground work:
-
-```bash
-pnpm dev
-```
+Choose the relevant test files and add a focused regression test. Check a
+returned value, output or exception. See [how to diagnose and
+test a change](docs/compiler.md#diagnose-and-test-a-change).
 
 ## Test262
 
-Test262 is used as the primary public conformance tracking loop. In this repository it is a measurement and regression tool, not a simple pass/fail gate.
-
-Preferred local command:
+For an ECMAScript change, initialize the pinned corpus and select the target.
+This example selects one original Test262 file.
 
 ```bash
-pnpm run test:262
+git submodule update --init --checkout test262
+TEST262_TARGET=standalone \
+  TEST262_PATH_FILTER=built-ins/Array/isArray/name.js pnpm run test:262
 ```
 
-PRs may also be validated through CI workflows that compare the branch against the current `main` baseline.
+The [runner](scripts/run-test262-vitest.sh) normally builds in an isolated
+worktree. With local edits or if worktree creation fails, it uses the current
+checkout. Check the selected file and its verdict
+under `benchmarks/results/`. A green process exit alone cannot tell you that
+the test ran and passed. Compare like-for-like runs with the same target,
+harness and file list. Record failures as well as improvements.
 
 ## Contribution Expectations
 
@@ -48,31 +61,14 @@ PRs may also be validated through CI workflows that compare the branch against t
 
 ## Agent-Assisted Contributions
 
-This project develops in the open with an agentic workflow. You can use it too.
+You can contribute with or without an agent. Find planned work in the
+[dashboard](https://js2wasm.loopdive.com/dashboard/) or the flat
+[issue directory](plan/issues/). Check the issue status and existing work
+before starting. Editing a local copy does not reserve an issue.
 
-If you have [Claude Code](https://docs.claude.com/claude-code), you can contribute at agent speed:
-
-1. Browse `plan/issues/` — issue files are flat (`plan/issues/<id>-<slug>.md`); each is a real implementation spec with root-cause analysis, spec citations, and target files already identified. The `status:` frontmatter field tracks state (`ready`, `in-progress`, `blocked`, `done`).
-2. Claim one in your fork (update the `status` frontmatter or just start working).
-3. Spawn a developer agent pointed at the issue. It will read `.claude/agents/developer.md` for role, apply `.claude/hooks/pre-git-commit.sh` safety checks (a `✓` checkmark required in commit messages), push a branch, and open a PR against this repo.
-4. Human review + merge as usual.
-
-You do **not** need agents to contribute. Regular PRs from any contributor are welcome via the standard flow below. The agent path is a force multiplier, not a requirement.
-
-**Where to find issues:**
-
-- `plan/issues/*.md` — issues are flat; filter by frontmatter `status: ready` to find unblocked items. (`plan/issues/sprints/<N>.md` are the frozen per-sprint retrospective docs, not issue files.)
-- `plan/issues/backlog/` — longer-term items that need more investigation first.
-- `plan/issues/wont-fix/` — decided against implementing (for context only).
-- `plan/log/dependency-graph.md` — current priorities and what's blocked on what.
-- [The dashboard](https://js2wasm.loopdive.com/dashboard/) provides a filtered UI view of ready-to-pick issues.
-
-**Protected paths** (changes to these go through CODEOWNERS review):
-
-- `plan/` — the roadmap and implementation specs
-- `.claude/` — agent coordination, hooks, memory
-
-Changes under those paths are welcome but need maintainer approval to keep direction coherent.
+For agent-assisted work follow [AGENTS.md](AGENTS.md) and [the repository
+workflow](CLAUDE.md). The [CODEOWNERS](CODEOWNERS) file lists paths requiring
+maintainer review.
 
 ## Contributor License Agreement (CLA)
 
@@ -127,6 +123,9 @@ When opening a PR:
 - explain the problem being solved
 - describe any conformance or behavior impact
 - include the relevant tests or rationale if tests are not added
+- describe what you simplified and how you checked for regressions
+- keep the [PR template](.github/PULL_REQUEST_TEMPLATE.md) line `Test262-Editions: default`
+  or specify the affected editions. Report the tests you actually ran separately.
 
 PRs are gated by the `cla-check` workflow described above. For external
 contributors this means: open the PR, then comment the agreement phrase so the

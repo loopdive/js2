@@ -1,9 +1,10 @@
 ---
 id: 4192
 title: "`this` is dead inside a variable-held function EXPRESSION — .call/.apply/.bind and method invocation all drop the receiver (BOTH lanes)"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-08-06
-updated: 2026-08-07
+updated: 2026-12-25
 priority: high
 task_type: bug
 area: codegen
@@ -239,3 +240,7 @@ This slice touches neither `expressions.ts` nor the body's `this` lowering — i
 only adds the missing *writer* of `__current_this` at one call site. The two
 compose: W12 decides what a body reads when nothing is installed; this decides
 what gets installed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4192.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `924e393ed7` (2026-08-06).

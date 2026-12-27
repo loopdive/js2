@@ -1,7 +1,8 @@
 ---
 id: 6989
 title: "Octane eval benchmarks (zlib, code-load, typescript, mandreel) in the harness; standalone code-load via QuickJS [[Construct]] + owner-routed membrane reads"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 created: 2026-10-14
 assignee: ttraenkler/session-d
@@ -135,3 +136,7 @@ Regression: `tests/issue-6989-temporal-kind-init-cycle.test.ts`.
 function" lane (7 cases: own field, own method with `this`, object-literal
 construction, arguments, step-13 object result, a plain object's closure
 property, compiled-side readback).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-15. The open points above are unchanged.

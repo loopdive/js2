@@ -1,10 +1,11 @@
 ---
 id: 3426
 title: "Quarantine exact same-SHA unstable host Test262 paths from fine gates"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-18
-updated: 2026-07-18
+updated: 2026-12-25
 pr: 3367
 priority: critical
 horizon: m
@@ -340,3 +341,7 @@ projecting any additional current-baseline metadata rows.
 - `pnpm run check:issue-spec-coverage`: passed.
 - Full Test262 was not run locally; the required merge-group matrix is the
   authoritative validation and the baseline was not refreshed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `c0d28b3f1d` (2026-10-13); 16 of the 17 test262 files it names pass in the standalone baseline of 2026-12-25.

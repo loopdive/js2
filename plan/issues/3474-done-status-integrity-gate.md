@@ -1,7 +1,8 @@
 ---
 id: 3474
 title: "Done-status integrity: complete the false-done triage + add a CI gate blocking status:done while an issue has live test262 citations"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/dev-opus-3
 sprint: current
 priority: high
@@ -102,3 +103,7 @@ the legitimate ones), flip this issue to `done`.
 ## Notes
 - Audit method + evidence: the sprint-73 harvest (error-field `#NNNN` extraction,
   both lanes) and #3427 (the first three reopenings).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-24. The open points above are unchanged.

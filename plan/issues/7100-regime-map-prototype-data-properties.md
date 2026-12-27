@@ -1,9 +1,10 @@
 ---
 id: 7100
 title: "Regime gap: a `Map`'s `constructor` and `Symbol.toStringTag` are never answered on the native lanes (every read form, `typeof` and truthiness included)"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -47,3 +48,7 @@ provider's dynamic read answers only its methods (`get`, `set`, `has`, …) and
    test262 subset before/after.
 4. Acceptance: equivalence gate "No new equivalence regressions"; no host
    import; `check:host-import-policy` unchanged.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7100.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

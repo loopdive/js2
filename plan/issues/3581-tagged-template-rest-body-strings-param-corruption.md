@@ -1,7 +1,9 @@
 ---
 id: 3581
 title: "Tagged template to a nested rest function whose body uses the rest param as an array corrupts the `strings` param (renders `undefined`)"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 created: 2026-07-24
 priority: medium
@@ -83,3 +85,7 @@ let out = tag`A${1}B` + ";" + tag`A${1}B${2}C`;
   runtime half of the deepEqual.js harness (the validation half landed in
   #3576).
 - No regression in the equivalence suite / tagged-template tests.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3581.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

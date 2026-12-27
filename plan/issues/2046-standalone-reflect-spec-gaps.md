@@ -1,11 +1,11 @@
 ---
 id: 2046
 title: "standalone Reflect: receiver arg silently dropped, deleteProperty ignores freeze/configurable, no ToPropertyKey (#1905 follow-up)"
-status: in-progress
+status: ready
 assignee: ttraenkler/dev-reflect-c
 sprint: 64
 created: 2026-06-10
-updated: 2026-06-25
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -374,3 +374,7 @@ checkpoint PR #5397 could not prove around — a receiver whose prototype chain
 reaches a Proxy — is one arm of that walk inside the proxy runtime. PR #5397
 stays a design reference (`dirty`, non-mergeable by its own description).
 This issue keeps the rest of its residual.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-05. The open points above are unchanged.

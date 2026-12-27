@@ -1,10 +1,11 @@
 ---
 id: 7735
 title: "Reuse the cached string hash after a failed own-property slot hint"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -120,3 +121,7 @@ Wasm body was the ordinary own lookup, which grew from 157 to 306 bytes
 among 95 function bodies. The total artifact grew from 42,144 to 42,293
 bytes. Current-upstream validation is separate from the Acorn timings
 and the earlier three-phase Test262 comparison.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7788 (`bdbb729864`, 2026-12-04).

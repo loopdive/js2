@@ -1,11 +1,12 @@
 ---
 id: 4436
 title: "ES5 standalone: `length` as an own property of a function instance + §15.1.5 ExpectedArgumentCount"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/claude-es5-standalone
 sprint: current
 created: 2026-08-15
-updated: 2026-08-15
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -195,3 +196,7 @@ invariant under test (which is "writing a custom property must not disturb
 | **R5** | `f.hasOwnProperty("prototype")` false; `propertyIsEnumerable` on a closure expando returns false. | Adjacent own-property surfaces on function instances; same substrate, not measured into a bucket here. | **unowned** |
 | **R6** | Accessor `.length` reads `NaN` (`gOPD(o,"s").set.length`). | Accessor-extraction defect, not a function-object one. | **unowned** |
 | **R7** | `caller`/`arguments` poison pills. | #3017, in-progress in another lane. | **#3017** |
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `6b9ab5c05b` (2026-08-15).

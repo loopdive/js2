@@ -1,10 +1,11 @@
 ---
 id: 6802
 title: "codegen: read-only / copying Array methods (at, indexOf, includes, lastIndexOf, with, toSpliced, join, concat) snapshot the receiver before evaluating their arguments — same defect #6787 fixed for the in-place methods"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-01
-updated: 2026-10-01
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -58,3 +59,7 @@ argument-order change.
 - The probe matches JS on the JS-host lane and on `target: "standalone"`.
 - `tests/equivalence/array-push-reentrancy.test.ts` gains one row per method
   (eight rows); pure-argument WAT shape unchanged for each.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6802.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

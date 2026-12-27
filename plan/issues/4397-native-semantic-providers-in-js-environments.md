@@ -1,9 +1,9 @@
 ---
 id: 4397
 title: "Select native semantic providers in JavaScript environments family by family"
-status: in-progress
+status: ready
 created: 2026-08-13
-updated: 2026-08-13
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: max
@@ -280,3 +280,7 @@ will make the pin fail and require promotion to a normal test. Do not route it
 back through `__extern_rest_object` or copy the source into a host-backed
 shadow object. The repair belongs in the native assignment-pattern carrier
 path while preserving the already-green boundary MOP cases.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-18. The open points above are unchanged.

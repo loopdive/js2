@@ -1,10 +1,10 @@
 ---
 id: 6749
 title: "S3-h: npm-compat regime lane parity — packages that measure on the host lane must measure, with the same checksum, on the native regime"
-status: in-progress
+status: ready
 assignee: ttraenkler/fable
 created: 2026-09-29
-updated: 2026-10-06
+updated: 2026-12-25
 priority: critical
 horizon: l
 feasibility: hard
@@ -250,3 +250,7 @@ wasm-opt aborts in `Flatten` ("unexpected expr type"). The no-flatten retry
 then hit the 600 s limit three times on this box at load 150–250. The same
 abort-then-retry happened on acorn's first run, and acorn measured on a later
 run. Re-measure on an unloaded box or in CI.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-18. The open points above are unchanged.

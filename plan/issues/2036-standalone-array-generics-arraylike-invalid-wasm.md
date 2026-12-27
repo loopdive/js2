@@ -1,10 +1,11 @@
 ---
 id: 2036
 title: "standalone: Array.prototype generics over array-like receivers emit invalid Wasm / null-deref / wrong results instead of refusing loud (~500+ tests)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: 64
 created: 2026-06-10
-updated: 2026-06-21
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -238,3 +239,7 @@ on a clean `origin/main` worktree — same 9 failures with and without this PR.
 search/result-method value path (number elements already work; string elements
 need the #2187 dynamic-read substrate); whether those should refuse vs run; and
 the broader #1888 Slice 4 generic-receiver arm.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `45788018a3` (2026-06-21); 5 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25.

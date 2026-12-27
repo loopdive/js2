@@ -1,7 +1,8 @@
 ---
 id: 4649
 title: "js-host: property-descriptor/reflection harness self-tests — verifyProperty ×2, deepEqual-deep, isConstructor"
-status: in-progress
+status: wont-fix
+completed: 2026-12-25
 assignee: ttraenkler/senior-dev
 loc-budget-allow:
   - src/codegen/typeof-delete.ts
@@ -9,7 +10,7 @@ loc-budget-allow:
   - src/codegen/object-runtime.ts
 sprint: current
 created: 2026-08-23
-updated: 2026-08-23
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -319,3 +320,7 @@ remaining js-host failures are the same set as the base minus those four.
 `test262/test/harness/verifyProperty-value.js` and
 `test262/test/harness/deepEqual-deep.js` (js-host lane,
 `tests/test262-runner.ts` `runTest262File(..., undefined)`).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

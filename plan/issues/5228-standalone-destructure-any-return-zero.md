@@ -1,7 +1,9 @@
 ---
 id: 5228
 title: "Standalone: destructuring the any-typed return of a call answers 0 for every property — const { year: n } = f() reads 0 regardless of shape"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: medium
 horizon: m
@@ -46,3 +48,7 @@ to a compile error if that path can't serve the shape — never a silent 0.
   defect-3 repro in `tests/issue-5221-*.test.ts` has no standalone row.
 - Id reserved with a degraded PR scan; manually checked against open PR head
   branches 2026-08-30.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5228.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

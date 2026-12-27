@@ -118,7 +118,12 @@ export async function runHarness({ quiet = false } = {}) {
     const snapshotPath = join(suite.root, "src", "__snapshots__", `${basename(filePath)}.snap`);
     const snapshotShim = existsSync(snapshotPath) ? buildCookieSnapshotShim(snapshotPath) : "";
     const source = `${UPSTREAM_TEST_SHIM}\n${snapshotShim}\n${transformed}\n${UPSTREAM_TEST_EXPORTS}`;
-    const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 300_000 });
+    const result = await compileAndRunUpstreamModule({
+      generatedPath,
+      source,
+      timeoutMs: 300_000,
+      workerEnv: { DOGFOOD_PLATFORM: "node" },
+    });
     runs.push({ file, result });
     log(
       `[dogfood] ${file}: ${result.native.statuses.filter(Boolean).length}/${result.native.count} native; ` +

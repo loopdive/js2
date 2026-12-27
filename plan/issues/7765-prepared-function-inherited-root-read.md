@@ -1,10 +1,11 @@
 ---
 id: 7765
 title: "Read live Object.prototype methods through function values"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -40,3 +41,7 @@ checks method identity, invocation, an own shadow, deletion and an intervening
 getter. A second case checks a folded Object reference and a third exercises the guard for an unheld Function constructor.
 In independent import-free Wasm runs on 3 December, the baseline refused the
 read, shadow and accessor probes. All three execute successfully on the branch.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7803 (`27fea2f2bb`, 2026-12-06).

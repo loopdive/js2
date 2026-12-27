@@ -6,8 +6,6 @@
 // to the one native formatter binding (`number-to-string-target.ts`).
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -39,12 +37,8 @@ afterEach(async () => {
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 /** Compile a script through the strict Prepared entry, run its top-level code and report whether it threw. */
-async function run(source: string): Promise<"returned" | "threw"> {
-  for (const spy of [vi.spyOn(gc, "generateModule"), vi.spyOn(linear, "generateLinearModule")])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
-  const result = await compile(source, options());
+async function run(source: string, goal: Partial<Test262CompileOptions> = {}): Promise<"returned" | "threw"> {
+  const result = await compile(source, { ...options(), ...goal });
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   try {
@@ -157,41 +151,28 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
   });
 
   // The `String` plan holds while the realm's `String` is pristine (it is not invalidated by a value read, which the
-  // harness prelude has). Each way to rebind the global refuses by name; a script's own top-level `function String` does
-  // so too (the checker reports it as the lib's). (#8806) A local `String` leaves the plan: the answering rows above.
+  // harness prelude has). A read of `globalThis` refuses by name, and so does a script's own top-level `function
+  // String` (the checker reports it as the lib's). A write replaces the function
+  // (tests/issue-9342-write-of-builtin-name.test.ts), and (#8806) a local `String` leaves the plan: the rows above.
   // (#8117) The listed rows already failed on main before the gc target was removed.
   eachWithKnownFailures(
     [
-      [
-        "an assignment to String",
-        'String = function () { return "x"; };\nvar s = String("a");',
-        'undeclared identifier "String"',
-      ],
       // `g` is read, so the #3418 dead-binding elision (#7354 F0) keeps its statement.
       [
         "a read of globalThis",
         'var g = globalThis;\nvar s = String("a");\nvar t = g;',
         'identifier "globalThis" is not in scope',
       ],
-      [
-        "a write through globalThis",
-        'globalThis.String = function () { return "x"; };\nvar s = String("a");',
-        'identifier "globalThis" is not in scope',
-      ],
-      [
-        "the script's own function String",
-        'function String(v) { return "x"; }\nvar s = String("a");',
-        'direct call to "String" has no exact AST-site plan',
-      ],
-      [
-        "a write in a function beside another's own String",
-        'function f(String) { return String; }\nfunction g() { String = f; }\nvar s = String("a");',
-        'direct call to "String" has no exact AST-site plan',
-      ],
     ],
     (row) => row[0] === "a read of globalThis",
   )("refuses %s by name", async (_label, source, expected) => {
     expect(await refusal(source)).toContain(expected);
+  });
+
+  it("calls the script's own function String", async () => {
+    const source = 'function String(v) { return "x"; }\nif (String("a") !== "x" || `${1}` !== "1") throw 1;';
+    const script = { scriptGoal: true, inferModuleStrictArguments: false, skipSemanticDiagnostics: true };
+    expect(await run(source, script)).toBe("returned");
   });
 
   it("loses the plan when another script declares String", async () => {

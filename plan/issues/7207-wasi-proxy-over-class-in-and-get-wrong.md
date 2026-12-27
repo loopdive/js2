@@ -1,10 +1,11 @@
 ---
 id: 7207
 title: "wasi: `\"x\" in p` and `p.x` on an empty-handler Proxy over a class instance give wrong answers"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -36,3 +37,7 @@ excludes wasi because of this.
    standalone, where it works. #7171 (wasi `in`) may be the same root cause;
    check that first.
 2. Tests: on wasi, against node, add the row the #7161 test currently skips.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7207.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

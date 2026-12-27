@@ -1,7 +1,9 @@
 ---
 id: 3622
 title: "Unbounded runtime scan: `Array.prototype.lastIndexOf` on an array-like never matches at indices > 2^32, so it walks ~9×10^15 slots (in-process harnesses hang forever)"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: medium
 horizon: m
@@ -170,3 +172,7 @@ list is **not** what protects the corpus run — only the pool SIGKILL is. Do no
 - `feasibility: hard` because the fix touches the indexed-property read path
   (`__extern_has_idx` and friends) where an i32→i64/f64 index widening has value-rep
   and codegen consequences well beyond these four tests.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, 5 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25.

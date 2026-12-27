@@ -106,13 +106,6 @@ export interface PlannedObjectLowering extends IrObjectStructLowering {
   readonly linearMemory: PlannedObjectMemoryLowering;
 }
 
-export interface LinearObjectLowering extends PlannedObjectLowering {
-  readonly linearMemory: PlannedObjectMemoryLowering & {
-    /** Deferred helper `(field0, ...fieldN) -> i32` appended after user slots. */
-    readonly newFuncIdx: number;
-  };
-}
-
 export type { IrClosureLowering } from "../../runtime/wasmgc/values/closure-layouts.js";
 
 /**
@@ -155,15 +148,10 @@ export interface IrFnctorLowering {
   fieldIdx(name: string): number;
 }
 
-/** Linear-memory analogue of the one-field mutable ref-cell struct. */
-export interface LinearRefCellLowering extends IrRefCellLowering {
-  readonly linearMemory: {
-    readonly layout: LinearRecordLayoutPlan;
-    readonly allocate: LinearRuntimeOperation;
-    /** Deferred helper `(value) -> i32` appended after user slots. */
-    readonly newFuncIdx: number;
-    readonly value: LinearMemoryFieldLowering;
-  };
+/** What a vec has in either of its layouts (`IrVecLayout`). */
+interface IrVecElements {
+  readonly arrayTypeIdx: number;
+  readonly elementValType: ValType;
 }
 
 /**
@@ -182,15 +170,21 @@ export interface LinearRefCellLowering extends IrRefCellLowering {
  *                           to widen the element to the loop variable's
  *                           declared type when needed.
  */
-export interface IrVecLowering {
+export interface IrVecLowering extends IrVecElements {
+  readonly isBare?: undefined;
   /** Backend value carrier (`ref $vec` on WasmGC, `i32` arena pointer on linear). */
   readonly valueType?: ValType;
   readonly vecStructTypeIdx: number;
   readonly lengthFieldIdx: number;
   readonly dataFieldIdx: number;
-  readonly arrayTypeIdx: number;
-  readonly elementValType: ValType;
 }
+
+/** (#9480) The value is the array itself, and no struct holds it: it has its length and its elements for good. */
+export interface IrBareVecLowering extends IrVecElements {
+  readonly isBare: true;
+}
+
+export type IrVecLayout = IrVecLowering | IrBareVecLowering;
 
 /**
  * Slice 4 (#1169d): WasmGC type info for a class declared in the

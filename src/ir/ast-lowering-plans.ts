@@ -1,30 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "./identity.js";
+import type { IrSourceId, IrUnitId } from "./identity.js";
 import type { IrHostDateSnapshotGetter } from "./core/date-callables.js";
-import {
-  closureSignatureEquals,
-  type IrConst,
-  type IrClassShape,
-  type IrClosureSignature,
-  type IrFuncRef,
-  type IrGlobalRef,
-  type IrType,
-} from "./nodes.js";
+import { type IrConst, type IrClosureSignature, type IrFuncRef, type IrGlobalRef, type IrType } from "./nodes.js";
 import type { IrCountedStringAppendPlan } from "./analysis/counted-string-append.js";
 import type { IrCountedStringAppendSiteId } from "./strings/counted-string-append-provenance.js";
-import {
-  requireIrPlanningOwnerUnitId,
-  requireIrPlanningSourceId,
-  type IrLegacyUnitProjection,
-  type IrPlanningIdentityContext,
-} from "./planning-identity.js";
-import type { IrPromiseDelayLoweringPlans } from "./async/promise-delay-lowering.js";
 import type { IrFnctorArgumentProjection } from "./classes/fnctor-argument-projection.js";
 import type { IrFnctorShape } from "./fnctor-abi.js";
 import type { FuncHandle, FuncTypeDef, ValType, WasmFunction } from "./types.js";
-import { sameIrCallableBinding } from "./callable-bindings.js";
-import type { IrIdentityImportedFunctionResolver } from "./modules/imported-functions.js";
 import { ts } from "../ts-api.js";
 import { requireCompilerTimerShimPlan } from "./async/timer-shim-lowering.js";
 
@@ -52,6 +35,7 @@ import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import type { ClassValueResolver } from "./classes/class-values.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
 import type { SealedProgram } from "./classes/sealed-program.js";
+import type { LocalDeclaration } from "./dynamic/source-dynamic-locals.js";
 import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import type { VectorMethodResolver } from "./arrays/vector-method-lowering.js";
 import type { NumberBufferResolver } from "./arrays/number-buffer-lowering.js";
@@ -242,151 +226,6 @@ export function collectIrDirectCallLoweringPlans(
   return plans;
 }
 
-export interface IrIdentityDirectCallCollectionOptions {
-  readonly identityContext: IrPlanningIdentityContext;
-  readonly resolver: IrIdentityImportedFunctionResolver;
-  readonly activeOwnerUnitIds: ReadonlySet<IrUnitId>;
-  readonly signaturesByUnitId: ReadonlyMap<IrUnitId, IrClosureSignature>;
-  readonly targetsByLegacyName: ReadonlyMap<string, IrDirectCallTarget>;
-}
-
-function directCallIdentityMismatch(detail: string): never {
-  throw new Error(`ir/direct-call identity: ${detail}`);
-}
-
-/**
- * The children `forEachChild` visits under one AST parent. Parsed nodes are
- * immutable, so the set is computed once per parent: a module initializer
- * checks every top-level statement against the same source file, which would
- * otherwise rescan all its statements per check.
- */
-const retainedChildren = new WeakMap<ts.Node, ReadonlySet<ts.Node>>();
-
-function retainedChildrenOf(parent: ts.Node): ReadonlySet<ts.Node> {
-  let children = retainedChildren.get(parent);
-  if (children === undefined) {
-    const collected = new Set<ts.Node>();
-    ts.forEachChild(parent, (child) => void collected.add(child));
-    retainedChildren.set(parent, (children = collected));
-  }
-  return children;
-}
-
-function requireExactDirectCallAst(node: ts.Node, sourceFile: ts.SourceFile, label: string): void {
-  if (node.getSourceFile() !== sourceFile) {
-    directCallIdentityMismatch(`${label} is detached from exact source ${sourceFile.fileName}`);
-  }
-  for (let current = node; current !== sourceFile; ) {
-    const parent = current.parent;
-    if (!parent || !retainedChildrenOf(parent).has(current)) {
-      directCallIdentityMismatch(`${label} is a copied or stale AST node in ${sourceFile.fileName}`);
-    }
-    current = parent;
-  }
-}
-
-function requireActiveDirectCallTerminal(
-  identityContext: IrPlanningIdentityContext,
-  activeOwnerUnitIds: ReadonlySet<IrUnitId>,
-  unitId: IrUnitId,
-  role: "owner" | "target",
-) {
-  const terminal = identityContext.terminalByUnitId.get(unitId);
-  if (
-    !activeOwnerUnitIds.has(unitId) ||
-    terminal === undefined ||
-    identityContext.unitByUnitId.get(unitId) !== terminal ||
-    terminal.terminal !== true ||
-    terminal.terminalOwnerId !== unitId
-  ) {
-    directCallIdentityMismatch(`${role} ${unitId} is not an exact active self-owned terminal`);
-  }
-  return terminal;
-}
-
-/** Structural equality for duplicate producers of one exact direct-call AST site. */
-export function irDirectCallLoweringPlanEquals(
-  left: IrDirectCallLoweringPlan,
-  right: IrDirectCallLoweringPlan,
-): boolean {
-  return (
-    left.ownerUnitId === right.ownerUnitId &&
-    left.target.name === right.target.name &&
-    sameIrCallableBinding(left.target.binding, right.target.binding) &&
-    closureSignatureEquals(left.signature, right.signature)
-  );
-}
-
-/**
- * Collect source-unit calls through exact AST, owner, checker, and inventory
- * identity. The legacy-name map is only a projection after the checker has
- * authenticated the target; it never selects a target by identifier text.
- */
-export function collectIrDirectCallLoweringPlansByIdentity(
-  root: ts.Node,
-  ownerUnitId: IrUnitId,
-  options: IrIdentityDirectCallCollectionOptions,
-): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
-  const { identityContext, resolver, activeOwnerUnitIds, signaturesByUnitId, targetsByLegacyName } = options;
-  const owner = requireActiveDirectCallTerminal(identityContext, activeOwnerUnitIds, ownerUnitId, "owner");
-  const sourceFile = identityContext.sourceFileBySourceId.get(owner.sourceId);
-  if (!sourceFile || identityContext.sourceIdBySourceFile.get(sourceFile) !== owner.sourceId) {
-    directCallIdentityMismatch(`owner ${ownerUnitId} has no exact source object for ${owner.sourceId}`);
-  }
-  if (requireIrPlanningSourceId(identityContext, sourceFile) !== owner.sourceId) {
-    directCallIdentityMismatch(`root for ${ownerUnitId} is detached from its exact source ${owner.sourceId}`);
-  }
-  requireExactDirectCallAst(root, sourceFile, `root for ${ownerUnitId}`);
-
-  const plans = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      requireExactDirectCallAst(node, sourceFile, `call at ${node.pos}`);
-      const actualOwnerUnitId = requireIrPlanningOwnerUnitId(identityContext, node);
-      if (actualOwnerUnitId === ownerUnitId) {
-        const resolved = resolver.resolveTopLevelFunctionValueTarget(node.expression);
-        if (resolved) {
-          const retained = targetsByLegacyName.get(resolved.targetName);
-          if (retained) {
-            const target = requireActiveDirectCallTerminal(
-              identityContext,
-              activeOwnerUnitIds,
-              resolved.targetUnitId,
-              "target",
-            );
-            const targetSourceFile = identityContext.sourceFileBySourceId.get(target.sourceId);
-            const expectedSignature = signaturesByUnitId.get(resolved.targetUnitId);
-            if (
-              target.sourceId !== owner.sourceId ||
-              targetSourceFile !== sourceFile ||
-              resolved.declaration.getSourceFile() !== sourceFile ||
-              identityContext.declarationByUnitId.get(resolved.targetUnitId) !== resolved.declaration ||
-              identityContext.unitIdByDeclaration.get(resolved.declaration) !== resolved.targetUnitId ||
-              retained.target.binding.kind !== "unit" ||
-              retained.target.binding.unitId !== resolved.targetUnitId ||
-              retained.target.name !== resolved.targetName ||
-              expectedSignature === undefined ||
-              !closureSignatureEquals(retained.signature, expectedSignature)
-            ) {
-              directCallIdentityMismatch(
-                `target ${resolved.targetName} at ${sourceFile.fileName}:${node.pos} disagrees with its retained source identity`,
-              );
-            }
-            plans.set(node, {
-              ownerUnitId,
-              target: retained.target,
-              signature: retained.signature,
-            });
-          }
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(root);
-  return plans;
-}
-
 export interface IrHostVoidCallbackLoweringPlan {
   readonly ownerUnitId: IrUnitId;
   readonly ownerName: string;
@@ -424,13 +263,6 @@ export interface IrCountedStringAppendLoweringPlan {
   readonly provider: IrFuncRef;
 }
 
-/** Final preparation receipt; its digest includes provider-bound IR. */
-export interface PreparedCountedStringAppendReceipt {
-  readonly siteId: IrCountedStringAppendSiteId;
-  readonly plan: IrCountedStringAppendLoweringPlan;
-  readonly finalInstructionDigest: string;
-}
-
 /** One module binding's legacy storage, optionally tied to an exact terminal owner. */
 export interface ModuleBindingGlobal {
   readonly ownerUnitId?: IrUnitId;
@@ -446,48 +278,6 @@ export interface ModuleBindingGlobal {
   readonly capability?: "dom";
   /** Exact owner-qualified proof that this use executes only after Wasm start. */
   readonly omitTdzReadCheck?: true;
-}
-
-export interface IrIntegrationLoweringPlans {
-  readonly identityContext: IrPlanningIdentityContext;
-  /** Checker authority retained for exact source-unit direct-call reconciliation. */
-  readonly directCallResolver?: IrIdentityImportedFunctionResolver;
-  /** Exact late #3521 fnctor parameter projection, when fully prepared. */
-  readonly fnctorParameterPreselection?: IrFnctorParameterPreselectionPlan;
-  /** Exact native-string runtime boundaries owned by that projection. */
-  readonly fnctorNativeStringBoundaries?: ReadonlyMap<ts.CallExpression, IrFnctorNativeStringBoundaryPlan>;
-  /** Build-time callback that revalidates the mutable fnctor join. */
-  readonly fnctorParameterPreselectionIsCurrent?: () => boolean;
-  /**
-   * (#7106 module-init lever B) The overlay's source-bound `Number(v)`
-   * conversion plan — built once per compile, carried to integration so the
-   * selector option and the from-ast resolver answer from the same instance.
-   */
-  readonly preparedNumberCall?: (call: ts.CallExpression) => boolean;
-  /** Exact projected classes used by class-member body integration. */
-  readonly classShapesById?: ReadonlyMap<IrClassId, IrClassShape>;
-  /** Exact active terminal owners behind the remaining name-keyed integration API. */
-  readonly ownerProjection: IrLegacyUnitProjection;
-  readonly ownerUnitIdByLegacyName: ReadonlyMap<string, IrUnitId>;
-  readonly signaturesByUnitId: ReadonlyMap<IrUnitId, IrClosureSignature>;
-  /** Exact callable signatures used to authenticate source direct-call sites. */
-  readonly directCallSignaturesByUnitId?: ReadonlyMap<IrUnitId, IrClosureSignature>;
-  readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
-  readonly importedCalls: ReadonlyMap<ts.CallExpression, IrImportedCallLoweringPlan>;
-  readonly topLevelFunctionValues: ReadonlyMap<ts.Identifier, IrTopLevelFunctionValueLoweringPlan>;
-  readonly functionMemberClosures?: import("./functions/function-member-closure-plan.js").IrFunctionMemberClosures;
-  readonly hostVoidCallbacks: ReadonlyMap<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>;
-  readonly hostDateSnapshots: ReadonlyMap<ts.NewExpression, IrHostDateSnapshotLoweringPlan>;
-  readonly hostDateGetters: ReadonlyMap<ts.CallExpression, IrHostDateGetterLoweringPlan>;
-  readonly countedStringAppends?: ReadonlyMap<ts.ForStatement, IrCountedStringAppendLoweringPlan>;
-  readonly promiseDelays: IrPromiseDelayLoweringPlans;
-  /** Exact engine-activated source owners admitted by the async-plan producer. */
-  readonly suspendingAsyncUnitIds: ReadonlySet<IrUnitId>;
-  /**
-   * Exact post-Wasm-start proof: these owners cannot execute until their
-   * source-owned lexical globals have completed module initialization.
-   */
-  readonly postWasmStartTdzSafeBindingsByOwnerUnitId?: ReadonlyMap<IrUnitId, ReadonlySet<IrBindingId>>;
 }
 
 export function requireMatchingLoweringPlanOwner(
@@ -613,7 +403,7 @@ export interface IrFromAstResolver
   functionPrototypeCallTarget?(): IrFuncRef | null;
   /**
    * Resolve the fast-standalone predicate for an exact ambient primitive
-   * wrapper constructor. Null keeps the operation on direct codegen.
+   * wrapper constructor. Null refuses the operation.
    */
   standaloneWrapperInstanceOfPlan?(ctorName: string): { readonly funcName: string } | null;
   resolveString?(): ValType;
@@ -858,7 +648,9 @@ export interface IrFromAstResolver
    */
   ensureNativeMapStorageType?(): IrType | undefined;
   /** Shared binding inference, settled before the initializer is lowered. */
-  localNeedsDynamicCarrier?(declaration: ts.VariableDeclaration): boolean;
+  localNeedsDynamicCarrier?(declaration: LocalDeclaration): boolean;
+  /** (#9382) A later store may be of another type than `first`, the type of the lowered initializer. */
+  localStoresOther?(declaration: LocalDeclaration, first: "number" | "boolean"): boolean;
   /**
    * The backend's plan for a `String.prototype` call (`string-method-surface.ts`),
    * the helper picked for the receiver's proven encoding. `null`: the backend
@@ -953,8 +745,8 @@ export interface IrFromAstResolver
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
   /** (#7372 2a) What the evaluation of a block function of global code writes (`annexb-block-function-values.ts`). */
   scriptBlockFunctionVar?(declaration: ts.FunctionDeclaration): annexB.ScriptVarTarget | undefined;
-  /** (#8955) The global that holds a tagged template's object (`template-homes.ts`). */
-  templateHome?(site: ts.TaggedTemplateExpression): IrGlobalRef | undefined;
+  /** The global that holds the value of a tagged template or a class (`site-homes.ts`). */
+  siteHome?(site: ts.TaggedTemplateExpression | ts.ClassDeclaration): IrGlobalRef | undefined;
   /**
    * #3791, #7106 lever R — the host-free `.test` / `.exec` bridge, over the
    * in-module carrier helpers' canonical receiver-first externref ABI.
@@ -1017,8 +809,6 @@ export interface IrFromAstResolver
   preparedBooleanCall?(call: ts.CallExpression): boolean;
   /** (#7697, #8400) Exact source-bound `parseInt` / `parseFloat` / `escape` / `unescape` call: ToString, then it. */
   preparedStringFunctionCall?(call: ts.CallExpression): RealmStringFunctionName | undefined;
-  /** Exact current ambient Object.create(null) source call; symbolic provider only. */
-  preparedObjectCreateCall?(call: ts.CallExpression): "null" | undefined;
   /** Source-owned ordinary descriptor read; actual allocation provenance is revalidated downstream. */
   preparedOrdinaryPropertyRead?(
     expression: ts.PropertyAccessExpression,
@@ -1061,6 +851,8 @@ export interface IrFromAstResolver
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
   readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
+  readonly temporaryConstructions?: ReadonlySet<ts.Node>; // (#9568) `SealedFacts` in `classes/sealed-facts.ts`
+  readonly becomesText?: (fn: ts.Node) => boolean; // (#9902) `ProgramObjectFacts` in `classes/sealed-program.ts`
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

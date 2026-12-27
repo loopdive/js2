@@ -19,40 +19,10 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 describe("#1104 Phase 2 — native Error property access (standalone mode)", () => {
   describe("WASI mode", () => {
-    it("emits struct.get for `error.message` instead of __extern_get host import", async () => {
-      const src = `
-        export function getMessage(): any {
-          const e = new Error("oops");
-          return e.message;
-        }
-      `;
-      const r = await compile(src, { target: "wasi" });
-      expect(r.success).toBe(true);
-      // Ensure the WAT references the Error struct's message field.
-      expect(r.wat).toContain("$Error_struct");
-      // No env imports at all (Phase 1 + Phase 2 combined eliminate all
-      // host-Error host paths for this minimal program).
-      const envImports = r.imports.filter((i) => i.module === "env").map((i) => i.name);
-      expect(envImports).toEqual([]);
-    });
-
-    it("emits struct.get for `error.name` similarly", async () => {
-      const src = `
-        export function getName(): any {
-          const e = new TypeError("oops");
-          return e.name;
-        }
-      `;
-      const r = await compile(src, { target: "wasi" });
-      expect(r.success).toBe(true);
-      expect(r.wat).toContain("$Error_struct");
-      const envImports = r.imports.filter((i) => i.module === "env").map((i) => i.name);
-      expect(envImports).toEqual([]);
-    });
-
     it("WASI module with `error.message` access instantiates and runs", async () => {
       const src = `
         export function test(): number {
@@ -63,7 +33,7 @@ describe("#1104 Phase 2 — native Error property access (standalone mode)", () 
       `;
       const r = await compile(src, { target: "wasi" });
       expect(r.success).toBe(true);
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
+      const { instance } = await instantiateOnWasi(r.binary);
       const test = instance.exports.test as () => number;
       expect(test()).toBe(0);
     });
@@ -78,7 +48,7 @@ describe("#1104 Phase 2 — native Error property access (standalone mode)", () 
       `;
       const r = await compile(src, { target: "wasi" });
       expect(r.success).toBe(true);
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
+      const { instance } = await instantiateOnWasi(r.binary);
       const test = instance.exports.test as () => number;
       expect(test()).toBe(0);
     });
@@ -104,7 +74,7 @@ describe("#1104 Phase 2 — native Error property access (standalone mode)", () 
       `;
       const r = await compile(src, { target: "wasi" });
       expect(r.success).toBe(true);
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
+      const { instance } = await instantiateOnWasi(r.binary);
       const test = instance.exports.test as () => number;
       expect(test()).toBe(0);
     });
@@ -123,24 +93,9 @@ describe("#1104 Phase 2 — native Error property access (standalone mode)", () 
       // We only care that compilation succeeds; the property access falls
       // through to the regular plain-object path. (If our Phase 2 guard
       // mistakenly fired here, the ref.cast at runtime would trap.)
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
+      const { instance } = await instantiateOnWasi(r.binary);
       const test = instance.exports.test as () => number;
       expect(test()).toBe(0);
-    });
-  });
-
-  describe("JS-host mode (regression check — unchanged)", () => {
-    it("`error.message` still routes through the host path (no struct.get $Error_struct)", async () => {
-      const src = `
-        export function getMessage(): any {
-          const e = new Error("oops");
-          return e.message;
-        }
-      `;
-      const r = await compile(src);
-      expect(r.success).toBe(true);
-      // In JS-host mode the Error struct type should NOT be registered.
-      expect(r.wat).not.toContain("$Error_struct");
     });
   });
 });

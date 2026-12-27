@@ -1,10 +1,11 @@
 ---
 id: 3394
 title: "standalone: bigint (i64) value reaches externref coercion via extern.convert_any instead of __box_bigint — invalid Wasm (~59 tests)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-18
-updated: 2026-07-18
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -272,3 +273,7 @@ Temporal-destructure (51) shapes = ~56 rows. Two follow-ups, out of THIS slice:
 Issue left `in-progress`/`ready` for those two follow-ups unless the tech lead
 prefers a dedicated child; the invalid-Wasm bulk is fixed.
 - Equivalence tests green.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `648db257b6` (2026-07-18); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

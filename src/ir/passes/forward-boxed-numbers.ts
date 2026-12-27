@@ -2,17 +2,19 @@
 
 import { verifyIrIntrinsicSignature } from "../analysis/intrinsics.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import { irVal, mapArray, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../nodes.js";
-import { forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
-import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
-
-const F64 = irVal({ kind: "f64" });
+import { isPlainCarrier } from "../core/node-questions.js";
+import type { IrFunction, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
+import { Kind } from "../packed/codes.js";
+import { renameEverywhere, replaceInstruction } from "../packed/edits.js";
+import { BOOLEAN_BOX, NUMBER_BOX, NUMBER_UNBOX, operation } from "../packed/operations.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { onPacked, readingOf } from "../packed/reading.js";
+import { F64 } from "./new-values.js";
 
 /** What a carrier was made from. */
-interface Boxed {
-  readonly value: IrValueId;
-  readonly kind: "number" | "boolean" | "string";
-}
+const Boxed = { nothing: 0, number: 1, boolean: 2, string: 3 } as const;
+
+const AS_STRING = operation("js.value.as_string");
 
 /**
  * The native number carrier stores either an exact signed i31 or the original
@@ -24,56 +26,85 @@ interface Boxed {
  */
 export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
-  const boxes = new Map<IrValueId, Boxed>();
-  const rename = new Map<IrValueId, IrValueId>();
-  const converted = new Map<IrValueId, IrValueId>();
-  let types: ReturnType<typeof irValueTypes> | undefined;
-  const typesOf = () => (types ??= irValueTypes(fn));
-  const box = (carrier: IrValueId, value: IrValueId, kind: Boxed["kind"]): void => {
-    boxes.set(carrier, { value: rename.get(value) ?? value, kind });
-  };
-  const visit = (instr: IrInstr): void => {
-    if (instr.result === null) return;
-    // A narrowed use may copy a carrier into a fresh externref. A known
-    // number box already is an externref, so this copy preserves its payload.
-    if (instr.kind === "coerce.to_externref") {
-      if (!isPlainCarrier(instr.resultType)) return;
-      const boxed = boxes.get(instr.value);
-      if (boxed) boxes.set(instr.result, boxed);
-      else if (typesOf().get(instr.value)?.kind === "string") box(instr.result, instr.value, "string");
+  const found = new ForwardedBoxes(readingOf(fn));
+  return found.areNone ? fn : onPacked(fn, (packed) => found.forward(packed));
+}
+
+/** What the conversions of a function give back that a box in front of them took. */
+class ForwardedBoxes {
+  /** For each carrier the kind of what is in it, and the value itself. */
+  readonly #kinds: Uint8Array;
+  readonly #contents: Int32Array;
+  readonly #names = new Map<number, number>();
+  /** The conversions of a boolean to a number, and the booleans. */
+  readonly #converted: { readonly instr: number; readonly boolean: number }[] = [];
+
+  constructor(packed: PackedFunction) {
+    this.#kinds = new Uint8Array(packed.valueRange);
+    this.#contents = new Int32Array(packed.valueRange).fill(NONE);
+    const types = irValueTypes(packed.fn);
+    for (const instr of packed.inOrder()) {
+      const does = packed.operationOf(instr);
+      if (does === Kind["coerce.to_externref"]) this.#copy(packed, instr, types);
+      else if (does === NUMBER_BOX || does === BOOLEAN_BOX || does === NUMBER_UNBOX || does === AS_STRING) {
+        if (verifyIrIntrinsicSignature(packed.sources[instr] as IrInstrIntrinsic, types).length > 0) continue;
+        const value = packed.operandOf(instr, 0);
+        if (does === NUMBER_BOX) this.#box(packed.result[instr]!, value, Boxed.number);
+        else if (does === BOOLEAN_BOX) this.#box(packed.result[instr]!, value, Boxed.boolean);
+        else this.#unbox(instr, packed.result[instr]!, value, does === AS_STRING);
+      }
+    }
+  }
+
+  get areNone(): boolean {
+    return this.#names.size === 0 && this.#converted.length === 0;
+  }
+
+  forward(packed: PackedFunction): true {
+    renameEverywhere(packed, this.#names);
+    for (const { instr, boolean } of this.#converted) {
+      const { result, site } = packed.sources[instr]!;
+      const rand = boolean as IrValueId;
+      const number = { kind: "unary", op: "f64.convert_i32_s", rand, result, resultType: F64, site } as const;
+      replaceInstruction(packed, instr, number);
+    }
+    return true;
+  }
+
+  #nameOf(value: number): number {
+    return this.#names.get(value) ?? value;
+  }
+
+  #box(carrier: number, value: number, kind: number): void {
+    this.#kinds[carrier] = kind;
+    this.#contents[carrier] = this.#nameOf(value);
+  }
+
+  /**
+   * A narrowed use may copy a carrier into a fresh externref. A known
+   * number box already is an externref, so this copy preserves its payload.
+   */
+  #copy(packed: PackedFunction, instr: number, types: ReturnType<typeof irValueTypes>): void {
+    if (!isPlainCarrier(packed.sources[instr]!.resultType)) return;
+    const [value, copy] = [packed.operandOf(instr, 0), packed.result[instr]!];
+    const type = types.get(value as IrValueId);
+    const kind = this.#kinds[value]!;
+    if (kind === Boxed.nothing) {
+      if (type?.kind === "string") this.#box(copy, value, Boxed.string);
       return;
     }
-    if (
-      instr.kind !== "intrinsic" ||
-      !["js.number.box", "js.boolean.box", "js.number.unbox", "js.value.as_string"].includes(instr.id) ||
-      instr.provider ||
-      verifyIrIntrinsicSignature(instr, typesOf()).length > 0
-    )
-      return;
-    const input = instr.args[0]!;
-    if (instr.id === "js.number.box" || instr.id === "js.boolean.box") {
-      box(instr.result, input, instr.id === "js.number.box" ? "number" : "boolean");
-      return;
-    }
-    const boxed = boxes.get(input);
-    if (!boxed || (boxed.kind === "string") !== (instr.id === "js.value.as_string")) return;
-    (boxed.kind === "boolean" ? converted : rename).set(instr.result, boxed.value);
-  };
-  forEachBodyInstruction(fn, visit);
-  if (!rename.size && !converted.size) return fn;
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    mapArray(buffer, (instr) => {
-      const rand = instr.result === null ? undefined : converted.get(instr.result);
-      if (rand === undefined) return mapNestedBuffers(renameDirectOperands(instr, rename), rewrite);
-      const { result, site } = instr;
-      return { kind: "unary", op: "f64.convert_i32_s", rand, result, resultType: F64, site };
-    });
-  return {
-    ...fn,
-    blocks: fn.blocks.map((block) => ({
-      ...block,
-      instrs: rewrite(block.instrs),
-      terminator: renameTerminatorOperands(block.terminator, rename),
-    })),
-  };
+    this.#kinds[copy] = kind;
+    this.#contents[copy] = this.#contents[value]!;
+    // Keep the original SSA carrier visible to the later box-sinking pass.
+    // A copy in front of a guard would otherwise pin its box on both paths.
+    if (kind === Boxed.number && isPlainCarrier(type)) this.#names.set(copy, this.#nameOf(value));
+  }
+
+  #unbox(instr: number, result: number, carrier: number, asString: boolean): void {
+    const kind = this.#kinds[carrier]!;
+    if (kind === Boxed.nothing || (kind === Boxed.string) !== asString) return;
+    const content = this.#contents[carrier]!;
+    if (kind === Boxed.boolean) this.#converted.push({ instr, boolean: content });
+    else this.#names.set(result, content);
+  }
 }

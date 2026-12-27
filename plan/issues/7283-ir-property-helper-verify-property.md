@@ -1,10 +1,11 @@
 ---
 id: 7283
 title: "IR: propertyHelper verifyProperty (and the other 130-file harness units) on the IR path"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -182,3 +183,7 @@ Divergences from node that legacy shares, so not regressions of this PR
      externref-carrier condition #7127 uses.
 2. **The value-used seam:** a #2949 contract question. The lead posted the
    proposal on #6583.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `cfe90a6520` (2026-11-07); the test262 file it names passes in the standalone baseline of 2026-12-25.

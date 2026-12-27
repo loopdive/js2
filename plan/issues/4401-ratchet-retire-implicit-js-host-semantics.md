@@ -1,9 +1,9 @@
 ---
 id: 4401
 title: "Ratchet and retire implicit JavaScript-host semantic fallbacks"
-status: in-progress
+status: ready
 created: 2026-08-13
-updated: 2026-08-20
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -210,3 +210,7 @@ Track at least:
 
 Still open: product/Test262/npm denominators, binary/startup/performance
 budgets, and the final default-policy evidence gate.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-26. The open points above are unchanged.

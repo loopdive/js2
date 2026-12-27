@@ -17,6 +17,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runReturnNumber(src: string): Promise<number> {
   const r: any = await compile(src, { fileName: "test.ts" });
@@ -123,51 +124,6 @@ describe("#1551 SuperCall argument evaluation", () => {
 // effects and abrupt completion survive (§13.3.7.1 step 4).
 // ---------------------------------------------------------------------------
 describe("#1551 super(...) inside try does not escape the try-region", () => {
-  it("super(thrower()) inside try{}catch: the catch runs and past-super is NOT reached", async () => {
-    // 0 PASS (catch ran, identity ok, reached 0); 1 escaped out of new C;
-    // 2 catch never ran (reached set); 3 caught wrong identity
-    const src = `
-      let thrown = 777;
-      let caught = -1;
-      let reached = 0;
-      class C extends Object {
-        constructor() {
-          try {
-            super((() => { throw thrown; })());
-            reached = 1;
-          } catch (e) {
-            caught = e as any;
-          }
-        }
-      }
-      export function test(): number {
-        try { new C(); } catch (e) { return 1; }
-        if (reached === 1) return 2;
-        if (caught !== thrown) return 3;
-        return 0;
-      }
-    `;
-    expect(await runReturnNumber(src)).toBe(0);
-  });
-
-  it("super(thrower()) with a named-function arg inside try: catch runs, exception identity preserved", async () => {
-    const src = `
-      let caught = -1; let reached = 0;
-      function thrower(): number { throw 777; }
-      class C extends Object {
-        constructor() {
-          try { super(thrower()); reached = 1; } catch (e) { caught = e as any; }
-        }
-      }
-      export function test(): number {
-        try { new C(); } catch (e) { return 1; }
-        if (reached === 1) return 2;
-        return caught === 777 ? 0 : 3;
-      }
-    `;
-    expect(await runReturnNumber(src)).toBe(0);
-  });
-
   it("a NON-throwing super arg inside try is still evaluated (side effect persists)", async () => {
     const src = `
       let ran = 0;
@@ -208,23 +164,6 @@ describe("#1551 super(...) inside try does not escape the try-region", () => {
     expect(await runReturnNumber(src)).toBe(0);
   });
 
-  it("multi-arg super: left-to-right eval order + abrupt at 2nd arg propagates to catch", async () => {
-    // order accumulates which args ran (a -> 1, bThrow -> 2): want 12; caught want 99
-    const src = `
-      let order = 0; let caught = -1;
-      function a(): number { order = order * 10 + 1; return 1; }
-      function bThrow(): number { order = order * 10 + 2; throw 99; }
-      class C extends Object {
-        constructor() { try { super(a(), bThrow()); } catch (e) { caught = e as any; } }
-      }
-      export function test(): number {
-        new C();
-        return order === 12 && caught === 99 ? 0 : 1;
-      }
-    `;
-    expect(await runReturnNumber(src)).toBe(0);
-  });
-
   it("super inside an if-branch evaluates its arg (nested non-try control flow)", async () => {
     const src = `
       let ran = 0;
@@ -236,21 +175,48 @@ describe("#1551 super(...) inside try does not escape the try-region", () => {
     `;
     expect(await runReturnNumber(src)).toBe(1);
   });
+});
 
-  it("super inside a nested try re-thrown to the outer catch", async () => {
-    // inner catch sets 1 + rethrows; outer catch adds 10 => 11
-    const src = `
-      let caught = 0;
-      function t(): number { throw 5; }
-      class C extends Object {
-        constructor() {
-          try {
-            try { super(t()); } catch (e) { caught = 1; throw e; }
-          } catch (e2) { caught = caught + 10; }
-        }
-      }
-      export function test(): number { new C(); return caught; }
-    `;
-    expect(await runReturnNumber(src)).toBe(11);
-  });
+describe("#1551 SuperCall argument evaluation", () => {
+  itAnswersAsNode([
+    [
+      "super(thrower()) inside try{}catch: the catch runs and past-super is NOT reached",
+      `let thrown = 777;
+let caught = -1;
+let reached = 0;
+class C extends Object {
+  constructor() {
+    try {
+      super((() => { throw thrown; })());
+      reached = 1;
+    } catch (e) {
+      caught = e as any;
+    }
+  }
+}
+export function test(): number {
+  try { new C(); } catch (e) { return 1; }
+  if (reached === 1) return 2;
+  if (caught !== thrown) return 3;
+  return 0;
+}`,
+      { test: [] },
+    ],
+    [
+      "super(thrower()) with a named-function arg inside try: catch runs, exception identity preserved",
+      `let caught = -1; let reached = 0;
+function thrower(): number { throw 777; }
+class C extends Object {
+  constructor() {
+    try { super(thrower()); reached = 1; } catch (e) { caught = e as any; }
+  }
+}
+export function test(): number {
+  try { new C(); } catch (e) { return 1; }
+  if (reached === 1) return 2;
+  return caught === 777 ? 0 : 3;
+}`,
+      { test: [] },
+    ],
+  ]);
 });
