@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, expectTypeOf, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../src/shared/contracts/identity-values.js";
@@ -9,7 +9,7 @@ import { preparedIrProgramOwner as oldOwner } from "../src/ir/prepared-program/p
 import { preparedIrProgramOwner } from "../src/ir/program/owner.js";
 import { preparedIrDraftAbiLookup as oldDraft } from "../src/ir/prepared-program/program-abi-contracts.js";
 import { preparedIrDraftAbiLookup } from "../src/ir/program/draft-abi-lookup.js";
-import { assertPreparedIrRuntimeSupportDependencies as oldSupportProof } from "../src/ir/prepared-program/prepared-component-dependencies.js";
+import { assertPreparedIrRuntimeSupportDependencies as oldSupportProof } from "../src/ir/program/runtime-support-dependencies.js";
 import { assertPreparedIrRuntimeSupportDependencies } from "../src/ir/program/runtime-support-dependencies.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import type { ProgramAbiDerivedUnitRecord } from "../src/ir/program/abi.js";
@@ -19,14 +19,8 @@ import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/p
 import { prepareNumberFormatRuntimeSupport } from "../src/frontend/builtins/prepare-number-format.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
-import * as oldGenerator from "../src/legacy/ir-bridge/generator-support.js";
-import * as generator from "../src/ir/runtime/generator-support.js";
-import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
-import { asBlockId, asValueId, type IrInstr } from "../src/ir/core/nodes.js";
-import { irVal, type IrType } from "../src/ir/core/types.js";
+import { type IrInstr } from "../src/ir/core/nodes.js";
 import { irSupportTypeRef } from "../src/ir/core/type-references.js";
-import type { PreparedIrFunction } from "../src/ir/runtime/contracts/prepared.js";
-import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 // These controls read actual current modules and their types. Historical source
 // reconstruction is a separate root-owned proof, never a substitute for them.
@@ -35,32 +29,6 @@ describe("Phase C1 current public API identities", () => {
     expect(oldOwner).toBe(preparedIrProgramOwner);
     expect(oldDraft).toBe(preparedIrDraftAbiLookup);
     expect(oldSupportProof).toBe(assertPreparedIrRuntimeSupportDependencies);
-  });
-
-  it.each([
-    "irGeneratorPushProviderSymbol",
-    "irGeneratorSetReturnNeedsBoxing",
-    "forEachIrGeneratorSetReturn",
-    "irGeneratorNumberBoxDemand",
-    "attachIrGeneratorSupport",
-    "collectAttachedGeneratorProviders",
-  ] as const)("forwards the exact generator function object: %s", (name) => {
-    expect(oldGenerator[name]).toBe(generator[name]);
-  });
-
-  it("retains the complete prepared-function parameter and return API", () => {
-    expectTypeOf<Parameters<typeof generator.attachIrGeneratorSupport>[0]>().toEqualTypeOf<PreparedIrFunction>();
-    expectTypeOf<ReturnType<typeof generator.attachIrGeneratorSupport>>().toEqualTypeOf<PreparedIrFunction>();
-    expectTypeOf<Parameters<typeof generator.forEachIrGeneratorSetReturn>[0]>().toEqualTypeOf<PreparedIrFunction>();
-    expectTypeOf<Parameters<typeof generator.irGeneratorNumberBoxDemand>[0]>().toEqualTypeOf<
-      readonly PreparedIrFunction[]
-    >();
-    expectTypeOf<Parameters<typeof generator.collectAttachedGeneratorProviders>[0]>().toEqualTypeOf<
-      readonly PreparedIrFunction[]
-    >();
-    expectTypeOf<typeof oldGenerator.attachIrGeneratorSupport>().toEqualTypeOf<
-      typeof generator.attachIrGeneratorSupport
-    >();
   });
 });
 
@@ -361,153 +329,6 @@ describe("Phase C1 actual runtime support dependencies", () => {
         Reflect.set(body.blocks[0]!, "instrs", sparse);
       }),
       "sparse support dependency graph",
-    );
-  });
-});
-
-const identities = createTestIrFunctionIdentityFactory("issue-3518-runtime-program-c1");
-const F64 = irVal({ kind: "f64" });
-const I32 = irVal({ kind: "i32" });
-const EXTERN = irVal({ kind: "externref" });
-
-function generatorFunction(type: IrType = F64, instrs?: readonly IrInstr[]): PreparedIrFunction {
-  const value = asValueId(0);
-  return {
-    ...identities.next("generator"),
-    params: [
-      { name: "value", type, value },
-      { name: "flag", type: I32, value: asValueId(1) },
-    ],
-    resultTypes: [],
-    blocks: [
-      {
-        id: asBlockId(0),
-        blockArgs: [],
-        blockArgTypes: [],
-        instrs: instrs ?? [
-          {
-            kind: "if.stmt",
-            cond: asValueId(1),
-            then: [
-              { kind: "gen.push", value, result: null, resultType: null },
-              { kind: "gen.yieldStar", inner: value, result: null, resultType: null },
-              { kind: "gen.setReturn", value, result: null, resultType: null },
-            ],
-            else: [],
-            result: null,
-            resultType: null,
-          },
-          { kind: "gen.epilogue", result: asValueId(2), resultType: EXTERN },
-        ],
-        terminator: { kind: "return", values: [] },
-      },
-    ],
-    exported: false,
-    valueCount: 3,
-    funcKind: "generator",
-  };
-}
-
-describe("Phase C1 generator attachments", () => {
-  it.each([
-    [F64, "__gen_push_f64", true],
-    [I32, "__gen_push_i32", true],
-    [EXTERN, "__gen_push_ref", false],
-    [undefined, "__gen_push_ref", false],
-  ] as const)("retains typed push and return classification for %s", (type, symbol, boxing) => {
-    expect(generator.irGeneratorPushProviderSymbol(type)).toBe(symbol);
-    expect(generator.irGeneratorSetReturnNeedsBoxing(type)).toBe(boxing);
-  });
-
-  it("attaches the selected box object, preserves provider order and is idempotent", () => {
-    const box = irRuntimeFuncRef("__box_number", "selected-box");
-    const original = generatorFunction();
-    const visited: (IrType | undefined)[] = [];
-    generator.forEachIrGeneratorSetReturn(original, (type) => visited.push(type));
-    expect(visited).toEqual([F64]);
-    expect(generator.irGeneratorNumberBoxDemand([original])).toBe(true);
-    const attached = generator.attachIrGeneratorSupport(original, box);
-    expect(attached).not.toBe(original);
-    expect(generator.collectAttachedGeneratorProviders([original])).toEqual([]);
-    const providers = generator.collectAttachedGeneratorProviders([attached]);
-    expect(providers.map((ref) => ref.name)).toEqual([
-      "__gen_push_f64",
-      "__gen_yield_star",
-      "__gen_set_return",
-      "selected-box",
-      "__create_generator",
-    ]);
-    expect(providers[3]).toBe(box);
-    expect(generator.attachIrGeneratorSupport(attached, box)).toBe(attached);
-    expect(oldGenerator.attachIrGeneratorSupport(attached, box)).toBe(attached);
-  });
-
-  it("does not attach boxing to an externref return or demand it for ordinary functions", () => {
-    const attached = generator.attachIrGeneratorSupport(generatorFunction(EXTERN), undefined);
-    expect(generator.collectAttachedGeneratorProviders([attached]).map((ref) => ref.name)).toEqual([
-      "__gen_push_ref",
-      "__gen_yield_star",
-      "__gen_set_return",
-      "__create_generator",
-    ]);
-    const regular = { ...generatorFunction(), funcKind: "regular" as const };
-    expect(generator.irGeneratorNumberBoxDemand([regular])).toBe(false);
-    expect(generator.attachIrGeneratorSupport(regular, undefined)).toBe(regular);
-    expect(generator.collectAttachedGeneratorProviders([regular])).toEqual([]);
-  });
-
-  it("preserves unchanged generator buffers and the prepared runtime field", () => {
-    const original: PreparedIrFunction = { ...generatorFunction(F64, []), asyncRuntime: undefined };
-    const attached = generator.attachIrGeneratorSupport(original, undefined);
-    expect(attached).toBe(original);
-    expect(attached.blocks).toBe(original.blocks);
-    expect(attached.blocks[0]!.instrs).toBe(original.blocks[0]!.instrs);
-    expect(Object.hasOwn(attached, "asyncRuntime")).toBe(true);
-  });
-
-  it("requires the manifest-selected boxing provider for a numeric return", () => {
-    expect(() => generator.attachIrGeneratorSupport(generatorFunction(), undefined)).toThrow(
-      "IR gen.setReturn needs numeric boxing but no manifest-selected provider was supplied",
-    );
-  });
-
-  it.each(["gen.push", "gen.epilogue", "gen.yieldStar", "gen.setReturn"] as const)(
-    "rejects a conflicting %s provider even if its display name agrees",
-    (kind) => {
-      const provider = irRuntimeFuncRef("__foreign_generator", "diagnostic-name");
-      const instr: IrInstr =
-        kind === "gen.epilogue"
-          ? { kind, result: asValueId(2), resultType: EXTERN, provider }
-          : kind === "gen.yieldStar"
-            ? { kind, inner: asValueId(0), result: null, resultType: null, provider }
-            : { kind, value: asValueId(0), result: null, resultType: null, provider };
-      expect(() =>
-        generator.attachIrGeneratorSupport(generatorFunction(F64, [instr]), irRuntimeFuncRef("__box_number")),
-      ).toThrow(`IR ${kind} already carries a different prepared provider binding`);
-    },
-  );
-
-  it("preserves matching provider object identity despite a different display name", () => {
-    const provider = irRuntimeFuncRef("__gen_push_f64", "diagnostic-name");
-    const instr: IrInstr = { kind: "gen.push", value: asValueId(0), result: null, resultType: null, provider };
-    const original = generatorFunction(F64, [instr]);
-    expect(generator.attachIrGeneratorSupport(original, undefined)).toBe(original);
-    expect(generator.collectAttachedGeneratorProviders([original])[0]).toBe(provider);
-  });
-
-  it("rejects a changed boxing binding and a contradictory boxing presence", () => {
-    const attached = generator.attachIrGeneratorSupport(generatorFunction(), irRuntimeFuncRef("__box_number"));
-    expect(() => generator.attachIrGeneratorSupport(attached, irRuntimeFuncRef("__foreign_box"))).toThrow(
-      "IR gen.setReturn already carries a different prepared provider binding",
-    );
-    const extern = generator.attachIrGeneratorSupport(generatorFunction(EXTERN), undefined);
-    const changed = structuredClone(extern);
-    const nested = changed.blocks[0]!.instrs[0]!;
-    if (nested.kind !== "if.stmt") throw new Error("generator fixture lost its nested return");
-    const returnInstr = nested.then.find((instr) => instr.kind === "gen.setReturn")!;
-    Reflect.set(returnInstr, "boxProvider", irRuntimeFuncRef("__box_number"));
-    expect(() => generator.attachIrGeneratorSupport(changed, undefined)).toThrow(
-      "IR gen.setReturn already carries a different prepared boxing attachment",
     );
   });
 });

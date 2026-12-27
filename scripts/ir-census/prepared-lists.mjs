@@ -14,8 +14,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { readRows } from "./analyze.mjs";
-import { mechanismOf, sourceWithIncludes } from "./prepared-mechanisms.mjs";
+import { mechanismOf, readRows, sourceWithIncludes } from "./prepared-mechanisms.mjs";
 
 function arg(flag) {
   const index = process.argv.indexOf(flag);

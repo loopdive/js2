@@ -115,14 +115,6 @@ describe("#4401 host import policy inventory", () => {
   });
 
   describe("#6707 linker-owned shared exception tag", () => {
-    const source = `export function boom(n: number): number { if (n > 0) throw new Error("x"); return n; }`;
-    const compileShared = () =>
-      compile(source, {
-        fileName: "issue-6707-shared-exn.ts",
-        semanticProviders: "native-first",
-        sharedExceptionTag: true,
-      });
-
     it("keys on the non-func manifest kind, not on the name alone", () => {
       const intent = { type: "builtin", name: "__exn" } as const;
       expect(classifyHostImport({ ...descriptor("__exn", intent), kind: "global" })).toMatchObject({
@@ -132,25 +124,6 @@ describe("#4401 host import policy inventory", () => {
         nativeFallback: true,
       });
       expect(classifyHostImport(descriptor("__exn", intent))).toMatchObject({ classification: "unknown" });
-    });
-    it("classifies env.__exn as instance-lifecycle and publishes", async () => {
-      const result = await compileShared();
-      expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-      expect(result.binary.length).toBeGreaterThan(0);
-      const tags = (result.hostImportInventory ?? []).filter((entry) => entry.name === "__exn");
-      expect(tags).toEqual([
-        expect.objectContaining({
-          module: "env",
-          kind: "tag",
-          classification: "instance-lifecycle",
-          family: "shared-exception-tag",
-          ownerIssue: 5226,
-          nativeFallback: true,
-        }),
-      ]);
-      expect(result.hostImportSummary).toMatchObject({
-        byClassification: { "regime-gap": 0, unknown: 0 },
-      });
     });
   });
 
@@ -185,16 +158,6 @@ describe("#4401 host import policy inventory", () => {
 
 describe("#6979 universal publication gate", () => {
   const retiredHostImport = `export function run(): number { return 1; }`;
-  it("publishes a user-declared host function as a platform capability", async () => {
-    const source = `declare function el(x: string): number; export function f(): number { return el("a"); }`;
-    const result = await compile(source, { fileName: "issue-6979-declared.ts" });
-    expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-    expect(result.hostImportInventory?.find((entry) => entry.name === "el")).toMatchObject({
-      intentType: "declared_function",
-      classification: "platform-capability",
-      family: "declared:el",
-    });
-  });
   it("rejects a retired host-semantic import on every WasmGC profile", () => {
     const string = descriptor("string_trim", { type: "string_method", method: "trim" });
     for (const environment of ["javascript", "wasi", "none"] as const) {

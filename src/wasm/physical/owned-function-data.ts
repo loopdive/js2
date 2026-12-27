@@ -262,8 +262,3 @@ export function releaseOwnedFunctions<M extends { functions: WasmFunction[] }>(m
   }
   return released ? { ...module, functions } : module;
 }
-
-/** Allocation provenance only: neither ledger ownership nor recursive immutability. */
-export function isPrivatelyCopiedFrozenArray(value: unknown): boolean {
-  return apply(weakHas, immutableArrays, [value]);
-}

@@ -13,6 +13,7 @@
  * two orders of magnitude, the WAT case because no `$bag` field exists, the
  * tuple case because the answer is 0. The controls pin what must NOT move.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -24,9 +25,9 @@ async function build(src: string, fileName: string, target: "standalone" = "stan
 
 async function instantiate(src: string, fileName: string) {
   const r = await build(src, fileName);
-  const { instance } = await WebAssembly.instantiate(r.binary!, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return instance.exports as Record<string, (...args: number[]) => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary!, r.importObject);
+  (wrapCompiledExports(r, instance).__module_init as (() => void) | undefined)?.();
+  return wrapCompiledExports(r, instance) as Record<string, (...args: number[]) => number>;
 }
 
 /** The upstream-suite `expect()` shape: methods on a literal, expandos added after. */

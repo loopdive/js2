@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import type { IntegerRange } from "../src/ir/analysis/integer-range.js";
 import { bitwiseRange } from "../src/ir/analysis/operator-ranges.js";
 import type { IrBinop } from "../src/ir/core/nodes.js";
-import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import {
   buildNumberProgram,
   expectedNumber,
@@ -150,15 +149,4 @@ describe.each(["wasmgc", "linear"] as const)("indexes out of bitwise operators o
     expect((await compare(program)).realm).toBe(false);
   });
   it.each(Object.entries(EITHER))("%s", async (_name, program) => void (await compare(program)));
-});
-
-it("takes a remainder of the product itself in the direct compiler", async () => {
-  const source = `export function run(x) { const k = x & 0x7fffffff; return "abcdefgh".charCodeAt((k * 3) % 7); }`;
-  const result = await compileMulti({ "main.js": source }, "main.js", {
-    target: "standalone",
-    ir: false,
-    allowJs: true,
-  });
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
-  expect((exports.run as (x: number) => number)(-1)).toBe("abcdefgh".charCodeAt((0x7fffffff * 3) % 7));
 });

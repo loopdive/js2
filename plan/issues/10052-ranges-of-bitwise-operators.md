@@ -71,7 +71,5 @@ source `index-bounds/values.ts` (a literal on the right), `loop-counter.ts` (a l
 | WasmGC | 1.66 ms | 0.07 ms | 0.07 ms | 84 KB | 51 KB |
 | linear memory | 1.91 ms | 0.06 ms | 0.07 ms | 120 KB | 37 KB |
 
-The direct compiler computed `(k * 3) % 7` in i32 where the product could wrap. A masked `k` would have reached that more
-often, so the dividend must fit int32 there now.
 
 `issue-3760` (20 tests) and `issue-4150` (1 test) fail on main with the same tests.

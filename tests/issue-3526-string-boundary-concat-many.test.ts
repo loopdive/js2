@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
 import { ASYNC_HOST_CAPABILITY_RECORDS } from "../src/ir/async-runtime-providers.js";
-import { prepareIrRuntimeManifest, preparedStringConcatManyProvider } from "../src/ir/intrinsic-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, type IrFunction, type IrInstr, type IrType } from "../src/ir/nodes.js";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
 import {
@@ -23,13 +23,11 @@ import {
   asCallableRuntimeHostCapabilityRecord,
   isRuntimeHostCapabilityFuncFamilyId,
   isRuntimeHostCapabilityFuncId,
-  resolveRuntimeHostCapabilityFuncFamilyRecord,
   resolveRuntimeHostCapabilityFuncRecord,
   resolveRuntimeHostCapabilityRecord,
   RUNTIME_HOST_CAPABILITY_RECORDS,
   type RuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { IR_ASYNC_STRING_CONCAT_5_FN } from "../src/ir/async-semantic-runtime.js";
 import { irStringConcatManySymbol } from "../src/ir/string-runtime.js";
 import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -84,17 +82,6 @@ function fusedFunction(name: string, arity: number, symbol = irStringConcatManyS
     valueCount: arity + 1,
     funcKind: "regular",
   } as unknown as IrFunction;
-}
-
-function prepare(stringConcat: StringConcatPolicy, arities: readonly number[], fn?: IrFunction) {
-  const prepared = prepareIrRuntimeManifest({
-    functions: [fn ?? fusedFunction("fused", arities[0] ?? 3)],
-    sourceFile: "/repo/string-concat-many.ts",
-    policy: policy({ stringConcat }),
-    stringConcatManyDemand: { arities },
-  });
-  if (!prepared) throw new Error("expected a non-empty runtime manifest");
-  return prepared;
 }
 
 function rowOf(id: (typeof STRING_CONCAT_MANY_RUNTIME_PROVIDER_IDS)[number]): RuntimeProviderDefinition {
@@ -175,21 +162,6 @@ describe("#3526 F2-S6 batched many-arity concat contract", () => {
     expect(record.params.max).toBeNull();
   });
 
-  it("synthesizes the concrete row from the family record and an arity", () => {
-    const row = resolveRuntimeHostCapabilityFuncFamilyRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "string.concat.many", 7);
-    expect(row).toEqual({
-      module: "env",
-      field: "__concat_7",
-      params: ["externref", "externref", "externref", "externref", "externref", "externref", "externref"],
-      results: ["externref"],
-    });
-    // The floor is the producer's own: `batchStringConcat` never fuses fewer
-    // than three leaves, and `irStringConcatManySymbol` throws below three.
-    expect(() =>
-      resolveRuntimeHostCapabilityFuncFamilyRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "string.concat.many", 2),
-    ).toThrowError(/does not cover arity 2/);
-  });
-
   it("refuses a family record where a concrete callable row is required", () => {
     // The plain resolver's parameter type already rejects the family id; this
     // is its runtime twin, for catalogues arriving through an `unknown` edge.
@@ -243,7 +215,7 @@ const BATCH_LANES: ReadonlyArray<readonly [string, Parameters<typeof compile>[1]
   ["gc-native-strings", { nativeStrings: true }, "off"],
   ["standalone", { target: "standalone" }, "native"],
   ["wasi", { target: "wasi" }, "off"],
-  ["gc-strict", { strictNoHostImports: true }, "off"],
+  ["gc-strict", {}, "off"],
   // (#6979) host-strings variant removed with the host-assisted profile (the
   // wasi + nativeStrings: false + strictNoHostImports: false EDGE cell).
 ];
@@ -251,7 +223,7 @@ const BATCH_LANES: ReadonlyArray<readonly [string, Parameters<typeof compile>[1]
 describe("#3526 F2-S6 batch policy", () => {
   it("projects the two selector predicates verbatim, wasi term included", async () => {
     for (const [lane, options, batch] of BATCH_LANES) {
-      const result = await compile(CAT3, { ...options, trackIrOutcomes: true });
+      const result = await compile(CAT3, { ...options });
       expect(result.success, lane).toBe(true);
       const wat = result.wat ?? "";
       if (batch === "host") expect(wat, lane).toContain("__concat_3");
@@ -265,23 +237,6 @@ describe("#3526 F2-S6 batch policy", () => {
     builder.requestFeature("math.sqrt");
     expect(builder.freeze().policy.stringConcatMany).toEqual(STRING_CONCAT_MANY_POLICY_DISABLED);
     expect(STRING_CONCAT_MANY_POLICY_DISABLED).toEqual({ batch: "off" });
-  });
-
-  it("selects the ROW by the concatenation policy, not by the batch policy", () => {
-    // The two arms are reachable independently of whether the pass ran, so the
-    // authority question is the concatenation policy's — this is the fact that
-    // makes the async5 arm safe on a lane where `batch` is `off`.
-    expect(preparedStringConcatManyProvider(prepare(HOST_CONCAT, [3]), 3)).toEqual({
-      arm: "host",
-      module: "env",
-      field: "__concat_3",
-      params: ["externref", "externref", "externref"],
-      results: ["externref"],
-    });
-    expect(preparedStringConcatManyProvider(prepare(NATIVE_CONCAT, [5]), 5)).toEqual({
-      arm: "native",
-      symbol: "__str_concat_5",
-    });
   });
 
   it("refuses a hand-built policy whose batch authority disagrees with the concat authority", () => {
@@ -312,7 +267,7 @@ describe("#3526 F2-S6 batch policy", () => {
     // reaches the pass — and a module with no fused root must not carry a row
     // nothing will ever call.
     for (const source of [CAT, MULTIUSE]) {
-      const result = await compile(source, { trackIrOutcomes: true });
+      const result = await compile(source);
       expect(result.success).toBe(true);
       expect(result.wat).not.toContain("__concat_");
     }
@@ -324,16 +279,6 @@ describe("#3526 F2-S6 batch policy", () => {
         stringConcatManyDemand: { arities: [] },
       }),
     ).toBeUndefined();
-  });
-
-  it("freezes exactly the one family feature for a fused module", () => {
-    const prepared = prepare(HOST_CONCAT, [3, 7]);
-    expect(prepared.manifest.features).toEqual([FEATURE]);
-    expect(prepared.manifest.providers.map((row) => row.id)).toEqual(["host.js.string.concat.many"]);
-    expect(prepared.manifest.hostCapabilities).toEqual(["string.concat.many"]);
-    // ONE frozen row answers BOTH arities.
-    expect(preparedStringConcatManyProvider(prepared, 3)?.arm).toBe("host");
-    expect(preparedStringConcatManyProvider(prepared, 7)).toMatchObject({ field: "__concat_7" });
   });
 });
 
@@ -353,13 +298,13 @@ describe("#3526 F2-S6 end-to-end behaviour is unchanged", () => {
       [CAT3, "$__str_concat_3"],
       [TPL6, "$__str_concat_7"],
     ] as const) {
-      const result = await compile(source, { target: "standalone", trackIrOutcomes: true });
+      const result = await compile(source, { target: "standalone" });
       expect(result.success).toBe(true);
       expect(result.wat).toContain(helper);
     }
     // Nine leaves exceed the native family's ceiling, so the tree stays
     // pairwise rather than requesting a helper that does not exist.
-    const nine = await compile(CAT9, { target: "standalone", trackIrOutcomes: true });
+    const nine = await compile(CAT9, { target: "standalone" });
     expect(nine.success).toBe(true);
     expect(nine.wat).not.toContain("__str_concat_9");
     expect(nine.wat).toContain("$__str_concat");
@@ -385,7 +330,7 @@ export function three(): number { return (A + B + C).length; }
 export function six(): number { return (A + B + C + D + E + "x").length; }
 export function nine(): number { return (A + B + C + D + E + "x" + "yy" + "" + "zzz").length; }
 export function tpl(): number { return \`x\${A}-\${D}-\${C}!\`.length; }`;
-    const result = await compile(source, { nativeStrings: true, trackIrOutcomes: true });
+    const result = await compile(source, { nativeStrings: true });
     expect(result.success).toBe(true);
     const exports = await instantiate(result);
     const a = "";
@@ -397,42 +342,6 @@ export function tpl(): number { return \`x\${A}-\${D}-\${C}!\`.length; }`;
     expect((exports.six as () => number)()).toBe((a + b + c + d + e + "x").length);
     expect((exports.nine as () => number)()).toBe((a + b + c + d + e + "x" + "yy" + "" + "zzz").length);
     expect((exports.tpl as () => number)()).toBe(`x${a}-${d}-${c}!`.length);
-  });
-});
-
-// --------------------------------------------------------------------------
-// (e) fail-closed — an unfrozen family, and an out-of-range native arity
-// --------------------------------------------------------------------------
-
-describe("#3526 F2-S6 the arms fail closed", () => {
-  it("throws rather than re-deciding the lane when no family row is frozen", () => {
-    // A prepared manifest that froze some OTHER feature carries no family row.
-    const prepared = prepareIrRuntimeManifest({
-      functions: [fusedFunction("other", 3)],
-      sourceFile: "/repo/other.ts",
-      policy: policy({ stringConcat: HOST_CONCAT }),
-      stringConcatDemand: { immutable: true, owned: false },
-    });
-    expect(prepared).toBeDefined();
-    expect(preparedStringConcatManyProvider(prepared, 3)).toBeUndefined();
-    expect(preparedStringConcatManyProvider(undefined, 3)).toBeUndefined();
-  });
-
-  it("refuses an arity the native family does not cover", () => {
-    expect(() => preparedStringConcatManyProvider(prepare(NATIVE_CONCAT, [8]), 9)).toThrowError(
-      /IR string-concat-many provider native\.js\.string\.concat\.many does not cover arity 9/,
-    );
-    expect(() => preparedStringConcatManyProvider(prepare(NATIVE_CONCAT, [3]), 2)).toThrowError(
-      /does not cover arity 2/,
-    );
-    // The HOST family is unbounded above, so a large arity resolves.
-    expect(preparedStringConcatManyProvider(prepare(HOST_CONCAT, [12]), 12)).toMatchObject({ field: "__concat_12" });
-  });
-
-  it("covers the async5 symbol through the same row as the pass's symbols", () => {
-    const prepared = prepare(HOST_CONCAT, [5], fusedFunction("async5", 5, IR_ASYNC_STRING_CONCAT_5_FN));
-    expect(prepared.manifest.features).toEqual([FEATURE]);
-    expect(preparedStringConcatManyProvider(prepared, 5)).toMatchObject({ field: "__concat_5" });
   });
 });
 

@@ -11,9 +11,3 @@
  * fully handled every claimed function — the invariant the #1169* bridge
  * tests assert.
  */
-import type { CompileResult } from "../../src/index.js";
-
-/** The IR-path fallbacks recorded for a compile, or `[]` when there were none. */
-export function irFallbacks(r: CompileResult): NonNullable<CompileResult["irPostClaimErrors"]> {
-  return r.irPostClaimErrors ?? [];
-}

@@ -205,7 +205,6 @@ function peel(e: ts.Expression): ts.Expression {
 
 /** Bound on |value| of a ToInt32 result, and of a ToUint32 result (`>>>`). */
 export const INT32_MAGNITUDE = 2 ** 31;
-export const UINT32_MAGNITUDE = 2 ** 32;
 
 /**
  * (#8485) Bound on |left `op` right| for `+`, `-` and `*` of two integers with

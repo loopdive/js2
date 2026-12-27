@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";
 
 async function runScript(source: string, target?: "standalone"): Promise<Record<string, unknown>> {
@@ -10,7 +8,6 @@ async function runScript(source: string, target?: "standalone"): Promise<Record<
     allowJs: true,
     fileName: "issue-2726-global-environment-delete.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
     deferTopLevelInit: true,
     ...(target ? { target } : {}),
   });
@@ -59,18 +56,6 @@ const implicitGlobalSource = `
 `;
 
 describe("#2726 residual global-environment delete semantics", () => {
-  it("keeps top-level this property deletes off the constant-true IR path", () => {
-    const sourceFile = ts.createSourceFile(
-      "issue-2726.js",
-      "var y = 1; delete this.y;",
-      ts.ScriptTarget.ES2022,
-      true,
-      ts.ScriptKind.JS,
-    );
-    const selection = planIrCompilation(sourceFile, { experimentalIR: true, trackFallbacks: true });
-    expect(selection.moduleInit?.reason).toBe("body-shape-rejected");
-  });
-
   it("keeps a script var non-configurable through top-level this (host)", async () => {
     await runScript(declaredVarSource);
   });

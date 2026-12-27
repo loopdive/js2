@@ -30,6 +30,7 @@
  * Both need a SUBCLASS to exist — that is what puts the call on the virtual
  * dispatch path at all — so every case here declares one.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -125,9 +126,9 @@ describe("virtual method dispatch keeps the operand stack balanced", () => {
     expect(result.success).toBe(true);
 
     const imports = result.importObject ?? {};
-    const { instance } = await WebAssembly.instantiate(result.binary!, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
     (imports as { __setExports?: (e: unknown) => void }).__setExports?.(instance.exports);
-    const exports = instance.exports as { baseTag(): number; derivedTag(): number };
+    const exports = wrapCompiledExports(result, instance) as { baseTag(): number; derivedTag(): number };
 
     expect(exports.baseTag()).toBe(1);
     expect(exports.derivedTag()).toBe(2);

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 import { runTest262File } from "./test262-runner.js";
 
 type Lane = "host" | "standalone";
@@ -326,9 +326,9 @@ async function runControl(lane: Lane): Promise<number> {
   if (lane === "standalone") expect(result.imports).toEqual([]);
 
   const imports = lane === "host" ? buildImports(result.imports, undefined, result.stringPool) : {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  return Number((instance.exports as { test: () => number }).test());
+  return Number((wrapCompiledExports(result, instance) as { test: () => number }).test());
 }
 
 async function runHostCanonicalSpread(source: string, fileName: string): Promise<number> {
@@ -340,9 +340,9 @@ async function runHostCanonicalSpread(source: string, fileName: string): Promise
   if (!result.success) return -1;
   expect(result.imports.some((entry) => entry.name === "__array_from_iter_strict")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  return Number((instance.exports as { test: () => number }).test());
+  return Number((wrapCompiledExports(result, instance) as { test: () => number }).test());
 }
 
 async function expectStandaloneSpreadFailClosed(source: string, fileName: string): Promise<void> {

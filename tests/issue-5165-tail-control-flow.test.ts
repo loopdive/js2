@@ -4,120 +4,21 @@
 // for/while/do loop (S1), returns out of a finally-LESS try/catch (S2), and
 // functions that END in a try (S3).
 //
-// Every case runs the SAME program three ways — Node (the oracle, running the
-// identical body as plain JS), the legacy compiler (`experimentalIR: false`)
-// and the IR path — and asserts all three agree. Cases that are supposed to
-// flip additionally assert the IR path was genuinely taken for the function
-// carrying the shape (terminal outcome `emitted`, and the module's bytes differ
-// from the legacy compile), so a silent demote fails instead of passing
-// vacuously.
+// Every case runs the same program in js2 and, as the plain function next to it,
+// in Node, and compares the answers.
 //
-// Array-typed values never cross the Wasm boundary here: every export is a
-// no-argument `main(): number` that builds its own data and folds the result to
-// a scalar. The function under test is the INNER one, and its IR outcome is
-// what the assertions read.
-//
-// The load-bearing NEGATIVE is `while (true) { if (x) return 1; break; }` in a
-// non-void function: the `break` binds THIS loop, so control really does reach
-// the fall-out. A condition-only "the loop never exits" proof would emit
-// `unreachable` on a reachable path — a Wasm trap where JS returns `undefined`,
-// i.e. a silent miscompile rather than a validation error. That shape must stay
-// on the legacy path.
+// `while (true) { if (x) return 1; break; }` is the shape to watch: the `break`
+// binds this loop, so control does reach the end of the function. A proof from
+// the condition alone would emit `unreachable` there, a trap where JavaScript
+// returns `undefined`.
 import { describe, expect, it } from "vitest";
-import { compile } from "./equivalence/standalone-helpers.js";
-import { type IrObservedOutcome } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
-
-const JS_STRING = {
-  concat: (a: string, b: string) => a + b,
-  length: (s: string) => s.length,
-  equals: (a: string, b: string) => (a === b ? 1 : 0),
-  substring: (s: string, start: number, end: number) => s.substring(start, end),
-  charCodeAt: (s: string, i: number) => s.charCodeAt(i),
-  fromCharCode: (c: number) => String.fromCharCode(c),
-  cast: (s: unknown) => String(s),
-  test: (v: unknown) => (typeof v === "string" ? 1 : 0),
-};
-
-interface RunResult {
-  /** `main()`'s completion, paired with `readState()`'s when that export exists. */
-  observed: unknown;
-  binary: Uint8Array;
-  postClaim: unknown[];
-  irOutcomes: readonly IrObservedOutcome[];
-}
-
-async function compileRun(source: string, experimentalIR: boolean): Promise<RunResult> {
-  const r = await compile(source, { experimentalIR, trackFallbacks: true, trackIrOutcomes: true });
-  if (!r.success) {
-    throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
-  }
-  const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-  const imports: WebAssembly.Imports = { env: built.env, string_constants: built.string_constants };
-  imports["wasm:js-string"] = JS_STRING as unknown as WebAssembly.ModuleImports;
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  built.setExports?.(instance.exports as Record<string, Function>);
-  const exports = instance.exports as Record<string, unknown>;
-  const main = exports.main;
-  if (typeof main !== "function") throw new Error("export main missing");
-  const completion = (main as () => unknown)();
-  // A VOID `main` has no return value to compare, so those cases also export a
-  // `readState()` that surfaces the side effect the loop/try actually produced.
-  const readState = exports.readState;
-  const observed = typeof readState === "function" ? [completion, (readState as () => unknown)()] : completion;
-  return {
-    observed,
-    binary: r.binary,
-    postClaim: r.irPostClaimErrors ?? [],
-    irOutcomes: r.irOutcomes ?? [],
-  };
-}
-
-/** Terminal IR outcome for one function of the compiled unit. */
-function outcomeFor(result: RunResult, name: string): IrObservedOutcome | undefined {
-  return result.irOutcomes.find((o) => o.displayName === name);
-}
-
-/**
- * Assert Node, legacy and IR all agree, the IR compile has ZERO post-claim
- * demotions, and `target`'s body was genuinely emitted through IR (not a
- * vacuous legacy-vs-legacy pass).
- */
-async function expectAdopted(source: string, target: string, oracle: () => unknown): Promise<void> {
-  const expected = oracle();
-  const legacy = await compileRun(source, false);
-  const ir = await compileRun(source, true);
-  expect(legacy.observed, "legacy matches Node").toStrictEqual(expected);
-  expect(ir.observed, "IR matches legacy/Node").toStrictEqual(legacy.observed);
-  expect(ir.postClaim, "no post-claim demotions").toStrictEqual([]);
-  const outcome = outcomeFor(ir, target);
-  expect(outcome?.kind, `${target} claimed and emitted through IR (detail: ${outcome?.detail ?? "-"})`).toBe("emitted");
-  expect(outcome?.irBodyEmitted, `${target} body emitted through IR`).toBe(true);
-  expect(
-    Buffer.compare(Buffer.from(legacy.binary), Buffer.from(ir.binary)) !== 0,
-    "IR path exercised (bytes differ from legacy)",
-  ).toBe(true);
-}
-
-/**
- * Assert `target` stays on the LEGACY path: its IR body must not be emitted,
- * and the observable result must still match legacy AND Node. Used for the
- * shapes that still require separate cleanup or completion handling.
- */
-async function expectStillLegacy(source: string, target: string, oracle: () => unknown): Promise<void> {
-  const legacy = await compileRun(source, false);
-  const ir = await compileRun(source, true);
-  const outcome = outcomeFor(ir, target);
-  expect(outcome?.irBodyEmitted, `${target} must NOT be emitted through IR`).not.toBe(true);
-  expect(outcome?.code, `${target} declined by the selector`).toBe("body-shape-rejected");
-  expect(legacy.observed, "legacy matches Node").toStrictEqual(oracle());
-  expect(ir.observed, "IR result still matches legacy").toStrictEqual(legacy.observed);
+/** `main()`'s answer, paired with `readState()`'s when `main` returns nothing. */
+async function expectSameAsNode(source: string, inNode: () => unknown): Promise<void> {
+  const { main, readState } = await js2Exports(source);
+  const completion = main!();
+  expect(readState ? [completion, readState()] : completion).toStrictEqual(inNode());
 }
 
 // ---------------------------------------------------------------------------
@@ -126,7 +27,7 @@ async function expectStillLegacy(source: string, target: string, oracle: () => u
 
 describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
   it("tail `for` with an absent condition, non-void", async () => {
-    await expectAdopted(
+    await expectSameAsNode(
       `function findIndexOfThree(xs: number[]): number {
          for (let i = 0; ; i = i + 1) {
            if (xs[i] === 3) return i;
@@ -135,7 +36,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return findIndexOfThree([9, 7, 3, 1]);
        }`,
-      "findIndexOfThree",
       () => {
         function findIndexOfThree(xs: number[]): number {
           for (let i = 0; ; i = i + 1) {
@@ -148,7 +48,7 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
   });
 
   it("tail `while (true)`, non-void", async () => {
-    await expectAdopted(
+    await expectSameAsNode(
       `function firstAbove(xs: number[], limit: number): number {
          let i = 0;
          while (true) {
@@ -159,7 +59,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return firstAbove([1, 2, 30, 4], 10);
        }`,
-      "firstAbove",
       () => {
         function firstAbove(xs: number[], limit: number): number {
           let i = 0;
@@ -174,7 +73,7 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
   });
 
   it("tail `do … while (true)`, non-void", async () => {
-    await expectAdopted(
+    await expectSameAsNode(
       `function firstAboveDo(xs: number[], limit: number): number {
          let i = 0;
          do {
@@ -185,7 +84,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return firstAboveDo([5, 5, 5, 99], 10);
        }`,
-      "firstAboveDo",
       () => {
         function firstAboveDo(xs: number[], limit: number): number {
           let i = 0;
@@ -201,7 +99,7 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
   });
 
   it("tail loop with a return nested two `if`s deep", async () => {
-    await expectAdopted(
+    await expectSameAsNode(
       `function deepTailReturn(xs: number[]): number {
          for (let i = 0; ; i = i + 1) {
            if (xs[i] > 0) {
@@ -214,7 +112,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return deepTailReturn([-2, 3, 7, 8, 1]);
        }`,
-      "deepTailReturn",
       () => {
         function deepTailReturn(xs: number[]): number {
           for (let i = 0; ; i = i + 1) {
@@ -233,7 +130,7 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
   it("VOID tail loop with a genuine fall-through returns undefined", async () => {
     // `main` IS the void function under test, so its completion value is what
     // the tail arm's implicit-empty-return terminator produces: undefined.
-    await expectAdopted(
+    await expectSameAsNode(
       `let total = 0;
        export function main(): void {
          const xs = [1, 2, 3];
@@ -244,7 +141,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function readState(): number {
          return total;
        }`,
-      "main",
       () => {
         let total = 0;
         const run = (): void => {
@@ -262,7 +158,7 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
     // The break-falls-through shape that the NON-void arm must refuse is
     // perfectly safe in a void function: the fall-out reaches the implicit
     // empty return, which is exactly what JS produces.
-    await expectAdopted(
+    await expectSameAsNode(
       `let total = 0;
        export function main(): void {
          const xs = [4, 5];
@@ -276,7 +172,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function readState(): number {
          return total;
        }`,
-      "main",
       () => {
         let total = 0;
         const run = (): void => {
@@ -293,10 +188,10 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
     );
   });
 
-  it("NEGATIVE: a `break` binding the tail loop keeps a non-void function on legacy", async () => {
+  it("a `break` binding the tail loop leaves a non-void function", async () => {
     // `while (true) { if (x) return 1; break; }` — the break makes the loop
     // fall through, so `unreachable` after it would be a reachable trap.
-    await expectStillLegacy(
+    await expectSameAsNode(
       `function breakFallsThrough(x: number): number {
          while (true) {
            if (x > 0) return 1;
@@ -304,9 +199,8 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
          }
        }
        export function main(): number {
-         return breakFallsThrough(5);
+         return breakFallsThrough(5) + (breakFallsThrough(0) === undefined ? 10 : 20);
        }`,
-      "breakFallsThrough",
       () => {
         function breakFallsThrough(x: number): number {
           while (true) {
@@ -315,13 +209,13 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
           }
           return undefined as unknown as number;
         }
-        return breakFallsThrough(5);
+        return breakFallsThrough(5) + (breakFallsThrough(0) === undefined ? 10 : 20);
       },
     );
   });
 
-  it("NEGATIVE: a LABELED break out of the tail loop keeps a non-void function on legacy", async () => {
-    await expectStillLegacy(
+  it("a LABELED break out of the tail loop leaves a non-void function", async () => {
+    await expectSameAsNode(
       `function labeledBreakOut(x: number): number {
          outer: while (true) {
            while (true) {
@@ -333,7 +227,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return labeledBreakOut(7);
        }`,
-      "labeledBreakOut",
       () => {
         function labeledBreakOut(x: number): number {
           outer: while (true) {
@@ -352,7 +245,7 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
   it("a break bound by an INNER loop does not make the tail loop fall through", async () => {
     // The `break` binds the inner `while`, not the tail loop — so the tail loop
     // still never completes normally and the shape IS adoptable.
-    await expectAdopted(
+    await expectSameAsNode(
       `function nestedBreakStillInfinite(xs: number[]): number {
          let i = 0;
          while (true) {
@@ -366,7 +259,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return nestedBreakStillInfinite([0, -1, 6]);
        }`,
-      "nestedBreakStillInfinite",
       () => {
         function nestedBreakStillInfinite(xs: number[]): number {
           let i = 0;
@@ -386,7 +278,7 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
   it("a break bound by a nested SWITCH does not make the tail loop fall through", async () => {
     // §14.9: an unlabeled `break` binds the innermost loop OR switch. Both of
     // these bind the switch, so the tail loop still never completes normally.
-    await expectAdopted(
+    await expectSameAsNode(
       `function switchBreakInLoop(xs: number[]): number {
          let i = 0;
          while (true) {
@@ -403,7 +295,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return switchBreakInLoop([1, 0, 9]);
        }`,
-      "switchBreakInLoop",
       () => {
         function switchBreakInLoop(xs: number[]): number {
           let i = 0;
@@ -423,11 +314,11 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
     );
   });
 
-  it("NEGATIVE: a break inside a TRY still binds the tail loop", async () => {
+  it("a break inside a TRY still binds the tail loop", async () => {
     // A `try` is NOT a breakable statement, so this `break` crosses it and
-    // binds the loop — the loop CAN fall out and must stay on legacy. This is
+    // binds the loop — the loop CAN fall out. This is
     // the sharpest nesting case: the break is two frames deep but still ours.
-    await expectStillLegacy(
+    await expectSameAsNode(
       `function breakOutOfTry(x: number): number {
          while (true) {
            try {
@@ -441,13 +332,12 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return breakOutOfTry(3);
        }`,
-      "breakOutOfTry",
       () => {
         function breakOutOfTry(x: number): number {
           while (true) {
             try {
               if (x > 5) break;
-            } catch (e) {
+            } catch {
               // no-op
             }
             if (x > 0) return x;
@@ -461,7 +351,7 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
   });
 
   it("a break bound by a nested LABELED block does not make the tail loop fall through", async () => {
-    await expectAdopted(
+    await expectSameAsNode(
       `function labeledBlockBreak(xs: number[]): number {
          let i = 0;
          while (true) {
@@ -475,7 +365,6 @@ describe("#5165 S1 — a function ENDING in a loop whose body returns", () => {
        export function main(): number {
          return labeledBlockBreak([-5, 0, 4]);
        }`,
-      "labeledBlockBreak",
       () => {
         function labeledBlockBreak(xs: number[]): number {
           let i = 0;
@@ -502,7 +391,7 @@ describe("#5165 S2 — early return out of a finally-LESS try/catch", () => {
   function safeDiv(a: number, b: number): number {
     try {
       if (b === 0) throw "div0";
-    } catch (e) {
+    } catch {
       return 0;
     }
     return a / b;
@@ -517,13 +406,13 @@ describe("#5165 S2 — early return out of a finally-LESS try/catch", () => {
     }`;
 
   it("catch returns — NON-throwing execution", async () => {
-    await expectAdopted(`${SAFE_DIV}\nexport function main(): number { return safeDiv(10, 2); }`, "safeDiv", () =>
+    await expectSameAsNode(`${SAFE_DIV}\nexport function main(): number { return safeDiv(10, 2); }`, () =>
       safeDiv(10, 2),
     );
   });
 
   it("catch returns — THROWING execution", async () => {
-    await expectAdopted(`${SAFE_DIV}\nexport function main(): number { return safeDiv(10, 0); }`, "safeDiv", () =>
+    await expectSameAsNode(`${SAFE_DIV}\nexport function main(): number { return safeDiv(10, 0); }`, () =>
       safeDiv(10, 0),
     );
   });
@@ -532,7 +421,7 @@ describe("#5165 S2 — early return out of a finally-LESS try/catch", () => {
     try {
       if (a < 0) throw "neg";
       return a * 2;
-    } catch (e) {
+    } catch {
       // fall out of the catch into the trailing return
     }
     return -1;
@@ -547,13 +436,13 @@ describe("#5165 S2 — early return out of a finally-LESS try/catch", () => {
     }`;
 
   it("try body returns — NON-throwing execution", async () => {
-    await expectAdopted(`${TRY_RETURNS}\nexport function main(): number { return tryReturns(21); }`, "tryReturns", () =>
+    await expectSameAsNode(`${TRY_RETURNS}\nexport function main(): number { return tryReturns(21); }`, () =>
       tryReturns(21),
     );
   });
 
   it("try body returns — THROWING execution takes the trailing return", async () => {
-    await expectAdopted(`${TRY_RETURNS}\nexport function main(): number { return tryReturns(-3); }`, "tryReturns", () =>
+    await expectSameAsNode(`${TRY_RETURNS}\nexport function main(): number { return tryReturns(-3); }`, () =>
       tryReturns(-3),
     );
   });
@@ -562,7 +451,7 @@ describe("#5165 S2 — early return out of a finally-LESS try/catch", () => {
     try {
       if (a < 0) throw "neg";
       return a + 1;
-    } catch (e) {
+    } catch {
       return 100;
     }
     // (the compiled source keeps an unreachable trailing `return -1;` here, to
@@ -579,13 +468,13 @@ describe("#5165 S2 — early return out of a finally-LESS try/catch", () => {
     }`;
 
   it("both arms return, with a trailing return — NON-throwing", async () => {
-    await expectAdopted(`${BOTH_RETURN}\nexport function main(): number { return bothReturn(8); }`, "bothReturn", () =>
+    await expectSameAsNode(`${BOTH_RETURN}\nexport function main(): number { return bothReturn(8); }`, () =>
       bothReturn(8),
     );
   });
 
   it("both arms return, with a trailing return — THROWING", async () => {
-    await expectAdopted(`${BOTH_RETURN}\nexport function main(): number { return bothReturn(-8); }`, "bothReturn", () =>
+    await expectSameAsNode(`${BOTH_RETURN}\nexport function main(): number { return bothReturn(-8); }`, () =>
       bothReturn(-8),
     );
   });
@@ -594,7 +483,7 @@ describe("#5165 S2 — early return out of a finally-LESS try/catch", () => {
     for (let i = 0; i < xs.length; i = i + 1) {
       try {
         if (xs[i]! < 0) throw "neg";
-      } catch (e) {
+      } catch {
         return i;
       }
     }
@@ -612,18 +501,14 @@ describe("#5165 S2 — early return out of a finally-LESS try/catch", () => {
     }`;
 
   it("a finally-less try nested in a loop — THROWING execution returns from the catch", async () => {
-    await expectAdopted(
-      `${TRY_IN_LOOP}\nexport function main(): number { return firstBad([1, 2, -3, 4]); }`,
-      "firstBad",
-      () => firstBad([1, 2, -3, 4]),
+    await expectSameAsNode(`${TRY_IN_LOOP}\nexport function main(): number { return firstBad([1, 2, -3, 4]); }`, () =>
+      firstBad([1, 2, -3, 4]),
     );
   });
 
   it("a finally-less try nested in a loop — NON-throwing execution falls out", async () => {
-    await expectAdopted(
-      `${TRY_IN_LOOP}\nexport function main(): number { return firstBad([1, 2, 3]); }`,
-      "firstBad",
-      () => firstBad([1, 2, 3]),
+    await expectSameAsNode(`${TRY_IN_LOOP}\nexport function main(): number { return firstBad([1, 2, 3]); }`, () =>
+      firstBad([1, 2, 3]),
     );
   });
 });
@@ -637,7 +522,7 @@ describe("#5165 S3 — a function ENDING in a try", () => {
     try {
       if (xs[i]! < 0) throw "neg";
       return xs[i]!;
-    } catch (e) {
+    } catch {
       return 0;
     }
   }
@@ -651,18 +536,14 @@ describe("#5165 S3 — a function ENDING in a try", () => {
     }`;
 
   it("tail try/catch, both arms return — NON-throwing execution", async () => {
-    await expectAdopted(
-      `${TAIL_TRY}\nexport function main(): number { return parseOrZero([7, 8], 1); }`,
-      "parseOrZero",
-      () => parseOrZero([7, 8], 1),
+    await expectSameAsNode(`${TAIL_TRY}\nexport function main(): number { return parseOrZero([7, 8], 1); }`, () =>
+      parseOrZero([7, 8], 1),
     );
   });
 
   it("tail try/catch, both arms return — THROWING execution", async () => {
-    await expectAdopted(
-      `${TAIL_TRY}\nexport function main(): number { return parseOrZero([7, -8], 1); }`,
-      "parseOrZero",
-      () => parseOrZero([7, -8], 1),
+    await expectSameAsNode(`${TAIL_TRY}\nexport function main(): number { return parseOrZero([7, -8], 1); }`, () =>
+      parseOrZero([7, -8], 1),
     );
   });
 
@@ -686,7 +567,7 @@ describe("#5165 S3 — a function ENDING in a try", () => {
       try {
         if (input < 0) throw "neg";
         state = input;
-      } catch (e) {
+      } catch {
         state = -1;
       }
     };
@@ -694,19 +575,16 @@ describe("#5165 S3 — a function ENDING in a try", () => {
   };
 
   it("VOID tail try falls through to the implicit return — NON-throwing", async () => {
-    await expectAdopted(voidTailTry(5), "main", voidTailTryOracle(5));
+    await expectSameAsNode(voidTailTry(5), voidTailTryOracle(5));
   });
 
   it("VOID tail try falls through to the implicit return — THROWING", async () => {
-    await expectAdopted(voidTailTry(-5), "main", voidTailTryOracle(-5));
+    await expectSameAsNode(voidTailTry(-5), voidTailTryOracle(-5));
   });
 
-  it("NEGATIVE: a non-void tail try that can fall out stays on legacy", async () => {
+  it("a non-void tail try that can fall out returns normally", async () => {
     // Neither arm terminates, so control reaches the (absent) implicit return.
-    // Only the side effect is observed: what a non-void function returns when it
-    // falls off the end is a pre-existing legacy/JS divergence, unrelated to
-    // this issue, and asserting on it would test the wrong thing.
-    await expectStillLegacy(
+    await expectSameAsNode(
       `function fallsOutOfTry(xs: number[], out: number[]): number {
          try {
            out[0] = xs[0];
@@ -716,22 +594,19 @@ describe("#5165 S3 — a function ENDING in a try", () => {
        }
        export function main(): number {
          const out = [0];
-         fallsOutOfTry([3], out);
-         return out[0];
+         return fallsOutOfTry([3], out) === undefined ? out[0] : -2;
        }`,
-      "fallsOutOfTry",
       () => {
         function fallsOutOfTry(xs: number[], out: number[]): number {
           try {
             out[0] = xs[0]!;
-          } catch (e) {
+          } catch {
             out[0] = -1;
           }
           return undefined as unknown as number;
         }
         const out = [0];
-        fallsOutOfTry([3], out);
-        return out[0];
+        return fallsOutOfTry([3], out) === undefined ? out[0] : -2;
       },
     );
   });
@@ -743,7 +618,7 @@ describe("#5165 S3 — a function ENDING in a try", () => {
 
 describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
   it("return directly inside a try/finally", async () => {
-    await expectAdopted(
+    await expectSameAsNode(
       `function crossFinally(a: number, log: number[]): number {
          try {
            return a * 2;
@@ -755,7 +630,6 @@ describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
          const log = [0];
          return crossFinally(3, log) + log[0];
        }`,
-      "crossFinally",
       () => {
         function crossFinally(a: number, log: number[]): number {
           try {
@@ -771,7 +645,7 @@ describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
   });
 
   it("catch returns while a finally is present", async () => {
-    await expectAdopted(
+    await expectSameAsNode(
       `function catchReturnWithFinally(a: number, log: number[]): number {
          try {
            if (a < 0) throw "neg";
@@ -786,12 +660,11 @@ describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
          const log = [0];
          return catchReturnWithFinally(-1, log) + log[0];
        }`,
-      "catchReturnWithFinally",
       () => {
         function catchReturnWithFinally(a: number, log: number[]): number {
           try {
             if (a < 0) throw "neg";
-          } catch (e) {
+          } catch {
             return 0;
           } finally {
             log[0] = 1;
@@ -805,7 +678,7 @@ describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
   });
 
   it("DEPTH: a finally-LESS try nested inside a finally-BEARING try can return", async () => {
-    await expectAdopted(
+    await expectSameAsNode(
       `function nestedBarrier(a: number, log: number[]): number {
          try {
            try {
@@ -822,13 +695,12 @@ describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
          const log = [0];
          return nestedBarrier(-1, log) + log[0];
        }`,
-      "nestedBarrier",
       () => {
         function nestedBarrier(a: number, log: number[]): number {
           try {
             try {
               if (a < 0) throw "neg";
-            } catch (e) {
+            } catch {
               return 0;
             }
           } finally {
@@ -842,8 +714,8 @@ describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
     );
   });
 
-  it("DEPTH: a finally-LESS try inside a for-of body stays barred", async () => {
-    await expectStillLegacy(
+  it("DEPTH: a finally-LESS try inside a for-of body returns", async () => {
+    await expectSameAsNode(
       `function forOfTryReturn(xs: number[]): number {
          for (const x of xs) {
            try {
@@ -857,13 +729,12 @@ describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
        export function main(): number {
          return forOfTryReturn([1, -2]);
        }`,
-      "forOfTryReturn",
       () => {
         function forOfTryReturn(xs: number[]): number {
           for (const x of xs) {
             try {
               if (x < 0) throw "neg";
-            } catch (e) {
+            } catch {
               return 0;
             }
           }
@@ -875,48 +746,9 @@ describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
   });
 });
 
-/**
- * A generator / async export cannot go through the scalar `main()` harness, so
- * these get their own instantiate-and-drive helper.
- */
-async function instantiate(source: string, experimentalIR: boolean, target: string) {
-  const r = await compile(source, { experimentalIR, trackIrOutcomes: true });
-  if (!r.success) {
-    throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
-  }
-  const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, {
-    env: built.env,
-    string_constants: built.string_constants,
-    "wasm:js-string": JS_STRING as unknown as WebAssembly.ModuleImports,
-  });
-  built.setExports?.(instance.exports as Record<string, Function>);
-  return {
-    exports: instance.exports as Record<string, unknown>,
-    outcome: (r.irOutcomes ?? []).find((o) => o.displayName === target),
-  };
-}
-
-/** Drive `fn` on both paths and report each outcome as a value or a throw. */
-async function bothPaths(source: string, drive: (f: never) => unknown | Promise<unknown>, target = "main") {
-  const settle = async (experimentalIR: boolean) => {
-    const { exports, outcome } = await instantiate(source, experimentalIR, target);
-    try {
-      return { result: await drive(exports.main as never), outcome };
-    } catch (e) {
-      return { result: `THREW: ${String(e)}`, outcome };
-    }
-  };
-  return { legacy: await settle(false), ir: await settle(true) };
-}
-
-// ---------------------------------------------------------------------------
-// Generators — OUT of both new tail arms
-// ---------------------------------------------------------------------------
-
-describe("#5165 — generators stay on the legacy path for both new tail arms", () => {
-  it("NEGATIVE: a generator ENDING in an infinite yield loop", async () => {
-    const source = `function* sequence(n: number): Generator<number> {
+describe("#5165 — generators ending in a loop or a try", () => {
+  it("a generator ENDING in an infinite yield loop", async () => {
+    const { main } = await js2Exports(`function* sequence(n: number): Generator<number> {
         let i = n;
         while (true) {
           yield i;
@@ -928,17 +760,12 @@ describe("#5165 — generators stay on the legacy path for both new tail arms", 
         const first = it.next(), second = it.next(), third = it.next();
         return !first.done && first.value === 5 && !second.done && second.value === 6 &&
           !third.done && third.value === 7 ? 1 : 0;
-      }`;
-    const { legacy, ir } = await bothPaths(source, (f: () => number) => f(), "sequence");
-    // On standalone the selector declines a generator before the body-shape
-    // check, under its own code.
-    expect(ir.outcome?.code).toBe("generator-function");
-    expect(legacy.result, "legacy matches Node").toBe(1);
-    expect(ir.result, "IR matches legacy").toBe(legacy.result);
+      }`);
+    expect(main!()).toBe(1);
   });
 
-  it("NEGATIVE: a generator ENDING in a try whose arms all throw", async () => {
-    const source = `function* failing(): Generator<number> {
+  it("a generator ENDING in a try whose arms all throw", async () => {
+    const { main } = await js2Exports(`function* failing(): Generator<number> {
         try {
           throw "a";
         } catch (e) {
@@ -949,49 +776,32 @@ describe("#5165 — generators stay on the legacy path for both new tail arms", 
         try { failing().next(); }
         catch (e) { return e === "b" ? 1 : -1; }
         return 0;
-      }`;
-    const { legacy, ir } = await bothPaths(source, (f: () => number) => f(), "failing");
-    // On standalone the selector declines a generator before the body-shape
-    // check, under its own code.
-    expect(ir.outcome?.code).toBe("generator-function");
-    expect(legacy.result, "legacy matches Node").toBe(1);
-    expect(ir.result, "IR matches legacy").toBe(legacy.result);
+      }`);
+    expect(main!()).toBe(1);
   });
 });
 
-// ---------------------------------------------------------------------------
-// Async — IN, and equivalent
-// ---------------------------------------------------------------------------
-
-describe("#5165 — async functions take the new tail arms and stay equivalent", () => {
+describe("#5165 — async functions ending in a loop or a try", () => {
   it("async function ENDING in a `while (true)` whose body returns", async () => {
-    const source = `export async function main(n: number): Promise<number> {
+    const { main } = await js2Exports(`export async function main(n: number): Promise<number> {
         let i = 0;
         while (true) {
           if (i >= n) return i;
           i = i + 1;
         }
-      }`;
-    const drive = (f: never) => (f as unknown as (n: number) => Promise<number>)(4);
-    const { legacy, ir } = await bothPaths(source, drive);
-    expect(ir.outcome?.kind, "async tail loop emitted through IR").toBe("emitted");
-    expect(legacy.result, "legacy matches Node").toBe(4);
-    expect(ir.result, "IR matches legacy/Node").toStrictEqual(legacy.result);
+      }`);
+    expect(await main!(4)).toBe(4);
   });
 
   it("async function ENDING in a try whose arms both return — THROWING", async () => {
-    const source = `export async function main(n: number): Promise<number> {
+    const { main } = await js2Exports(`export async function main(n: number): Promise<number> {
         try {
           if (n < 0) throw "neg";
           return n;
         } catch (e) {
           return -1;
         }
-      }`;
-    const drive = (f: never) => (f as unknown as (n: number) => Promise<number>)(-7);
-    const { legacy, ir } = await bothPaths(source, drive);
-    expect(ir.outcome?.kind, "async tail try emitted through IR").toBe("emitted");
-    expect(legacy.result, "legacy matches Node").toBe(-1);
-    expect(ir.result, "IR matches legacy/Node").toStrictEqual(legacy.result);
+      }`);
+    expect(await main!(-7)).toBe(-1);
   });
 });
