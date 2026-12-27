@@ -41,6 +41,7 @@ export interface Assumptions {
   readonly modules?: ProgramModules;
   readonly guardsKeys?: boolean;
   readonly suppliedGlobals?: readonly string[];
+  readonly hasLibrary?: boolean;
   readonly audit?: Audit;
   /** How many calls the analysis follows before it gives up. */
   readonly mostCalls?: number;
@@ -58,6 +59,7 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * (#9165) `modules`: the program that the file is the entry of. Without it, the file counts as all of the program.
  * (#9512) `guardsKeys`: a key that the source does not spell finds no built-in, but undefined (`CompileOptions.guardKeys`).
  * (#9755) `suppliedGlobals`: what code outside the analysis has defined on the global object before the program runs.
+ * (#10151) `hasLibrary`: a library's code runs with the file, and may store in the objects that it gets.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => true, source, checker, assumptions)!;
@@ -91,6 +93,7 @@ export function knownTypesWhile(
     modules = onlyModule(source),
     guardsKeys = false,
     suppliedGlobals = [],
+    hasLibrary = false,
     audit,
     mostCalls = Number.POSITIVE_INFINITY,
   }: Assumptions = {},
@@ -116,6 +119,7 @@ export function knownTypesWhile(
   );
   const { flow, names } = evaluation;
   flow.callsLeft = mostCalls;
+  flow.outside.mayStore = hasLibrary;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
   let hasRunFromOutside = false;

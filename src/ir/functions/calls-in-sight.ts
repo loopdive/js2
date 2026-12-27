@@ -10,8 +10,8 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { ambiguousDeclarations } from "../analysis/object-flow/source-index.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
-import { leavesBuiltIns } from "../realm-library/program-parts.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
+import { leavesBuiltIns } from "../realm-library/program-parts.js";
 
 export type NamedFunction = ts.FunctionDeclaration & { readonly name: ts.Identifier; readonly body: ts.Block };
 

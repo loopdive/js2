@@ -3,7 +3,8 @@
 // (#8869) What code outside the file, and built-ins that no table describes, do with the values they get.
 //
 // Code outside the file calls the functions it is handed, and the methods of the objects it is handed, with values of
-// any type and with whatever else it was handed. It may return those objects too, but it stores nothing in them.
+// any type and with whatever else it was handed. It may return those objects too, but it stores nothing in them, except
+// where it is a library's (`mayStore`).
 //
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
@@ -75,6 +76,8 @@ export class Outside {
   readonly #shared = new Map<Key, Cell>();
   /** (#9067) What the file gave to code outside it, which can come back from there. */
   readonly #given: Cell;
+  /** (#10151) The code outside the file is a library's, which may store in what it is handed, and in its `this`. */
+  mayStore = false;
   #isCalled = false;
   readonly #firstCall: Fact;
   /** The first moment at which it can be used from outside. */
@@ -273,6 +276,7 @@ export class Outside {
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
   #use(object: AbstractObject, holders: Known | undefined): void {
     const self = this.#handedOut.get(object)!;
+    if (this.mayStore) this.flow.store(only(object), ANY, this.anything);
     for (const key of [ANY, SYMBOL] as const) this.handOut(this.flow.read(only(object), key, this.source), self);
     const { code, origin } = object;
     if (!code) return;

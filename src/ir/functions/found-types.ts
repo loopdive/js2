@@ -23,7 +23,7 @@ import { isDeclaredNumber } from "./number-parameters.js";
 export const declaredFlow = (
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  assumptions: Pick<Assumptions, "isScript" | "guardsKeys">,
+  assumptions: Pick<Assumptions, "isScript" | "guardsKeys" | "hasLibrary">,
 ): KnownTypes | undefined => knownTypesInTime(source, checker, { ...assumptions, proven: annotatedPrimitive });
 
 const WITHOUT_FLOW: FoundTypes = {

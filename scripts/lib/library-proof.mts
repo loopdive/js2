@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10137) The proof behind `src/stdlib/generated/library-facts.ts`, by the audit of #9067. */
 import { LIBRARY_GLOBALS } from "../../src/compiler/global-libraries.js";
+import { GLOBAL_OBJECT_NAMES } from "../../src/shared/intrinsic-prototype-writes.js";
 import type { SourceSupply } from "../../src/compiler/realm-library-supply.js";
 import type { Finding } from "../../src/ir/analysis/object-flow/audit.js";
 import { engineProperty } from "../../src/ir/analysis/object-flow/engine-properties.js";
@@ -22,11 +23,14 @@ function spellsGlobals(text: string): boolean {
   const defines = ({ parent: call }: ts.Identifier): boolean =>
     ts.isCallExpression(call) &&
     call.expression.getText() === "Object.defineProperty" &&
-    ts.isStringLiteral(call.arguments[1]!) &&
+    call.arguments[1] !== undefined &&
+    ts.isStringLiteral(call.arguments[1]) &&
     ts.isSourceFile(call.parent.parent);
+  const readsOne = ({ parent }: ts.Identifier): boolean =>
+    ts.isPropertyAccessExpression(parent) && !GLOBAL_OBJECT_NAMES.has(parent.name.text);
   const isSpelled = (node: ts.Node): boolean =>
     ts.isIdentifier(node) && node.text === "globalThis"
-      ? ts.isPropertyAccessExpression(node.parent) || defines(node)
+      ? readsOne(node) || defines(node)
       : !ts.forEachChild(node, (child) => !isSpelled(child));
   return isSpelled(ts.createSourceFile("library.js", text, ts.ScriptTarget.Latest, true));
 }

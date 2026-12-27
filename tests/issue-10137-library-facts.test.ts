@@ -83,6 +83,7 @@ describe("#10137 what is stored about the libraries", () => {
     ["rejects with one", "globalThis.f = function () { return Promise.reject(String.prototype); };"],
     ["calls a function of another text", "globalThis.f = function (a) { return defineClass(a); };"],
     ["reads any global", "globalThis.f = function (k) { return typeof globalThis[k]; };"],
+    ["reads any global by another name", "globalThis.f = function (k) { return typeof globalThis.self[k]; };"],
     ["keeps the global object", "const all = globalThis; globalThis.f = function () { return all.f; };"],
     [
       "defines a global by a method that may be the program's",

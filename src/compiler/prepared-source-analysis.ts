@@ -36,7 +36,10 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
       if (whole?.hasLayouts && !whole.handsOutVariable(source)) return whole.types;
     }
     const isScript = source === entry ? goal.isScript : undefined;
-    return givenUp.unless("file alone", [source], () => declaredFlow(source, checker, { isScript, guardsKeys }));
+    const hasLibrary = sourceFiles.some((each) => each !== source && isLibrarySource(each));
+    return givenUp.unless("file alone", [source], () =>
+      declaredFlow(source, checker, { isScript, guardsKeys, hasLibrary }),
+    );
   };
   const flowForProofs: typeof knownTypesInTime = (source, ...rest) => {
     const types = givenUp.unless("file alone", [source], () => knownTypesInTime(source, ...rest));
