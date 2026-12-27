@@ -39,11 +39,14 @@ function domGetter(sample: object, name: string): (object: object) => any {
 /** (#9168) The part of a page that is `root` and what is in there, shadow trees included. */
 export class DomSubtree {
   private readonly typeOf: (object: object) => number | undefined;
+  readonly isDocument: boolean;
   private readonly parentOf: (node: object) => object | null;
 
   constructor(private readonly root: object) {
     this.typeOf = domGetter(root, "nodeType");
     this.parentOf = domGetter(root, "parentNode");
+    // A Document can never be attached below another node.
+    this.isDocument = this.typeOf(root) === 9;
   }
 
   isNode(object: object): boolean {
@@ -56,12 +59,12 @@ export class DomSubtree {
 
   /** Whether `node` is in the part, or in a tree apart from the page, such as a new element. */
   holds(node: object): boolean {
-    // With no ancestor above the root (in particular, a document), every
-    // node either reaches the root or belongs to a different tree.
-    const above = this.parent(this.root);
-    if (!above) return true;
+    if (this.isDocument) return true;
     const top = this.boundary(node);
-    return top === this.root || top !== this.boundary(above);
+    if (top === this.root) return true;
+    // Only a miss needs the tree above the mount. Either tree may have moved.
+    const above = this.parent(this.root);
+    return !above || top !== this.boundary(above);
   }
 
   /** Stop at the supplied root, or at the top of the tree outside it. */
