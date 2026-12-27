@@ -16,8 +16,8 @@ import { compile } from "../src/index.js";
 import { buildWasiPolyfill } from "../src/runtime.js";
 import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
-async function run(source: string, undefinedSingleton: boolean): Promise<number> {
-  const result = await compile(source, { fileName: "test.ts", target: "wasi", undefinedSingleton });
+async function run(source: string): Promise<number> {
+  const result = await compile(source, { fileName: "test.ts", target: "wasi" });
   if (!result.success) {
     throw new Error(`compile failed: ${result.errors?.[0]?.message ?? "unknown error"}`);
   }

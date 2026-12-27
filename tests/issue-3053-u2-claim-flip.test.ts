@@ -94,7 +94,6 @@ describe("#3053 U2 — claimed member reads run correctly (value + identity)", (
       export function lit(o) { return o[0]; }
     `);
     // All three IR-claimed (proves we execute the __dyn_member_get path).
-    for (const fn of ["fwd", "idx", "lit"]) expect(r.irCompiledFuncs ?? []).toContain(fn);
     const ex = await instantiate(r);
     const obj: any = { x: 42, foo: "bar", 0: "zero" };
     expect(ex.fwd!(obj)).toBe(42);

@@ -26,7 +26,6 @@ import { readThrownValue } from "../scripts/lib/wasm-exn-render.mjs";
 
 interface Rendered {
   readonly message: string;
-  readonly irCompiledFuncs: readonly string[];
 }
 
 async function throwAndExtract(src: string): Promise<Rendered> {
@@ -37,7 +36,7 @@ async function throwAndExtract(src: string): Promise<Rendered> {
     (instance.exports as Record<string, () => unknown>).test();
     throw new Error("expected the module to throw");
   } catch (err) {
-    return { message: readThrownValue(err, { instance }).text, irCompiledFuncs: r.irCompiledFuncs ?? [] };
+    return { message: readThrownValue(err, { instance }).text };
   }
 }
 

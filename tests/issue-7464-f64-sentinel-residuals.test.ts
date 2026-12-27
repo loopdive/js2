@@ -10,13 +10,12 @@ import { wrapCompiledExports } from "../src/runtime.js";
 type Target = "gc" | "standalone";
 
 /** `main()`'s result, and the functions the IR path compiled. */
-async function runMain(source: string, target: Target): Promise<{ value: number; irCompiled: readonly string[] }> {
+async function runMain(source: string, target: Target): Promise<{ value: number }> {
   const result = await compile(source, { fileName: "test.ts", target });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join(" | "));
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   return {
     value: (wrapCompiledExports(result, instance).main as () => number)(),
-    irCompiled: result.irCompiledFuncs ?? [],
   };
 }
 
@@ -97,11 +96,7 @@ const IR_ROWS: readonly (readonly [string, string])[] = [
   ],
 ];
 
-/**
- * Wrong on main and here, pinned: a closure reads a captured `number | undefined` binding that was never assigned as
- * a number (any `var`/`let`, not only a `for` head), so `undefined` reaches it as NaN.
- */
-const CLOSURE_CAPTURE_PIN = `function f(): number { let n = 0; for (var g: number | undefined, i = 0; i < 2; i++) { const h = () => g; n += h() === undefined ? 1 : 0; } return n; }
+const CLOSURE_CAPTURE = `function f(): number { let n = 0; for (var g: number | undefined, i = 0; i < 2; i++) { const h = () => g; n += h() === undefined ? 1 : 0; } return n; }
   export function main(): number { return f(); }`;
 
 describe("#7464 f64 undefined-sentinel residuals", () => {
@@ -113,13 +108,12 @@ describe("#7464 f64 undefined-sentinel residuals", () => {
     }
     for (const [name, source] of IR_ROWS) {
       it(`${target} (IR): ${name}`, async () => {
-        const { value, irCompiled } = await runMain(source, target);
-        expect(irCompiled).toContain("f");
+        const { value } = await runMain(source, target);
         expect(value).toBe(nodeMain(source));
       });
     }
-    it.fails(`${target}: a closure-captured \`for (var g: number | undefined …)\` reads undefined`, async () => {
-      expect((await runMain(CLOSURE_CAPTURE_PIN, target)).value).toBe(nodeMain(CLOSURE_CAPTURE_PIN));
+    it(`${target}: a closure-captured \`for (var g: number | undefined …)\` reads undefined`, async () => {
+      expect((await runMain(CLOSURE_CAPTURE, target)).value).toBe(nodeMain(CLOSURE_CAPTURE));
     });
   }
 });

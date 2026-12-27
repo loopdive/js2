@@ -29,7 +29,7 @@ import { compile, buildImports } from "../src/index.js";
  */
 async function runProbes(bodies: string[]): Promise<number[]> {
   const source = bodies.map((b, i) => `export function f${i}(): number { ${b} }`).join("\n");
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error("compile failed: " + result.errors.map((e) => e.message).join("; "));
   }

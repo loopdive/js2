@@ -6,7 +6,6 @@ import { compile } from "../src/index.js";
 async function compileRun(source: string): Promise<{ value: number; runWat: string }> {
   const result = await compile(source, {
     fileName: "identity-search.ts",
-    fast: true,
     optimize: 4,
     emitWat: true,
     emitWatOnlyFunctions: ["run"],

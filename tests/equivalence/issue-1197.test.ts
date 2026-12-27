@@ -108,7 +108,7 @@ describe("#1197 i32 element specialization for number[]", () => {
         }
         return sum;
       }`;
-      const result = await compile(source, { fast: true });
+      const result = await compile(source);
       expect(result.success).toBe(true);
       const imports = buildImports(result.imports, undefined, result.stringPool);
       const { instance } = await WebAssembly.instantiate(result.binary, imports);
@@ -132,7 +132,7 @@ describe("#1197 i32 element specialization for number[]", () => {
         if (arr.indexOf((1030 * 37) % 1031, -1) === 1030) passed = passed + 1;
         return passed;
       }`;
-      const result = await compile(source, { fast: true });
+      const result = await compile(source);
       expect(result.success).toBe(true);
       const imports = buildImports(result.imports, undefined, result.stringPool);
       const { instance } = await WebAssembly.instantiate(result.binary, imports);
@@ -156,7 +156,7 @@ describe("#1197 i32 element specialization for number[]", () => {
         if (arr.indexOf(1030.25, -1) === 1030) passed = passed + 1;
         return passed;
       }`;
-      const result = await compile(source, { fast: true });
+      const result = await compile(source);
       expect(result.success).toBe(true);
       const imports = buildImports(result.imports, undefined, result.stringPool);
       const { instance } = await WebAssembly.instantiate(result.binary, imports);

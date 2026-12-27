@@ -8,10 +8,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-async function compileNumberExport(
-  source: string,
-  exportName: string,
-): Promise<{ fn: (...args: number[]) => number; emitted: ReadonlySet<string> }> {
+async function compileNumberExport(source: string, exportName: string): Promise<{ fn: (...args: number[]) => number }> {
   const result = await compile(source, { fileName: "var.ts" });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join("\n"));
   const imports = buildImports(result.imports as never, undefined, result.stringPool);
@@ -21,9 +18,6 @@ async function compileNumberExport(
   }
   return {
     fn: (instance.exports as Record<string, (...args: number[]) => number>)[exportName]!,
-    emitted: new Set(
-      (result.irOutcomes ?? []).filter((outcome) => outcome.kind === "emitted").map((outcome) => outcome.displayName),
-    ),
   };
 }
 
