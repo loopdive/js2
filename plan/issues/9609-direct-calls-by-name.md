@@ -35,11 +35,11 @@ stay. What more functions with typed bodies need:
 Acceptance: the answers agree with the engine on both backends; nothing measured gets slower. Quality: no second way to choose a
 direct call, one storage kind for the arrays in place of special cases by call site, no growth of `from-ast.ts`.
 
-## Result (2026-12-27, against main d2091fe611)
+## Result (2026-12-27, against main d2091fe611 and aa6d19906a)
 
 - Acorn, `check:speed`: the same bytes on WasmGC and linear memory.
-- `check:speed`, before and after in ms: splay 1.27 and 1.13, a second run 1.28 and 1.19; crypto, Richards, DeltaBlue, ray trace and
-  Navier-Stokes within the noise of repeated runs.
+- `check:speed` of splay, Richards, DeltaBlue, ray trace, crypto and Navier-Stokes: within the noise of repeated runs (splay 3 to 13 %
+  faster in three runs).
 - Binary trees, best of 75: WasmGC 7.2 and 6.5; linear memory between level and 9 % faster in two runs.
 - Optimized file size of four small programs: at most 0.1 % larger, planets on linear memory 0.7 % smaller.
 - Independent review: about 130 programs. It found two wrong results (an empty array literal as argument, the frame of a call in
