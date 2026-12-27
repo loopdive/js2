@@ -28,6 +28,7 @@ export interface ResidualProgram {
   readonly statements: readonly Statement[];
   /** The C of the kernels that it can call. */
   readonly kernels: ReadonlySet<string>;
+  readonly callsKernels: boolean;
 }
 
 export function residualProgram(main: SourceFile, find: FindModule): ResidualProgram {
@@ -60,11 +61,11 @@ export function residualProgram(main: SourceFile, find: FindModule): ResidualPro
     return module;
   };
 
-  const run: Evaluator = new Evaluator(
-    builtins(() => run),
-    importModule,
-    ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
+  const names = builtins(() => run);
+  const run: Evaluator = new Evaluator(names, importModule, ({ name }, part, at) =>
+    libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined,
   );
+  for (const [name, value] of importModule("builtins", start).cells) if (value.kind === "class") names.set(name, value);
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
@@ -80,7 +81,7 @@ export function residualProgram(main: SourceFile, find: FindModule): ResidualPro
     if (!(error instanceof Raised)) throw error;
     run.raiseLater(error);
   }
-  return { statements: run.residual.program(), kernels };
+  return { statements: run.residual.program(), kernels, callsKernels: run.residual.kernels.size > 0 };
 }
 
 function loopMemory(run: Evaluator, { cells }: ModuleObject): Evaluator["memory"] {

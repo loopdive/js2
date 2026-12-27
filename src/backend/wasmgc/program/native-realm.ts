@@ -1296,6 +1296,7 @@ export function requireCompletedNativeRuntimeSlots(
   return Object.freeze({
     ...(k && {
       builtinSingletons: {
+        ownData: { get: intrinsicIndex("js.object.get"), object: k.layouts.object.typeIndex },
         ...(storage &&
           ((literal !== undefined && define !== undefined) || batchElement !== undefined) && {
             literals: {
