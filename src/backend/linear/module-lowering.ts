@@ -38,6 +38,7 @@ import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
+import { recursiveFunctions } from "./recursive-functions.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { jobEnd } from "./shared-job.js";
 import { StaticImage } from "./static-image.js";
@@ -155,11 +156,13 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
     const calls = new CallGraph(program);
     const keeps = nested || keepsObjects(program, this.types, calls);
+    const recursive = recursiveFunctions(program, calls);
     this.allocating = new AllocatingCode(
       program,
       this.types,
       // What the host calls while a function runs may keep objects behind those of the function.
       nested ? new Set() : tidyFunctions(program, this.types, calls, free),
+      recursive,
     );
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
@@ -188,7 +191,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
         locals: fn.locals,
         body: fn.body,
         exported: exported.has(index),
-        givesBack: this.allocating.givesBack(index, fn.body),
+        memoryAtEnd: this.allocating.atEnd(index, fn.body),
       });
       const { exported: isExported, runsLoopPasses } = fn;
       return { ...this.#function(fn.name, signature, locals, body), exported: isExported, runsLoopPasses };

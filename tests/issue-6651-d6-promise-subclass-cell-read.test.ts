@@ -10,6 +10,7 @@
 // `Promise combinator element then is not a function`. Every behaviour case below is RED on the
 // slice's base; the two controls (a plain class and a class whose parent is a USER class) are green
 // on both by design — neither has `%Promise%` as its class object's [[Prototype]].
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -33,8 +34,8 @@ async function runStandalone(body: string): Promise<number> {
   const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(imports, "the inherited cell read must stay host-free").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { test(): number }).test();
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 /** The shape of the five test262 rows, parameterised by combinator and element kind. */

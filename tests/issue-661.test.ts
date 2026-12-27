@@ -76,13 +76,16 @@ describe("issue #661 - minimal native Temporal API", () => {
     expect(exports.calendarUnitsThrow!()).toBe(1);
   });
 
-  it("provides deterministic Temporal.Now.plainDateISO", async () => {
+  it("reads the clock in Temporal.Now.plainDateISO", async () => {
     const exports = await compileToWasm(`
       ${temporalDecl}
       export function today(): string {
-        return Temporal.Now.plainDateISO().toString();
+        return Temporal.Now.plainDateISO("UTC").toString();
       }
     `);
-    expect(exports.today!()).toBe("2026-06-07");
+    const day = () => new Date().toISOString().slice(0, 10);
+    const before = day();
+    const today = exports.today!();
+    expect([before, day()]).toContain(today);
   });
 });

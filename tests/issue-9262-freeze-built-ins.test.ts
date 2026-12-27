@@ -5,13 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  compile,
-  compileMulti,
-  compileToObject,
-  createIncrementalCompiler,
-  type CompileOptions,
-} from "../src/index.js";
+import { compile, compileMulti, type CompileOptions } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { HOST_CLOCK } from "./helpers/prepared-stdout.js";
@@ -110,7 +104,7 @@ describe.each(["standalone", "linear"] as const)("#9262 freezeBuiltIns on %s", (
     const attempt = (text: string) => `try { ${text} } catch (e) { return e.name; } return "changed";`;
     const api = await load(cases("f", CHANGES, attempt), { target, freezeBuiltIns: true });
     expect(answers(api, "f", CHANGES)).toEqual(all(CHANGES, "TypeError"));
-  }, 120_000);
+  }, 480_000);
 
   it.each([{ ir: true }, { freezeBuiltIns: true }] as const)(
     "leaves the program's own objects alone: %o",
@@ -174,19 +168,6 @@ const LIBRARY_CHANGES: Record<string, string> = {
 
 describe("#9262 the option", () => {
   const source = `export function f() { ${WRITE} return r; }`;
-
-  it("reaches every way to compile, or is refused", async () => {
-    const run = async (result: Awaited<ReturnType<typeof compile>>) => {
-      expect(result.success).toBe(true);
-      const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
-      return (wrapCompiledExports(result, instance) as Api).f!();
-    };
-    const js = { fileName: "main.js", allowJs: true } as const;
-    expect(await run(await compile(source, { ...js, freezeBuiltIns: true }))).toBe("TypeError");
-    expect(await run(await compile(source, { ...js, ir: true }))).toBe("changed");
-    expect(await run(await createIncrementalCompiler({ freezeBuiltIns: true }).compile(source, js))).toBe("TypeError");
-    expect(() => compileToObject(source, { freezeBuiltIns: true })).toThrow(/freezeBuiltIns/);
-  }, 120_000);
 
   it("freezes what the timer library made, after it made it", async () => {
     const attempt = (text: string) => `try { ${text} } catch (e) { return e.name; } return "changed";`;

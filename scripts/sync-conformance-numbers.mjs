@@ -60,8 +60,8 @@ import { resolve, relative } from "node:path";
 const ROOT = resolve(import.meta.dirname, "..");
 const REPORT_PATH = resolve(ROOT, "benchmarks/results/test262-current.json");
 // Standalone (host-free) high-water mark — the pure-Wasm, no-JS-host path.
-// Refreshed by CI's promote-baseline job alongside the JS-host baseline
-// (see check-standalone-highwater.mjs + test262-sharded.yml). Carries the
+// Raised by baseline-summary-sync.yml from the newest full measurement
+// (see check-standalone-highwater.mjs). Carries the
 // host-free pass counts; `official_pass`/`official_total` are the
 // standard+annexB scope, matching the JS-host `summary` denominator.
 const STANDALONE_PATH = resolve(ROOT, "benchmarks/results/test262-standalone-highwater.json");
@@ -161,7 +161,7 @@ function renderBlock(report) {
   // forced-baseline-refresh bot bumped it ~hourly with no change to
   // pass/total, making `sync:conformance:check` flag drift on every open PR
   // and perpetually block the merge queue (#1522). The `— baseline <sha>`
-  // suffix has the *same* defect: promote-baseline rewrites it into CLAUDE.md,
+  // suffix has the *same* defect: the refresh rewrites it into CLAUDE.md,
   // README.md, ROADMAP.md and goal-graph.md on EVERY push to main, so the sha
   // changes even when pass/total are unchanged. Every open PR that had merged
   // main once then conflicted on this single line the next time main advanced

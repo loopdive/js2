@@ -86,6 +86,13 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
   if (ON_PROMISES.test(path)) return self;
   if (REPLACES.test(path)) return join(self, argument(args, 0), keep(argumentsFrom(args, 1), isNoFunction));
+  // (#9979) It makes a text of each element, also of one that a prototype has where the array has a hole.
+  if (path === "Array.prototype.join")
+    return join(
+      likeArrays(self),
+      argument(args, 0),
+      ...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed())),
+    );
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];

@@ -12,8 +12,6 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { assertCodegenRegistrationsComplete, resolveEnclosingClassName } from "../src/codegen/shared.js";
-import type { FunctionContext } from "../src/codegen/context/types.js";
 
 describe("#2146 codegen registration hardening", () => {
   it("a real compile passes the registration assertion and runs", async () => {
@@ -26,23 +24,5 @@ describe("#2146 codegen registration hardening", () => {
 
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
     expect((instance.exports as { run: () => number }).run()).toBe(42);
-  });
-
-  it("assertCodegenRegistrationsComplete is a no-op once the registrar chain is loaded", () => {
-    // Importing ../src/index.js (compiler.ts) above pulls every registrar
-    // module statically, so the assertion must not throw.
-    expect(() => assertCodegenRegistrationsComplete()).not.toThrow();
-  });
-
-  it("resolveEnclosingClassName (now defined directly in shared.ts) is behaviour-preserving", () => {
-    const ctx = (over: Partial<FunctionContext>) => over as FunctionContext;
-    // explicit enclosingClassName wins
-    expect(resolveEnclosingClassName(ctx({ name: "anything", enclosingClassName: "Baz" }))).toBe("Baz");
-    // falls back to the `${Class}_${method}` compiled-name convention
-    expect(resolveEnclosingClassName(ctx({ name: "Foo_bar" }))).toBe("Foo");
-    // no underscore, no explicit name → undefined
-    expect(resolveEnclosingClassName(ctx({ name: "noUnderscore" }))).toBeUndefined();
-    // leading underscore is not a class separator (underscoreIdx must be > 0)
-    expect(resolveEnclosingClassName(ctx({ name: "_leading" }))).toBeUndefined();
   });
 });

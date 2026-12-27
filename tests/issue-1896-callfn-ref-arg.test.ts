@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * #1896 prerequisite — `__call_fn_N` / `__call_fn_method_N` argument coercion.
@@ -36,47 +38,6 @@ async function compileValidateRun(src: string, target: (typeof TARGETS)[number])
 describe("#1896 prereq: __call_fn ref-arg coercion", () => {
   // The original failing shapes: closure-into-`any`, called with ref-typed args.
   for (const target of TARGETS) {
-    it(`2-arg string closure-into-any compiles+validates [${target}]`, async () => {
-      await compileValidateRun(
-        `const f: any = function (a: string, b: string) { return a + b; };
-         export function test(): string { return f("p", "q"); }`,
-        target,
-      );
-    });
-
-    it(`2-arg string closure, no-op body [${target}]`, async () => {
-      await compileValidateRun(
-        `const f: any = function (a: string, b: string) { return a; };
-         export function test(): string { return f("p", "q"); }`,
-        target,
-      );
-    });
-
-    it(`3-arg mixed (string,number,string) closure-into-any [${target}]`, async () => {
-      await compileValidateRun(
-        `const f: any = function (a: string, n: number, c: string) { return a + c; };
-         export function test(): string { return f("p", 1, "q"); }`,
-        target,
-      );
-    });
-
-    it(`4-arg all-string closure-into-any [${target}]`, async () => {
-      await compileValidateRun(
-        `const f: any = function (a: string, b: string, c: string, d: string) { return a + b + c + d; };
-         export function test(): string { return f("p", "q", "r", "s"); }`,
-        target,
-      );
-    });
-
-    // Regression-guard the shapes that already worked, so the fix stays additive.
-    it(`1-arg string closure stays valid [${target}]`, async () => {
-      await compileValidateRun(
-        `const f: any = function (s: string) { return s + "!"; };
-         export function test(): string { return f("hi"); }`,
-        target,
-      );
-    });
-
     it(`2-arg number closure stays valid [${target}]`, async () => {
       await compileValidateRun(
         `const f: any = function (a: number, b: number) { return a + b; };
@@ -96,8 +57,43 @@ describe("#1896 prereq: __call_fn ref-arg coercion", () => {
        export function test(): number { return f("ab", "cde"); }`,
       "standalone",
     );
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     const out = (instance.exports as { test: () => number }).test();
     expect(out).toBe(5); // "ab".length (2) + "cde".length (3)
   });
+});
+
+describe("#1896 prereq: __call_fn ref-arg coercion", () => {
+  itAnswersAsNode([
+    [
+      "2-arg string closure-into-any compiles+validates [standalone]",
+      `const f: any = function (a: string, b: string) { return a + b; };
+         export function test(): string { return f("p", "q"); }`,
+      { test: [] },
+    ],
+    [
+      "2-arg string closure, no-op body [standalone]",
+      `const f: any = function (a: string, b: string) { return a; };
+         export function test(): string { return f("p", "q"); }`,
+      { test: [] },
+    ],
+    [
+      "3-arg mixed (string,number,string) closure-into-any [standalone]",
+      `const f: any = function (a: string, n: number, c: string) { return a + c; };
+         export function test(): string { return f("p", 1, "q"); }`,
+      { test: [] },
+    ],
+    [
+      "4-arg all-string closure-into-any [standalone]",
+      `const f: any = function (a: string, b: string, c: string, d: string) { return a + b + c + d; };
+         export function test(): string { return f("p", "q", "r", "s"); }`,
+      { test: [] },
+    ],
+    [
+      "1-arg string closure stays valid [standalone]",
+      `const f: any = function (s: string) { return s + "!"; };
+         export function test(): string { return f("hi"); }`,
+      { test: [] },
+    ],
+  ]);
 });

@@ -47,6 +47,25 @@ export function set() { for (x of [8, 9]); } export function now() { return x; }
     "lib.mjs": `import own from "./lib.mjs"; let x = 1; export default x; x = 2; export const seen = own;`,
     "entry.mjs": `import { seen } from "./lib.mjs"; var out = String(seen);`,
   },
+  "a global": {
+    "inner.mjs": `export default Math;`,
+    "lib.mjs": `export { default as M } from "./inner.mjs"; export default Infinity;`,
+    "entry.mjs": `import d, { M } from "./lib.mjs"; var out = [d, M.max(1, 2)].join();`,
+  },
+  "a class named like a global": {
+    "lib.mjs": `class Map { constructor(a) { this.a = a; } } export default Map;`,
+    "entry.mjs": `import M from "./lib.mjs"; var out = String(new M(3).a);`,
+  },
+  "a member of a built-in or of the module's own object": {
+    "inner.mjs": `export default Math.max;`,
+    "lib.mjs": `export { default as max } from "./inner.mjs"; const o = { x: 1 }; export default o.x;
+export function set() { o.x = 2; } export function now() { return o.x; }`,
+    "entry.mjs": `import d, { max, set, now } from "./lib.mjs"; set(); var out = [d, now(), max(3, 4)].join();`,
+  },
+  "a static method, and a class of the same name elsewhere": {
+    "lib.mjs": `class C { static m(v) { return v + 1; } } export default C.m;`,
+    "entry.mjs": `import m from "./lib.mjs"; class C { m() { return 0; } } var out = [m(1), new C().m()].join();`,
+  },
   "`export { x as default }` follows the writes": {
     "lib.mjs": `let x = 1; export { x as default }; export function set() { x = 2; } export function now() { return x; }`,
     "entry.mjs": READER,

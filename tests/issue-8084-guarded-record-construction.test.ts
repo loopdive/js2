@@ -5,7 +5,7 @@ import * as construction from "../src/backend/wasmgc/program/record-construction
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { isLocalAccess, walkInstructionDag, walkInstructions } from "../src/wasm/model/instruction-walk.js";

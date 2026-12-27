@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 // #1320 Slice 1 — standalone (no-JS-host) iterator bridge.
 // `arr.values()`/`.keys()` reaching the generic for-of consumer (i.e. stored in
@@ -108,7 +109,7 @@ describe("#1320 Slice 1 standalone iterator bridge", () => {
     );
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     noIterHostImports(r);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expect((instance.exports as { f: () => number }).f()).toBe(3 + 4 + 5);
   });
 
@@ -192,7 +193,7 @@ describe("#1320 Slice 1 standalone iterator bridge", () => {
     );
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     noIterHostImports(r);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expect((instance.exports as { f: () => number }).f()).toBe(2 + 2);
   });
 
@@ -213,7 +214,7 @@ describe("#1320 Slice 1 standalone iterator bridge", () => {
     );
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     noIterHostImports(r);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expect((instance.exports as { f: () => number }).f()).toBe(35);
   });
 });

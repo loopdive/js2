@@ -22,15 +22,11 @@ rate. For later editions replace `default` with an inclusive bound such as
 `<=ES2015` or an exact list such as `ES5, ES2017`. Report actual runs separately.
 See [CLAUDE.md](CLAUDE.md#test262-scope-in-every-pr).
 
-## IR-only development policy
+## One compiler
 
-- Development of the old direct-AST compilation path is frozen. Follow
-  [the development-freeze policy](plan/method/ir-only-development-freeze.md).
-- Put new language features and semantic fixes in IR or the genuinely shared
-  runtime. Preserve the old path/CI and historical measurements, existing
-  source ownership and holds; shared infrastructure and measurement work remain permitted.
-- An IR flag or IR_FIRST label is not proof of complete IR admission. Keep
-  explicitly selected IR Test262 numbers separate from default/historical results.
+- Every program compiles on the IR path (`src/ir/`, `src/backend/`). The old direct-AST compiler was removed; branch
+  `direct-codegen` keeps its last version. See [codegen-axes](docs/architecture/codegen-axes.md).
+- What the compiler lacks is an error that names it. Never add a second path or a silent fallback.
 
 ## Commit Messages
 

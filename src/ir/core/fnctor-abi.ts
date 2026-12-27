@@ -16,24 +16,6 @@ import type { IrFuncRef } from "./value-references.js";
 import type { IrFnctorField, IrFnctorCapture, IrFnctorShape } from "./fnctor-shapes.js";
 export type { IrFnctorField, IrFnctorCapture, IrFnctorShape } from "./fnctor-shapes.js";
 
-/** Backend result of resolving a nominal shape against finalized ABI state. */
-export interface IrFnctorResolution {
-  readonly shape: IrFnctorShape;
-  readonly structType: IrTypeRef;
-  readonly constructor: IrFuncRef;
-  readonly captureParamTypes: readonly IrType[];
-  readonly userParamTypes: readonly IrType[];
-  readonly constructorIdentityParamIndex: number | null;
-  readonly hiddenIdentity: boolean;
-  /** True only for the standalone/WASI foreign-return constructor ABI. */
-  readonly resultIsExternref: boolean;
-}
-
-/** Lowering seam; implementations must return null rather than guessing. */
-export interface IrFnctorLowerResolver {
-  resolveFnctor(shape: IrFnctorShape): IrFnctorResolution | null;
-}
-
 function nonEmpty(value: string): boolean {
   return value.length > 0 && !value.includes("\0") && !value.includes("\r") && !value.includes("\n");
 }
@@ -231,53 +213,4 @@ export function irFnctorShapeEquals(a: IrFnctorShape, b: IrFnctorShape): boolean
     a.constructorIdentity.unitId === b.constructorIdentity.unitId &&
     a.constructorIdentity.paramIndex === b.constructorIdentity.paramIndex
   );
-}
-
-/** Validate a backend result without consulting ambient codegen context. */
-export function validateIrFnctorResolution(resolution: IrFnctorResolution): string | null {
-  const shapeError = validateIrFnctorShape(resolution.shape);
-  if (shapeError) return shapeError;
-  const resultLayoutError = validateRef(resolution.structType, "fnctor resolved struct");
-  if (resultLayoutError) return resultLayoutError;
-  if (!fnctorRefEquals(resolution.structType, resolution.shape.reservedLayout)) {
-    return "fnctor resolved struct does not preserve the reserved layout identity";
-  }
-  const resultCtorError = validateRef(resolution.constructor, "fnctor resolved constructor");
-  if (resultCtorError) return resultCtorError;
-  if (!irFnctorShapeEquals(resolution.shape, { ...resolution.shape, constructorTarget: resolution.constructor })) {
-    return "fnctor resolved constructor does not preserve the nominal target";
-  }
-  if (
-    resolution.captureParamTypes.length !== resolution.shape.captures.reduce((n, c) => n + (c.hasTdzFlag ? 2 : 1), 0)
-  ) {
-    return "fnctor resolved capture ABI length does not match the shape";
-  }
-  // The legacy constructor ABI is values first, then all paired TDZ flags,
-  // then user parameters and the optional hidden identity. Keep this order
-  // explicit: interleaving a flag after its capture shifts every later slot.
-  const expectedCaptureTypes: IrType[] = resolution.shape.captures.map((capture) => capture.type);
-  for (const capture of resolution.shape.captures) {
-    if (capture.hasTdzFlag) expectedCaptureTypes.push({ kind: "val", val: { kind: "i32" } });
-  }
-  for (let i = 0; i < expectedCaptureTypes.length; i++) {
-    if (!irTypeEquals(resolution.captureParamTypes[i]!, expectedCaptureTypes[i]!)) {
-      return `fnctor resolved capture parameter ${i} differs from the shape`;
-    }
-  }
-  if (resolution.userParamTypes.length !== resolution.shape.userParamTypes.length) {
-    return "fnctor resolved user ABI length does not match the shape";
-  }
-  for (let i = 0; i < resolution.userParamTypes.length; i++) {
-    if (!irTypeEquals(resolution.userParamTypes[i]!, resolution.shape.userParamTypes[i]!)) {
-      return `fnctor resolved user parameter ${i} differs from the shape`;
-    }
-  }
-  const expectedIdentityIndex = resolution.hiddenIdentity ? resolution.shape.constructorIdentity.paramIndex : null;
-  if (resolution.constructorIdentityParamIndex !== expectedIdentityIndex) {
-    return "fnctor resolved identity parameter index differs from the shape";
-  }
-  if (resolution.hiddenIdentity !== resolution.shape.hiddenIdentity) {
-    return "fnctor resolved hidden-identity mode differs from the shape";
-  }
-  return null;
 }

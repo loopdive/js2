@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #8665: linear memory tests an index again only where the IR has neither tested nor proven it. */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { type ClaimMode, elementAccesses } from "./helpers/element-accesses.js";
@@ -78,24 +77,10 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "a loop that adds to elements": `${FILLED} for (let i = 0; i < a.length; i++) a[i] += 2; return a.length;`,
   "an index that may be outside": `${FILLED} let s = 0; for (let i = 0; i < 12; i++) if (a[i] > 2) s += i; return s;`,
   pop: `${FILLED} const last = a.pop(); return last === undefined ? 0 : last;`,
-  map: `${FILLED} return a.map((x) => x + 1).length;`,
-  filter: `${FILLED} return a.filter((x) => x > 2).length;`,
   find: `${FILLED} const x = a.find((y) => y > 3); return x === undefined ? 0 : x;`,
   reduce: `${FILLED} return a.reduce((s, x) => s + x);`,
   indexOf: `${FILLED} return a.indexOf(4);`,
   sort: `${FILLED} a.sort((x, y) => x - y); return a.length;`,
-};
-
-const INTEGERS = "const a: number[] = []; for (let i = 0; i < 9; i++) a[i] = i;";
-/** Functions over arrays that only the ordinary pipeline keeps as vectors. */
-const TYPED: Readonly<Record<string, string>> = {
-  "a loop over a parameter":
-    "(v: number[]): number { let s = 0; for (let i = 0; i < v.length; i++) s += v[i]; return s; }",
-  "the elements of a parameter": "(v: number[]): number { let s = 0; for (const x of v) s += x; return s; }",
-  "any element of a parameter": "(v: number[], i: number): number { return v[i]; }",
-  "any element of a parameter, or undefined": "(v: number[], i: number): any { return v[i]; }",
-  "any element of an array of integers": `(n: number): number { ${INTEGERS} return a[n]; }`,
-  "any element of an array of integers, or undefined": `(n: number): any { ${INTEGERS} return a[n]; }`,
 };
 
 describe("#8665 the IR claims every index it has tested or proven", () => {
@@ -105,22 +90,6 @@ describe("#8665 the IR claims every index it has tested or proven", () => {
     expect(result.values).toEqual([expected(source)]);
     expect(accesses.claimed).toBeGreaterThan(0);
     expect(accesses.tested).toBe(0);
-  });
-
-  it.each(Object.entries(TYPED))("%s", async (_, rest) => {
-    const { result, accesses } = await elementAccesses(() =>
-      compile(`export function f${rest}`, { target: "standalone" }),
-    );
-    expect(result.success).toBe(true);
-    expect(accesses.claimed).toBeGreaterThan(0);
-    expect(accesses.tested).toBe(0);
-  });
-
-  it("but not the element a pattern takes from an array of unknown length", async () => {
-    const source = "export function head([first, second]: number[]): number { return first + second; }";
-    const { result, accesses } = await elementAccesses(() => compile(source, { target: "standalone" }));
-    expect(result.success).toBe(true);
-    expect(accesses).toEqual({ claimed: 0, tested: 2 });
   });
 });
 
