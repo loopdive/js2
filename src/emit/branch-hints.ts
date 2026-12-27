@@ -5,7 +5,7 @@ import {
   Reader,
   closesBlock,
   codeImmediates,
-  isDecodedSimdOpcode,
+  isDecodedPrefixedOpcode,
   opensBlock,
   type CodeImmediate,
 } from "../wasm/code-immediates.js";
@@ -160,10 +160,7 @@ function validateProfile(profile: WasmBranchProfile) {
             (op >= 0x18 && op <= 0x1c) ||
             (op >= 0x1f && op <= 0xc4) ||
             (op >= 0xd0 && op <= 0xd6) ||
-            (op >= 256 &&
-              ((op % 256 === 0xfb && op < 32 * 256) ||
-                (op % 256 === 0xfc && op < 19 * 256) ||
-                (op % 256 === 0xfd && isDecodedSimdOpcode(Math.floor(op / 256) - 1))))),
+            (op >= 256 && isDecodedPrefixedOpcode(op % 256, Math.floor(op / 256) - 1))),
       );
       if (op === 4 || op === 13) {
         if (f.coldArms) {

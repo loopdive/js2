@@ -8,16 +8,18 @@ import { emitBinary, type ModuleStart } from "../emit/binary.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { WasmModule } from "../ir/types.js";
 import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
+import type { IndexKind } from "../wasm/model/moved-indices.js";
+import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
-import { LibraryBodies } from "./library-bodies.js";
-import type { LibraryEnd } from "./neutral-parts.js";
+import { LibraryBodies, type NeutralProgram } from "./library-bodies.js";
 import { widenNonDefaultableTypes } from "./output.js";
 
 export interface CompiledLibrary {
@@ -45,7 +47,7 @@ export interface CompiledLibrary {
   readonly part?: {
     readonly isFirst: boolean;
     readonly isLast: boolean;
-    readonly earlier: readonly Uint8Array[];
+    readonly earlier?: readonly Uint8Array[];
     /** The built-in globals that any of the parts may replace. */
     readonly replacedGlobals: readonly string[];
   };
@@ -107,7 +109,7 @@ export interface ProgramOnLibrary {
  * none may ask (`asksHost`).
  */
 export function putOnLibrary(program: WasmModule, library: CompiledLibrary, asksHost: boolean): ProgramOnLibrary {
-  const { links, onlyReached, slots, neededSlots = HOST_SLOTS } = library;
+  const { links, onlyReached, slots } = library;
   if (asksHost !== (slots !== undefined))
     throw new Error(
       asksHost
@@ -116,12 +118,19 @@ export function putOnLibrary(program: WasmModule, library: CompiledLibrary, asks
     );
   const reached = onlyReached ? reachedFunctions(program, links) : undefined;
   const module =
-    slots === undefined ? program : onHostSlots(program, Math.min(slots, neededSlots), library.part?.isFirst !== false);
+    slots === undefined ? program : onHostSlots(program, askedSlots(library), library.part?.isFirst !== false);
   return { module, library, reached };
 }
 
+/** How many hosts a program on the library imports. */
+export const askedSlots = ({ slots = 0, neededSlots = HOST_SLOTS }: CompiledLibrary): number =>
+  Math.min(slots, neededSlots);
+
 /** How many of its functions stand for the host's. */
 const slotFunctions = ({ slots }: CompiledLibrary): number => (slots === undefined ? 0 : HOST_SLOTS);
+
+/** How many entries of each kind a program begins with that are its library's. */
+export type LibraryEnd = Readonly<Record<IndexKind, number>>;
 
 /** Where the entries of a program begin that is on a library with this prefix, before it has functions of its host. */
 export const libraryEnd = (prefix: PhysicalModulePrefix): LibraryEnd => ({
@@ -130,6 +139,33 @@ export const libraryEnd = (prefix: PhysicalModulePrefix): LibraryEnd => ({
   tag: countOf(prefix, "tag"),
   global: countOf(prefix, "global"),
 });
+
+/** The key of `__library_init` (`program-startup-adapter.ts`), which starts the library. */
+const LIBRARY_START = "physical:library-startup";
+/** The name of the function that stores what the library asks of the program. */
+const STORES_VALUES = "__library_values";
+
+/**
+ * `program` without the two calls that begin its start: they store what the library asks of the program, and start the
+ * library. The first part has done both, for the whole program (`startPart`).
+ */
+export function withoutLibraryStart(program: NeutralProgram, { prefix }: CompiledLibrary): NeutralProgram {
+  const start = prefix.resources
+    .filter(({ kind }) => kind === "function")
+    .findIndex(({ key }) => key === LIBRARY_START);
+  const values = program.functions.findIndex(({ name }) => name === STORES_VALUES);
+  const calls = (instr: NeutralInstr, target: number): boolean =>
+    instr.op === "call" && physicalFunctionIndex(program, instr.funcIdx) === target;
+  const end = libraryEnd(prefix).function;
+  return {
+    ...program,
+    functions: program.functions.map((fn, position) =>
+      position >= end && fn.body.some((instr) => calls(instr, start))
+        ? { ...fn, body: fn.body.filter((instr) => !calls(instr, start) && !calls(instr, values)) }
+        : fn,
+    ),
+  };
+}
 
 /** Where the entries of a program begin that is on `library`, its functions counted with its imports. */
 export function startBehindLibrary(library: CompiledLibrary): ModuleStart {

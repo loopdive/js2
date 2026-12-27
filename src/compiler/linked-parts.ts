@@ -6,50 +6,20 @@
 import { appendModule } from "../emit/append-module.js";
 import { joinParts } from "../emit/join-parts.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
-import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
-import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
-import type { NeutralProgram } from "./library-bodies.js";
 import {
   type CompiledLibrary,
   emitBehindLibrary,
-  libraryEnd,
   type ProgramOnLibrary,
   startBehindLibrary,
 } from "./program-library.js";
 
 const SECTION_NAME = "js2.part";
-/** The key of `__library_init` (`program-startup-adapter.ts`), which starts the library. */
-const LIBRARY_START = "physical:library-startup";
-/** The name of the function that stores what the library asks of the program. */
-const STORES_VALUES = "__library_values";
 
 /** What `appendModule` has to know of a part. */
 interface PartUse {
   readonly imported: number;
   /** The functions of the library it can reach; without them, it may reach each. */
   readonly kept?: readonly number[];
-}
-
-/**
- * `program` without the two calls that begin its start: they store what the library asks of the program, and start the
- * library. The first part has done both, for the whole program (`startPart`).
- */
-export function withoutLibraryStart(program: NeutralProgram, { prefix }: CompiledLibrary): NeutralProgram {
-  const start = prefix.resources
-    .filter(({ kind }) => kind === "function")
-    .findIndex(({ key }) => key === LIBRARY_START);
-  const values = program.functions.findIndex(({ name }) => name === STORES_VALUES);
-  const calls = (instr: NeutralInstr, target: number): boolean =>
-    instr.op === "call" && physicalFunctionIndex(program, instr.funcIdx) === target;
-  const end = libraryEnd(prefix).function;
-  return {
-    ...program,
-    functions: program.functions.map((fn, position) =>
-      position >= end && fn.body.some((instr) => calls(instr, start))
-        ? { ...fn, body: fn.body.filter((instr) => !calls(instr, start) && !calls(instr, values)) }
-        : fn,
-    ),
-  };
 }
 
 /** One part of a program for `linkParts`, and a module that has only this part: it is there to be checked, not to run. */

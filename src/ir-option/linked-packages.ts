@@ -16,7 +16,7 @@ import { bytesDigest } from "../shared/contracts/text-digest.js";
 import { compiledLibrary, type LibraryStore, libraryStore } from "./compiled-library-store.js";
 import { cutProgram, PARTS_GLOBAL } from "./cut-program.js";
 import { NotLinkable, type ProgramFiles } from "./module-graph.js";
-import { imageFor, type OnImage, type QuickCompile, slowerBuild } from "./on-stored-image.js";
+import { imageFor, librariesOf, type OnImage, type QuickCompile, slowerBuild } from "./on-stored-image.js";
 
 /** Has no code: the first part makes the global, and nowhere else does a program name it. */
 const PARTS_ON_IMAGE = librarySupply("program-parts", "", [PARTS_GLOBAL]);
@@ -98,30 +98,35 @@ class PartCompiler {
     const question = JSON.stringify([this.#base, isFirst, this.request.settings(part), part]);
     const known = restored(this.store.read(question));
     if (known) return known;
-    const result = await this.compile(part, { isFirst, isLast: false, earlier: [] });
+    const result = await this.compile(part, { isFirst, isLast: false });
     const finished = { part: result.programPart!, warnings: this.request.warningsOf(result) };
     this.store.write(question, stored(finished));
     return finished;
   }
 }
 
-async function link(source: LibraryImageSource, ast: MultiTypedAST, request: LinkedCompile): Promise<QuickCompile> {
+async function link(
+  source: LibraryImageSource,
+  slots: number | undefined,
+  ast: MultiTypedAST,
+  request: LinkedCompile,
+): Promise<QuickCompile> {
   const { program, inLinearMemory } = request;
   const cut = cutProgram(program);
   const store = libraryStore();
-  const compiled = await compiledLibrary(source.text, inLinearMemory).catch((error: unknown) => {
+  const compiled = await compiledLibrary({ ...source, besideLinear: inLinearMemory }).catch((error: unknown) => {
     throw new NotLinkable(`a compiled library cannot be made: ${error instanceof Error ? error.message : error}`);
   });
   // A finished part says itself what it reaches. Of neutral ones only the last build asks, for all of them.
   const reach = inLinearMemory ? { onlyReached: !namesBuiltinsAtRunTime(ast.sourceFiles, ast.checker) } : {};
-  const library = { ...compiled, neededSlots: neededSlots(ast), ...reach };
+  const library = { ...compiled, neededSlots: slots, ...reach };
   const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
   const compiler = new PartCompiler(library, source, store, globalsReplacedBy(ast.checker, own), request);
   const finished: FinishedPart[] = [];
   for (const part of cut.slice(0, -1)) finished.push(await compiler.early(part, finished.length === 0));
   // Its result says what the program exports and asks of its host, so it is not kept: it is what an edit changes most.
   const parts = finished.map(({ part }) => part);
-  const last = { isFirst: false, isLast: true, earlier: inLinearMemory ? parts : [] };
+  const last = { isFirst: false, isLast: true, earlier: inLinearMemory ? parts : undefined };
   const result = await compiler.compile(cut.at(-1)!, last);
   if (!inLinearMemory) result.binary = linkParts(library, [...parts, result.programPart!]);
   result.programPart = undefined;
@@ -138,9 +143,10 @@ export async function compileLinked(
   request: LinkedCompile,
 ): Promise<QuickCompile> {
   try {
-    const source = fitsNone ? undefined : imageFor(ast);
+    const libraries = fitsNone ? [] : librariesOf(ast);
+    const source = fitsNone ? undefined : imageFor(ast, libraries);
     if (!source) throw new NotLinkable("it needs what no compiled library has");
-    return await link(source, ast, request);
+    return await link(source, neededSlots(ast, libraries), ast, request);
   } catch (error) {
     if (!(error instanceof NotLinkable)) throw error;
     const { result, warnings } = await request.compileWhole();

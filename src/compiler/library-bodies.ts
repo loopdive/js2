@@ -10,7 +10,7 @@
 import type { WasmModule } from "../ir/types.js";
 import { replaceChildren, walkChildren } from "../wasm/model/instruction-walk.js";
 import type { ValType } from "../wasm/model/instructions.js";
-import { type MoveIndex, movedInstruction, movedValueType } from "../wasm/model/moved-indices.js";
+import { type MoveNeutralIndex, movedInstruction, movedValueType } from "../wasm/model/moved-indices.js";
 import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { neutralProgram } from "../wasm/physical/neutral-program.js";
 
@@ -37,8 +37,8 @@ const readOddNumbers = (_key: string, value: { bigint?: string; number?: string 
 
 type Entries = Pick<NeutralProgram, "functions" | "globals">;
 
-/** The bodies of `functions` and `globals` as text, with the indices that `move` gives them. */
-export function storeBodies({ functions, globals }: Entries, move?: MoveIndex): string {
+/** The bodies of `functions` and `globals` as text. `resolve` answers the plain index of a handle that has none yet. */
+export function storeBodies({ functions, globals }: Entries, resolve?: MoveNeutralIndex): string {
   const places = new Map<string, number>();
   const placeOf = (instr: NeutralInstr): number => {
     const text = JSON.stringify(instr, withOddNumbers);
@@ -48,7 +48,7 @@ export function storeBodies({ functions, globals }: Entries, move?: MoveIndex): 
   };
   const storeBody = (body: readonly NeutralInstr[]): Stored[] =>
     body.map((instr) => {
-      const own = move ? movedInstruction(instr, move) : instr;
+      const own = resolve ? movedInstruction(instr, resolve) : instr;
       const stored = replaceChildren(own, (child) => storeBody(child) as NeutralInstr[]);
       return stored === own ? placeOf(own) : stored;
     });
@@ -65,7 +65,7 @@ export interface RestoredBodies {
 }
 
 /** The bodies that {@link storeBodies} made `text` of, with the indices that `move` gives them. */
-export function restoreBodies(text: string, move?: MoveIndex): RestoredBodies {
+export function restoreBodies(text: string, move?: MoveNeutralIndex): RestoredBodies {
   const { plain, functions, globals } = JSON.parse(text) as StoredBodies;
   const moved = (instr: NeutralInstr): NeutralInstr => (move ? movedInstruction(instr, move) : instr);
   const instructions = (JSON.parse(plain, readOddNumbers) as NeutralInstr[]).map(moved);
@@ -88,10 +88,6 @@ export function restoreBodies(text: string, move?: MoveIndex): RestoredBodies {
   };
 }
 
-/** A number that the library's own module has for its host (`withHostSlots`) has no initializer in a program. */
-const initialValue = ({ init, type }: NeutralProgram["globals"][number]): NeutralInstr[] =>
-  init.length === 0 && type.kind === "f64" ? [{ op: "f64.const", value: 0 }] : init;
-
 export class LibraryBodies {
   #restored: RestoredBodies | undefined;
 
@@ -102,13 +98,19 @@ export class LibraryBodies {
     return new LibraryBodies(storeBodies(library));
   }
 
-  /** `program` with the bodies of the library it is on, whose entries come first. */
-  putInto(program: NeutralProgram): NeutralProgram {
+  /**
+   * `program` with the bodies of the library it is on, whose entries come first and have `ownedGlobals` globals. The last
+   * of those can be numbers that the library's module got for its host after its bodies were stored (`withHostSlots`).
+   */
+  putInto(program: NeutralProgram, ownedGlobals: number): NeutralProgram {
     const { functions, globals } = (this.#restored ??= restoreBodies(this.text));
+    const unstored: NeutralInstr[] = [{ op: "f64.const", value: 0 }];
     return {
       ...program,
       functions: program.functions.map((fn, index) => ({ ...fn, ...functions[index] })),
-      globals: program.globals.map((global, index) => ({ ...global, init: globals[index] ?? initialValue(global) })),
+      globals: program.globals.map((global, index) =>
+        index < ownedGlobals ? { ...global, init: globals[index] ?? unstored } : global,
+      ),
     };
   }
 }

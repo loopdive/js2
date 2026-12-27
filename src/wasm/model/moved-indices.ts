@@ -7,7 +7,7 @@ import type { NeutralInstr } from "./neutral-instructions.js";
 
 export type IndexKind = "type" | "function" | "global" | "tag";
 /** An index in the other module. A type below zero is none that a module declares: it has to stay. */
-export type MoveIndex = (kind: IndexKind, index: number) => number;
+export type MoveNeutralIndex = (kind: IndexKind, index: number) => number;
 
 type FieldsOf<I> = I extends unknown ? Exclude<keyof I & string, "op"> : never;
 
@@ -60,19 +60,19 @@ const INDEX_OF: Readonly<Record<FieldsOf<NeutralInstr>, IndexKind | undefined>> 
 };
 const INDEX_FIELDS = Object.entries(INDEX_OF).flatMap(([field, kind]) => (kind ? [[field, kind] as const] : []));
 
-export const movedValueType = (type: ValType, move: MoveIndex): ValType =>
+export const movedValueType = (type: ValType, move: MoveNeutralIndex): ValType =>
   type.kind === "ref" || type.kind === "ref_null" ? { ...type, typeIdx: move("type", type.typeIdx) } : type;
 
-function movedBlockType(type: BlockType, move: MoveIndex): BlockType {
+function movedBlockType(type: BlockType, move: MoveNeutralIndex): BlockType {
   if (type.kind === "val") return { kind: "val", type: movedValueType(type.type, move) };
   return type.kind === "type" ? { kind: "type", typeIdx: move("type", type.typeIdx) } : type;
 }
 
-const movedCatch = (clause: TryTableCatch, move: MoveIndex): TryTableCatch =>
+const movedCatch = (clause: TryTableCatch, move: MoveNeutralIndex): TryTableCatch =>
   clause.tagIdx === undefined ? clause : { ...clause, tagIdx: move("tag", clause.tagIdx) };
 
 /** `instr` with its indices moved. The code in it stays as it is. */
-export function movedInstruction(instr: NeutralInstr, move: MoveIndex): NeutralInstr {
+export function movedInstruction(instr: NeutralInstr, move: MoveNeutralIndex): NeutralInstr {
   const moved: NeutralInstr = { ...instr };
   const fields = moved as unknown as Record<string, unknown>;
   for (const [field, kind] of INDEX_FIELDS)

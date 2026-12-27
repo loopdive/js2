@@ -6,14 +6,12 @@
 
 import { retypeDefinition } from "../backend/wasmgc/program/retype-module.js";
 import { MODULE_HEADER, readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
-import { type IndexKind, type MoveIndex, movedValueType } from "../wasm/model/moved-indices.js";
+import { type MoveNeutralIndex, movedValueType } from "../wasm/model/moved-indices.js";
 import type { GlobalDef, TagDef, TypeDef, WasmFunction } from "../wasm/model/module-records.js";
 import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { type NeutralProgram, restoreBodies, storeBodies } from "./library-bodies.js";
-
-/** How many entries of each kind a program begins with that are its library's. */
-export type LibraryEnd = Readonly<Record<IndexKind, number>>;
+import type { LibraryEnd } from "./program-library.js";
 
 /** What a part has behind the entries of the library, beside its bodies. */
 interface PartEntries {
@@ -65,7 +63,7 @@ function withPart(
     global: program.globals.length,
     tag: program.tags.length,
   };
-  const move: MoveIndex = (kind, index) => (index < end[kind] ? index : index - end[kind] + next[kind]);
+  const move: MoveNeutralIndex = (kind, index) => (index < end[kind] ? index : index - end[kind] + next[kind]);
   const moveType = (index: number): number => move("type", index);
   const bodies = restoreBodies(text!, move);
   const joined = {

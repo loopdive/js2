@@ -21,7 +21,7 @@ let made = 0;
 beforeAll(async () => {
   setPreparedValidation(false);
   const library = await storedLibrary(CONSOLE_IMAGE.text, "mjs", { asksHost: true, besideLinear: true });
-  const questions = [false, true].map((besideLinear) => libraryQuestion(CONSOLE_IMAGE.text, besideLinear));
+  const questions = [false, true].map((besideLinear) => libraryQuestion({ text: CONSOLE_IMAGE.text, besideLinear }));
   useLibraryStore({
     read: (question) => (questions.includes(question) ? library : parts.get(question)),
     write: (question, part) => {
