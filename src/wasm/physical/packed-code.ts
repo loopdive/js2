@@ -17,7 +17,7 @@ import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.j
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { FixedParts } from "./fixed-parts.js";
 import { GC_FORMS, gcInstruction } from "./neutral-to-gc.js";
-import { opName } from "./operation-numbers.js";
+import { opName, opNumber } from "./operation-numbers.js";
 import { type CodeForm, SHAPES, type Shape, type Shapes } from "./row-shapes.js";
 
 /**
@@ -128,6 +128,11 @@ export class PackedCode {
 
   name(row: number): LoweredInstr["op"] {
     return this.part(row)?.op ?? opName(this.op[row]!);
+  }
+  /** The number of the operation, also of a kept row. */
+  operation(row: number): number {
+    const part = this.part(row);
+    return part ? opNumber(part.op) : this.op[row]!;
   }
   /** Whether the row is `op` with the operand `word`, if one is given. */
   is(row: number, op: LoweredInstr["op"], word?: number): boolean {

@@ -12,7 +12,7 @@ import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "..
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { type Packed, unpackModule } from "../../../wasm/physical/packed-code.js";
+import { type Packed, packModule, unpackModule } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
@@ -129,7 +129,10 @@ function preparePropertyReads<
       ),
       layout?.cursor?.arrayScan,
     );
-    return withoutSites(receivers?.lowerReads(outlined) ?? outlined);
+    if (!receivers) return withoutSites(outlined);
+    // The number projection behind this still recognizes instructions by their objects.
+    const pack = (module: M) => packModule(module, true, "neutral", true);
+    return withoutSites(unpackModule<M>(receivers.lowerReads(outlined, pack)));
   };
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
@@ -500,8 +503,8 @@ export function fusePropertyReads<
       arrayScan,
       arrayScan === undefined ? undefined : moved?.cursors.get(arrayScan),
     );
-    const lowered = receivers?.lowerReads(outlined, fieldReaders) ?? outlined;
-    const switches = forwardI32SwitchCalls(pack(lowered), moved?.direct, numberProjection);
+    const lowered = receivers?.lowerReads(outlined, pack, fieldReaders) ?? pack(outlined);
+    const switches = forwardI32SwitchCalls(lowered, moved?.direct, numberProjection);
     const proven = inlineHeat && (new Map() as InlinedGuardSites);
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);

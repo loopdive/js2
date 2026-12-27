@@ -15,13 +15,15 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { keptList, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
+import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { type Packed, packFunction } from "../../../wasm/physical/packed-code.js";
+import { listRewriter } from "../../../wasm/physical/packed-lists.js";
+import { physicalFunctionIndex, rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
 import { literalOperands, receiverPrologue } from "./receiver-helper-sites.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -260,61 +262,41 @@ export function planReceiverWrites(
  * consumers of its original ABI. The shared helper handles all cold exits
  * with the same evaluated inputs, including a tombstone that needs refill. */
 export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   setter: ReceiverOwnSetter,
   size: number,
-): M {
-  const candidate = (op: NeutralInstr, previous: NeutralInstr | undefined) => {
-    if (
-      op.op !== "call" ||
-      previous?.op !== "i32.const" ||
-      previous.value < 0 ||
-      previous.value >= size ||
-      physicalFunctionIndex(mod, op.funcIdx) !== setter.target
-    )
-      return;
-    return previous.value;
+): Packed<M> {
+  const { code } = mod;
+  const calls = rowCallMatcher(mod);
+  /** The constant slot of a write in `row`. The operands of a call stand in front of it in the same list. */
+  const slotOf = (row: number) => {
+    if (!calls(row, setter.target) || !code.is(row - 1, "i32.const")) return;
+    const slot = code.word(row - 1, 0);
+    return slot >= 0 && slot < size ? slot : undefined;
   };
   const counts = new Map<number, number>();
-  const writes = seek([], mod, { calls: [setter.target] });
-  for (const caller of mod.functions)
-    for (const row of rowsOf(caller.body, writes)) {
-      const { ops, i, op } = siteAt(row);
-      const field = candidate(op, ops[i - 1]);
-      if (field !== undefined) counts.set(field, (counts.get(field) ?? 0) + 1);
-    }
+  for (const { list } of mod.functions)
+    code.walk(list, (row) => {
+      const slot = slotOf(row);
+      if (slot !== undefined) counts.set(slot, (counts.get(slot) ?? 0) + 1);
+    });
   const selected = [...counts]
     .filter(([, count]) => count > 1)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 24);
   if (!selected.length) return mod;
 
-  const targets = new Map<number, number>();
-  const extra = selected.map(([field], i) => {
-    targets.set(field, mod.functions.length + i);
-    return setter.makeSlot(field);
-  });
-
-  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
-    if (!mayContain(ops, writes)) return ops;
-    const known = memo.get(ops);
-    if (known) return known;
-    const rewritten = keptList(
-      ops,
-      ops.map((op, i): NeutralInstr => {
-        const field = candidate(op, ops[i - 1]);
-        const target = field === undefined ? undefined : targets.get(field);
-        if (target !== undefined && op.op === "call") return { ...op, funcIdx: target };
-        return rewriteChildren(op, rewrite);
+  const targets = new Map(selected.map(([slot], at) => [slot, mod.functions.length + at]));
+  const rewrite = listRewriter(
+    code,
+    (row) => slotOf(row) !== undefined,
+    (list, child) =>
+      code.rowsOf(list).map((row) => {
+        const target = targets.get(slotOf(row) ?? -1);
+        return target === undefined ? code.withNested(row, child) : { of: row, first: target };
       }),
-    );
-    memo.set(ops, rewritten);
-    return rewritten;
-  }
-
-  return {
-    ...mod,
-    functions: [...mod.functions.map((caller) => withBody(caller, rewrite(caller.body))), ...extra],
-  };
+  );
+  const functions = mod.functions.map((caller) => ({ ...caller, list: rewrite(caller.list) }));
+  const extra = selected.map(([slot]) => packFunction(code, setter.makeSlot(slot)));
+  return { ...mod, functions: [...functions, ...extra] };
 }

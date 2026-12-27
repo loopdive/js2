@@ -14,32 +14,51 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { descriptorStoreKey, literalName } from "./literal-property-key.js";
+import { type Packed, packFunction } from "../../../wasm/physical/packed-code.js";
+import { descriptorStoreKey, isPayloadStore, literalName } from "./literal-property-key.js";
 import type { ModuleFieldStorage } from "./module-field-storage.js";
 
-type Module = PhysicalModuleStorage<NeutralInstr>;
+type Module = Packed<PhysicalModuleStorage<NeutralInstr>>;
 
-export function moduleObjects(mod: Module, plan: ModuleFieldStorage, storage: number, checked: boolean) {
+/** A comparison of a field with an object: the rows that load the payload, and the value once more where it is a miss. */
+export interface FieldComparison {
+  readonly slot: number;
+  readonly payload: number;
+  readonly fallback: number;
+}
+
+/** Holds the objects of `comparisons` in globals of their own. `checked`: a cell is never null. It adds to `mod`. */
+export function moduleObjects(
+  mod: Module,
+  plan: ModuleFieldStorage,
+  storage: number,
+  checked: boolean,
+  comparisons: readonly FieldComparison[],
+) {
   const { object, propEntry, vector } = plan;
   const type = nullableRef(object);
   const nil = objectNull(object);
   const value = recordGet(propEntry, PROP_ENTRY_FIELD.value);
   const names = new Set<string>();
   const bindings = new Map<number, number>();
-  const misses = new WeakMap<NeutralInstr, NeutralInstr[]>();
+  const misses = new Map<number, NeutralInstr[]>();
+  const payloads = new Set(comparisons.map(({ payload }) => payload));
+  const globals = mod.globals as GlobalDef<NeutralInstr>[];
 
   for (const [slot, field] of plan.fields.entries()) {
-    if (!checked || !field.comparisons) continue;
-    const name = literalName(mod.globals[field.key], plan);
+    const compared = comparisons.filter((comparison) => comparison.slot === slot);
+    if (!checked || !compared.length) continue;
+    const name = literalName(globals[field.key], plan);
     if (name === undefined) continue;
     names.add(name);
     // Primitives and invalidated projections can still hit the descriptor.
     // Only its null sentinel asks the original binder to resolve the read.
     const live = [globalGet(vector), recordGet(storage, slot), value];
-    for (const fallback of field.comparisons.values()) misses.set(fallback, live);
-    bindings.set(slot, mod.globals.length);
-    mod.globals.push({ name: "moduleObject" + slot, mutable: true, type, init: [nil] });
+    for (const { fallback } of compared) misses.set(fallback, live);
+    bindings.set(slot, globals.length);
+    globals.push({ name: "moduleObject" + slot, mutable: true, type, init: [nil] });
   }
   // All generic accesses use the descriptor as before. An alias can only
   // invalidate a projected value by overwriting a live object payload.
@@ -55,24 +74,22 @@ export function moduleObjects(mod: Module, plan: ModuleFieldStorage, storage: nu
       ifEmpty([nil, globalSet(index)]),
     );
   let writer: NeutralInstr | undefined;
-  function barrier(op: NeutralInstr) {
-    if (!bindings.size || op.op !== "record.set" || op.type !== propEntry || op.field !== PROP_ENTRY_FIELD.value)
-      return;
-    const name = descriptorStoreKey(mod, op, plan);
+  const append = (fn: WasmFunction<NeutralInstr>) => mod.functions.push(packFunction(mod.code, fn)) - 1;
+  function barrier(row: number) {
+    if (!bindings.size || !isPayloadStore(mod.code, row, propEntry)) return;
+    const name = descriptorStoreKey(mod, mod.code.shallow(row), plan);
     if (name !== undefined && !names.has(name)) return;
     if (!writer) {
-      const retire = mod.functions.length;
       mod.types.push({ kind: "func", params: [nullableRef(propEntry)], results: [] });
-      mod.functions.push({
+      const retire = append({
         name: "__retire_module_alias",
         typeIdx: storage + 1,
         exported: false,
         locals: [],
         body: invalidate,
       });
-      writer = { op: "call", funcIdx: mod.functions.length };
       mod.types.push({ kind: "func", params: [nullableRef(propEntry), { kind: "anyref" }], results: [] });
-      mod.functions.push({
+      const funcIdx = append({
         name: "__write_module_alias",
         typeIdx: storage + 2,
         exported: false,
@@ -87,6 +104,7 @@ export function moduleObjects(mod: Module, plan: ModuleFieldStorage, storage: nu
           recordSet(propEntry, PROP_ENTRY_FIELD.value),
         ],
       });
+      writer = { op: "call", funcIdx };
     }
     return writer;
   }
@@ -107,10 +125,10 @@ export function moduleObjects(mod: Module, plan: ModuleFieldStorage, storage: nu
       globalSet(index),
     ];
   }
-  function read(slot: number, payload: NeutralInstr | undefined) {
+  /** The object that the load of a payload in a row answers. */
+  function read(slot: number, payload: number) {
     const index = bindings.get(slot);
-    if (index !== undefined && payload && plan.fields[slot]!.comparisons?.has(payload)) return globalGet(index);
-    return;
+    return index !== undefined && payloads.has(payload) ? globalGet(index) : undefined;
   }
   return { update, barrier, read, misses, active: bindings.size > 0 };
 }

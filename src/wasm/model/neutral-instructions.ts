@@ -130,6 +130,13 @@ export interface RecordFactory {
   readonly view?: TypeHandle;
 }
 
+/** That `record.set` writes the value of a property descriptor, and that it is always the own one of this literal key. */
+export interface WrittenKey {
+  /** The global with the key. */
+  readonly key: number;
+  readonly name: string;
+}
+
 /** What a method object says of itself: the allocation of `type` puts `tag`, a constant before it, into its last `field`. */
 export interface MethodTag {
   readonly type: TypeHandle;
@@ -149,7 +156,7 @@ export type ObjectOperation =
       methodTag?: MethodTag;
     }
   | { op: "record.get"; type: TypeHandle; field: number }
-  | { op: "record.set"; type: TypeHandle; field: number }
+  | { op: "record.set"; type: TypeHandle; field: number; writtenKey?: WrittenKey }
   // A sequence has a fixed length and elements of one type. Every access outside it traps.
   | { op: "sequence.new"; type: TypeHandle }
   | { op: "sequence.new_default"; type: TypeHandle }

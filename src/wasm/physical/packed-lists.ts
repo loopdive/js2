@@ -59,3 +59,24 @@ export function listRewriter(
     return child(root);
   };
 }
+
+/**
+ * Whether `count` rows from `row` on say the same as those from `other` on, in what is nested in them too. What the
+ * program knows about the load of a local is not a part of it.
+ */
+export function sameCode(code: PackedCode, row: number, other: number, count: number): boolean {
+  for (let at = 0; at < count; at++) if (!sameRow(code, row + at, other + at)) return false;
+  return true;
+}
+
+function sameRow(code: PackedCode, row: number, other: number): boolean {
+  if (code.is(row, "local.get")) return code.sameLocal(row, other);
+  if (code.op[row] !== code.op[other] || code.first[row] !== code.first[other]) return false;
+  if (!code.part(row)) return code.second[row] === code.second[other];
+  const others = Array.from(code.nestedIn(other));
+  return Array.from(code.nestedIn(row)).every((list, at) => {
+    const [start, inner] = [code.start(list), others[at]!];
+    const count = code.end(list) - start;
+    return count === code.end(inner) - code.start(inner) && sameCode(code, start, code.start(inner), count);
+  });
+}

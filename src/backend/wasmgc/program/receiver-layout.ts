@@ -24,6 +24,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { lowerReceiverFieldStorage, objectSubclasses } from "./receiver-field-storage.js";
@@ -568,8 +569,8 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
           active: false,
           marker: storeMarker,
           object: slots.object,
-          stores: new WeakMap<NeutralInstr, NeutralInstr[]>(),
-          guards: new WeakMap<NeutralInstr, { original: NeutralInstr[]; typed: NeutralInstr[] }>(),
+          stores: [],
+          guards: [],
         };
   // Additional groups use private fields after the existing allocations.
   // In particular, they cannot crowd out the nested fields or store proof.
@@ -708,7 +709,11 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
       scanKeys: slots.cursor?.arrayScan === undefined ? undefined : helpers.get(slots.cursor.arrayScan)?.provenKeys,
     },
     binder: bodies.binder,
-    lowerReads(complete: M, readers: { value?: number; predicate?: number } = {}) {
+    lowerReads(
+      complete: M,
+      pack: (module: M) => Packed<M>,
+      readers: { value?: number; predicate?: number } = {},
+    ): Packed<M> {
       if (nestedPlan)
         complete = lowerNestedReceiverReads(
           complete,
@@ -721,7 +726,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
         );
       complete = inlineBoundFieldTests(complete, slots, bodies.binder, readers.predicate);
       const storage = lowerReceiverFieldStorage(
-        bodies.lowerReads(complete, objectIdentity, moduleFields),
+        pack(bodies.lowerReads(complete, objectIdentity)),
         viewMap,
         bodies.sentinel,
         size,
@@ -731,7 +736,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
         storeOwner?.active ? storeOwner : undefined,
       );
       // Inspect each keyed store before nested proof helpers merge them.
-      const fields = moduleFields ? lowerModuleFieldStorage(storage, moduleFields, children) : storage;
+      const fields = moduleFields ? lowerModuleFieldStorage(storage, moduleFields) : storage;
       return nestedPlan ? installNestedProof(fields, slots, nestedPlan) : fields;
     },
     argumentsLayout: {

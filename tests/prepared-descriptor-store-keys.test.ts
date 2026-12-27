@@ -17,7 +17,7 @@ import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js
 import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { rewriteChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { neutralModule, withNewBodies } from "./helpers/neutral-programs.js";
+import { neutralModule, onColumns, withNewBodies } from "./helpers/neutral-programs.js";
 
 const any = { kind: "anyref" } as const;
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
@@ -82,14 +82,18 @@ it("keeps the actual destinations of interleaved copies through field lowering, 
   caller.body = [...ids.flatMap((i) => [global(i), set(i + 1)]), get(0), ...ids.map((i) => get(i + 1)), call(1)];
   const lookup = tail.emit(mod, slots, 4, 0);
   const bound = specializeBoundFourCopies(mod, slots, lookup, new Map());
-  const lowered = lowerReceiverFieldStorage(bound, slots.propMap, sentinel, tail.size());
+  const lowered = onColumns((m) => lowerReceiverFieldStorage(m, slots.propMap, sentinel, tail.size()), bound);
   expect(lowered.types[slots.propMap]?.kind).toBe("struct");
   const writes = stores(lowered.functions.at(bound.functions.length - 1)!.body);
   const keys = () => writes.map((op) => descriptorStoreKey(lowered, op, slots));
   expect(keys()).toEqual(["b", "", "\ud800x", "end"]);
   const first = writes[0]!;
-  expect(first).toEqual({ op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.value });
-  expect(descriptorStoreKey(lowered, { ...first }, slots)).toBeUndefined();
+  expect(first).toEqual({
+    op: "record.set",
+    type: slots.propEntry,
+    field: PROP_ENTRY_FIELD.value,
+    writtenKey: { key: 1, name: "b" },
+  });
   expect(descriptorStoreKey(lowered, first, { ...slots, propEntry: 6 })).toBeUndefined();
   expect(descriptorStoreKey(lowered, first, { ...slots, hashedString: 6 })).toBeUndefined();
   if (first.op !== "record.set") throw Error("missing assignment");
@@ -124,7 +128,7 @@ it.each([false, true])(
       setter = s;
     });
     expect(setter).toBeDefined();
-    const lowered = lowerReceiverFieldStorage(bound, slots.propMap, sentinel, tail.size(), setter);
+    const lowered = onColumns((m) => lowerReceiverFieldStorage(m, slots.propMap, sentinel, tail.size(), setter), bound);
     const keys = lowered.functions.flatMap((fn) => stores(fn.body).map((op) => descriptorStoreKey(lowered, op, slots)));
     expect(keys).toEqual(collision ? [undefined, undefined] : [undefined, "a", "b"]);
   },

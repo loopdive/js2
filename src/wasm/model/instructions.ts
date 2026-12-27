@@ -103,7 +103,8 @@ export type RareArm = "then" | "else";
 
 type InstrBase =
   // locals are function-scoped and never shift — they stay raw `number`.
-  | { op: "local.get"; index: number }
+  // (#10210) `ownerGuard`: a test of the owner of a private field begins here. It is `at` among those for `marker`.
+  | { op: "local.get"; index: number; ownerGuard?: { readonly marker: number; readonly at: number } }
   | { op: "local.set"; index: number; nativeInvocationResult?: true }
   | { op: "local.tee"; index: number }
   // globals share the `index` field name with locals but live in the module

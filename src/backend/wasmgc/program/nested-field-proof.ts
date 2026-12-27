@@ -5,6 +5,7 @@ import {
   ifEmpty,
   localGet as get,
   recordGet,
+  recordSet,
   nullableRef,
   globalGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -12,24 +13,20 @@ import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { isTailCall, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
+import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { holding, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { type CodeEntry, type Packed, packFunction } from "../../../wasm/physical/packed-code.js";
+import { listRewriter } from "../../../wasm/physical/packed-lists.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { descriptorStoreKey, literalName } from "./literal-property-key.js";
 import { objectSubclasses } from "./receiver-field-storage.js";
-import { projectionRewriter } from "./closed-projection.js";
 import type { NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-const STORES = seek(["record.set"]);
-
-const STORES_AND_EXITS = seek(["record.set", "return", "return_call", "return_call_indirect", "function.tail_call"]);
-
-const writesRecords = holding("record.set");
+const EXITS: ReadonlySet<string> = new Set(["return", "return_call", "return_call_indirect", "function.tail_call"]);
 
 const nil: NeutralInstr = { op: "object.is_null" };
 const equal: NeutralInstr = { op: "object.same" };
@@ -136,10 +133,10 @@ export function proofHit(proof: NestedProof, view: number): NeutralInstr[] {
 // Activate only once projection has proved all private owner indices.
 // Until then the reserved global stays null and every original path is live.
 export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   slots: NativeReceiverSlots,
   plan: NestedReceiverPlan,
-): M {
+): Packed<M> {
   const proof = plan.proof;
   const boxedFalse = slots.fieldTest?.falseGlobal;
   if (!proof || plan.refill === undefined || !proof.predicates.size || boxedFalse === undefined) return mod;
@@ -156,7 +153,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
 
   const names = new Set<string>();
   for (const key of [plan.root, ...predicates, ...(methods?.keys.values() ?? [])]) {
-    const name = literalName(mod.globals[key], slots);
+    const name = literalName((mod.globals as GlobalDef<NeutralInstr>[])[key], slots);
     if (name === undefined) return mod;
     names.add(name);
   }
@@ -204,23 +201,21 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   for (const key of predicates) check.push(...matches(plan.fields.get(key)!, [globalGet(boxedFalse)], true));
   check.push(get(0), { op: "global.set", index: active });
 
+  const { code } = mod;
   const functions = [...mod.functions],
     definitions = [...mod.types];
   const helpers = new Map<string, NeutralInstr>();
-  const write = (store: Extract<NeutralInstr, { op: "record.set" }>, value: ValType, guard: NeutralInstr[]) => {
-    const key = store.type + "/" + store.field;
+  /** The helper that runs `guard` in front of a store. */
+  const write = (type: number, field: number, value: ValType, guard: NeutralInstr[]) => {
+    const key = type + "/" + field;
     const existing = helpers.get(key);
     if (existing) return existing;
     const typeIdx = types.length + definitions.length - mod.types.length;
-    definitions.push({ kind: "func", params: [nullableRef(store.type), value], results: [] });
+    definitions.push({ kind: "func", params: [nullableRef(type), value], results: [] });
     const call: NeutralInstr = { op: "call", funcIdx: functions.length };
-    functions.push({
-      name: "__write_nested_guard_" + store.type + "_" + store.field,
-      exported: false,
-      locals: [],
-      typeIdx,
-      body: [...guard, get(0), get(1), store],
-    });
+    const body = [...guard, get(0), get(1), recordSet(type, field)];
+    const name = `__write_nested_guard_${type}_${field}`;
+    functions.push(packFunction(code, { name, exported: false, locals: [], typeIdx, body }));
     helpers.set(key, call);
     return call;
   };
@@ -244,61 +239,59 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   subclasses.add(slots.object);
   const exposed = new Set<number>();
   for (const { desc } of mod.exports) if (desc.kind === "func") exposed.add(physicalFunctionIndex(mod, desc.index));
-  const publish = new Set<NeutralInstr>();
-  const refillWrites = new Set<NeutralInstr>();
-  for (const row of rowsOf(mod.functions[refill]!.body, STORES)) {
-    const { op } = siteAt(row);
-    if (op.op !== "record.set" || op.type !== view) continue;
-    if (op.field === plan.marker) publish.add(op);
-    refillWrites.add(op);
-  }
-  if (publish.size !== 1) return mod;
-  const rewrite = (exported: boolean) =>
-    projectionRewriter(exported ? STORES_AND_EXITS : STORES, (ops, child) => {
-      const out: NeutralInstr[] = [];
-      for (const op of ops) {
-        if (op.op === "record.set") {
-          const { field: f, type: t } = op;
-          if ((f === CLOSURE_BAG_FIELD_IDX && closures?.has(t)) || (t === view && methods?.keys.has(f))) {
-            out.push(op, ...reset);
-            continue;
-          }
-          if (t === entry && (f === PROP_ENTRY_FIELD.flags || f === PROP_ENTRY_FIELD.value)) {
-            const key = descriptorStoreKey(mod, op, slots);
-            if (key === undefined || names.has(key)) {
-              const flagsWrite = f === PROP_ENTRY_FIELD.flags;
-              out.push(write(op, flagsWrite ? i32 : { kind: "anyref" }, descriptorGuard(flagsWrite)));
-              continue;
-            }
-          }
-          if (subclasses.has(t) && f === OBJECT_FIELD.flags) {
-            out.push(write(op, i32, ifActive([globalGet(active), read(plan.marker), get(0), equal, ifEmpty(clear)])));
-            continue;
-          }
-          if (t === view && (cells.has(f) || f === plan.marker)) {
-            if (refillWrites.has(op)) out.push(op);
-            else out.push(write(op, fields[f]!.type, [get(0), globalGet(active), equal, ifEmpty(clear)]));
-            if (publish.has(op)) out.push({ op: "block", blockType: { kind: "empty" }, body: check });
-            continue;
-          }
-        }
-        if (exported && (op.op === "return" || isTailCall(op))) out.push(...clear);
-        out.push(rewriteChildren(op, child));
-      }
-      return out;
-    });
-  const internal = rewrite(false),
-    publicBody = rewrite(true);
+  const { list: refillList } = mod.functions[refill]!;
+  const [opening] = code.rowsOf(refillList);
+  if (opening === undefined || !code.is(opening, "block")) return mod;
+  /** The writes of the refill to its view, and among them the one that publishes the marker. */
+  const refillWrites = new Set<number>();
+  code.walk(refillList, (row) => {
+    if (code.is(row, "record.set", view)) refillWrites.add(row);
+  });
+  const publish = [...refillWrites].filter((row) => code.word(row, 1) === plan.marker);
+  if (publish.length !== 1) return mod;
+
+  /** What becomes of the store in `row`, if it can end a proof. */
+  const guardedStore = (row: number): CodeEntry[] | undefined => {
+    const [t, f] = [code.word(row, 0), code.word(row, 1)];
+    if ((f === CLOSURE_BAG_FIELD_IDX && closures?.has(t)) || (t === view && methods?.keys.has(f)))
+      return [row, ...reset];
+    if (t === entry && (f === PROP_ENTRY_FIELD.flags || f === PROP_ENTRY_FIELD.value)) {
+      const key = descriptorStoreKey(mod, code.shallow(row), slots);
+      if (key !== undefined && !names.has(key)) return;
+      const flagsWrite = f === PROP_ENTRY_FIELD.flags;
+      return [write(t, f, flagsWrite ? i32 : { kind: "anyref" }, descriptorGuard(flagsWrite))];
+    }
+    if (subclasses.has(t) && f === OBJECT_FIELD.flags)
+      return [write(t, f, i32, ifActive([globalGet(active), read(plan.marker), get(0), equal, ifEmpty(clear)]))];
+    if (t !== view || (!cells.has(f) && f !== plan.marker)) return;
+    const store = refillWrites.has(row)
+      ? row
+      : write(t, f, fields[f]!.type, [get(0), globalGet(active), equal, ifEmpty(clear)]);
+    return row === publish[0] ? [store, { op: "block", blockType: { kind: "empty" }, body: check }] : [store];
+  };
+  const isStore = (row: number) => code.is(row, "record.set");
+  const isExit = (row: number) => EXITS.has(code.name(row));
+  const rewriter = (exported: boolean) =>
+    listRewriter(
+      code,
+      (row) => isStore(row) || (exported && isExit(row)),
+      (list, child) =>
+        code.rowsOf(list).flatMap((row): CodeEntry[] => {
+          if (isStore(row)) return guardedStore(row) ?? [row];
+          return exported && isExit(row) ? [...clear, row] : [code.withNested(row, child)];
+        }),
+    );
+  const [internal, publicBody] = [rewriter(false), rewriter(true)];
   for (const [j, fn] of mod.functions.entries()) {
     const exported = !!fn.exported || exposed.has(j);
-    if (!exported && !writesRecords(fn.body)) continue;
-    const body = (exported ? publicBody : internal)(fn.body);
+    const list = (exported ? publicBody : internal)(fn.list);
     if (j === refill) {
       // The refill is JS-free. Clear the complete group before writing any sibling.
-      const first = body[0];
-      if (first?.op !== "block") return mod;
-      functions[j] = { ...fn, body: [{ ...first, body: [...clear, ...first.body] }, ...body.slice(1)] };
-    } else functions[j] = withBody(fn, exported ? [...clear, ...body, ...clear] : body);
+      const [first, ...rest] = code.rowsOf(list);
+      const inner = code.add([...clear, ...code.rowsOf(code.nestedIn(first!)[0]!)]);
+      functions[j] = { ...fn, list: code.add([{ of: first!, nested: [inner] }, ...rest]) };
+    } else if (exported) functions[j] = { ...fn, list: code.add([...clear, ...code.rowsOf(list), ...clear]) };
+    else if (list !== fn.list) functions[j] = { ...fn, list };
   }
   return { ...mod, functions, types: definitions };
 }

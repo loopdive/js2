@@ -25,15 +25,12 @@ import { checkedNestedPredicates } from "./nested-field-proof.js";
 import { nestedFalseFields, type NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { emitFalseFieldTests } from "./literal-field-tests.js";
 import { receiverViewLength, receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { ownerGuard, type ReceiverFieldOwner } from "./receiver-field-storage.js";
 import { descriptorValueStore } from "./literal-property-key.js";
 import { boundRead, literalCodeUnits } from "./receiver-written-values.js";
 
 interface Layout {
-  storeOwner?: {
-    active: boolean;
-    marker: number;
-    guards: WeakMap<NeutralInstr, { original: NeutralInstr[]; typed: NeutralInstr[] }>;
-  };
+  storeOwner?: ReceiverFieldOwner & { active: boolean };
   storeMarker: number | undefined;
   nestedPlan: NestedReceiverPlan | undefined;
   receiverType: number;
@@ -231,38 +228,26 @@ export function combineBoundStores(
       // Receiver flags remain live. Even on a marker hit read the actual
       // current flags on the identity-checked object before any payload store.
       const liveFlags = [get(owner), recordGet(object, OBJECT_FIELD.flags), miss];
+      const shape = types[layout.receiverType]?.definition;
+      const holdsView =
+        shape?.kind === "struct" &&
+        shape.final &&
+        shape.superTypeIdx === object &&
+        shape.fields[layout.field]?.mutable === false;
+      const plan = marker !== undefined && marker === layout.storeOwner?.marker && holdsView && layout.storeOwner;
+      if (plan) plan.active = true;
+      // Preserve the array implementation. Only a private fixed field
+      // can publish a checked receiver instead of the null proof bit.
+      const orTyped = (original: NeutralInstr[], typed: NeutralInstr[]) =>
+        plan ? ownerGuard(plan, original, typed) : original;
       const proof: NeutralInstr[] = [];
       if (marker === undefined) proof.push(...liveFlags, ...checks);
       else {
-        const testOwner = [...load(marker), isNull, eqz];
         const cold = (ops: NeutralInstr[]) =>
           ops.map((op): NeutralInstr => (op.op === "br_if" ? { ...op, depth: 1 } : op));
-        const publish: NeutralInstr[] = [
-          ...cold(liveFlags),
-          ...cold(checks),
-          get(view),
-          n(marker),
-          { op: "object.null", type: propEntry },
-          { op: "sequence.set", type: viewTypeIdx },
-        ];
-        proof.push(...testOwner, { op: "if", blockType: empty, then: publish, else: cold(liveFlags) });
-        const plan = layout.storeOwner;
-        const shape = types[layout.receiverType]?.definition;
-        if (
-          plan &&
-          marker === plan.marker &&
-          shape?.kind === "struct" &&
-          shape.final &&
-          shape.superTypeIdx === object &&
-          shape.fields[layout.field]?.mutable === false
-        ) {
-          plan.active = true;
-          // Preserve the array implementation. Only a private fixed field
-          // can publish a checked receiver instead of the null proof bit.
-          const replace = (original: NeutralInstr[], typed: NeutralInstr[]) =>
-            plan.guards.set(original[0]!, { original, typed });
-          replace(validate, [get(receiver), { op: "object.is", type: COMPARABLE_OBJECT }, eqz, miss]);
-          replace(testOwner, [
+        const testOwner = orTyped(
+          [...load(marker), isNull, eqz],
+          [
             get(view),
             recordGet(viewTypeIdx, marker),
             tee(owner),
@@ -270,16 +255,27 @@ export function combineBoundStores(
             { op: "object.as", type: COMPARABLE_OBJECT },
             equal,
             eqz,
-          ]);
-          replace(publish, [
+          ],
+        );
+        const publish = orTyped(
+          [
+            ...cold(liveFlags),
+            ...cold(checks),
+            get(view),
+            n(marker),
+            { op: "object.null", type: propEntry },
+            { op: "sequence.set", type: viewTypeIdx },
+          ],
+          [
             ...cold(validate),
             ...cold(liveFlags),
             ...cold(checks),
             get(view),
             get(owner),
             { op: "record.set", type: viewTypeIdx, field: marker },
-          ]);
-        }
+          ],
+        );
+        proof.push(...testOwner, { op: "if", blockType: empty, then: publish, else: cold(liveFlags) });
       }
       const nested =
         read.key === layout.nestedPlan?.root
@@ -324,7 +320,7 @@ export function combineBoundStores(
         get(view),
         isNull,
         miss,
-        ...validate,
+        ...orTyped(validate, [get(receiver), { op: "object.is", type: COMPARABLE_OBJECT }, eqz, miss]),
         get(view),
         ...receiverViewLength(slots),
         n(Math.max(read.slot, ...own, marker ?? 0)),

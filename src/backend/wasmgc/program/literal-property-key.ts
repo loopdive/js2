@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { FuncTypeDef, GlobalDef } from "../../../wasm/model/module-records.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { PackedCode, PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
 /** Only an immutable global that constructs the exact hashed string is a stable key identity. */
@@ -48,11 +48,6 @@ export function nativeWtf16LiteralData(global: GlobalDef<NeutralInstr> | undefin
 type KeyModule = { readonly globals: readonly GlobalDef<NeutralInstr>[] };
 type KeyLayout = { readonly propEntry: number; readonly hashedString: number };
 
-// Provenance belongs to this exact instruction, not a local number, field
-// offset, or helper name. Rewriters that replace a store drop its proof.
-// The private cache never adds a property to the Wasm instruction model.
-const storeKeys = new WeakMap<NeutralInstr, { key: number; name: string; type: number }>();
-
 export function literalName(global: GlobalDef<NeutralInstr> | undefined, slots: KeyLayout) {
   const data = nativeWtf16LiteralData(global, slots.hashedString);
   return data?.chars.map((c) => String.fromCharCode(c.value)).join("");
@@ -61,21 +56,29 @@ export function literalName(global: GlobalDef<NeutralInstr> | undefined, slots: 
 /** Emit a fresh payload assignment. Pass a key only where the store plan
  * establishes the destination descriptor's own literal key on every path. */
 export function descriptorValueStore(mod: KeyModule, slots: KeyLayout, key?: number): NeutralInstr {
-  const store: NeutralInstr = { op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.value };
-  if (key !== undefined) {
-    const name = literalName(mod.globals[key], slots);
-    if (name !== undefined) storeKeys.set(store, { key, name, type: slots.propEntry });
-  }
-  return store;
+  const name = key === undefined ? undefined : literalName(mod.globals[key], slots);
+  return {
+    op: "record.set",
+    type: slots.propEntry,
+    field: PROP_ENTRY_FIELD.value,
+    ...(key !== undefined && name !== undefined && { writtenKey: { key, name } }),
+  };
 }
 
-/** Query before type/global renumbering. Unknown includes generic writes,
- * flag mutations, cloned instructions and changed or nonliteral keys. */
-export function descriptorStoreKey(mod: KeyModule, op: NeutralInstr, slots: KeyLayout): string | undefined {
+/** Whether a row writes the value of a property descriptor. */
+export const isPayloadStore = (code: PackedCode, row: number, propEntry: number): boolean =>
+  code.is(row, "record.set", propEntry) && code.word(row, 1) === PROP_ENTRY_FIELD.value;
+
+/** Query before type/global renumbering. Unknown includes generic writes, flag mutations and changed or nonliteral keys. */
+export function descriptorStoreKey(
+  mod: { readonly globals: readonly unknown[] },
+  op: LoweredInstr,
+  slots: KeyLayout,
+): string | undefined {
   if (op.op !== "record.set" || op.type !== slots.propEntry || op.field !== PROP_ENTRY_FIELD.value) return;
-  const proof = storeKeys.get(op);
-  if (!proof || proof.type !== op.type) return;
-  if (literalName(mod.globals[proof.key], slots) === proof.name) return proof.name;
+  const written = op.writtenKey;
+  const globals = mod.globals as readonly GlobalDef<NeutralInstr>[];
+  if (written && literalName(globals[written.key], slots) === written.name) return written.name;
 }
 
 /**

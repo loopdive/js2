@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
-import { lowerReceiverFieldStorage } from "../src/backend/wasmgc/program/receiver-field-storage.js";
+import {
+  lowerReceiverFieldStorage,
+  type ReceiverFieldOwner,
+} from "../src/backend/wasmgc/program/receiver-field-storage.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+import { declines, emitGc, neutralModule, type NeutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const count = 383;
 const cell = 0;
@@ -69,14 +72,17 @@ function fixture() {
   return mod;
 }
 
+const lowerFields = (input: NeutralModule, owner?: ReceiverFieldOwner) =>
+  onColumns((mod) => lowerReceiverFieldStorage(mod, view, sentinel, count, undefined, 1, owner), input);
+
 it("retains live fixed view writes, bounded dynamic dispatch and in-place sentinel retirement for 383 fields", () => {
   const input = fixture();
-  const mod = lowerReceiverFieldStorage(input, view, sentinel, count);
+  const mod = lowerFields(input);
   expect(mod.types[view]).toMatchObject({ kind: "struct", name: "$ReceiverFields", fields: expect.any(Array) });
   const structure = mod.types[view];
   expect(structure?.kind === "struct" && structure.fields.every(({ type }) => type.kind === "ref")).toBe(true);
   expect(mod.types[ordinary]).toBe(input.types[ordinary]);
-  expect(mod.functions[4]).toBe(input.functions[4]);
+  expect(mod.functions[4]).toEqual(input.functions[4]);
   expect(mod.functions[2]!.body).toContainEqual({ op: "record.get", type: view, field: count - 1 });
   const helpers = mod.functions.filter((fn) => fn.name.startsWith("__receiver_fields_"));
   expect(helpers).toHaveLength(3);
@@ -110,7 +116,7 @@ it("retains live fixed view writes, bounded dynamic dispatch and in-place sentin
 it("retains array storage when a view uses an unhandled operation", () => {
   const input = fixture();
   input.functions[3]!.body.push(n(1), { op: "sequence.new_default", type: view }, { op: "drop" });
-  expect(lowerReceiverFieldStorage(input, view, sentinel, count)).toBe(input);
+  expect(declines((mod) => lowerReceiverFieldStorage(mod, view, sentinel, count), input)).toBe(true);
 });
 
 it("only separates an owner field if dynamic reads and writes provably exclude it", () => {
@@ -126,11 +132,7 @@ it("only separates an owner field if dynamic reads and writes provably exclude i
     return mod;
   }
   function lower(input: ReturnType<typeof candidate>) {
-    const mod = lowerReceiverFieldStorage(input, view, sentinel, count, undefined, 1, {
-      marker,
-      object: cell,
-      stores: new WeakMap(),
-    });
+    const mod = lowerFields(input, { marker, object: cell, stores: [], guards: [] });
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod)));
     expect((exports.direct as () => number)()).toBe(0);
     return mod.globals[storage]!.init[marker];
@@ -167,12 +169,12 @@ it("keeps nullable descriptor stores at their proven slots and declines for an e
     { op: "sequence.get", type: view },
     { op: "object.is_null" },
   ];
-  const open = lowerReceiverFieldStorage(input, view, sentinel, count);
+  const open = lowerFields(input);
   const exposed = open.types[view];
   expect(exposed?.kind === "struct" && exposed.fields.every(({ type }) => type.kind === "ref_null")).toBe(true);
   write.exported = false;
   input.exports = input.exports.filter(({ name }) => name !== "write");
-  const closed = lowerReceiverFieldStorage(input, view, sentinel, count);
+  const closed = lowerFields(input);
   const structure = closed.types[view];
   if (structure?.kind !== "struct") throw new Error("Missing private receiver fields");
   expect(structure.fields[slot]?.type.kind).toBe("ref_null");

@@ -26,7 +26,7 @@ import { asciiTokenRegionOperand } from "../../../shared/contracts/ascii-token-r
 import { descriptorUse } from "./own-layout-read.js";
 import { checkedMap } from "./literal-field-tests.js";
 import { proofHit, type NestedProof } from "./nested-field-proof.js";
-import type { ReceiverFieldOwner } from "./receiver-field-storage.js";
+import { ownerGuard, type ReceiverFieldOwner } from "./receiver-field-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { boundRead } from "./receiver-written-values.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -87,8 +87,8 @@ export function nestedReceiverCandidates(
       owner: {
         marker: start,
         object: slots.object,
-        stores: new WeakMap<NeutralInstr, NeutralInstr[]>(),
-        guards: new WeakMap<NeutralInstr, { original: NeutralInstr[]; typed: NeutralInstr[] }>(),
+        stores: [],
+        guards: [],
       },
     };
   }
@@ -101,13 +101,14 @@ export interface NestedReceiverPlan {
   marker: number;
   fields: ReadonlyMap<number, number>;
   fused: number;
-  owner: Required<ReceiverFieldOwner>;
+  owner: ReceiverFieldOwner;
   proof?: NestedProof;
   refill?: number;
 }
 
-function nestedOwner(s: NativeReceiverSlots, plan: NestedReceiverPlan, layout: number, root: number): NeutralInstr[] {
-  const original: NeutralInstr[] = [
+/** Whether `root` is not the live owner that the marker of `layout` holds. */
+function isOtherOwner(s: NativeReceiverSlots, plan: NestedReceiverPlan, layout: number, root: number): NeutralInstr[] {
+  return [
     get(root),
     { op: "object.is", type: s.object },
     { op: "i32.eqz" },
@@ -126,6 +127,9 @@ function nestedOwner(s: NativeReceiverSlots, plan: NestedReceiverPlan, layout: n
     { op: "object.same" },
     { op: "i32.eqz" },
   ];
+}
+
+function nestedOwner(s: NativeReceiverSlots, plan: NestedReceiverPlan, layout: number, root: number): NeutralInstr[] {
   const marker = (): NeutralInstr[] => [
     get(layout),
     { op: "record.get", type: receiverViewType(s), field: plan.marker },
@@ -155,14 +159,12 @@ function nestedOwner(s: NativeReceiverSlots, plan: NestedReceiverPlan, layout: n
       else: [n(1)],
     },
   ];
-  plan.owner.guards.set(original[0]!, { original, typed });
-  return original;
+  return ownerGuard(plan.owner, isOtherOwner(s, plan, layout, root), typed);
 }
 
 // Use the typed owner field when private storage can prove it. The array
 // form remains valid on modules where that storage projection declines.
 function warmOwner(s: NativeReceiverSlots, plan: NestedReceiverPlan, layout: number, root: number, owner: number) {
-  const original = [...nestedOwner(s, plan, layout, root), exit];
   const typed: NeutralInstr[] = [
     get(root),
     { op: "object.is", type: COMPARABLE_OBJECT },
@@ -180,8 +182,7 @@ function warmOwner(s: NativeReceiverSlots, plan: NestedReceiverPlan, layout: num
     { op: "record.get", type: s.object, field: OBJECT_FIELD.flags },
     exit,
   ];
-  plan.owner.guards.set(original[0]!, { original, typed });
-  return original;
+  return ownerGuard(plan.owner, [...isOtherOwner(s, plan, layout, root), exit], typed);
 }
 
 /** No JS runs on the all-false edge. Check the owner once, then read
@@ -257,7 +258,7 @@ function appendNestedRefill(
     set(3),
     ...store(plan.marker),
   ];
-  plan.owner.stores.set(publish.at(-1)!, publish);
+  plan.owner.stores.push(publish);
   body.push(...publish, n(1), ret);
 
   const typeIdx = indexPhysicalTypes(mod.types).entries.length;

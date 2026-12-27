@@ -1,19 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { localGet as get, localSet as set, globalGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { GlobalDef } from "../../../wasm/model/module-records.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import { listRewriter } from "../../../wasm/physical/packed-lists.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
-import { projectionRewriter } from "./closed-projection.js";
-import { moduleObjects } from "./module-object-fields.js";
-
-const GLOBAL_USES = seek(["global.get", "global.set"]);
-/** With projected objects also the misses of their reads and the writes that can end a projection. */
-const GLOBAL_AND_OBJECT_USES = seek(["global.get", "global.set", "local.get", "record.set"]);
+import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { isPayloadStore } from "./literal-property-key.js";
+import { type FieldComparison, moduleObjects } from "./module-object-fields.js";
 
 export interface ModuleFieldStorage {
-  readonly fields: readonly { key: number; comparisons?: Map<NeutralInstr, NeutralInstr> }[];
+  readonly fields: readonly { key: number }[];
   readonly object: number;
   readonly propMap: number;
   readonly propEntry: number;
@@ -24,7 +23,6 @@ export interface ModuleFieldStorage {
   readonly binder: number;
 }
 
-type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const empty = { kind: "empty" } as const;
 const maxFields = 128;
 const maxClearedFields = 384;
@@ -60,38 +58,138 @@ type Edit = { slot: number } | { entry: number } | { start: number; count: numbe
 
 // The binder must test the same saved descriptor before its only publication.
 // These intervening operations can only read its flags and branch away.
-function checkedEntry(ops: NeutralInstr[], i: number, entry: number, propEntry: number): boolean {
-  const [save, isNull, miss, load, flags, mask, and, reject] = ops.slice(i - 8, i);
+function checkedEntry(code: PackedCode, start: number, row: number, entry: number, propEntry: number): boolean {
+  const at = row - 8;
   return (
-    i >= 8 &&
-    save?.op === "local.tee" &&
-    save.index === entry &&
-    isNull?.op === "object.is_null" &&
-    miss?.op === "br_if" &&
-    load?.op === "local.get" &&
-    load.index === entry &&
-    flags?.op === "record.get" &&
-    flags.type === propEntry &&
-    mask?.op === "i32.const" &&
-    and?.op === "i32.and" &&
-    reject?.op === "br_if"
+    at >= start &&
+    code.is(at, "local.tee", entry) &&
+    code.is(at + 1, "object.is_null") &&
+    code.is(at + 2, "br_if") &&
+    code.is(at + 3, "local.get", entry) &&
+    code.is(at + 4, "record.get", propEntry) &&
+    code.is(at + 5, "i32.const") &&
+    code.is(at + 6, "i32.and") &&
+    code.is(at + 7, "br_if")
   );
+}
+
+/** The places of the vector that a plan can put into a record: what each use of it becomes, by row. */
+interface VectorEdits {
+  readonly edits: ReadonlyMap<number, Edit>;
+  readonly affected: ReadonlySet<number>;
+  readonly comparisons: readonly FieldComparison[];
+  /** The new local for the entry that the binder has tested, if it does. */
+  readonly provedEntry: number | undefined;
+}
+
+/** What the code does with the vector, unless something in it is not a known read, reset or binding. */
+function vectorEdits(mod: PackedStorage, plan: ModuleFieldStorage): VectorEdits | undefined {
+  const { vector, sentinel, binder, length, propMap, propEntry } = plan;
+  const { code } = mod;
+  const types = indexPhysicalTypes(mod.types).entries;
+  const edits = new Map<number, Edit>();
+  const affected = new Set<number>();
+  const comparisons: FieldComparison[] = [];
+  const isUse = (row: number) => code.is(row, "global.get", vector) || code.is(row, "global.set", vector);
+  const uses = code.holding(isUse);
+  let bound = false;
+  let provedEntry: number | undefined;
+  let cleared = 0;
+
+  const editOf = (index: number, row: number, start: number, end: number): Edit | undefined => {
+    if (!code.is(row, "global.get")) return;
+    const isAt = (at: number, op: LoweredInstr["op"], word?: number) => row + at < end && code.is(row + at, op, word);
+    const slot = isAt(1, "i32.const") ? code.word(row + 1, 0) : -1;
+    const isSlot = slot >= 0 && slot < length;
+    if (isSlot && isAt(2, "sequence.get", propMap)) {
+      const comparison = fieldComparison(mod, plan, row, end);
+      if (comparison) comparisons.push(comparison);
+      return { slot };
+    }
+    if (
+      index === binder &&
+      !bound &&
+      isAt(1, "local.get", 3) &&
+      isAt(2, "local.get") &&
+      isAt(3, "sequence.set", propMap)
+    ) {
+      bound = true;
+      const entry = code.word(row + 2, 0);
+      const fn = mod.functions[index]!;
+      const signature = types[fn.typeIdx]?.definition;
+      if (signature?.kind === "func" && checkedEntry(code, start, row, entry, propEntry))
+        provedEntry = signature.params.length + fn.locals.length;
+      return { entry };
+    }
+    const count = isAt(3, "i32.const") ? code.word(row + 3, 0) : 0;
+    if (!isSlot || !isAt(2, "global.get", sentinel) || count <= 0 || slot + count > length) return;
+    if (!isAt(4, "sequence.fill", propMap)) return;
+    // Count each use, even if a shared buffer contributes to several bodies.
+    cleared += count;
+    return cleared > maxClearedFields ? undefined : { start: slot, count };
+  };
+
+  for (const [index, { list }] of mod.functions.entries()) {
+    if (!uses(list)) continue;
+    affected.add(index);
+    for (const inner of code.innerFirst(list)) {
+      const [start, end] = [code.start(inner), code.end(inner)];
+      for (let row = start; row < end; row++) {
+        if (!isUse(row)) continue;
+        const edit = editOf(index, row, start, end);
+        if (!edit) return;
+        edits.set(row, edit);
+      }
+    }
+  }
+  const isRead = [...edits.values()].some((edit) => "slot" in edit);
+  return bound && isRead ? { edits, affected, comparisons, provedEntry } : undefined;
+}
+
+/**
+ * The comparison that the read in `row` feeds, as `lowerBoundFieldReads` writes it: a payload that is an object is
+ * compared at once, any other comes from the local again and asks the binder where it is missing.
+ */
+function fieldComparison(
+  mod: PackedStorage,
+  { fields, object, binder }: ModuleFieldStorage,
+  row: number,
+  end: number,
+): FieldComparison | undefined {
+  const { code } = mod;
+  const [payload, save, test, branch] = [row + 3, row + 4, row + 5, row + 6];
+  if (branch >= end || !code.is(save, "local.tee") || !code.is(test, "object.is", object) || !code.is(branch, "if"))
+    return;
+  const other = code.nestedIn(branch)[1];
+  const block = other === undefined || code.isEmpty(other) ? -1 : code.start(other) + 1;
+  if (block < 0 || block >= code.end(other!) || !code.is(block, "block")) return;
+  const read = code.nestedIn(block)[0]!;
+  const fallback = code.start(read);
+  if (code.end(read) - fallback !== 7) return;
+  const slot = code.word(row + 1, 0);
+  const isRead =
+    code.is(fallback, "local.get", code.word(save, 0)) &&
+    code.is(fallback + 1, "br_on_non_null") &&
+    code.is(fallback + 3, "global.get", fields[slot]!.key) &&
+    rowCallMatcher(mod)(fallback + 6, binder);
+  return isRead ? { slot, payload, fallback } : undefined;
 }
 
 /** Finish storage only after the consumers of the original array idioms.
  * The private struct holds the exact same descriptor references. Root resets
  * mutate its fields in place and the binder still publishes before any JS call. */
 export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   plan: ModuleFieldStorage,
-  children: Children,
-): M {
+): Packed<M> {
   const { vector, sentinel, binder, length, propMap, propEntry } = plan;
   if (length < 1 || length > maxFields || mod.imports.length) return mod;
-  const root = mod.globals[vector];
+  const { code } = mod;
+  const globals = mod.globals as GlobalDef<NeutralInstr>[];
+  const root = globals[vector];
   if (!root || root.mutable || root.type.kind !== "ref" || root.type.typeIdx !== propMap) return mod;
   const [seed, count, array] = root.init;
-  const unresolved = mod.globals[sentinel];
+  const unresolved = globals[sentinel];
   if (
     root.init.length !== 3 ||
     seed?.op !== "global.get" ||
@@ -107,98 +205,27 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
     mod.exports.some(({ desc }) => desc.kind === "global" && desc.index === vector)
   )
     return mod;
+  const isUse = (op: LoweredInstr) => (op.op === "global.get" || op.op === "global.set") && op.index === vector;
+  if (globals.some(({ init }) => init.some(isUse)) || mod.elements.some(({ offset }) => offset.some(isUse))) return mod;
 
-  const uses = (op: NeutralInstr) => (op.op === "global.get" || op.op === "global.set") && op.index === vector;
-  let unknown = false;
-  for (const g of mod.globals) unknown ||= g.init.some(uses);
-  for (const e of mod.elements) unknown ||= e.offset.some(uses);
-  if (unknown) return mod;
-
-  const types = indexPhysicalTypes(mod.types).entries;
-  const typeIdx = types.length;
-  const edits = new WeakMap<NeutralInstr[], Map<number, Edit>>();
-  const affected = new Set<number>();
-  let bound = false;
-  let provedEntry: number | undefined;
-  let cleared = 0;
-  let reads = 0;
-  const valid = (slot: NeutralInstr | undefined): slot is Extract<NeutralInstr, { op: "i32.const" }> =>
-    slot?.op === "i32.const" && slot.value >= 0 && slot.value < length;
-  for (const [index, fn] of mod.functions.entries()) {
-    for (const row of rowsOf(fn.body, GLOBAL_USES)) {
-      const { ops, i, op } = siteAt(row);
-      if (unknown || !uses(op)) continue;
-      if (op.op !== "global.get") {
-        unknown = true;
-        continue;
-      }
-      const [slot, entry, write, fill] = ops.slice(i + 1, i + 5);
-      let edit: Edit;
-      if (valid(slot) && entry?.op === "sequence.get" && entry.type === propMap) {
-        reads++;
-        edit = { slot: slot.value };
-      } else if (
-        index === binder &&
-        !bound &&
-        slot?.op === "local.get" &&
-        slot.index === 3 &&
-        entry?.op === "local.get" &&
-        write?.op === "sequence.set" &&
-        write.type === propMap
-      ) {
-        bound = true;
-        const sig = types[fn.typeIdx]?.definition;
-        if (sig?.kind === "func" && checkedEntry(ops, i, entry.index, propEntry)) {
-          provedEntry = sig.params.length + fn.locals.length;
-        }
-        edit = { entry: entry.index };
-      } else if (
-        valid(slot) &&
-        entry?.op === "global.get" &&
-        entry.index === sentinel &&
-        write?.op === "i32.const" &&
-        write.value > 0 &&
-        slot.value + write.value <= length &&
-        fill?.op === "sequence.fill" &&
-        fill.type === propMap
-      ) {
-        // Count each use, even if a shared buffer contributes to several bodies.
-        cleared += write.value;
-        if (cleared > maxClearedFields) {
-          unknown = true;
-          continue;
-        }
-        edit = { start: slot.value, count: write.value };
-      } else {
-        unknown = true;
-        continue;
-      }
-      const inList = edits.get(ops) ?? new Map<number, Edit>();
-      edits.set(ops, inList.set(i, edit));
-      affected.add(index);
-    }
-    if (unknown) return mod;
-  }
-  if (!bound || !reads) return mod;
-
+  const found = vectorEdits(mod, plan);
+  if (!found) return mod;
+  const { edits, affected, comparisons, provedEntry } = found;
+  const typeIdx = indexPhysicalTypes(mod.types).entries.length;
   const element = { kind: provedEntry === undefined ? "ref_null" : "ref", typeIdx: propEntry } as const;
-  const result: M = {
+  const result: Packed<M> = {
     ...mod,
     types: [
       ...mod.types,
       {
         kind: "struct",
         name: "$ModuleFieldStorage",
-        fields: Array.from({ length }, (_, i) => ({
-          name: "field" + i,
-          type: element,
-          mutable: true,
-        })),
+        fields: Array.from({ length }, (_, i) => ({ name: "field" + i, type: element, mutable: true })),
         superTypeIdx: -1,
         final: true,
       },
     ],
-    globals: mod.globals.map((g, i) =>
+    globals: globals.map((g, i) =>
       i === vector
         ? {
             ...root,
@@ -209,50 +236,50 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
     ),
     functions: [...mod.functions],
   };
-  const objects = moduleObjects(result, plan, typeIdx, provedEntry !== undefined);
-  const rewrite = projectionRewriter(objects.active ? GLOBAL_AND_OBJECT_USES : GLOBAL_USES, (ops, child) => {
-    const row = edits.get(ops);
-    const out: NeutralInstr[] = [];
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i]!;
-      const edit = row?.get(i);
-      if (!edit) {
-        const miss = op.op === "local.get" ? objects.misses.get(op) : undefined;
-        if (miss) out.push(...miss);
-        else out.push(objects.barrier(op) ?? children(op, child));
-      } else if ("slot" in edit) {
-        const fast = objects.read(edit.slot, ops[i + 3]);
-        if (fast) {
-          out.push(fast);
-          i += 3;
-        } else {
-          out.push(op, { op: "record.get", type: typeIdx, field: edit.slot });
-          i += 2;
-        }
-      } else if ("entry" in edit) {
-        if (provedEntry !== undefined) out.push(get(edit.entry), { op: "object.non_null" }, set(provedEntry));
-        out.push(...bindSlot(typeIdx, plan, 3, provedEntry ?? edit.entry, objects));
-        i += 3;
-      } else {
-        for (let field = edit.start; field < edit.start + edit.count; field++)
-          out.push(op, globalGet(sentinel), { op: "record.set", type: typeIdx, field }, ...objects.update(field));
-        i += 4;
+  const objects = moduleObjects(result, plan, typeIdx, provedEntry !== undefined, comparisons);
+  /** Writes to `out` what an edit makes of the rows from `row` on, and answers the row behind them. */
+  const apply = (edit: Edit, row: number, end: number, out: CodeEntry[]): number => {
+    if ("slot" in edit) {
+      const fast = row + 3 < end ? objects.read(edit.slot, row + 3) : undefined;
+      if (fast) out.push(fast);
+      else out.push(row, { op: "record.get", type: typeIdx, field: edit.slot });
+      return fast ? row + 4 : row + 3;
+    }
+    if ("entry" in edit) {
+      if (provedEntry !== undefined) out.push(get(edit.entry), { op: "object.non_null" }, set(provedEntry));
+      out.push(...bindSlot(typeIdx, plan, 3, provedEntry ?? edit.entry, objects));
+      return row + 4;
+    }
+    for (let field = edit.start; field < edit.start + edit.count; field++)
+      out.push(row, globalGet(sentinel), { op: "record.set", type: typeIdx, field }, ...objects.update(field));
+    return row + 5;
+  };
+  /** With projected objects also the misses of their reads and the writes that can end a projection. */
+  const isSought = (row: number) =>
+    edits.has(row) || (objects.active && (objects.misses.has(row) || isPayloadStore(code, row, propEntry)));
+  const rewrite = listRewriter(code, isSought, (list, child) => {
+    const end = code.end(list);
+    const out: CodeEntry[] = [];
+    for (let row = code.start(list); row < end; ) {
+      const edit = edits.get(row);
+      if (edit) {
+        row = apply(edit, row, end, out);
+        continue;
       }
+      const miss = objects.misses.get(row);
+      if (miss) out.push(...miss);
+      else out.push(objects.barrier(row) ?? code.withNested(row, child));
+      row++;
     }
     return out;
   });
   for (const [index, fn] of mod.functions.entries()) {
     if (!objects.active && !affected.has(index)) continue;
-    const body = rewrite(fn.body);
-    if (body !== fn.body)
-      result.functions[index] = {
-        ...fn,
-        body,
-        locals:
-          index === binder && provedEntry !== undefined
-            ? [...fn.locals, { name: "boundEntry", type: element }]
-            : fn.locals,
-      };
+    const list = rewrite(fn.list);
+    if (list === fn.list) continue;
+    const holdsEntry = index === binder && provedEntry !== undefined;
+    const locals = holdsEntry ? [...fn.locals, { name: "boundEntry", type: element }] : fn.locals;
+    result.functions[index] = { ...fn, list, locals };
   }
   return result;
 }

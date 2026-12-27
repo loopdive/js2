@@ -28,7 +28,6 @@ import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-rec
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import type { ModuleFieldStorage } from "./module-field-storage.js";
 import { sameObject } from "./receiver-paths.js";
 import { seek } from "../../../wasm/physical/code-columns.js";
 
@@ -359,7 +358,6 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
   slots: Pick<NativeReceiverSlots, "propEntry" | "propMap" | "viewMap">,
   binders: ReadonlySet<number>,
   identity?: { helper: number; object: number },
-  fields?: ModuleFieldStorage,
 ): M {
   if (!binders.size) return mod;
   const bindings = seek([], mod, { calls: binders });
@@ -409,26 +407,13 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
               if (left !== undefined) {
                 // The live object test also proves a non-null data hit. Delay
                 // only a plain local load, never an expression on the LHS.
-                // Record both uses on fresh instructions. Until the storage
-                // pass commits, the miss still consumes the original local.
-                const field =
-                  fields &&
-                  view.op === "global.get" &&
-                  view.index === fields.vector &&
-                  physicalFunctionIndex(mod, bind.funcIdx) === fields.binder
-                    ? fields.fields[slot.value]
-                    : undefined;
-                const projected = field && field.key === key.index;
-                const payload = projected ? { ...cell } : cell;
-                const fallback = projected ? { ...hit } : hit;
-                if (projected) (field.comparisons ??= new Map()).set(payload, fallback);
                 if (reusable) out.pop();
                 else out.push(set(left));
                 out.push(
                   view,
                   slot,
                   map,
-                  payload,
+                  cell,
                   save,
                   { op: "object.is", type: identity.object },
                   {
@@ -437,7 +422,7 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
                     then: sameObject(get(left), hit),
                     else: [
                       get(left),
-                      { ...read, body: [fallback, { op: "br_on_non_null", depth: 0 }, ...op.then] },
+                      { ...read, body: [hit, { op: "br_on_non_null", depth: 0 }, ...op.then] },
                       compare,
                     ],
                   },
@@ -580,17 +565,12 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
     sentinel,
     retire,
     binder: bind,
-    lowerReads: <Complete extends PhysicalModuleStorage<NeutralInstr>>(
-      complete: Complete,
-      identity?: number,
-      fields?: ModuleFieldStorage,
-    ) =>
+    lowerReads: <Complete extends PhysicalModuleStorage<NeutralInstr>>(complete: Complete, identity?: number) =>
       lowerBoundFieldReads(
         complete,
         slots,
         readBinders,
         identity === undefined ? undefined : { helper: identity, object },
-        fields,
       ),
     moduleFields(index: number, length: number) {
       return {

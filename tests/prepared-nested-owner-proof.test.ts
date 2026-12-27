@@ -66,7 +66,7 @@ function fixture(typed: boolean) {
     marker,
     fields: new Map([[0, 1]]),
     fused: 0,
-    owner: { marker, object, stores: new WeakMap(), guards: new WeakMap() },
+    owner: { marker, object, stores: [], guards: [] },
   };
   const slots = { object, propEntry: entry, propMap: view } as NativeReceiverSlots;
   const nested = nestedFalseFields(slots, plan, 0, plan.rootSlot, [0], { value: 1, cell: 0 });
@@ -85,7 +85,7 @@ function fixture(typed: boolean) {
     get(2),
     { op: "sequence.set", type: view },
   ];
-  plan.owner.stores.set(publish.at(-1)!, publish);
+  plan.owner.stores.push(publish);
   const clear: NeutralInstr[] = [
     global(storage),
     n(0),
@@ -145,9 +145,10 @@ function fixture(typed: boolean) {
     },
   );
   mod.exports.push({ name: "probe", desc: { kind: "func", index: 2 } });
+  const owner = typed ? plan.owner : undefined;
   return onColumns(
-    projectClosedEqref,
-    lowerReceiverFieldStorage(mod, view, sentinel, count, undefined, 1, typed ? plan.owner : undefined),
+    (m) => projectClosedEqref(lowerReceiverFieldStorage(m, view, sentinel, count, undefined, 1, owner)),
+    mod,
   );
 }
 
