@@ -5,12 +5,14 @@ import { percentParts } from "../percent.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
+import { calledLater } from "./scalars.js";
 import {
   type Arguments,
   type Dynamic,
   int,
   isConstant,
   isScalar,
+  type LaterList,
   ListObject,
   type Scalar,
   str,
@@ -72,7 +74,9 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (value.shownAs) return several([new ListObject(value.items)], `${value.shownAs}(`, ")");
       return several(value.items, "(", value.items.length === 1 ? ",)" : ")");
     case "list":
-      return several(value.items, "[", "]");
+      return value.known
+        ? several(value.known, "[", "]")
+        : run.residual.hold("str", run.residual.call("str", [run.residual.of(value.content as LaterList)]));
     case "dict": {
       const [open, close] = value.attributes ? ["OrderedDict(", ")"] : ["", ""];
       if (open && !value.cells.size) return str(open + close);
@@ -90,7 +94,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       ]);
     }
     case "dynamic":
-      if (/^(?:int|float|bool|list\[(?:int|float|bool)\])$/.test(value.type)) return laterText(run, value);
+      if (value.type === "int" || value.type === "float" || value.type === "bool") return laterText(run, value);
+      if (value.type === "str") return calledLater(run.residual, "str", "repr", [value]);
       break;
     case "instance": {
       const own = run.special(value, "__repr__", [], at);

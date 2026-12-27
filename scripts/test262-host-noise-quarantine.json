@@ -261,7 +261,7 @@
       ]
     },
     {
-      "path": "test/annexB/built-ins/String/prototype/substr/length.js",
+      "path": "test/built-ins/String/prototype/substr/length.js",
       "observations": [
         {
           "canary_run_id": 29643714720,

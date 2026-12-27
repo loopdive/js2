@@ -76,12 +76,6 @@ export class ModuleResolver {
   readonly foldSource: (source: string, filePath: string) => string;
   /** Every `process.env` read folded, for the graph that links `require` calls itself (`cjs-loader-graph.ts`). */
   readonly foldEnvironment: (source: string, others: OtherNames) => string;
-  /**
-   * (#6855) Resolve a bare specifier on an ESM `import` edge through the
-   * package's `exports` map, as Node's ESM loader does. Standalone only: the
-   * JS-host lane keeps TypeScript's Node10 `main` resolution unchanged.
-   */
-  private readonly esmPackageExports: boolean;
   private readonly conditions: ExportConditions;
   /** What packages name for a page, for a program that runs on one. */
   readonly browserFiles: BrowserFiles | undefined;
@@ -100,7 +94,6 @@ export class ModuleResolver {
     this.consumerDrivenBarrels = options?.resolve?.consumerDrivenBarrels === true;
     const define = options?.define;
     const target = requestedCompileTarget(options);
-    this.esmPackageExports = target === "standalone";
     const isForPage = options?.platform === "web";
     this.conditions = isForPage ? PAGE_CONDITIONS : NODE_CONDITIONS;
     this.browserFiles = isForPage ? new BrowserFiles((filePath) => this.packageScope(filePath)) : undefined;
@@ -211,7 +204,7 @@ export class ModuleResolver {
     const resolutionContainingFile = this.host.realpath?.(containingFile) ?? containingFile;
 
     // Build a cache key from the canonical importer identity.
-    const esmExports = edge === "esm-import" && this.esmPackageExports && pkgName !== null;
+    const esmExports = edge === "esm-import" && pkgName !== null;
     const cacheKey = `${resolutionContainingFile}::${specifier}${esmExports ? "::esm" : ""}`;
     if (this.resolveCache.has(cacheKey)) {
       return this.resolveCache.get(cacheKey)!;
