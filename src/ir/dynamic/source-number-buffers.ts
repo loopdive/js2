@@ -58,6 +58,7 @@ import {
   TYPED_ARRAYS,
   type View,
 } from "./number-memory-allocations.js";
+import { isThereInTime } from "./typed-array-vectors.js";
 import { propertyBuffer, undefinedProperties } from "./undefined-property.js";
 
 /** Memory of numbers: a buffer, or (#9091) what a typed array that is a value holds. */
@@ -244,13 +245,12 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   };
 
   const property = undefinedProperties({ solved, memoryOf: knownMemory, mayBeMissing, mayBeNaN });
+  const isThere = isThereInTime(oracle, bufferIn);
   const isUsedOtherwise = solved((memory: KnownMemory): boolean => memory.isUsedOtherwise());
   /** (#9091) The value goes on to what holds it too, or is used where it is held as a buffer is. */
   const isProvenValue = (value: ts.Expression): boolean => {
-    const memory = knownMemory(value)!;
-    const declaration = ts.isIdentifier(value) ? oracle.valueDeclarationOf(value) : undefined;
-    if (declaration && !memory.buffer && !isInitializedFor(value, declaration)) return false;
-    return (typedArrays.isPassedOn(value) && !isInSuspension(value)) || isProvenUse(value, memory);
+    if (!isThere(value)) return false;
+    return (typedArrays.isPassedOn(value) && !isInSuspension(value)) || isProvenUse(value, knownMemory(value)!);
   };
   const isInSuspension = (node: ts.Node): boolean => {
     const fn = enclosingFunction(node);
@@ -387,12 +387,4 @@ function comparedReads({ left, right }: ts.BinaryExpression): readonly (ts.Eleme
     const read = skipOuterExpressions(side);
     return ts.isElementAccessExpression(read) ? read : undefined;
   });
-}
-
-/** (#9091) The declaration ran before `use` does, in the same call: a closure or an earlier use may come first. */
-function isInitializedFor(use: ts.Expression, declaration: ts.Declaration): boolean {
-  if (enclosingFunction(declaration) !== enclosingFunction(use)) return false;
-  if (ts.isParameter(declaration)) return true;
-  const block = ts.findAncestor(declaration, ts.isVariableStatement)?.parent;
-  return use.pos >= declaration.end && !(block && ts.isCaseOrDefaultClause(block));
 }

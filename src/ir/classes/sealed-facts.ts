@@ -411,7 +411,8 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
-    areWorthStructs: constructors.all.length > 0 && general.length <= MOST_GENERAL * all.accesses.size,
+    areWorthStructs:
+      (constructors.all.length > 0 || arrays.exist) && general.length <= MOST_GENERAL * all.accesses.size,
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };
 }
