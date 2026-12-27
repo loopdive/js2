@@ -84,6 +84,10 @@ export function whileLoopInstrs<I extends LoweredInstr>(body: I[]): BlockLoop<I 
 }
 
 /** (#7700) The one-instruction operands the RegExp bodies (`regexp-test-body.ts` and its tails) are written with. */
+/** `while (local) body`, where `body` counts it down. */
+export const whileAbove0 = (local: number, body: NeutralInstr[]): NeutralInstr[] =>
+  whileLoopInstrs<NeutralInstr>([localGet(local), { op: "i32.eqz" }, { op: "br_if", depth: 1 }, ...body]);
+
 export const localGet = (index: number): PlainInstr => ({ op: "local.get", index });
 export const localSet = (index: number): PlainInstr => ({ op: "local.set", index });
 export const localTee = (index: number): PlainInstr => ({ op: "local.tee", index });

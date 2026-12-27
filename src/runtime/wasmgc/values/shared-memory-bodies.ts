@@ -23,7 +23,7 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
-  whileLoopInstrs,
+  whileAbove0,
 } from "./emit-idioms.js";
 import {
   allocate,
@@ -57,7 +57,6 @@ export type SharedMemoryOperands = RealmBufferOperands & {
 };
 
 const I64 = { kind: "i64" } as const;
-const empty = { kind: "empty" } as const;
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 const add: NeutralInstr = { op: "i32.add" };
 
@@ -68,10 +67,6 @@ const blockOf = (d: CarrierOperands, carrier: number): NeutralInstr[] => [
   { op: "object.is_null" },
   i32If([get(carrier), slotOf(d, "byteOffset")], [...viewedBuffer(d, [get(carrier)]), slotOf(d, "byteOffset")]),
 ];
-
-/** `while (local) body`, where `body` counts it down. */
-export const whileAbove0 = (local: number, body: NeutralInstr[]): NeutralInstr[] =>
-  whileLoopInstrs<NeutralInstr>([get(local), { op: "i32.eqz" }, { op: "br_if", depth: 1 }, ...body]);
 
 /** The i64 shift of the byte at the i32 local `at`. */
 const shiftOf = (at: number): NeutralInstr[] => [get(at), i32(3), { op: "i32.shl" }, { op: "i64.extend_i32_u" }];
@@ -123,40 +118,38 @@ export function buildSharedWriteDefinition(d: SharedMemoryOperands): Definition 
   };
 }
 
-/** `(to, toStart, from, fromStart, count)`: the bytes as they were before, where the two ranges overlap. */
+/**
+ * `(to, toStart, from, fromStart, count)`: the bytes as they were before, where the two ranges overlap. Between the memory
+ * and bytes of the realm, 8 at a time where their address in the memory allows it.
+ */
 export function buildSharedCopyDefinition(d: SharedMemoryOperands): Definition {
-  const [to, toStart, from, fromStart, count, at, isUp] = [0, 1, 2, 3, 4, 5, 6];
+  const [to, toStart, from, fromStart, count, blockTo, blockFrom, size] = [0, 1, 2, 3, 4, 5, 6, 7];
   const ownBytes: NeutralInstr[] = [
     ...[get(to), slotOf(d, "data"), get(toStart), get(from), slotOf(d, "data"), get(fromStart), get(count)],
     { op: "sequence.copy", to: d.bytesTypeIdx, from: d.bytesTypeIdx },
-    { op: "return" },
   ];
-  const place = (start: number): NeutralInstr[] => [get(start), get(at), add];
+  const inMemory: NeutralInstr[] = [
+    ...[get(blockTo), get(toStart), add, get(blockFrom), get(fromStart), add, get(count), call(d.host.copy)],
+  ];
+  const hasEight: NeutralInstr[] = [
+    ...[get(toStart), get(fromStart), get(blockTo), { op: "select" } as const, i32(7), { op: "i32.and" } as const],
+    ...[{ op: "i32.eqz" } as const, get(count), i32(8), { op: "i32.ge_u" } as const, { op: "i32.and" } as const],
+  ];
+  const next = (start: number): NeutralInstr[] => [get(start), get(size), add, set(start)];
+  const between = whileAbove0(count, [
+    ...[i32(8), i32(1), ...hasEight, { op: "select" } as const, set(size)],
+    ...[get(to), get(toStart), get(size), get(from), get(fromStart), get(size), call(d.shared.read)],
+    ...[call(d.shared.write), ...next(toStart), ...next(fromStart)],
+    ...[get(count), get(size), { op: "i32.sub" } as const, set(count)],
+  ]);
   return {
-    locals: [i32Local("at"), i32Local("isUp")],
+    locals: ["blockTo", "blockFrom", "size"].map(i32Local),
     body: [
-      ...blockOf(d, to),
-      ...blockOf(d, from),
-      { op: "i32.or" },
-      { op: "i32.eqz" },
-      ifEmpty(ownBytes),
-      // From the end where the target lies behind the source, whichever memory each of them is in.
-      ...[get(toStart), get(fromStart), { op: "i32.le_u" } as const, tee(isUp), { op: "i32.eqz" } as const],
-      ifEmpty<NeutralInstr>([get(count), i32(1), { op: "i32.sub" }, set(at)]),
-      ...whileAbove0(count, [
-        ...increment(count, -1),
-        ...[
-          get(to),
-          ...place(toStart),
-          i32(1),
-          get(from),
-          ...place(fromStart),
-          i32(1),
-          call(d.shared.read),
-          call(d.shared.write),
-        ],
-        ...[get(at), i32(1), i32(-1), get(isUp), { op: "select" } as const, add, set(at)],
-      ]),
+      ...[...blockOf(d, to), set(blockTo), ...blockOf(d, from), tee(blockFrom)],
+      ifEmpty<NeutralInstr>(
+        [get(blockTo), ifEmpty(inMemory, between)],
+        [get(blockTo), ifEmpty<NeutralInstr>(between, ownBytes)],
+      ),
     ],
   };
 }
@@ -355,19 +348,4 @@ export const SHARED_MEMORY_BODIES: Readonly<
     locals: [],
     body: [get(0), { op: "i32.trunc_sat_f64_u" }, get(1), call(d.host.sleep)],
   }),
-};
-
-/** One element written over all of a range of a shared block, `size` bytes at a time. */
-export const buildSharedFillLoop = (
-  { read, write }: SharedMemoryAccess,
-  at: { readonly view: number; readonly size: number; readonly start: number; readonly total: number },
-): NeutralInstr[] => {
-  const element: NeutralInstr[] = [get(at.view), get(at.start), get(at.size), call(read)];
-  const next: NeutralInstr[] = [get(at.start), get(at.total), add, get(at.size), { op: "i32.sub" }];
-  // `total` counts the bytes down to those of the element itself.
-  return whileLoopInstrs<NeutralInstr>([
-    ...[get(at.total), get(at.size), { op: "i32.le_s" } as const, { op: "br_if", depth: 1 } as const],
-    ...[get(at.view), ...next, get(at.size), ...element, call(write)],
-    ...[get(at.total), get(at.size), { op: "i32.sub" } as const, set(at.total)],
-  ]);
 };

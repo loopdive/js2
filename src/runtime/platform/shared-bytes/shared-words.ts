@@ -49,7 +49,8 @@ export const store = (place: Place, value: readonly Instr[]): Instr[] => atomic(
 
 /**
  * `body`, which leaves nothing on the stack and does not return, while no other thread is in such a part. Those are short,
- * and a web page's own thread must not sleep, so a thread that has to wait asks again and again.
+ * and a web page's own thread must not sleep, so a thread that has to wait asks again and again. Nothing in it may trap: the
+ * others would ask for ever.
  */
 export const guarded = (body: Instr[]): Instr[] => [
   {
@@ -63,8 +64,8 @@ export const guarded = (body: Instr[]): Instr[] => [
 
 const PAGE_BITS = 16;
 
-/** `[] -> [address]`, a multiple of 8, of `size` fresh bytes; 0 where the memory cannot have so many. Only `guarded`. */
-export function allocateWords(size: readonly Instr[]): Instr[] {
+/** `local` = the address, a multiple of 8, of `size` fresh bytes; 0 where the memory cannot have so many. Only `guarded`. */
+export function allocateWords(size: readonly Instr[], local: number): Instr[] {
   const end: Instr[] = [
     ...load(at(WORD.used)),
     op("i64.extend_i32_u"),
@@ -74,38 +75,33 @@ export function allocateWords(size: readonly Instr[]): Instr[] {
     { op: "i64.const", value: BigInt(FIRST + 7) },
     op("i64.add"),
   ];
-  const pages: Instr[] = [
+  const missingPages: Instr[] = [
     ...end,
     { op: "i64.const", value: BigInt(2 ** PAGE_BITS - 1) },
     op("i64.add"),
     { op: "i64.const", value: BigInt(PAGE_BITS) },
     op("i64.shr_u"),
     op("i32.wrap_i64"),
+    op("memory.size"),
+    op("i32.sub"),
   ];
-  const missing: Instr[] = [...pages, op("memory.size"), op("i32.sub")];
-  const isShort: Instr[] = [...pages, op("memory.size"), op("i32.gt_u")];
-  const fails: Instr[] = [...missing, op("memory.grow"), i32(-1), op("i32.eq")];
+  const fails: Instr[] = [get(local), op("memory.grow"), i32(-1), op("i32.eq")];
   return [
-    ...isShort,
+    ...assign(local, missingPages),
+    ...[get(local), i32(0), op("i32.gt_s")],
     when(fails, [i32(0)], { kind: "i32" }),
-    when(
-      [i32(0)],
-      [
-        ...load(at(WORD.used)),
-        i32(FIRST),
-        op("i32.add"),
-        // What is used stays a multiple of 8.
-        ...store(at(WORD.used), [
-          ...end,
-          { op: "i64.const", value: BigInt(FIRST) },
-          op("i64.sub"),
-          op("i32.wrap_i64"),
-          i32(-8),
-          op("i32.and"),
-        ]),
-      ],
-      { kind: "i32" },
-    ),
+    when(assign(local, [i32(0)]), [
+      ...assign(local, [...load(at(WORD.used)), i32(FIRST), op("i32.add")]),
+      // What is used stays a multiple of 8.
+      ...store(at(WORD.used), [
+        ...end,
+        { op: "i64.const", value: BigInt(FIRST) },
+        op("i64.sub"),
+        op("i32.wrap_i64"),
+        i32(-8),
+        op("i32.and"),
+      ]),
+    ]),
   ];
 }
 

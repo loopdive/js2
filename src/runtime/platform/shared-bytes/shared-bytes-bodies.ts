@@ -14,7 +14,7 @@ const ELEMENTS: readonly (readonly [size: number, load: AtomicOp, store: AtomicO
   [8, "i64.atomic.load", "i64.atomic.store", "i64.atomic.rmw.cmpxchg"],
 ];
 
-/** `access` with the operation for the size in the local 1, and its operands and result as i64. */
+/** The operation of a row for the size in the local 1, and its operands and result as i64. */
 function bySize(which: 1 | 2 | 3, operands: readonly number[], result?: ValType): Instr[] {
   const arms = ELEMENTS.map((row): Instr[] => {
     const [size, name] = [row[0], row[which]];
@@ -40,7 +40,7 @@ const BLOCKS = {
   allocate: {
     locals: [I32],
     body: [
-      ...guarded([...allocateWords([get(1), i32(HEADER.size), op("i32.add")]), set(2)]),
+      ...guarded(allocateWords([get(1), i32(HEADER.size), op("i32.add")], 2)),
       get(2),
       op("i32.eqz"),
       when([i32(0), op("return")]),
@@ -62,6 +62,7 @@ const BLOCKS = {
   },
   read: { body: bySize(1, [], { kind: "i64" }) },
   write: { body: bySize(2, [2]) },
+  copy: { body: [get(0), get(1), get(2), op("memory.copy")] },
   exchange: { body: bySize(3, [2, 3], { kind: "i64" }) },
 } satisfies Partial<Record<SharedBytesFunction, Body>>;
 

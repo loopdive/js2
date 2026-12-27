@@ -107,6 +107,28 @@ describe("#10122 shared bytes", () => {
     expect(await Promise.all(onThreads(memory, 1, WAIT, block, 10))).toEqual(["not-equal"]);
   });
 
+  it("copies bytes as they were before", () => {
+    const bytes = attach(newMemory());
+    const block = bytes.allocate(24, 24);
+    bytes.write(block, 8, 0x0807060504030201n);
+    bytes.copy(block + 3, block, 8);
+    expect([bytes.read(block, 8), bytes.read(block + 8, 8)]).toEqual([0x0504030201030201n, 0x080706n]);
+  });
+
+  it("goes on after a wait at an address outside the memory", () => {
+    const bytes = attach(newMemory());
+    expect(() => bytes.enlist(2 ** 31 - 8, 4, 0n)).toThrow(WebAssembly.RuntimeError);
+    const waiter = bytes.enlist(bytes.allocate(8, 8), 4, 0n);
+    expect(bytes.leave(waiter)).toBe(0);
+  });
+
+  it("answers 0 where there is no room, and goes on", () => {
+    const bytes = attach(newMemory());
+    expect(bytes.allocate(2 ** 31 - 1, 2 ** 31 - 1)).toBe(0);
+    const block = bytes.allocate(2 ** 20, 2 ** 20);
+    expect([bytes.byteLength(block), bytes.read(block + 2 ** 20 - 8, 8)]).toEqual([2 ** 20, 0n]);
+  });
+
   it("wakes in the order of the waits, and uses a record again", () => {
     const bytes = attach(newMemory());
     const block = bytes.allocate(8, 8);

@@ -50,12 +50,7 @@ const whileSet = (local: number, body: Instr[]): Instr => ({
 });
 
 /** A thread that cannot even wait has no room for anything else either. */
-const newRecord = (local: number, size: number): Instr[] => [
-  ...assign(local, allocateWords([i32(size)])),
-  get(local),
-  op("i32.eqz"),
-  when([op("unreachable")]),
-];
+const orStop = (local: number): Instr[] => [get(local), op("i32.eqz"), when([op("unreachable")])];
 
 /** Milliseconds as nanoseconds; without end from about 292 years on. */
 const nanoseconds = (milliseconds: Instr[]): Instr[] => [
@@ -74,24 +69,28 @@ const MAILBOX: { readonly get: Instr; readonly set: Instr } = {
 const openMailbox = (fresh: number): Instr[] => [
   MAILBOX.get,
   op("i32.eqz"),
-  when([...guarded(newRecord(fresh, 8)), get(fresh), MAILBOX.set]),
+  when([...guarded(allocateWords([i32(8)], fresh)), ...orStop(fresh), get(fresh), MAILBOX.set]),
 ];
 const mailbox: Place = { base: [MAILBOX.get], offset: 0 };
 
 /** `own` calls another function of the module. */
 export function listBodies(own: (name: SharedBytesFunction) => Instr) {
   const enlist = (): Body => {
-    const [address, size, expected, waiter, last] = [0, 1, 2, 3, 4];
+    const [address, size, expected, waiter, last, isExpected] = [0, 1, 2, 3, 4, 5];
+    const isAsExpected = [get(address), get(size), own("read"), get(expected), op("i64.eq")];
     return {
-      locals: [I32, I32],
+      locals: [I32, I32, I32],
       body: [
         ...openMailbox(last),
+        // An address outside the memory traps here.
+        ...[...isAsExpected, op("drop")],
         ...guarded([
-          ...[get(address), get(size), own("read"), get(expected), op("i64.eq")],
+          ...assign(isExpected, isAsExpected),
+          get(isExpected),
           when([
             ...assign(waiter, load(at(WORD.free))),
             get(waiter),
-            when(store(at(WORD.free), link(waiter, "next")), newRecord(waiter, RECORD.size)),
+            when(store(at(WORD.free), link(waiter, "next")), allocateWords([i32(RECORD.size)], waiter)),
             get(waiter),
             when([
               ...assign(last, load(at(WORD.last))),
@@ -106,6 +105,8 @@ export function listBodies(own: (name: SharedBytesFunction) => Instr) {
             ]),
           ]),
         ]),
+        get(isExpected),
+        when(orStop(waiter)),
         get(waiter),
       ],
     };

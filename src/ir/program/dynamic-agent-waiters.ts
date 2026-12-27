@@ -17,7 +17,7 @@ import { AGENT_NOW, AGENT_REST, AGENT_WAIT } from "../../shared/contracts/host-t
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import { HEAD, agentHead } from "./dynamic-agent-head.js";
-import { drainSharedJobs, sharedBufferName, sharedBufferNamed } from "./dynamic-shared-memory.js";
+import { drainSharedJobs, leaving, sharedBufferName, sharedBufferNamed } from "./dynamic-shared-memory.js";
 import {
   earliestDeadline,
   headAndNow,
@@ -118,6 +118,7 @@ export function notifyWaiters(
  * the timeout job (§25.4.3.15) of the one with the earliest.
  */
 function expireInOrder(b: ObjectStaticBuilders, instr: IrInstr, before: IrInstr[], until?: IrValueId): IrInstr {
+  const timedOut = b.program.objects.sharesBytes ? leaving(b, instr) : woken(b, "timed-out");
   const [head, deadline, infinity, one, expired] = Array.from({ length: 5 }, b.fresh);
   const isDue =
     until === undefined
@@ -133,7 +134,7 @@ function expireInOrder(b: ObjectStaticBuilders, instr: IrInstr, before: IrInstr[
       statementIf(expired!, [
         ...(until === undefined ? waitUntil(b, instr, head!, deadline!, AGENT_REST) : []),
         numberConst(1, one!),
-        ...settleWaiters(b, instr, head!, isEarliest(b, instr, deadline!), one!, woken(b, "timed-out"), b.fresh()),
+        ...settleWaiters(b, instr, head!, isEarliest(b, instr, deadline!), one!, timedOut, b.fresh()),
       ]),
     ],
     condValue: expired!,

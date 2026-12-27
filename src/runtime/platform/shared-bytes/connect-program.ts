@@ -19,10 +19,9 @@ const stubsOf = ({ functions }: PhysicalModuleStorage): HostStub[] =>
   );
 
 /** `program` with imports for them; the same program where it shares no bytes. Else its instructions are used up. */
-export function connectSharedBytes<M extends PhysicalModuleStorage>(program: M, hasClock: boolean): M {
+export function connectSharedBytes<M extends PhysicalModuleStorage>(program: M): M {
   const stubs = stubsOf(program);
   if (!stubs.length) return program;
-  if (!hasClock) throw new Error("A program that shares buffers with other threads needs a host with a clock.");
   const module = openModule(program);
   connectHosts(module, stubs);
   return module;

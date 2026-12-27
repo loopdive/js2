@@ -1,9 +1,10 @@
 ---
 id: 10122
 title: "A SharedArrayBuffer in a shared memory, with real atomic operations"
-status: in-progress
+status: done
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 feasibility: hard
 task_type: feature
@@ -73,9 +74,23 @@ process there (#10123): the state of a program needs no change, and a process ca
 
 `node:fs` in a WASI or native program gives the host the bytes of a shared array through a copy of its own.
 
+### Limits, for #10123
+
+- A thread that is stopped from outside leaves its waiters in the list, and the lock taken if it was in such a part.
+- A program with such buffers sleeps while it waits for a deadline. A web page's own thread cannot.
+- The bytes of a block are not used again, as no program knows whether another still has the buffer: 2 GB in all, and 16
+  bytes for each timer.
+
 ### Acceptance
 
 - Two instances of compiled programs on two threads see each other's writes, on the three targets.
 - 1,000,000 `Atomics.add` from each of four threads give 4,000,000.
 - The order and number of woken waiters are those of the specification, for `wait` and `waitAsync` mixed.
 - `Atomics` and `SharedArrayBuffer` of test262 pass as before without threads.
+
+### Review
+
+With fresh context, 2026-12-27: `fill` spread values of other threads, a trap left the lock taken, `__js2wasm_agent_clock` left
+a waiter in the list, copies were slow (10 MB own to shared: 144 ms, now 30 ms) and units misplaced or too long. All fixed, with
+tests in `tests/issue-10122-shared-programs.test.ts`, `tests/issue-10122-shared-bytes.test.ts` and
+`tests/issue-10122-shared-native.test.ts`. The limits above are what stays.

@@ -34,6 +34,8 @@ export const SHARED_BYTES = {
   read: { params: ["i32", "i32"], results: ["i64"] },
   /** `(address, size, bits)`. */
   write: { params: ["i32", "i32", "i64"], results: [] },
+  /** `(to, from, count)`: bytes, as they were before. Whoever else touches them may see any of the changes first. */
+  copy: { params: ["i32", "i32", "i32"], results: [] },
   /** `(address, size, expected, replacement) -> bits` that were there. It writes where those are the expected ones. */
   exchange: { params: ["i32", "i32", "i64", "i64"], results: ["i64"] },
   /**

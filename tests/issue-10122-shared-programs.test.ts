@@ -25,6 +25,19 @@ const PROGRAM = `${ACCESSES}
     for (let i = 0; i < times; i++) { Atomics.add(a, 0, 1); Atomics.sub(big, 1, 1n); }
   }
   const ENDS = ["ok", "timed-out", "not-equal"];
+  export function fill(name: number, value: number): number {
+    const a = words(name);
+    let wrong = 0;
+    for (let round = 0; round < 20; round++) {
+      a.fill(value);
+      for (let i = 1; i < a.length; i++) if (a[i] !== value) wrong++;
+    }
+    return wrong;
+  }
+  export function keepPutting(name: number, value: number): void {
+    const a = words(name);
+    while (Atomics.load(a, 1) !== -1) a[0] = value;
+  }
   export function wait(name: number, expected: number, limit: number): number {
     return ENDS.indexOf(Atomics.wait(words(name), 5, expected, limit));
   }
@@ -43,6 +56,8 @@ interface Program {
   get(name: number, at: number): number;
   put(name: number, at: number, value: number): void;
   add(name: number, times: number): void;
+  fill(name: number, value: number): number;
+  keepPutting(name: number, value: number): void;
   wait(name: number, expected: number, limit: number): number;
   waitLater(name: number, limit: number): number;
   heard(): number;
@@ -60,6 +75,17 @@ const START = `(module, bytesModule, memory) => {
 const start: (...parts: [WebAssembly.Module, WebAssembly.Module, WebAssembly.Memory]) => Program = new Function(
   `return ${START}`,
 )();
+
+it(
+  "is not for a program that must not tell the time",
+  async () => {
+    const { errors } = await compile(PROGRAM, { fileName: "shared.ts", hideTime: true, skipSemanticDiagnostics: true });
+    expect(errors.map(({ message }) => message)).toEqual([
+      "'hideTime' forbids this program, which uses memory of other threads: that could tell it the time.",
+    ]);
+  },
+  SLOW,
+);
 
 describe.each(["standalone", "linear"] as const)("#10122 programs that share buffers, on %s", (target) => {
   let result: Awaited<ReturnType<typeof compile>>;
@@ -131,6 +157,17 @@ describe.each(["standalone", "linear"] as const)("#10122 programs that share buf
     },
     SLOW,
   );
+
+  it("fills with its own value while another thread writes", async () => {
+    const memory = newMemory();
+    const program = start(module, bytesModule, memory);
+    const name = program.make(80_000);
+    const other = onThread(memory, "keepPutting", name, 9);
+    while (program.get(name, 0) !== 9) await new Promise((resolve) => setTimeout(resolve, 1));
+    expect(program.fill(name, 7)).toBe(0);
+    program.put(name, 1, -1);
+    await other;
+  });
 
   it("wakes threads, and lets them time out", async () => {
     const memory = newMemory();

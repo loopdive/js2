@@ -7,14 +7,20 @@ import {
   type SystemContract,
   type SystemParameter,
 } from "../../../shared/contracts/system-calls.js";
-import { i32Const, increment, localGet, localSet, localTee } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const,
+  increment,
+  localGet,
+  localSet,
+  localTee,
+  whileAbove0,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
   carrierOf,
   inSharedMemory,
   type SharedMemoryAccess,
   slotOf,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
-import { whileAbove0 } from "../../../runtime/wasmgc/values/shared-memory-bodies.js";
 import { liveElementCount } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -26,6 +32,25 @@ const I32 = { kind: "i32" } as const;
 const TYPES: Readonly<Record<SystemParameter, ValType>> = { number: F64, bytes: { kind: "externref" } };
 const [ARRAY, FROM, ADDRESS, COUNT, COPIED, VIEW, DATA, AT] = [0, 1, 2, 3, 4, 5, 6, 7];
 const TO_INTEGER: NeutralInstr = { op: "i32.trunc_sat_f64_u" };
+
+/** `body` for each index `AT` of the bytes in `DATA`. */
+const eachByte = (body: NeutralInstr[]): NeutralInstr[] => [
+  ...[localGet(COPIED), localSet(AT)],
+  ...whileAbove0(AT, [...increment(AT, -1), ...body]),
+];
+/** The bytes from `place`, the carrier of a view and the first one's place in its buffer, into `DATA`. */
+const fromSharedBytes = ({ read }: SharedMemoryAccess, place: NeutralInstr[], type: number): NeutralInstr[] =>
+  eachByte([
+    ...[localGet(DATA), localGet(AT), ...place, localGet(AT), { op: "i32.add" } as const, i32Const(1)],
+    ...[{ op: "call", funcIdx: read } as const, { op: "i32.wrap_i64" } as const, { op: "sequence.set", type } as const],
+  ]);
+/** The opposite of {@link fromSharedBytes}. */
+const toSharedBytes = ({ write }: SharedMemoryAccess, place: NeutralInstr[], type: number): NeutralInstr[] =>
+  eachByte([
+    ...[...place, localGet(AT), { op: "i32.add" } as const, i32Const(1)],
+    ...[localGet(DATA), localGet(AT), { op: "sequence.get_unsigned", type } as const],
+    ...[{ op: "i64.extend_i32_u" } as const, { op: "call", funcIdx: write } as const],
+  ]);
 
 /**
  * (#9485) Finds an array's data, for the function `copy` that the finished command gives its body. That one tests no
@@ -69,26 +94,12 @@ const byteCopyRow = (copy: SharedMemoryCopy, params: ValType[]): NativeSourceObj
     const call: NeutralInstr = { op: "call", funcIdx: copied! };
     const ownBytes = [...view, slotOf(carrier, "data"), ...start, ...address, ...count, call];
     const type = buffers!.bytes.typeIndex;
-    const place: NeutralInstr[] = [localGet(VIEW), ...start, localGet(AT), { op: "i32.add" }, i32Const(1)];
-    const eachByte = (body: NeutralInstr[]): NeutralInstr[] => [
-      ...[localGet(COPIED), localSet(AT)],
-      ...whileAbove0(AT, [...increment(AT, -1), ...body]),
-    ];
-    const fill = ({ read }: SharedMemoryAccess): NeutralInstr[] =>
-      eachByte([
-        ...[localGet(DATA), localGet(AT), ...place, { op: "call", funcIdx: read } as const],
-        ...[{ op: "i32.wrap_i64" } as const, { op: "sequence.set", type } as const],
-      ]);
-    const empty = ({ write }: SharedMemoryAccess): NeutralInstr[] =>
-      eachByte([
-        ...[...place, localGet(DATA), localGet(AT), { op: "sequence.get_unsigned", type } as const],
-        ...[{ op: "i64.extend_i32_u" } as const, { op: "call", funcIdx: write } as const],
-      ]);
+    const place: NeutralInstr[] = [localGet(VIEW), ...start];
     const sharedBytes = (access: SharedMemoryAccess): NeutralInstr[] => [
       ...[...count, { op: "sequence.new_default", type } as const, localSet(DATA)],
-      ...(copy === "store_bytes" ? fill(access) : []),
+      ...(copy === "store_bytes" ? fromSharedBytes(access, place, type) : []),
       ...[localGet(DATA), i32Const(0), ...address, localGet(COPIED), call],
-      ...(copy === "load_bytes" ? empty(access) : []),
+      ...(copy === "load_bytes" ? toSharedBytes(access, place, type) : []),
     ];
     return {
       locals: [

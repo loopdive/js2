@@ -164,7 +164,8 @@ const positionOf = (b: ObjectStaticBuilders, instr: IrInstr, waiter: IrValueId) 
   const position = b.fresh();
   return { position, instrs: numberElement(b, instr, waiter, WAITER.position, position) };
 };
-const leaving =
+/** The end of the wait of one that is in the list of all programs too. */
+export const leaving =
   (b: ObjectStaticBuilders, instr: IrInstr): Outcome =>
   (waiter) =>
   (value) => {

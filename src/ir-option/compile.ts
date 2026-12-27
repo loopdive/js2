@@ -5,6 +5,7 @@
  * That path compiles JavaScript and exports number functions. So TypeScript loses its types here, after the checker has
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
  */
+import { SHARED_BYTES_CAPABILITY } from "../shared/contracts/shared-bytes.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
@@ -236,18 +237,19 @@ function programLacks(
 /** The host's functions that tell no time: only `runtime/platform/still-time.ts` asks the first two. */
 const TELL_NO_TIME: ReadonlySet<ImportIntent["type"]> = new Set(["date_now", "wake_after", "random_bits"]);
 
-/** (#9503) An error for every other function of the host that the program calls: `performance` of a page tells the time. */
-const tellsTime = ({ imports }: CompileResult, entry: string): CompileError[] =>
-  imports
+/**
+ * (#9503) An error for every other function of the host that the program calls: `performance` of a page tells the time.
+ * (#10122) So does a number that another thread counts up.
+ */
+function tellsTime({ imports, capabilityRequirements = [] }: CompileResult, entry: string): CompileError[] {
+  const used = imports
     .filter(({ intent }) => !TELL_NO_TIME.has(intent.type))
-    .map(({ intent, name }) => {
-      const what = intent.type === "page_exchange" ? "a page" : `'${name}' of its host`;
-      return entryRow(
-        entry,
-        `'hideTime' forbids this program, which uses ${what}: that could tell it the time.`,
-        "error",
-      );
-    });
+    .map(({ intent, name }) => (intent.type === "page_exchange" ? "a page" : `'${name}' of its host`));
+  if (capabilityRequirements.some(({ id }) => id === SHARED_BYTES_CAPABILITY)) used.push("memory of other threads");
+  return used.map((what) =>
+    entryRow(entry, `'hideTime' forbids this program, which uses ${what}: that could tell it the time.`, "error"),
+  );
+}
 
 /** Whether the program's own code has the word. */
 const names = ({ sourceFiles }: MultiTypedAST, word: RegExp): boolean =>
