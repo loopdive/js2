@@ -72,6 +72,8 @@ Five tests stay red on main. None of them ran in a check of the merge queue.
   sometimes, twice or never.
 - Loops over 2 to 39 elements whose body names their bound, as a number or as a length, run two iterations at once
   again. 50 such loops answer as Node does, and the ones that use the counter as a number stay as they are.
+- `tests/helpers/sealed-claims.ts` asked `ts.isForInOrOfStatement` since PR 9743, which js2's own copy of the parser
+  does not have, so the tests that use the helper threw. It asks `isForInStatement` and `isForOfStatement` now.
 - Before the change for #8495, the 805 programs of `scripts/prepared-byte-identity.mts` and the six of wasm.fyi had the same
   bytes as on main.
 - Wasmtime (the PyPI package of 2026-12-26) runs a WASI command with a chain of a million tail calls.
