@@ -87,6 +87,8 @@ export class FileScope extends Scope {
     readonly fileName: string,
     /** It belongs to the compiler: a message names the program's line that called it. */
     readonly isLibrary: boolean,
+    /** Where `from .` looks for a module. */
+    readonly packageName: string,
   ) {
     super(cells, undefined, undefined);
   }

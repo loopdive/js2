@@ -1,0 +1,11 @@
+# `scripts/cpython-interpreter/extension.py <work folder> <a copy of this folder> <folder>` makes the library beside it.
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tally"
+version = "1.0"
+
+[tool.setuptools]
+ext-modules = [{ name = "tally", sources = ["tally.c", "names.cpp"], language = "c++" }]
