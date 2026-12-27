@@ -563,10 +563,12 @@ export function verifyEmissionSchedule(
  * buffers stays whatever they hold.
  */
 export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new Map()): boolean {
-  const fx = effectsOf(i, cache);
-  if (writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0) return true;
-  return i.result === null && hasNestedBuffers(i);
+  return changesAnything(effectsOf(i, cache)) || (i.result === null && hasNestedBuffers(i));
 }
+
+/** Whether effects are more than an answer that code may do without. */
+export const changesAnything = (fx: IrEffects): boolean =>
+  writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0;
 
 /**
  * The slots an instruction keeps its own state in and writes without a

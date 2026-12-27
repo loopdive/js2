@@ -46,9 +46,11 @@ export interface ProxyCarrier {
   readonly proxies?: TypeReservation;
 }
 
-/** The contract that makes a proxy the prototype of an object that exists. */
+/** The contract that makes a proxy the prototype of an object that exists, and (#9756) the one that makes it a function's. */
 const LINK_PROXY = "js.object.link-proxy";
-export const linksProxies = (features: readonly string[]): boolean => features.includes(LINK_PROXY);
+const LINK_HERITAGE = "js.object.link-constructor-heritage";
+export const linksProxies = (features: readonly string[]): boolean =>
+  features.includes(LINK_PROXY) || (usesProxies(features) && features.includes(LINK_HERITAGE));
 
 /**
  * Where a realm that uses `features` holds proxies: their carrier, and (#9401) where it links an ordinary object to one,

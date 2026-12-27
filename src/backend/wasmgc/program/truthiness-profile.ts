@@ -174,27 +174,46 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
     }
     if (!booleans && !other) return mod;
   }
+  const i32: ValType = { kind: "i32" };
+  // The operand is already on the stack. Both builds test the same
+  // physical carriers. Only the training wrapper chains the misses.
+  const guard = (path: TruthPath | "null", get: NeutralInstr, miss: NeutralInstr[]): NeutralInstr[] => {
+    const typeIdx = path === "boolean" ? carrier.boxedBoolean : path === "ordinary" ? ordinary! : SMALL_INTEGER;
+    const cast: NeutralInstr[] = [get, { op: "object.as", type: typeIdx }];
+    const hit: NeutralInstr[] =
+      path === "ordinary" || path === "null"
+        ? [{ op: "i32.const", value: Number(path === "ordinary") }]
+        : path === "boolean"
+          ? [...cast, { op: "record.get", type: typeIdx, field: 0 }]
+          : [...cast, { op: "integer.unbox" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }];
+    return [
+      path === "null" ? { op: "object.is_null" } : { op: "object.is", type: typeIdx },
+      { op: "if", blockType: { kind: "val", type: i32 }, then: hit, else: miss },
+    ];
+  };
   const wrappers = new Map<string, number>();
   const functions = [...mod.functions];
   const emitMapWrapper = (site: TruthinessProfileSite): number => {
     const name = wrapperName(site);
     const previous = wrappers.get(name);
     if (previous !== undefined) return previous;
+    // recordIfEdges visits the outer if first. Keep the optional
+    // ordinary-object check last so the other three indices stay fixed.
+    const get: NeutralInstr = { op: "local.get", index: 0 };
+    let body: NeutralInstr[] = [get, { op: "call", funcIdx: carrier.check }];
+    if (ordinary !== undefined) body = [get, ...guard("ordinary", get, body)];
+    for (const path of ["i31", "null", "boolean"] as const) body = [get, ...guard(path, get, body)];
     const index =
       functions.push({
         name,
         typeIdx: toBoolean.typeIdx,
         exported: false,
         locals: [],
-        body: [
-          { op: "local.get", index: 0 },
-          { op: "call", funcIdx: carrier.check },
-        ],
+        body,
       }) - 1;
     wrappers.set(name, index);
     return index;
   };
-  const i32: ValType = { kind: "i32" };
   let changed = false;
   for (const [i, arity] of candidates) {
     const fn = mod.functions[i]!;
@@ -226,19 +245,7 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
                 next.push({ op: "local.tee", index: scratch });
               }
               const get: NeutralInstr = { op: "local.get", index: local };
-              const typeIdx =
-                path === "boolean" ? carrier!.boxedBoolean : path === "ordinary" ? ordinary! : SMALL_INTEGER;
-              const cast: NeutralInstr[] = [get, { op: "object.as", type: typeIdx }];
-              const hit: NeutralInstr[] =
-                path === "ordinary"
-                  ? [{ op: "i32.const", value: 1 }]
-                  : path === "boolean"
-                    ? [...cast, { op: "record.get", type: typeIdx, field: 0 }]
-                    : [...cast, { op: "integer.unbox" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }];
-              next.push(
-                { op: "object.is", type: typeIdx },
-                { op: "if", blockType: { kind: "val", type: i32 }, then: hit, else: [get, op] },
-              );
+              next.push(...guard(path, get, [get, op]));
             }
             continue;
           }
