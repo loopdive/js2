@@ -93,12 +93,18 @@ that a generator makes and hands on is a struct too.
 
 Checks:
 
-- 17 new tests on both backends. The old test of #8886 moves five programs from "a realm array" to "a struct".
+- 21 new tests on both backends. The old test of #8886 moves five programs from "a realm array" to "a struct".
 - The 198 programs, Octane and Acorn keep their bytes on both backends.
 - Random programs with arrays in closures, on both backends against Node: no wrong answer.
 - A reader with fresh context found no wrong answer, but five things to improve, all done: a value import that closed a
   cycle with `src/checker`, two cases that stayed slow (code of a module, generators), one object of unknown form that
   switched the gain off, tests that passed without a struct, wrong comments.
+
+What the merge queue found: two ES2015 tests with `for ([a] of [[]])`. Arrays are structs in a program without a sealed
+constructor since this issue. Until then, having such a constructor implied that no value is used at a place that the
+analysis does not see (`areAll` in `general-uses.ts`: assignment patterns in patterns and loop heads, a bound built-in).
+`areWorthStructs` asks for that itself now. 49 programs that use arrays in a different way each agree with Node on both
+backends; 7 did not before.
 
 Left for issues of their own:
 

@@ -117,6 +117,14 @@ const OTHERS: Readonly<Record<string, string>> = {
     }`,
 };
 
+/** Uses of arrays whose value no expression has, so that no array of the program is a struct. */
+const UNSEEN_USES: Readonly<Record<string, string>> = {
+  "the pattern of a loop": "for ([ z = 4, y ] of list) s = s * 3 + z * y;",
+  "the object pattern of a loop": "for ({ 0: z, length: y } of list) s = s * 3 + z * y;",
+  "a pattern in a pattern": "({ first: [ z ], last: { 1: y } } = { first: list[0], last: list[2] }); s = z * 10 + y;",
+  "a built-in function with a bound receiver": "const isList = Array.isArray.bind(null); s = isList(list[0]) ? 1 : 2;",
+};
+
 /** Nothing is known of code that no export runs. */
 const exported = (source: string): string => REPORT + source.replace(/^ *function test/m, "export function test");
 
@@ -136,6 +144,16 @@ describe("#10098 typed arrays that functions inside read", { timeout: 120_000 },
   it.each(Object.entries(OTHERS))("are memory and answer as in the JS engine, %s", async (_, source) => {
     expect(annotateIr("main.js", exported(source))).not.toContain(MAKES_ANY_KIND);
     await agrees(source);
+  });
+
+  it.each(Object.entries(UNSEEN_USES))("answer as in the JS engine beside arrays for %s", async (_, use) => {
+    await agrees(`
+      function read(n) { const list = [[5, 1], [n, 2]]; list.push([7, 3]); let z, y, s = 0; ${use} return s; }
+      function test() {
+        const u = new Float64Array(4), put = (i, x) => { u[i] = x; };
+        for (let i = 0; i < 4; i++) put(i, read(i)); t(() => u.join());
+        return out.join();
+      }`);
   });
 
   it.each(["wasmgc", "linear"] as const)("answer as in the JS engine from another module on %s", async (backend) => {
