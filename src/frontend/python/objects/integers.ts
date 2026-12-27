@@ -6,11 +6,12 @@
  * integer is surely short.
  */
 import type { IrValueId } from "../../../ir/core/nodes.js";
-import { combined } from "../bits.js";
-import type { PythonBody, PythonValue } from "../body.js";
+import { combined, masked } from "../bits.js";
+import type { IntRange, PythonBody, PythonValue } from "../body.js";
 import {
   calculated,
   compared,
+  constantExponent,
   isExact,
   isNaNumber,
   intConstant,
@@ -45,9 +46,6 @@ const OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "/" | "**" | "@">,
   ">>": "js2_shift_right",
 };
 
-/** An exponent up to there is translated into products. */
-const MAX_EXPONENT = 64;
-
 export const isInteger = ({ type }: PythonValue): boolean => type === INTEGER;
 export const isNumber = (value: PythonValue): boolean => isInteger(value) || isNumeric(value.type);
 
@@ -70,7 +68,8 @@ function split(
 ): PythonValue {
   const { builder, ownership } = body;
   const [first, ...more] = values.filter(canBeLong);
-  if (!first) return { type, id: whenShort(...values.map(asInt)) };
+  const made = (id: IrValueId): PythonValue => (type === INTEGER ? ownership.own(id, INTEGER) : { type, id });
+  if (!first) return made(whenShort(...values.map(asInt)));
   const any = more.reduce((sum, { id }) => builder.emitBinary("f64.add", sum, id, F64), first.id);
   const id = builder.emitIfElseValue(
     isNaNumber(body, any),
@@ -79,7 +78,7 @@ function split(
     irTypeOf(type),
     "then",
   );
-  return type === INTEGER ? ownership.own(id, INTEGER) : { type, id };
+  return made(id);
 }
 
 /** Let CPython calculate. */
@@ -98,15 +97,11 @@ export function calculatedExactly(
 ): PythonValue | undefined {
   const { ownership } = body;
   const [left, right] = [numberOf(body, given[0]), numberOf(body, given[1])];
-  const { min, max } = rangeOf(right);
-  const constant = min === max ? min : undefined;
   switch (operator) {
     case "@":
       return undefined;
     case "**":
-      return constant === undefined || constant < 0 || constant > MAX_EXPONENT
-        ? undefined
-        : power(body, left, constant, at);
+      return power(body, left, constantExponent(right), at);
     case "/":
       return split(
         body,
@@ -122,27 +117,50 @@ export function calculatedExactly(
     case "-":
     case "*":
       return checked(body, operator, left, right);
-    case "<<":
+    case "<<": {
+      const { min, max } = rangeOf(right);
+      const constant = min === max ? min : undefined;
       if (constant !== undefined && constant >= 0 && 2 ** constant <= MAX_INT)
         return checked(body, "*", left, intConstant(body, 2 ** constant));
       return ownership.own(long(body, operator, left, right), INTEGER);
-    default:
-      return split(
+    }
+    default: {
+      const limit = limitOf(operator, right);
+      const result = split(
         body,
         [left, right],
-        INTEGER,
-        (a, b) =>
-          (isBitOperator(operator) ? combined(body, operator, a!, b!) : calculated(body, operator, [a!, b!], at)).id,
+        limit ? "int" : INTEGER,
+        (a, b) => {
+          if (operator === ">>") return combined(body, operator, a!, b!).id;
+          if (!isBitOperator(operator)) return calculated(body, operator, [a!, b!], at).id;
+          return ownership.within(() => exact(body, operator, a!, b!, masked(body, operator, a!, b!))).id;
+        },
         () => long(body, operator, left, right),
         ownership.take([left, right]),
       );
+      return limit ? { ...result, range: { min: 0, max: limit } } : result;
+    }
   }
 }
 
-/** The number that comes out if that is exact, else what CPython says. A NaN goes there too. */
-function checked(body: PythonBody, operator: "+" | "-" | "*", left: PythonValue, right: PythonValue): PythonValue {
+/** The greatest result, however long the left operand is, if `right` makes sure that all are from 0 to there. */
+function limitOf(operator: ArithmeticOperator, right: PythonValue): number | undefined {
+  const { min, max } = rangeOf(right);
+  return !canBeLong(right) && min > 0 && (operator === "%" || operator === "&") ? max : undefined;
+}
+
+const checked = (body: PythonBody, operator: "+" | "-" | "*", left: PythonValue, right: PythonValue): PythonValue =>
+  exact(body, operator, left, right, rounded(body, operator, asInt(left), asInt(right)));
+
+/** The number `id`, which came out within `range`, if that is exact, else what CPython says. A NaN goes there too. */
+function exact(
+  body: PythonBody,
+  operator: keyof typeof OPERATIONS,
+  left: PythonValue,
+  right: PythonValue,
+  { id, range }: Pick<PythonValue, "id"> & { readonly range: IntRange },
+): PythonValue {
   const { builder, ownership } = body;
-  const { id, range } = rounded(body, operator, asInt(left), asInt(right));
   const canStart = canBeLong(left) || canBeLong(right);
   if (!canStart && isShort(range)) return { type: "int", id, range };
   const owned = ownership.take([left, right]);
@@ -156,7 +174,13 @@ function checked(body: PythonBody, operator: "+" | "-" | "*", left: PythonValue,
   return ownership.own(result, INTEGER);
 }
 
-function power(body: PythonBody, base: PythonValue, exponent: number, at: Expression): PythonValue {
+function power(
+  body: PythonBody,
+  base: PythonValue,
+  exponent: number | undefined,
+  at: Expression,
+): PythonValue | undefined {
+  if (exponent === undefined) return undefined;
   if (!exponent) return intConstant(body, 1);
   return body.ownership.borrowed([base], () => {
     let result = base;
@@ -171,7 +195,7 @@ export const comparedExactly = (
   operator: NumberComparison,
   left: PythonValue,
   right: PythonValue,
-  at: Expression,
+  at: Node,
 ): IrValueId =>
   split(
     body,
@@ -180,6 +204,24 @@ export const comparedExactly = (
     (a, b) => compared(body, operator, a!, b!),
     () => comparison(body, operator, boxed(body, left, at), boxed(body, right, at)).id,
   ).id;
+
+/** The nearest integer that a number holds exactly. */
+export const clampedInteger = (body: PythonBody, value: PythonValue, at: Node): PythonValue =>
+  isInteger(value)
+    ? split(
+        body,
+        [value],
+        "int",
+        (short) => short!.id,
+        () =>
+          body.choose(
+            "int",
+            comparedExactly(body, "<", value, intConstant(body, 0), at),
+            () => intConstant(body, -MAX_INT).id,
+            () => intConstant(body, MAX_INT).id,
+          ).id,
+      )
+    : value;
 
 /** `abs(value)` for an integer. */
 export function sizeOfInteger(body: PythonBody, value: PythonValue, at: Expression): PythonValue {

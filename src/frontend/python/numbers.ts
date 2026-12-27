@@ -18,6 +18,12 @@ const ANY_INT: IntRange = { min: -MAX_INT, max: MAX_INT };
 /** The highest exponent of `**`, which is translated into products. */
 const MAX_EXPONENT = 64;
 
+/** The constant exponent `exponent` if `**` is translated into products for it. */
+export function constantExponent(exponent: PythonValue): number | undefined {
+  const { min, max } = rangeOf(exponent);
+  return min === max && covers({ min: 0, max: MAX_EXPONENT }, min) ? min : undefined;
+}
+
 export const rangeOf = (value: PythonValue): IntRange => value.range ?? ANY_INT;
 export const floatConstant = (body: PythonBody, value: number): IrValueId =>
   body.builder.emitConst({ kind: "f64", value }, F64);
@@ -146,7 +152,7 @@ export function isCalculable(
   const isFloat = left.type === "float" || right.type === "float";
   const [a, b] = [rangeOf(left), rangeOf(right)];
   if (operator === "**") {
-    if (isFloat || b.min !== b.max || !covers({ min: 0, max: MAX_EXPONENT }, b.min)) return false;
+    if (isFloat || constantExponent(right) === undefined) return false;
     const base = Math.max(-a.min, a.max);
     return isExact || a.min === a.max ? base ** b.min <= MAX_INT : true;
   }
@@ -232,11 +238,10 @@ function quotient(body: PythonBody, left: PythonValue, right: PythonValue): Pyth
 }
 
 function power(body: PythonBody, base: PythonValue, exponent: PythonValue, at: Expression): PythonValue {
-  const { min, max } = rangeOf(exponent);
-  if (min !== max || min < 0 || min > MAX_EXPONENT)
-    refuse(`the exponent of '**' has to be a constant from 0 to ${MAX_EXPONENT}`, at);
+  const times =
+    constantExponent(exponent) ?? refuse(`the exponent of '**' has to be a constant from 0 to ${MAX_EXPONENT}`, at);
   let result = intConstant(body, 1);
-  for (let factor = 0; factor < min; factor++) result = factor === 0 ? base : INT_OPERATIONS["*"](body, result, base);
+  for (let factor = 0; factor < times; factor++) result = factor === 0 ? base : INT_OPERATIONS["*"](body, result, base);
   return result;
 }
 

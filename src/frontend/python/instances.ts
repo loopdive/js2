@@ -6,7 +6,6 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
-import type { PythonFunction } from "./module.js";
 import type { Node } from "./syntax.js";
 import { isStruct, structOf } from "./structs.js";
 import { isList, ownStorage, type ValueType } from "./types.js";

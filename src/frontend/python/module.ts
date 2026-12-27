@@ -346,8 +346,9 @@ export class PythonModule {
       receiver,
       element: undefined,
     };
-    const returns = this.resultOfVersion({ ...signature, returns: OBJECT, needs: new Set() });
+    // What it returns can depend on more versions of it.
     this.versionCounts.set(name, count + 1);
+    const returns = this.resultOfVersion({ ...signature, returns: OBJECT, needs: new Set() });
     return this.add({ ...signature, returns });
   }
 

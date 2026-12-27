@@ -328,9 +328,19 @@ function valueFor(body: PythonBody, target: Expression, value: Expression): Pyth
   return typedOr(
     body,
     target,
-    () => lowerAs(body, value, known, "the value", isForeignField(body, target)),
+    () =>
+      body.objects && target.kind === "index" && isInferredList(body, target)
+        ? lowerExpression(body, value, known)
+        : lowerAs(body, value, known, "the value", isForeignField(body, target)),
     () => body.value(value, OBJECT),
   );
+}
+
+/** Whether nobody declared the type of the list that `target` is an element of, so that it can hold objects instead. */
+function isInferredList(body: PythonBody, target: ExpressionOf<"index">): boolean {
+  let { object } = target;
+  while (object.kind === "index") object = object.object;
+  return object.kind === "name" && body.isInferred(object.name);
 }
 
 const isEmptyList = (value: Expression): boolean => value.kind === "list" && !value.elements.length;

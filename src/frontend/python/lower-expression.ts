@@ -5,7 +5,7 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { askAny, hasAny, withMethod } from "./any.js";
 import { SUMS } from "./any-code.js";
 import { boundArguments, refuseKeywords } from "./arguments.js";
-import { combined } from "./bits.js";
+import { canBeTooLong, combined } from "./bits.js";
 import type { Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, type LibraryModule, print } from "./builtins.js";
 import { isInstance, methodName } from "./classes.js";
@@ -23,7 +23,7 @@ import { callListMethod } from "./list-methods.js";
 import { callTextMethod } from "./text-methods.js";
 import { callOf } from "./loops.js";
 import { construct, forTypeScript, isInstanceValue, none, readField, receiverOf } from "./instances.js";
-import { iterableCall, lowerForLibrary, sort } from "./iteration.js";
+import { iterableCall, lowerForLibrary } from "./iteration.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { calculated, floatConstant, intConstant, isCalculable, MAX_INT, negated, numberOf } from "./numbers.js";
 import { boxed, numberOfObject, unboxed } from "./objects/conversions.js";
@@ -62,7 +62,7 @@ import { textOf } from "./texts.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
 import { holdsObjects } from "./type-parts.js";
-import { irTypeOf, isCounted, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
+import { INTEGER, irTypeOf, isCounted, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
 
 type Lower<K extends Expression["kind"]> = (
   body: PythonBody,
@@ -295,8 +295,9 @@ export function lowerAs(
   }
   const given = lowerExpression(body, expression, type);
   if (given.type === OBJECT) return type === OBJECT ? given : unboxed(body, given, type, expression);
-  if (isInteger(given) && type === "int") return shortInteger(body, given);
-  const value = isForeign ? forTypeScript(given, type) : given;
+  // The declaration has the bound of `int`.
+  const short = isInteger(given) && type !== INTEGER ? adapted(body, shortInteger(body, given), type) : given;
+  const value = isForeign ? forTypeScript(short, type) : short;
   if (value.type !== type) refuse(`${what} has to be of type ${type}, not ${value.type}`, expression);
   return value;
 }
@@ -311,23 +312,20 @@ export function operated(
 ): PythonValue {
   const ofAny = hasAny(left, right) ? SUMS[operator] : undefined;
   if (ofAny) return askAny(body, ofAny, [left, right], at);
-  if (isNumber(left) && isNumber(right) && (isInteger(left) || isInteger(right))) {
-    if (left.type === "float" || right.type === "float")
+  if (isNumber(left) && isNumber(right)) {
+    const hasLong = isInteger(left) || isInteger(right);
+    const hasFloat = left.type === "float" || right.type === "float";
+    if (hasLong && hasFloat)
       return operated(body, operator, floatOfInteger(body, left, at), floatOfInteger(body, right, at), at);
-    const exact = calculatedExactly(body, operator, [left, right], at);
-    return exact ?? refuse(`'${operator}' with integers of any length is not supported`, at);
-  }
-  if (isNumeric(left.type) && isNumeric(right.type)) {
-    const isTooLong = isBitOperator(operator)
-      ? operator === "<<" && body.isUntyped
-      : !isCalculable(operator, left, right, body.isUntyped);
-    if (body.objects && isTooLong) {
-      const exact =
-        left.type !== "float" && right.type !== "float" && calculatedExactly(body, operator, [left, right], at);
-      return exact || refuse(`'${operator}' with integers of any length is not supported`, at);
+    const canGetLong = isBitOperator(operator)
+      ? body.hasLongIntegers && canBeTooLong(operator, left, right)
+      : !isCalculable(operator, left, right, body.hasLongIntegers);
+    if (hasLong || (body.objects && canGetLong)) {
+      const exact = hasFloat ? undefined : calculatedExactly(body, operator, [left, right], at);
+      return exact ?? refuse(`'${operator}' with integers of any length is not supported`, at);
     }
     if (!isBitOperator(operator)) return calculated(body, operator, [left, right], at);
-    if (left.type !== "float" && right.type !== "float") return combined(body, operator, left, right);
+    if (!hasFloat) return combined(body, operator, left, right);
   }
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
   if (operator === "+" && isListValue(left) && left.type === right.type)

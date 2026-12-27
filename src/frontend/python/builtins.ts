@@ -52,7 +52,7 @@ const ofShown = (name: string, call: typeof textOf): Builtin =>
 const ofShortNumber =
   (call: Builtin): Builtin =>
   (body, args, at) =>
-    body.objects && body.isUntyped && (args[0]?.type === "float" || args[0]?.type === "str")
+    body.objects && body.hasLongIntegers && (args[0]?.type === "float" || args[0]?.type === "str")
       ? refuse("an integer of any length is not supported", at)
       : call(body, args, at);
 

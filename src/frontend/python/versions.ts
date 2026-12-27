@@ -2,14 +2,12 @@
 /**
  * The program's own functions that have parameters without types. Every combination of argument types gets a version of
  * its own, which is typed as if the program declared these. Where that cannot be, the version for CPython's objects
- * takes any arguments.
+ * takes any arguments. `PythonModule` keeps the versions beside its other functions.
  */
-import type { PythonBody, PythonValue } from "./body.js";
+import type { PythonBody } from "./body.js";
 import { derived } from "./derived.js";
-import { PythonCompileError } from "./diagnostics.js";
-import type { ObjectKnowledge } from "./objects/knowledge.js";
 import type { Expression, FunctionDefinition } from "./syntax.js";
-import type { ResultType, ValueType } from "./types.js";
+import type { ValueType } from "./types.js";
 
 /** Thrown where the types depend on the result of a function that is being found out. */
 export const UNFINISHED: unique symbol = Symbol("unfinished");

@@ -5,10 +5,9 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstanceValue, isPresent } from "./instances.js";
-import { floatConstant, numberOf } from "./numbers.js";
+import { floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { boxed, isMissing, isOptional, isOptionalValue, mapped, nothing, unboxed } from "./optionals.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
-import { rangeOf } from "./numbers.js";
 import {
   canBeKey,
   EXTERNREF,

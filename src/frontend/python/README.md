@@ -375,8 +375,10 @@ Not supported yet: objects in fields, in generators, in lists with a declared ty
 functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
 two underscores in front, `hash`, the linear backend.
 
-The module's own code and functions with all their types keep the bound of `int`. In a version of a function, what operators, `int()` and `round()` give can have any length, but not what `range()` counts or
-`math.floor()` gives: beyond the bound they raise `OverflowError`.
+The module's own code and functions with all their types keep the bound of `int`. In a version of a function, what
+operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables and the lists that nobody
+declared. Bounded are fields, what `range()` counts, `math.floor()` and the arguments of the library's other functions:
+beyond the bound they raise `OverflowError`.
 
 Where it differs from CPython:
 

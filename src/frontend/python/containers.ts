@@ -13,7 +13,7 @@ import { isListValue, itemAt, setItemAt } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
-import { shortInteger } from "./objects/integers.js";
+import { clampedInteger, shortInteger } from "./objects/integers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { adapted, eachArm, isAny, isUnionValue } from "./unions.js";
 import { truth as truthOfObject, unpacked as partsOfObject } from "./objects/operations.js";
@@ -119,7 +119,7 @@ export function sliced(
   at: Node,
 ): PythonValue {
   const [start = intConstant(body, 0), given] = bounds.map(
-    (bound) => bound && shortInteger(body, adapted(body, bound, "int")),
+    (bound) => bound && clampedInteger(body, adapted(body, bound, "int"), at),
   );
   if (hasAny(of)) return askAny(body, "_part", [of, start, given ?? intConstant(body, MAX_INT)], at);
   if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);

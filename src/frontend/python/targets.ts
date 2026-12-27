@@ -11,7 +11,7 @@ import { typedOr } from "./objects/fallback.js";
 import { shortInteger } from "./objects/integers.js";
 import { item, setItem, unpacked as partsOfObject } from "./objects/operations.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
-import { isList, OBJECT, type ValueType } from "./types.js";
+import { isList, OBJECT, shortType, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
 
 /** A target whose parts are evaluated. */
@@ -44,7 +44,7 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
           read: () => body.value(target),
           write: (value) => {
             const { initialization, self } = own;
-            if (!initialization.type.knows(name)) initialization.type.defineField(name, value.type, target);
+            if (!initialization.type.knows(name)) initialization.type.defineField(name, shortType(value.type), target);
             storeField(body, self, name, value, target);
             body.bind(initialization.keyOf(name));
           },

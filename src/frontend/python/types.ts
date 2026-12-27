@@ -100,12 +100,18 @@ class IntegerType extends ReferenceType {
   readonly irType = F64;
   readonly key = "integer";
 
+  /** Python has one type for all integers. */
   override toString(): string {
-    return this.key;
+    return "int";
   }
 }
 
 export const INTEGER = new IntegerType();
+
+/** Whether values of `type` are Python's `int`, short or not. */
+export const isInt = (type: ValueType): boolean => type === "int" || type === INTEGER;
+/** The type where nothing can hold a reference to an object: an integer has to be a short one there. */
+export const shortType = (type: ValueType): ValueType => (type === INTEGER ? "int" : type);
 
 /** Whether a value of `type` can be a reference to one of CPython's objects, which these count. */
 export const isCounted = (type: unknown): boolean => type === OBJECT || type === INTEGER;

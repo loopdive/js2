@@ -136,9 +136,9 @@ export class PythonBody {
 
   /**
    * Whether the code here is that of a function with a parameter without a type. Its author says nothing about how large
-   * integers get, so one that can be too long for a number is an object.
+   * integers get, so one that can be too long for a number is an `INTEGER`.
    */
-  get isUntyped(): boolean {
+  get hasLongIntegers(): boolean {
     return this.owner?.definition.parameters.some(({ annotation }) => !annotation) ?? false;
   }
 
