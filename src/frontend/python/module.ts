@@ -10,7 +10,7 @@ import type { IteratorType } from "./iterators.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
 import { isOwnCode, TYPING } from "./library.js";
-import { assignedNames, returnsValue } from "./names.js";
+import { assignedNames, hasAnnotation, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
 import { isObjectType } from "./objects/names.js";
 import type { ObjectRuntime } from "./objects/runtime.js";
@@ -164,6 +164,7 @@ export class PythonModule {
     readonly name: string,
   ) {
     this.knowsAny = isOwnCode(name);
+    this.isPlain = origin === "program" && !hasAnnotation(statements);
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     this.assigned = new Set(assignedNames(statements).locals);
@@ -181,6 +182,8 @@ export class PythonModule {
   }
 
   private changed: ReadonlySet<string> | undefined;
+  /** The program declares no type here. */
+  readonly isPlain: boolean;
   /** Whether `Any` is the type of `typing` here. */
   knowsAny: boolean;
 

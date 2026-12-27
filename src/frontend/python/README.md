@@ -393,7 +393,8 @@ Not supported yet: objects in generators, in lists with a declared type and as a
 functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
 two underscores in front, `hash`, the linear backend.
 
-The module's own code and functions with all their types keep the bound of `int`. In a version of a function, and in a class without any annotation, what
+Functions with all their types keep the bound of `int`, and so does the code outside of functions if the program declares a type anywhere
+([#10207](../../../plan/issues/10207-python-top-level-integers.md)). Elsewhere, so in a version of a function and in a class or a program without any annotation, what
 operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables that nobody declared and what
 containers and fields without a declared type hold. Bounded are what `range()` counts, `math.floor()` and the arguments of the library's other functions:
 beyond the bound they raise `OverflowError`.

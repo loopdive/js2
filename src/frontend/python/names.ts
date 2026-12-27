@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names that statements assign, by the text alone: once for each place that does. */
-import type { Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
+import type { Annotation, Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
 
 export interface AssignedNames {
   /** Those of `global` statements. */
@@ -85,6 +85,13 @@ export function raisesStop(code: unknown): boolean {
   if (kind === "name" && name === "StopIteration") return true;
   if (kind === "call" && callee!.kind === "name" && callee!.name === "next") return true;
   return Object.values(code).some(raisesStop);
+}
+
+/** Whether the code declares a type anywhere. */
+export function hasAnnotation(code: unknown): boolean {
+  if (typeof code !== "object" || code === null) return false;
+  const { annotation, returns } = code as { annotation?: Annotation; returns?: Annotation };
+  return !!annotation || !!returns || Object.values(code).some(hasAnnotation);
 }
 
 /** Whether a function with this body can return more than None. */
