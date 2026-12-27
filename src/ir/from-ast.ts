@@ -87,6 +87,7 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
+import { asProvenNumber } from "./functions/stores-into-proven.js";
 import { immutableReference, refuseFunctionTextAddition } from "./lowering/immutable-binding.js";
 import {
   lowerLiteralDynamicCodeSite,
@@ -135,7 +136,13 @@ import {
   type OperandFamily,
   type PrimitiveProof,
 } from "./analysis/operand-admissibility.js"; // (#7144)
-import { type CarrierLeaves, mayYieldCarrier, producesCarrier } from "./analysis/carrier-expression.js";
+import {
+  type CarrierLeaves,
+  mayYieldCarrier,
+  producesCarrier,
+  handedOnOperands,
+} from "./analysis/carrier-expression.js";
+import { mayStandForUndefined } from "./dynamic/undefined-operand.js";
 import { IR_CLOSURE_UNDEFINED } from "./core/closure-invocation-callables.js";
 import { fixedClosureParameters, lowerSourceClosureInvocation } from "./functions/source-closure-invocation.js";
 import { exactGlobalEvalStatement } from "../eval-call-shape.js";
@@ -3637,6 +3644,12 @@ function bindLocalName(
 function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
   const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
   const home = cx.moduleBindings?.get(name);
+  const content = cx.resolver?.sealedSites?.localStorage(d);
+  if (!home && !content && cx.resolver?.localHoldsLateNumbers?.(d)) {
+    // No read finds this zero.
+    bindLocalName(d, name, cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64), false, cx);
+    return;
+  }
   const isDynamicLet =
     isLexical &&
     !isConst &&
@@ -3671,7 +3684,6 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
   }
   const place = (initialize: () => void): void =>
     isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize();
-  const content = cx.resolver?.sealedSites?.localStorage(d);
   if (content) cx.scope.set(name, declareEmptyLocal(cx.builder, name, content, place));
   else bindUndefinedDynamicSlot(name, place, cx);
 }
@@ -11870,7 +11882,8 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   if (ts.isIdentifier(value) && classifyIdentifierRead(value, cx).kind === "unresolvable-read")
     return lowerExpr(rhs, cx, irDynamic());
   const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
-  return storeIdentifierWrite(id, target, { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) }, cx);
+  const lower = (type: IrType): IrValueId => asProvenNumber(id, lowerExpr(rhs, cx, type), type, cx);
+  return storeIdentifierWrite(id, target, { source: rhs, lower }, cx);
 }
 
 /**
@@ -12266,7 +12279,7 @@ function lowerCompoundAssignment(
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
   const lhs = read();
-  const rhsValue = lowerForToNumber(rhs, logicalType, cx);
+  const rhsValue = asProvenNumber(id, lowerForToNumber(rhs, logicalType, cx), logicalType, cx);
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
@@ -12275,12 +12288,10 @@ function lowerCompoundAssignment(
     rhsFamily === "boolean" &&
     mayBeElementRead(rhs, additiveLaneOf(cx).leafReadsElement);
   if (addsMissing || !compoundWriteAdmissible(compoundOp, slotFamily, rhsFamily, toNumber)) {
-    // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an
-    // externref value yielded by a generator in `s += v`) is a typed refusal,
-    // not a producer contradiction, so legacy compiles it.
-    throw new IrUnsupportedError(
+    // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an externref value yielded by a generator in
+    // `s += v`) is a typed refusal.
+    demoteToLegacy(
       "compound-assign-unsupported",
-      "build",
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
     );
   }
@@ -13079,6 +13090,9 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
   // (#8941) `(a < b) as any`: the value is the expression's own, and the selector judges it by that.
   const uncast = skipOuterExpressions(node);
   if (uncast !== node) return proveAdditiveOperand(uncast, cx);
+  const handedOn = handedOnOperands(node);
+  if (handedOn.length > 0 && handedOn.every((operand) => proveAdditiveOperand(operand, cx) === "number"))
+    return "number";
   if (operatorAnswersNumber(cx, node)) return "number";
   // #4177 — the checker says `any` for an unannotated param or a call of an unannotated function, where SELECTION may
   // have claimed this one off the fixpoint's lattice facts. The proof has to consume the SAME facts (soundness: there).
@@ -14299,23 +14313,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
     const probe = cx.builder.emitIntrinsic("js.extern.is_undefined", [cx.builder.emitCoerceToExternref(v)]);
     return isStrictNeq ? cx.builder.emitUnary("i32.eqz", probe, IR_BOOL) : probe;
   }
-  // Never-undefined representations: fold — but ONLY when the operand's TS
-  // static type proves the VALUE cannot be `undefined`. The Wasm-level rep
-  // alone is not enough: the IR erases `void x` (static type `undefined`)
-  // into an f64 NaN, so a rep-based fold would answer `void x === undefined`
-  // with false where JS says true (caught by
-  // tests/equivalence/logical-conditional-identity.test.ts). Types that
-  // include undefined/void/any/unknown demote to legacy, which tracks
-  // undefined-ness through its own lowering.
-  const staticTypeMayBeUndefined = (): boolean => {
-    if (cx.resolver?.sealedSites?.primitiveOf(other)) return false; // (#9045) the facts of the whole program prove it
-    if (!cx.checker) return true; // no checker — cannot prove; demote
-    const tsType = cx.checker.getTypeAtLocation(other);
-    const UNDEF_LIKE = ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Any | ts.TypeFlags.Unknown;
-    if (tsType.flags & UNDEF_LIKE) return true;
-    if (tsType.isUnion() && tsType.types.some((m) => (m.flags & UNDEF_LIKE) !== 0)) return true;
-    return false;
-  };
+  // A value of these kinds is never `undefined`: the comparison folds, but only where the operand cannot stand for it.
   const neverUndefinedRep =
     (tv !== null && (tv.kind === "f64" || tv.kind === "i32" || tv.kind === "ref" || tv.kind === "ref_null")) ||
     t.kind === "class" ||
@@ -14325,7 +14323,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   if (
     undefinedCompareOperandAdmissible(irOperandFamily(t, other)) &&
     neverUndefinedRep &&
-    !staticTypeMayBeUndefined()
+    !mayStandForUndefined(other, cx)
   ) {
     return cx.builder.emitConst({ kind: "bool", value: isStrictNeq }, IR_BOOL);
   }
