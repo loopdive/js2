@@ -309,8 +309,9 @@ describe("fixed full execution witness contract", () => {
       "class",
       "closure",
       "loop",
+      "text",
     ]);
-    expect(CORE_NODE_EXECUTION_PROGRAMS.map((row) => row.expected)).toEqual([85, 42, 42, 42, 42, 18]);
+    expect(CORE_NODE_EXECUTION_PROGRAMS.map((row) => row.expected)).toEqual([85, 42, 42, 42, 42, 18, 42]);
   });
 
   it.each([0, 9, 11, 13])("rejects a changed denominator of %i", (denominator) => {

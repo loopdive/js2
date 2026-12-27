@@ -96,6 +96,7 @@ export interface TypeReservation extends Reservation<"type", TypeDef> {
 }
 /** Only this explicit marker may name the type being reserved. */
 export interface SelfReferentialStructDefinition {
+  readonly role?: "js-object";
   readonly name: string;
   readonly fields: readonly (Pick<FieldDef, "name" | "mutable"> & {
     readonly type:
@@ -622,7 +623,8 @@ export class PhysicalModuleReservations {
     let resolved: StructTypeDef;
     this.#checkingSelfDefinition = true;
     try {
-      const input = this.#selfDataRecord(definition, ["name", "fields"]);
+      const input = this.#selfDataRecord(definition, ["name", "fields", "role"]);
+      if (Object.hasOwn(input, "role") && input.role !== "js-object") this.#fail("invalid self struct role");
       if (typeof input.name !== "string" || !Array.isArray(input.fields)) this.#fail("invalid self struct");
       const fields = input.fields;
       const fieldCount = Object.getOwnPropertyDescriptor(fields, "length")?.value;
@@ -663,6 +665,7 @@ export class PhysicalModuleReservations {
       resolved = {
         kind: "struct",
         name: input.name,
+        ...(input.role === "js-object" && { role: input.role }),
         fields: resolvedFields,
         ...(extensible ? { superTypeIdx: -1, final: false } : {}),
       };
@@ -1014,6 +1017,15 @@ export class PhysicalModuleReservations {
     if (!this.#held.settles(token, definition)) return false;
     Object.assign(token.object, definition);
     return true;
+  }
+
+  /**
+   * Whether the library this module started with carries `token`, whose definition follows from the compiler and from
+   * other resources of the library alone. It is filled then, and has no body here.
+   */
+  fillsFromLibrary(token: FunctionReservation): boolean {
+    this.#requireFunctionFill(token);
+    return this.#held?.settlesUnmade(token) ?? false;
   }
 
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
