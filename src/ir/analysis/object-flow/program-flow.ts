@@ -119,12 +119,13 @@ export class ProgramFlow implements Machine {
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
+    refine: (node: ts.Node, value: Known) => Known,
     private readonly isScript: boolean,
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
     this.at = source;
-    this.outside = new Outside(this, source);
+    this.outside = new Outside(this, source, refine);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
 

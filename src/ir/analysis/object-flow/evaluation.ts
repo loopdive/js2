@@ -103,7 +103,7 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
-    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -474,7 +474,7 @@ export class Evaluation {
 
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
     // All symbols are one key, so that another can be there than the one that is read.
-    const absent = this.flow.audit && keys.includes(SYMBOL) ? UNDEFINED : NONE;
+    const absent = keys.includes(SYMBOL) ? UNDEFINED : NONE;
     return join(absent, ...keys.map((key) => this.flow.read(of, key, at, self)));
   }
 
