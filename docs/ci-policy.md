@@ -850,8 +850,9 @@ The sweep now merges a ready PR with the queued ones that share a file with it, 
 leaves it out while one conflicts: `skip (conflicts-with-queued:#9405 (shared: …))`.
 It writes a comment on the PR, once per head, also for a conflict with `main`.
 
-**What to do:** merge the PR named there into your branch at once and push. Your PR is
-then queued right behind it and lands in the same round.
+**What to do:** wait until the PR named there has landed, then merge `main` once and
+push. Do not merge the other PR itself: GitHub merges from one common ancestor, and a
+PR with two of them can stay conflicting there while git merges it cleanly (#9907).
 
 ### The labels `priority` and `queue-check` (#9498)
 
