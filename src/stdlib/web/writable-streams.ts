@@ -59,8 +59,17 @@ class Outcome {
   }
 }
 
-/** What a function of the program answers, as a promise of its own: a promise it answers settles that one later. */
+/** What a function of the program answers, as a promise of its own, which settles later than a promise it answers. */
 const answered = (run: () => unknown): Promise<unknown> => new Promise((resolve) => resolve(run()));
+
+/** The same without a promise of its own. Node does so for each chunk: the order of what follows can be seen. */
+function answeredAtOnce(run: () => unknown): Promise<unknown> {
+  try {
+    return Promise.resolve(run());
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
 
 /** The functions of `sink` as they are now, called on it. */
 function sinkOf(sink: Sink): Sink {
@@ -261,7 +270,7 @@ class Outlet {
 
   private writeToSink(chunk: unknown): void {
     const write = (this.currentWrite = this.writes.shift()!);
-    answered(() => this.sink.write?.(chunk, this.controller)).then(
+    answeredAtOnce(() => this.sink.write?.(chunk, this.controller)).then(
       () => {
         this.currentWrite = undefined;
         write.resolve();

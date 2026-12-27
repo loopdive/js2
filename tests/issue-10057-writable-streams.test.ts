@@ -64,7 +64,7 @@ it("treats arguments and the end of a stream like Node", () =>
     sizes: `const log = []; const make = (sink) => new WritableStream(sink, { size() { log.push("size"); return 1; } }).getWriter();
         const closed = make({}); await closed.ready; await closed.close(); await errorOf(() => closed.write(1));
         let inner; const failed = make({ start(controller) { inner = controller; } }); inner.error(new Error("e")); await errorOf(() => failed.write(1));
-        const aborted = make({}); await aborted.abort(); await errorOf(() => aborted.write(1));
+        const aborted = make({}); await aborted.abort(new Error("a")); await errorOf(() => aborted.write(1));
         const broken = make({ write() { throw new Error("w"); } }); await errorOf(() => broken.write(1)); await errorOf(() => broken.write(2)); return log;`,
     fractions: `const writer = new WritableStream({}, { highWaterMark: 0, size: (chunk) => chunk }).getWriter(); await Promise.all([writer.write(0.7), writer.write(0.1)]); return writer.desiredSize;`,
     order: `const log = []; const turns = (async () => { for (let turn = 0; turn < 12; turn++) { log.push(turn); await null; } })();

@@ -10,6 +10,7 @@ import { compileApart } from "./helpers/child-compile.js";
 /** What the expression `answer` is in the program `source`, compiled with the defaults. */
 async function answerIn(source: string, answer: string): Promise<string> {
   const text = `const text = String(${answer});
+    /** @param {number} index @returns {number} */
     export const charAt = (index) => index < text.length ? text.charCodeAt(index) : 0;`;
   const result = await compileApart(`${source}\n${text}`, { fileName: "bundle.js", prefer: "quick-build" });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
