@@ -2,6 +2,7 @@
 /** The functions and variables of a C program and of the library it uses, each of which is made when it is asked for. */
 import type { NumberKind } from "../../ir/core/machine-operators.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
+import { WEBGPU_KERNEL_HOST } from "../../shared/contracts/webgpu-kernels-abi.js";
 import { AddressedModule, type DataSegment, type ModuleHome } from "../addressed-module.js";
 import type { ProgramInput } from "../program-input.js";
 import { refuse } from "./diagnostics.js";
@@ -11,8 +12,11 @@ import { StaticData } from "./static-data.js";
 import type { FunctionDefinition, Node, TranslationUnit, Variable } from "./syntax.js";
 import { type FunctionType, isScalar, kindOf } from "./types.js";
 
-/** What the names of the functions begin with that the host of the program provides. */
-const HOST = "__wasi_";
+/** What the names of the functions begin with that the host of the program provides, and where it does. */
+const HOSTS = [
+  { prefix: "__wasi_", from: "wasi_snapshot_preview1" },
+  { prefix: "__webgpu_", from: WEBGPU_KERNEL_HOST },
+];
 /** The library's function that a program begins with. */
 const START = "__start";
 
@@ -61,7 +65,8 @@ export class CModule extends AddressedModule {
     const { definition } = found;
     let callable = this.callables.get(definition);
     if (!callable) {
-      const ref = name.startsWith(HOST) ? this.host(definition) : this.placed(found, at);
+      const host = HOSTS.find(({ prefix }) => name.startsWith(prefix));
+      const ref = host ? this.host(definition, host) : this.placed(found, at);
       callable = { type: definition.type, ref };
       this.callables.set(definition, callable);
     }
@@ -109,13 +114,17 @@ export class CModule extends AddressedModule {
     );
   }
 
-  private host(definition: FunctionDefinition): IrFuncRef {
+  private host(definition: FunctionDefinition, { prefix, from }: (typeof HOSTS)[number]): IrFuncRef {
     const { name, type, position } = definition;
     const parameters = type.parameters.map((parameter) => {
       if (!isScalar(parameter)) refuse("a function of the host takes numbers only", definition);
       return kindOf(parameter);
     });
-    return this.placeHost(name.slice(HOST.length), name, { parameters, result: resultOf(type) }, position);
+    return this.placeHost(
+      { host: name.slice(prefix.length), name, from },
+      { parameters, result: resultOf(type) },
+      position,
+    );
   }
 }
 

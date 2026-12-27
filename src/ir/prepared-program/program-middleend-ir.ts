@@ -9,11 +9,14 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
+import { describeCalls } from "../passes/describe-calls.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
+import { scalarizeInstances } from "../passes/scalar-instances.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
+import { hasProgramAccessors } from "../program/program-accessors.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
@@ -109,6 +112,11 @@ export function optimizePreparedIrProgramIr(
       allocations,
       controls,
     );
+  /** An instance in a field of another one is local once that one is gone. */
+  const withoutLocalInstances = (fn: IrFunction): IrFunction => {
+    const scalar = scalarizeInstances(fn, allocations);
+    return scalar === fn ? fn : withoutLocalInstances(hygiene(scalar));
+  };
   const exported = new Set<string>(
     (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
   );
@@ -131,7 +139,8 @@ export function optimizePreparedIrProgramIr(
     {
       ...inlined,
       functions: (expanded?.functions ?? inlined.functions).map((fn, index) => {
-        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
+        const plain = withoutLocalInstances(fn);
+        const whole = plain === hygienic[index] ? plain : withoutBoxes(plain, joinsInSlots);
         const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validateStep(next);
       }),
@@ -153,7 +162,13 @@ export function optimizePreparedIrProgramIr(
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
   for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) derived.add(record);
-  const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
+  const described = standalone
+    ? describeCalls(guessed.functions, {
+        hasAllClosures: !input.wholeRuntime,
+        hasAccessors: input.wholeRuntime || hasProgramAccessors(guessed.functions),
+      })
+    : guessed.functions;
+  const tagged = withCheckedUnions({ ...inlined, functions: described });
   const planned =
     standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions;
   const folded = planned.map((fn) =>

@@ -306,9 +306,11 @@ export function pageLibrary(names: PageNames): string {
   const prototype = accessors(members) + when("subclasses", SUBCLASSES.define);
   const symbols = when("tags", symbolGetter("toStringTag")) + when("iterators", ITERATORS.member);
   const hasPrototypes = isExtended || parts.has("prototypes");
+  const sendsOwner = hasPrototypes && parts.has("names");
+  const owner = sendsOwner ? ", owner" : "";
   const memberSetup = [when("classes", INSTANCES.member), when("statics", STATICS.member)].join("");
   const helpers = [
-    hasPrototypes ? PROTOTYPES.helper : "",
+    hasPrototypes ? PROTOTYPES.helper(parts.has("names")) : "",
     when("classes", INSTANCES.helper),
     when("statics", STATICS.helper(statics)),
     when("subclasses", SUBCLASSES.helper(memberSetup)),
@@ -324,11 +326,11 @@ const objects = [];
 const functions = [];
 const numbers = new Map();
 
-function run(operation, object, name, args) {
+function run(operation, object, name, args${owner}) {
 ${when("listeners", LISTENERS.options)}${members.has("forEach") ? BOUND_CALLBACK : ""}  const id = object.${B}id;
   // Each caller supplies its private rest array. Byte views keep their identity for copy-back.
   for (let index = 0; index < args.length; index++) args[index] = toPage(args[index]);
-  const value = exchange(operation, id, name, args);
+  const value = exchange(operation, id, name, args${owner});
 ${when("bytes", BYTES.written)}  return fromPage(value);
 }
 
@@ -439,9 +441,9 @@ function askOne(operation, object, name, value) {
   return fromPage(finishRequest(${SEND}));
 }
 
-function exchange(operation, object, name, values) {
+function exchange(operation, object, name, values${owner}) {
   const count = values.length;
-  if (count <= 2) {
+  if (count <= 2${sendsOwner ? " && owner === undefined" : ""}) {
     const head = shortHeader(operation, object, name);
     if (head) {
       const a = count ? shortValue(values[0]) : 0;
@@ -449,16 +451,16 @@ function exchange(operation, object, name, values) {
       if ((!count || a) && (count !== 2 || b)) return finishRequest(head - ${SHORT.slot} * a - b);
     }
   }
-  beginRequest(operation, object, name);
+  beginRequest(operation, object, name${owner});
   for (let index = 0; index < count; index++) write(values[index]);
   return finishRequest(${SEND});
 }
 
-function beginRequest(operation, object, name) {
+function beginRequest(operation, object, name${owner}) {
   if (object === undefined) throw new TypeError("Illegal invocation");
   newTexts = undefined;
   shortRequests = ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply)) === ${SHORT.start};
-  writeText(name);
+${sendsOwner ? `  if (owner !== undefined) writeHead(${TAG.method}, owner);\n` : ""}  writeText(name);
 }
 
 /** Send the request and read the value of its reply, or throw it. */
