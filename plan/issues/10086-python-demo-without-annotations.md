@@ -41,5 +41,5 @@ off. js2 and Waspy in one run of the script: 1.4 and 3.4 kB with gzip, first res
 8.14 and 10.7 µs. The start times are about level: another run had 1.10 and 1.09 ms. Regular Python takes 171 µs a
 round; a run during a slow stretch of the machine gave 269, so that one is not on the page.
 
-Tests: `tests/issue-10063-python-inferred-types.test.ts` compares the bytes of the annotated and the plain file,
+Tests: `tests/issue-10063-python-without-annotations.test.ts` compares the bytes of the annotated and the plain file,
 `tests/issue-9518-python-import-page.test.ts` checks the page's builds.
