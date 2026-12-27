@@ -18,6 +18,17 @@ export const sourcePanes = (sources) =>
     ),
   );
 
+/** Buttons of which one is pressed. `choose` gets its item. */
+export function choice(items, label, choose) {
+  const buttons = items.map((item) => element("button", { type: "button", textContent: label(item) }));
+  const press = (index) => {
+    buttons.forEach((button, each) => button.setAttribute("aria-pressed", each === index));
+    choose(items[index]);
+  };
+  buttons.forEach((button, index) => button.addEventListener("click", () => press(index)));
+  return { buttons, press };
+}
+
 const heading = ({ title, about }, scope) =>
   element("th", { scope }, title, ...(about ? [element("span", { textContent: about })] : []));
 
