@@ -70,6 +70,9 @@ tag whose region implies another script, the time that `\p{RGI_Emoji}` takes und
 each (`completionRecord`, `unlabelled`). A crash of the compiler that the list of the runtimes page showed is fixed too: a
 function in the block of a `with` beside another function.
 
+A test of this change showed an older mistake: `structuredClone` copied a buffer with `slice`, which runs the program's
+`constructor` and could call itself without end. It copies the bytes now.
+
 What stays:
 
 - A function whose parameters read `arguments` and whose body has `{ function arguments() {} }` keeps the arguments
