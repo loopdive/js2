@@ -27,6 +27,7 @@ import {
 } from "./native-regexp-own-protocol.js";
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
+import { RAISED_ERROR_ROW } from "./native-raised-error-row.js";
 import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import {
@@ -284,7 +285,7 @@ function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependen
   };
 }
 /** The externref of a realm string literal. */
-function literalKey(tx: PhysicalModuleReservations, { kernel }: NativeSourceObjectDependencies) {
+export function literalKey(tx: PhysicalModuleReservations, { kernel }: NativeSourceObjectDependencies) {
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
   return (text: string): NeutralInstr[] => [
     ...nativeStringLiteralInstrs(tx, strings, text),
@@ -994,6 +995,7 @@ const ROWS = {
   ...BUFFER_ROWS,
   // (#7354 G1) Only a realm that holds the Error family has its error creation, and only it serves the contract.
   "js.object.create-error": { binds: ({ kernel }) => kernel.errorCreate! },
+  "js.object.create-raised-error": RAISED_ERROR_ROW,
   "js.object.error-to-string": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     literals: [": "],
