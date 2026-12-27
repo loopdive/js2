@@ -19,17 +19,15 @@ import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { arrayTypes } from "../dynamic/source-number-vectors.js";
+import { typedArrayVectors } from "../dynamic/typed-array-vectors.js";
 import { type IrClassShape, irDynamic, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
-import { callsInSight } from "../functions/calls-in-sight.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { isFunctionPlace } from "../functions/function-places.js";
-import { typedArraysOfCalls } from "../functions/proven-types.js";
 import { planSourceGoal } from "../functions/this-binding.js";
-import type { TypedArrayFlow } from "../functions/typed-array-flow.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -120,9 +118,10 @@ export function wholeProgram(
 }
 
 /**
- * What is known of the objects that the program's constructors make; empty where it has none. `sourceFiles` stand in
- * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
- * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
+ * What is known of the objects that the program's constructors make and of its arrays; empty where it has neither.
+ * `sourceFiles` stand in the order in which they run. (#9165) Several are analysed together, where the imports between
+ * them say all that each gets of the others. A library and a program on one (#8635) have none: the analysis would take the
+ * one for all of the program.
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
@@ -142,12 +141,7 @@ export function programObjectFacts(
     keepsStringMethods: known.types.flow.builtIns.keepsMethods("String.prototype"),
   };
   if (!known.hasLayouts) return uses;
-  // `provenTypes` asked the same with an older checker. Where the two disagree, `source-number-buffers.ts` takes the struct.
-  let typedArrays: TypedArrayFlow | undefined;
-  const isVector = (allocation: ts.NewExpression): boolean => {
-    typedArrays ??= typedArraysOfCalls(checker, sourceFiles, callsInSight(checker, sourceFiles, program.entry));
-    return typedArrays.groupOf(allocation) !== undefined;
-  };
+  const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
   const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody);
   if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
@@ -197,7 +191,7 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts, unitOf);
+  const shapes = sealedShapes(facts, unitOf, identity.inventory.allUnits[0]!.id);
   const arrayType = arrayTypes(numberVectors);
   const numbersAt = (place: ts.Node | undefined): IrType | undefined =>
     place && isFunctionPlace(place) ? arrayType(place) : undefined;
