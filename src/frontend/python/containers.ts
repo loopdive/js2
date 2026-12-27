@@ -9,9 +9,11 @@ import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { floatConstant, rangeOf } from "./numbers.js";
+import { boxed } from "./objects/conversions.js";
+import { item, setItem, size, truth as objectTruth } from "./objects/operations.js";
 import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
-import { sharedStorage, F64, I32, isList, type ListType } from "./types.js";
+import { sharedStorage, F64, I32, isList, type ListType, OBJECT } from "./types.js";
 
 const isListValue = (value: PythonValue): value is ListValue => isList(value.type);
 
@@ -31,6 +33,7 @@ function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
 }
 
 export function lengthOf(body: PythonBody, value: PythonValue, at: Node): PythonValue {
+  if (value.type === OBJECT) return size(body, value);
   const id = length(body, value) ?? refuse(`a value of type ${value.type} has no length`, at);
   return {
     type: "int",
@@ -73,6 +76,9 @@ export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): 
 }
 
 export function indexed(body: PythonBody, of: PythonValue, index: PythonValue, at: Node): PythonValue {
+  const hasElements = isList(of.type) || of.type === "str";
+  if (body.objects && !(hasElements && index.type === "int"))
+    return item(body, boxed(body, of, at), boxed(body, index, at));
   return elementAt(body, of, position(body, of, index, `_${isList(of.type) ? "list" : "string"}_index_error`, at));
 }
 
@@ -83,6 +89,10 @@ export function storeElement(
   value: PythonValue,
   at: Node,
 ): void {
+  if (body.objects && !(isList(of.type) && of.type.element === value.type && index.type === "int")) {
+    setItem(body, boxed(body, of, at), boxed(body, index, at), boxed(body, value, at));
+    return;
+  }
   if (!isList(of.type)) refuse(`a value of type ${of.type} has no elements to assign`, at);
   const { element } = of.type;
   if (element !== value.type) refuse(`a ${of.type} cannot hold a value of type ${value.type}`, at);
@@ -127,6 +137,12 @@ const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
   },
 };
 
+/** Whether a list that keeps its type can do that. */
+export function isListMethod({ type }: PythonValue, name: string, args: readonly PythonValue[]): boolean {
+  if (!isList(type)) return false;
+  return name === "append" ? args.length === 1 && args[0]!.type === type.element : name === "pop" && !args.length;
+}
+
 export function callListMethod(
   body: PythonBody,
   object: PythonValue,
@@ -142,7 +158,7 @@ export function callListMethod(
 export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonValue {
   const { builder } = body;
   const [first, ...rest] = texts;
-  if (first === undefined) return { type: "str", id: builder.emitStringConst("") };
+  if (first === undefined) return { type: "str", id: builder.emitStringConst(""), literal: "" };
   return {
     type: "str",
     id: rest.reduce((text, next) => builder.emitStringConcat(text, next), first),
@@ -151,6 +167,7 @@ export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonVal
 
 export function truth(body: PythonBody, value: PythonValue): IrValueId {
   if (value.type === "bool") return value.id;
+  if (value.type === OBJECT) return objectTruth(body, value);
   const { builder } = body;
   if (isInstanceValue(value)) return isNotNone(body, value);
   const size = length(body, value);

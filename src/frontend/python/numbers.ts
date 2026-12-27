@@ -48,9 +48,18 @@ function spanning(values: readonly number[]): IntRange {
   return { min: Math.min(...values), max: Math.max(...values) };
 }
 
+const isWithin = ({ min, max }: IntRange): boolean => min >= -MAX_INT && max <= MAX_INT;
+
+/** Between which integers the exact results lie. */
+const RESULTS = {
+  "+": (a: IntRange, b: IntRange) => ({ min: a.min + b.min, max: a.max + b.max }),
+  "-": (a: IntRange, b: IntRange) => ({ min: a.min - b.max, max: a.max - b.min }),
+  "*": (a: IntRange, b: IntRange) => spanning([a.min * b.min, a.min * b.max, a.max * b.min, a.max * b.max]),
+} as const;
+
 /** The integer `id`, an exact or beyond ±`MAX_INT` rounded result within `range`. */
 export function checkedInt(body: PythonBody, id: IrValueId, range: IntRange): PythonValue {
-  if (range.min >= -MAX_INT && range.max <= MAX_INT) return { type: "int", id, range };
+  if (isWithin(range)) return { type: "int", id, range };
   const { builder } = body;
   const size = builder.emitUnary("f64.abs", id, F64);
   body.failIf(builder.emitBinary("f64.gt", size, floatConstant(body, MAX_INT), irBool()), "_overflow");
@@ -111,20 +120,40 @@ export function calculated(
   }
 }
 
+/**
+ * Whether `calculated` takes the operation. `isExact`: not if an integer can come out that is beyond ±`MAX_INT`, else
+ * not if that is sure.
+ */
+export function isCalculable(
+  operator: ArithmeticOperator,
+  left: PythonValue,
+  right: PythonValue,
+  isExact: boolean,
+): boolean {
+  const isFloat = left.type === "float" || right.type === "float";
+  const [a, b] = [rangeOf(left), rangeOf(right)];
+  if (operator === "**") {
+    if (isFloat || b.min !== b.max || !covers({ min: 0, max: MAX_EXPONENT }, b.min)) return false;
+    const base = Math.max(-a.min, a.max);
+    return isExact || a.min === a.max ? base ** b.min <= MAX_INT : true;
+  }
+  if (isFloat || !(operator === "+" || operator === "-" || operator === "*")) return true;
+  const result = RESULTS[operator](a, b);
+  return isExact ? isWithin(result) : result.min <= MAX_INT && result.max >= -MAX_INT;
+}
+
 const BINARY = { "+": "f64.add", "-": "f64.sub", "*": "f64.mul" } as const;
 
 type IntOperation = (body: PythonBody, left: PythonValue, right: PythonValue) => PythonValue;
 
 const INT_OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "**" | "@">, IntOperation>> = {
   "+": (body, left, right) => {
-    const [a, b] = [rangeOf(left), rangeOf(right)];
     const id = body.builder.emitBinary("f64.add", left.id, right.id, F64);
-    return checkedInt(body, id, { min: a.min + b.min, max: a.max + b.max });
+    return checkedInt(body, id, RESULTS["+"](rangeOf(left), rangeOf(right)));
   },
   "-": (body, left, right) => {
-    const [a, b] = [rangeOf(left), rangeOf(right)];
     const id = body.builder.emitBinary("f64.sub", left.id, right.id, F64);
-    return checkedInt(body, id, { min: a.min - b.max, max: a.max - b.min });
+    return checkedInt(body, id, RESULTS["-"](rangeOf(left), rangeOf(right)));
   },
   "*": product,
   "/": (body, left, right) => quotient(body, left, right, "_division_by_zero"),
@@ -175,8 +204,7 @@ function product(body: PythonBody, left: PythonValue, right: PythonValue): Pytho
   const [a, b] = [rangeOf(left), rangeOf(right)];
   const id = body.builder.emitBinary("f64.mul", left.id, right.id, F64);
   const negativeZero = (covers(a, 0) && b.min < 0) || (covers(b, 0) && a.min < 0);
-  const range = spanning([a.min * b.min, a.min * b.max, a.max * b.min, a.max * b.max]);
-  return checkedInt(body, negativeZero ? withoutNegativeZero(body, id) : id, range);
+  return checkedInt(body, negativeZero ? withoutNegativeZero(body, id) : id, RESULTS["*"](a, b));
 }
 
 const withoutNegativeZero = (body: PythonBody, id: IrValueId): IrValueId =>

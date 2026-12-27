@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names that statements assign, by the text alone: once for each place that does. */
 import type { Expression, Statement } from "./syntax.js";
-import { nameOf } from "./typed-subset.js";
 
 export interface AssignedNames {
   /** Those of `global` statements. */
@@ -14,11 +13,25 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
   const locals: string[] = [];
   eachStatement(statements, (statement) => {
     if (statement.kind === "global") globals.push(...statement.names);
-    else if (statement.kind === "for") locals.push(nameOf(statement.target));
-    else if ((statement.kind === "assign" || statement.kind === "augmented") && statement.target.kind === "name")
-      locals.push(statement.target.name);
+    else if (statement.kind === "for") locals.push(...namesIn(statement.target));
+    else if (statement.kind === "assign" || statement.kind === "augmented") locals.push(...namesIn(statement.target));
   });
   return { globals, locals };
+}
+
+/** The variables among the targets of an assignment. */
+function namesIn(target: Expression): string[] {
+  if (target.kind === "name") return [target.name];
+  return target.kind === "tuple" || target.kind === "list" ? target.elements.flatMap(namesIn) : [];
+}
+
+/** Whether a function with this body can return more than None. */
+export function returnsValue(body: readonly Statement[]): boolean {
+  let found = false;
+  eachStatement(body, (statement) => {
+    found ||= statement.kind === "return" && statement.value !== undefined && statement.value.kind !== "none";
+  });
+  return found;
 }
 
 /** Visit all statements of a function or module, also those in others, but not the code of definitions in it. */

@@ -8,7 +8,20 @@ import { Initialization } from "./initialization.js";
 import type { ModuleVariable, PythonFunction, PythonModule } from "./module.js";
 import { assignedNames } from "./names.js";
 import type { Annotation, Expression, Node } from "./syntax.js";
-import { irTypeOf, type ListType, type ResultType, sharedStorage, ownStorage, type ValueType } from "./types.js";
+import { boxed } from "./objects/conversions.js";
+import { TRANSLATE_AGAIN } from "./objects/knowledge.js";
+import { Ownership } from "./objects/ownership.js";
+import type { ObjectRuntime } from "./objects/runtime.js";
+import {
+  I32,
+  irTypeOf,
+  type ListType,
+  OBJECT,
+  type ResultType,
+  sharedStorage,
+  ownStorage,
+  type ValueType,
+} from "./types.js";
 
 /** Bounds of an integer that are known without running the program. */
 export interface IntRange {
@@ -21,6 +34,10 @@ export interface PythonValue {
   readonly id: IrValueId;
   /** For an `int`. */
   readonly range?: IntRange;
+  /** What a `float` or a `str` is, where the text of the program says it. */
+  readonly literal?: number | string;
+  /** What it is the value of, in a program that can have objects. */
+  readonly source?: Expression;
 }
 
 export type ListValue = PythonValue & { readonly type: ListType };
@@ -52,7 +69,11 @@ export class PythonBody {
   readonly moduleCalls: ModuleCall[] = [];
   /** In `__init__`. */
   readonly initialization: Initialization | undefined;
+  /** The references to CPython's objects that the code has. */
+  readonly ownership = new Ownership(this);
   private readonly places = new Map<string, Place>();
+  /** The local variables whose type the program declares. */
+  private readonly declared = new Set<string>();
   /** How often the text assigns each local variable; the module's own code has none. */
   private readonly assignments: ReadonlyMap<string, number>;
   private readonly globals: ReadonlySet<string>;
@@ -80,6 +101,53 @@ export class PythonBody {
     return this.owner?.returns ?? "None";
   }
 
+  /** What the program needs of CPython; undefined where the program has to do without. */
+  get objects(): ObjectRuntime | undefined {
+    return this.module.objects;
+  }
+
+  /**
+   * Whether the code here is that of a function with a parameter without a type. Its author says nothing about how large
+   * integers get, so one that can be too long for a number is an object.
+   */
+  get isUntyped(): boolean {
+    return this.owner?.definition.parameters.some(({ annotation }) => !annotation) ?? false;
+  }
+
+  /** The variables of the code here that hold objects, as far as that is known. */
+  get objectVariables(): ReadonlySet<string> {
+    return this.objects?.knowledge.variablesOf(this.scope) ?? new Set();
+  }
+
+  /** Whether that is new. */
+  addObjectVariable(name: string): boolean {
+    return this.objects!.knowledge.addVariable(this.scope, name);
+  }
+
+  /** Make the variable one that holds objects, for the next translation. False: it is one, or its type is declared. */
+  holdObject(name: string): boolean {
+    if (!this.isInferred(name)) return false;
+    return this.assignments.has(name) ? this.addObjectVariable(name) : this.module.holdObject(name);
+  }
+
+  declare(name: string): void {
+    this.declarations(name).add(name);
+  }
+
+  /** The variable has the type of what the program assigned first. */
+  isInferred(name: string): boolean {
+    return !this.declarations(name).has(name);
+  }
+
+  private declarations(name: string): Set<string> {
+    return this.assignments.has(name) ? this.declared : this.module.declared;
+  }
+
+  private get scope(): string {
+    const { module, owner } = this;
+    return owner ? `${module.isPrelude ? "prelude " : ""}${owner.name}()` : "start";
+  }
+
   /** Whether a name is a variable here, whatever else it could mean. */
   isVariable(name: string): boolean {
     return this.assignments.has(name) || this.module.assigned.has(name);
@@ -101,6 +169,7 @@ export class PythonBody {
       place.kind === "slot"
         ? this.builder.emitSlotReadAs(place.slot, ownStorage(type))
         : this.builder.emitGlobalGet(place.ref, sharedStorage(type));
+    if (type === OBJECT && place.kind === "global") return this.ownership.retained(id);
     return this.fromStorage(type, id);
   }
 
@@ -143,33 +212,56 @@ export class PythonBody {
   }
 
   /** `once`: this assignment reaches every use of the name if it is the only one. */
-  assign(name: string, value: PythonValue, at: Node, once: boolean): void {
+  assign(name: string, given: PythonValue, at: Node, once: boolean): void {
+    const value = this.typeOf(name) === OBJECT ? boxed(this, given, at) : given;
     if (name === this.initialization?.self && this.places.has(name)) refuse(`'${name}' cannot change here`, at);
     const place = this.placeOf(name) ?? this.define(name, value, at, once);
-    if (place.type !== value.type)
+    if (place.type !== value.type) {
+      if (this.objects && this.holdObject(name)) throw TRANSLATE_AGAIN;
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);
+    }
     this.bind(name);
     if (place.kind === "value") return;
-    if (place.kind === "slot") this.builder.emitSlotWrite(place.slot, this.intoStorage(value, ownStorage(value.type)));
+    if (place.type === OBJECT) this.assignObject(place, value);
+    else if (place.kind === "slot")
+      this.builder.emitSlotWrite(place.slot, this.intoStorage(value, ownStorage(value.type)));
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
+  }
+
+  private assignObject(place: Exclude<Place, { readonly kind: "value" }>, value: PythonValue): void {
+    if (place.kind === "slot") {
+      this.ownership.write(place.slot, value);
+      return;
+    }
+    const claimed = this.ownership.claim(value);
+    const before = this.builder.emitGlobalGet(place.ref, I32);
+    this.builder.emitGlobalSet(place.ref, claimed);
+    this.ownership.release(before);
   }
 
   /** The type the variable already has. */
   typeOf(name: string): ValueType | undefined {
-    return this.placeOf(name)?.type;
+    const holdsObject = this.assignments.has(name) ? this.objectVariables.has(name) : this.module.holdsObject(name);
+    return holdsObject ? OBJECT : this.placeOf(name)?.type;
   }
 
   call(callee: PythonFunction, args: readonly PythonValue[], at: Node): PythonValue | undefined {
     this.useOfCallee(callee, at);
     const { returns } = callee;
     const ids = args.map(({ id }) => id);
-    if (returns !== "None")
-      return {
-        type: returns,
-        id: this.builder.emitCall(callee.ref, ids, irTypeOf(returns)),
-      };
-    this.builder.emitCall(callee.ref, ids, null);
-    return undefined;
+    if (returns === "None") {
+      this.builder.emitCall(callee.ref, ids, null);
+      return undefined;
+    }
+    const id = this.builder.emitCall(callee.ref, ids, irTypeOf(returns));
+    return returns === OBJECT ? this.ownership.own(id) : { type: returns, id };
+  }
+
+  /** Leave the function with `value`: `leave` gets it once nothing else is left to release. */
+  returnValue(value: PythonValue, leave: (id: IrValueId) => void): void {
+    const id = value.type === OBJECT ? this.ownership.claim(value) : value.id;
+    this.ownership.releaseAll();
+    leave(id);
   }
 
   /** Note that the code here runs a function or makes an instance of a class. */
@@ -211,6 +303,10 @@ export class PythonBody {
     return variable && { kind: "global", ...variable };
   }
 
+  private isParameter(name: string): boolean {
+    return this.owner!.definition.parameters.some((parameter) => parameter.name === name);
+  }
+
   private declareSlot(name: string, storage: IrType): number {
     const { val, typeRef } = storage as Extract<IrType, { kind: "val" }>;
     return this.builder.declareSlot(
@@ -226,14 +322,12 @@ export class PythonBody {
       if (this.owner) refuse(`the module does not assign the global variable '${name}'`, at);
       return { kind: "global", ...this.module.defineVariable(name, type, at) };
     }
-    const place: Place =
-      once && this.assignments.get(name) === 1
-        ? { kind: "value", type, value }
-        : {
-            kind: "slot",
-            type,
-            slot: this.declareSlot(name, ownStorage(type)),
-          };
+    const isOnly = once && this.assignments.get(name) === 1;
+    let place: Place;
+    // The caller keeps the object of a parameter.
+    if (isOnly && (type !== OBJECT || this.isParameter(name))) place = { kind: "value", type, value };
+    else if (type === OBJECT) place = { kind: "slot", type, slot: this.ownership.slotOf(name) };
+    else place = { kind: "slot", type, slot: this.declareSlot(name, ownStorage(type)) };
     this.places.set(name, place);
     return place;
   }

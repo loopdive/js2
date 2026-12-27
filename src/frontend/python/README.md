@@ -151,6 +151,30 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
 that only the run knows.
 
+## Values without a known type
+
+With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), a value whose type the program does not
+prove is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
+[ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a parameter without a type, a variable that
+gets values of two types, a dictionary, a tuple, a list of mixed or unknown elements, and what any operation on those
+gives. CPython's C code does the operation. `objects/` has:
+
+| File | |
+| --- | --- |
+| `knowledge.ts` | which variables and lists have to be objects. Finding a new one starts the translation again |
+| `runtime.ts` | calls of the library, and the constants of the program |
+| `ownership.ts` | who releases which reference |
+| `conversions.ts` | from a value of a known type to an object and back |
+| `operations.ts`, `displays.ts` | the operations, and the literals |
+| `prelude.ts` | texts and errors on their way across, in Python |
+| `library.ts` | what a program takes from `third_party/cpython/objects.wasm` |
+
+Not supported yet: objects in fields and in lists with a declared type, comprehensions, `lambda`, functions as values, `*` in calls and lists,
+attributes with two underscores in front, `try`, the linear backend.
+
+The module's own code and functions with all their types keep the bound of `int`. A function that leaves out the type
+of a parameter has integers of any length.
+
 ## Modules
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →

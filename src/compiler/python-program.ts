@@ -4,22 +4,34 @@
  * programs. The module exports the program's functions of numbers. `runPython` starts one as its host.
  */
 import { emitBinary } from "../emit/binary.js";
-import { RAISED_MARK } from "../frontend/python/lower-statement.js";
+import { RAISED_MARK } from "../frontend/python/exceptions.js";
+import type { ObjectLibrary } from "../frontend/python/objects/library.js";
 import type { FindModule, SourceFile } from "../frontend/python/staged/program.js";
 import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
 import { printedText } from "../shared/contracts/native-output.js";
+import { joinLibrary } from "./joined-library.js";
 import { compileSourceProgram, type SourceBackend } from "./source-program.js";
 
 export interface PythonCompileOptions {
   readonly backend: SourceBackend;
   readonly fileName?: string;
+  /** CPython's objects, for values whose types the program does not say (`third_party/cpython/objects.wasm`). */
+  readonly objects?: ObjectLibrary;
 }
 
 /** Throws a `PythonCompileError` for a program the frontend refuses; any other error is a fault of the compiler. */
-export function compilePython(source: string, { backend, fileName = "main.py" }: PythonCompileOptions): Uint8Array {
-  const input = pythonProgram(source, fileName);
-  return emitBinary(compileSourceProgram(input, fileName, backend));
+export function compilePython(
+  source: string,
+  { backend, fileName = "main.py", objects: library }: PythonCompileOptions,
+): Uint8Array {
+  if (library && backend !== "wasmgc") throw new Error("CPython's objects are only supported with the backend wasmgc");
+  const { input, objects } = pythonProgram(source, fileName, library);
+  if (!objects) return emitBinary(compileSourceProgram(input, fileName, backend));
+  const program = compileSourceProgram(input, fileName, backend, 0);
+  return emitBinary(
+    joinLibrary(program, objects.library.library, objects.stubs, objects.library.selection(objects.names)),
+  );
 }
 
 /** The program is evaluated: what does not depend on its input runs now, and it can use `torch`. */

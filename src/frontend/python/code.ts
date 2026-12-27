@@ -18,10 +18,13 @@ import { none, present } from "./instances.js";
 import { lowerAs } from "./lower-expression.js";
 import { lowerStatements } from "./lower-statement.js";
 import { type FunctionSignature, type ModuleStorage, type PythonFunction, PythonModule } from "./module.js";
+import type { ObjectKnowledge } from "./objects/knowledge.js";
+import type { ObjectLibrary } from "./objects/library.js";
+import { ObjectRuntime, type ObjectStorage } from "./objects/runtime.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
 import type { ImportedNames, Node, Statement } from "./syntax.js";
-import { F64, irTypeOf, isNumeric, type ResultType, sharedStorage, type ValueType } from "./types.js";
+import { F64, irTypeOf, isNumeric, type ResultType, OBJECT, sharedStorage, type ValueType } from "./types.js";
 
 type UnitName = Pick<IrFunction, "unitId" | "name">;
 
@@ -38,6 +41,8 @@ export interface CodeHome {
   /** The host can call the functions of numbers. */
   readonly exportsFunctions: boolean;
   readonly raise?: ModuleStorage["raise"];
+  /** For values whose types are not known. */
+  readonly objects?: { readonly library: ObjectLibrary; readonly knowledge: ObjectKnowledge };
   /** What the code can import from files in other languages. */
   readonly foreign?: ForeignCode;
   /** The unit of the function `ordinal`. */
@@ -70,8 +75,10 @@ export interface PlacedFunction {
 export class PythonCode implements ModuleStorage {
   readonly functions: PlacedFunction[] = [];
   readonly globals: TypedIrProgramGlobal[] = [];
+  readonly objects: ObjectRuntime | undefined;
   readonly prelude: PythonModule;
   readonly module: PythonModule;
+  private objectStart: PlacedFunction | undefined;
   private readonly byRef = new Map<IrFuncRef, PlacedFunction>();
   private readonly constructors = new Map<InstanceType, PlacedFunction>();
   private classCount = 0;
@@ -84,7 +91,9 @@ export class PythonCode implements ModuleStorage {
     private readonly statements: readonly Statement[],
     private readonly home: CodeHome,
   ) {
-    this.prelude = new PythonModule(parsePython(PRELUDE), this, true);
+    const { objects } = home;
+    this.objects = objects && new ObjectRuntime(objects.library, objects.knowledge, this);
+    this.prelude = new PythonModule(objects?.knowledge.prelude ?? parsePython(PRELUDE), this, true);
     this.module = new PythonModule(statements, this, false);
   }
 
@@ -99,6 +108,10 @@ export class PythonCode implements ModuleStorage {
     const start = this.start();
     module.requireAll();
     this.finish();
+    if (this.objectStart) {
+      translate(this.objectStart);
+      this.finish();
+    }
     return start;
   }
 
@@ -106,7 +119,8 @@ export class PythonCode implements ModuleStorage {
   finish(): void {
     // Translating one asks for the functions it calls.
     for (const needsLayout of [false, true])
-      for (const placed of this.functions) if (placed.needsLayout === needsLayout) translate(placed);
+      for (const placed of this.functions)
+        if (placed.needsLayout === needsLayout && placed !== this.objectStart) translate(placed);
     for (const body of this.moduleBodies) checkModuleCalls(body);
   }
 
@@ -187,6 +201,20 @@ export class PythonCode implements ModuleStorage {
     return globalRef;
   }
 
+  objectVariable(name: string): IrGlobalRef {
+    return this.variableRef(this.prelude, name, OBJECT);
+  }
+
+  libraryFunction: ObjectStorage["libraryFunction"] = (name, parameters, result, write) =>
+    this.place(name, NO_PLACE, { exported: false, needsLayout: false }, (id) => {
+      // As if it were exported: its callers are not looked at either, so it keeps its parameters and its result.
+      const builder = new IrFunctionBuilder(id, result ? [result] : [], true, this.home.allocations);
+      parameters.forEach((type, index) => builder.addParam(`arg${index}`, type));
+      builder.openBlock();
+      builder.terminate({ kind: "return", values: [...write(builder)] });
+      return builder.finish();
+    }).ref;
+
   private place(
     name: string,
     { position }: Node,
@@ -208,10 +236,29 @@ export class PythonCode implements ModuleStorage {
     builder.openBlock();
     home.foreign?.begin?.(builder);
     const body = this.moduleBody(builder);
+    if (home.objects?.knowledge.isUsed) {
+      this.objectStart = this.startOfObjects();
+      builder.emitCall(this.objectStart.ref, [], null);
+      body.ownership.begin();
+    }
     lowerStatements(body, statements, false);
     this.bound = body.bound ?? this.bound;
     builder.terminate({ kind: "return", values: [] });
     return builder.finish();
+  }
+
+  /** The function that starts CPython's objects. It makes the constants of the program, so its code comes last. */
+  private startOfObjects(): PlacedFunction {
+    const name = "python.start of objects";
+    return this.place(name, NO_PLACE, { exported: false, needsLayout: false }, (id) => {
+      const builder = this.functionBuilder(id, "None", false);
+      builder.openBlock();
+      const body = new PythonBody(builder, this.prelude, this.prelude);
+      this.objects!.start(body);
+      this.objects!.makeConstants(body);
+      builder.terminate({ kind: "return", values: [] });
+      return builder.finish();
+    });
   }
 
   private lowerFunction({ module, name, element }: FunctionSignature, id: UnitName, exported: boolean): IrFunction {
@@ -223,10 +270,12 @@ export class PythonCode implements ModuleStorage {
     );
     builder.openBlock();
     const body = new PythonBody(builder, module, this.prelude, owner);
+    body.ownership.begin();
     definition.parameters.forEach((parameter, index) => {
       const id = ids[index]!;
       // A method is only called on an instance.
       const self = index === 0 && owner.receiver && present(body, { type: owner.receiver, id });
+      if (parameter.annotation) body.declare(parameter.name);
       body.assign(parameter.name, self || { type: parameters[index]!, id }, parameter, true);
     });
     checkDefaults(body, owner);
@@ -234,7 +283,11 @@ export class PythonCode implements ModuleStorage {
     body.initialization?.share(body.bound, definition);
     body.initialization?.check();
     if (!body.bound) builder.terminate({ kind: "unreachable" });
-    else if (returns === "None") builder.terminate({ kind: "return", values: [] });
+    else if (returns === "None") {
+      body.ownership.releaseAll();
+      builder.terminate({ kind: "return", values: [] });
+    } else if (returns === OBJECT)
+      body.returnValue(this.objects!.none(body), (id) => builder.terminate({ kind: "return", values: [id] }));
     else if (isInstance(returns)) builder.terminate({ kind: "return", values: [none(body, returns).id] });
     else refuse(`${name}() can end without returning a value of type ${returns}`, definition);
     return builder.finish();
@@ -288,7 +341,8 @@ export function globalBindings(
 function checkDefaults(body: PythonBody, { definition, parameters }: FunctionSignature): void {
   body.builder.collectBodyInstrs(() =>
     definition.parameters.forEach(({ name, standard }, index) => {
-      if (standard) lowerAs(body, standard, parameters[index]!, `the default of '${name}'`);
+      if (standard)
+        body.ownership.within(() => lowerAs(body, standard, parameters[index]!, `the default of '${name}'`));
     }),
   );
 }
@@ -305,6 +359,9 @@ function translate(placed: PlacedFunction): void {
   placed.begin = undefined;
   if (begin) placed.code = begin();
 }
+
+/** The place of what no message names. */
+const NO_PLACE: Node = { position: { line: 1, column: 1 } };
 
 const emptyContent = (builder: IrFunctionBuilder, type: IrType): IrValueId => {
   if (type === F64) return builder.emitConst({ kind: "f64", value: 0 }, type);

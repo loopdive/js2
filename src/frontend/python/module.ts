@@ -6,7 +6,9 @@ import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
-import { assignedNames } from "./names.js";
+import { assignedNames, returnsValue } from "./names.js";
+import { isObjectType } from "./objects/operations.js";
+import type { ObjectRuntime } from "./objects/runtime.js";
 import type {
   Annotation,
   ClassDefinition,
@@ -17,7 +19,7 @@ import type {
   Statement,
 } from "./syntax.js";
 import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
-import { isScalar, listOf, type ResultType, type ValueType } from "./types.js";
+import { isScalar, listOf, OBJECT, type ResultType, type ValueType } from "./types.js";
 
 /** What a function is before it has a place in the program. */
 export interface FunctionSignature {
@@ -58,9 +60,14 @@ export interface ModuleStorage {
   constructorRef(type: InstanceType): IrFuncRef;
   variableRef(module: PythonModule, name: string, type: ValueType): IrGlobalRef;
   classId(): IrClassId;
+  /** What the program needs of CPython; undefined where it has to do without. */
+  readonly objects: ObjectRuntime | undefined;
   /** Translate the body of `callee` now, if that has not begun yet. */
   lower(callee: PythonFunction): void;
 }
+
+/** What the variables of a module are known under, beside those of its functions. */
+const VARIABLES = "module";
 
 export class PythonModule {
   /** The library modules it imports, by name. */
@@ -69,6 +76,8 @@ export class PythonModule {
   readonly defersAnnotations: boolean;
   /** The variables that its own code assigns, now or later. */
   readonly assigned: ReadonlySet<string>;
+  /** The variables whose type the program declares. */
+  readonly declared = new Set<string>();
   private readonly definitions = new Map<string, Definition>();
   private readonly functions = new Map<string, PythonFunction>();
   private readonly classes = new Map<string, InstanceType>();
@@ -91,7 +100,7 @@ export class PythonModule {
   private define(definition: Definition, name = definition.name): void {
     if (this.definitions.has(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
-    if (definition.kind === "function") requireTypedFunction(definition);
+    if (definition.kind === "function") requireTypedFunction(definition, this.objects !== undefined);
     else requireTypedClass(definition);
     if (definition.kind === "class")
       for (const method of definition.methods) this.define(method, methodName(name, method.name));
@@ -115,8 +124,11 @@ export class PythonModule {
     const key = element ? `${name}[${element}]` : name;
     let found = this.functions.get(key);
     if (!found) {
-      const parameters = definition.parameters.map((each) => this.typeOf(typeOfParameter(each), element));
-      const returns = definition.returns ? this.resultOf(definition.returns, element) : "None";
+      const parameters = definition.parameters.map((each) =>
+        each.annotation || !this.objects ? this.typeOf(typeOfParameter(each), element) : OBJECT,
+      );
+      const undeclared = this.objects && returnsValue(definition.body) ? OBJECT : "None";
+      const returns = definition.returns ? this.resultOf(definition.returns, element) : undeclared;
       const [first] = parameters;
       const receiver = name !== definition.name && first && isInstance(first) ? first : undefined;
       const signature = { module: this, name, definition, parameters, returns, receiver, element };
@@ -147,6 +159,20 @@ export class PythonModule {
     return this.storage.raise;
   }
 
+  get objects(): ModuleStorage["objects"] {
+    return this.storage.objects;
+  }
+
+  /** Whether the variable has to hold objects, as far as that is known. */
+  holdsObject(name: string): boolean {
+    return this.objects?.knowledge.variablesOf(VARIABLES).has(name) ?? false;
+  }
+
+  /** Make the variable one that holds objects, for the next translation. */
+  holdObject(name: string): boolean {
+    return this.objects!.knowledge.addVariable(VARIABLES, name);
+  }
+
   /** Let `__init__` give the fields of `type` their types. */
   layOut(type: InstanceType): void {
     const initializer = type.method("__init__");
@@ -175,9 +201,11 @@ export class PythonModule {
         if (element && name === "T") return element;
         const type = this.class(name);
         if (type) return type;
-        return isScalar(name) && !this.givesMeaning(name)
-          ? name
-          : refuse(`the type '${name}' is not supported`, annotation);
+        if (!this.givesMeaning(name)) {
+          if (isScalar(name)) return name;
+          if (this.objects && isObjectType(name)) return OBJECT;
+        }
+        return refuse(`the type '${name}' is not supported`, annotation);
       }
     }
   }

@@ -189,6 +189,8 @@ export interface WasmFunction<I = Instr> {
   locals: LocalDef[];
   body: I[];
   exported: boolean;
+  /** The locals and the body in their final encoding, in place of the other two. */
+  code?: Uint8Array;
 }
 
 export interface TagDef {

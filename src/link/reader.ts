@@ -66,6 +66,8 @@ export type MemoryEntry = Limits;
 export interface DataEntry {
   target?: { memory: number; offsetExpr: Uint8Array };
   bytes: Uint8Array;
+  /** Where the bytes begin in the section, as relocations count. */
+  start: number;
 }
 
 export interface GlobalEntry {
@@ -124,6 +126,8 @@ export interface TagEntry {
 export interface CodeEntry {
   locals: { count: number; type: number }[];
   body: Uint8Array;
+  /** Where the body begins in the section, as relocations count. */
+  start: number;
 }
 
 export interface SymbolInfo {
@@ -131,6 +135,8 @@ export interface SymbolInfo {
   name: string;
   index: number;
   flags: number;
+  /** Where defined data lies in its segment, whose number is `index`. */
+  extent?: { offset: number; size: number };
 }
 
 export interface RelocEntry {
@@ -171,6 +177,7 @@ export const R_WASM_GLOBAL_INDEX_LEB = 7;
 export const R_WASM_FUNCTION_OFFSET_I32 = 8;
 export const R_WASM_SECTION_OFFSET_I32 = 9;
 export const R_WASM_TAG_INDEX_LEB = 10;
+export const R_WASM_MEMORY_ADDR_REL_SLEB = 11;
 export const R_WASM_TABLE_INDEX_LEB = 15;
 export const R_WASM_TABLE_NUMBER_LEB = 20;
 
@@ -181,6 +188,7 @@ const RELOC_HAS_ADDEND = new Set([
   R_WASM_MEMORY_ADDR_I32,
   R_WASM_FUNCTION_OFFSET_I32,
   R_WASM_SECTION_OFFSET_I32,
+  R_WASM_MEMORY_ADDR_REL_SLEB,
 ]);
 
 // ── Linking subsection types ──────────────────────────────────────
@@ -278,10 +286,10 @@ export function parseObject(name: string, bytes: Uint8Array): ParsedObject {
         parseElementSection(r, sectionEnd, result);
         break;
       case SECTION_CODE:
-        parseCodeSection(r, sectionEnd, result);
+        parseCodeSection(r, sectionEnd - sectionSize, result);
         break;
       case SECTION_DATA:
-        parseDataSection(r, result);
+        parseDataSection(r, sectionEnd - sectionSize, result);
         break;
       case SECTION_TAG:
         parseTagSection(r, sectionEnd, result);
@@ -492,7 +500,7 @@ export function parseElementSegmentsForTest(bytes: Uint8Array): {
   return { elements: obj.elements, finalPos: r.pos };
 }
 
-function parseCodeSection(r: ByteReader, _end: number, obj: ParsedObject): void {
+function parseCodeSection(r: ByteReader, sectionStart: number, obj: ParsedObject): void {
   const count = r.u32();
   for (let i = 0; i < count; i++) {
     const bodySize = r.u32();
@@ -508,17 +516,18 @@ function parseCodeSection(r: ByteReader, _end: number, obj: ParsedObject): void 
     }
 
     // The rest is the code body (up to bodyEnd)
+    const start = r.pos - sectionStart;
     const body = r.data.slice(r.pos, bodyEnd);
     r.pos = bodyEnd;
 
-    obj.code.push({ locals, body });
+    obj.code.push({ locals, body, start });
   }
 }
 
 const ACTIVE_WITH_MEMORY = 2;
 const PASSIVE = 1;
 
-function parseDataSection(r: ByteReader, obj: ParsedObject): void {
+function parseDataSection(r: ByteReader, sectionStart: number, obj: ParsedObject): void {
   const count = r.u32();
   for (let i = 0; i < count; i++) {
     const flags = r.u32();
@@ -527,7 +536,8 @@ function parseDataSection(r: ByteReader, obj: ParsedObject): void {
       flags === PASSIVE
         ? undefined
         : { memory: flags === ACTIVE_WITH_MEMORY ? r.u32() : 0, offsetExpr: constantExpression(r) };
-    obj.data.push({ target, bytes: r.bytes(r.u32()) });
+    const size = r.u32();
+    obj.data.push({ target, start: r.pos - sectionStart, bytes: r.bytes(size) });
   }
 }
 
@@ -577,6 +587,7 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
 
     let name = "";
     let index = 0;
+    let extent: SymbolInfo["extent"];
 
     switch (kind) {
       case SYMTAB_FUNCTION:
@@ -593,8 +604,7 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
         name = r.name();
         if (!(flags & SYMBOL_UNDEFINED)) {
           index = r.u32(); // segment index
-          r.u32(); // offset
-          r.u32(); // size
+          extent = { offset: r.u32(), size: r.u32() };
         }
         break;
       }
@@ -606,7 +616,7 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
         throw new Error(`Unknown symbol kind: ${kind}`);
     }
 
-    obj.symbols.push({ kind, name, index, flags });
+    obj.symbols.push({ kind, name, index, flags, extent });
   }
 }
 

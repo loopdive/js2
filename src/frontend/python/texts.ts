@@ -7,9 +7,11 @@ import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isNotNone, isPresent, present } from "./instances.js";
 import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
+import { boxed } from "./objects/conversions.js";
+import { text } from "./objects/operations.js";
 import { numberText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
-import { isList, type ListType, type ScalarType, STRING, type ValueType } from "./types.js";
+import { isList, type ListType, OBJECT, type ScalarType, STRING, type ValueType } from "./types.js";
 
 const REPR = ["__repr__"];
 const STR = ["__str__", ...REPR];
@@ -22,10 +24,22 @@ export const reprOf = (body: PythonBody, value: PythonValue, at: Node): IrValueI
 function textBy(methods: readonly string[], body: PythonBody, value: PythonValue, at: Node): IrValueId {
   const { type } = value;
   if (isInstance(type)) return instanceText(body, { ...value, type }, textMethod(type, methods, at), at);
-  if (!isList(type)) return SCALAR_TEXTS[type](body, value, at);
-  requireElementText(body, type, at);
-  return body.callListPrelude("_list_text", { ...value, type }).id;
+  if (!body.objects || !needsQuotes(type)) {
+    if (typeof type === "string") return SCALAR_TEXTS[type](body, value, at);
+    if (isList(type)) {
+      requireElementText(body, type, at);
+      return body.callListPrelude("_list_text", { ...value, type }).id;
+    }
+  }
+  return objectText(body, value, methods === REPR, at);
 }
+
+function objectText(body: PythonBody, value: PythonValue, isRepr: boolean, at: Node): IrValueId {
+  return body.callPrelude("_text_of_object", text(body, boxed(body, value, at), isRepr)).id;
+}
+
+/** A text itself is only looked at here for its `repr`. */
+const needsQuotes = (type: ValueType): boolean => type === "str" || (isList(type) && needsQuotes(type.element));
 
 const SCALAR_TEXTS: Readonly<Record<ScalarType, (body: PythonBody, value: PythonValue, at: Node) => IrValueId>> = {
   str: (_body, _value, at) => refuse(NO_REPR_OF_STR, at),

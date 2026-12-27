@@ -551,6 +551,10 @@ function encodeLocalDecls(f: WasmFunction, body: WasmEncoder): void {
 }
 
 function encodeBody(f: WasmFunction, body: WasmEncoder): void {
+  if (f.code) {
+    body.bytes(f.code);
+    return;
+  }
   encodeLocalDecls(f, body);
   encodeInstrArray(f.body, body);
   body.byte(OP.end);

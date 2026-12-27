@@ -14,7 +14,7 @@ const SCALARS = { int: F64, float: F64, bool: irBool(), str: STRING } as const s
 
 export type ScalarType = keyof typeof SCALARS;
 /** Every type exists once, so `===` compares them. */
-export type ValueType = ScalarType | ListType | InstanceType;
+export type ValueType = ScalarType | ListType | InstanceType | ObjectType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
@@ -22,7 +22,19 @@ export const isNumeric = (type: ValueType): boolean => type === "int" || type ==
 export const irTypeOf = (type: ValueType): IrType => (typeof type === "string" ? SCALARS[type] : type.irType);
 
 /** What a list or a variable of the module holds: a number, or a reference in the one form for all types. */
-export const sharedStorage = (type: ValueType): IrType => (isNumeric(type) ? irTypeOf(type) : EXTERNREF);
+export const sharedStorage = (type: ValueType): IrType =>
+  isNumeric(type) || type === OBJECT ? irTypeOf(type) : EXTERNREF;
+
+/** The address of one of CPython's objects (`objects/`): a value whose type is not known. */
+class ObjectType {
+  readonly irType = I32;
+
+  toString(): string {
+    return "object";
+  }
+}
+
+export const OBJECT = new ObjectType();
 
 export abstract class ReferenceType {
   abstract readonly irType: IrType;
@@ -61,7 +73,7 @@ export const isList = (type: ValueType): type is ListType => type instanceof Lis
 
 /** Undefined: there are no such lists yet. */
 export function listOf(element: ValueType): ListType | undefined {
-  if (element === "bool") return undefined;
+  if (element === "bool" || element instanceof ObjectType) return undefined;
   return typeof element === "string" ? SCALAR_LISTS[element] : element.asElement();
 }
 
