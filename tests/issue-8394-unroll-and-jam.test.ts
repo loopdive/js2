@@ -166,15 +166,14 @@ describe("#8394 unroll-and-jam", () => {
     expect(jammed).toBe(1);
   });
 
-  // The nest is there twice, with and without a test of the index, and an allocation has loops of its own. A compact
-  // build jams nothing and has the same loops otherwise.
+  // An allocation has loops of its own. A compact build jams nothing and has the same loops otherwise.
   it("jams a nest over typed arrays whose length only the run knows", async () => {
     const nest = program(
       `const n = a[5] < 9 ? 11 : 13; const e = new Float64Array(n); const f = new Float64Array(40); for (let i = 0; i < 40; i++) f[i] = a[i]; ${sum("s += f[k] * i;", "e[i] = s;", "let i = 0; i < e.length; i++")} c[0] = e[10];`,
     );
     const [fast, compact] = [await build(nest), await build(nest, "compact")];
     expect(fast.value).toBe(new Function(nest)());
-    expect(fast.jammed! - compact.jammed!).toBe(2);
+    expect(fast.jammed! - compact.jammed!).toBe(1);
   });
 
   it.each(Object.entries(LEFT_ALONE))("leaves %s alone", async (_, nest) => {

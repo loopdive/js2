@@ -339,26 +339,6 @@ export function unwrittenBindingOf(identifier: ts.Identifier): ts.Node | undefin
   return found?.stores?.length === 0 ? found.binding : undefined;
 }
 
-/**
- * The same, when nothing stores into it while `region` runs. `region` does not suspend. A store before or after it counts
- * only in the function that has both the binding and `region`: another function, or a call of the same one that shares
- * the binding, could run in between.
- */
-export function bindingHeldIn(identifier: ts.Identifier, region: ts.Node): ts.Node | undefined {
-  const found = storedBindingOf(identifier);
-  if (!found?.stores) return undefined;
-  const { scope, binding, stores } = found;
-  const isInScopeItself = (node: ts.Node): boolean => {
-    let at = node;
-    while (at && at !== scope && at !== region && !isFunctionScopeBoundary(at) && !ts.isClassLike(at)) at = at.parent;
-    return at === scope;
-  };
-  // A generator that `region` resumes may run the declaration of its `var` once more.
-  const declaresOnce = !(scope as Partial<ts.FunctionLikeDeclaration>).asteriskToken || !isVarDeclarator(binding);
-  if (stores.length === 0 && declaresOnce) return binding;
-  return isInScopeItself(region.parent) && stores.every(isInScopeItself) ? binding : undefined;
-}
-
 const identifiersByName = new WeakMap<ts.Node, ReadonlyMap<string, readonly ts.Identifier[]>>();
 
 /**
