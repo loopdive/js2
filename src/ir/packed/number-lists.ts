@@ -19,7 +19,7 @@ export class NumberLists {
     for (let at = 0; at < pairs.length; at += 2) items[free[pairs[at]!]!++] = pairs[at + 1]!;
   }
 
-  /** The items of `key`, which has none if it is larger than all that were given. */
+  /** The items of `key`, which is below `keyCount`. */
   of(key: number): Int32Array {
     return this.items.subarray(this.start[key], this.start[key + 1]);
   }

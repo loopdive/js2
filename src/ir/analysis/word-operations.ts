@@ -55,7 +55,7 @@ export class WordOperations {
   }
 
   private arithmeticRangeOf(value: IrValueId): IntegerRange | undefined {
-    const rangeOfTwo = ARITHMETIC.get(this.defs.operatorOf(value))?.rangeOf;
+    const rangeOfTwo = ARITHMETIC.get(this.defs.operationOf(value))?.rangeOf;
     const left = rangeOfTwo && this.wordRangeOf(this.defs.operandOf(value, 0));
     const right = left && this.wordRangeOf(this.defs.operandOf(value, 1));
     return right && rangeOfTwo!(left!, right);
@@ -73,7 +73,7 @@ export class WordOperations {
    */
   divisorOf(number: IrValueId): IrValueId | undefined {
     const { defs, ranges } = this;
-    if (defs.operatorOf(number) !== Op["f64.div"] || !int32Range(ranges.rangeOf(defs.operandOf(number, 0))))
+    if (defs.operationOf(number) !== Op["f64.div"] || !int32Range(ranges.rangeOf(defs.operandOf(number, 0))))
       return undefined;
     const divisor = defs.operandOf(number, 1);
     const range = int32Range(ranges.rangeOf(divisor));
@@ -82,7 +82,7 @@ export class WordOperations {
 
   /** The operator that compares the words of two numbers as the one that answers `comparison` compares the numbers. */
   wordComparisonOf(comparison: IrValueId): IrBinop | undefined {
-    const asked = comparisonOf(this.defs.operatorOf(comparison));
+    const asked = comparisonOf(this.defs.operationOf(comparison));
     if (asked?.operands !== "f64") return undefined;
     const lhs = this.ranges.rangeOf(this.defs.operandOf(comparison, 0));
     const rhs = this.ranges.rangeOf(this.defs.operandOf(comparison, 1));
@@ -91,13 +91,13 @@ export class WordOperations {
   }
 
   isMagnitude(value: IrValueId): boolean {
-    return this.defs.operatorOf(value) === Op["f64.abs"];
+    return this.defs.operationOf(value) === Op["f64.abs"];
   }
 
   /** `x` where `test` is `abs(x) > 0`, which is how the truth of a number is asked for (NaN is false). */
   testedNumber(test: IrValueId): IrValueId | undefined {
     const { defs } = this;
-    if (defs.operatorOf(test) !== Op["f64.gt"]) return undefined;
+    if (defs.operationOf(test) !== Op["f64.gt"]) return undefined;
     const number = defs.operandUnder(Op["f64.abs"], defs.operandOf(test, 0));
     const bound = defs.operandOf(test, 1);
     // Either zero.

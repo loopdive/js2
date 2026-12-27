@@ -10,11 +10,11 @@
  * any other user the f64 comes back from the word, which takes a number that is an int32 or a uint32.
  */
 import type { IrBinop, IrFunction, IrInstrCall, IrValueId } from "../core/nodes.js";
-import { comparisonOf, Held, isWordOperation, Kind, NOTHING, Op, OPERATORS } from "../packed/codes.js";
+import { comparisonOf, Held, isWordOperation, Kind, Op, wordOperator } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
-import type { PackedFunction } from "../packed/packed-function.js";
-import { readingOf } from "../packed/reading.js";
-import { usersIn, type Users } from "../packed/users.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { readingOf, usersIn } from "../packed/reading.js";
+import type { Users } from "../packed/users.js";
 import { NumberedQuestions } from "./numbered-questions.js";
 import type { IntegerRanges } from "./value-ranges.js";
 import type { WordCalls, WordSignature } from "./word-calls.js";
@@ -111,8 +111,9 @@ export class WordValues extends NumberedQuestions {
   /** The operator that takes the words of the operands, where the one that answers `value` takes them. */
   wordOperatorOf(value: IrValueId): IrBinop | undefined {
     const { defs } = this;
-    const operator = defs.operatorOf(value);
-    if (isWordOperation(operator)) return OPERATORS[operator] as IrBinop;
+    const operator = defs.operationOf(value);
+    const ofWords = wordOperator(operator);
+    if (ofWords) return ofWords;
     const arithmetic = ARITHMETIC.get(operator);
     if (arithmetic) return this.isWord(value) ? arithmetic.word : undefined;
     if (comparisonOf(operator)?.operands !== "f64" || this.areBothNumbers(value)) return undefined;
@@ -154,7 +155,7 @@ export class WordValues extends NumberedQuestions {
   private isComputedAsWord(value: IrValueId): boolean {
     if (this.staysNumber(value)) return false;
     // Its operation answers a word already, which only a user of the word makes a difference to.
-    const operator = this.defs.operatorOf(value);
+    const operator = this.defs.operationOf(value);
     const answersWord = isWordOperation(operator) || operator === Op["f64.convert_i32_s"];
     return !answersWord || this.usersOf(value).some((user) => this.takesWord(user, value));
   }
@@ -194,12 +195,12 @@ export class WordValues extends NumberedQuestions {
       case Kind.select:
         return this.areBothNumbers(number, 1);
       case Kind.unary:
-        return defs.operatorOf(number) !== Op["f64.convert_i32_s"];
+        return defs.operationOf(number) !== Op["f64.convert_i32_s"];
       case Kind.call:
         return !this.calls.calledBy(defs.get(number) as IrInstrCall).result;
       case Kind.binary:
-        if (isWordOperation(defs.operatorOf(number))) return false;
-        if (!ARITHMETIC.has(defs.operatorOf(number)) || !this.operations.isExact(number)) return true;
+        if (isWordOperation(defs.operationOf(number))) return false;
+        if (!ARITHMETIC.has(defs.operationOf(number)) || !this.operations.isExact(number)) return true;
         return this.areBothNumbers(number);
       default:
         return this.isWordParameter[number] !== 1;
@@ -228,7 +229,7 @@ export class WordValues extends NumberedQuestions {
       case Kind.select:
         return this.staysNumber(result);
       case Kind.unary:
-        if (packed.operatorOf(user) !== Op["i32.trunc_sat_f64_s"]) return !this.isUnused(result);
+        if (packed.operationOf(user) !== Op["i32.trunc_sat_f64_s"]) return !this.isUnused(result);
         return !this.operations.isInWord(number) && this.divisorOf(number) === undefined;
       case Kind.binary:
         return this.operatorTakesNumber(result);
@@ -251,7 +252,7 @@ export class WordValues extends NumberedQuestions {
 
   /** The operator that answers `result` takes the f64 of its operands. */
   private operatorTakesNumber(result: IrValueId): boolean {
-    const operator = this.defs.operatorOf(result);
+    const operator = this.defs.operationOf(result);
     if (isWordOperation(operator)) return false;
     const tested = this.operations.testedNumber(result);
     if (tested !== undefined) return this.staysNumber(tested);
@@ -264,7 +265,7 @@ export class WordValues extends NumberedQuestions {
   private takesWord(user: number, number: IrValueId): boolean {
     if (!this.takesNumber(user, number)) return true;
     const result = this.packed.result[user]! as IrValueId;
-    if (result === NOTHING) return false;
+    if (result === NONE) return false;
     if (this.operations.isMagnitude(result)) return this.usersOf(result).some(this.isTruthTest, this);
     const isQuotient = this.divisorOf(result) !== undefined;
     return isQuotient && this.usersOf(result).some((own) => !this.takesNumber(own, result));

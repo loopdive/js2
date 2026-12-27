@@ -5,7 +5,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { rememberedByFunction } from "../analysis/function-answers.js";
-import { Held, heldIn, Kind, NOTHING } from "./codes.js";
+import { Held, heldIn, Kind } from "./codes.js";
 import { Part, type FixedParts } from "./fixed-parts.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 import { readingOf } from "./reading.js";
@@ -28,8 +28,7 @@ export class Definitions {
 
   constructor(packed: PackedFunction) {
     const { params, blocks } = packed.fn;
-    // A value that only the states of a suspended function have is none of the columns.
-    this.range = Math.max(packed.valueRange, packed.valueCount);
+    this.range = packed.allValues;
     this.#parts = packed.parts;
     this.#part = new Int32Array(this.range).fill(NONE);
     this.#operands = new Int32Array(this.range * MOST_OPERANDS).fill(NONE);
@@ -75,22 +74,22 @@ export class Definitions {
     return this.#held[value] === Held.f64;
   }
 
-  /** The kind of the instruction that defines `value`, or `NOTHING`. */
+  /** The kind of the instruction that defines `value`, or `NONE`. */
   kindOf(value: IrValueId): number {
     const part = this.#part[value] ?? NONE;
-    return part === NONE ? NOTHING : this.#parts.kind.at[part]!;
+    return part === NONE ? NONE : this.#parts.kind.at[part]!;
   }
 
-  /** The operator that answers `value`, or `NOTHING`. */
-  operatorOf(value: IrValueId): number {
+  /** What the instruction that defines `value` does, see `operation`, or `NONE`. */
+  operationOf(value: IrValueId): number {
     const part = this.#part[value] ?? NONE;
-    return part === NONE ? NOTHING : this.#parts.operator.at[part]!;
+    return part === NONE ? NONE : this.#parts.operation.at[part]!;
   }
 
-  /** The slot that `value` was read from, or `NOTHING`. */
+  /** The slot that `value` was read from, or `NONE`. */
   slotOf(value: IrValueId): number {
     const part = this.#part[value] ?? NONE;
-    return part === NONE ? NOTHING : this.#parts.slot.at[part]!;
+    return part === NONE ? NONE : this.#parts.slot.at[part]!;
   }
 
   /** One of the first three operands of the instruction that defines `value`. */
@@ -100,7 +99,7 @@ export class Definitions {
 
   /** What `operator`, which has one operand, answers `value` for, or `undefined`. */
   operandUnder(operator: number, value: IrValueId): IrValueId | undefined {
-    return this.operatorOf(value) === operator ? this.operandOf(value, 0) : undefined;
+    return this.operationOf(value) === operator ? this.operandOf(value, 0) : undefined;
   }
 
   /** What `value` is held in if it is a constant, or `Held.none`. */

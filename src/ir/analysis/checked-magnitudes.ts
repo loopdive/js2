@@ -96,7 +96,7 @@ export class CheckedMagnitudes {
     if (range) return Math.max(-range.min, range.max);
     const known = checks.get(this.holderOf(value)) ?? this.constantOf(value);
     if (known !== undefined) return Math.abs(known);
-    const operator = this.defs.operatorOf(value);
+    const operator = this.defs.operationOf(value);
     const isSum = operator === Op["f64.add"] || operator === Op["f64.sub"];
     if (depth === 0 || (!isSum && operator !== Op["f64.mul"])) return Infinity;
     const left = this.magnitudeOf(this.defs.operandOf(value, 0), checks, depth - 1);

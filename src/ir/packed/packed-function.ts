@@ -11,7 +11,7 @@ import { NO_WORDS, withRows } from "../../shared/contracts/word-memory.js";
 import type { IrBlock, IrFunction, IrInstr, IrTerminator, IrValueId } from "../core/nodes.js";
 import type { FixedParts } from "./fixed-parts.js";
 
-/** No instruction: the end of a buffer. No value: the result of an instruction without one. No allocation. */
+/** No instruction: the end of a buffer. No value: the result of an instruction without one. No allocation, no slot. */
 export const NONE = -1;
 
 /** No terminator goes on to more blocks. */
@@ -167,6 +167,27 @@ export class PackedFunction {
     return value;
   }
 
+  /** All instructions in program order, each one in front of those inside of it. */
+  inOrder(): Int32Array {
+    const { next, buffers, bufferCount, firsts } = this;
+    const order = new Int32Array(this.instrCount);
+    let count = 0;
+    /** Where buffers go on that the walk has left for a nested one. */
+    const pending: number[] = [];
+    for (let block = 0; block < this.blockCount; block++) {
+      pending.push(this.blockFirst[block]!);
+      while (pending.length > 0) {
+        const instr = pending.pop()!;
+        if (instr === NONE) continue;
+        order[count++] = instr;
+        pending.push(next[instr]!);
+        const start = buffers[instr]!;
+        for (let buffer = start + bufferCount[instr]! - 1; buffer >= start; buffer--) pending.push(firsts[buffer]!);
+      }
+    }
+    return order.subarray(0, count);
+  }
+
   /** Calls `visit` with every instruction, in program order. */
   forEachInstruction(visit: (instr: number) => void): void {
     for (let block = 0; block < this.blockCount; block++) this.forEach(this.blockFirst[block]!, visit);
@@ -186,6 +207,18 @@ export class PackedFunction {
       for (let buffer = start; buffer < end; buffer++) if (this.#hasFrom(this.firsts[buffer]!, flag)) return true;
     }
     return false;
+  }
+
+  /** Whether some instruction does `operation`. */
+  does(operation: number): boolean {
+    for (let instr = 0; instr < this.instrCount; instr++)
+      if (this.part[instr] !== NONE && this.operationOf(instr) === operation) return true;
+    return false;
+  }
+
+  /** Larger than every value, also those that only the states of a suspended function have, which no column holds. */
+  get allValues(): number {
+    return Math.max(this.valueRange, this.valueCount);
   }
 
   /** Calls `visit` with each instruction from `first` to the end of its buffer, and with those inside of it. */
@@ -264,21 +297,37 @@ export class PackedFunction {
     return this.parts.kind.at[this.part[instr]!]!;
   }
 
-  /** The operator of `instr`, which is `unary` or `binary`, or `NOTHING`. */
-  operatorOf(instr: number): number {
-    return this.parts.operator.at[this.part[instr]!]!;
+  /** What the result of `instr` is held in. */
+  heldIn(instr: number): number {
+    return this.parts.held.at[this.part[instr]!]!;
   }
 
+  /** The slot that `instr` reads or writes by its name, or `NONE`. */
   slotOf(instr: number): number {
     return this.parts.slot.at[this.part[instr]!]!;
   }
 
-  operandOf(instr: number, index: number): IrValueId {
-    return this.operands[this.uses[instr]! + index]! as IrValueId;
-  }
-
   flagsOf(instr: number): number {
     return this.parts.flags.at[this.part[instr]!]!;
+  }
+
+  /** What the instruction does, as `operation` numbers it. */
+  operationOf(instr: number): number {
+    return this.parts.operation.at[this.part[instr]!]!;
+  }
+
+  /** The operand at `place`, counted from 0. */
+  operandOf(instr: number, place: number): IrValueId {
+    return this.operands[this.uses[instr]! + place]! as IrValueId;
+  }
+
+  setOperand(instr: number, place: number, value: IrValueId): void {
+    this.operands[this.uses[instr]! + place] = value;
+  }
+
+  /** The first instruction of the nested buffer at `place`, counted from 0. */
+  bufferOf(instr: number, place: number): number {
+    return this.firsts[this.buffers[instr]! + place]!;
   }
 
   /** The places that `block` goes on to. */

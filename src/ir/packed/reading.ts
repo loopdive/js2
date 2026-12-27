@@ -6,11 +6,14 @@ import { FixedParts } from "./fixed-parts.js";
 import type { PackedFunction } from "./packed-function.js";
 import { readFunction } from "./read-function.js";
 import { unpackFunction } from "./unpack-function.js";
+import { Users } from "./users.js";
 
 /** How much text the parts may hold, in characters. */
 const MOST_TEXT = 10_000_000;
 
 const readings = new KnownByFunction<PackedFunction>();
+/** They hold rows of the reading, so they are forgotten with it. */
+const users = new KnownByFunction<Users>();
 /** What the functions of a compiler that keeps running have in common; started anew before it gets too large. */
 let parts = new FixedParts();
 
@@ -20,6 +23,11 @@ export function readingOf(fn: IrFunction): PackedFunction {
   if (reading) return reading.known;
   if (parts.textLength > MOST_TEXT) parts = new FixedParts();
   return readings.set(fn, readFunction(fn, parts)).known;
+}
+
+/** Where `fn` uses its values and its slots, by the rows of `readingOf(fn)`. */
+export function usersIn(fn: IrFunction): Users {
+  return (users.get(fn) ?? users.set(fn, new Users(readingOf(fn)))).known;
 }
 
 /**
@@ -32,6 +40,7 @@ export function onPacked(fn: IrFunction, change: (packed: PackedFunction) => boo
   if (fn.blocks.some(({ id }, place) => (id as number) !== place)) return fn;
   const packed = readingOf(fn);
   readings.forget(fn);
+  users.forget(fn);
   const after = change(packed) ? unpackFunction(packed) : fn;
   readings.set(after, packed);
   return after;

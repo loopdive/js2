@@ -5,31 +5,37 @@
  */
 import { numberComparisonOf, type NumberComparison } from "../../shared/contracts/number-comparisons.js";
 import { INSTR_KINDS } from "../core/instruction-fields.js";
-import { NUMBER_OPERATORS } from "../core/number-operators.js";
-import type { IrBinop, IrInstr, IrUnop } from "../core/nodes.js";
+import { isWordOperator } from "../core/number-operators.js";
+import type { IrBinop } from "../core/nodes.js";
 import { asVal, irTypeIsBoolean, type IrType } from "../core/types.js";
+import { operation, OPERATORS, type NumberOperator } from "./operations.js";
 
-/** Not said: no operator, no slot, no definition. */
-export const NOTHING = -1;
+const numbered = <Name extends Parameters<typeof operation>[0]>(
+  names: readonly Name[],
+): Readonly<Record<Name, number>> =>
+  Object.fromEntries(names.map((name) => [name, operation(name)])) as Record<Name, number>;
 
-const numbered = <Name extends string>(names: readonly Name[]): Readonly<Record<Name, number>> =>
-  Object.fromEntries(names.map((name, number) => [name, number])) as Record<Name, number>;
-
-export const Kind = numbered<IrInstr["kind"]>(INSTR_KINDS);
-
-/** The operators of `unary` and `binary`, by their number. */
-export const OPERATORS = Object.keys(NUMBER_OPERATORS) as readonly (IrUnop | IrBinop)[];
+export const Kind = numbered(INSTR_KINDS);
+/** The operators of `unary` and `binary`. */
 export const Op = numbered(OPERATORS);
 
-const IS_WORD_OPERATOR = Uint8Array.from(OPERATORS, (operator) =>
-  NUMBER_OPERATORS[operator].word === undefined ? 0 : 1,
-);
-/** Whether the operator with this number takes ToInt32 of its operands, see `isWordOperator`. */
-export const isWordOperation = (operator: number): boolean => IS_WORD_OPERATOR[operator] === 1;
+/** What `ask` answers for each operator, by its number; no other operation has an entry. */
+export function byOperator<Answer>(ask: (operator: NumberOperator) => Answer): readonly (Answer | undefined)[] {
+  const answers = new Array<Answer | undefined>(INSTR_KINDS.length + OPERATORS.length).fill(undefined);
+  for (const operator of OPERATORS) answers[operation(operator)] = ask(operator);
+  return answers;
+}
 
-const COMPARISONS = OPERATORS.map(numberComparisonOf);
+const WORD_OPERATORS = byOperator((operator) =>
+  isWordOperator(operator as IrBinop) ? (operator as IrBinop) : undefined,
+);
+/** The operator with this number, if it takes ToInt32 of its operands, see `isWordOperator`. */
+export const wordOperator = (operation: number): IrBinop | undefined => WORD_OPERATORS[operation];
+export const isWordOperation = (operation: number): boolean => WORD_OPERATORS[operation] !== undefined;
+
+const COMPARISONS = byOperator(numberComparisonOf);
 /** What the operator with this number asks of two numbers, if it compares any. */
-export const comparisonOf = (operator: number): NumberComparison | undefined => COMPARISONS[operator];
+export const comparisonOf = (operation: number): NumberComparison | undefined => COMPARISONS[operation];
 
 /** What a value is held in. */
 export const Held = { none: 0, i32: 1, /** An i32 that says yes or no. */ truth: 2, i64: 3, f64: 4, other: 5 } as const;

@@ -42,10 +42,11 @@ import { binaryRange, HOLDS, intrinsicRange, quotientRange, unaryRange } from ".
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
 import { numberChoiceOf } from "./number-choices.js";
-import { quotientOf, roundedQuotientOf, signedRemainderOf } from "./integer-divisions.js";
+import { isQuotient, roundedQuotientOf, signedRemainderOf } from "./integer-divisions.js";
 import { computeSlotSsa, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
 import { ByValue } from "./by-value.js";
-import { Held, Kind, NOTHING, Op } from "../packed/codes.js";
+import { Held, Kind, Op } from "../packed/codes.js";
+import { NONE } from "../packed/packed-function.js";
 import { definitionsIn, type Definitions } from "../packed/definitions.js";
 import type { SlotTest } from "./slot-tests.js";
 
@@ -255,7 +256,7 @@ export class IntegerRanges {
 
   /** What `value` can be, or `undefined` as long as it has not been reached. */
   found(value: IrValueId): Found | undefined {
-    if (this.defs.kindOf(value) !== NOTHING) return this.values[value];
+    if (this.defs.kindOf(value) !== NONE) return this.values[value];
     const parameter = this.parameters.get(value);
     return parameter === undefined ? null : this.program.parameter(parameter);
   }
@@ -338,12 +339,12 @@ export class IntegerRanges {
    */
   private addendOf(user: IrValueId, side: 0 | 1): IntegerRange | undefined {
     const { defs } = this;
-    const operator = defs.operatorOf(user);
+    const operator = defs.operationOf(user);
     const isAddend = operator === Op["f64.add"] || (operator === Op["f64.sub"] && side === 1);
     if (!isAddend || !this.rangeOf(defs.operandOf(user, 1 - side))) return undefined;
     const addend = defs.operandOf(user, side);
     if (defs.constantIn(addend) === Held.f64 && Object.is(defs.constantOf(addend), -0)) return { min: 0, max: 0 };
-    if (defs.operatorOf(addend) !== Op["f64.mul"]) return undefined;
+    if (defs.operationOf(addend) !== Op["f64.mul"]) return undefined;
     const [left, right] = [this.rangeOf(defs.operandOf(addend, 0)), this.rangeOf(defs.operandOf(addend, 1))];
     return left && right && multiplyRanges(left, right);
   }
@@ -375,9 +376,9 @@ export class IntegerRanges {
   /** `a / b | 0` cuts off the fraction too, as long as the quotient is an int32. */
   private rangeOfCutQuotient(value: IrValueId): IntegerRange | undefined {
     const { defs } = this;
-    if (defs.operatorOf(value) !== Op["js.bitor"] || this.constantOf(defs.operandOf(value, 1)) !== 0) return undefined;
-    const quotient = quotientOf(defs.operandOf(value, 0), defs);
-    return quotient === undefined
+    if (defs.operationOf(value) !== Op["js.bitor"] || this.constantOf(defs.operandOf(value, 1)) !== 0) return undefined;
+    const quotient = defs.operandOf(value, 0);
+    return !isQuotient(quotient, defs)
       ? undefined
       : int32Range(withoutNaN(this.rangeOfQuotient("f64.trunc", quotient, true)));
   }
@@ -385,7 +386,7 @@ export class IntegerRanges {
   /** The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. */
   private isExactTest(value: IrValueId, whole: IrValueId, tested: IrValueId): boolean {
     const { defs } = this;
-    if (defs.operatorOf(value) !== Op["f64.eq"]) return false;
+    if (defs.operationOf(value) !== Op["f64.eq"]) return false;
     const range = this.rangeOf(tested);
     if (!range) return false;
     if (defs.operandUnder(Op["f64.trunc"], whole) === tested) return true;

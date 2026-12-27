@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9313: which conversions only make an index, and which variables get an i64 beside their f64. */
 import { expect, it } from "vitest";
-import { indexConversionsOf, indexVariablesOf } from "../src/ir/analysis/index-variables.js";
+import { testedConversionsOf, indexVariablesOf } from "../src/ir/analysis/index-variables.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { asLabelId, irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
@@ -36,7 +36,7 @@ function functionOf(build: Build): IrFunction {
 
 function found(fn: IrFunction) {
   const defs = definitionsIn(fn);
-  const conversions = indexConversionsOf(fn, defs);
+  const conversions = testedConversionsOf(fn, defs);
   const variables = indexVariablesOf(fn, defs, conversions);
   const count = conversions.filter((isIndex) => isIndex).length;
   const after = convertIndexes(fn);

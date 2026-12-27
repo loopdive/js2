@@ -7,17 +7,17 @@
  * keep its index beside it, so the conversion happens where the loop starts and not at each access.
  */
 import type { IrFunction, IrValueId } from "../core/nodes.js";
-import { comparisonOf, Held, Kind, NOTHING, Op } from "../packed/codes.js";
+import { comparisonOf, Held, Kind, Op } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
-import { readingOf } from "../packed/reading.js";
-import { usersIn, type Users } from "../packed/users.js";
+import { readingOf, usersIn } from "../packed/reading.js";
+import { IndexUses } from "./index-uses.js";
 import { decidedComparisons } from "./slot-tests.js";
 
 /** The conversion of `f64(i32(key)) == key`, the test that `key` is an int32, if that is what `test` tells. */
 export function testedConversion(test: IrValueId, defs: Definitions): IrValueId | undefined {
-  if (defs.operatorOf(test) !== Op["f64.eq"]) return undefined;
+  if (defs.operationOf(test) !== Op["f64.eq"]) return undefined;
   const conversion = defs.operandUnder(Op["f64.convert_i32_s"], defs.operandOf(test, 0));
   if (conversion === undefined) return undefined;
   const key = defs.operandUnder(Op["i32.trunc_sat_f64_s"], conversion);
@@ -25,99 +25,53 @@ export function testedConversion(test: IrValueId, defs: Definitions): IrValueId 
 }
 
 /** 1 for each conversion whose i32 only counts where the test holds that the key is that i32. */
-export function indexConversionsOf(fn: IrFunction, defs: Definitions): Uint8Array {
-  const packed = readingOf(fn);
-  const isIndex = new Uint8Array(defs.range);
-  for (const test of defs.order as Iterable<IrValueId>) {
-    const conversion = testedConversion(test, defs);
-    if (conversion !== undefined) isIndex[conversion] = 1;
-  }
-  packed.forEachTerminatorUse((value) => (isIndex[value] = 0));
-  if (!isIndex.includes(1)) return isIndex;
-  const search = new OtherUses(packed, defs, usersIn(fn), isIndex);
-  for (let block = 0; block < packed.blockCount; block++) search.visit(packed.blockFirst[block]!);
-  return isIndex;
-}
+export const testedConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Array =>
+  new ExactUses(fn, defs).among(
+    [...(defs.order as Iterable<IrValueId>)].flatMap((test) => testedConversion(test, defs) ?? []),
+  );
 
-/** Takes the mark in `isIndex` from each conversion that something else is done with. */
-class OtherUses {
-  /** How many tests that hold at the place that is visited say that a conversion is exact. */
-  private readonly known: Uint16Array;
+class ExactUses extends IndexUses {
   private readonly isPassedOn: Uint8Array;
 
   constructor(
-    private readonly packed: PackedFunction,
+    private readonly fn: IrFunction,
     private readonly defs: Definitions,
-    private readonly uses: Users,
-    private readonly isIndex: Uint8Array,
   ) {
-    this.known = new Uint16Array(defs.range);
+    super(readingOf(fn), defs.range);
     this.isPassedOn = new Uint8Array(defs.range);
-    packed.forEachTerminatorUse((value) => (this.isPassedOn[value] = 1));
+    this.packed.forEachTerminatorUse((value) => (this.isPassedOn[value] = 1));
   }
 
-  visit(first: number): void {
-    const { packed } = this;
-    const added: IrValueId[] = [];
-    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
-      this.unmarkOperands(instr);
-      const isBranch = (packed.flagsOf(instr) & Part.isBranch) !== 0;
-      const start = packed.buffers[instr]!;
-      const end = start + packed.bufferCount[instr]!;
-      for (let buffer = start; buffer < end; buffer++)
-        if (isBranch && buffer === start) this.visitThen(packed.operandOf(instr, 0), packed.firsts[buffer]!);
-        else this.visit(packed.firsts[buffer]!);
-      // (#9479) Behind a test that the other way jumps away from.
-      if (packed.kindOf(instr) === Kind["if.stmt"] && this.endsInJump(packed.firsts[start + 1]!))
-        added.push(...this.addKnown(packed.operandOf(instr, 0)));
-    }
-    for (const conversion of added) this.known[conversion]!--;
-  }
-
-  private visitThen(condition: IrValueId, first: number): void {
-    const added = this.addKnown(condition);
-    this.visit(first);
-    for (const conversion of added) this.known[conversion]!--;
-  }
-
-  /** Adds the conversions that are exact where `condition` holds, and answers them. */
-  private addKnown(condition: IrValueId): readonly IrValueId[] {
-    const { defs, known } = this;
-    const exact = decidedComparisons(condition, true, defs).flatMap(
-      ([comparison, holds]) => (holds ? testedConversion(comparison.result!, defs) : undefined) ?? [],
+  /** The conversions that are exact where `condition` holds. */
+  protected knownWhere(condition: IrValueId): readonly IrValueId[] {
+    return decidedComparisons(condition, true, this.defs).flatMap(
+      ([comparison, holds]) => (holds ? testedConversion(comparison.result!, this.defs) : undefined) ?? [],
     );
-    for (const conversion of exact) known[conversion]!++;
-    return exact;
   }
 
-  private endsInJump(first: number): boolean {
-    const last = this.packed.lastOf(first);
-    return last !== NONE && this.packed.kindOf(last) === Kind["br.label"];
-  }
-
-  private unmarkOperands(instr: number): void {
-    const { packed, isIndex, known } = this;
-    const start = packed.uses[instr]!;
-    const end = start + packed.useCount[instr]!;
-    for (let use = start; use < end; use++) {
-      const value = packed.operands[use]! as IrValueId;
-      if (isIndex[value] && !known[value] && !this.isPartOfTest(instr, value)) isIndex[value] = 0;
-    }
+  /** (#9479) Behind a test that the other way jumps away from. */
+  protected override holdsBehind(branch: number): boolean {
+    const { packed } = this;
+    if (packed.kindOf(branch) !== Kind["if.stmt"]) return false;
+    const last = packed.lastOf(packed.bufferOf(branch, 1));
+    return last !== NONE && packed.kindOf(last) === Kind["br.label"];
   }
 
   /** `user` is the test, or a comparison that counts only together with it. Neither does more than answer. */
-  private isPartOfTest(user: number, conversion: IrValueId): boolean {
+  protected isPartOfTest(user: number, conversion: IrValueId): boolean {
     const { packed } = this;
-    const isAnswer = packed.kindOf(user) === Kind.unary || comparisonOf(packed.operatorOf(user)) !== undefined;
+    const isAnswer = packed.kindOf(user) === Kind.unary || comparisonOf(packed.operationOf(user)) !== undefined;
     const result = packed.result[user]!;
     if (!isAnswer || this.isPassedOn[result]) return false;
-    return this.uses.users.of(result).every((own) => this.isJoinedWithTest(own, conversion));
+    return usersIn(this.fn)
+      .users.of(result)
+      .every((own) => this.isJoinedWithTest(own, conversion));
   }
 
   private isJoinedWithTest(user: number, conversion: IrValueId): boolean {
     const { packed, defs } = this;
     if (testedConversion(packed.result[user]! as IrValueId, defs) === conversion) return true;
-    if (packed.operatorOf(user) !== Op["i32.and"]) return false;
+    if (packed.operationOf(user) !== Op["i32.and"]) return false;
     return (
       testedConversion(packed.operandOf(user, 0), defs) === conversion ||
       testedConversion(packed.operandOf(user, 1), defs) === conversion
@@ -139,7 +93,7 @@ const MAX_STEP = 1 << 10;
 
 /** The step that `value` is. */
 export function indexStepOf(value: IrValueId, defs: Definitions): IndexStep | undefined {
-  const operator = defs.operatorOf(value);
+  const operator = defs.operationOf(value);
   const isSum = operator === Op["f64.add"];
   if (!isSum && operator !== Op["f64.sub"]) return undefined;
   const [lhs, rhs] = [defs.operandOf(value, 0), defs.operandOf(value, 1)];
@@ -154,7 +108,7 @@ function stepOf(value: IrValueId, defs: Definitions): number | undefined {
   return Number.isInteger(by) && Math.abs(by) <= MAX_STEP ? by : undefined;
 }
 
-/** The variable that `value` is some steps away from, or `NOTHING`. */
+/** The variable that `value` is some steps away from, or `NONE`. */
 function variableOf(value: IrValueId, defs: Definitions): number {
   let from = value;
   for (let step = indexStepOf(from, defs); step; step = indexStepOf(from, defs)) from = step.from;
@@ -168,8 +122,8 @@ export function indexVariablesOf(fn: IrFunction, defs: Definitions, conversions:
   if (packed.has(Part.hidesSlots)) return [];
   const isKey = new Uint8Array(isPlainSlot.length);
   for (const value of defs.order as Iterable<IrValueId>) {
-    const slot = conversions[value] ? variableOf(defs.operandOf(value, 0), defs) : NOTHING;
-    if (slot !== NOTHING) isKey[slot] = isPlainSlot[slot]!;
+    const slot = conversions[value] ? variableOf(defs.operandOf(value, 0), defs) : NONE;
+    if (slot !== NONE) isKey[slot] = isPlainSlot[slot]!;
   }
   const variables: number[] = [];
   const visit = (first: number, inLoop: boolean): void => {

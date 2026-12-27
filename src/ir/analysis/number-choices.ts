@@ -25,7 +25,7 @@ export function numberChoiceOf(select: IrValueId, defs: Definitions): NumberChoi
     IrValueId,
     IrValueId,
   ];
-  const comparison = comparisonOf(defs.operatorOf(test));
+  const comparison = comparisonOf(defs.operationOf(test));
   if (!comparison || comparison.operands === "uint32" || defs.operandOf(test, 0) !== whenTrue) return undefined;
   const { relation } = comparison;
   const bound = defs.operandOf(test, 1);
@@ -33,7 +33,7 @@ export function numberChoiceOf(select: IrValueId, defs: Definitions): NumberChoi
     if (relation === EXTREMES["math.min"]) return { kind: "extreme", id: "math.min" };
     return relation === EXTREMES["math.max"] ? { kind: "extreme", id: "math.max" } : undefined;
   }
-  const isNegated = DIFFERENCES.has(defs.operatorOf(whenFalse)) && defs.operandOf(whenFalse, 1) === whenTrue;
+  const isNegated = DIFFERENCES.has(defs.operationOf(whenFalse)) && defs.operandOf(whenFalse, 1) === whenTrue;
   if (relation !== "gt" || !isNegated || !isZero(bound, defs) || !isZero(defs.operandOf(whenFalse, 0), defs))
     return undefined;
   return { kind: "magnitude", of: whenTrue };

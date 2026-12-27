@@ -6,9 +6,9 @@
 import type { IrFunction, IrInstrBinary, IrValueId } from "../core/nodes.js";
 import { Kind, Op } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
-import { Part } from "../packed/fixed-parts.js";
-import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import type { PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
+import { IndexUses } from "./index-uses.js";
 import { decidedComparisons, type DefinitionOf } from "./slot-tests.js";
 
 /** `length` of the test `index < length`, which reads the index without its sign. */
@@ -20,11 +20,10 @@ export function testedLength({ op, rhs }: IrInstrBinary, defs: DefinitionOf): nu
   return length > 0 ? length : undefined;
 }
 
-/** The same for the comparison that answers `value`. */
+/** The same for the instruction that answers `value`. */
 function lengthTestedBy(value: IrValueId, defs: Definitions): number | undefined {
-  const operator = defs.operatorOf(value);
-  if (operator !== Op["i32.lt_u"] && operator !== Op["i64.lt_u"]) return undefined;
-  return testedLength(defs.get(value) as IrInstrBinary, defs);
+  const def = defs.get(value);
+  return def?.kind === "binary" ? testedLength(def, defs) : undefined;
 }
 
 export interface IndexTest {
@@ -46,84 +45,34 @@ export function indexTestOf(value: IrValueId, defs: Definitions): IndexTest | un
   }
   if (kind !== Kind.if) return undefined;
   const [isInteger, isBelow] = [defs.operandOf(value, 0), defs.operandOf(value, 1)];
-  if (isInteger !== defs.operandOf(value, 2) || defs.operatorOf(isInteger) !== Op["f64.eq"]) return undefined;
+  if (isInteger !== defs.operandOf(value, 2) || defs.operationOf(isInteger) !== Op["f64.eq"]) return undefined;
   const test = indexTestOf(isBelow, defs);
   if (!test || defs.operandOf(isInteger, 1) !== test.number) return undefined;
   return defs.operandUnder(Op["f64.trunc"], defs.operandOf(isInteger, 0)) === test.number ? test : undefined;
 }
 
 /** 1 for the i32 of each such conversion. */
-export function indexConversionsOf(fn: IrFunction, defs: Definitions): Uint8Array {
-  const packed = readingOf(fn);
-  const isIndex = new Uint8Array(defs.range);
-  let found = false;
-  for (const value of defs.order as Iterable<IrValueId>) {
-    if (defs.operatorOf(value) !== Op["i32.trunc_sat_f64_s"]) continue;
-    isIndex[value] = 1;
-    found = true;
-  }
-  if (!found) return isIndex;
-  const search = new OtherUses(packed, defs, isIndex);
-  for (let block = 0; block < packed.blockCount; block++) search.visit(packed.blockFirst[block]!);
-  packed.forEachTerminatorUse((value) => (isIndex[value] = 0));
-  return isIndex;
-}
+export const indexConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Array =>
+  new TestedUses(readingOf(fn), defs).among(
+    [...(defs.order as Iterable<IrValueId>)].filter((value) => defs.operationOf(value) === Op["i32.trunc_sat_f64_s"]),
+  );
 
-/** Takes the mark in `isIndex` from each value that something else is done with. */
-class OtherUses {
-  /** How many of the branches around the place that is visited test that a value is below a length. */
-  private readonly tests: Uint16Array;
-
+class TestedUses extends IndexUses {
   constructor(
-    private readonly packed: PackedFunction,
+    packed: PackedFunction,
     private readonly defs: Definitions,
-    private readonly isIndex: Uint8Array,
   ) {
-    this.tests = new Uint16Array(defs.range);
+    super(packed, defs.range);
   }
 
-  visit(first: number): void {
-    const { packed } = this;
-    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
-      if (!this.isTest(instr)) this.unmarkOperands(instr);
-      const start = packed.buffers[instr]!;
-      const end = start + packed.bufferCount[instr]!;
-      for (let buffer = start; buffer < end; buffer++)
-        if (buffer === start && packed.flagsOf(instr) & Part.isBranch)
-          this.visitThen(packed.operandOf(instr, 0), packed.firsts[buffer]!);
-        else this.visit(packed.firsts[buffer]!);
-    }
-  }
-
-  private isTest(instr: number): boolean {
-    const { packed, defs } = this;
-    return (
-      packed.kindOf(instr) === Kind.binary && lengthTestedBy(packed.result[instr]! as IrValueId, defs) !== undefined
+  /** The i32 that are below a length where `condition` holds. */
+  protected knownWhere(condition: IrValueId): readonly IrValueId[] {
+    return decidedComparisons(condition, true, this.defs).flatMap(([comparison, holds]) =>
+      holds && testedLength(comparison, this.defs) !== undefined ? [comparison.lhs] : [],
     );
   }
 
-  private unmarkOperands(instr: number): void {
-    const { packed, isIndex, tests } = this;
-    const start = packed.uses[instr]!;
-    const end = start + packed.useCount[instr]!;
-    for (let use = start; use < end; use++) {
-      const value = packed.operands[use]!;
-      if (!tests[value]) isIndex[value] = 0;
-    }
+  protected isPartOfTest(user: number): boolean {
+    return lengthTestedBy(this.packed.result[user]! as IrValueId, this.defs) !== undefined;
   }
-
-  /** The buffer from `first` on runs only where `condition` holds. */
-  private visitThen(condition: IrValueId, first: number): void {
-    const tested = testedWhere(condition, this.defs);
-    for (const value of tested) this.tests[value]!++;
-    this.visit(first);
-    for (const value of tested) this.tests[value]!--;
-  }
-}
-
-/** The i32 that are below a length where `condition` holds. */
-function testedWhere(condition: IrValueId, defs: Definitions): readonly IrValueId[] {
-  return decidedComparisons(condition, true, defs).flatMap(([comparison, holds]) =>
-    holds && testedLength(comparison, defs) !== undefined ? [comparison.lhs] : [],
-  );
 }

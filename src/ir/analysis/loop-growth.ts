@@ -149,7 +149,7 @@ class Walk {
   /** An i32 sum that may wrap has no range, and neither has a slot that it flows to. Nobody asks how that one moves. */
   private toResult(value: IrValueId): Movement | undefined {
     const { rangeOf, defs } = this.known;
-    const operator = defs.operatorOf(value);
+    const operator = defs.operationOf(value);
     const isSum = operator === Op["f64.add"] || operator === Op["i32.add"];
     if (!isSum && operator !== Op["f64.sub"] && operator !== Op["i32.sub"]) return undefined;
     const [lhs, rhs] = [defs.operandOf(value, 0), defs.operandOf(value, 1)];

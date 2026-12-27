@@ -10,11 +10,10 @@
 import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
 import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { Held, Kind, NOTHING, Op, OPERATORS } from "../packed/codes.js";
+import { byOperator, Held, Kind, Op } from "../packed/codes.js";
 import { definitionsIn, type Definitions } from "../packed/definitions.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
-import { readingOf } from "../packed/reading.js";
-import { usersIn } from "../packed/users.js";
+import { readingOf, usersIn } from "../packed/reading.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
 import { signedRemainderOf } from "./integer-divisions.js";
 import { extremeRelationOf, numberChoiceOf } from "./number-choices.js";
@@ -28,12 +27,12 @@ import {
 } from "./number-places.js";
 
 /** Their result is a zero of the same or of the other sign where the operand is a zero, as `-x` is. */
-const PASSES_ZERO = new Uint8Array(OPERATORS.length);
-for (const operator of ["f64.neg", "f64.sqrt", "f64.floor", "f64.ceil", "f64.trunc"] as const)
-  PASSES_ZERO[Op[operator]] = 1;
+const PASSES_ZERO: ReadonlySet<number> = new Set([
+  ...[Op["f64.neg"], Op["f64.sqrt"], Op["f64.floor"], Op["f64.ceil"], Op["f64.trunc"]],
+]);
 /** Their result is `-0` for no operands. */
-const IS_NEVER_NEGATIVE_ZERO = Uint8Array.from(OPERATORS, (operator) =>
-  operator.startsWith("js.") || operator.startsWith("f64.convert_") ? 1 : 0,
+const IS_NEVER_NEGATIVE_ZERO = byOperator(
+  (operator) => operator.startsWith("js.") || operator.startsWith("f64.convert_"),
 );
 /** The exact remainder, which has the sign of its dividend. */
 const REMAINDERS: ReadonlySet<string | undefined> = new Set([FMOD_FN, FMOD_EARLY_MAGNITUDE_FN]);
@@ -140,10 +139,10 @@ class FunctionZeros {
     const { packed } = this;
     switch (packed.kindOf(instr)) {
       case Kind.unary:
-        if (packed.operatorOf(instr) === Op["i64.reinterpret_f64"]) this.addOperands(instr);
+        if (packed.operationOf(instr) === Op["i64.reinterpret_f64"]) this.addOperands(instr);
         return;
       case Kind.binary: {
-        const operator = packed.operatorOf(instr);
+        const operator = packed.operationOf(instr);
         // A remainder is 0 where its dividend is.
         const tells =
           operator === Op["f64.div"] ||
@@ -208,7 +207,7 @@ class FunctionZeros {
       const place = readFrom.get(value);
       if (place !== undefined) this.tellPlace(place, this);
       const slot = defs.slotOf(value);
-      if (slot !== NOTHING) this.tellSlot(slot);
+      if (slot !== NONE) this.tellSlot(slot);
       if (passes[value] !== NONE) this.addPassed(passes[value]!, value);
     }
   }
@@ -224,10 +223,10 @@ class FunctionZeros {
     const { packed, waiting } = this;
     switch (packed.kindOf(instr)) {
       case Kind.unary:
-        if (PASSES_ZERO[packed.operatorOf(instr)]) waiting.push(packed.operandOf(instr, 0));
+        if (PASSES_ZERO.has(packed.operationOf(instr))) waiting.push(packed.operandOf(instr, 0));
         return;
       case Kind.binary:
-        this.addPassedOperands(packed.operatorOf(instr), value);
+        this.addPassedOperands(packed.operationOf(instr), value);
         return;
       case Kind.select:
         // The difference that is taken for a zero is never `-0`.
@@ -276,7 +275,7 @@ class FunctionZeros {
   private isNeverNegativeZero(value: IrValueId): boolean {
     const { defs } = this;
     if (defs.constantIn(value) === Held.f64) return !Object.is(defs.constantOf(value), -0);
-    return IS_NEVER_NEGATIVE_ZERO[defs.operatorOf(value)] === 1;
+    return IS_NEVER_NEGATIVE_ZERO[defs.operationOf(value)] === true;
   }
 }
 

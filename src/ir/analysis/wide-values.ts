@@ -9,12 +9,12 @@
  */
 import type { NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import type { IrFunction, IrValueId } from "../core/nodes.js";
-import { comparisonOf, isWordOperation, Kind, NOTHING, Op } from "../packed/codes.js";
+import { comparisonOf, Held, isWordOperation, Kind, Op } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
-import { readingOf } from "../packed/reading.js";
-import { usersIn, type Users } from "../packed/users.js";
+import { readingOf, usersIn } from "../packed/reading.js";
+import type { Users } from "../packed/users.js";
 import { indexConversionsOf } from "./index-conversions.js";
 import { int32Range, integersOf, safeRange, type NumberRange } from "./integer-range.js";
 import { NumberedQuestions } from "./numbered-questions.js";
@@ -32,7 +32,19 @@ const MAX_NAN_STEP = 2 ** 40;
 
 /** Whether `fn` has something that `WideValues` could let through as an i64. In most functions no f64 is computed. */
 export function mayHoldWideValues(fn: IrFunction): boolean {
-  return fn.slots?.some(({ type }) => type.kind === "f64") || readingOf(fn).has(Part.mayAnswerWide);
+  if (fn.slots?.some(({ type }) => type.kind === "f64")) return true;
+  const packed = readingOf(fn);
+  for (let instr = 0; instr < packed.instrCount; instr++)
+    if (packed.part[instr] !== NONE && mayAnswerWide(packed, instr)) return true;
+  return false;
+}
+
+/** Whether `hasToBeNumber` could let the answer of `instr` through, or whether it takes the i64 of a number. */
+function mayAnswerWide(packed: PackedFunction, instr: number): boolean {
+  const kind = packed.kindOf(instr);
+  if (kind === Kind.if || kind === Kind.select) return packed.heldIn(instr) === Held.f64;
+  const operator = packed.operationOf(instr);
+  return ARITHMETIC.has(operator) || ROUNDINGS.has(operator) || operator === Op["i64.trunc_f64_s"];
 }
 
 /**
@@ -92,7 +104,7 @@ export class WideValues extends NumberedQuestions {
 
   /** The relation that `value` tells of two i64. */
   wideRelationOf(value: IrValueId): NumberRelation | undefined {
-    const comparison = comparisonOf(this.defs.operatorOf(value));
+    const comparison = comparisonOf(this.defs.operationOf(value));
     if (comparison?.operands !== "f64") return undefined;
     const [lhs, rhs] = [this.defs.operandOf(value, 0), this.defs.operandOf(value, 1)];
     if (!this.isWide(lhs) && !this.isWide(rhs)) return undefined;
@@ -118,14 +130,14 @@ export class WideValues extends NumberedQuestions {
    */
   private isEitherWay(number: IrValueId): boolean {
     switch (this.defs.kindOf(number)) {
-      case NOTHING:
+      case NONE:
         return this.loops.isOperand[number] === 1 && !this.canBeNaN(number);
       case Kind.const:
         return true;
       case Kind.unary:
-        return this.defs.operatorOf(number) === Op["f64.convert_i32_s"];
+        return this.defs.operationOf(number) === Op["f64.convert_i32_s"];
       case Kind.binary:
-        return isWordOperation(this.defs.operatorOf(number));
+        return isWordOperation(this.defs.operationOf(number));
       default:
         return false;
     }
@@ -164,8 +176,8 @@ export class WideValues extends NumberedQuestions {
     if (!defs.isF64(number) || !isExact(this.ranges.numbersOf(number))) return true;
     if (this.isEitherWay(number)) return false;
     const kind = defs.kindOf(number);
-    if (kind === NOTHING || (!this.isReadOutsideLoops(number) && this.isReadAsNumber(number))) return true;
-    // What is let through here belongs into `Part.mayAnswerWide` too.
+    if (kind === NONE || (!this.isReadOutsideLoops(number) && this.isReadAsNumber(number))) return true;
+    // What is let through here belongs into `mayAnswerWide` too.
     switch (kind) {
       case Kind["slot.read"]:
         return this.staysNumberSlot(defs.slotOf(number));
@@ -173,9 +185,9 @@ export class WideValues extends NumberedQuestions {
       case Kind.select:
         return this.staysNumber(defs.operandOf(number, 1)) || this.staysNumber(defs.operandOf(number, 2));
       case Kind.unary:
-        return !ROUNDINGS.has(defs.operatorOf(number)) || this.staysNumber(defs.operandOf(number, 0));
+        return !ROUNDINGS.has(defs.operationOf(number)) || this.staysNumber(defs.operandOf(number, 0));
       case Kind.binary:
-        if (!ARITHMETIC.has(defs.operatorOf(number)) || (this.canBeNaN(number) && this.losesNaN(number))) return true;
+        if (!ARITHMETIC.has(defs.operationOf(number)) || (this.canBeNaN(number) && this.losesNaN(number))) return true;
         return this.staysNumber(defs.operandOf(number, 0)) || this.staysNumber(defs.operandOf(number, 1));
       default:
         return true;
@@ -185,7 +197,7 @@ export class WideValues extends NumberedQuestions {
   /** Where a loop moves the variable on, one conversion outside of it costs less than an f64 in each pass. */
   private isReadOutsideLoops(number: IrValueId): boolean {
     const slot = this.defs.slotOf(number);
-    return slot !== NOTHING && !this.loops.isRead[number] && this.loops.isWrittenSlot[slot] === 1;
+    return slot !== NONE && !this.loops.isRead[number] && this.loops.isWrittenSlot[slot] === 1;
   }
 
   private hasToBeNumberSlot(slot: number): boolean {
@@ -209,7 +221,7 @@ export class WideValues extends NumberedQuestions {
 
   /** One operand moves the NaN of the other, by little. Two of them would add up, and `-NaN` is above every number. */
   private losesNaN(number: IrValueId): boolean {
-    const operator = this.defs.operatorOf(number);
+    const operator = this.defs.operationOf(number);
     const [lhs, rhs] = [this.defs.operandOf(number, 0), this.defs.operandOf(number, 1)];
     const [moved, step] = operator === Op["f64.add"] && this.canBeNaN(rhs) ? [rhs, lhs] : [lhs, rhs];
     if (operator === Op["f64.mul"] || !this.canBeNaN(moved) || this.canBeNaN(step)) return true;
@@ -227,8 +239,8 @@ export class WideValues extends NumberedQuestions {
       case Kind.select:
         return this.staysNumber(result);
       case Kind.unary:
-        if (ROUNDINGS.has(packed.operatorOf(user))) return this.staysNumber(result);
-        return packed.operatorOf(user) !== Op["i64.trunc_f64_s"] && !this.takesLowBits(result);
+        if (ROUNDINGS.has(packed.operationOf(user))) return this.staysNumber(result);
+        return packed.operationOf(user) !== Op["i64.trunc_f64_s"] && !this.takesLowBits(result);
       case Kind.binary:
         return this.operatorTakesNumber(result);
       case Kind.call:
@@ -241,7 +253,7 @@ export class WideValues extends NumberedQuestions {
 
   /** The operator that answers `result` takes the f64 of its operands. */
   private operatorTakesNumber(result: IrValueId): boolean {
-    const operator = this.defs.operatorOf(result);
+    const operator = this.defs.operationOf(result);
     if (isWordOperation(operator)) return false;
     if (ARITHMETIC.has(operator)) return this.staysNumber(result);
     if (!comparisonOf(operator)) return true;

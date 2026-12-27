@@ -6,7 +6,6 @@ import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
-import { usersIn } from "../packed/users.js";
 import { reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
@@ -181,9 +180,8 @@ export function optimizePreparedIrProgramIr(
   const divided = (fn: IrFunction): IrFunction => {
     if (fn.asyncPlan) return fn;
     const integers = foldedRanges.rangesOf(fn);
-    const { users } = usersIn(fn);
     return cleanedAfter(fn, (packed) => {
-      const hasMath = mathOfIntegers(packed, integers, users);
+      const hasMath = mathOfIntegers(packed, integers);
       return divideIntegers(packed, integers) || hasMath;
     });
   };

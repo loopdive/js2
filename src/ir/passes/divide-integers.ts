@@ -57,7 +57,7 @@ export function divideIntegers(packed: PackedFunction, ranges: IntegerRanges): b
       const taken = ranges.constantOf(object.cond);
       if (taken !== undefined) {
         const condition = fresh.constantWord(taken, object, out);
-        packed.operands[packed.uses[instr]!] = condition;
+        packed.setOperand(instr, 0, condition);
         changed = true;
       }
     } else if (object.kind === "unary" || object.kind === "binary") {

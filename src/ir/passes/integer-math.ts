@@ -10,17 +10,19 @@ import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { WordOperations } from "../analysis/word-operations.js";
 import type { IrInstr, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
+import { Op } from "../packed/codes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import { replaceInstruction, rewriteInstructions } from "../packed/edits.js";
 import type { NumberLists } from "../packed/number-lists.js";
 import type { PackedFunction } from "../packed/packed-function.js";
+import { Users } from "../packed/users.js";
 import { type Computation, PackedNewValues } from "./new-values.js";
 
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
 
-/** `users` are those of the values. Answers whether anything changed. */
-export function mathOfIntegers(packed: PackedFunction, ranges: IntegerRanges, users: NumberLists): boolean {
-  const integers = new IntegerMath(packed, ranges, users);
+/** Answers whether anything changed. */
+export function mathOfIntegers(packed: PackedFunction, ranges: IntegerRanges): boolean {
+  const integers = new IntegerMath(packed, ranges);
   let changed = false;
   rewriteInstructions(packed, (instr, out) => {
     const object = packed.sources[instr]!;
@@ -38,14 +40,16 @@ export function mathOfIntegers(packed: PackedFunction, ranges: IntegerRanges, us
 class IntegerMath {
   private readonly fresh: PackedNewValues;
   private readonly operations: WordOperations;
+  /** The users of the values, which only `f64.abs` asks for. */
+  private readonly users: NumberLists | undefined;
 
   constructor(
     private readonly packed: PackedFunction,
     private readonly ranges: IntegerRanges,
-    private readonly users: NumberLists,
   ) {
     this.fresh = new PackedNewValues(packed);
     this.operations = new WordOperations(ranges);
+    if (packed.does(Op["f64.abs"])) this.users = new Users(packed).users;
   }
 
   /** The integer form of `instr`, whose operands are added to `out`. */
@@ -73,7 +77,7 @@ class IntegerMath {
 
   /** The users of a value all come behind it, so they are as they were. */
   private isOnlyTested(magnitude: IrValueId): boolean {
-    const users = this.users.of(magnitude);
+    const users = this.users!.of(magnitude);
     return (
       users.length > 0 && users.every((user) => this.operations.isTruthTest(this.packed.result[user]! as IrValueId))
     );

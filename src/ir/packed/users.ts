@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9925) Where the values and the slots of a function are used, as lists of rows and of values. */
+/**
+ * (#9925) Where the values and the slots of a function are used, as lists of rows and of values. The rows are those of
+ * `packed` as it was: a step that changes it asks before its first change.
+ */
 import { stateSlotsOf } from "../analysis/effects.js";
-import { rememberedByFunction } from "../analysis/function-answers.js";
 import { Kind } from "./codes.js";
 import { Part } from "./fixed-parts.js";
 import { NumberLists } from "./number-lists.js";
 import type { PackedFunction } from "./packed-function.js";
-import { readingOf } from "./reading.js";
 
 export class Users {
   /** The instructions that use each value, once for each operand. */
@@ -38,10 +39,8 @@ export class Users {
       else if (packed.flagsOf(instr) & Part.keepsState)
         for (const slot of stateSlotsOf(packed.sources[instr]!)) this.isPlainSlot[slot] = 0;
     });
-    this.users = new NumberLists(packed.valueRange, users);
+    this.users = new NumberLists(packed.allValues, users);
     this.reads = new NumberLists(slots.length, reads);
     this.writes = new NumberLists(slots.length, writes);
   }
 }
-
-export const usersIn = rememberedByFunction((fn) => new Users(readingOf(fn)));

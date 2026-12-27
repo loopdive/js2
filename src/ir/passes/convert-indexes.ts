@@ -11,7 +11,7 @@
  * The variables are slots, so the pass runs before `slotsToValues` takes slots away.
  */
 import {
-  indexConversionsOf,
+  testedConversionsOf,
   indexStepOf,
   indexVariablesOf,
   testedConversion,
@@ -42,7 +42,7 @@ const NO_INDEX = -(1n << 62n);
 export function convertIndexes(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
   const defs = definitionsIn(fn);
-  const conversions = indexConversionsOf(fn, defs);
+  const conversions = testedConversionsOf(fn, defs);
   if (!conversions.includes(1)) return fn;
   const variables = indexVariablesOf(fn, defs, conversions);
   return onPacked(fn, (packed) => new IndexConverting(packed, defs, conversions, variables).run());
@@ -147,7 +147,7 @@ class IndexConverting {
   /** The operands of `f64(i32(key)) == key && i32(key) < length`, where the length is one of a vector. */
   private testBelowLength({ op, lhs, rhs }: IrInstrBinary) {
     const { defs } = this;
-    if (op !== "i32.and" || defs.operatorOf(rhs) !== Op["i32.lt_u"]) return undefined;
+    if (op !== "i32.and" || defs.operationOf(rhs) !== Op["i32.lt_u"]) return undefined;
     const conversion = testedConversion(lhs, defs);
     if (conversion === undefined || defs.operandOf(rhs, 0) !== conversion) return undefined;
     const index = this.indexes.get(defs.operandOf(conversion, 0));
