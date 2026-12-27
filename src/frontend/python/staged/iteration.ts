@@ -3,6 +3,7 @@
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
+import { keyName } from "./dicts.js";
 import type { Evaluator } from "./evaluator.js";
 import {
   Cells,
@@ -14,6 +15,7 @@ import {
   str,
   typeName,
   type Value,
+  type View,
 } from "./values.js";
 
 const ENDED = -1;
@@ -26,6 +28,7 @@ export function counting(
 ): IteratorObject {
   const state = new Cells([["position", int(0)]]);
   return new IteratorObject(name, (node) => {
+    run.live?.proceed(node);
     const position = state.get("position")!;
     if (position.kind !== "int") return refuse("the position of this iterator is known only at run time", node);
     // One that has ended stays so.
@@ -47,11 +50,10 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
       return counting(run, "str_iterator", (index) => (index < letters.length ? str(letters[index]!) : undefined));
     }
     case "set":
-      return overEntries(run, value, () => elementsOf(value, at), at);
     case "dict":
-      return overEntries(run, value, () => value.inOrder(), at);
+      return overEntries(run, value, (key) => key, at);
     case "view":
-      return overEntries(run, value.of, () => value.read(), at);
+      return overEntries(run, value.of, value.pick, at);
     case "range": {
       const { start, step } = value;
       const length = knownLength(value);
@@ -79,19 +81,21 @@ export const knownLength = ({ start, stop, step }: Range): number | undefined =>
     ? Math.max(0, Math.ceil((stop.value - start.value) / step.value))
     : undefined;
 
+const UNKNOWN_ORDER = "the order of this set is not supported: use sorted()";
+
 /**
  * The elements of a set in Python's order, which follows from their hashes. A text has another one in each run, so any
  * order is right. A small integer is its own hash: below the size of the smallest table that Python can have for so many
- * elements, each has the place of its number.
+ * elements, each has the place of its number, if no larger one has ever taken it.
  */
 export function elementsOf(set: DictObject, at: Node): readonly Value[] {
   const elements = set.inOrder();
   if (elements.length < 2 || elements.every(({ kind }) => kind === "str")) return elements;
+  if (set.hadLarge) return refuse(UNKNOWN_ORDER, at);
   let size = 8;
   while (elements.length * 5 >= (size - 1) * 3) size *= 2;
   const numbers = elements.map((value) => (value.kind === "int" ? value.value : -1));
-  if (numbers.some((number) => number < 0 || number >= size))
-    return refuse("the order of this set is not supported: use sorted()", at);
+  if (numbers.some((number) => number < 0 || number >= size)) return refuse(UNKNOWN_ORDER, at);
   return numbers.sort((left, right) => left - right).map(int);
 }
 
@@ -99,12 +103,20 @@ export function elementsOf(set: DictObject, at: Node): readonly Value[] {
 export const membersOf = (run: Evaluator, value: Value, at: Node): readonly Value[] =>
   value.kind === "set" ? value.inOrder() : run.iterate(value, at);
 
-function overEntries(run: Evaluator, { kind, cells }: DictObject, read: () => readonly Value[], at: Node) {
-  const { size } = cells;
-  return counting(run, `${kind}_iterator`, (index) => {
-    if (cells.size !== size)
-      raise("RuntimeError", `${kind === "dict" ? "dictionary" : "Set"} changed size during iteration`, at);
-    return read()[index];
+/** What a loop over the view gives. */
+export const elementsOfView = ({ of, pick }: View): readonly Value[] =>
+  of.entries().map(([key, value]) => pick(key, value));
+
+function overEntries(run: Evaluator, object: DictObject, pick: View["pick"], at: Node) {
+  const { kind, cells } = object;
+  const keys = kind === "set" ? elementsOf(object, at) : object.inOrder();
+  return counting(run, `${kind}_iterator`, (index, node) => {
+    if (cells.size !== keys.length)
+      raise("RuntimeError", `${kind === "dict" ? "dictionary" : "Set"} changed size during iteration`, node);
+    const key = keys[index];
+    if (!key) return undefined;
+    const value = cells.get(keyName(key, node)) ?? refuse("a loop over changing keys is not supported", node);
+    return pick(key, value);
   });
 }
 

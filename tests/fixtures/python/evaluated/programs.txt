@@ -691,3 +691,28 @@ except TypeError as e:
 can only concatenate str (not "int") to str
 
 ====
+import time
+n = int(time.time() * 0) + 3
+if n > 2: print("12".isdigit())
+print("13".isdigit())
+for i in range(n): print("a=b".partition("=")[0], i)
+print("a=b".rpartition("="))
+while n > 0:
+    n -= 1
+    print("xax".strip("x"))
+s = {9}
+s.add(1)
+print(sorted([3, 1, 2], reverse=True), [1, 2].index(2), range(10)[2:5])
+-->
+True
+True
+a 0
+a 1
+a 2
+('a', '=', 'b')
+a
+a
+a
+[3, 2, 1] 1 range(2, 5)
+
+====

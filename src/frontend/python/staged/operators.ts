@@ -70,7 +70,15 @@ function truthsCombined(run: Evaluator, operator: ArithmeticOperator, left: Scal
   return compared(run.residual, "!=", left, right)!;
 }
 
-export function operated(run: Evaluator, operator: ArithmeticOperator, left: Value, right: Value, at: Node): Value {
+/** `sign` is how the program writes it, for messages. */
+export function operated(
+  run: Evaluator,
+  operator: ArithmeticOperator,
+  left: Value,
+  right: Value,
+  at: Node,
+  sign = operator === "**" ? "** or pow()" : (operator as string),
+): Value {
   if (
     "|&^".includes(operator) &&
     isScalar(left) &&
@@ -87,7 +95,7 @@ export function operated(run: Evaluator, operator: ArithmeticOperator, left: Val
     (left.kind === "int" || left.kind === "bool") &&
     ["str", "tuple", "list"].includes(right.kind)
   )
-    return operated(run, operator, right, left, at);
+    return operated(run, operator, right, left, at, sign);
   if (operator === "|" && (isType(left) || isType(right)))
     return { kind: "annotation", name: "Union", union: [left, right] };
   if (operator === "+" && left.kind === "tuple" && right.kind === "tuple")
@@ -107,7 +115,7 @@ export function operated(run: Evaluator, operator: ArithmeticOperator, left: Val
   return (
     run.special(left, `__${name}__`, [right], at) ??
     run.special(right, `__r${name}__`, [left], at) ??
-    withoutOperator(operator, left, right, at)
+    withoutOperator(operator, sign, left, right, at)
   );
 }
 
@@ -126,14 +134,13 @@ const COMPLETE: ReadonlySet<Value["kind"]> = new Set<Value["kind"]>([
 const areComplete = (left: Value, right: Value): boolean =>
   COMPLETE.has(left.kind) && COMPLETE.has(right.kind) && !(left.kind === "set" && right.kind === "set");
 
-function withoutOperator(operator: ArithmeticOperator, left: Value, right: Value, at: Node): never {
+function withoutOperator(operator: ArithmeticOperator, sign: string, left: Value, right: Value, at: Node): never {
   const [one, other] = [typeName(left), typeName(right)];
   if (!areComplete(left, right) || !["+", "-", "/", "//", "**"].includes(operator))
     return refuse(`'${operator}' between ${one} and ${other} is not supported`, at);
   if (operator === "+" && ["str", "list", "tuple"].includes(one))
     return raise("TypeError", `can only concatenate ${one} (not "${other}") to ${one}`, at);
-  const name = operator === "**" ? "** or pow()" : operator;
-  return raise("TypeError", `unsupported operand type(s) for ${name}: '${one}' and '${other}'`, at);
+  return raise("TypeError", `unsupported operand type(s) for ${sign}: '${one}' and '${other}'`, at);
 }
 
 export function comparison(run: Evaluator, operator: ComparisonOperator, left: Value, right: Value, at: Node): Value {
@@ -175,7 +182,7 @@ function itemsCompared(
 ): Value {
   const differs = (item: Value, index: number): boolean => {
     const other = right[index];
-    return !other || !isKnownTrue(run, comparison(run, "==", item, other, at), at);
+    return !other || !isKnownTrue(run, isItem(run, item, other, at), at);
   };
   const index = left.findIndex(differs);
   if (index >= 0 && index < right.length) return comparison(run, operator, left[index]!, right[index]!, at);
@@ -221,9 +228,13 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
   return refuse(`'==' of a ${typeName(left)} and a ${typeName(right)} is not supported`, at);
 }
 
+/** Whether `value` is this item: the same object is, also a NaN. */
+export const isItem = (run: Evaluator, item: Value, value: Value, at: Node): Value =>
+  item === value ? bool(true) : comparison(run, "==", item, value, at);
+
 const allEqual = (run: Evaluator, left: readonly Value[], right: readonly Value[], at: Node): Scalar =>
   left.reduce<Scalar>((all, item, index) => {
-    const isEqual = (): Scalar => truth(run, comparison(run, "==", item, right[index]!, at), at);
+    const isEqual = (): Scalar => truth(run, isItem(run, item, right[index]!, at), at);
     return chosen(run, all, isEqual, () => all, at) as Scalar;
   }, bool(true));
 
@@ -240,7 +251,7 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
   if (own) return truth(run, own, at);
   if (container.kind !== "tuple" && container.kind !== "list" && container.kind !== "view")
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
-  return bool(run.iterate(container, at).some((item) => isKnownTrue(run, comparison(run, "==", item, value, at), at)));
+  return bool(run.iterate(container, at).some((item) => isKnownTrue(run, isItem(run, item, value, at), at)));
 }
 
 /** The truth of `value`, of the type `bool`. */

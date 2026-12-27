@@ -11,6 +11,7 @@ import { Raised } from "./errors.js";
 import { Evaluator, type Live, positional } from "./evaluator.js";
 import { libraryWith } from "./libraries.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
+import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, kernelModule, stagedModule } from "./support.js";
 import { FileScope } from "./scope.js";
@@ -57,13 +58,13 @@ export function evaluation(find: FindModule, accelerator?: Accelerator, live?: L
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
     const cells: Cells = new Cells([["__name__", str(name)]]);
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program");
-    // Before it runs, because another module that it imports can ask for it.
-    run.heap.set(modules, name, module);
     return { module, scope: new FileScope(cells, fileName, isLibrary) };
   };
 
   const load: Evaluation["load"] = (name, file, isLibrary, at) => {
     const { module, scope } = open(name, file.name, isLibrary);
+    // Before it runs, because another module that it imports can ask for it.
+    run.heap.set(modules, name, module);
     try {
       run.inFile(scope, at, () =>
         runStatements(run, scope, isLibrary ? libraryCode(file.text) : parsePython(file.text)),
@@ -84,6 +85,7 @@ export function evaluation(find: FindModule, accelerator?: Accelerator, live?: L
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
     if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    if (!own && live) return refuse(`the module '${name}' is not supported`, at);
     const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
     if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
@@ -114,6 +116,14 @@ export function evaluation(find: FindModule, accelerator?: Accelerator, live?: L
     stagedModule(() => run, accelerator),
   );
   modules.set("_text_parts", textPartsModule());
+  let textMethods: Cells | undefined;
+  run.textMethods = () => {
+    if (textMethods) return textMethods;
+    // Not among the modules: a branch that asks first can be undone.
+    const { module, scope } = open("_text_methods", "_text_methods", true);
+    run.inFile(scope, START, () => runStatements(run, scope, libraryCode(TEXT_METHODS)));
+    return (textMethods = module.cells);
+  };
   return { run, names, kernels, open, load };
 }
 

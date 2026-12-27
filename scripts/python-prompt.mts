@@ -11,23 +11,29 @@ import type { Answer, Setup } from "./python-prompt-session.mjs";
 const STACK_MB = 64;
 const [READY, MORE] = [">>> ", "... "];
 
-/** Resolves when the session is over. */
-export async function runPrompt(): Promise<void> {
-  const interrupt = new Int32Array(new SharedArrayBuffer(4));
+/** The places that both threads share: 0 is not 0 while Ctrl-C waits, 1 is the number of parts of the output not shown yet. */
+export type State = 0 | 1;
+
+/** Resolves with the exit code when the session is over. */
+export async function runPrompt(): Promise<number> {
+  const shared = new Int32Array(new SharedArrayBuffer(8));
   const session = new Worker(new URL("./python-prompt-session.mts", import.meta.url), {
-    workerData: { interrupt } satisfies Setup,
+    workerData: { shared } satisfies Setup,
     resourceLimits: { stackSizeMb: STACK_MB },
   });
   const isTerminal = Boolean(process.stdin.isTTY);
   const terminal = createInterface({ input: process.stdin, output: process.stdout, terminal: isTerminal, prompt: "" });
   const lines: string[] = [];
   const waiting: string[] = [];
-  let [isRunning, hasEnded] = [false, false];
+  let [isRunning, hasEnded, exitCode] = [false, false, 0];
+  /** What is in the line that the cursor is in, which the prompt goes behind. */
+  let shown = "";
 
   const prompt = (text: string): void => {
     if (!isTerminal) return;
-    terminal.setPrompt(text);
+    terminal.setPrompt(shown + text);
     terminal.prompt();
+    shown = "";
   };
   /** Take lines until a command is whole; those behind it wait for its end. */
   const advance = (): void => {
@@ -60,16 +66,27 @@ export async function runPrompt(): Promise<void> {
     advance();
   });
   terminal.on("SIGINT", () => {
-    if (isRunning) return void Atomics.store(interrupt, 0, 1);
+    if (isRunning) return void Atomics.store(shared, 0, 1);
     lines.length = 0;
     process.stdout.write("\nKeyboardInterrupt\n");
+    // Take back what is typed: to the end of the line, then delete to its start.
+    terminal.write(null, { ctrl: true, name: "e" });
+    terminal.write(null, { ctrl: true, name: "u" });
     prompt(READY);
   });
   session.on("message", ({ text, outcome }: Answer) => {
-    if (text !== undefined) process.stdout.write(text);
+    if (text !== undefined) {
+      process.stdout.write(text);
+      shown = (shown + text).slice(-1000).split("\n").at(-1)!;
+      Atomics.sub(shared, 1, 1);
+      Atomics.notify(shared, 1);
+    }
     if (!outcome) return;
     if (outcome.error !== undefined) console.error(outcome.error);
-    if (outcome.isOver) return void session.terminate();
+    if (outcome.exitCode !== undefined) {
+      exitCode = outcome.exitCode;
+      return void session.terminate();
+    }
     isRunning = false;
     if (!waiting.length) prompt(READY);
     advance();
@@ -82,4 +99,5 @@ export async function runPrompt(): Promise<void> {
     session.once("exit", () => resolve());
   });
   terminal.close();
+  return exitCode;
 }

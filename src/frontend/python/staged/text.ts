@@ -5,7 +5,7 @@ import { percentParts } from "../percent.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { elementsOf } from "./iteration.js";
+import { elementsOf, elementsOfView } from "./iteration.js";
 import {
   type Arguments,
   type Dynamic,
@@ -42,6 +42,7 @@ export function textOf(run: Evaluator, value: Value, at: Node): Scalar {
   if (value.kind === "instance") {
     const own = run.special(value, "__str__", [], at);
     if (isText(own)) return own;
+    if (own) return raise("TypeError", `__str__ returned non-string (type ${typeName(own)})`, at);
   }
   return reprOf(run, value, at);
 }
@@ -93,7 +94,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "set":
       return value.cells.size ? several(elementsOf(value, at), "{", "}") : str("set()");
     case "view":
-      return several([new ListObject(value.read())], `${value.name}(`, ")");
+      return several([new ListObject(elementsOfView(value))], `${value.name}(`, ")");
     case "range": {
       const { start, stop, step } = value;
       return several(step.kind === "int" && step.value === 1 ? [start, stop] : [start, stop, step], "range(", ")");
@@ -105,6 +106,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "instance": {
       const own = run.special(value, "__repr__", [], at);
       if (isText(own)) return own;
+      if (own) return raise("TypeError", `__repr__ returned non-string (type ${typeName(own)})`, at);
     }
   }
   const described = run.live?.describe(value);
@@ -158,6 +160,7 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   );
   const signed = typeof value.value === "number" && !body.startsWith("-") ? sign + body : body;
   const size = Number(width ?? 0);
+  if (size && /[\ud800-\udfff]/.test(signed)) refuse("a width for a character beyond U+FFFF is not supported", at);
   if (zero && !align && value.kind === "str") return str(signed.padEnd(size, "0"));
   if (zero && !align)
     return str(signed.replace(/^([-+ ]?)(.*)$/, (_, first, rest) => first + rest.padStart(size - first.length, "0")));
@@ -248,6 +251,7 @@ export function filled(run: Evaluator, text: string, { values, keywords }: Argum
     else if (name === undefined) refuse("this field in a text for format() is not supported", at);
     else {
       const isNumber = /^\d*$/.test(name);
+      if (isNumber && name && next) refuse("fields with and without a number are not supported together", at);
       const value = isNumber ? values[name ? Number(name) : next++] : keywords.get(name);
       if (!value && !isNumber) return run.raiseText("KeyError", str(quoted(name)), at, { args: [str(name)] });
       if (!value)

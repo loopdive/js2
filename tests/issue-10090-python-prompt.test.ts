@@ -18,8 +18,8 @@ function started(files: Readonly<Record<string, string>> = {}, isInterrupted?: (
   });
   return (command: string): string => {
     output = "";
-    const { error, isOver } = session.enter(command);
-    return output + (error === undefined ? "" : `!${error}`) + (isOver ? "(over)" : "");
+    const { error, exitCode } = session.enter(command);
+    return output + (error === undefined ? "" : `!${error}`) + (exitCode === undefined ? "" : `(over ${exitCode})`);
   };
 }
 
@@ -53,6 +53,33 @@ describe("Python at a prompt", () => {
     expect(enter("x")).toBe("[1, 2]\n");
   });
 
+  it.each([
+    ["exit()", "(over 0)"],
+    ["exit(3)", "(over 3)"],
+    ["exit('bye')", "!bye(over 1)"],
+    ["return 5", "!SyntaxError: 'return' outside function"],
+    ["break", "!SyntaxError: 'break' outside loop"],
+  ])("ends or not: %s", (command, expected) => {
+    expect(started()(command)).toBe(expected);
+  });
+
+  it("does not call a value that is too large a recursion", () => {
+    const enter = started();
+    expect(enter("def f(x): return f'{x:.150f}'\nf(1.5)")).toMatch(/^!js2: /);
+  });
+
+  it("refuses a generator again that it has refused", () => {
+    const enter = started();
+    enter("def g():\n    yield 2 ** 64\nit = g()");
+    const [first, second] = [enter("next(it)"), enter("next(it)")];
+    expect(first).toMatch(/^!js2: /);
+    expect(second).toBe(first);
+  });
+
+  it("does not guess the order of a set that has lost a large number", () => {
+    expect(started()("s = {9}\ns.add(1)\ns.add(2)\ns.discard(9)\ns")).toContain("the order of this set");
+  });
+
   it("imports files, and one with an error again", () => {
     const files: Record<string, string> = { tools: "def twice(n):\n    return n * 2\n5\n", broken: "1 / 0" };
     const enter = started(files);
@@ -62,18 +89,24 @@ describe("Python at a prompt", () => {
     expect(enter("import broken\nbroken.value")).toBe("3\n");
   });
 
-  it("stops a command that somebody interrupts", () => {
+  it.each([
+    "while True:\n    n += 1",
+    "[0 for i in range(10 ** 12)]",
+    "def g():\n    while True:\n        if 0: yield 1\nnext(g())",
+    "def f():\n    f()\nwhile True:\n    try:\n        f()\n    except RecursionError:\n        pass",
+  ])("stops a command that somebody interrupts: %j", (command) => {
     let passes = 0;
-    const enter = started({}, () => ++passes === 1000);
-    expect(enter("n = 0\nwhile True:\n    n += 1")).toBe("!KeyboardInterrupt");
-    expect(enter("n > 500")).toBe("True\n");
+    const enter = started({}, () => ++passes === 5000);
+    expect(enter(`n = 0\n${command}`)).toBe("!KeyboardInterrupt");
+    expect(enter("n + 1")).toMatch(/^\d+\n$/);
   });
 
-  it("appends to a list without a copy for each element", () => {
+  it("changes large lists and dicts without a copy for each element", () => {
     const enter = started();
     const start = performance.now();
     expect(enter("x = []\nfor i in range(100_000):\n    x.append(i)\nlen(x)")).toBe("100000\n");
-    // With copies it takes about a minute.
+    expect(enter("d = {}\nfor i in x: d[i] = i\nfor k in d: d[k] = 0\nd[99]")).toBe("0\n");
+    // With copies it takes minutes.
     expect(performance.now() - start).toBeLessThan(10_000);
   });
 

@@ -34,7 +34,7 @@ const HALF = /[\ud800-\udfff]/;
 
 export function textMethod(run: Evaluator, self: Scalar, name: string): Builtin | undefined {
   if (name.startsWith("_")) return undefined;
-  const method = run.importModule("_text_methods", LIBRARY).cells.get(name);
+  const method = run.textMethods().get(name);
   if (method?.kind !== "function") return undefined;
   const call = ({ values, keywords }: Arguments, at: Node): Value => {
     for (const keyword of keywords.keys())
@@ -50,8 +50,6 @@ export function textMethod(run: Evaluator, self: Scalar, name: string): Builtin 
   };
   return { kind: "builtin", name, call };
 }
-
-const LIBRARY: Node = { position: { line: 1, column: 1 } };
 
 function requireType(method: string, parameter: string, value: Value, at: Node): void {
   const type = typeName(value);

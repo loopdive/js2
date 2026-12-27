@@ -10,7 +10,7 @@ import { isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
-import { iteratorOf, valuesOf } from "./iteration.js";
+import { elementsOfView, iteratorOf, valuesOf } from "./iteration.js";
 import { hasClass, objectClass, typeClass } from "./objects.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
@@ -18,6 +18,7 @@ import { Scope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import {
   type Arguments,
+  type Cells,
   type Dynamic,
   type ClassObject,
   type FunctionObject,
@@ -58,6 +59,9 @@ export interface Live {
   proceed(at: Node): void;
 }
 
+export const isStackOverflow = (error: unknown): boolean =>
+  error instanceof RangeError && error.message.includes("call stack");
+
 export class Evaluator {
   readonly heap: Heap;
   readonly residual = new Residual();
@@ -65,6 +69,8 @@ export class Evaluator {
   readonly type = typeClass(this);
   /** The library's, once the program has loaded it. */
   memory: LoopMemory | undefined;
+  /** The methods of `str` that are written in Python. */
+  textMethods!: () => Cells;
   /** The exceptions whose handlers run, the innermost last. */
   readonly handled: Raised[] = [];
   private depth = 0;
@@ -161,7 +167,7 @@ export class Evaluator {
       return this.inFile(callee.scope.module, at, code);
     } catch (error) {
       // JavaScript's own stack can end first.
-      if (live && error instanceof RangeError) raise("RecursionError", TOO_DEEP, at);
+      if (live && isStackOverflow(error)) raise("RecursionError", TOO_DEEP, at);
       throw error;
     } finally {
       this.depth--;
@@ -182,7 +188,7 @@ export class Evaluator {
       case "dict":
         return value.inOrder();
       case "view":
-        return value.read();
+        return elementsOfView(value);
       default:
         return [...valuesOf(iteratorOf(this, value, at), at)];
     }

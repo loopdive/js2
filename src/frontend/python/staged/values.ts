@@ -97,6 +97,8 @@ export class DictCells extends Cells {}
 export class DictObject {
   /** The key that each name in `cells` stands for, if that is not the name itself. */
   readonly keys = new Map<string, Value>();
+  /** A set that has lost an element which is no small number: others can be in another place because of it. */
+  hadLarge = false;
   constructor(
     readonly kind: "dict" | "set" = "dict",
     /** Those of an instance for its `__dict__`. */
@@ -133,7 +135,8 @@ export interface View {
   readonly kind: "view";
   readonly name: string;
   readonly of: DictObject;
-  readonly read: () => readonly Value[];
+  /** What it has for an entry of the dict. */
+  readonly pick: (key: Value, value: Value) => Value;
 }
 
 export class ClassObject {

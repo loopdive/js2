@@ -3,12 +3,12 @@
 import { PythonCompileError } from "../diagnostics.js";
 import { parsePython } from "../parser.js";
 import { raise, Raised } from "../staged/errors.js";
-import type { Evaluator } from "../staged/evaluator.js";
+import { type Evaluator, isStackOverflow } from "../staged/evaluator.js";
 import { type Evaluation, evaluation, type FindModule, START } from "../staged/program.js";
 import type { FileScope } from "../staged/scope.js";
 import { runStatements } from "../staged/statements.js";
 import { reprOf } from "../staged/text.js";
-import { float, type Value } from "../staged/values.js";
+import { float, NONE, type Value } from "../staged/values.js";
 import { Descriptions } from "./descriptions.js";
 import { LiveHeap } from "./live-heap.js";
 
@@ -23,8 +23,8 @@ export interface SessionHost {
 export interface Outcome {
   /** The last line of Python's report, or what js2 does not support. */
   readonly error?: string;
-  /** The command has ended the session. */
-  readonly isOver?: boolean;
+  /** The command has ended the session with this exit code. */
+  readonly exitCode?: number;
 }
 
 /** Python's own limit. */
@@ -34,9 +34,16 @@ const MAX_DEPTH = 1000;
 const ENDING = `
 class KeyboardInterrupt(BaseException): pass
 class SystemExit(BaseException): pass
-def exit(code=None): raise SystemExit(code)
+def exit(code=None):
+    raise SystemExit(code)
 quit = exit
 `;
+
+const OUTSIDE = {
+  return: "'return' outside function",
+  break: "'break' outside loop",
+  continue: "'continue' not properly in loop",
+};
 
 const CLOCKS: Readonly<Record<string, () => number>> = {
   kernel_time: () => Date.now(),
@@ -69,7 +76,7 @@ export class PythonSession {
       },
     });
     const { names, load, open } = this.evaluation;
-    const ending = load("_prompt", { name: "_prompt", text: ENDING }, false, START);
+    const ending = load("_prompt", { name: "_prompt", text: ENDING }, true, START);
     for (const [name, value] of ending.cells) if (!name.startsWith("__")) names.set(name, value);
     this.main = open("__main__", "<stdin>", false).scope;
   }
@@ -82,15 +89,27 @@ export class PythonSession {
   enter(command: string): Outcome {
     try {
       const statements = parsePython(command);
-      this.run.inFile(this.main, START, () => runStatements(this.run, this.main, statements));
-      return {};
+      const end = this.run.inFile(this.main, START, () => runStatements(this.run, this.main, statements));
+      return end ? { error: `SyntaxError: ${OUTSIDE[typeof end === "object" ? "return" : end]}` } : {};
     } catch (error) {
       if (error instanceof PythonCompileError) return { error: `js2: ${error.message}` };
-      if (error instanceof RangeError) return { error: "js2: this command is nested too deeply" };
-      if (!(error instanceof Raised)) throw error;
-      if (error.exception === "SystemExit") return { isOver: true };
+      if (isStackOverflow(error)) return { error: "js2: this command is nested too deeply" };
+      if (error instanceof RangeError) return { error: "js2: a value of this size is not supported" };
+      // The state is worth more than a clean end.
+      if (!(error instanceof Raised)) return { error: `js2: internal error: ${String(error)}` };
+      if (error.exception === "SystemExit") return this.ended(error);
       return { error: error.text ? `${error.exception}: ${error.text}` : error.exception };
     }
+  }
+
+  /** `exit()` takes a number for the system, or a text that says what went wrong. */
+  private ended({ value, text }: Raised): Outcome {
+    const args = value?.cells.get("args");
+    const [code = NONE] = args?.kind === "tuple" ? args.items : [];
+    if (code.kind === "none") return { exitCode: 0 };
+    return code.kind === "int" || code.kind === "bool"
+      ? { exitCode: Number(code.value) }
+      : { exitCode: 1, error: text };
   }
 }
 

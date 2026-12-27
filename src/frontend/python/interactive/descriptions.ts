@@ -23,9 +23,10 @@ export class Descriptions {
           ? undefined
           : `<__main__.${value.type.qualifiedName} object at ${this.addressOf(value)}>`;
       case "function":
+        if (value.scope.module.isLibrary) return undefined;
         return `<function ${value.qualifiedName} at ${this.addressOf(value)}>`;
       case "class":
-        return value.isFromLibrary ? undefined : `<class '__main__.${value.qualifiedName}'>`;
+        return value.isFromLibrary || value.name === "object" ? undefined : `<class '__main__.${value.qualifiedName}'>`;
       case "builtin":
         if (isType(value)) return `<class '${value.name}'>`;
         return FUNCTIONS.has(value.name) ? `<built-in function ${value.name}>` : undefined;

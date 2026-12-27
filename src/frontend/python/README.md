@@ -317,7 +317,6 @@ the capability `webgpu-kernels`; the playground provides it and shows what was p
 
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
-- `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
 - Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
 - Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
 - Without `torch.manual_seed`, every run draws the same random numbers (those of PyTorch's constant
@@ -357,7 +356,9 @@ an address, clocks, no limit for passes and Python's own for nested calls, and a
 
 `scripts/python-prompt.mts` is the prompt in the terminal. The session needs neither files nor threads, so a page can use it too.
 What js2 does not support is reported as `js2: ...` and the session goes on. A command that is refused halfway
-keeps what it has done, as one that raises does in Python. An error shows no lines of the code that raised it.
+keeps what it has done, as one that raises does in Python. An error shows no lines of the code that raised it. Known differences from
+Python besides those above: the value that a generator returns is not in its `StopIteration`; `raise ... from` and `except` accept
+what is no exception; of two wrong arguments, the message can name the other one.
 
 ## Python's library
 

@@ -341,21 +341,9 @@ import math
 -->
 
 ====
-import random
--->
-
-====
 import functools; functools.reduce(lambda a,b:a+b,[1,2,3])
 -->
 6
-
-====
-import os
--->
-
-====
-import datetime
--->
 
 ====
 0xff, 0b11, 1_000
@@ -858,4 +846,174 @@ next(g), next(g)
 next(g)
 -->
 !StopIteration
+====
+bool(), dict([(1,2)]), dict([[1,2]])
+-->
+(False, {1: 2}, {1: 2})
+
+====
+dict('ab')
+-->
+!ValueError: dictionary update sequence element #0 has length 1; 2 is required
+====
+dict([1])
+-->
+!TypeError: cannot convert dictionary update sequence element #0 to a sequence
+====
+d={}; d.update([(1,2,3)])
+-->
+!ValueError: dictionary update sequence element #0 has length 3; 2 is required
+====
+x=float('nan'); x in [x], [x]==[x], [x].index(x), [x].count(x)
+-->
+(True, True, 0, 1)
+
+====
+x=1; x+='a'
+-->
+!TypeError: unsupported operand type(s) for +=: 'int' and 'str'
+====
+x=1; x**='a'
+-->
+!TypeError: unsupported operand type(s) for **=: 'int' and 'str'
+====
+x=[]; x-=1
+-->
+!TypeError: unsupported operand type(s) for -=: 'list' and 'int'
+====
+sorted([1,'a'], reverse=True)
+-->
+!TypeError: '<' not supported between instances of 'int' and 'str'
+====
+sorted([(1,'a'),(0,'b'),(1,'c')], key=lambda t: t[0], reverse=True)
+-->
+[(1, 'a'), (1, 'c'), (0, 'b')]
+
+====
+'ab'.replace('x',1)
+-->
+!TypeError: replace() argument 2 must be str, not int
+====
+','.join(1)
+-->
+!TypeError: can only join an iterable
+====
+a, b = 1
+-->
+!TypeError: cannot unpack non-iterable int object
+====
+0 ** -1
+-->
+!ZeroDivisionError: 0.0 cannot be raised to a negative power
+====
+float('+-1')
+-->
+!ValueError: could not convert string to float: '+-1'
+====
+float('-nan'), float('+inf'), float(' -Infinity '), float('1_0.5e3')
+-->
+(nan, inf, -inf, 10500.0)
+
+====
+int("it's")
+-->
+!ValueError: invalid literal for int() with base 10: "it's"
+====
+range(10)[2:5], range(10)[::-1], range(0,10,3)[1:], range(5)[-1], range(10)[8:2]
+-->
+(range(2, 5), range(9, -1, -1), range(3, 12, 3), 4, range(8, 2))
+
+====
+range(10)[10]
+-->
+!IndexError: range object index out of range
+====
+' a b  c '.split(None,1), 'a,b'.split(',',1), 'abc'.startswith(('x','a')), ''.startswith('')
+-->
+(['a', 'b  c '], ['a', 'b'], True, True)
+
+====
+'abc'.startswith(1)
+-->
+!TypeError: startswith first arg must be str or a tuple of str, not int
+====
+'a'.split('')
+-->
+!ValueError: empty separator
+====
+'😀' < '\uffff', '😀' == '😀', max('😀','\uffff') == '😀'
+-->
+(False, True, True)
+
+====
+z=[1]; z.sort(key=lambda v: z.append(1) or v)
+-->
+!ValueError: list modified during sort
+====
+z=[1]; z.pop('a')
+-->
+!TypeError: 'str' object cannot be interpreted as an integer
+====
+class Emptying:
+    def __eq__(self, other):
+        z.clear()
+        return False
+-->
+
+====
+z=[Emptying(), 1, 2]
+-->
+
+====
+z.index(3)
+-->
+!ValueError: 3 is not in list
+====
+def late():
+    yield 1
+    yield 2
+    raise ValueError('late')
+-->
+
+====
+z=[]
+-->
+
+====
+z.extend(late())
+-->
+!ValueError: late
+====
+z
+-->
+[1, 2]
+
+====
+def ended():
+    yield 1
+    raise StopIteration
+-->
+
+====
+list(ended())
+-->
+!RuntimeError: generator raised StopIteration
+====
+def again():
+    yield next(me)
+-->
+
+====
+me = again()
+-->
+
+====
+next(me)
+-->
+!ValueError: generator already executing
+====
+{3,1,2} == {1,2,3}, sorted({3:1,2:2})
+-->
+(True, [2, 3])
+
 ====

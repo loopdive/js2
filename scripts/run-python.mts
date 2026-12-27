@@ -23,8 +23,7 @@ const { values, positionals } = parseArgs({
   },
 });
 if (process.argv.length === 2) {
-  await runPrompt();
-  process.exit();
+  process.exit(await runPrompt());
 }
 const { backend, evaluate, out, "host-kernels": hostKernels } = values;
 const [file] = positionals;

@@ -5,6 +5,7 @@ import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { enter, keyName, missingKey } from "./dicts.js";
+import { knownLength } from "./iteration.js";
 import { compared, keyOf } from "./scalars.js";
 import { textOf } from "./text.js";
 import {
@@ -13,6 +14,7 @@ import {
   int,
   isType,
   ListObject,
+  type Range,
   type Scalar,
   type ScalarType,
   type Slice,
@@ -25,7 +27,7 @@ import {
 export function itemOf(run: Evaluator, object: Value, index: Value, at: Node): Value {
   switch (object.kind) {
     case "range":
-      return itemOf(run, tuple(run.iterate(object, at)), index, at);
+      return itemOfRange(object, index, at);
     case "tuple":
     case "list":
       if (index.kind === "slice") {
@@ -87,28 +89,44 @@ export function position(index: Value, length: number, what: string, at: Node): 
   return place >= 0 && place < length ? place : raise("IndexError", `${what} index out of range`, at);
 }
 
-function sliced<T>(items: readonly T[], { start, stop, step }: Slice, at: Node): readonly T[] {
+/** Where a slice of `length` items starts, where it stops and its steps, as `slice.indices` gives them. */
+function placesOf({ start, stop, step }: Slice, length: number, at: Node): readonly [number, number, number] {
   const bound = (value: Value, otherwise: number): number =>
     value.kind === "none"
       ? otherwise
-      : value.kind === "int"
-        ? value.value
-        : refuse("a slice with bounds known only at run time is not supported here", at);
+      : value.kind === "int" || value.kind === "bool"
+        ? Number(value.value)
+        : value.kind === "dynamic"
+          ? refuse("a slice with bounds known only at run time is not supported here", at)
+          : raise("TypeError", "slice indices must be integers or None or have an __index__ method", at);
   const by = bound(step, 1);
-  if (by === 1) return items.slice(bound(start, 0), bound(stop, items.length));
   if (by === 0) return raise("ValueError", "slice step cannot be zero", at);
   // Backwards the places go from the last to the one before the first.
-  const [least, most] = by > 0 ? [0, items.length] : [-1, items.length - 1];
+  const [least, most] = by > 0 ? [0, length] : [-1, length - 1];
   const place = (value: Value, otherwise: number): number => {
     if (value.kind === "none") return otherwise;
     const wanted = bound(value, 0);
-    return Math.min(most, Math.max(least, wanted < 0 ? wanted + items.length : wanted));
+    return Math.min(most, Math.max(least, wanted < 0 ? wanted + length : wanted));
   };
+  return by > 0 ? [place(start, least), place(stop, most), by] : [place(start, most), place(stop, least), by];
+}
+
+function sliced<T>(items: readonly T[], slice: Slice, at: Node): readonly T[] {
+  const [start, stop, by] = placesOf(slice, items.length, at);
+  if (by === 1) return items.slice(start, Math.max(start, stop));
   const taken: T[] = [];
-  const end = place(stop, by > 0 ? most : least);
-  for (let index = place(start, by > 0 ? least : most); by > 0 ? index < end : index > end; index += by)
-    taken.push(items[index]!);
+  for (let index = start; by > 0 ? index < stop : index > stop; index += by) taken.push(items[index]!);
   return taken;
+}
+
+function itemOfRange(range: Range, index: Value, at: Node): Value {
+  const length = knownLength(range);
+  if (length === undefined || range.start.kind !== "int" || range.step.kind !== "int" || index.kind === "dynamic")
+    return refuse("an item of a range known only at run time is not supported", at);
+  const [first, by] = [range.start.value, range.step.value];
+  if (index.kind !== "slice") return int(first + position(index, length, "range object", at) * by);
+  const [start, stop, step] = placesOf(index, length, at);
+  return { kind: "range", start: int(first + start * by), stop: int(first + stop * by), step: int(by * step) };
 }
 
 /** The values of a dict whose keys are 0, 1, 2 and so on. */
