@@ -68,7 +68,7 @@ Not converted:
 - generators, async functions and constructors: they are never marked;
 - a call with work behind it: an iterator close, a boxed or converted result, a constructor's check of its result. The
   call is then not the last instruction before the `return`;
-- a callee whose Wasm result type differs from the caller's, or is `externref`.
+- a callee whose Wasm result type differs from the caller's.
 
 ### Target structure
 
@@ -127,9 +127,8 @@ some of the state in globals, each of its exports also gets an entry of a few in
 ## Limits
 
 - A dispatcher that `invocationExpression` does not recognise keeps its frame.
-- WASI keeps ordinary calls until someone has tested Wasmtime. The switch is `finalizeInternalGcProgram`.
-- A standalone module that keeps the `externref` carrier (its exports take or return JS values) converts only calls
-  with other results: Wasmtime 47 lost an `externref` across `return_call`.
+- Lifted since, the last ones by issue 10013: WASI commands, quick builds, programs on a compiled library and calls that answer an
+  `externref` have proper tail calls too. Wasmtime 47.0.1 and 51.0.0 ran them with the right results.
 - `f.apply(…)` and a bound function's call in tail position keep a frame for the built-in: 100000 of them overflow.
   `f.call(…)`, `Reflect.apply(…)` and `f(...list)` do not.
 - Six files need other work: direct `eval` (3), tagged templates in a closure (2), `$262.createRealm` (1).

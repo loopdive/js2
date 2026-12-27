@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The rules of `vec.*` and `buffer.*`: what an index, a length and an element are. (#9480) And those of an instance whose
+ * The rules of `vec.*` and `buffer.*` that their rows do not say: what an element is. (#9480) And those of an instance whose
  * class shape has `elements`: it is a sequence of them and no struct, `vec.new_fixed` makes it, and nothing changes it.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -12,7 +12,9 @@ type InstrOf<Kind extends IrInstr["kind"]> = Extract<IrInstr, { kind: Kind }>;
 type ElementAccess = InstrOf<"vec.get" | "vec.set" | "buffer.get" | "buffer.set">;
 type VectorInstr =
   | ElementAccess
-  | InstrOf<"vec.set_length" | "vec.new_fixed" | `buffer.${"fill" | "copy" | "matches" | "value"}`>;
+  | InstrOf<
+      `vec.${"len" | "set_length" | "new_fixed"}` | `buffer.${"fill" | "copy" | "matches" | "value"}` | "forof.vec"
+    >;
 type TypeOf = ReadonlyMap<IrValueId, IrType>;
 
 /** The shape of a type whose instances are sequences. */
@@ -26,44 +28,36 @@ const elementsOf = (type: IrType | null | undefined): IrType | undefined =>
 const areLanes = (instr: ElementAccess, accessed: IrType, element: IrType): boolean =>
   "vec" in instr && irTypeEquals(accessed, irVal({ kind: "v128" })) && irTypeEquals(element, irVal({ kind: "f64" }));
 
-/** The index is an i32, and the element read or stored has the type the array has them in. */
+/** The element read or stored has the type the array has them in. */
 function accessProblems(instr: ElementAccess, typeOf: TypeOf): string[] {
-  const problems: string[] = [];
-  const indexKind = valKindOf(typeOf, instr.index);
-  if (indexKind !== null && indexKind !== "i32") problems.push(`${instr.kind} index must be i32, got ${indexKind}`);
   const elementType =
     "buffer" in instr ? irVal({ kind: BUFFER_LAYOUTS[instr.buffer.element].value }) : elementsOf(typeOf.get(instr.vec));
   const [role, accessed] =
     "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
   if (
-    elementType &&
-    accessed &&
-    !irTypeEquals(accessed, elementType) &&
-    !isUnpackedElement(accessed, elementType) &&
-    !areLanes(instr, accessed, elementType)
+    !elementType ||
+    !accessed ||
+    irTypeEquals(accessed, elementType) ||
+    isUnpackedElement(accessed, elementType) ||
+    areLanes(instr, accessed, elementType)
   )
-    problems.push(
-      `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
-    );
-  return problems;
+    return [];
+  return [
+    `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
+  ];
 }
 
-function searchProblems({ buffer, index, value }: InstrOf<"buffer.matches">, typeOf: TypeOf): string[] {
-  const kinds = [index, value].map((operand) => valKindOf(typeOf, operand));
-  const isInt32 = BUFFER_LAYOUTS[buffer.element].storage === "i32" && kinds.every((kind) => !kind || kind === "i32");
-  return isInt32 ? [] : ["buffer.matches compares i32 elements"];
-}
+const searchProblems = ({ buffer }: InstrOf<"buffer.matches">): string[] =>
+  BUFFER_LAYOUTS[buffer.element].storage === "i32" ? [] : ["buffer.matches compares i32 elements"];
 
-/** (#10016) The places are i32, a value has the type of `buffer.set`, and a copy converts nothing. */
+/** (#10016) A value has the type of `buffer.set`, and a copy converts nothing. */
 function bulkProblems(instr: InstrOf<"buffer.fill" | "buffer.copy">, typeOf: TypeOf): string[] {
   const { storage, value } = BUFFER_LAYOUTS[instr.buffer.element];
-  const isCopy = instr.kind === "buffer.copy";
-  const places = isCopy ? [instr.index, instr.count, instr.sourceIndex] : [instr.index, instr.count];
-  const isKind = (operand: IrValueId, kind: string): boolean => (valKindOf(typeOf, operand) ?? kind) === kind;
-  const problems = places.every((place) => isKind(place, "i32")) ? [] : [`${instr.kind} places must be i32`];
-  if (isCopy ? BUFFER_LAYOUTS[instr.source.element].storage !== storage : !isKind(instr.value, value))
-    problems.push(`${instr.kind} stores what is no ${instr.buffer.element} element`);
-  return problems;
+  const fits =
+    instr.kind === "buffer.copy"
+      ? BUFFER_LAYOUTS[instr.source.element].storage === storage
+      : (valKindOf(typeOf, instr.value) ?? value) === value;
+  return fits ? [] : [`${instr.kind} stores what is no ${instr.buffer.element} element`];
 }
 
 /** The value of a buffer is a vector of its elements. */
@@ -107,29 +101,45 @@ function sequenceProblems(shape: IrClassShape, hasRoom: boolean): string[] {
   ];
 }
 
+/** A length is a number of JavaScript, or an i32 where the instruction says so. */
+function lengthProblems({ integer, resultType }: InstrOf<"vec.len">): string[] {
+  const wanted = integer ? "i32" : "f64";
+  const got = resultType && describeKind(resultType);
+  return !got || got === wanted ? [] : [`vec.len resultType must be ${wanted}, got ${got}`];
+}
+
+function loopProblems({ vec, elementType }: InstrOf<"forof.vec">, typeOf: TypeOf): string[] {
+  const type = typeOf.get(vec);
+  return type?.kind !== "vec" || irTypeEquals(elementType, type.elementType)
+    ? []
+    : [
+        `forof.vec elementType ${describeKind(elementType)} does not match the vec's element type ${describeKind(type.elementType)}`,
+      ];
+}
+
 export function vectorProblems(instr: VectorInstr, typeOf: TypeOf): string[] {
   switch (instr.kind) {
+    case "vec.len":
+      return lengthProblems(instr);
     case "vec.new_fixed":
       return literalProblems(instr, typeOf);
-    case "vec.set_length": {
-      const kind = valKindOf(typeOf, instr.length);
-      const isLength = kind === null || kind === "i32";
-      return [
-        ...(isLength ? [] : [`vec.set_length length must be i32, got ${kind}`]),
-        ...changeProblems(instr, typeOf),
-      ];
-    }
+    case "vec.set_length":
+      return changeProblems(instr, typeOf);
     case "vec.set":
       return [...accessProblems(instr, typeOf), ...changeProblems(instr, typeOf)];
+    case "vec.get":
+    case "buffer.get":
+    case "buffer.set":
+      return accessProblems(instr, typeOf);
     case "buffer.fill":
     case "buffer.copy":
       return bulkProblems(instr, typeOf);
     case "buffer.matches":
-      return searchProblems(instr, typeOf);
+      return searchProblems(instr);
     case "buffer.value":
       return valueProblems(instr);
-    default:
-      return accessProblems(instr, typeOf);
+    case "forof.vec":
+      return loopProblems(instr, typeOf);
   }
 }
 
