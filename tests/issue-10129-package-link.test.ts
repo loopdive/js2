@@ -81,18 +81,21 @@ import { order } from "shapes";
 order.push("words", Object.keys(globalThis).includes("__js2ProgramParts"));
 const known = Symbol.for("words");
 export const upper = (text) => text.replace(/(?<first>\\p{Ll})\\p{L}*/gu, (...found) => found.at(-1).first.toUpperCase() + found[0].slice(1));
+export const matches = (text, property) => new RegExp("^\\\\p{" + property + "}+$", "u").test(text);
 export const isWords = (value) => value[known] === true;
 export const parse = (text) => JSON.parse(text, (key, value) => (key === "constructor" ? "seen" : value));
 `,
   "own.js": `import { order } from "shapes"; order.push("own");\n`,
   "main.js": `import sizes, { order } from "shapes";
 import "./own.js";
-import { isWords, parse, Shape, shapes, upper } from "words";
+import * as own from "shapes";
+import { isWords, matches, parse, Shape, shapes, upper } from "words";
 class Square extends Shape { get name() { return "square " + super.size; } }
 const square = new Square();
 const [first, second] = sizes(square);
 console.log(first, second, square.name, Shape.is(square), Shape.is({}), square instanceof shapes.Shape, Shape.count);
 console.log(upper("ab cd"), isWords({ [Symbol.for("words")]: true }), parse('{"constructor":1,"groups":[2]}'));
+console.log(shapes === own, matches("αβ", "Script=Greek"), /\\p{Script=Greek}/u.test("a"));
 console.log(order, "__js2ProgramParts" in globalThis, Object.keys(shapes));
 Promise.resolve().then(() => console.log(order.at(-1), Date.now() > 1e12));
 export const greet = (name) => ({ text: upper(name), at: [square.size] });
@@ -100,6 +103,7 @@ export const greet = (name) => ({ text: upper(name), at: [square.size] });
 };
 const PRINTED = `4 8 square 8 true false true 1
 Ab Cd true { constructor: 'seen', groups: [ 2 ] }
+true true false
 [ 'shapes', 'own', 'words', false ] false [ 'Shape', 'default', 'order' ]
 job of shapes true
 `;
@@ -133,15 +137,17 @@ describe("packageLink", { timeout: 240_000 }, () => {
     expect(Buffer.compare(parts.get(question!)!, whole)).toBe(0);
   });
 
-  it("keeps the warnings of a part that it does not compile again", async () => {
+  it("keeps the warnings of a part that it does not compile again, and runs with a frozen global object", async () => {
     write({
-      "node_modules/words/index.js": `${LARGE}export const load = (name) => new Function("a", "return " + name)(1);\n`,
-      "main.js": `import { load } from "words"; console.log(typeof load);\n`,
+      "node_modules/words/index.js": `${LARGE}export const load = (name) => new Function("a", "return " + name)(1);\nObject.freeze(globalThis);\n`,
+      "main.js": `import { load } from "words"; console.log([typeof load]);\n`,
     });
     const first = await build();
     const second = await build();
-    expect(made).toBe(1);
+    // The start, which knows no longer of a pattern, and the package.
+    expect(made).toBe(2);
     expect(second.errors).toEqual(first.errors);
+    expect(stdoutOf((await start(second)).exports)).toBe("[ 'function' ]\n");
     expect(Buffer.compare(second.binary, first.binary)).toBe(0);
   });
 

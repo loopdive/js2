@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#10129) What the modules of a program ask of each other, read from their syntax: which files run in which order, and
-// whether an export still changes after its module has run.
+// (#10129) What the modules of a program ask of each other, read from their syntax.
 
 import {
   buildBareSpecifierLookup,
@@ -10,10 +9,12 @@ import {
   type ProjectModuleResolutions,
   resolveMultiFileModule,
 } from "../checker/multi-file-paths.js";
-import { bindingScope } from "../ir/analysis/ast-scope.js";
-import { directExportNames, hasModifier, parseModule } from "../resolve/module-specifiers.js";
-import { hasDynamicScope, identifierWritesOf } from "../shared/binding-writes.js";
-import { opensVarScope } from "../shared/var-scopes.js";
+import { writtenLater } from "../ir/analysis/later-writes.js";
+import { suspendsAtAwait } from "../ir/async/generator-selection.js";
+import { isResolvedBinding } from "../ir/modules/export-resolution.js";
+import { boundIdentifiers, exportsOf, type ImportBinding } from "../ir/modules/resolve-export.js";
+import { parseModule } from "../resolve/module-specifiers.js";
+import { isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 
 export interface ProgramFiles {
@@ -22,197 +23,147 @@ export interface ProgramFiles {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-/** An export of another module, or that whole module (`import * as`). */
-interface Imported {
-  readonly module: ProgramModule;
-  readonly name: string | undefined;
-}
-
-/** The names a module asks of another one: `"all"` for its namespace, none where it only has to run. */
-export interface ModuleRequest {
-  readonly module: ProgramModule;
-  readonly names: "all" | readonly string[];
-}
-
-/** A binding of `module`; `changes`: code of the module can assign it after the module has run. */
-export interface ExportedBinding {
-  readonly module: ProgramModule;
-  readonly local: string;
-  readonly changes: boolean;
-}
-
 /** Why the packages of a program cannot be linked. */
 export class NotLinkable extends Error {}
 
-const nameText = (name: ts.ModuleExportName | undefined): string | undefined => name?.text;
-
-export class ProgramModule {
+export interface ProgramModule {
+  /** Its name in the files of the program. */
+  readonly file: string;
+  readonly source: ts.SourceFile;
   /** In the order of the source, one for each statement that names a module. */
-  readonly requests: ModuleRequest[] = [];
-  readonly #imports = new Map<string, Imported>();
-  readonly #exports = new Map<string, Imported | string>();
-  readonly #stars: ProgramModule[] = [];
-  #changing: ReadonlySet<string> | undefined;
-
-  constructor(
-    /** Its name in the files of the program. */
-    readonly file: string,
-    readonly source: ts.SourceFile,
-  ) {}
-
-  /** Reads the statements of the module. `find` answers the module of a specifier. */
-  link(find: (specifier: ts.StringLiteralLike) => ProgramModule | undefined): void {
-    for (const statement of this.source.statements) {
-      if (ts.isImportDeclaration(statement)) this.#addImport(statement, find);
-      else if (ts.isExportDeclaration(statement)) this.#addExport(statement, find);
-      else for (const name of directExportNames(statement)) this.#exports.set(name, localName(statement, name));
-    }
-    assertRunsAtOnce(this.source, find);
-  }
-
-  #request(
-    { moduleSpecifier, attributes }: ts.ImportDeclaration | ts.ExportDeclaration,
-    find: (specifier: ts.StringLiteralLike) => ProgramModule | undefined,
-    names: ModuleRequest["names"],
-  ): ProgramModule {
-    const module = moduleSpecifier && ts.isStringLiteralLike(moduleSpecifier) ? find(moduleSpecifier) : undefined;
-    if (!module || attributes) throw new NotLinkable(`${this.file} imports something other than a module of its own`);
-    this.requests.push({ module, names });
-    return module;
-  }
-
-  #addImport(statement: ts.ImportDeclaration, find: Parameters<ProgramModule["link"]>[0]): void {
-    const { name, namedBindings } = statement.importClause ?? {};
-    const elements = namedBindings && ts.isNamedImports(namedBindings) ? [...namedBindings.elements] : [];
-    const asked = elements.map(
-      (element) => [element.name.text, nameText(element.propertyName ?? element.name)!] as const,
-    );
-    if (name) asked.push([name.text, "default"]);
-    const namespace = namedBindings && ts.isNamespaceImport(namedBindings) ? namedBindings.name.text : undefined;
-    const module = this.#request(statement, find, namespace ? "all" : asked.map(([, exported]) => exported));
-    for (const [local, exported] of asked) this.#imports.set(local, { module, name: exported });
-    if (namespace) this.#imports.set(namespace, { module, name: undefined });
-  }
-
-  #addExport(statement: ts.ExportDeclaration, find: Parameters<ProgramModule["link"]>[0]): void {
-    const { exportClause, moduleSpecifier } = statement;
-    const elements = exportClause && ts.isNamedExports(exportClause) ? exportClause.elements : undefined;
-    const pairs = (elements ?? []).map(
-      (element) => [nameText(element.name)!, nameText(element.propertyName ?? element.name)!] as const,
-    );
-    if (!moduleSpecifier) {
-      for (const [exported, local] of pairs) this.#exports.set(exported, local);
-      return;
-    }
-    const module = this.#request(statement, find, elements ? pairs.map(([, name]) => name) : "all");
-    for (const [exported, name] of pairs) this.#exports.set(exported, { module, name });
-    if (!exportClause) this.#stars.push(module);
-    else if (!elements)
-      this.#exports.set(nameText((exportClause as ts.NamespaceExport).name)!, { module, name: undefined });
-  }
-
-  /** The binding that the export `name` is, or none: there is no such export, or two of them (§16.2.1.7.2.2). */
-  binding(name: string, asked: readonly ProgramModule[] = []): ExportedBinding | undefined {
-    if (asked.includes(this)) return undefined;
-    const own = this.#exports.get(name);
-    if (typeof own === "string") {
-      const imported = this.#imports.get(own);
-      return imported ? bindingOf(imported, [...asked, this]) : this.#ownBinding(own);
-    }
-    if (own) return bindingOf(own, [...asked, this]);
-    if (name === "default") return undefined;
-    const found = this.#stars.flatMap((module) => module.binding(name, [...asked, this]) ?? []);
-    const [first] = found;
-    return found.every(({ module, local }) => module === first!.module && local === first!.local) ? first : undefined;
-  }
-
-  /** The names of its namespace object. */
-  exportNames(asked: readonly ProgramModule[] = []): readonly string[] {
-    if (asked.includes(this)) return [];
-    const inherited = this.#stars.flatMap((module) => module.exportNames([...asked, this]));
-    const names = new Set([...this.#exports.keys(), ...inherited.filter((name) => name !== "default")]);
-    return [...names].filter((name) => this.binding(name) !== undefined);
-  }
-
-  #ownBinding(local: string): ExportedBinding {
-    this.#changing ??= changingNames(
-      this.source,
-      new Set([...this.#exports.values()].filter((own) => typeof own === "string")),
-    );
-    return { module: this, local, changes: this.#changing.has(local) };
-  }
+  readonly requests: readonly ModuleRequest[];
 }
 
-const NAMESPACE = "*namespace*";
-
-const bindingOf = ({ module, name }: Imported, asked: readonly ProgramModule[]): ExportedBinding | undefined =>
-  name === undefined ? { module, local: NAMESPACE, changes: false } : module.binding(name, asked);
-
-/** The name in the module of what `statement` exports as `name`: `export default` can have one of its own, or none. */
-function localName(statement: ts.Statement, name: string): string {
-  if (name !== "default" || ts.isExportAssignment(statement)) return name === "default" ? "*default*" : name;
-  const { name: own } = statement as ts.FunctionDeclaration | ts.ClassDeclaration;
-  return own?.text ?? "*default*";
+export interface ModuleRequest {
+  readonly statement: ts.ImportDeclaration | ts.ExportDeclaration;
+  readonly module: ProgramModule;
+  /** The exports that the statement names, or `"all"` for `export *`. */
+  readonly names: "all" | readonly string[];
+  /** The binding of the whole module that the statement makes. */
+  readonly namespace?: ts.NamespaceImport | ts.NamespaceExport;
 }
 
-/** Whether the code in `node` does not run, or not only, where it stands. */
-const runsLater = (node: ts.Node): boolean => opensVarScope(node) || ts.isPropertyDeclaration(node);
+export interface ModuleGraph {
+  readonly entry: ProgramModule;
+  /** What `export *` of `module` passes on. */
+  starNames(module: ProgramModule): readonly string[];
+  /** Whether the export has its last value once `module` has run. */
+  isSettled(module: ProgramModule, name: string): boolean;
+}
 
-/** Those of the module's `names` that code can assign after the module has run. */
-function changingNames(source: ts.SourceFile, names: ReadonlySet<string>): ReadonlySet<string> {
-  if (/\beval\b/.test(source.text) && hasDynamicScope(source)) return names;
-  const changing = new Set<string>();
-  const visit = (node: ts.Node, later: boolean): void => {
-    if (later)
-      for (const { target } of identifierWritesOf(node))
-        if (names.has(target.text) && bindingScope(target) === source) changing.add(target.text);
-    ts.forEachChild(node, (child) => visit(child, later || runsLater(node)));
-  };
-  visit(source, false);
-  return changing;
+/** What the statement asks for by name: its import or export specifiers. */
+function requestedNames(statement: ModuleRequest["statement"]): Pick<ModuleRequest, "names" | "namespace"> {
+  const isImport = ts.isImportDeclaration(statement);
+  const bindings = isImport ? statement.importClause?.namedBindings : statement.exportClause;
+  const names = isImport && statement.importClause?.name ? ["default"] : [];
+  if (!bindings) return { names: isImport ? names : "all" };
+  if (ts.isNamespaceImport(bindings) || ts.isNamespaceExport(bindings)) return { names, namespace: bindings };
+  for (const { name, propertyName = name } of bindings.elements) names.push(propertyName.text);
+  return { names };
+}
+
+type FindModule = (specifier: ts.Expression) => ProgramModule | undefined;
+
+function requestsOf({ file, source }: Omit<ProgramModule, "requests">, find: FindModule): ModuleRequest[] {
+  return source.statements.flatMap((statement) => {
+    if (!(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) || !statement.moduleSpecifier)
+      return [];
+    const module = find(statement.moduleSpecifier);
+    if (!module) throw new NotLinkable(`${file} imports ${statement.moduleSpecifier.getText()}, which is not found`);
+    const phase = ts.isImportDeclaration(statement) && statement.importClause?.phaseModifier;
+    if (phase || statement.attributes) throw new NotLinkable(`${file} has an import with a phase or an attribute`);
+    return { statement, module, ...requestedNames(statement) };
+  });
 }
 
 /** Refuses a module that waits, or that loads another one only when its code gets there. */
-function assertRunsAtOnce(
-  source: ts.SourceFile,
-  find: (specifier: ts.StringLiteralLike) => ProgramModule | undefined,
-): void {
-  const visit = (node: ts.Node, later: boolean): void => {
-    const waits = ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier !== undefined);
-    if (waits && !later) throw new NotLinkable(`${source.fileName} awaits at its top level`);
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+function assertRunsAtOnce({ file, source }: ProgramModule, find: FindModule): void {
+  if (!/\b(?:await|import)\b/.test(source.text)) return;
+  if (suspendsAtAwait(source)) throw new NotLinkable(`${file} awaits at its top level`);
+  const visit = (node: ts.Node): void => {
+    if (isImportExpression(node)) {
       const [specifier] = node.arguments;
       if (!specifier || !ts.isStringLiteralLike(specifier) || find(specifier))
-        throw new NotLinkable(`${source.fileName} loads a module by import()`);
+        throw new NotLinkable(`${file} loads a module by import()`);
     }
-    ts.forEachChild(node, (child) => visit(child, later || runsLater(node)));
+    ts.forEachChild(node, visit);
   };
-  if (/\b(?:await|import)\b/.test(source.text)) visit(source, false);
+  visit(source);
 }
 
-/** The entry of a program, with every module that it reaches linked. */
-export function moduleGraph({ files, entry, resolutions }: ProgramFiles): ProgramModule {
+/** The imports and the declarations of values in the scope of `module` itself, by name. */
+function topLevelNames(module: ts.SourceFile): ReadonlyMap<string, ts.Declaration> {
+  const found = new Map<string, ts.Declaration>();
+  for (const statement of module.statements) {
+    if (ts.isImportDeclaration(statement) && statement.importClause) {
+      const { name, namedBindings } = statement.importClause;
+      const imports: (ImportBinding | ts.NamespaceImport)[] = !namedBindings
+        ? []
+        : ts.isNamespaceImport(namedBindings)
+          ? [namedBindings]
+          : [...namedBindings.elements];
+      if (name) found.set(name.text, statement.importClause);
+      for (const binding of imports) found.set(binding.name!.text, binding);
+    } else if (ts.isVariableStatement(statement)) {
+      for (const { name } of statement.declarationList.declarations)
+        for (const identifier of boundIdentifiers(name))
+          found.set(identifier.text, identifier.parent as ts.VariableDeclaration | ts.BindingElement);
+    } else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name)
+      found.set(statement.name.text, statement);
+  }
+  return found;
+}
+
+/** `answer` for each module once. */
+function perModule<T>(answer: (module: ts.SourceFile) => T): (module: ts.SourceFile) => T {
+  const known = new Map<ts.SourceFile, T>();
+  return (module) => {
+    if (!known.has(module)) known.set(module, answer(module));
+    return known.get(module)!;
+  };
+}
+
+/** The modules that the entry of a program reaches. */
+export function moduleGraph({ files, entry, resolutions }: ProgramFiles): ModuleGraph {
   const names = new Map(Object.keys(files).map((file) => [normalizeMultiFileName(file), file]));
   const bare = buildBareSpecifierLookup(names);
   const resolved = buildProjectModuleResolutionLookup(resolutions);
-  const modules = new Map<string, ProgramModule>();
-  const waiting: ProgramModule[] = [];
+  const modules = new Map<string, ProgramModule & { requests: readonly ModuleRequest[] }>();
+  const waiting: (typeof modules extends Map<string, infer M> ? M : never)[] = [];
   const moduleOf = (file: string): ProgramModule => {
     let module = modules.get(file);
     if (!module) {
-      module = new ProgramModule(file, parseModule(file, files[file]!));
+      module = { file, source: parseModule(file, files[file]!), requests: [] };
       modules.set(file, module);
       waiting.push(module);
     }
     return module;
   };
+  const find: FindModule = (specifier) => {
+    if (!ts.isStringLiteralLike(specifier)) return undefined;
+    const target = resolveMultiFileModule(specifier, specifier.getSourceFile().fileName, names, bare, resolved);
+    return target && moduleOf(names.get(target.resolvedFileName)!);
+  };
   const root = moduleOf(entry);
   for (let module = waiting.pop(); module; module = waiting.pop()) {
-    const { file } = module;
-    module.link((specifier) => {
-      const found = resolveMultiFileModule(specifier, file, names, bare, resolved);
-      return found && moduleOf(names.get(found.resolvedFileName)!);
-    });
+    module.requests = requestsOf(module, find);
+    assertRunsAtOnce(module, find);
   }
-  return root;
+  const scopeOf = perModule(topLevelNames);
+  const isWrittenLater = perModule(writtenLater);
+  const { resolve, exportedNames } = exportsOf({
+    moduleOf: (specifier) => specifier && find(specifier)?.source,
+    exported: ({ parent, name, propertyName = name }) => scopeOf(parent.getSourceFile()).get(propertyName.text),
+    declared: ({ parent }) => parent as ts.VariableDeclaration | ts.BindingElement,
+  });
+  return {
+    entry: root,
+    starNames: ({ source }) => exportedNames(source).filter((name) => name !== "default"),
+    isSettled({ source }, exported) {
+      const binding = resolve(source, exported);
+      if (!isResolvedBinding(binding)) return false;
+      const name = ts.getNameOfDeclaration(binding);
+      return !name || !ts.isIdentifier(name) || !isWrittenLater(binding.getSourceFile())(name.text);
+    },
+  };
 }

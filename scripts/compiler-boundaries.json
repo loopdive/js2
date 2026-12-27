@@ -5390,12 +5390,28 @@
       "nextBoundary": "Frontend reader of a Script's top-level function and var declarations that share one binding (#8300); move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/modules/resolve-export.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10129",
+      "nextBoundary": "ResolveExport over source files whose scopes the caller answers, with a checker or from the syntax (#8093, #10129); depends only on ts-api. Moves with module-export-resolution.ts."
+    },
+    {
+      "path": "src/ir/analysis/later-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10129",
+      "nextBoundary": "Which names of a module its functions can still assign, from its syntax (#10129). Moves with the frontend inventory when it is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-export-resolution.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8093",
-      "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
+      "nextBoundary": "The export-graph resolver with the scopes of the checker (#8093/#8164), over resolve-export.ts. Move with the frontend inventory when it is split from ir-core."
     },
     {
       "path": "src/ir/modules/async-module-graph.ts",

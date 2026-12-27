@@ -12,14 +12,12 @@ import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js"
 import type { CompileError, CompileResult } from "../index.js";
 import { bytesDigest } from "../shared/contracts/text-digest.js";
 import { compiledLibrary, type LibraryStore, libraryStore } from "./compiled-library-store.js";
-import { cutProgram, PARTS_GLOBAL, PARTS_START } from "./cut-program.js";
+import { cutProgram, PARTS_GLOBAL } from "./cut-program.js";
 import { NotLinkable, type ProgramFiles } from "./module-graph.js";
 import { imageFor, type OnImage, type QuickCompile, slowerBuild } from "./on-stored-image.js";
 
 /** Has no code: the first part makes the global, and nowhere else does a program name it. */
 const PARTS_ON_IMAGE = librarySupply("program-parts", "", [PARTS_GLOBAL]);
-
-const START: ProgramFiles = { files: { "<program start>.js": PARTS_START }, entry: "<program start>.js" };
 
 export interface LinkedCompile {
   readonly program: ProgramFiles;
@@ -100,10 +98,10 @@ class PartCompiler {
 async function link(source: LibraryImageSource, ast: MultiTypedAST, request: LinkedCompile): Promise<QuickCompile> {
   const cut = cutProgram(request.program);
   const store = libraryStore();
-  const library = { ...(await compiledLibrary(source.text))!, neededSlots: neededSlots(ast) };
+  const library = { ...(await compiledLibrary(source.text)), neededSlots: neededSlots(ast) };
   const compiler = new PartCompiler(library, source, store, request);
-  const finished = [await compiler.early(START, true)];
-  for (const part of cut.slice(0, -1)) finished.push(await compiler.early(part, false));
+  const finished: FinishedPart[] = [];
+  for (const part of cut.slice(0, -1)) finished.push(await compiler.early(part, finished.length === 0));
   // Its result says what the program exports and asks of its host, so it is not kept: it is what an edit changes most.
   const result = await compiler.compile(cut.at(-1)!, { isFirst: false, isLast: true });
   result.binary = linkParts(library, [...finished.map(({ part }) => part), result.programPart!]);

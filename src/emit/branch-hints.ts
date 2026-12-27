@@ -13,6 +13,7 @@ import { inlineHotCalls, type HotCall } from "./hot-calls.js";
 import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
 import { customName } from "./cold-arm-types.js";
+import { readFunctionNames } from "./name-section.js";
 import { OP } from "./opcodes.js";
 import { referenceBranchDirection, staticBranchDirections } from "./static-branch-hints.js";
 import {
@@ -70,19 +71,7 @@ function standaloneModule(bytes: Uint8Array, branches: boolean) {
 function functionNames(mod: WebAssembly.Module) {
   const ns = WebAssembly.Module.customSections(mod, "name");
   if (ns.length !== 1) throw new Error("missing or duplicate name section");
-  const names = new Map<number, string>();
-  const decoder = new TextDecoder("utf8", { fatal: true, ignoreBOM: true });
-  for (const { id, payload } of sections(new Uint8Array(ns[0]!)))
-    if (id === 1) {
-      const r = new Reader(payload);
-      for (let n = r.u32(); n--; ) {
-        const index = r.u32();
-        if (names.has(index)) throw new Error("duplicate function index");
-        names.set(index, decoder.decode(r.blob()));
-      }
-      if (r.pos !== payload.length) throw new Error("invalid name section");
-    }
-  return names;
+  return readFunctionNames(new Uint8Array(ns[0]!));
 }
 
 function decodeCode(bytes: Uint8Array, branches: boolean, names?: ReadonlyMap<number, string>) {

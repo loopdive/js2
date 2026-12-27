@@ -22,13 +22,15 @@ function inMemory(): LibraryStore {
   return { read: (text) => kept.get(text), write: (text, compiled) => void kept.set(text, compiled) };
 }
 
-/** One store for all compiles of this process; without one, no program is put on a compiled library. */
+/** One store for all compiles of this process; without one, only who asks for a compiled library gets it. */
 export function useLibraryStore(next: LibraryStore | undefined): void {
   store = next;
 }
 
-/** The store of this process, at least one in memory. */
-export const libraryStore = (): LibraryStore => (store ??= inMemory());
+let memory: LibraryStore | undefined;
+
+/** The store for a caller who asks for a library: without one that was set, one in memory. */
+export const libraryStore = (): LibraryStore => store ?? (memory ??= inMemory());
 
 /** (#9862) `library` as Binaryen makes it with `options`, once: every program that imports it gets the same file. */
 export async function optimizedLibrary(
@@ -36,10 +38,11 @@ export async function optimizedLibrary(
   options: OptimizeOptions,
 ): Promise<{ readonly library: LibraryModule; readonly warning?: string }> {
   const question = `${name} ${JSON.stringify(options)}`;
-  const known = store?.read(question);
+  const store = libraryStore();
+  const known = store.read(question);
   if (known) return { library: { name, binary: known } };
   const result = await optimizeBinaryAsync(binary, options);
-  if (result.optimized) store?.write(question, result.binary);
+  if (result.optimized) store.write(question, result.binary);
   return { library: { name, binary: result.binary }, warning: result.warning };
 }
 
@@ -59,20 +62,19 @@ export const compileForStore = (text: string): Promise<Uint8Array> => compileRea
 export const hasLibraryStore = (): boolean => store !== undefined;
 
 /** The library that the store has for `question`. */
-export const storedLibrary = (question: string): CompiledLibrary | undefined => decoded(store?.read(question));
+export const storedLibrary = (question: string): CompiledLibrary | undefined => decoded(libraryStore().read(question));
 
 /**
- * The library of the Module `text`, compiled now unless the store has it; undefined without a store. A test brings its
+ * The library of the Module `text`, compiled now unless the store has it. A test brings its
  * own `compile`, because the whole runtime needs more memory than a test worker has.
  */
 export async function compiledLibrary(
   text: string,
   compile: (text: string) => Promise<Uint8Array> = compileForStore,
-): Promise<CompiledLibrary | undefined> {
-  if (!store) return undefined;
+): Promise<CompiledLibrary> {
   const known = storedLibrary(text);
   if (known) return known;
   const compiled = await compile(text);
-  store.write(text, compiled);
+  libraryStore().write(text, compiled);
   return decodeLibrary(compiled);
 }

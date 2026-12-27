@@ -19,6 +19,8 @@ import {
 const SECTION_NAME = "js2.part";
 /** The key of `__library_init` (`program-startup-adapter.ts`), which starts the library. */
 const LIBRARY_START = "physical:library-startup";
+/** The name of the function that stores what the library asks of the program. */
+const STORES_VALUES = "__library_values";
 
 /** What `appendModule` has to know of a part. */
 interface PartUse {
@@ -29,21 +31,23 @@ interface PartUse {
 
 /**
  * `program` without the two calls that begin its start: they store what the library asks of the program, and start the
- * library. The first part has done both.
+ * library. The first part has done both, for the whole program (`startPart`).
  */
 function withoutLibraryStart(program: WasmModule, library: CompiledLibrary): WasmModule {
   const { functions: end } = startBehindLibrary(library);
   const functions = library.prefix.resources.filter(({ kind }) => kind === "function");
   const start = end - functions.length + functions.findIndex(({ key }) => key === LIBRARY_START);
-  const startsLibrary = (instr: Instr): boolean =>
-    instr.op === "call" && physicalFunctionIndex(program, instr.funcIdx) === start;
-  const first = end - program.imports.length;
+  const { length: imported } = program.imports;
+  const values = imported + program.functions.findIndex(({ name }) => name === STORES_VALUES);
+  const calls = (instr: Instr, target: number): boolean =>
+    instr.op === "call" && physicalFunctionIndex(program, instr.funcIdx) === target;
   return {
     ...program,
-    functions: program.functions.map((fn, position) => {
-      const at = position < first ? -1 : fn.body.findIndex(startsLibrary);
-      return at < 0 ? fn : { ...fn, body: [...fn.body.slice(0, at - 1), ...fn.body.slice(at + 1)] };
-    }),
+    functions: program.functions.map((fn, position) =>
+      imported + position >= end && fn.body.some((instr) => calls(instr, start))
+        ? { ...fn, body: fn.body.filter((instr) => !calls(instr, start) && !calls(instr, values)) }
+        : fn,
+    ),
   };
 }
 

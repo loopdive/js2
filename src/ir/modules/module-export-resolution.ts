@@ -14,6 +14,8 @@ import { callReadsBinding } from "./module-binding-script-var.js";
 import { bindingsReadEarly } from "./early-binding-reads.js";
 import { isResolvedBinding, type ExportResolution } from "./export-resolution.js";
 import { moduleRequests, type RequestsModule } from "../../shared/module-requests.js";
+import { exportsOf, type ImportBinding, importedName, isImportBinding, type ModuleOf } from "./resolve-export.js";
+export { type ImportBinding, isImportBinding, type ModuleOf };
 export { isResolvedBinding, type ExportResolution };
 
 /**
@@ -23,11 +25,6 @@ export { isResolvedBinding, type ExportResolution };
  * where the spec answers "ambiguous". #8164 folds the call graph's own export choice and the checker-alias reads of
  * named and default imports into it.
  */
-
-export type ImportBinding = ts.ImportClause | ts.ImportSpecifier;
-
-export const isImportBinding = (node: ts.Node): node is ImportBinding =>
-  ts.isImportSpecifier(node) || ts.isImportClause(node);
 
 /** One program's export resolution, built once per program and memoized per (module, name). */
 export interface ModuleExports {
@@ -110,14 +107,15 @@ export function createModuleExports(
   resolvedDependencies?: ResolvedDependencies,
 ): ModuleExports {
   const moduleOf = programModuleOf(checker, sourceFiles);
-  const memo = new Map<ts.SourceFile, Map<string, ExportResolution>>();
-  const resolve = (module: ts.SourceFile, name: string): ExportResolution => {
-    let byName = memo.get(module);
-    if (!byName) memo.set(module, (byName = new Map()));
-    let resolution = byName.get(name);
-    if (resolution === undefined) byName.set(name, (resolution = resolveExport(checker, moduleOf, module, name)));
-    return resolution;
-  };
+  const { resolve, exportedNames } = exportsOf({
+    moduleOf,
+    exported(specifier) {
+      const symbol = checker.getExportSpecifierLocalTargetSymbol(specifier);
+      const imported = symbol?.declarations?.find(ts.isNamespaceImport) ?? symbol?.declarations?.find(isImportBinding);
+      return imported ?? symbol?.valueDeclaration;
+    },
+    declared: (identifier) => checker.getSymbolAtLocation(identifier)?.valueDeclaration,
+  });
   let graph: ImportGraph | undefined;
   const imports = (): ImportGraph =>
     (graph ??= importGraph(sourceFiles, moduleOf, moduleRequests(checker), resolvedDependencies));
@@ -141,10 +139,7 @@ export function createModuleExports(
   const moduleExports: ModuleExports = {
     moduleOf,
     resolve,
-    exportedNames: (module) =>
-      [...exportedNamesOf(moduleOf, module)]
-        .filter((name) => isResolvedBinding(resolve(module, name)) || resolve(module, name) === "unmodelled")
-        .sort((a, b) => (a < b ? -1 : 1)),
+    exportedNames,
     namespaceMember,
     readsNamespaceObject(reference) {
       const access = reference.parent;
@@ -194,10 +189,6 @@ function callsWithReceiver(
   );
 }
 
-function importedName(binding: ImportBinding): string {
-  return ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name).text;
-}
-
 /** The program module `statement` requests, an `import` or `export … from` declaration. */
 export function importedModule(
   moduleOf: ModuleOf,
@@ -212,7 +203,6 @@ export function importedModule(
 type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 /** The program modules each module requests (`moduleRequests`), itself included. */
 type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-export type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 
 function importGraph(
   sourceFiles: readonly ts.SourceFile[],
@@ -250,139 +240,4 @@ function modulesRunnableBeforeTheirImports(imports: ImportGraph): ReadonlySet<ts
     if (reached.has(source)) for (const module of reached) early.add(module);
   }
   return early;
-}
-
-/** §16.2.1.6.2 GetExportedNames: `module`'s own export entries, then the names of each `export *`, `default` excluded. */
-function exportedNamesOf(moduleOf: ModuleOf, module: ts.SourceFile, seen = new Set<ts.SourceFile>()): Set<string> {
-  const names = new Set<string>();
-  if (seen.has(module)) return names;
-  seen.add(module);
-  for (const statement of module.statements) {
-    for (const name of ownExportedNames(statement)) names.add(name);
-    if (!ts.isExportDeclaration(statement) || statement.isTypeOnly || statement.exportClause) continue;
-    const target = moduleOf(statement.moduleSpecifier);
-    for (const name of target ? exportedNamesOf(moduleOf, target, seen) : []) if (name !== "default") names.add(name);
-  }
-  return names;
-}
-
-/** The names of `statement`'s own export entries, those {@link localExport} resolves. */
-function ownExportedNames(statement: ts.Statement): readonly string[] {
-  if (ts.isExportAssignment(statement)) return statement.isExportEquals ? [] : ["default"];
-  if (ts.isExportDeclaration(statement)) {
-    const clause = statement.isTypeOnly ? undefined : statement.exportClause;
-    if (!clause) return [];
-    if (ts.isNamespaceExport(clause)) return [clause.name.text];
-    return clause.elements.filter((element) => !element.isTypeOnly).map((element) => element.name.text);
-  }
-  if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) return [];
-  if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword)) return [];
-  if (hasModifier(statement, ts.SyntaxKind.DefaultKeyword)) return ["default"];
-  if (ts.isVariableStatement(statement))
-    return statement.declarationList.declarations.flatMap(({ name }) => boundIdentifiers(name).map(({ text }) => text));
-  const { name } = statement as ts.DeclarationStatement;
-  return name && ts.isIdentifier(name) ? [name.text] : [];
-}
-
-function hasModifier(statement: ts.Statement, kind: ts.SyntaxKind): boolean {
-  return (
-    ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some((modifier) => modifier.kind === kind) === true
-  );
-}
-
-function resolveExport(
-  checker: ts.TypeChecker,
-  moduleOf: ModuleOf,
-  module: ts.SourceFile,
-  name: string,
-  resolveSet = new Set<string>(),
-): ExportResolution {
-  const key = `${module.fileName}\u0000${name}`;
-  if (resolveSet.has(key)) return "missing"; // a circular import request
-  resolveSet.add(key);
-  const resolveIn = (specifier: ts.Expression | undefined, importName: string): ExportResolution => {
-    const target = moduleOf(specifier);
-    return target ? resolveExport(checker, moduleOf, target, importName, resolveSet) : "unmodelled";
-  };
-  // A type may share its name with a value (`export interface T`, `export const T`): the value is the binding.
-  let named: ExportResolution = "missing";
-  for (const statement of module.statements) {
-    const local = localExport(checker, moduleOf, statement, name, resolveIn);
-    if (local !== "missing" && local !== "unmodelled") return local;
-    if (local === "unmodelled") named = local;
-  }
-  if (named !== "missing" || name === "default") return named; // `export *` provides no default
-  let typeResolution: ExportResolution = "missing";
-  let starResolution: ExportResolution = "missing";
-  for (const statement of module.statements) {
-    if (!ts.isExportDeclaration(statement) || statement.exportClause) continue;
-    const resolution = resolveIn(statement.moduleSpecifier, name);
-    if (resolution === "missing") continue;
-    if (statement.isTypeOnly) {
-      typeResolution = "unmodelled";
-      continue;
-    }
-    if (!isResolvedBinding(resolution)) return resolution;
-    if (starResolution !== "missing" && starResolution !== resolution) return "ambiguous";
-    starResolution = resolution;
-  }
-  return starResolution === "missing" ? typeResolution : starResolution;
-}
-
-/** `statement`'s own export entry of `name`, if it has one (§16.2.1.6.2's local and indirect export entries). */
-function localExport(
-  checker: ts.TypeChecker,
-  moduleOf: ModuleOf,
-  statement: ts.Statement,
-  name: string,
-  resolveIn: (specifier: ts.Expression | undefined, importName: string) => ExportResolution,
-): ExportResolution {
-  if (ts.isExportAssignment(statement)) {
-    if (statement.isExportEquals) return "unmodelled";
-    return name === "default" ? statement : "missing";
-  }
-  if (ts.isExportDeclaration(statement)) {
-    if (!statement.exportClause) return "missing";
-    if (ts.isNamespaceExport(statement.exportClause))
-      return statement.exportClause.name.text === name
-        ? (moduleOf(statement.moduleSpecifier) ?? "unmodelled")
-        : "missing";
-    const specifier = statement.exportClause.elements.find((element) => element.name.text === name);
-    if (!specifier) return "missing";
-    if (statement.isTypeOnly || specifier.isTypeOnly) return "unmodelled";
-    const localName = (specifier.propertyName ?? specifier.name).text;
-    if (statement.moduleSpecifier) return resolveIn(statement.moduleSpecifier, localName);
-    const symbol = checker.getExportSpecifierLocalTargetSymbol(specifier);
-    const namespace = symbol?.declarations?.find(ts.isNamespaceImport);
-    if (namespace) return moduleOf(namespace.parent.parent.moduleSpecifier) ?? "unmodelled";
-    const imported = symbol?.declarations?.find(isImportBinding);
-    if (!imported) return symbol?.valueDeclaration ?? "unmodelled";
-    const declaration = ts.isImportClause(imported) ? imported.parent : imported.parent.parent.parent;
-    return resolveIn(declaration.moduleSpecifier, importedName(imported));
-  }
-  if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword)) return "missing";
-  const isDefault = hasModifier(statement, ts.SyntaxKind.DefaultKeyword);
-  const isNamed = (declared: { readonly text: string } | undefined): boolean =>
-    (isDefault ? "default" : declared?.text) === name;
-  if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement))
-    return isNamed(statement.name) ? statement : "missing";
-  if (
-    ts.isEnumDeclaration(statement) ||
-    ts.isModuleDeclaration(statement) ||
-    ts.isInterfaceDeclaration(statement) ||
-    ts.isTypeAliasDeclaration(statement)
-  )
-    return isNamed(statement.name) ? "unmodelled" : "missing";
-  if (!ts.isVariableStatement(statement)) return "missing";
-  for (const declaration of statement.declarationList.declarations) {
-    const identifier = boundIdentifiers(declaration.name).find(({ text }) => text === name);
-    if (identifier) return checker.getSymbolAtLocation(identifier)?.valueDeclaration ?? "unmodelled";
-  }
-  return "missing";
-}
-
-/** The identifiers a binding name declares. */
-function boundIdentifiers(name: ts.BindingName): readonly ts.Identifier[] {
-  if (ts.isIdentifier(name)) return [name];
-  return name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : boundIdentifiers(element.name)));
 }

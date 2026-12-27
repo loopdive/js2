@@ -8,6 +8,7 @@ import type { ImmediateKind } from "../wasm/code-immediates.js";
 import type { ModuleStart } from "./binary.js";
 import { WasmEncoder } from "./encoder.js";
 import { type MovedEntries, movedEntries, typeCount } from "./moved-entries.js";
+import { readFunctionNames, writeFunctionNames } from "./name-section.js";
 import { OP, SECTION } from "./opcodes.js";
 import { MODULE_HEADER, readCustomSections, readSections, readU32 } from "./wasm-sections.js";
 
@@ -53,36 +54,10 @@ class JoinedSections {
   }
 }
 
-/** The function names of a module by index, as `emitBinary` writes them. */
-function functionNames(part: Uint8Array): Map<number, Uint8Array> {
-  const names = new Map<number, Uint8Array>();
-  const payload = readCustomSections(part, "a program part").find(({ name }) => name === "name")?.payload;
-  if (!payload) return names;
-  const count = readU32(payload, readU32(payload, 1, "name subsection").next, "name map");
-  let at = count.next;
-  for (let left = count.value; left > 0; left--) {
-    const index = readU32(payload, at, "function");
-    const size = readU32(payload, index.next, "function name");
-    at = size.next + size.value;
-    names.set(index.value, payload.subarray(index.next, at));
-  }
-  return names;
-}
-
-function writeNames(names: ReadonlyMap<number, Uint8Array>, enc: WasmEncoder): void {
-  const map = new WasmEncoder();
-  map.u32(names.size);
-  for (const [index, name] of [...names].sort(([a], [b]) => a - b)) {
-    map.u32(index);
-    map.bytes(name);
-  }
-  const bytes = map.finish();
-  enc.section(SECTION.custom, (section) => {
-    section.name("name");
-    section.byte(1); // the names of functions
-    section.u32(bytes.length);
-    section.bytes(bytes);
-  });
+/** The function names of a part by index. */
+function functionNames(part: Uint8Array): ReadonlyMap<number, string> {
+  const section = readCustomSections(part, "a program part").find(({ name }) => name === "name");
+  return readFunctionNames(section?.payload ?? new Uint8Array());
 }
 
 /** The function that calls `starts` in their order, as an entry of the code section. */
@@ -111,7 +86,7 @@ function typeAt(functions: Uint8Array, position: number): number {
 
 class PartJoiner {
   readonly #sections = new JoinedSections();
-  readonly #names = new Map<number, Uint8Array>();
+  readonly #names = new Map<number, string>();
   readonly #starts: number[] = [];
   /** The type of a start function; those of all parts have it. */
   #startType: number | undefined;
@@ -170,7 +145,7 @@ class PartJoiner {
         if (this.#startType !== undefined) enc.section(id, (section) => section.u32(start));
       } else this.#sections.write(id, enc);
     }
-    writeNames(this.#names, enc);
+    writeFunctionNames(new Map([...this.#names].sort(([a], [b]) => a - b)), enc);
     return enc.finish();
   }
 }

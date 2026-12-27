@@ -10,7 +10,7 @@ import { obtainableGlobals, spelledNames } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { compiledLibrary, hasLibraryStore, libraryStore, storedLibrary } from "./compiled-library-store.js";
+import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
 import type { LibraryLink } from "../shared/contracts/library-link.js";
 
@@ -102,15 +102,12 @@ export async function compileOnStoredImage(
   compileWith: CompileWith,
 ): Promise<QuickCompile> {
   // (#9862) Who asks for a link gets it without a store too.
-  if (!fitsNone && libraryLink !== "whole-program") {
-    if (libraryLink) libraryStore();
-    if (hasLibraryStore()) {
-      if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
-      const source = imageFor(ast);
-      // The console's library alone pays only for a program that may print objects.
-      if (source && (source !== CONSOLE_IMAGE || mayPrintObjects(ast.sourceFiles, ast.checker)))
-        return compileOn(source, ast, compileWith);
-    }
+  if (!fitsNone && (libraryLink ? libraryLink !== "whole-program" : hasLibraryStore())) {
+    if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
+    const source = imageFor(ast);
+    // The console's library alone pays only for a program that may print objects.
+    if (source && (source !== CONSOLE_IMAGE || mayPrintObjects(ast.sourceFiles, ast.checker)))
+      return compileOn(source, ast, compileWith);
   }
   return { result: await compileWith({}), warnings: [] };
 }

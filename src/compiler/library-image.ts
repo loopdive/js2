@@ -92,8 +92,6 @@ export function imageOf(
   if (image.source.actsUnasked) return { ...image.load(), globals: image.source.globals };
   // The libraries pick no built-in by a value that the program has not obtained already, so only the program counts.
   const onlyReached = !namesBuiltinsAtRunTime(ast.sourceFiles, ast.checker);
-  const library = image.load();
-  // The parts of one program agree on the slots, so who cut it has counted them.
-  const slots = library.part ? library.neededSlots : neededSlots(ast);
-  return { ...library, globals: image.source.globals, onlyReached, neededSlots: slots };
+  // What the library says of itself comes last: who cuts a program into parts has counted the slots of all.
+  return { globals: image.source.globals, onlyReached, neededSlots: neededSlots(ast), ...image.load() };
 }

@@ -16,9 +16,11 @@ const B = "node_modules/b/index.js";
 
 const cut = (files: Record<string, string>) => cutProgram({ files, entry: "main.js", resolutions });
 
-/** The program's files that each part has the code of. */
+/** The program's files that each part has the code of, but for the first part, which has none. */
 function codeOf(files: Record<string, string>): string[][] {
-  return cut(files).map((part) => Object.keys(files).filter((name) => part.files[name]?.startsWith(files[name]!)));
+  const isCode = (text = ""): boolean => !["", "export {};\n"].includes(text) && !text.startsWith("// @ts-nocheck");
+  const [, ...parts] = cut(files);
+  return parts.map((part) => Object.keys(files).filter((name) => isCode(part.files[name])));
 }
 
 describe("the parts of a program", () => {
@@ -39,8 +41,8 @@ describe("the parts of a program", () => {
       [A]: `import { b } from "b"; export const a = () => b, other = 1;`,
       [B]: `${LARGE}export let b = 1; export default 3;`,
     });
-    const [first, second, last] = parts;
-    expect(first!.files[first!.entry]).toContain(`["${B}"] = `);
+    const [, first, second, last] = parts;
+    expect(first!.files[first!.entry]).toContain(`.set("${B}", `);
     expect(second!.files[B]).toMatch(/\["b"\];\nexport \{ x0 as b \};\n$/);
     expect(last!.files[A]).toMatch(/\["a"\];\nexport \{ x0 as a \};\n$/);
     expect(Object.keys(last!.files)).not.toContain(B);
@@ -55,6 +57,7 @@ describe("the parts of a program", () => {
     ["a function assigns it", `export let a = 1; export function set() { a++; }`],
     ["it is assigned through a pattern", `export let a = 1; export const set = () => { [a] = [2]; };`],
     ["eval can assign it", `export let a = 1; export const set = (text) => eval(text);`],
+    ["a function writes it in a loop", `export let a = 1; export const set = (all) => { for (a of all); };`],
     ["another module's name leads to it", `export { a, set } from "b";`],
   ])("are one where an export still changes: %s", (_, text) => {
     const files = {
@@ -70,6 +73,48 @@ describe("the parts of a program", () => {
     expect(codeOf({ "main.js": `import { a, set } from "a"; set(a);`, [A]: text })).toEqual([[A], ["main.js"]]);
   });
 
+  it("are apart where a name leads to what cannot change", () => {
+    const files = {
+      "main.js": `import a, { inner, renamed } from "a"; a(inner, renamed);`,
+      [A]: `${LARGE}export * from "b"; import * as all from "b"; export { all as inner, b as renamed }; import { b } from "b"; export default () => 1;`,
+      [B]: `${LARGE}export const b = 1;`,
+    };
+    expect(codeOf(files)).toEqual([[B], [A], ["main.js"]]);
+  });
+
+  it("have one namespace object for a module", () => {
+    const files = {
+      "main.js": `import d, * as all from "a"; export * as again\n  from "a"; all; d;`,
+      [A]: `${LARGE}let d = 1; export default d; export let a = 1; export const set = () => { a++; };`,
+    };
+    const last = cut(files).at(-1)!;
+    expect(last.files["main.js"]).toBe(`import d           from "a"; import           \n       "a"; all; d;
+import { __js2Namespace as all } from "a";
+export { __js2Namespace as again } from "a";
+import "<program parts end>.js";
+`);
+    expect(last.files[A]).toMatch(
+      /const x0 = m;\nconst x1 = m\["default"\];\nexport \{ x0 as __js2Namespace, x1 as default \};/,
+    );
+  });
+
+  it("take exports whose names are no identifiers", () => {
+    const files = {
+      "main.js": `import { "0" as z } from "a"; z;`,
+      [A]: `${LARGE}const q = 1; export { q as "0" };`,
+    };
+    expect(cut(files).at(-1)!.files[A]).toContain(`export { x0 as "0" };`);
+  });
+
+  it("tell the first which properties patterns can name", () => {
+    const files = {
+      "main.js": `import { a } from "a"; a;`,
+      [A]: `${LARGE}export const a = "\\p{L}\\P{Script=Greek}";`,
+    };
+    const [first] = cut(files);
+    expect(first!.files[first!.entry]).toContain(`new RegExp(["\\\\p{L}", "\\\\p{Script=Greek}"].join(""), "u");`);
+  });
+
   it("keep modules together that import each other", () => {
     const files = {
       "main.js": `import { a } from "a"; a();`,
@@ -82,9 +127,18 @@ describe("the parts of a program", () => {
   it.each([
     ["awaits at its top level", `await 1; export const a = 1;`],
     ["awaits at its top level", `for await (const x of []) x; export const a = 1;`],
+    ["awaits at its top level", `{ await using x = null; } export const a = 1;`],
+    ["has an import with a phase", `import defer * as b from "b"; export const a = () => b;`],
+    ["loads a module by import()", `export const a = () => import.defer("b");`],
     ["loads a module by import()", `export const a = () => import("b");`],
     ["loads a module by import()", `export const a = (name) => import(name);`],
   ])("are not made where a module %s: %s", (reason, text) => {
     expect(() => cut({ "main.js": `import { a } from "a"; a();`, [A]: text, [B]: "" })).toThrow(reason);
+  });
+
+  it("are not made where an import is not found", () => {
+    expect(() => cut({ "main.js": `import "a"; import "c";`, [A]: LARGE })).toThrow(
+      `main.js imports "c", which is not`,
+    );
   });
 });

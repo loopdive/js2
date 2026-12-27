@@ -24,6 +24,7 @@ import {
   vSignature,
 } from "./index-validation.js";
 import { encodeInstr, encodeInstrArray, makeInstrArrayEmitCache, setInstrArrayEmitCache } from "./instr-encoding.js";
+import { writeFunctionNames } from "./name-section.js";
 import { OP, SECTION, TYPE } from "./opcodes.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
 import { encodeTypeDef, encodeValType, groupLocals } from "./type-encoding.js";
@@ -477,36 +478,21 @@ function emitDataSection(mod: WasmModule, enc: WasmEncoder): void {
  * resolution and stays correct after the handle flip.
  */
 function emitNameSection(mod: WasmModule, enc: WasmEncoder): void {
-  const nameEntries: { index: number; name: string }[] = [];
+  const names = new Map<number, string>();
   // Import functions
   let funcIdx = 0;
   for (const imp of mod.imports) {
     if (imp.desc.kind === "func") {
-      nameEntries.push({ index: funcIdx, name: imp.name.replace(/_import$/, "") });
+      names.set(funcIdx, imp.name.replace(/_import$/, ""));
       funcIdx++;
     }
   }
   // Local functions
   for (const f of mod.functions) {
-    if (f.name) nameEntries.push({ index: funcIdx, name: withoutSymbolIds(f.name) });
+    if (f.name) names.set(funcIdx, withoutSymbolIds(f.name));
     funcIdx++;
   }
-  if (nameEntries.length > 0) {
-    enc.section(SECTION.custom, (s) => {
-      s.name("name");
-      // Subsection 1: function names
-      const sub = new WasmEncoder();
-      sub.u32(nameEntries.length);
-      for (const entry of nameEntries) {
-        sub.u32(entry.index);
-        sub.name(entry.name);
-      }
-      const subData = sub.finish();
-      s.byte(1); // subsection id = 1 (function names)
-      s.u32(subData.length);
-      s.bytes(subData);
-    });
-  }
+  writeFunctionNames(names, enc);
 }
 
 /** The locals declaration that opens a function body. */
