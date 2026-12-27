@@ -3,7 +3,8 @@ import { buildErrorConstructorBody } from "../../../runtime/wasmgc/values/error-
 import { NATIVE_ERROR_CONSTRUCTORS, NATIVE_ERROR_TAGS } from "../../../runtime/contracts/native-realm-catalog.js";
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { literalKey, type NativeSourceObjectRow } from "./native-source-objects.js";
+import { literalKey } from "./native-builtin-function-requests.js";
+import type { NativeSourceObjectRow } from "./native-source-objects.js";
 
 const EXTERNREF = { kind: "externref" } as const;
 const NAME: NeutralInstr = { op: "local.get", index: 0 };

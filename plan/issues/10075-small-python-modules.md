@@ -15,6 +15,8 @@ area: codegen
 language_feature: python
 goal: ir-full-coverage
 depends_on: [10063]
+import-cycles-allow:
+  - frontend->ir: 56 # 2026-12-27 (#10075): `imported/unreached.ts` walks the IR that `join.ts` makes.
 ---
 
 # Small modules from imported Python
@@ -29,7 +31,8 @@ tables and the conversion of any value to a text.
 - `js.object.create-raised-error(name, message)` is a new realm contract beside `create-type-error` and
   `create-range-error`, and works as these do. Where the realm holds the Error family, because program code catches a
   value or uses an error, it answers an ordinary `Error` with its own `name`. Elsewhere it answers the runtime's record
-  of a name and a message (`native-raised-error-row.ts`).
+  of a name and a message (`native-raised-error-row.ts`). The names of the three contracts are in `src/shared/contracts/realm-error-contracts.ts`,
+  below the frontend and the backend.
 - `imported/join.ts` gives `$raise` and `$fail` bodies that use the two contracts, and takes out what only the replaced
   bodies needed (`imported/unreached.ts`): the realm's requirements count every function of the program, also those
   that nothing calls.
