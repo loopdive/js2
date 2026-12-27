@@ -78,6 +78,14 @@ var made = mixed({ x: 1, y: 2 }, "key");
 out += Object.keys(made).join() + JSON.stringify(made) + made.inherited + made.m() + made.g;
 out += JSON.stringify(Object.getOwnPropertyDescriptors({ p: made.x + 1, q: made.y + 1 }));
 delete Object.prototype.held;`,
+  "class fields beside literals": `
+var out = "";
+class Node {
+  kind = "node"; from = 0; to = 0; next = null;
+  place = { from: String(this.kind), keys: { all: Object.keys(this).join() } };
+  constructor(o) { this.copy = { a: o.x + 1, b: { c: o.y + 1, self: this.place.from }, d: o.x + 2 }; }
+}
+${show}new Node({ x: 1, y: "s" })); ${show}new Node({ x: "t", y: null }));`,
   "a literal with many keys": `
 var out = "";
 function many(o) { return { ${Array.from({ length: 40 }, (_, at) => `k${at}: o.x + ${at}`).join(", ")} }; }
@@ -94,13 +102,16 @@ describe("#10005 object literals with computed values", () => {
         await agreesWithNode(source, true, { ...runnerOptions(), ...laneOptions(backend) }, freshRealmOut);
       });
 
-  it("build their tables in one step", async () => {
-    const source = `${programs["computed values"]}`;
-    const { wat, errors } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
-    expect(errors.filter((e) => e.severity !== "warning")).toEqual([]);
-    for (const name of ["token", "nested", "wide"]) {
-      const body = watFunction(wat!, name);
-      expect(watCallTargets(wat!, body), name).not.toContain("__ordinary_object_define_data");
-    }
-  });
+  for (const backend of ["wasmgc", "linear"] as const)
+    it(`build their tables in one step, but not where a handler could see them (${backend})`, async () => {
+      const source = `${programs["computed values"]}
+function caught(o) { try { return { a: o.x, b: o.y }; } catch (e) { out += e; } }
+out += JSON.stringify(caught({ get x() { return ++out.length; }, y: 2 }));`;
+      const options = { ...runnerOptions(), ...laneOptions(backend), emitWat: true };
+      const { wat, errors } = await compileAfterRpc(source, options);
+      expect(errors.filter((e) => e.severity !== "warning")).toEqual([]);
+      const definitions = (name: string) =>
+        watCallTargets(wat!, watFunction(wat!, name)).filter((call) => call === "__ordinary_object_define_data").length;
+      expect(["token", "nested", "wide", "caught"].map(definitions)).toEqual([0, 0, 0, 2]);
+    });
 });

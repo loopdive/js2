@@ -41,8 +41,10 @@ dayjs (V8 profiles, main 2e9780cee, 2026-12-27).
   same function is around it, cannot throw. A definition is recognised by the height of the stack.
 - `literal-tables.ts` keeps that code where it is, stores each value in a local, and makes the object behind the last
   one. Values that hold literals themselves are handled first and use other locals.
-- `stackEffect` (`operand-start.ts`) is the one table of what instructions take and leave; it learns the object
-  operations. `privateCallEnd`, the special case for one call, goes away.
+- `stackEffect` (the table of `operandStart` in `operand-start.ts`) learns the object operations. `privateCallEnd`, the
+  special case for one call, goes away. `emptyStack` and `operandPlace` keep narrower tables of their own: with the
+  wider one they would outline other code, which is a change to measure by itself.
+- `escaped` moves from the cursor pass to `wasm/model/branch-targets.ts`, because three passes ask it now.
 - A literal with more keys than the first table holds gets the larger table at once, as class fields already do.
 - Class fields keep their narrower rule: their initializers can see the object.
 

@@ -10,7 +10,10 @@ type Types = ReturnType<typeof indexPhysicalTypes>["entries"];
 /** How many values an instruction takes from the stack and leaves there. */
 export type StackEffect = readonly [taken: number, left: number];
 
-/** The effect of `op`; undefined for one that this function does not know, or behind which nothing runs. */
+/**
+ * The effect of `op`; undefined for one that this function does not know, or behind which nothing runs. Of those it
+ * knows, only a call, and what a block, loop or `if` holds, can throw or branch: `literal-tables.ts` relies on it.
+ */
 export function stackEffect(
   mod: PhysicalModuleStorage<NeutralInstr>,
   types: Types,
@@ -31,7 +34,6 @@ export function stackEffect(
     case "local.set":
     case "global.set":
     case "drop":
-    case "br_if":
       return [1, 0];
     case "record.set":
       return [2, 0];

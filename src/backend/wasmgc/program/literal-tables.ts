@@ -20,7 +20,12 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { literalName } from "./literal-property-key.js";
-import { behind, type FreshDefinition, freshDefinitions, type LiteralReader } from "./fresh-literal-definitions.js";
+import {
+  freshDefinitions,
+  type FreshLiteral,
+  type LiteralReader,
+  MAX_DEFINITIONS,
+} from "./fresh-literal-definitions.js";
 import { stackEffect } from "./operand-start.js";
 
 export interface LiteralTableSlots {
@@ -68,8 +73,7 @@ function fieldRun(mod: Module, d: LiteralTableSlots, ops: NeutralInstr[], start:
   if (d.element === undefined || (owner?.op !== "local.tee" && owner?.op !== "local.get")) return;
   const entries: (Entry & { value: NeutralInstr[] })[] = [];
   let end = start;
-  // Bound emitted table size.
-  while (entries.length < 32) {
+  while (entries.length < MAX_DEFINITIONS) {
     const receiver = ops[end];
     if (end !== start && (receiver?.op !== "local.get" || receiver.index !== owner.index)) break;
     const key = ops[end + 1];
@@ -193,7 +197,6 @@ function literalReader(
   return {
     effect,
     defines: (op) => d.define !== undefined && match(op, d.define),
-    // The effect is known only of instructions that throw nothing, and of calls and blocks, which can hold anything.
     inert: (op) =>
       op.op === "call"
         ? d.boxNumber !== undefined && match(op, d.boxNumber)
@@ -228,49 +231,49 @@ function populateBody(
   // How many locals for values each list uses, those inside it included. A literal around it uses the next ones.
   const used = new WeakMap<NeutralInstr[], number>();
   type Child = (ops: NeutralInstr[]) => NeutralInstr[];
-  function rewriteList(ops: NeutralInstr[], child: Child, isGuarded: boolean): { code: NeutralInstr[]; temps: number } {
+  type Rewritten = { readonly code: NeutralInstr[]; readonly temps: number };
+
+  /** Leaves the code of the values in its place, and makes the object behind it. */
+  function rewriteLiteral({ owner, definitions }: FreshLiteral, rewriteSlice: (from: number, to: number) => Rewritten) {
+    const parts = definitions.map(({ from, receiver, value, end }) => ({
+      before: rewriteSlice(from, receiver),
+      value: rewriteSlice(value, end),
+    }));
+    const inner = Math.max(...parts.map(({ before, value }) => Math.max(before.temps, value.temps)));
+    const first = values + inner;
+    const code: NeutralInstr[] = [
+      ...parts.flatMap(({ before, value }, seq) => [...before.code, ...value.code, localSet(first + seq)]),
+      ...prototype,
+      ...filledStorageFields(literalTable(d, tableOf(definitions), first), definitions.length, d.fields, 0),
+      { op: "record.new", type: d.object },
+      localSet(owner),
+    ];
+    return { code, temps: inner + definitions.length };
+  }
+
+  function rewriteList(ops: NeutralInstr[], child: Child, isGuarded: boolean): Rewritten {
     const code: NeutralInstr[] = [];
     let temps = 0;
-    const append = (from: number, to: number) => {
-      const part = rewriteList(ops.slice(from, to), child, isGuarded);
-      code.push(...part.code);
+    const append = (part: Rewritten) => {
+      for (const op of part.code) code.push(op);
       temps = Math.max(temps, part.temps);
-    };
-    /** The literal whose object `ops[at]` stores in the local `owner`. Answers where the code behind it begins. */
-    const appendLiteral = (definitions: readonly FreshDefinition[], owner: number): number => {
-      const stores = definitions.map(({ from, receiver, value, end }) => {
-        append(from, receiver);
-        append(value, end);
-        return code.push(localSet(values)) - 1;
-      });
-      const place = values + temps;
-      for (const [seq, at] of stores.entries()) code[at] = localSet(place + seq);
-      temps += stores.length;
-      code.push(
-        ...prototype,
-        ...filledStorageFields(literalTable(d, tableOf(definitions), place), stores.length, d.fields, 0),
-        { op: "record.new", type: d.object },
-        localSet(owner),
-      );
-      return behind(definitions.at(-1)!);
     };
     for (let at = 0; at < ops.length; ) {
       const op = ops[at]!;
       const literal = allocates(op) ? freshDefinitions(ops, at + 1, isGuarded, reader) : undefined;
       const run = fields && !literal ? fieldRun(mod, d, ops, at, match) : undefined;
-      if (literal?.definitions.length) at = appendLiteral(literal.definitions, literal.owner);
-      else if (run) {
-        code.push(...initializeFields(d, run, first, ops.slice(at, run.end)));
-        temps = Math.max(temps, run.entries.length);
-        at = run.end;
-      } else {
+      if (literal) append(rewriteLiteral(literal, (from, to) => rewriteList(ops.slice(from, to), child, isGuarded)));
+      else if (run)
+        append({ code: initializeFields(d, run, first, ops.slice(at, run.end)), temps: run.entries.length });
+      else {
         code.push(rewriteChildren(op, child));
         walkChildren(op, (list) => void (temps = Math.max(temps, used.get(list) ?? 0)));
-        at++;
       }
+      at = literal?.next ?? run?.end ?? at + 1;
     }
     return { code, temps };
   }
+
   const rewrite = projectionRewriter((ops, child) => {
     const { code, temps } = rewriteList(ops, child, guarded.has(ops));
     used.set(ops, temps);
