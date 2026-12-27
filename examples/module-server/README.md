@@ -57,6 +57,20 @@ node out/build.mjs --lock app/app.ts
 `npx wrangler deploy` puts it on Cloudflare. It needs Docker, a plan with Containers and the bucket
 (`npx wrangler r2 bucket create js2-modules`). This step and the container image have not been tried yet.
 
+## Speed
+
+A million passes of the loop `sum` in `site/app/app.ts` (Node 22, 2026-12-27, one container with 4 cores):
+
+| Form of the loop | JavaScript | Optimized build |
+| --- | ---: | ---: |
+| Numbers only | 4.0 ms | 3.9 ms |
+| An object for each pass, handed to a function | 3.9 ms | 8.7 ms |
+| The same function also takes objects from the page, as in the demo | 4.0 ms | 25 ms |
+
+The compiler proves less about an object that can come from outside, and then treats all objects of that function
+alike. Frozen built-ins and guarded keys are not the reason, and entering the module costs about 0.04 µs. The quick
+build, which only the first visitors get, takes about 100 ms for the second form.
+
 ## Limits
 
 - `import()` is refused, because its target is known only while the program runs.
