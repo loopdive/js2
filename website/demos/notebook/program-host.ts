@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Runs a compiled notebook. It needs nothing of the compiler, so an app can hold it with a finished module. */
 import { printConsoleOutput } from "../../../src/runtime/console-output.js";
-import { embedderHostImport } from "../../../src/runtime/embedder-hosts.js";
+import { hostService } from "../../../src/runtime/embedder-hosts.js";
 import { readThrownValue } from "../../../src/runtime/thrown-value.js";
 import { kernelImports, observedHost, waitingCall, webgpuKernelHost } from "../../../src/runtime/webgpu-kernels.js";
 import type { GPUDevice } from "../../../src/runtime/webgpu-types.js";
@@ -27,8 +27,8 @@ export async function runProgram(module: BufferSource, host: ProgramHost): Promi
   const { page, device, signal, print } = host;
   const exportsNow = (): Exports => instance.exports as Exports;
   const showSoFar = (): void => printConsoleOutput(exportsNow());
-  const service = (type: "page_exchange" | "wake_after") =>
-    embedderHostImport({ type }, { domRoot: page }, exportsNow, thrownError)!;
+  const embedder = { page: { domRoot: page }, clock: Date.now, exports: exportsNow, toHostError: thrownError };
+  const service = (type: "page_exchange" | "wake_after") => hostService({ type }, embedder);
   const wakeAfter = service("wake_after");
   const imports: WebAssembly.Imports = {
     env: {

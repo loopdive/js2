@@ -51,7 +51,7 @@ export async function optimizedLibrary(
 function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined {
   try {
     const library = compiled && decodeLibrary(compiled);
-    return library?.slots === undefined ? undefined : library;
+    return library?.host === "none" ? undefined : library;
   } catch {
     return undefined;
   }
@@ -63,6 +63,10 @@ export type LibrarySource = Pick<LibraryImageSource, "text" | "holds">;
 /** A library for programs that may ask their host for the time (#9595). */
 export const compileForStore = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
   compileRealmLibrary(text, { hostServices: true, realmLibraries: heldLibraries(holds) });
+
+/** (#10012) A library for WASI commands. */
+export const compileForCommands = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
+  compileRealmLibrary(text, { target: "wasi", realmLibraries: heldLibraries(holds) });
 
 export const hasLibraryStore = (): boolean => store !== undefined;
 

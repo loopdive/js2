@@ -48,6 +48,6 @@ export const TORCH: StagedLibrary = {
     ...TORCH_NN,
     ...Object.entries(PYTORCH_FILES),
   ]),
-  kernels: TORCH_KERNELS + TRAINING_KERNELS,
+  kernels: [TORCH_KERNELS + TRAINING_KERNELS],
   webgpuKernels: WEBGPU_KERNELS,
 };

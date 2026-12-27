@@ -5,14 +5,16 @@
  * function that has a body for each call of the helper that makes it has a view of its places for each of them.
  */
 import type { ts } from "../../ts-api.js";
+import type { NumberBufferElement } from "../core/number-buffers.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, type Known, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
+import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
+import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import { type ArrayMethod, isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
 import { askedForArray } from "../analysis/object-flow/array-uses.js";
-import { type ArrayKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
+import { type ListKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
@@ -58,7 +60,7 @@ export interface SealedConstruction {
 }
 
 /** (#9115) What is known of a value that is one of the arrays of `proven-arrays.ts`, or null or undefined. */
-export type SealedArray = ArrayKind & {
+export type SealedArray = ListKind & {
   /** What a read under any index gives. */
   readonly element: FieldType;
   /** Every index below it is in the vector at any time. */
@@ -74,9 +76,17 @@ export type SealedArrayCall = SealedArray & {
   readonly read: number;
 };
 
+/** (#10028) What is known of a value that is a typed array of `proven-arrays.ts`, or null or undefined. */
+export interface SealedMemory {
+  readonly element: NumberBufferElement;
+  readonly mayBeNullish: boolean;
+}
+
 export interface SealedArrays {
   /** Whether the program has such arrays. */
   readonly exist: boolean;
+  /** (#10028) The memory that the typed array `node` is. */
+  memoryOf(node: ts.Expression): SealedMemory | undefined;
   /** The array that `node` makes, other than by a method. */
   madeAt(node: ts.Expression): SealedArray | undefined;
   /** The array whose elements a loop (#9848) or a literal (#9888) reads in turn. */
@@ -137,8 +147,9 @@ const MOST_GENERAL = 4;
 
 const NONE_RUNS: Running = new Map();
 
-export function sealedFacts(known: KnownTypes): SealedFacts {
-  const arrays = provenArrays(known);
+/** `isVector`: as for `provenArrays`. */
+export function sealedFacts(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): SealedFacts {
+  const arrays = provenArrays(known, isVector);
   const layouts = sealedLayouts(known, arrays);
   const places = placesIn(...known.sources);
   const analysis = { known, arrays, layouts, places, temporary: temporaries(known) };
@@ -192,7 +203,9 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   const receivesObject = (fn: ts.Node): boolean => {
     if (!known.covers(fn)) return false;
     const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
-    return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
+    // A sloppy function gets the global object for undefined, which the call does not do for it.
+    const isBound = (type: Type): boolean => typeof type !== "string" && !isGlobalObject(type);
+    return selves.every(({ types, open }) => !open && [...types].every(isBound));
   };
   const code = { receivesObject, privateNames };
   const constructors = new SealedConstructors(
@@ -258,14 +271,19 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   };
   const arrayOf = (value: Known): SealedArray | undefined => {
     const kind = arrays.kindOf(value);
-    return (
-      kind && {
-        ...kind,
-        element: layouts.typeOfValue(arrays.elementOf(value)),
-        leastLength: arrays.leastLength(value),
-        mayBeNullish: [...value.types].some(isNullish),
-      }
-    );
+    if (!kind || kind.form === "typed") return undefined;
+    return {
+      ...kind,
+      element: layouts.typeOfValue(arrays.elementOf(value)),
+      leastLength: arrays.leastLength(value),
+      mayBeNullish: [...value.types].some(isNullish),
+    };
+  };
+  const memoryAt = (node: ts.Expression): SealedMemory | undefined => {
+    const value = known.expression(node);
+    const kind = arrays.kindOf(value);
+    if (kind?.form !== "typed") return undefined;
+    return { element: kind.elements, mayBeNullish: [...value.types].some(isNullish) };
   };
   const arrayAt = (node: ts.Expression) => arrayOf(known.expression(node));
   const arrayOfPart = ({ parent }: ts.BindingElement) => {
@@ -340,6 +358,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       instanceTests: found(instanceTests, here(instanceTestAt)),
       arrays: {
         exist: arrays.exist,
+        memoryOf: here(memoryAt),
         madeAt: here((node) => (api.isCallExpression(node) && arrays.methodAt(node) ? undefined : arrayMadeAt(node))),
         iterated: here(arrayAt),
         accesses: new Map<ts.Node, SealedArray>([

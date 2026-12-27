@@ -18,6 +18,7 @@ import {
   storesRightOperand,
 } from "../shared/binding-writes.js";
 import { forEachChild, ts } from "../ts-api.js";
+import { fixedWidthReceivers } from "./fixed-width-receivers.js";
 import { HOLE, SourceEdits } from "./source-edits.js";
 
 interface FixedWidthType {
@@ -82,10 +83,13 @@ class Planner {
   /** The globals the planned conversions call, and the names of the program that could stand for one. */
   private readonly called = new Set<string>();
   private readonly shadowing: ts.Identifier[] = [];
+  private readonly mayBeFixedWidth: ReturnType<typeof fixedWidthReceivers>;
   /** {@link escapingNames} of the visited file. */
   private escaping: ReadonlySet<string> = new Set();
 
-  constructor(private readonly checker: ts.TypeChecker) {}
+  constructor(private readonly checker: ts.TypeChecker) {
+    this.mayBeFixedWidth = fixedWidthReceivers(checker, ({ type }) => isConvertible(this.typeOf(type)));
+  }
 
   plan(source: ts.SourceFile): SourceEdits {
     this.edits = new SourceEdits();
@@ -148,8 +152,13 @@ class Planner {
 
   /** The type of the place a store writes. A key that is no literal names no field. */
   private typeOfTarget(target: ts.Expression): Convertible | undefined {
-    const name = nameOfPlace(skipOuterExpressions(target));
-    return name && this.typeOfName(name);
+    const place = skipOuterExpressions(target);
+    const name = nameOfPlace(place);
+    const isMember = ts.isPropertyAccessExpression(place) || ts.isElementAccessExpression(place);
+    if (!name || !isMember || this.checker.getSymbolAtLocation(name)) return name && this.typeOfName(name);
+    if (this.mayBeFixedWidth(place, (name as ts.Identifier | ts.StringLiteralLike).text))
+      this.refuse(name, "a store to a field of this name in a value without a known type");
+    return undefined;
   }
 
   private refuse(node: ts.Node, messageText: string): void {

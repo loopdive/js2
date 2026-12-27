@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9553) Where a program may ask an object of its page about members whose names it does not write out. */
-import { isDomDeclaration } from "../checker/index.js";
+import { isDomDeclaration } from "../checker/library-text.js";
 import { ts } from "../ts-api.js";
 
 const UNTYPED = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.NonPrimitive;

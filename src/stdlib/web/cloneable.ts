@@ -31,7 +31,7 @@ const WRAPPERS = [Boolean, Number, String, BigInt];
 const UNCLONABLE = [Promise, WeakMap, WeakSet, WeakRef, Symbol];
 
 /** The kind of an object, by its class. It throws for one without a clone. */
-export function kindOf(value: object): Kind {
+export function cloneKindOf(value: object): Kind {
   if (Array.isArray(value)) return "Array";
   const known = CLASSES.find(([, kind]) => value instanceof kind);
   if (known) return known[0];

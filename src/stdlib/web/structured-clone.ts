@@ -11,7 +11,7 @@ import {
   ERROR_MEMBERS,
   errorOf,
   errorParts,
-  kindOf,
+  cloneKindOf,
   type NewerBuffer,
   refuse,
   transferable,
@@ -30,7 +30,7 @@ function cloneOf(value: unknown, clones: Clones): unknown {
     clones.set(value, clone);
     return clone;
   };
-  switch (kindOf(value)) {
+  switch (cloneKindOf(value)) {
     case "Array":
       return copyMembers(value, remember(new Array((value as unknown[]).length)), clones);
     case "Map":

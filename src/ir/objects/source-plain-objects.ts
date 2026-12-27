@@ -106,6 +106,7 @@ import {
   IMMUTABLE_BUFFER_METHODS,
   MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { MAP_GROUP_BY, SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import {
   rootFamiliesRead,
@@ -1076,7 +1077,8 @@ export function programObjects(
  * (#7354 G1) The realm constructor or (#7709) plain object a name reads as the unchanged global (`identifier-read.ts`
  * reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a label,
  * a type or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
- * which reaches no object. `notesFoldedStatic` hears of each folded static of `Object`.
+ * which reaches no object. `notesFoldedStatic` hears of each folded static of `Object` in the program, whose folds need
+ * an `Object` nobody writes; (#10220) those of the compiler's own files hold beside a write.
  */
 const realmReader =
   (globals: RealmGlobals, isolatedSymbolBinding: (node: ts.Identifier) => boolean, notesFoldedStatic: () => void) =>
@@ -1088,7 +1090,13 @@ const realmReader =
     // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
     if (isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node)) return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
-    if (folded && ctor?.family === "object" && member !== "prototype") notesFoldedStatic();
+    if (
+      folded &&
+      ctor?.family === "object" &&
+      member !== "prototype" &&
+      !isValueBridgeFile(node.getSourceFile().fileName)
+    )
+      notesFoldedStatic();
     return folded ? undefined : { ctor, object, member };
   };
 type RealmRead = NonNullable<ReturnType<ReturnType<typeof realmReader>>>;

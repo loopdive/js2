@@ -33,11 +33,15 @@ import { recordKnownClosure } from "../../shared/known-closures.js";
 import { type KnownClosureGroup, knownClosures } from "./known-closures.js";
 import { mixedTailCalls } from "./tail-call-cycles.js";
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
-import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
+import { type TypedArrayFlow, type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
-/** What `calls`, all in sight, prove of numbers and typed arrays: none of it depends on what an object's key finds. */
-function provenByCalls(checker: ts.TypeChecker, sources: readonly ts.SourceFile[], calls: CallsInSight) {
-  const typedArrays = typedArrayFlow({
+/** The typed arrays that only variables and functions whose calls are all in sight hold: they become vectors. */
+export const typedArraysOfCalls = (
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+  calls: CallsInSight,
+): TypedArrayFlow =>
+  typedArrayFlow({
     sources,
     calls: () => calls,
     declarationOf: (name) => declarationRead(checker, name),
@@ -49,6 +53,10 @@ function provenByCalls(checker: ts.TypeChecker, sources: readonly ts.SourceFile[
         : isInitializedInModule(variable, checker)) &&
       preparedOtherWrites(checker, variable.name)?.length === 0,
   });
+
+/** What `calls`, all in sight, prove of numbers and typed arrays: none of it depends on what an object's key finds. */
+function provenByCalls(checker: ts.TypeChecker, sources: readonly ts.SourceFile[], calls: CallsInSight) {
+  const typedArrays = typedArraysOfCalls(checker, sources, calls);
   const numbers = provenNumbers(checker, sources, calls, typedArrays);
   const proven: ProvenDeclaration[] = [
     ...numbers.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),

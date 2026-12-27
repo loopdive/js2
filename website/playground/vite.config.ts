@@ -5,6 +5,7 @@ import { test262Plugin } from "./vite-plugin-test262.js";
 import { compilerBundlePlugin } from "./vite-plugin-compiler-bundle.js";
 import { adrPlugin } from "./vite-plugin-adr.js";
 import { dashboardPlugin } from "./vite-plugin-dashboard.js";
+import { oneWorkerAtATime } from "./vite-plugin-one-worker-at-a-time.js";
 
 const projectRoot = resolve(import.meta.dirname, "../..");
 const websiteRoot = resolve(import.meta.dirname, "..");
@@ -42,7 +43,6 @@ export default defineConfig(async () => {
         "node:module": resolve(import.meta.dirname, "stubs/node-module-stub.js"),
       },
     },
-    worker: { format: "es" },
     server: {
       fs: {
         // root is website/; allow serving repo-root dirs (src/, tests/,
@@ -65,7 +65,7 @@ export default defineConfig(async () => {
         ],
       },
     },
-    worker: { format: "es" },
+    worker: { format: "es", plugins: () => [oneWorkerAtATime()] },
     build: {
       // Absolute so the artifact lands at <repo-root>/dist/playground even
       // though `root` is website/ (dist/ stays at the repo root).

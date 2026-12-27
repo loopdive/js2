@@ -12,7 +12,7 @@ import {
   ERROR_MEMBERS,
   errorOf,
   errorParts,
-  kindOf,
+  cloneKindOf,
   type NewerBuffer,
   refuse,
   viewKind,
@@ -77,7 +77,7 @@ export function writeValue(to: ByteWriter, value: unknown, places: Places): void
     to.number(place);
     return;
   }
-  const kind = kindOf(value);
+  const kind = cloneKindOf(value);
   places.set(value, places.size);
   to.byte(MARK[kind]);
   switch (kind) {

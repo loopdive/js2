@@ -13,7 +13,7 @@ import { definitionParts, isInitializerElement } from "../../shared/class-syntax
 import { ts } from "../../ts-api.js";
 import { preparedIrProgramCallableResults } from "../program-callable-contract.js";
 import { hasCountedArguments } from "../functions/counted-arguments.js";
-import { someReturnedValue } from "../functions/function-returns.js";
+import { someReturnedValue } from "../../shared/function-returns.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";

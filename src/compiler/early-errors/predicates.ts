@@ -191,37 +191,21 @@ export function collectBindingNamesWithDuplicateCheck(
   out: Set<string>,
   dupes: Set<string>,
 ): void {
-  if (ts.isIdentifier(name)) {
-    if (out.has(name.text)) dupes.add(name.text);
-    out.add(name.text);
-  } else if (ts.isObjectBindingPattern(name)) {
-    for (const el of name.elements) {
-      collectBindingNamesWithDuplicateCheck(el.name, out, dupes);
-    }
-  } else if (ts.isArrayBindingPattern(name)) {
-    for (const el of name.elements) {
-      if (ts.isBindingElement(el)) {
-        collectBindingNamesWithDuplicateCheck(el.name, out, dupes);
-      }
-    }
+  for (const { text } of boundIdentifiers(name)) {
+    if (out.has(text)) dupes.add(text);
+    out.add(text);
   }
 }
 
+/** The names that a binding, which may be a pattern, declares. */
+export const boundIdentifiers = (name: ts.BindingName): readonly ts.Identifier[] =>
+  ts.isIdentifier(name)
+    ? [name]
+    : name.elements.flatMap((element) => (ts.isBindingElement(element) ? boundIdentifiers(element.name) : []));
+
 /** Collect all identifier names from a binding pattern (identifier, array, object destructuring). */
 export function collectBindingNames(name: ts.BindingName, out: Set<string>): void {
-  if (ts.isIdentifier(name)) {
-    out.add(name.text);
-  } else if (ts.isObjectBindingPattern(name)) {
-    for (const el of name.elements) {
-      collectBindingNames(el.name, out);
-    }
-  } else if (ts.isArrayBindingPattern(name)) {
-    for (const el of name.elements) {
-      if (ts.isBindingElement(el)) {
-        collectBindingNames(el.name, out);
-      }
-    }
-  }
+  for (const { text } of boundIdentifiers(name)) out.add(text);
 }
 
 /**

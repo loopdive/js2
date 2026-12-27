@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9909) Compiles a package to a module of its own, and lists what its code can reach. Its code does not run here. */
-import "../../playground/ts-lib-files.js";
 import { compileMulti } from "../../../src/index.js";
 import { type CodeReach, reachOfFiles } from "../../../src/reach/package-reach.js";
 import type { Files } from "./packages.js";

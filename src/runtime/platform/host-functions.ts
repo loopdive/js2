@@ -86,6 +86,22 @@ export function defineFunction(
   return handle;
 }
 
+/**
+ * Turns the imports of the open `module` from the one at `first` into functions of its own, which keep their indices.
+ * Nobody asks them, so none has an answer that looks like one.
+ */
+export function fillSlots(module: PhysicalModuleStorage, first: number): void {
+  const slots = module.imports.splice(first).map(({ name, desc }): WasmFunction => {
+    if (desc.kind !== "func") throw new Error("host functions: a slot is a function");
+    const body = signatureAt(module, desc.typeIdx).results.map(
+      ({ kind }): Instr => (kind === "f64" ? { op: "f64.const", value: NaN } : { op: "i32.const", value: -1 }),
+    );
+    return { name, typeIdx: desc.typeIdx, locals: [], body, exported: false };
+  });
+  module.functions.unshift(...slots);
+  module.funcOrdinalToPosition = module.funcOrdinalToPosition.map((position) => position + slots.length);
+}
+
 /** The mutable global `name`, added for the first who asks, and exported if the embedder needs it. */
 export function ensureGlobal(
   { globals, exports }: PhysicalModuleStorage,

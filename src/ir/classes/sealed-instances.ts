@@ -18,6 +18,7 @@ import { joinArrays, joinsLists } from "./proven-array-copies.js";
 import { iteratedArray, provenElements } from "./proven-array-iteration.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayCall, lowerArrayTest, ProvenArrayMember } from "./proven-array-sites.js";
+import { type TypedArrayStructs, typedArrayStructs } from "./proven-typed-arrays.js";
 import type { ElementsByIndex } from "../arrays/place-loops.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import {
@@ -194,6 +195,8 @@ export interface SealedSites {
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
   readonly instanceTest: SealedInstanceTestLowering;
+  /** (#10028) */
+  readonly typedArrays: TypedArrayStructs;
 }
 
 type Primitive = "number" | "boolean" | "string";
@@ -220,6 +223,7 @@ export function sealedSites(
       lowerArrayTest(call, builder, arrays, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
+    typedArrays: typedArrayStructs(shapes),
     member(node) {
       const access = accesses.get(node);
       if (access) return new SealedMember(access, shapes, homes, bodies);

@@ -2,6 +2,7 @@
 
 import { INTEGER_BIAS } from "../../../shared/contracts/integer-bias.js";
 import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { PackedCode } from "../../../wasm/physical/packed-code.js";
 
 /** Three reusable i64 locals required by the exact Wasm 32-bit coercion. */
 export interface WasmInt32CoercionScratch {
@@ -92,6 +93,13 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
     { op: "f64.eq" },
     either(word, truncated),
   );
+}
+
+/** The last row of the {@link emitWasmInt32Coercion} that starts at the row `start` of a list that ends before `end`. */
+export function int32CoercionEnd(code: PackedCode, start: number, end: number): number | undefined {
+  const [bias, last] = [start + 3, start + 13];
+  if (last >= end || !code.is(start, "i64.reinterpret_f64") || !code.is(bias, "f64.const")) return;
+  return code.operand(bias, 0) === INTEGER_BIAS && code.is(last, "if") ? last : undefined;
 }
 
 /** Where `out` has just widened an i32 or pushed a constant, leaves the i32 instead: whether it did. */
