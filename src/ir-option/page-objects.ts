@@ -22,6 +22,7 @@ interface ObjectNeeds {
 /** Without prototypes nothing but the page's own object says what a name stands for. */
 const WITHOUT_PROTOTYPES = {
   isAdded: "const isAdded = Object.hasOwn;",
+  removed: "false",
   found: "",
   set: "",
 };
@@ -29,15 +30,53 @@ const WITHOUT_PROTOTYPES = {
 /** What the program puts into a prototype or a class of its own stands for the page's member. */
 const WITH_PROTOTYPES = {
   isAdded: `const ofPage = Object.getOwnPropertyDescriptors(PageObject.prototype);
+const declaredBy = new Map();
+const methodHolders = new Map();
+/** Keep the template out of the chain once an actual prototype provides the member. */
+function memberOf(prototype, key, owner) {
+  if (!Object.hasOwn(ofPage, key)) return undefined;
+  let holders = declaredBy.get(key);
+  if (!holders) {
+    holders = [];
+    declaredBy.set(key, holders);
+    delete PageObject.prototype[key];
+  }
+  holders.push(prototype);
+  // A method exposed by a delete belongs to its declaring prototype, even though the page still has the override.
+  // Leave the program's own methods (customElements.define) in place.
+  if (owner !== undefined && written.has(key)) {
+    const value = function (...args) { return run(${operation("call")}, this, key, args, owner); };
+    methodHolders.set(value, prototype);
+    return { value, writable: true, configurable: true };
+  }
+  return ofPage[key];
+}
+
+/** The page still has its original member after a program deletes its copy. */
+function removedFrom(target, key) {
+  const holders = declaredBy.get(key);
+  return holders !== undefined && holders.some((holder) => Object.prototype.isPrototypeOf.call(holder, target))
+    && askAbout(${operation("owns")}, target, key) === undefined;
+}
+
 function isAdded(target, key) {
   let holder = target;
   while (!Object.hasOwn(holder, key)) holder = Object.getPrototypeOf(holder);
   if (holder === Object.prototype) return false;
   const now = Object.getOwnPropertyDescriptor(holder, key);
+  if (methodHolders.get(now.value) === holder) return false;
   return now.value !== ofPage[key]?.value || now.get !== ofPage[key]?.get;
 }`,
+  removed: "removedFrom(target, key)",
   // The member asks the page itself, unless the program put another one there.
-  found: `    if (key in target && written.has(key) && !(written.get(key) && isStore(target))) return Reflect.get(target, key, receiver);
+  found: `    if (key in target && written.has(key) && !(written.get(key) && isStore(target))) {
+      const value = Reflect.get(target, key, receiver);
+      // A host own method also takes precedence over an inherited Object.prototype method such as toString.
+      if ((methodHolders.has(value) || Object.hasOwn(Object.prototype, key)) && !isAdded(target, key)
+          && askAbout(${operation("owns")}, target, key) !== undefined)
+        return askAbout(${operation("get")}, target, key);
+      return value;
+    }
 `,
   set: `    if (key in target && written.get(key) === false) return Reflect.set(target, key, value, receiver);
 `,
@@ -56,6 +95,14 @@ const receiverOf = (object) => {
   const target = lastTarget;
   return target && objects[target.${B}id] === object ? target : object;
 };
+`;
+
+/** Finds a method where no prototype has it. */
+const OWN_METHOD = `    const method = written.get(key);
+    if (method && !isStore(target)) {
+      lastTarget = target;
+      return method;
+    }
 `;
 
 /** Functions that call the page's method `name` of their `this`, which is never the global object. */
@@ -84,7 +131,9 @@ const pageObject = (id, prototype) => ${created(hasPrototypes)};
 
 /** About a name that it has only at run time the program asks the page, through a proxy. */
 function byAnyName({ members, accessors, symbols, hasPrototypes }: ObjectNeeds): string {
-  const { isAdded, found, set } = hasPrototypes ? WITH_PROTOTYPES : WITHOUT_PROTOTYPES;
+  const { isAdded, found, set, removed } = hasPrototypes ? WITH_PROTOTYPES : WITHOUT_PROTOTYPES;
+  // With prototypes the generated methods were already tried. A remaining host own value may be non-callable.
+  const ownMethod = hasPrototypes ? "" : OWN_METHOD;
   return `
 class PageObject {
   constructor(id) { defineId(this, "${B}id", { __proto__: null, value: id }); }
@@ -103,7 +152,7 @@ ${isAdded}
 /** Whether the page has no say about \`key\`: the program added it, it is a symbol, or every object has the same. */
 const isKept = (target, key) =>
   typeof key === "symbol" ||
-  (key in target && ((key !== "toString" && !written.has(key)) || isAdded(target, key)));
+  (key in target ? (key !== "toString" && !written.has(key)) || isAdded(target, key) : ${removed});
 
 const askAbout = (operation, target, key) => askEmpty(operation, target.${B}id, key);
 
@@ -118,14 +167,15 @@ const isStore = (target) => (stores[target.${B}id] ??= askAbout(${operation("tak
 const traps = {
   get(target, key, receiver) {
 ${found}    if (isKept(target, key)) return Reflect.get(target, key, receiver);
-    const method = written.get(key);
-    if (!method || isStore(target)) return askAbout(${operation("get")}, target, key);
-    lastTarget = target;
-    return method;
+${ownMethod}    return askAbout(${operation("get")}, target, key);
   },
   set(target, key, value, receiver) {
 ${set}    const isOfPage = !isKept(target, key) && ((written.get(key) === false && !isOwn(value)) || askAbout(${operation("takes")}, target, key));
-    if (!isOfPage) return Reflect.set(target, key, value, receiver);
+    if (!isOfPage) {
+      // A host descriptor seen through the proxy is not a descriptor on its target. A local shadow starts configurable.
+      if (!(key in target) && receiver === objects[target.${B}id]) return Reflect.set(target, key, value);
+      return Reflect.set(target, key, value, receiver);
+    }
     askOne(${operation("set")}, target.${B}id, key, toPage(value));
     return true;
   },
@@ -138,8 +188,15 @@ ${set}    const isOfPage = !isKept(target, key) && ((written.get(key) === false 
   ownKeys: (target) => [...new Set([...askAbout(${operation("keys")}, target, ""), ...Reflect.ownKeys(target)])],
   getOwnPropertyDescriptor(target, key) {
     if (isKept(target, key)) return Reflect.getOwnPropertyDescriptor(target, key);
-    if (!askAbout(${operation("owns")}, target, key)) return undefined;
-    return { value: askAbout(${operation("get")}, target, key), writable: true, enumerable: true, configurable: true };
+    const own = askAbout(${operation("owns")}, target, key);
+    if (own === undefined) return undefined;
+    // Inspecting a descriptor, including through Object.hasOwn, cannot run a getter.
+    if (Array.isArray(own)) return {
+      get: own[1] ? function () { return askAbout(${operation("get")}, target, key); } : undefined,
+      set: own[2] ? function (value) { askOne(${operation("set")}, target.${B}id, key, toPage(value)); } : undefined,
+      enumerable: own[0], configurable: true
+    };
+    return { value: askAbout(${operation("get")}, target, key), writable: true, enumerable: own, configurable: true };
   },
 };
 
@@ -149,6 +206,5 @@ const pageObject = (id, prototype) => new Proxy(${created(hasPrototypes)}, traps
 
 /** How a program finds the members of the page's objects. */
 export const pageObjects = (needs: ObjectNeeds): string =>
-  needs.hasNames
-    ? LAST_TARGET + methods("receiverOf(this)") + byAnyName(needs)
-    : (needs.hasPrototypes ? methods("this") : "") + byWrittenName(needs);
+  (needs.hasPrototypes ? methods("this") : needs.hasNames ? LAST_TARGET + methods("receiverOf(this)") : "") +
+  (needs.hasNames ? byAnyName(needs) : byWrittenName(needs));
