@@ -23,7 +23,7 @@ related: [9902, 9943, 9999]
 #9902 keeps the source text of a function only where a function object of it can become text. Two rules were too wide:
 
 - What a built-in gets counts as text, also a callback that it only calls: the second argument of `replace` and
-  `replaceAll`, and those of `then`, `catch` and `finally`. So does the object that `Object.defineProperties` adds to.
+  `replaceAll`, and those of `then`, `catch` and `finally`.
 - An instance and its class have the same origin in the analysis, so `${version}` kept the source of `class SemVer`.
 
 ## Implementation Plan
@@ -49,3 +49,7 @@ Acceptance:
    backends.
 2. Over test262, in Node: `Function.prototype.toString` never gets a function whose text the analysis drops. The same for
    225 programs that a review wrote against the change; 17 of them failed with the first version.
+
+`Object.defineProperties` leaves out the text of a function that gets the properties. Any other object that gets them
+must stay a converted one: without that Acorn's parser had another object layout, without the fast copies of its
+methods, and took 33 instead of 15 ms per parse. The speed check of the merge queue (#9322) found it on 2026-12-27.
