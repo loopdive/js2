@@ -5,13 +5,15 @@
  * what is numbered instead has another `$` there.
  */
 import { type InstanceType, isInstance } from "../classes.js";
+import type { IrClassShape } from "../../../ir/core/nodes.js";
 import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
 import type { Annotation, Definition, Expression, ImportedNames } from "../syntax.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
-import { type BorderType, Entries, type Entry } from "./entries.js";
+import { type BorderType, Entries, type Entry, isPython } from "./entries.js";
 import type { Exit } from "./exits.js";
+import { ListOwnership } from "./ownership.js";
 
 /** Throws a Python exception as an `Error` with its name and message. */
 export const RAISE = "$raise";
@@ -33,7 +35,7 @@ const SCALARS: Readonly<Record<ScalarType, { readonly type: string; readonly con
   float: { type: "number", condition: `typeof v === "number"` },
   int: {
     type: "number",
-    condition: `typeof v === "number" && Math.trunc(v) === v && v <= 9007199254740991 && v >= -9007199254740991`,
+    condition: `typeof v === "number" && v % 1 === 0 && v <= 9007199254740991 && v >= -9007199254740991`,
   },
   bool: { type: "boolean", condition: `typeof v === "boolean"` },
   str: { type: "string", condition: `typeof v === "string" && $isPlain(v)` },
@@ -78,8 +80,13 @@ const elementOf = (annotation: Annotation): Annotation | undefined =>
 const EXITS = "$exits";
 
 /** `code` is translated, and `exits` are what it uses of `files`. */
-export function facadeOf(code: PythonCode, exits: readonly Exit[], files: readonly ImportedFile[]): Facade {
-  const entries = new Entries(code);
+export function facadeOf(
+  code: PythonCode,
+  exits: readonly Exit[],
+  files: readonly ImportedFile[],
+  numberArrays?: IrClassShape,
+): Facade {
+  const entries = new Entries(code, numberArrays);
   return {
     text: new FacadeText(code, entries, exits).text(files),
     entries: entries.all,
@@ -92,12 +99,15 @@ class FacadeText {
   private readonly carriers = new Set<string>();
   private readonly listTypes: ListType[] = [];
   private readonly exports: string[] = [];
+  private readonly ownership: ListOwnership;
 
   constructor(
     private readonly code: PythonCode,
     private readonly entries: Entries,
     private readonly exits: readonly Exit[],
-  ) {}
+  ) {
+    this.ownership = new ListOwnership(code.module);
+  }
 
   text(files: readonly ImportedFile[]): string {
     const { module } = this.code;
@@ -145,9 +155,7 @@ class FacadeText {
     const { name, returns, definition } = callee;
     const { parameters, args } = this.parametersOf(callee, name, 0);
     const result = this.resultText(returns, definition.returns);
-    this.parts.push(
-      `function $_${name}(${parameters}): ${result} {\n  ${this.answer(returns, this.entries.call(callee), args)}\n}`,
-    );
+    this.parts.push(`function $_${name}(${parameters}): ${result} {\n  ${this.answer(callee, args)}\n}`);
     this.exports.push(name);
   }
 
@@ -238,12 +246,13 @@ class FacadeText {
     const { name } = definition;
     const { parameters, args } = this.parametersOf(method, `${className}.${name}`, 1);
     const result = this.resultText(returns, definition.returns);
-    const answer = this.answer(returns, this.entries.call(method), ["this.#self", ...args]);
+    const answer = this.answer(method, ["this.#self", ...args]);
     return `${name}(${parameters}): ${result} {\n    ${answer}\n  }`;
   }
 
   /** The parameters from the one with the index `first` on, and what the entry gets for them. */
-  private parametersOf({ definition, parameters }: FunctionSignature, name: string, first: number) {
+  private parametersOf(callee: FunctionSignature, name: string, first: number) {
+    const { definition, parameters } = callee;
     const own = definition.parameters.slice(first);
     const text = own.map((parameter, index) => {
       const { standard } = parameter;
@@ -253,15 +262,23 @@ class FacadeText {
       );
       return `$_${parameter.name}: ${type}${standard ? ` = ${literal(standard)}` : ""}`;
     });
-    const args = own.map((parameter, index) =>
-      this.inward(parameters[first + index]!, `$_${parameter.name}`, `${name}(): '${parameter.name}'`),
-    );
+    // Between the look at the list and the end of the call no code of the program may run, which could change it: none
+    // that Python calls, and none that looks at a later argument, as a getter or a replaced `charCodeAt` does.
+    const isLent = (index: number) =>
+      this.exits.length === 0 &&
+      this.ownership.borrows(callee.name, index) &&
+      parameters.slice(index + 1).every((type) => type === "float" || type === "int" || type === "bool");
+    const args = own.map((parameter, index) => {
+      const where = `${name}(): '${parameter.name}'`;
+      return this.inward(parameters[first + index]!, `$_${parameter.name}`, where, isLent(first + index));
+    });
     return { parameters: text.join(", "), args };
   }
 
-  private answer(returns: ResultType, entry: string, args: readonly string[]): string {
-    const call = `${entry}(${args.join(", ")})`;
-    return returns === "None" ? `${call};` : `return ${this.outward(returns, call)};`;
+  private answer(callee: PythonFunction, args: readonly string[]): string {
+    const { name, returns } = callee;
+    const call = `${this.entries.call(callee)}(${args.join(", ")})`;
+    return returns === "None" ? `${call};` : `return ${this.outward(returns, call, this.ownership.givesAway(name))};`;
   }
 
   private resultText(type: ResultType, annotation: Annotation | undefined): string {
@@ -275,18 +292,24 @@ class FacadeText {
     return `$_${type}${!annotation || takesNone(annotation) ? " | null" : ""}`;
   }
 
-  /** The Python value for the value `text` of JavaScript, or a `TypeError` that names its place, `where`. */
-  private inward(type: ValueType, text: string, where: string): string {
-    return `${this.inwardCarrier(type)}(${text}, ${JSON.stringify(`${where} has to be ${type}`)})`;
+  /**
+   * The Python value for the value `text` of JavaScript, or a `TypeError` that names its place, `where`. (#9872) A list
+   * that `isLent` is only read, and only while the entry runs.
+   */
+  private inward(type: ValueType, text: string, where: string, isLent = false): string {
+    return `${this.inwardCarrier(type, isLent)}(${text}, ${JSON.stringify(`${where} has to be ${type}`)})`;
   }
 
-  private inwardCarrier(type: ValueType): string {
+  private inwardCarrier(type: ValueType, isLent = false): string {
     if (isInstance(type)) return type.isForeign ? `$wrap_${type}` : `$_${type}.$in`;
     if (isList(type))
-      return this.listCarrier(type, "$in_list$", (name) => {
+      return this.listCarrier(type, isLent ? "$lend_list$" : "$in_list$", (name) => {
         const { entries } = this;
+        const shared = holdsNumbers(type)
+          ? `const shared = ${entries.share(type, isLent)}(v);\n  if (shared !== null) return shared;\n  `
+          : "";
         return `function ${name}(v: any, what: string): any {
-  if (!Array.isArray(v)) $fail(what);
+  ${shared}if (!Array.isArray(v)) $fail(what);
   const items = ${entries.list("_new_list", type)}();
   for (let i = 0; i < v.length; i++) ${entries.list("_add", type)}(items, ${this.inwardCarrier(type.element)}(v[i], what));
   return items;
@@ -302,15 +325,18 @@ class FacadeText {
     );
   }
 
-  /** The JavaScript value for the value `text` that an entry answers. */
-  private outward(type: ValueType, text: string): string {
+  /** The JavaScript value for the value `text` that an entry answers. (#9872) Python keeps no list that `isGiven`. */
+  private outward(type: ValueType, text: string, isGiven = false): string {
     if (isInstance(type)) return `$out_${type}(${text})`;
     if (!isList(type)) return text;
-    const name = this.listCarrier(type, "$out_list$", (carrier) => {
+    const name = this.listCarrier(type, isGiven ? "$give_list$" : "$out_list$", (carrier) => {
       const { entries } = this;
+      const adopted = holdsNumbers(type)
+        ? `const given = ${entries.adopt(type, isGiven)}(items, result);\n  if (given !== null) return given;\n  `
+        : "";
       return `function ${carrier}(items: any): any {
   const result: any[] = [];
-  const count = ${entries.list("_count", type)}(items);
+  ${adopted}const count = ${entries.list("_count", type)}(items);
   for (let i = 0; i < count; i++) result.push(${this.outward(type.element, `${entries.list("_item", type)}(items, i)`)});
   return result;
 }`;
@@ -332,6 +358,9 @@ class FacadeText {
   }
 }
 
+/** (#9872) What Python and JavaScript both have as a vector of f64. */
+const holdsNumbers = ({ element }: ListType): boolean => element === "int" || element === "float";
+
 /**
  * What an entry can answer, written so that no analysis of the JavaScript can hold it for less. Pointers are never looked
  * into, so an object of the language stands for them.
@@ -346,7 +375,7 @@ const ANSWERS: Readonly<Record<ScalarType | "None" | "pointer", string>> = {
 };
 
 const someOf = (type: BorderType | "None"): string =>
-  ANSWERS[typeof type === "string" && type !== "js" ? type : "pointer"];
+  ANSWERS[type === "None" || (isPython(type) && typeof type === "string") ? type : "pointer"];
 
 const argumentNames = (parameters: readonly unknown[]): string =>
   parameters.map((_, index) => `a${index}: any`).join(", ");
@@ -364,7 +393,11 @@ function exitsText(exits: readonly Exit[]): string {
 
 /** The place of an entry, whose body `join.ts` replaces. */
 function stub({ name, parameters, returns }: Pick<Entry, "name" | "parameters" | "returns">): string {
-  const answer = returns === "js" ? "$held" : someOf(returns);
+  const answers: Partial<Record<string, string>> = {
+    js: "$held",
+    array: `$some++ === 0 ? null : a${parameters.indexOf("array")}`,
+  };
+  const answer = answers[String(returns)] ?? someOf(returns);
   const kept = parameters.includes("js") ? `$held = a${parameters.indexOf("js")};\n  ` : "";
   return `function ${name}(${argumentNames(parameters)}): any {\n  ${kept}${EXITS}();\n  return ${answer};\n}`;
 }
