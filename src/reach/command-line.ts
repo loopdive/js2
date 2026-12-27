@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9859) `--reach`, `--accept-reach` and `--check-reach`: the list of what each npm package reaches, and its file. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { CompileOptions } from "./index.js";
-import type { PackageReach } from "./reach/package-reach.js";
-import { reachGrowth } from "./reach/reach-growth.js";
+import type { CompileOptions } from "../index.js";
+import type { PackageReach } from "./package-reach.js";
+import { reachGrowth } from "./reach-growth.js";
 
 /** The file is meant to be read and to be kept with the source. */
 interface AcceptedReach {

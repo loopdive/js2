@@ -3943,14 +3943,6 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
-      "path": "src/cli-package-reach.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "9859",
-      "nextBoundary": "The lists of what packages reach on the command line: moves with src/cli.ts, its only caller."
-    },
-    {
       "path": "src/cli-performance-report.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

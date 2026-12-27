@@ -5,7 +5,7 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isGlobalObject } from "./built-ins.js";
 import type { Evaluation } from "./evaluation.js";
-import { join, type Known, objectsOf, open, STRING, UNDEFINED } from "./known.js";
+import { join, type Known, objectsOf, STRING, UNDEFINED } from "./known.js";
 import { enumerated, listedNames } from "./listed-names.js";
 import type { Key } from "./objects.js";
 import { storeWhereMissing } from "./store-where-missing.js";
@@ -105,9 +105,9 @@ export class Statements {
     this.evaluation.flow.list(from, "for-in", node);
     this.#assignLoop(node.initializer, STRING);
     // (#9859) Some hosts have globals that `for … in` gives.
-    const isHost =
+    const isOfHost =
       this.evaluation.flow.audit?.listsReach && objectsOf(from).some((each) => [...each.chain()].some(isGlobalObject));
-    this.#eachTurn(node, isHost ? undefined : enumerated(from));
+    this.#eachTurn(node, isOfHost ? undefined : enumerated(from));
   }
 
   /** The body once for each of the names that the loop gives its variable, where nothing else gives it one. */
