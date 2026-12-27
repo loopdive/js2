@@ -15,8 +15,9 @@ import { isOwnCode, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
+import { shortInteger } from "./objects/integers.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
-import { keyOf, ReferenceType, type ValueType } from "./types.js";
+import { keyOf, ReferenceType, type ValueType, holdsObjects } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
 export type Constant =
@@ -31,7 +32,7 @@ export interface GenericFunction {
   readonly definition: FunctionDefinition;
 }
 
-type Argument = PythonValue | Constant;
+export type Argument = PythonValue | Constant;
 export type ArgumentType = ValueType | Constant;
 
 export const isConstant = (type: ArgumentType): type is Constant =>
@@ -61,7 +62,8 @@ export function callGeneric(
   if (parameters.some(({ rest, standard }) => rest || standard?.kind === "name"))
     refuse(`${module.name}.${name}() is not supported`, at);
   const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower)).map((arg, index) =>
-    "id" in arg ? given(arg, index) : arg,
+    // The declaration has the bound of `int`.
+    "id" in arg ? given(parameters[index]!.annotation ? shortInteger(body, arg) : arg, index) : arg,
   );
   return callInstance(body, { module, definition }, args, at);
 }
@@ -89,6 +91,8 @@ export function callInstance(
   }
   const types = args.map((arg) => ("id" in arg ? arg.type : arg));
   const values = args.filter((arg) => "id" in arg);
+  if (values.some(({ type }) => holdsObjects(type)))
+    refuse(`an object of an unknown type as an argument of ${definition.name}() is not supported yet`, at);
   try {
     return body.call(module.instance(definition, types), values, at);
   } catch (error) {
@@ -182,6 +186,7 @@ function hasDefault(body: PythonBody, name: string): boolean {
 /** The questions about the values of an iterable that the code in `iterables.ts` can ask. */
 const QUESTIONS: Readonly<Record<string, (element: ValueType | undefined) => boolean>> = {
   _gives_float: (element) => element === "float",
+  _gives_int: (element) => element === "int" || element === "bool",
   /** Whether their comparison can run code of the program. */
   _have_code: (element) => element !== undefined && typeof element !== "string",
 };

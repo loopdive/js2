@@ -5,14 +5,11 @@ import { compile } from "../src/index.js";
 import * as compatibility from "../src/ir/lower.js";
 import * as generic from "../src/ir/lower-generic.js";
 import { bufferHasBrLabel } from "../src/ir/core/labels.js";
-import { collectBufferUses } from "../src/ir/lowering/buffer-walks.js";
 import { lowerIrTypeToValType } from "../src/ir/lowering/value-types.js";
 import * as wasm from "../src/ir/backend/wasm-lowering.js";
 import { emitConstInstr } from "../src/ir/backend/wasm-constants.js";
 import type { IrLowerResolver } from "../src/ir/backend/lower-contracts.js";
 import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
-import { BytecodeEmitter, BytecodeSink, BytecodeTypeConverter } from "../src/experimental/bytecode/bytecode-emitter.js";
-import { runSink } from "../src/experimental/bytecode/bytecode-vm.js";
 import { irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import type { Instr, ValType } from "../src/ir/types.js";
@@ -68,12 +65,11 @@ function resolver(events: string[] = []): IrLowerResolver {
 }
 
 describe("lowering cycle separation", () => {
-  it("forwards all eight public function objects from their owners", () => {
+  it("forwards all seven public function objects from their owners", () => {
     const owners = {
       lowerIrFunctionBody: generic.lowerIrFunctionBody,
       lowerIrTypeToValType,
       bufferHasBrLabel,
-      collectBufferUses,
       wasmValueTypeConverter: wasm.wasmValueTypeConverter,
       projectIrFunctionSignature: wasm.projectIrFunctionSignature,
       lowerIrFunctionToWasm: wasm.lowerIrFunctionToWasm,
@@ -178,23 +174,19 @@ describe("lowering cycle separation", () => {
     expect(events).toEqual(["parameter"]);
   });
 
-  it("retains foreign sinks, slot grouping and loud contract mismatch/empty-slot failures", () => {
+  it("retains slot grouping and loud contract mismatch/empty-slot failures", () => {
     const fn = constantFunction();
-    const emitter = new BytecodeEmitter();
-    const lowered = generic.lowerIrFunctionBody(fn, resolver(), emitter, new BytecodeTypeConverter());
-    expect(lowered.body).toBeInstanceOf(BytecodeSink);
-    expect(lowered.results).toEqual([["number"]]);
-    expect(runSink(lowered.body, [])).toBe(42);
+    const emitter = new NeutralEmitter(resolver());
     const pair = generic.lowerIrFunctionBody(fn, resolver(), emitter, {
-      backend: "bytecode",
+      backend: "wasmgc",
       convertType: () => ["lo", "hi"],
     });
     expect(pair.results).toEqual([["lo", "hi"]]);
     expect(() =>
-      generic.lowerIrFunctionBody(fn, resolver(), emitter, { backend: "wasmgc", convertType: () => ["number"] }),
+      generic.lowerIrFunctionBody(fn, resolver(), emitter, { backend: "linear", convertType: () => ["number"] }),
     ).toThrow("backend contract mismatch");
     expect(() =>
-      generic.lowerIrFunctionBody(fn, resolver(), emitter, { backend: "bytecode", convertType: () => [] }),
+      generic.lowerIrFunctionBody(fn, resolver(), emitter, { backend: "wasmgc", convertType: () => [] }),
     ).toThrow("type converter produced no slots");
   });
 

@@ -21,6 +21,7 @@ import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { constant, EMPTY, I32, INPUT, lower, nullable, run } from "./helpers/neutral-programs.js";
+import { expectSameAsRead } from "./helpers/packed-columns.js";
 import { expected, runAll, type VectorProgramTarget } from "./helpers/number-vector-programs.js";
 
 const ids = createTestIrFunctionIdentityFactory("characters-without-a-call");
@@ -37,6 +38,7 @@ function called(instrs: readonly IrInstr[]): readonly string[] {
 
 const verified = (fn: IrFunction): IrFunction => {
   expect(verifyIrFunction(fn)).toEqual([]);
+  expectSameAsRead(fn);
   return fn;
 };
 

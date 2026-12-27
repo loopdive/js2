@@ -45,6 +45,10 @@ export class IteratorType extends ReferenceType {
     this.hold(GIVEN, type);
   }
 
+  override get inside(): readonly ValueType[] {
+    return this.given ? [this.given] : [];
+  }
+
   /** What it gives; undefined as long as no code says it. */
   get element(): ValueType | undefined {
     return this.given;

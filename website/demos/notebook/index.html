@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — PyTorch and TypeScript in one notebook</title>
+    <meta
+      name="description"
+      content="A notebook whose cells are Python with PyTorch and TypeScript. js2 compiles them in your browser to one WebAssembly module that trains a model on your graphics processor."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./notebook.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>PyTorch and TypeScript in one notebook</h1>
+      <p>
+        The Python cells train a neural network with PyTorch. The TypeScript cell draws it. js2 compiles all of them in
+        this tab to one WebAssembly module, without a Python interpreter and without a server, and the training runs on
+        your graphics processor. Change any cell and run it again.
+      </p>
+    </header>
+
+    <main id="notebook"></main>
+
+    <footer>
+      <p>
+        <code>torch</code>
+        here is a part of PyTorch: its own
+        <code>torch.nn</code>
+        files, with tensors, gradients and optimizers that js2 brings. A function that is missing is an error with its
+        name before anything runs. The cells are one program, so each run starts from the first one.
+        <a href="https://github.com/loopdive/js2/tree/main/website/demos/notebook">Source of this page</a>
+      </p>
+    </footer>
+    <script type="module" src="../../components/site-nav.js"></script>
+    <script type="module" src="./page.ts"></script>
+  </body>
+</html>
