@@ -50,13 +50,16 @@ const OF_REALM_CODE = new RegExp(
   String.raw`\b(?:${[...REALM_CODE_PARAMETERS, "arguments", "var", "function"].join("|")})\b|\bnew\s*\.`,
 );
 
-/** (#10175) Whether code of `node` has a direct eval whose text, unless a literal shows otherwise, sees that function. */
-export const seesRealmCode = (node: ts.Node): boolean => {
-  if (isDirectEvalCall(node) && node.arguments.length > 0) {
+/**
+ * (#10175) Whether code of `node` has a direct eval, but the `failing` ones, whose text sees that function, unless a
+ * literal shows otherwise.
+ */
+export const seesRealmCode = (node: ts.Node, failing: readonly ts.Node[] = []): boolean => {
+  if (isDirectEvalCall(node) && node.arguments.length > 0 && !failing.includes(node)) {
     const [text] = node.arguments;
     if (!ts.isStringLiteralLike(text!) || OF_REALM_CODE.test(text.text)) return true;
   }
-  return ts.forEachChild(node, seesRealmCode) === true;
+  return ts.forEachChild(node, (child) => seesRealmCode(child, failing)) === true;
 };
 
 /**
@@ -71,7 +74,7 @@ export function evalCode(
   { isShared, isNoProgram, replacesEval }: OtherTexts,
 ): EvalCode | undefined {
   const parts = evalParts(file);
-  if (!parts || !mayDeclare(bound, parts) || seesRealmCode(file)) return undefined;
+  if (!parts || !mayDeclare(bound, parts)) return undefined;
   const { isStrict, functions, vars, lexicals, written, answers } = parts;
   if (functions.length > 0 && (bound.has("Object") || lexicals.includes("Object"))) return undefined;
   if (!declares && (functions.length + vars.length > 0 || lexicals.some(isShared))) return undefined;
@@ -82,6 +85,7 @@ export function evalCode(
   const names = free.filter((name) => !own.includes(name) && !lexicals.includes(name.text));
   const failing = failingEvals(names, (text) => isNoProgram(isStrict ? `"use strict";\n${text}` : text));
   if (failing.length > 0 && (replacesEval || bound.has("eval"))) return undefined;
+  if (seesRealmCode(file, failing)) return undefined;
   const scope = scopeOf(bound, file, names, isStrict, failing);
   if (!scope) return undefined;
   // §16.1.7 step 3: at home none may meet a `let` of the Script, whose type is no property's.
