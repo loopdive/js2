@@ -416,12 +416,14 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   return namedRead(b, member, constant, result);
 }
 
+type ReadProbe = Extract<Parameters<typeof realmCall>[0], `js.object.try-read-${string}`>;
+
 /** The read of a constant key off a receiver of any kind. */
 function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
   const { key, name, prelude } = constant;
   const ordinary: Arm = (r) => constantRead(b, { ...member, key }, name, r);
   const kinds = b.kindsOf(member.recv);
-  let probe: Parameters<typeof realmCall>[0];
+  let probe: ReadProbe;
   if (NATIVE_STRING_METHOD_NAMES.has(name) && kinds.includes("string") && heldPrototype(b, "string") !== undefined) {
     probe = "js.object.try-read-string-prototype-data";
   } else if (FUNCTION_PROTOTYPE_METHODS.some((method) => method === name) && kinds.includes("function")) {
@@ -429,13 +431,19 @@ function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: Constan
   } else {
     return [...prelude, ...ordinary(result)];
   }
-  const [own, miss] = [b.fresh(), b.fresh()];
-  return [
-    ...prelude,
-    realmCall(probe, [member.recv, key], own),
-    { kind: "unary", op: "ref.is_null", rand: own, result: miss, resultType: BOOLEAN },
-    b.branch(miss, ordinary, (r) => [carried(own, r)], result, b.carrier),
-  ];
+  return [...prelude, ...probeRead(b, probe, member.recv, key, ordinary)(result)];
+}
+
+/** Only a non-null hit finishes the read. A miss leaves both evaluated operands available to the full access. */
+function probeRead(b: MemberAccessBuilders, probe: ReadProbe, recv: IrValueId, key: IrValueId, fallback: Arm): Arm {
+  return (r) => {
+    const [value, miss] = [b.fresh(), b.fresh()];
+    return [
+      realmCall(probe, [recv, key], value),
+      { kind: "unary", op: "ref.is_null", rand: value, result: miss, resultType: BOOLEAN },
+      b.branch(miss, fallback, (t) => [carried(value, t)], r, b.carrier),
+    ];
+  };
 }
 
 /** (#9600) The body of the shared function of the read of the property `name`, whose call is `instr`. */
@@ -649,10 +657,6 @@ function primitivePinnedGet(
 const wellKnownKeyOf = (b: MemberAccessBuilders, { key, wellKnown }: MemberSite): WellKnownSymbolName | undefined =>
   wellKnown ?? wellKnownSymbolOf(key, b.definitions, (name) => constantKeyOf(b.definitions, name));
 
-/** The access of `site` by its key as computed, written at the site. */
-const writtenMemberAccess = (b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] =>
-  memberAccess(b, site, computedAccess(b, site), result);
-
 /** (#8863) The access each shared function makes, by its operands after the object and the key. */
 const SHARED_MODES: Readonly<Record<SharedMemberAccess, (...operands: IrValueId[]) => AccessMode>> = {
   get: () => ({ kind: "read" }),
@@ -715,7 +719,14 @@ function generalAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValu
     if (mode.kind === "read" && mode.receiver === undefined) return call("get");
     if (mode.kind === "write" && mode.failure !== "answer") return call(`set_${mode.failure}`, mode.value);
   }
-  return writtenMemberAccess(b, site, result);
+  return writtenMemberAccess(b, site)(result);
+}
+
+/** On the shared read, try an ordinary receiver and a key already represented by a string.
+ * On a miss keep key conversion, excluded-name checks and the prototype walk in the fallback. */
+function writtenMemberAccess(b: MemberAccessBuilders, site: MemberSite, early = false): Arm {
+  const full: Arm = (r) => memberAccess(b, site, computedAccess(b, site, early), r);
+  return early ? probeRead(b, "js.object.try-read-own-data", site.recv, site.key, full) : full;
 }
 
 /** The bodies of the shared accesses, by helper symbol. */
@@ -732,7 +743,8 @@ export const MEMBER_ACCESS_ALGORITHMS = SHARED_MEMBER_ACCESS.members.map(
           b.kinds.learn(recv, objectKinds(b.admitted));
           b.kinds.learn(key, propertyKeyKinds(b.admitted));
         }
-        return elementOr(b, site, (r) => writtenMemberAccess(b, site, r), instr.result!);
+        const read = writtenMemberAccess(b, site, shared === "get" && !site.guarded);
+        return elementOr(b, site, read, instr.result!);
       },
     ] as const,
 );
@@ -890,7 +902,7 @@ function accessProperty(
  * read of a key the chain does not hold answers `undefined`, a write creates it, a delete answers `true`. The string of
  * a primitive key other than a string is never a member's name.
  */
-function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
+function computedAccess(b: MemberAccessBuilders, site: MemberSite, probed = false): Access {
   const { instr, recv, mode } = site;
   const [deleting, writing] = [mode.kind === "delete", mode.kind === "write"];
   // A delete and (#8005) Reflect.set answer a Boolean.
@@ -939,12 +951,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
           b.branch(stored, answered, slow, s, resultType),
         ];
       }
-      const [own, miss] = [b.fresh(), b.fresh()];
-      return [
-        realmCall("js.object.try-read-own-data", [recv, key], own),
-        { kind: "unary", op: "ref.is_null", rand: own, result: miss, resultType: BOOLEAN },
-        b.branch(miss, slow, (t) => [carried(own, t)], s, resultType),
-      ];
+      return probed ? slow(s) : probeRead(b, "js.object.try-read-own-data", recv, key, slow)(s);
     };
     const named = (property: OwnPropertyKey, s: IrValueId): IrInstr[] => {
       if (!site.guarded || mode.kind === "delete") return resolved(property, s);
@@ -1276,12 +1283,5 @@ export function wellKnownSymbolGet(
   };
   // A member the realm left out would answer before what the prototype holds.
   if (owners.length > 0) return whole;
-  return (r) => {
-    const [near, miss] = [b.fresh(), b.fresh()];
-    return [
-      realmCall("js.object.try-read-symbol-method", [recv, key], near),
-      { kind: "unary", op: "ref.is_null", rand: near, result: miss, resultType: BOOLEAN },
-      b.branch(miss, whole, (s) => [carried(near, s)], r, b.carrier),
-    ];
-  };
+  return probeRead(b, "js.object.try-read-symbol-method", recv, key, whole);
 }
