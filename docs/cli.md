@@ -535,7 +535,8 @@ directories.
   | macOS | `xcode-select --install` |
   | Windows | `winget install LLVM.LLVM`, and the C++ tools of [Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) |
 
-- On Windows the program is `<name>.exe`, and it can be neither a server on a socket that it is started with nor use WebGPU.
+- On Windows the program is `<name>.exe`, and it can be neither a server on a socket that it is started with nor use WebGPU. The names in
+  `process.env` have to be spelled as in the system there, so `Path`, and timers wait while a line is typed.
 - The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
   uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program

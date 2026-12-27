@@ -20,9 +20,8 @@ const WINDOWS_LIBRARIES = ["-lbcrypt", "-lshell32"];
 /** As much stack as Linux and macOS give, where Windows has 1 MB. */
 const WINDOWS_STACK = 8 * 1024 * 1024;
 
-/** What the linker needs behind the files. No program keeps the names of functions. */
-export function linkFlags(compiler: string): string[] {
-  const system = madeFor(compiler);
+/** What the linker needs behind the files on the system that clang names. No program keeps the names of functions. */
+export function linkFlags(system: string): string[] {
   // The mathematics library is part of the C library on Windows and of the system on macOS.
   if (system.includes("windows-msvc")) return [...WINDOWS_LIBRARIES, `-Wl,/STACK:${WINDOWS_STACK}`];
   if (system.includes("windows")) return [...WINDOWS_LIBRARIES, `-Wl,--stack,${WINDOWS_STACK}`, "-static", "-s"];
@@ -47,18 +46,18 @@ export interface ProgramMain {
 
 const COMMAND: ProgramMain = { text: MAIN_C, entries: { names: ["_start"] } };
 
-const WEBGPU_LIBRARY = `libwgpu_native.${process.platform === "darwin" ? "dylib" : "so"}`;
-
 /** What clang needs to join the graphics library. The program looks for it beside itself, then where it was built. */
-function webgpuFlags(folder: string): string[] {
-  const [include, lib] = [resolve(folder, "include"), resolve(folder, "lib")];
-  if (!existsSync(join(lib, WEBGPU_LIBRARY)) || !existsSync(include))
-    throw new NativeBuildError(
-      `${folder} does not hold include and lib/${WEBGPU_LIBRARY}: name the unpacked release of wgpu-native for this machine`,
-    );
-  if (process.platform === "win32")
+function webgpuFlags(folder: string, system: string): string[] {
+  if (system.includes("windows"))
     throw new NativeBuildError("native programs with WebGPU can be built on Linux and macOS, not on Windows yet");
-  const beside = process.platform === "darwin" ? "@executable_path" : "$ORIGIN";
+  const isApple = system.includes("apple");
+  const library = `libwgpu_native.${isApple ? "dylib" : "so"}`;
+  const [include, lib] = [resolve(folder, "include"), resolve(folder, "lib")];
+  if (!existsSync(join(lib, library)) || !existsSync(include))
+    throw new NativeBuildError(
+      `${folder} does not hold include and lib/${library}: name the unpacked release of wgpu-native for this machine`,
+    );
+  const beside = isApple ? "@executable_path" : "$ORIGIN";
   return [`-I${include}`, `-L${lib}`, "-lwgpu_native", ...[beside, lib].map((path) => `-Wl,-rpath,${path}`)];
 }
 
@@ -77,7 +76,8 @@ export function buildExecutable(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
     );
   const compiler = findClang(wanted);
-  const text = moduleToLlvm(binary, main.entries, madeFor(compiler));
+  const system = madeFor(compiler);
+  const text = moduleToLlvm(binary, main.entries, system);
   if (webgpu === undefined && text.includes("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   // Beside the result, so that it appears there finished or not at all.
@@ -88,8 +88,8 @@ export function buildExecutable(
     const runtime = join(folder, "runtime.c");
     writeFileSync(program, text);
     writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), main.text].join("\n"));
-    const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu) : [])];
-    runClang(compiler, [...flags, program, runtime, "-o", unfinished, ...linkFlags(compiler)], cpu);
+    const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu, system) : [])];
+    runClang(compiler, [...flags, program, runtime, "-o", unfinished, ...linkFlags(system)], cpu);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });

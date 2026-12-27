@@ -45,9 +45,9 @@ export interface Machine {
   readonly vectors: ReadonlyMap<number, Operation>;
   /** The calling convention of functions between which tail calls change the signature. */
   readonly tailConvention: "tailcc" | "fastcc";
-  /** The instruction in front of the caller's `ret`. */
   /** Parameters that do not come as such, between functions of the module. */
   readonly handed: Handed;
+  /** The instruction in front of the caller's `ret`. */
   readonly tailCall: (lines: Lines, call: TailCall) => string;
   /** The instruction that reads a cell. */
   readonly read: (cell: Cell, type: ValueType) => string;
