@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#ISSUE) What a program has from the compiled library it is on. The lowered code of the library names type numbers and
+// (#10160) What a program has from the compiled library it is on. The lowered code of the library names type numbers and
 // table slots. For that code to be the same in every program, these numbers are given out as if the library were alone,
 // and what a program adds between them goes to a room that is left for it.
 
