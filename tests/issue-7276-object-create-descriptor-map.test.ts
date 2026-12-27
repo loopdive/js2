@@ -42,8 +42,6 @@ interface Case {
   readonly source: string;
   /** The flag types are deliberately outside the lib's `PropertyDescriptor`. */
   readonly skipSemanticDiagnostics?: boolean;
-  /** What the IR path cannot do yet. */
-  readonly gap?: true;
 }
 
 // A string throw keeps the checks themselves.
@@ -131,9 +129,7 @@ if ("q" in o) throw "absent";`,
     source: `var o = Object.create({}, { p: { value: 1 } });
 if (!("toString" in o) || !("valueOf" in o) || !("hasOwnProperty" in o)) throw "inherited";`,
   },
-  // #8896 gap: `in` with a key in a script's variable stops the program when the name is one of Object.prototype.
   "in: a key in a variable": {
-    gap: true,
     source: `var o = Object.create({}, { p: { value: 1 } });
 var k = "toString";
 if (!(k in o)) throw "computed";`,
@@ -175,9 +171,7 @@ var o = Object.create({}, { p: { value: 1, enumerable: flag } });
 if (o.p !== 1) throw "flag";`,
   },
   // Every source binding of the name keeps its own call.
-  // #8896 gap: a script's function with the name of a built-in is "not in scope".
   "a script function Object": {
-    gap: true,
     source: `function Object() {}
 Object.create = function () { return 7; };
 if (Object.create({}, { p: { value: 1 } }) !== 7) throw 0;`,
@@ -217,8 +211,7 @@ describe("#7276 `in` over objects without a prototype", () => {
 describe("#7276 Object.create with a literal descriptor map", () => {
   for (const [label, testCase] of Object.entries(CASES)) {
     for (const lane of LANES) {
-      const test = testCase.gap ? it.fails : it;
-      test(`${label} (${lane.name})`, async () => {
+      it(`${label} (${lane.name})`, async () => {
         const options = testCase.skipSemanticDiagnostics
           ? { ...lane.options, skipSemanticDiagnostics: true }
           : lane.options;

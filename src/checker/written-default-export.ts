@@ -2,18 +2,23 @@
 /**
  * `export default x` keeps the value `x` has at that statement (§16.2.3.7), but TypeScript makes it a second name for
  * `x`, which follows every later write. In parentheses it is an expression like any other, with a value of its own. A
- * global such as `Infinity` needs one too: no module declares what a second name would name.
+ * global such as `Infinity` needs one too: no module declares what a second name would name. So does a property such as
+ * `Math.max`, unless it is the export of another module, which may be a type as well.
  */
 import { identifierWritesOf, isBindingSiteName } from "../shared/binding-writes.js";
 import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { HOLE, SourceEdits } from "./source-edits.js";
 
-/** Puts the name an `export default` of `file` exports in parentheses, if the module may write it later or it is global. */
-export function separateWrittenDefaultExport(file: ts.SourceFile): ts.SourceFile {
-  const exported = file.statements.find(ts.isExportAssignment);
-  if (!exported || exported.isExportEquals || !ts.isIdentifier(exported.expression)) return file;
-  const { expression } = exported;
+/** Whether `name` is what an `import * as name` of `file` declares. */
+const isImportedNamespace = (file: ts.SourceFile, { text }: ts.Identifier): boolean =>
+  file.statements.some((statement) => {
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
+    return bindings !== undefined && ts.isNamespaceImport(bindings) && bindings.name.text === text;
+  });
+
+/** Whether the module `file` may write the name that `exported` exports after it did, or the name is a global. */
+function isWrittenOrGlobal(file: ts.SourceFile, exported: ts.ExportAssignment, expression: ts.Identifier): boolean {
   const mayWriteLater = (node: ts.Node): boolean =>
     identifierWritesOf(node).some(
       ({ target }) => target.text === expression.text && !(ts.isVariableDeclaration(node) && node.end <= exported.pos),
@@ -22,8 +27,19 @@ export function separateWrittenDefaultExport(file: ts.SourceFile): ts.SourceFile
   const declares = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && node.text === expression.text && isBindingSiteName(node)) ||
     (forEachChild(node, (child) => declares(child) || undefined) ?? false);
-  const isGlobal = GLOBAL_VALUE_NAMES.has(expression.text) && !declares(file);
-  if (!isGlobal && !mayWriteLater(file)) return file;
+  return (GLOBAL_VALUE_NAMES.has(expression.text) && !declares(file)) || mayWriteLater(file);
+}
+
+/** Puts what an `export default` of `file` exports in parentheses, where a second name for it would not do. */
+export function separateWrittenDefaultExport(file: ts.SourceFile): ts.SourceFile {
+  const exported = file.statements.find(ts.isExportAssignment);
+  if (!exported || exported.isExportEquals) return file;
+  const { expression } = exported;
+  const needsValue = ts.isIdentifier(expression)
+    ? isWrittenOrGlobal(file, exported, expression)
+    : ts.isPropertyAccessExpression(expression) &&
+      !(ts.isIdentifier(expression.expression) && isImportedNamespace(file, expression.expression));
+  if (!needsValue) return file;
   const edits = new SourceEdits();
   edits.add(expression, { kind: "expression", text: HOLE });
   edits.apply(file);

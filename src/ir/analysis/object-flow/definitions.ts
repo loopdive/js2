@@ -2,7 +2,7 @@
 //
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import type ts from "typescript";
-import { decoratorsOf } from "../../../shared/class-syntax.js";
+import { decoratorsOf, isClassConstructor } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
@@ -80,7 +80,7 @@ export class Definitions {
       const home = isStatic ? object : this.evaluation.flow.functions.prototypeOf(node);
       const place: Place = { own, inClass: node, home };
       // The names are evaluated with the class, outside of its members.
-      const keys = member.name ? this.evaluation.nameKeys(member.name) : [];
+      const keys = member.name ? this.evaluation.nameKeys(member.name) : ["constructor"];
       this.evaluation.within(place, () => {
         if (api.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
         if (api.isPropertyDeclaration(member)) {
@@ -91,7 +91,7 @@ export class Definitions {
           };
           // That of an instance runs for each `new`.
           clock.at(clock.now, store, isStatic ? clock.stores : undefined);
-        } else if (isFunction(member) && !api.isConstructorDeclaration(member)) this.member(only(home), keys, member);
+        } else if (isFunction(member) && !isClassConstructor(member)) this.member(only(home), keys, member);
         else if (isFunction(member)) this.#enclosed(member);
       });
     }

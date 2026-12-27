@@ -11,6 +11,7 @@ import {
   classFields,
   classHeritage,
   findConstructorImplementation,
+  isClassConstructor,
   isDerivedConstructor,
   isTopLevelClass,
 } from "../../shared/class-syntax.js";
@@ -295,7 +296,7 @@ const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
   api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
 
 const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
-  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn) || api.isAccessor(fn)) &&
+  (api.isMethodDeclaration(fn) || isClassConstructor(fn) || api.isAccessor(fn)) &&
   fn.body !== undefined &&
   isTopLevelClass(fn.parent) &&
   // Without a leading `super(…)`, a derived constructor may throw at its end, or give an object of its own.
