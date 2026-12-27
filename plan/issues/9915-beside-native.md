@@ -58,6 +58,9 @@ the one a compile for linear memory gives, but a loop over typed arrays gave ano
 | Prints a text, a Map and a sorted array | 6.6 s | 5.4 + 6.2 + 5.6 s |
 | A loop over typed arrays, linear memory on its own | 16.4 s | 6.8 + 7.1 + 6.5 s |
 
+Optimized (`-O`, Node 25.9), the npm package semver takes 220 s in one call and 98 + 79 + 193 s in three, with the same
+bytes for linear memory and native: these two start from one module, which Binaryen now optimizes once.
+
 Of 99 programs of the test262 runner (95 files of all parts and 4 of Temporal and Intl on the compiled library) none
 lacked a step, so the full run keeps its time.
 
@@ -65,5 +68,5 @@ lacked a step, so the full run keeps its time.
 
 - `--native-webgpu` needs `--native`: the program for WasmGC cannot reach a graphics processor, and it would fail first.
 - A program that lacks a step other than the wide loops is compiled three times when both other targets are asked for.
-- With `-O` Binaryen optimizes each module on its own, and clang builds the native program. These parts are not shared.
+- With `-O` Binaryen optimizes the module for WasmGC and the one for linear memory each on its own.
 - Programs that export functions to JavaScript are still compiled twice with target `standalone`.

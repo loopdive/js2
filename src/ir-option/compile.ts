@@ -454,10 +454,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   });
   const compiled = await applyOptimize(present(result), options, ast.entryFile);
   if (!compiled.success) return compiled;
+  let optimizedLinear: Promise<CompileResult> | undefined;
   const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
     const own = { ...options, ...linearMemoryOf(options), laneWidth, besideLinear: false, besideNative: false };
     const shared = linearResult(result, laneWidth);
-    return shared ? applyOptimize(present(shared), own, ast.entryFile) : compileOnIrPath(given, own);
+    if (!shared) return compileOnIrPath(given, own);
+    // Both programs start from this one module, and wide lanes are no matter of the optimizer.
+    return (optimizedLinear ??= applyOptimize(present(shared), own, ast.entryFile));
   };
   return {
     ...compiled,
