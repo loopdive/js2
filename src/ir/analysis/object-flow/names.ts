@@ -291,7 +291,7 @@ export class Names {
       this.bind(created, value);
       return;
     }
-    this.bind(created, open("global name that the file writes", at));
+    this.bind(created, open(Reason.writtenGlobal, at));
     this.flow.store(builtIns.globalObject(at), name, value);
     outside.handOut(value);
   }
@@ -315,9 +315,10 @@ export class Names {
     const created = this.#created.get(at.text);
     // Code that has the global object finds the name by `reachAsProperty`, as it finds those that the file declares.
     if (created) return join(inheritedFrom(root), this.#cell(created), UNDEFINED);
-    const isKnown = this.isCompiled && !this.isDynamic && !this.suppliedGlobals.has(at.text);
-    if (isKnown && symbol === undefined && !this.isGlobalWritten(at.text))
-      return inheritedFrom(join(outside.anyObject, root));
+    if (this.isCompiled && symbol === undefined && !this.isDynamic && !this.suppliedGlobals.has(at.text))
+      return this.isGlobalWritten(at.text)
+        ? open(Reason.writtenGlobal, at)
+        : inheritedFrom(join(outside.anyObject, root));
     return open(Reason.name, at, at.text === "require" ? From.loader : From.host);
   }
 

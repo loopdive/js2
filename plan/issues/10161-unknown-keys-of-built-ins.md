@@ -46,3 +46,9 @@ Acceptance:
 1. `tests/issue-10161-unknown-keys-of-built-ins.test.ts`: six programs whose objects keep their layouts and that answer as
    Node does, and 48 whose calls Node confirms.
 2. The speed guard's programs keep their speed.
+
+**Not in programs that JavaScript code calls** (2026-12-27, found after merging main, by the tests of #9864): the value bridge
+reads keys of anything and calls what it finds. Followed through the stand-ins, a function of four lines took over 2,000,000 steps, where
+the analysis gives up, instead of 2,545. There such a key still gives an unknown value (`BuiltIns.#isBridged`); 2,619 steps. Steps on main and
+with the whole stack: Acorn 1,287,916 and 931,484, marked 320,665 and 263,540, `hono/utils/url` 31,393 and 21,605, React 16,412 and 14,595.
+Without the bridge, marked takes 325,460 and 326,705.
