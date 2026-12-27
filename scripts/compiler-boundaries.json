@@ -90,6 +90,7 @@
         "src/frontend/builtins/prepare-string-output.ts",
         "src/frontend/typescript.ts",
         "src/frontend/typescript-names.ts",
+        "src/frontend/typescript-package.ts",
         "src/frontend/typescript-syntax",
         "src/frontend/function-export-signature.ts"
       ],
@@ -7046,6 +7047,14 @@
       "nextBoundary": "Separate the TypeScript analysis and type stripping from the Prepared compile it calls."
     },
     {
+      "path": "src/ir-option/exported-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with export-types.ts, which reads the values of the exports from it."
+    },
+    {
       "path": "src/ir-option/export-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7610,7 +7619,7 @@
       "nextBoundary": "The per-unit body producer moved out of prepareIrProgramSources (#7354 U); moves with program-source.ts under frontend/ts."
     },
     {
-      "path": "src/ir/functions/function-returns.ts",
+      "path": "src/shared/function-returns.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",

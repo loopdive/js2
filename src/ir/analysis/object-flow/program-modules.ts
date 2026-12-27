@@ -67,8 +67,10 @@ function moduleLinks(checker: ts.TypeChecker, exports: ModuleExports) {
     symbol !== undefined && ((aliasedSymbol(checker, symbol)?.flags ?? 0) & api.SymbolFlags.Enum) !== 0;
   const handOutOne = (module: ts.SourceFile, exported: string): boolean => {
     const declaration = exports.resolve(module, exported);
-    if (!isResolvedBinding(declaration))
-      return isEnum(checker.tryGetMemberInModuleExports(exported, checker.getSymbolAtLocation(module)!));
+    if (!isResolvedBinding(declaration)) {
+      const symbols = checker.getExportsOfModule(checker.getSymbolAtLocation(module)!);
+      return isEnum(symbols.find(({ name }) => name === exported));
+    }
     const name = api.getNameOfDeclaration(declaration);
     // The one with the body of a function that has overloads is among those of the symbol.
     const others = name && checker.getSymbolAtLocation(name)?.declarations;

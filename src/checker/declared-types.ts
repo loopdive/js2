@@ -6,7 +6,7 @@
  */
 import type { ProvenDeclaration, ProvenType } from "../shared/proven-types.js";
 import { ts } from "../ts-api.js";
-import { sourceProgram, type SourceProgram } from "./source-program.js";
+import { sourceProgram, type OwnProgram } from "./source-program.js";
 
 const { createArrayTypeNode, createKeywordTypeNode, createTypeReferenceNode } = ts.factory;
 const NODES: Readonly<Record<Extract<ProvenType, string>, () => ts.TypeNode>> = {
@@ -32,10 +32,10 @@ function placed<T extends ts.Node>(node: T, parent: ts.Node, pos: number, end: n
 
 /** `program` with the declarations of its own files typed as `proven`. The files are the same objects. */
 export function withDeclaredTypes(
-  program: SourceProgram,
+  program: OwnProgram,
   host: ts.CompilerHost,
   proven: readonly ProvenDeclaration[],
-): SourceProgram {
+): OwnProgram {
   if (proven.length === 0) return program;
   for (const { declaration, type } of proven) {
     const end = ts.isParameter(declaration) ? declaration.name.end : declaration.parameters.end;

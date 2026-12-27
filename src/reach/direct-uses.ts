@@ -41,15 +41,23 @@ export function noteDirectUses(linked: LinkedFile, notes: Notes): void {
     else notes.unknown("imports a module whose name is made at run time", at);
   }
   if (names) noteLoaderUses(names, source, notes);
+  // Each element is a call of a function that a setting of the build names.
+  const isElement = (node: ts.Node): boolean => ts.isJsxOpeningLikeElement(node) || ts.isJsxFragment(node);
   const visit = (node: ts.Node): void => {
     if (isTypePosition(node)) return;
+    if (isElement(node)) notes.unknown("makes JSX elements", node);
     if (names && isWrapperName(node, "module", source)) noteModuleObject(node, notes);
-    else if (ts.isIdentifier(node)) noteName(node, names !== undefined, notes);
+    else if (ts.isIdentifier(node) && !isJsxName(node)) noteName(node, names !== undefined, notes);
     if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) noteImportMeta(node, notes);
     ts.forEachChild(node, visit);
   };
   visit(source);
 }
+
+/** The name of an attribute, or of an element that is no variable, such as `div`. */
+const isJsxName = ({ parent, text }: ts.Identifier): boolean =>
+  ts.isJsxAttribute(parent) ||
+  ((ts.isJsxOpeningLikeElement(parent) || ts.isJsxClosingElement(parent)) && /^[a-z]/.test(text));
 
 function noteModule(specifier: string, { file, source }: LinkedFile, notes: Notes): void {
   const target = file.target(specifier);

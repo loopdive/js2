@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9168, #9298) Finds what a program uses of its page, and joins the page library to it. */
-import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
+import type { MultiTypedAST } from "../checker/index.js";
+import { isDomDeclaration } from "../checker/library-text.js";
 import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
