@@ -69,6 +69,8 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
+  if (options.threads && (target !== "linear" || isWasiCommand(options)))
+    reasons.push("'threads' for anything but linear memory in a JavaScript engine");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
@@ -346,7 +348,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     undefined,
     {
       allowJs: true,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
       platform: options.platform,
       emulateNode: options.emulateNode,
     },
@@ -361,13 +363,16 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);
-  const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
+  const isPython = isPythonFile(given.entry);
+  const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
   // A command has no page: what it asks of one is an error, not a call that no host answers.
   const { joined: page, warnings }: PageUse = isCommand ? { warnings: [] } : pageUse(ast, options.platform === "web");
-  const joined = { page: page?.globals, library: library?.library.globals };
+  const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
+  const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
   if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, program.resolutions);
@@ -407,8 +412,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins nor guarded keys, and has no library beside it.
-  const isOther = library !== undefined || options.freezeBuiltIns === true || options.guardKeys === true;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
+  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
@@ -439,7 +445,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       })),
     ],
     // The bridge adds a statement and exports of its own.
-    hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),
+    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
