@@ -53,6 +53,10 @@ export function forEachOwnScopeUse<T>(
   return undefined;
 }
 
+/** Whether code in the scope `roots` belong to reads how its function was called: its receiver, arguments or `new.target`. */
+export const readsOwnCall = (roots: readonly ts.Node[]): boolean =>
+  forEachOwnScopeUse(roots, isOfTheCall, () => true) === true;
+
 /** Whether `node` asks how its function was called: `this`, `super`, `new.target` or `arguments`. */
 export const isOfTheCall = (node: ts.Node): boolean =>
   ts.isMetaProperty(node) ||

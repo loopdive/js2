@@ -7,7 +7,7 @@
  * The closures one call can reach share their calls' form, so they are decided together, with everything else those
  * calls' other callees are called by.
  */
-import { forEachOwnScopeUse, isOfTheCall } from "../../shared/body-references-own-this.js";
+import { readsOwnCall } from "../../shared/body-references-own-this.js";
 import type { KnownClosure } from "../../shared/known-closures.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
@@ -105,7 +105,7 @@ const isPlain = ({ kind, name, asteriskToken, modifiers, type, parameters, body 
     ({ name, initializer, dotDotDotToken, questionToken, type }) =>
       ts.isIdentifier(name) && !initializer && !dotDotDotToken && !questionToken && !type,
   ) &&
-  !forEachOwnScopeUse([body], isOfTheCall, () => true);
+  !readsOwnCall([body]);
 
 export function knownClosureSignature({ parameters, result }: KnownClosure): IrClosureSignature {
   const typeOf = (type: KnownClosure["result"]): IrType => (type === "number" ? irVal({ kind: "f64" }) : irDynamic());
