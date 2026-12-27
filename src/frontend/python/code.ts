@@ -11,7 +11,7 @@ import type { IrModuleInitPlan } from "../../ir/program/startup.js";
 import type { TypedIrProgramGlobal } from "../../ir/program/input-contracts.js";
 import type { IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { createIrClassId } from "../../shared/contracts/identity-values.js";
-import { PythonBody } from "./body.js";
+import { type Bound, PythonBody } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { type PythonPosition, refuse } from "./diagnostics.js";
 import { none, present } from "./instances.js";
@@ -40,6 +40,8 @@ export interface CodeHome {
   readonly firstGlobal: number;
   /** The host can call the functions of numbers. */
   readonly exportsFunctions: boolean;
+  /** Absent for the program itself, `__main__`. */
+  readonly moduleName?: string;
   readonly raise?: ModuleStorage["raise"];
   /** For values whose types are not known. */
   readonly objects?: { readonly library: ObjectLibrary; readonly knowledge: ObjectKnowledge };
@@ -82,8 +84,8 @@ export class PythonCode implements ModuleStorage {
   private readonly byRef = new Map<IrFuncRef, PlacedFunction>();
   private readonly constructors = new Map<InstanceType, PlacedFunction>();
   private classCount = 0;
-  /** The names that surely have a value once the module's own code has run. */
-  private bound: ReadonlySet<string> = new Set();
+  /** Once the module's own code has run. */
+  private bound: Bound = new Set();
   /** The code that belongs to no function. */
   private readonly moduleBodies: PythonBody[] = [];
 
@@ -99,6 +101,10 @@ export class PythonCode implements ModuleStorage {
 
   get raise(): ModuleStorage["raise"] {
     return this.home.raise;
+  }
+
+  get moduleName(): string {
+    return this.home.moduleName ?? "__main__";
   }
 
   /** Translate the module, and answer the function that runs its own code. */
@@ -159,7 +165,7 @@ export class PythonCode implements ModuleStorage {
   }
 
   isBoundAfterStart(name: string): boolean {
-    return this.bound.has(name);
+    return this.bound?.has(name) ?? false;
   }
 
   /** Let every instance have an object that stands for it in JavaScript. Asked for before the translation. */
@@ -242,7 +248,7 @@ export class PythonCode implements ModuleStorage {
       body.ownership.begin();
     }
     lowerStatements(body, statements, false);
-    this.bound = body.bound ?? this.bound;
+    this.bound = body.bound;
     builder.terminate({ kind: "return", values: [] });
     return builder.finish();
   }

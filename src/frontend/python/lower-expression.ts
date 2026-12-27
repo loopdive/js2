@@ -109,7 +109,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   },
   name: (body, at) => {
     if (isOwnName(body, at.name)) return body.read(at.name, at);
-    if (at.name === "__name__") return { type: "str", id: body.builder.emitStringConst("__main__") };
+    if (at.name === "__name__") return { type: "str", id: body.builder.emitStringConst(body.module.moduleName) };
     return typeNamed(body, at.name) ?? body.read(at.name, at);
   },
   list: (body, at, expected) => {
