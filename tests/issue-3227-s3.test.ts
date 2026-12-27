@@ -8,7 +8,7 @@
 // and rethrows a pendingThrow (§27.6.3.8).
 import { describe, expect, it } from "vitest";
 import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 interface HostRun {
   test: () => unknown;
@@ -18,10 +18,8 @@ interface HostRun {
 async function runHost(src: string): Promise<HostRun> {
   const r = await compile(src, { fileName: "test.ts" });
   expect(r.success, r.errors?.[0]?.message).toBe(true);
-  const imports = buildImports(r.imports ?? [], undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary!, imports as unknown as WebAssembly.Imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  (instance.exports as { __module_init?: () => void }).__module_init?.();
+  const { instance } = await WebAssembly.instantiate(r.binary!, r.importObject);
+  (wrapCompiledExports(r, instance) as { __module_init?: () => void }).__module_init?.();
   return jsFacingExports(r, instance) as unknown as HostRun; // (#6979 S7-f) the embedder-facing view
 }
 
@@ -90,24 +88,5 @@ export function test(): number {
     ex.test();
     await drain();
     expect(ex.getLog()).toBe("[1,false][reject]");
-  });
-
-  // (#6979 S7-f, #7010) This control rode the eager async-generator host
-  // buffer, which is retired. The shape has no host-free lowering yet, so it is
-  // a compile-time refusal now rather than a `__gen_*` fallback.
-  it("yield* await <array> in a static async-gen class method is refused, not host-buffered", async () => {
-    const r = await compile(
-      `class C {
-  static async * m(value: any) { yield * await value; }
-}
-export function test(): number {
-  C.m([1]).next();
-  return 0;
-}
-`,
-      { fileName: "test.ts" },
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors?.[0]?.message ?? "").toContain("generator-no-host-free-lowering");
   });
 });

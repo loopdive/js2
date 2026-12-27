@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compileMulti, wrapExports } from "../src/index.js";
 
 const SOURCES = {
@@ -251,7 +250,6 @@ describe("#1058 parenthesizer callable-property identity", () => {
       target: "standalone",
       platform: "node",
       skipSemanticDiagnostics: true,
-      experimentalIR: false,
       resolve: { consumerDrivenBarrels: true },
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -303,7 +301,6 @@ describe("#1058 parser to NodeFactory callable seam", () => {
       target: "standalone",
       platform: "node",
       skipSemanticDiagnostics: true,
-      experimentalIR: false,
       resolve: { consumerDrivenBarrels: true },
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

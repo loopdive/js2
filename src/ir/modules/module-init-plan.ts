@@ -35,7 +35,6 @@ import type {
   IrModuleInitTarget,
   IrModuleInitInvocationKind,
   IrModuleInitInvocationPolicy,
-  IrModuleBindingDeclarationKind,
   IrModuleInitBindingIntent,
   IrModuleInitLiveSeedIntent,
   IrModuleInitEvaluationKind,
@@ -120,33 +119,6 @@ export interface BuildIrModuleInitPlanInput {
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
   /** The source's tagged templates and classes with a home, which come last (`siteBindings`). */
   readonly homeSites?: readonly HomeSite[];
-}
-
-export interface LegacyModuleInitStaticEntry {
-  readonly initializer?: ts.Expression;
-  readonly staticBlock?: ts.ClassStaticBlockDeclaration;
-}
-
-export interface LegacyModuleInitObservationInput {
-  readonly liveFunctionNames: Iterable<string>;
-  readonly staticEntries: readonly LegacyModuleInitStaticEntry[];
-  readonly moduleStatements: readonly ts.Statement[];
-}
-
-export interface IrModuleInitParityReport {
-  readonly aligned: boolean;
-  readonly plannedEntryCount: number;
-  readonly legacyEntryCount: number;
-  readonly missingFromLegacy: readonly string[];
-  readonly extraInLegacy: readonly string[];
-  readonly reordered: readonly { readonly planned: string; readonly observed: string }[];
-  readonly plannedOrder: readonly string[];
-  readonly legacyOrder: readonly string[];
-}
-
-export interface IrModuleInitPlanningEvidence {
-  readonly plan: IrModuleInitPlan;
-  readonly parity: IrModuleInitParityReport;
 }
 
 function sourceRange(node: ts.Node, sourceFile: ts.SourceFile): { readonly start: number; readonly end: number } {
@@ -719,82 +691,6 @@ export function verifyIrModuleInitPlan(plan: IrModuleInitPlan, sourceFile: ts.So
   ) {
     throw new IrModuleInitPlanInvariantError("invalid-invocation", "module-init invocation policy is inconsistent");
   }
-}
-
-function duplicates(values: readonly string[], label: string): void {
-  if (new Set(values).size !== values.length) {
-    throw new IrModuleInitPlanInvariantError("duplicate-evaluation", `${label} contains duplicate queue identities`);
-  }
-}
-
-interface QueueIdentityOccurrence {
-  readonly key: string;
-  readonly identity: string;
-}
-
-/**
- * Preserve queue multiplicity without treating a source-range collision as a
- * malformed semantic plan. The direct class-expression path may register the
- * same source initializer once per internal class owner. R4 must observe that
- * as extra legacy work; its read-only parity probe must not make otherwise
- * valid source fail compilation.
- */
-function identifyQueueOccurrences(values: readonly string[]): readonly QueueIdentityOccurrence[] {
-  const seen = new Map<string, number>();
-  return values.map((key) => {
-    const occurrence = seen.get(key) ?? 0;
-    seen.set(key, occurrence + 1);
-    return frozen({ key, identity: `${key}\u0000${occurrence}` });
-  });
-}
-
-/** Compare the semantic order with the current direct-front-end queues. */
-export function reconcileIrModuleInitPlan(
-  plan: IrModuleInitPlan,
-  sourceFile: ts.SourceFile,
-  legacy: LegacyModuleInitObservationInput,
-): IrModuleInitParityReport {
-  const plannedOrder = [
-    ...plan.liveSeeds.map((seed) => seed.legacyKey),
-    ...plan.evaluations.map((entry) => entry.legacyKey),
-  ];
-  const legacyOrder = [
-    ...[...legacy.liveFunctionNames].map((name) => `live:${name}`),
-    ...legacy.staticEntries.flatMap((entry) => {
-      const node = entry.staticBlock ?? entry.initializer;
-      return node ? [legacyNodeKey("static", node, sourceFile)] : [];
-    }),
-    ...legacy.moduleStatements.map((statement) => legacyNodeKey("statement", statement, sourceFile)),
-  ];
-  duplicates(plannedOrder, "module-init plan");
-  const plannedOccurrences = identifyQueueOccurrences(plannedOrder);
-  const legacyOccurrences = identifyQueueOccurrences(legacyOrder);
-  const plannedSet = new Set(plannedOccurrences.map((entry) => entry.identity));
-  const legacySet = new Set(legacyOccurrences.map((entry) => entry.identity));
-  const missingFromLegacy = plannedOccurrences
-    .filter((entry) => !legacySet.has(entry.identity))
-    .map((entry) => entry.key);
-  const extraInLegacy = legacyOccurrences.filter((entry) => !plannedSet.has(entry.identity)).map((entry) => entry.key);
-  const commonPlanned = plannedOccurrences.filter((entry) => legacySet.has(entry.identity));
-  const commonLegacy = legacyOccurrences.filter((entry) => plannedSet.has(entry.identity));
-  const reordered: { planned: string; observed: string }[] = [];
-  for (let index = 0; index < Math.max(commonPlanned.length, commonLegacy.length); index++) {
-    const planned = commonPlanned[index];
-    const observed = commonLegacy[index];
-    if (planned?.identity !== observed?.identity && planned !== undefined && observed !== undefined) {
-      reordered.push(frozen({ planned: planned.key, observed: observed.key }));
-    }
-  }
-  return frozen({
-    aligned: missingFromLegacy.length === 0 && extraInLegacy.length === 0 && reordered.length === 0,
-    plannedEntryCount: plannedOrder.length,
-    legacyEntryCount: legacyOrder.length,
-    missingFromLegacy: Object.freeze(missingFromLegacy),
-    extraInLegacy: Object.freeze(extraInLegacy),
-    reordered: Object.freeze(reordered),
-    plannedOrder: Object.freeze(plannedOrder),
-    legacyOrder: Object.freeze(legacyOrder),
-  });
 }
 
 function collectLiveSeeds(

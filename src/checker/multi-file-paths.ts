@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { requestedModuleNames } from "../shared/requested-module.js";
 import { ts } from "../ts-api.js";
+import { preProcessFile } from "../type-checker.js";
 
 /** Script-file extensions recognized by the in-memory multi-source pipeline. */
 const KNOWN_SCRIPT_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] as const;
@@ -200,4 +201,22 @@ function resolveModuleName(
     isExternalLibraryImport: false,
     extension: multiFileExtension(key),
   };
+}
+
+/**
+ * The files of `files` that another one imports or re-exports from: each is a Module, also one that only has effects and
+ * no `import` or `export` of its own to show it.
+ */
+export function importedFileNames(
+  files: ReadonlyMap<string, string>,
+  bareSpecifierLookup: ReadonlyMap<string, string>,
+  projectResolutionLookup: ProjectModuleResolutionLookup,
+): ReadonlySet<string> {
+  const imported = new Set<string>();
+  for (const [importer, text] of files)
+    for (const { fileName } of preProcessFile(text, true, false).importedFiles) {
+      const target = resolveModuleName(fileName, importer, files, bareSpecifierLookup, projectResolutionLookup);
+      if (target) imported.add(target.resolvedFileName);
+    }
+  return imported;
 }

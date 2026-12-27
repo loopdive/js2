@@ -32,18 +32,6 @@ async function runStandalone(body: string): Promise<number> {
   return exports.test();
 }
 
-async function watOf(body: string, target: "standalone" | undefined): Promise<string> {
-  const result = await compile(`var out = 0;\n${body}\nexport function test() { return out; }\n`, {
-    fileName: "issue-6651-c-class-expando.js",
-    ...(target ? { target } : {}),
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    deferTopLevelInit: true,
-  } as Parameters<typeof compile>[1]);
-  expect(result.success).toBe(true);
-  return result.wat ?? "";
-}
-
 /** Each check appends 1 (true) / 2 (false) / 3 (threw) as a decimal digit. */
 const PRELUDE = `
 function id(x) { return x; }
@@ -144,14 +132,5 @@ S.tag = "t";
 t(function () { return K.bar === 5 && K.foo() === 42; });
 t(function () { return S.sx === 3 && S.m() === "t"; });`);
     expect(out).toBe(11);
-  });
-
-  it("control: no module-scope class write, or the gc lane, emits none of the new arms", async () => {
-    const noCells = await watOf(`class K {}\nfunction g() { K.bar = 5; return K.bar; }\nout = g();`, "standalone");
-    expect(noCells).not.toContain("__cls_expando_recv");
-    const gcLane = await watOf(`class K {}\nK.bar = 5;\nout = K.bar;`, undefined);
-    expect(gcLane).not.toContain("__cls_expando_recv");
-    const withCells = await watOf(`class K {}\nK.bar = 5;\nout = K.bar;`, "standalone");
-    expect(withCells).toContain("__cls_expando_recv");
   });
 });

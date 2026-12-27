@@ -10,7 +10,9 @@ import { describeKind, valKindOf } from "./value-kinds.js";
 
 type InstrOf<Kind extends IrInstr["kind"]> = Extract<IrInstr, { kind: Kind }>;
 type ElementAccess = InstrOf<"vec.get" | "vec.set" | "buffer.get" | "buffer.set">;
-type VectorInstr = ElementAccess | InstrOf<"vec.set_length" | "vec.new_fixed" | "buffer.matches" | "buffer.value">;
+type VectorInstr =
+  | ElementAccess
+  | InstrOf<"vec.set_length" | "vec.new_fixed" | `buffer.${"fill" | "copy" | "matches" | "value"}`>;
 type TypeOf = ReadonlyMap<IrValueId, IrType>;
 
 /** The shape of a type whose instances are sequences. */
@@ -50,6 +52,18 @@ function searchProblems({ buffer, index, value }: InstrOf<"buffer.matches">, typ
   const kinds = [index, value].map((operand) => valKindOf(typeOf, operand));
   const isInt32 = BUFFER_LAYOUTS[buffer.element].storage === "i32" && kinds.every((kind) => !kind || kind === "i32");
   return isInt32 ? [] : ["buffer.matches compares i32 elements"];
+}
+
+/** (#10016) The places are i32, a value has the type of `buffer.set`, and a copy converts nothing. */
+function bulkProblems(instr: InstrOf<"buffer.fill" | "buffer.copy">, typeOf: TypeOf): string[] {
+  const { storage, value } = BUFFER_LAYOUTS[instr.buffer.element];
+  const isCopy = instr.kind === "buffer.copy";
+  const places = isCopy ? [instr.index, instr.count, instr.sourceIndex] : [instr.index, instr.count];
+  const isKind = (operand: IrValueId, kind: string): boolean => (valKindOf(typeOf, operand) ?? kind) === kind;
+  const problems = places.every((place) => isKind(place, "i32")) ? [] : [`${instr.kind} places must be i32`];
+  if (isCopy ? BUFFER_LAYOUTS[instr.source.element].storage !== storage : !isKind(instr.value, value))
+    problems.push(`${instr.kind} stores what is no ${instr.buffer.element} element`);
+  return problems;
 }
 
 /** The value of a buffer is a vector of its elements. */
@@ -107,6 +121,9 @@ export function vectorProblems(instr: VectorInstr, typeOf: TypeOf): string[] {
     }
     case "vec.set":
       return [...accessProblems(instr, typeOf), ...changeProblems(instr, typeOf)];
+    case "buffer.fill":
+    case "buffer.copy":
+      return bulkProblems(instr, typeOf);
     case "buffer.matches":
       return searchProblems(instr, typeOf);
     case "buffer.value":

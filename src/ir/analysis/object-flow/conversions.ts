@@ -75,6 +75,13 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
+  // (#9979) It makes a text of each element, also of one that a prototype has where the array has a hole.
+  if (path === "Array.prototype.join")
+    return join(
+      likeArrays(self),
+      argument(args, 0),
+      ...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed())),
+    );
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];

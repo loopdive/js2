@@ -16,7 +16,8 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import { prepareIrProgramPresentation } from "../src/compiler/ir-program-presentation.js";
 import { abortSiteOf, wasmErrorSite } from "../scripts/lib/wasm-exn-render.mjs";
 import { INTRINSIC_SIGNATURE_VERSION } from "../src/ir/core/intrinsics.js";
-import { asBlockId, asValueId, irUnitFuncRef, irVal, type IrFunction, type IrInstr } from "../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { monomorphize } from "../src/ir/passes/monomorphize.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import {

@@ -458,6 +458,7 @@ export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "js.vector.new-typed.i32",
   "js.vector.new-typed.i8",
   "js.vector.reverse.f64",
+  "js.vector.slice.externref",
   "js.vector.slice.f64",
 ] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
@@ -473,6 +474,7 @@ export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.vector.new-typed.i32",
   "native.js.vector.new-typed.i8",
   "native.js.vector.reverse.f64",
+  "native.js.vector.slice.externref",
   "native.js.vector.slice.f64",
 ] as const);
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
@@ -500,6 +502,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.try-array-push-one",
   "js.object.try-array-pop",
   "js.object.try-array-shift",
+  "js.object.try-append-range",
   "js.object.dense-elements",
   "js.object.dense-length",
   "js.object.dense-number",
@@ -599,6 +602,9 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.own-symbols",
   "js.object.own-keys",
   "js.object.try-own-values",
+  "js.object.try-own-entries",
+  "js.object.try-copy-own",
+  "js.object.try-assign-own",
   "js.object.number-exponential-shortest",
   "js.object.number-locale-text",
   "js.object.call-getter",
@@ -629,6 +635,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.init-source-function",
   "js.object.has-source-text",
   "js.object.source-text",
+  "js.object.built-in-name",
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.string-char-code-at",
@@ -853,6 +860,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.try-array-push-one",
   "native.js.object.try-array-pop",
   "native.js.object.try-array-shift",
+  "native.js.object.try-append-range",
   "native.js.object.dense-elements",
   "native.js.object.dense-length",
   "native.js.object.dense-number",
@@ -952,6 +960,9 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-symbols",
   "native.js.object.own-keys",
   "native.js.object.try-own-values",
+  "native.js.object.try-own-entries",
+  "native.js.object.try-copy-own",
+  "native.js.object.try-assign-own",
   "native.js.object.number-exponential-shortest",
   "native.js.object.number-locale-text",
   "native.js.object.call-getter",
@@ -982,6 +993,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.init-source-function",
   "native.js.object.has-source-text",
   "native.js.object.source-text",
+  "native.js.object.built-in-name",
   "native.js.object.string-split",
   "native.js.object.regexp-split",
   "native.js.object.string-char-code-at",
@@ -1351,11 +1363,6 @@ export type RuntimeProviderImplementation =
       readonly kind: "native-managed";
       readonly service: "native-promise-runtime";
     };
-
-export type MathRuntimeProviderImplementation = Extract<
-  RuntimeProviderImplementation,
-  { readonly kind: "backend-op" | "backend-sequence" | "backend-composite" | "self-hosted" }
->;
 
 export type IntrinsicRuntimeProviderImplementation = Extract<
   RuntimeProviderImplementation,

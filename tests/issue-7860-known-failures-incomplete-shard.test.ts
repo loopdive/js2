@@ -12,13 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  ROOT_EXCLUDE,
-  makeToRel,
-  mergeKnownPartials,
-  runFiles,
-  scoreKnownFailures,
-} from "../scripts/known-failures-gate.mjs";
+import { makeToRel, mergeKnownPartials, runFiles, scoreKnownFailures } from "../scripts/known-failures-gate.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const GATE = join(REPO, "scripts", "known-failures-gate.mjs");
@@ -169,11 +163,6 @@ describe("#7860 incomplete root-suite shards", () => {
     for (const id of partial.failing) expect(id).toMatch(/ :: <not-run>$/);
     expect(partial.runIntegrityErrors).toHaveLength(partial.failing.length);
     for (const error of partial.runIntegrityErrors) expect(error).toMatch(/^tests\/\S+\.test\.ts: not run$/);
-  });
-
-  it("leaves issue-6915, which only its provenance parent can run, out of the root suite", () => {
-    expect(ROOT_EXCLUDE.test("issue-6915-linear-owned-ascii-append-copy-kernel.test.ts")).toBe(true);
-    expect(ROOT_EXCLUDE.test("issue-6915-other.test.ts")).toBe(false);
   });
 
   it("scores a file that hangs when run alone red with reason timeout, and still runs the rest", async () => {

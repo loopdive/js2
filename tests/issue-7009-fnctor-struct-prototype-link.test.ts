@@ -11,6 +11,7 @@
  *
  * "RED on base" pins fail on `origin/main` @ 47d9ff23b5; guards pass on both.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -32,12 +33,11 @@ async function run(body: string): Promise<unknown> {
     fileName: "issue-7009.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-  const exports = instance.exports as { __module_init?: () => void; run: () => unknown };
+  const exports = wrapCompiledExports(result, instance) as { __module_init?: () => void; run: () => unknown };
   exports.__module_init?.();
   return exports.run();
 }

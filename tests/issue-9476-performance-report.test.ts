@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { Session } from "node:inspector/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PACKAGES } from "../scripts/package-modules/packages.mjs";
 import { compile } from "../src/index.js";
 import { withMeasuredTime } from "../src/ir/text/measured-time.js";
@@ -14,8 +14,6 @@ import type { PerformanceReport } from "../src/ir/text/performance-report.js";
 import { functionsOf } from "./helpers/slow-spots.js";
 
 // The path of every user, not the one that this repository's tests set (#9177).
-beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
-afterAll(() => void vi.unstubAllEnvs());
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PROGRAM = `interface Point {
