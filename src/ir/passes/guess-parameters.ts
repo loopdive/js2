@@ -13,6 +13,10 @@ import { calledUnit, parameterGuesses, type GuessedKind, type PassedKinds } from
 import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
+import type { BufferWriter } from "../packed/buffer-writer.js";
+import { operation } from "../packed/operations.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import { onPacked, readingOf } from "../packed/reading.js";
 import { KIND_ORDER } from "../program/dynamic-value-kinds.js";
 import {
   mapPreparedValues,
@@ -32,10 +36,12 @@ import {
   versionOf,
   type Version,
 } from "./function-versions.js";
-import { NewValues } from "./new-values.js";
+import { PackedNewValues } from "./new-values.js";
 
 /** The instructions of the greatest function worth a second version. */
 const MAX_INSTRUCTIONS = 600;
+
+const RAW_CODE = operation("raw.wasm");
 
 type Versions = ReadonlyMap<IrUnitId, Version>;
 
@@ -99,13 +105,11 @@ function passedKinds(functions: readonly IrFunction[]): PassedKinds {
 function canHaveVersions(fn: IrFunction): boolean {
   if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
   if (hasCountedStringAppend(fn) || !fn.params.some(({ type }) => isPlainCarrier(type))) return false;
-  let size = 0;
-  let isPlain = true;
-  forEachBodyInstruction(fn, ({ kind }) => {
-    size++;
-    isPlain &&= kind !== "raw.wasm";
-  });
-  return isPlain && size <= MAX_INSTRUCTIONS;
+  const packed = readingOf(fn);
+  const instructions = packed.inOrder();
+  if (instructions.length > MAX_INSTRUCTIONS) return false;
+  for (const instr of instructions) if (packed.operationOf(instr) === RAW_CODE) return false;
+  return true;
 }
 
 /**
@@ -172,20 +176,21 @@ function withDirectCalls(
 }
 
 function directCallsIn(values: PreparedValues, versions: Versions, numeric: ReadonlySet<IrUnitId>): IrFunction {
-  const fresh = new NewValues(values.fn.valueCount);
-  const direct = (instr: IrInstr, scope: PreparedPath) => {
-    const callee = calledUnit(instr);
+  const direct = (packed: PackedFunction, instr: number, scope: PreparedPath, out: BufferWriter): boolean => {
+    const call = packed.sources[instr]!;
+    const callee = calledUnit(call);
     const version = callee && directlyCallable(callee, versions);
-    if (!version) return undefined;
-    const call = instr as IrInstrCall;
-    const isKind = (value: IrValueId, kind: GuessedKind) =>
-      preparedCarrier(values.types.get(value)) && scope.kindsOf(value).every((held) => held === kind);
-    if (![...version.guesses].every(([position, kind]) => isKind(call.args[position]!, kind))) return undefined;
-    const out: IrInstr[] = [];
-    emitGuessedCall(version, call, numeric.has(version.fn.unitId), fresh, out);
-    return out;
+    if (!version) return false;
+    const isKind = (value: number, kind: GuessedKind) =>
+      preparedCarrier(values.types.get(value as IrValueId)) &&
+      scope.kindsOf(value as IrValueId).every((held) => held === kind);
+    for (const [position, kind] of version.guesses) if (!isKind(packed.operandOf(instr, position), kind)) return false;
+    emitGuessedCall(version, call as IrInstrCall, numeric.has(version.fn.unitId), new PackedNewValues(packed), out);
+    return true;
   };
-  return rewriteByPath(values, direct, () => fresh.valueCount);
+  return onPacked(values.fn, (packed) =>
+    rewriteByPath(values, packed, (instr, scope, out) => direct(packed, instr, scope, out)),
+  );
 }
 
 /** A closure is called with itself as the first argument, by the dispatcher only. */
@@ -195,12 +200,12 @@ function directlyCallable(unitId: IrUnitId, versions: Versions): Version | undef
 }
 
 function calls(fn: IrFunction, isCallee: (unitId: IrUnitId) => boolean): boolean {
-  let found = false;
-  forEachBodyInstruction(fn, (instr) => {
-    const callee = calledUnit(instr);
-    found ||= callee !== undefined && isCallee(callee);
-  });
-  return found;
+  const packed = readingOf(fn);
+  for (const instr of packed.inOrder()) {
+    const callee = calledUnit(packed.sources[instr]!);
+    if (callee !== undefined && isCallee(callee)) return true;
+  }
+  return false;
 }
 
 function returnsNumbers({ fn, kindsOf }: PreparedValues): boolean {
@@ -209,9 +214,11 @@ function returnsNumbers({ fn, kindsOf }: PreparedValues): boolean {
 
 function returnedValues(fn: IrFunction): readonly (IrValueId | undefined)[] {
   const returned: (IrValueId | undefined)[] = [];
-  forEachBodyInstruction(fn, (instr) => {
-    if (instr.kind === "early.return") returned.push(instr.value ?? undefined);
-  });
+  const packed = readingOf(fn);
+  for (const instr of packed.inOrder()) {
+    const source = packed.sources[instr]!;
+    if (source.kind === "early.return") returned.push(source.value ?? undefined);
+  }
   for (const { terminator } of fn.blocks) if (terminator.kind === "return") returned.push(terminator.values[0]);
   return returned;
 }

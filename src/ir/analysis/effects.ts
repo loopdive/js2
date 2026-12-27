@@ -378,7 +378,7 @@ function isOrderedWithControl(fx: IrEffects): boolean {
 }
 
 /** Whether it writes to memory or to a slot. */
-function writesSomething(fx: IrEffects): boolean {
+export function writesSomething(fx: IrEffects): boolean {
   return writesMemory(fx) || fx.allSlots || fx.writeSlots.size > 0;
 }
 
@@ -408,28 +408,6 @@ export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
     if (a.readSlots.has(s)) return true;
   }
   return false;
-}
-
-/**
- * The `if` in `before` that gives `value`, where it can run behind all that follows it there. The last one runs in the same
- * place, whatever it does. Another one must only read: it would not run any more where what follows it jumps.
- */
-export function movableBranch(
-  value: IrValueId,
-  before: readonly IrInstr[],
-  cache: Map<IrInstr, IrEffects>,
-): IrInstrIf | undefined {
-  let position = before.length - 1;
-  while (position >= 0 && before[position]!.result !== value) position--;
-  const branch = before[position];
-  if (branch?.kind !== "if") return undefined;
-  if (position === before.length - 1) return branch;
-  const effects = effectsOf(branch, cache);
-  if (effects.control || writesSomething(effects)) return undefined;
-  for (let behind = position + 1; behind < before.length; behind++) {
-    if (effectsConflict(effects, effectsOf(before[behind]!, cache))) return undefined;
-  }
-  return branch;
 }
 
 /**

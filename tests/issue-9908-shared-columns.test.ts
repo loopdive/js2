@@ -134,6 +134,12 @@ describe("a pass on columns", () => {
     });
   });
 
+  it("has room for the value that a changed instruction answers from then on", () => {
+    const packed = readFunction(functionOf([sum(1, 0, 0)]), new FixedParts());
+    changeInstruction(packed, 0, sum(9, 0, 0));
+    expect(packed.valueRange).toBe(10);
+  });
+
   it("puts instructions in front of others, in nested buffers too", () => {
     const inner = sum(2, 0, 0);
     const outer = loop([inner]);

@@ -105,14 +105,18 @@ export class PackedFunction {
     const instr = this.instrCount++;
     if (instr === this.part.length) this.#makeInstructionRoom(grown(this.instrCount));
     this.part[instr] = part;
-    this.result[instr] = result;
+    this.setResult(instr, result);
     this.alloc[instr] = alloc;
     this.uses[instr] = this.operandCount;
     this.buffers[instr] = this.firstCount;
     this.next[instr] = NONE;
-    if (result >= this.valueRange) this.valueRange = result + 1;
     this.sources.push(source);
     return instr;
+  }
+
+  setResult(instr: number, result: number): void {
+    this.result[instr] = result;
+    if (result >= this.valueRange) this.valueRange = result + 1;
   }
 
   /** Adds an operand behind those that were added last. */
@@ -167,11 +171,24 @@ export class PackedFunction {
     return value;
   }
 
-  /** The instructions in program order, those of nested buffers behind the one they are in. For loops without a call. */
+  /** All instructions in program order, each one in front of those inside of it. */
   inOrder(): Int32Array {
+    const { next, buffers, bufferCount, firsts } = this;
     const order = new Int32Array(this.instrCount);
     let count = 0;
-    this.forEachInstruction((instr) => (order[count++] = instr));
+    /** Where buffers go on that the walk has left for a nested one. */
+    const pending: number[] = [];
+    for (let block = 0; block < this.blockCount; block++) {
+      pending.push(this.blockFirst[block]!);
+      while (pending.length > 0) {
+        const instr = pending.pop()!;
+        if (instr === NONE) continue;
+        order[count++] = instr;
+        pending.push(next[instr]!);
+        const start = buffers[instr]!;
+        for (let buffer = start + bufferCount[instr]! - 1; buffer >= start; buffer--) pending.push(firsts[buffer]!);
+      }
+    }
     return order.subarray(0, count);
   }
 
@@ -243,6 +260,21 @@ export class PackedFunction {
 
   flagsOf(instr: number): number {
     return this.parts.flags.at[this.part[instr]!]!;
+  }
+
+  /** What the instruction does, as `operation` numbers it. */
+  operationOf(instr: number): number {
+    return this.parts.operation.at[this.part[instr]!]!;
+  }
+
+  /** The operand at `place`, counted from 0. */
+  operandOf(instr: number, place: number): number {
+    return this.operands[this.uses[instr]! + place]!;
+  }
+
+  /** The first instruction of the nested buffer at `place`, counted from 0. */
+  bufferOf(instr: number, place: number): number {
+    return this.firsts[this.buffers[instr]! + place]!;
   }
 
   /** The places that `block` goes on to. */

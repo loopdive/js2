@@ -2,7 +2,7 @@
 /** (#9853) Changes that several passes make to a packed function. */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { asAllocSiteId, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { BufferWriter, readOperands } from "./buffer-writer.js";
+import { BufferWriter, readInstruction, readOperands } from "./buffer-writer.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 
 /** `instr` and all inside of it are gone. The caller takes it out of its buffer. */
@@ -25,11 +25,10 @@ export function replaceInstruction(packed: PackedFunction, instr: number, object
 }
 
 /**
- * `instr` is what `object` says from now on. It keeps its buffers, so `object` has as many, whatever they hold. A new
- * result comes from `newValue`.
+ * `instr` is what `object` says from now on. It keeps its buffers, so `object` has as many, whatever they hold.
  */
 export function changeInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
-  packed.result[instr] = object.result ?? NONE;
+  packed.setResult(instr, object.result ?? NONE);
   packed.alloc[instr] = object.alloc ?? NONE;
   readOperands(packed, instr, object);
   recastInstruction(packed, instr, object);
@@ -39,6 +38,13 @@ export function changeInstruction(packed: PackedFunction, instr: number, object:
 export function recastInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
   packed.part[instr] = packed.parts.numberOf(object);
   packed.sources[instr] = object;
+}
+
+/** A row for `object`, whose nested buffers are those that start with `firsts`. */
+export function addAround(packed: PackedFunction, object: IrInstr, ...firsts: readonly number[]): number {
+  const instr = readInstruction(packed, object);
+  packed.firsts.set(firsts, packed.buffers[instr]!);
+  return instr;
 }
 
 /** `instr`, which has no buffers, once more for another result. The copy stands in no buffer yet and has no allocation. */
@@ -178,4 +184,12 @@ export function renameOperands(
     changed = true;
   }
   return changed;
+}
+
+/** The same for the operands of every instruction and of every terminator. */
+export function renameEverywhere(packed: PackedFunction, rename: ReadonlyMap<number, number>): void {
+  if (rename.size === 0) return;
+  for (const instr of packed.inOrder()) renameOperands(packed, packed.uses[instr]!, packed.useCount[instr]!, rename);
+  for (let block = 0; block < packed.blockCount; block++)
+    renameOperands(packed, packed.blockUses[block]!, packed.blockUseCount[block]!, rename);
 }
