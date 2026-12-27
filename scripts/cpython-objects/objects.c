@@ -20,7 +20,7 @@
 #include "pycore_typeobject.h"
 #include "pycore_unicodeobject.h"
 
-#define JS2_API(name) __attribute__((export_name(#name))) name
+#include "integers.h"
 
 /* Base types first. An entry is null in a program that reaches the type in no other way: joining sees to that. */
 extern PyTypeObject *js2_types[];
@@ -107,21 +107,11 @@ JS2_API(js2_dict)(void)
     return PyDict_New();
 }
 
-/* `number` has no fraction and is exact. */
-PyObject *
-JS2_API(js2_int)(double number)
-{
-    return PyLong_FromLongLong((long long)number);
-}
-
 static void
 expected(const char *type, PyObject *object)
 {
     PyErr_Format(PyExc_TypeError, "expected %s, got %T", type, object);
 }
-
-/* A number of the program is exact up to there. */
-#define MAX_INT 9007199254740991
 
 /* NaN with an exception for an object that is no such number. A bool is none: its text is another one. */
 double

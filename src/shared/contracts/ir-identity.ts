@@ -63,7 +63,8 @@ export type IrSyntheticUnitRole =
   | "loop-passes"
   | "monomorphization-clone"
   | "parameter-guess"
-  | "string-length";
+  | "string-length"
+  | "fixed-extras";
 export interface CreateDerivedIrUnitIdInput {
   readonly parentId: IrSourceId | IrLexicalOwnerId;
   readonly role: IrSyntheticUnitRole;

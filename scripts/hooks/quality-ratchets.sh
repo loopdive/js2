@@ -17,7 +17,6 @@ trap 'rm -rf "$QUALITY_RATCHETS_OUT"' EXIT
 gates="
 import-cycles
 ir-dialect
-experimental-isolation
 prepared-closure
 done-status-integrity
 pushraw

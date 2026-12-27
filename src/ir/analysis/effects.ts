@@ -24,7 +24,18 @@
 // go through refcells. That keeps slot conflicts precise per index, which
 // matters because `slot.read` is by far the most common deferred read.
 
+import {
+  DESCRIBED_KINDS,
+  fieldOf,
+  isDescribed,
+  rowOf,
+  runsCode,
+  type DescribedInstr,
+  type DescribedKind,
+} from "../core/instruction-fields.js";
 import { forEachNestedBuffer, type IrInstr, type IrInstrIf, type IrValueId } from "../core/nodes.js";
+import type { IrNumberBuffer } from "../core/number-buffers.js";
+import type { MemoryRule } from "../core/operations/operation.js";
 import { hasNestedBuffers } from "../core/node-questions.js";
 import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
 import {
@@ -116,42 +127,31 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     readSlots: new Set(),
     writeSlots: new Set(stateSlotsOf(instr)),
   };
+  if (isDescribed(instr)) {
+    const row = rowOf(instr.kind);
+    const { reads, writes } = MEMORY_OF_ROW[instr.kind];
+    const isAnyCode = runsCode(instr, row);
+    fx.reads = isAnyCode ? "any" : reads(instr);
+    fx.writes = isAnyCode ? "any" : writes(instr);
+    fx.throws = row.throws === true;
+    fx.creates = row.creates === true;
+    return fx;
+  }
   switch (instr.kind) {
     // Pure: constants, arithmetic, allocation of fresh objects, immutable
     // string content ops. Re-ordering these is unobservable.
     case "const":
-    case "buffer.value":
-    case "string.const":
     case "binary":
     case "unary":
     case "select":
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy": // #2949 S5.1 — ToBoolean read on the carrier: pure (no heap/control effect)
-    case "dyn.undefined": // #7104 — the carrier's undefined constant: pure
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.string_carrier": // #7106 S1c — carrier recovery, no user code
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-    case "string.concat":
-    case "string.eq":
-    case "string.len":
-    case "string.char_at":
-    case "string.char_code_at":
       break;
     case "intrinsic":
       fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
       break;
     case "object.temporary": // (#9568) It never does, but only an instruction with an effect stays without a result.
-    case "string.repeat": // a negative or an infinite count
       fx.throws = true;
       break;
     case "object.new":
-    case "vec.new_fixed": // #1804 — fresh vec allocation, pure (like object.new)
     case "refcell.new":
     case "closure.new":
       fx.creates = true;
@@ -190,49 +190,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "closure.cap":
       fx.reads = memoryOf("capture");
       break;
-    case "vec.len":
-      fx.reads = memoryOf("vector length");
-      break;
-    case "vec.set_length":
-      fx.writes = memoryOf("vector length");
-      break;
-    case "vec.get":
-      fx.reads = memoryOf("vector elements");
-      break;
-    case "vec.set":
-      fx.writes = memoryOf("vector elements");
-      break;
-    case "buffer.get":
-    case "buffer.matches":
-      fx.reads = memoryOf(bufferMemory(instr.buffer));
-      break;
-    case "buffer.set":
-    case "buffer.fill":
-      fx.writes = memoryOf(bufferMemory(instr.buffer));
-      break;
-    case "buffer.copy":
-      fx.reads = memoryOf(bufferMemory(instr.source));
-      fx.writes = memoryOf(bufferMemory(instr.buffer));
-      break;
-    case "memory.load":
-      fx.reads = addressedMemory(instr);
-      break;
-    case "memory.store":
-      fx.writes = addressedMemory(instr);
-      break;
-    case "memory.bulk":
-      fx.writes = addressedMemory();
-      if (instr.operation === "copy") fx.reads = fx.writes;
-      break;
-    case "memory.grow":
-      fx.reads = fx.writes = addressedMemory();
-      break;
-    // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
-    // steps 10-11): call-like. Strict `===` (§7.2.15) never enters user code,
-    // so `loose: false` stays pure (#2949 S5.2).
-    case "dyn.eq":
-      if (instr.loose) fx.reads = fx.writes = "any";
-      break;
     // Call-like: may read AND write arbitrary heap state. `extern.prop` can
     // trigger a host getter; iterator ops advance host iterator state.
     case "call": {
@@ -259,42 +216,15 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "extern.call":
     case "class.new":
     case "fnctor.new":
-    // #7106 S3a — runs an arbitrary user constructor body.
-    case "dyn.construct":
-    // #7106 S1e — reads and clears the __argc/__extras_argv protocol globals.
-    case "dyn.arguments_length":
-    // #7106 S3c — reads F.prototype (lazily materialised) and walks the chain.
-    case "dyn.instanceof_fn":
-    // #7106 — the generic runtime operator: reads `target.prototype` (an
-    // accessor may run) and throws for a target it finds not callable.
-    case "dyn.instanceof":
-    // #7106 S1i — writes the __argc protocol global the callee prologue reads.
-    case "dyn.publish_argc":
-    // #7106 S1g — a Proxy receiver may run user traps, like member reads.
-    case "dyn.own_property":
     case "extern.new":
     case "extern.prop":
     case "extern.propSet":
-    // #3053 U1 — `__dyn_member_get` walks the proto chain and may fire a getter
-    // (`__extern_get` runs accessors), so a dynamic member read is call-like:
-    // it may read AND write arbitrary heap state. Conservative like extern.prop.
-    case "dyn.member_get":
-    // #3795 — strict dynamic [[Set]] may invoke accessors/proxy-like runtime
-    // hooks and always mutates observable heap state.
-    case "dyn.member_set":
-    // #6921 — ToNumber on an Object runs ToPrimitive (§7.1.4 step 1), i.e.
-    // user `valueOf` / `toString` / `@@toPrimitive`, and may throw (also
-    // `+Symbol()`, `+1n`). Call-like until operand-tag refinement exists.
-    case "dyn.to_number":
     case "iter.new":
     case "iter.next":
     case "iter.return":
       fx.reads = fx.writes = "any";
       break;
-    // Reads of memory without a name, which run no user code: the receiver protocol global (#7106 S3c), the realm's
-    // global object (#7106), the result record of an iterator step.
-    case "dyn.current_this":
-    case "dyn.global_object":
+    // Reads of memory without a name, which run no user code: the result record of an iterator step.
     case "iter.done":
     case "iter.value":
       fx.reads = "any";
@@ -335,14 +265,8 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "loop.param":
       fx.control = true;
       break;
-    case "forof.vec":
-      fx.reads = memoryOf("vector length", "vector elements");
-      break;
     case "forof.iter": // iterator protocol host calls
       fx.reads = fx.writes = "any";
-      break;
-    case "forof.string":
-      fx.reads = "any";
       break;
     // These do nothing but run their buffers and write their state slots.
     case "while.loop":
@@ -366,6 +290,25 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
   }
   return fx;
 }
+
+type MemoryReader = (instr: DescribedInstr) => IrMemory;
+
+function memoryReader(rule: MemoryRule = []): MemoryReader {
+  if (rule === "any") return () => rule;
+  if (rule === "addressed") return (instr) => addressedMemory("access" in instr ? instr : undefined);
+  if (rule === "copied")
+    return (instr) => ("operation" in instr && instr.operation === "copy" ? addressedMemory() : NO_MEMORY);
+  if ("buffer" in rule) return (instr) => memoryOf(bufferMemory(fieldOf<IrNumberBuffer>(instr, rule.buffer)));
+  const named = memoryOf(...rule);
+  return () => named;
+}
+
+const MEMORY_OF_ROW = Object.fromEntries(
+  DESCRIBED_KINDS.map((kind) => {
+    const { reads, writes } = rowOf(kind);
+    return [kind, { reads: memoryReader(reads), writes: memoryReader(writes) }];
+  }),
+) as Readonly<Record<DescribedKind, { readonly reads: MemoryReader; readonly writes: MemoryReader }>>;
 
 /** Whether it stores into memory, or runs code that could: user code, a getter, a `valueOf`, a call nothing describes. */
 export function writesMemory(fx: IrEffects): boolean {
@@ -454,13 +397,10 @@ export const changesAnything = (fx: IrEffects): boolean =>
  * (#8139) how a `yield*` was resumed.
  */
 export function stateSlotsOf(instr: IrInstr): readonly number[] {
+  if (isDescribed(instr)) return rowOf(instr.kind).slots.map((name) => fieldOf<number>(instr, name));
   switch (instr.kind) {
-    case "forof.vec":
-      return [instr.counterSlot, instr.lengthSlot, instr.vecSlot, instr.dataSlot, instr.elementSlot];
     case "forof.iter":
       return [instr.iterSlot, instr.resultSlot, instr.elementSlot];
-    case "forof.string":
-      return [instr.counterSlot, instr.lengthSlot, instr.strSlot, instr.elementSlot];
     case "try":
       return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : [];
     case "switch":

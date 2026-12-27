@@ -81,7 +81,7 @@ function verifyInstalledPayload(pinnedRoot, installedRoot, pin) {
 
 /**
  * @param {{force?: boolean}} [options]
- * @returns {{root:string, pinnedRoot:string, entryModulePath:string, version:string, pin:object}}
+ * @returns {{root:string, driverRoot:string, pinnedRoot:string, entryModulePath:string, version:string, pin:object}}
  */
 export function setupEslint(options = {}) {
   const pin = loadPin();
@@ -120,6 +120,8 @@ export function setupEslint(options = {}) {
 
   return {
     root: installedRoot,
+    // Never write a generated driver into the installed dependency tree.
+    driverRoot: extractionRoot,
     pinnedRoot,
     entryModulePath,
     version: pin.version,

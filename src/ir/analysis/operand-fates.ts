@@ -4,18 +4,9 @@
  * ask. An instruction kind without a row lets go of its operands (`opaque`), so a new kind cannot make either analysis
  * claim too much. The buffers of a control-flow instruction are the caller's to walk.
  */
+import { isDescribed, rowOf, runsCode, valuesOf, type DescribedInstr } from "../core/instruction-fields.js";
 import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
-import { allocationEvidenceOperand, allocationEvidenceRule } from "./allocation-evidence/effect-rules.js";
-
-/**
- * - `read` / `write`: the instruction looks at the object or changes a field of it, and keeps no reference;
- * - `identity`: it compares the reference;
- * - `carried`: its result may be the operand or hold it;
- * - `stored`, `captured`, `returned`: a field, a closure or the caller has the reference afterwards;
- * - `opaque`: anything may have it.
- */
-export type OperandFate = "read" | "write" | "identity" | "carried" | "stored" | "captured" | "returned" | "opaque";
+import type { OperandFate } from "../core/operations/operation.js";
 
 export interface OperandUse {
   readonly value: IrValueId;
@@ -24,23 +15,26 @@ export interface OperandUse {
 
 const NUMERIC_CARRIERS: ReadonlySet<string> = new Set(["i32", "i64", "f32", "f64"]);
 
-/** A result that is a number or a bit cannot carry a reference. */
-function carriesReference(type: IrType | null): boolean {
-  return type !== null && !(type.kind === "val" && NUMERIC_CARRIERS.has(type.val.kind));
+/** What becomes of an operand that the result is made of: a number or a bit cannot carry a reference. */
+function converted({ resultType }: IrInstr): OperandFate {
+  const isNumber = resultType === null || (resultType.kind === "val" && NUMERIC_CARRIERS.has(resultType.val.kind));
+  return isNumber ? "read" : "carried";
 }
 
-/** The allocation evidence (#6920) authenticates the effects of a vector access, so its rule is the row here, too. */
-function vectorUses(instr: IrInstr): readonly OperandUse[] {
-  const rule = allocationEvidenceRule(instr);
-  if (rule.kind !== "effects") throw new Error("allocation rule mismatch: vector effect");
-  return rule.ownership.map(({ operand, op }) => ({
-    value: allocationEvidenceOperand(instr, operand),
-    fate: op === "escape" ? "stored" : op,
-  }));
+function describedUses(instr: DescribedInstr): readonly OperandUse[] {
+  const uses: OperandUse[] = [];
+  const row = rowOf(instr.kind);
+  const isAnyCode = runsCode(instr, row);
+  for (const { name, fate: usual } of row.operands) {
+    const fate = isAnyCode ? "opaque" : usual === "converted" ? converted(instr) : usual;
+    for (const value of valuesOf(instr, name)) uses.push({ value, fate });
+  }
+  return uses;
 }
 
 /** What `instr` does with the values it uses at its own level. */
 export function operandUses(instr: IrInstr): readonly OperandUse[] {
+  if (isDescribed(instr)) return describedUses(instr);
   const all = (fate: OperandFate): OperandUse[] => directUses(instr).map((value) => ({ value, fate }));
   switch (instr.kind) {
     case "object.get":
@@ -49,23 +43,6 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
     case "class.instanceof":
     case "refcell.get":
     case "closure.cap":
-    case "forof.vec":
-    case "string.len":
-    case "string.eq":
-    case "string.char_code_at":
-    case "string.repeat": // a distinct text
-    case "tag.test":
-    case "buffer.get":
-    case "buffer.set":
-    case "buffer.fill":
-    case "buffer.copy":
-    case "buffer.matches":
-    case "memory.load":
-    case "memory.store":
-    case "memory.bulk":
-    case "memory.grow":
-    case "dyn.truthy":
-    case "dyn.typeof":
     case "if.stmt":
     case "switch":
     case "while.loop":
@@ -74,20 +51,11 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
     case "binary":
       // Every other operator takes numbers and bits.
       return instr.op === "i32.eq" || instr.op === "i32.ne" ? all("identity") : [];
-    case "dyn.eq": // a loose comparison converts, which runs the program's code
-      return all(instr.loose ? "opaque" : "identity");
     case "intrinsic":
       if (instr.id === "js.value.strict_eq") return all("identity");
-      return all(carriesReference(instr.resultType) ? "carried" : "read");
+      return all(converted(instr));
     case "unary":
-    case "box":
-    case "unbox":
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-    case "string.concat":
-    case "string.char_at":
-    case "dyn.string_carrier":
-      return all(carriesReference(instr.resultType) ? "carried" : "read");
+      return all(converted(instr));
     case "select":
       return [
         { value: instr.condition, fate: "read" },
@@ -113,18 +81,8 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
         { value: instr.cell, fate: "write" },
         { value: instr.value, fate: "stored" },
       ];
-    case "vec.get":
-    case "vec.len":
-    case "vec.set":
-      return vectorUses(instr);
-    case "vec.set_length":
-      return [
-        { value: instr.vec, fate: "write" },
-        { value: instr.length, fate: "read" },
-      ];
     case "object.new":
     case "refcell.new":
-    case "vec.new_fixed":
       return all("stored");
     case "closure.new":
       return all("captured");

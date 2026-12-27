@@ -21,10 +21,10 @@ all of it, and C compiles to Wasm.
 | --- | --- |
 | Version and layout | CPython 3.14.6 for 32-bit Wasm (wasi-sdk 29), pinned in `scripts/cpython-objects/build.sh`. The layout is what clang makes of CPython's headers, so C extensions built against the same headers can share the objects. Our compiler knows a handful of offsets in two structs, in `objects/library.ts` |
 | What is compiled | The objects, numbers, texts, containers, formats, errors, the cycle collector and the built-in functions, all unchanged. Not in the file: the bytecode interpreter, the parser, imports, threads |
-| How it gets into a program | One file, `third_party/cpython/objects.wasm` (1.9 MB), with its relocations. The compiler follows them from what the program calls and takes only that (`src/link/library.ts`). A type refers to all of its methods, so a method stays only if the program or CPython itself mentions its name |
+| How it gets into a program | `third_party/cpython/objects.wasm` (1.9 MB), with its relocations. The compiler follows them from what the program calls and takes only that (`src/link/library.ts`). A type refers to all of its methods, so a method stays only if the program or CPython itself mentions its name. A program that calls nothing but the functions for integers takes them from `integers.wasm` (2026-12-27, #10166): about 45 KB in place of 660 |
 | Who counts references | The compiled program, at compile time. A call gives its caller a reference, which a variable takes over or the end of the statement releases. Reading a local variable or passing it on counts nothing. CPython's collector frees cycles |
 | Backend | WasmGC. The objects lie in a linear memory beside the garbage-collected heap, and a value of type `object` is an `i32` |
-| Integers | Exact without a bound as an object. In a function that leaves out the type of a parameter, an integer that is not proven to stay within ±(2^53 − 1) is an object |
+| Integers | Exact without a bound where nobody declared a type: a number up to ±(2^53 − 1), and beyond it a NaN with the address of CPython's integer in its low half (2026-12-27, #10087). A check behind each operation decides, so short integers never reach CPython's code |
 
 ### Crossing the boundary
 
@@ -39,6 +39,10 @@ it are objects from the start: the program is translated again with that knowled
 is refused there.
 
 ### Which way comes first
+
+Types that nobody wrote are found first (2026-12-27, #10087). A function with a parameter without a type is translated
+once for each combination of types that the program calls it with, so each version has proven types and needs no check
+and no guess. Objects are what is left: more than 8 versions, or a value that no version can hold.
 
 The typed translation also knows values of several types: `X | None`, unions and `Any`, whose arms are `bool`, `int`,
 `float`, `str` and lists and dictionaries of those. Each expression and each target goes that way first
@@ -92,7 +96,8 @@ its time and 12 to 55 times that of a program with types.
 
 - An untyped program grows by about 660 KB once, not per function. The library is only offered where a caller passes it.
 - The license of CPython (`third_party/cpython/objects.LICENSE`) covers a part of such programs.
-- Types that the compiler finds by itself pay off most: a function that every call gives numbers needs no objects.
+- Types that the compiler finds by itself pay off most. Since #10087 `fib(30)` without types takes 15 ms and a loop over
+  floats is as fast as with types, without any object in the program.
 
 ## Not decided
 

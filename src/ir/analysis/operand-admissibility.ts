@@ -701,11 +701,16 @@ export function isToNumericPrefixOperator(op: ts.PrefixUnaryOperator): boolean {
   return op !== ts.SyntaxKind.ExclamationToken && op !== ts.SyntaxKind.PlusToken;
 }
 
+/** `a & b`, also as the assignment `a &= b`: an operator that answers a Number or a BigInt, whatever its operands are. */
+export const isToNumericBinary = (node: ts.Expression): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) && isToNumericOperator(appliedOperator(node.operatorToken.kind));
+
 /** The operators that answer the numeric type of their operands, a Number or a BigInt, also as an assignment. */
 export function isToNumericOperation(node: ts.Expression): boolean {
-  if (ts.isBinaryExpression(node)) return isToNumericOperator(appliedOperator(node.operatorToken.kind));
   return (
-    ts.isPostfixUnaryExpression(node) || (ts.isPrefixUnaryExpression(node) && isToNumericPrefixOperator(node.operator))
+    isToNumericBinary(node) ||
+    ts.isPostfixUnaryExpression(node) ||
+    (ts.isPrefixUnaryExpression(node) && isToNumericPrefixOperator(node.operator))
   );
 }
 
@@ -728,6 +733,15 @@ export const appliedOperator = (op: ts.SyntaxKind): ts.SyntaxKind => numberCompo
 
 export function isNumberCompoundAssignOperator(op: ts.SyntaxKind): boolean {
   return numberCompoundBinaryOperator(op) !== undefined;
+}
+
+/** `v++`, `--v`. */
+export function isUpdate(node: ts.Node): node is ts.PrefixUnaryExpression | ts.PostfixUnaryExpression {
+  return (
+    ts.isPostfixUnaryExpression(node) ||
+    (ts.isPrefixUnaryExpression(node) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
+  );
 }
 
 /** The binary operator a member compound applies: `op=`'s own, and `+` / `-` for `++` / `--` (a step of 1). */

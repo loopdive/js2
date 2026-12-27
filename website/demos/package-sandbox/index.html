@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — package sandbox</title>
+    <meta
+      name="description"
+      content="A shop with JavaScript and Python packages, compiled by js2 in your browser. Install an update that sends card numbers away and see what stops it."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../../shared/demo.css" />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>Package sandbox</h1>
+      <p>
+        This shop uses three packages, two in JavaScript and one in Python. Each has an update that sends your
+        customers' data away. js2 compiles them here, in your browser, and lists what the code of each can reach while
+        you type.
+      </p>
+    </header>
+
+    <main>
+      <section>
+        <h2>The shop</h2>
+        <div class="shop">
+          <div>
+            <div class="actions">
+              <button id="check-out" class="run" type="button" disabled>Check out</button>
+              <button id="update" type="button" disabled>Install the three updates</button>
+              <button id="reset" type="button" disabled>Start again</button>
+            </div>
+            <label for="card">Card number (a well-known test number)</label>
+            <input id="card" value="4242 4242 4242 4242" autocomplete="off" />
+            <label id="run-as">Run the packages as</label>
+            <div id="modes" class="actions" role="group" aria-labelledby="run-as"></div>
+            <p id="status" class="facts" role="status">Loading the compiler …</p>
+            <div id="stopped" hidden>
+              <strong>The build stops</strong>
+              <ul id="growth"></ul>
+              <button id="accept" type="button">Accept it and build anyway</button>
+            </div>
+          </div>
+          <div>
+            <h3>Receipt</h3>
+            <table id="receipt"></table>
+          </div>
+          <div>
+            <h3>What the packages asked the page for</h3>
+            <ul id="asked" class="asked"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>The packages</h2>
+        <p>Change the code as you like. The list below it follows within a moment.</p>
+        <div id="packages" class="packages"></div>
+        <label id="ways">Let card-label try something else</label>
+        <div id="ways-out" class="actions" role="group" aria-labelledby="ways"></div>
+      </section>
+
+      <section>
+        <h2>What stops them</h2>
+        <ul>
+          <li>
+            <strong>Before the build: the list.</strong>
+            js2 compiles the source of every package, so it can read what the code asks for. The list is kept with the
+            project, and a build stops when an update makes it longer. On the command line this is
+            <code>--check-reach</code>
+            .
+          </li>
+          <li>
+            <strong>While it runs: the module.</strong>
+            Here each package is a WebAssembly module of its own. Code in it has no global object of the page and no
+            shared built-ins. What it can ask for are the module's imports, and a package that only computes has none.
+            One that uses
+            <code>fetch</code>
+            asks this page each time, and the page answers only for the addresses you allow.
+          </li>
+        </ul>
+        <p>
+          The update of exchange-rates shows why both are useful. It already had
+          <code>fetch</code>
+          , so its list stays the same and the build goes on. The page still refuses the new address.
+        </p>
+      </section>
+
+      <section>
+        <h2>What this does not do</h2>
+        <ul>
+          <li>
+            The list is strong evidence for honest code, not a proof against code written to deceive it. Nobody outside
+            the project has reviewed it or the page's side of the imports. Do not use them as your only barrier.
+          </li>
+          <li>
+            A package can still give wrong results, or send data to an address you allowed. The page runs it in a worker
+            and ends that after three seconds without an answer, or three seconds after the check-out.
+          </li>
+          <li>
+            Python packages have to be typed and use the part of Python that js2 compiles. Most of its standard modules
+            are missing, so
+            <code>import os</code>
+            is on the list but does not compile.
+          </li>
+          <li>
+            One module for each package is what this page builds. The command line puts all packages of a program into
+            one module, where the list applies but nothing holds each package to it.
+          </li>
+        </ul>
+        <p>
+          The packages are written for this page and are not on npm. The address they send to,
+          <code>stats.example</code>
+          , belongs to nobody. The
+          <a href="https://github.com/loopdive/js2/blob/main/docs/package-reach.md">guide to the list</a>
+          says what it covers. The
+          <a href="../module-sandbox/">module sandbox</a>
+          shows what walls between modules cost.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The page is
+        <code>website/demos/package-sandbox</code>
+        in the js2 repository.
+      </p>
+    </footer>
+
+    <script type="module" src="../../components/site-nav.js"></script>
+    <script type="module" src="./page.ts"></script>
+  </body>
+</html>

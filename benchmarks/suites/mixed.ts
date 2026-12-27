@@ -254,8 +254,8 @@ export function run(): number {
     iterations: 50,
     // 50³ multiply-accumulates.
     opsPerCall: 125000,
-    // (#9171) 0.30 ns is the fastest honest lane seen in CI, about one cycle; the time grows with N³.
-    minNsPerOp: 0.15,
+    // (#9171, #10089) 0.21 ns is the fastest honest lane seen in CI, the native program; the time grows with N³.
+    minNsPerOp: 0.1,
     source: `
 export function run(): number {
   const N = 50;
@@ -287,6 +287,8 @@ export function run(): number {
     iterations: 20,
     // One fill pass + one count pass over N = 100000.
     opsPerCall: 200000,
+    // (#10089) 0.70 ns is the fastest honest lane seen in CI, the native program; its time grows with N.
+    minNsPerOp: 0.15,
     source: `
 export function run(): number {
   const N = 100000;

@@ -5,6 +5,7 @@
  * block that completes normally leaves the value its `try` had.
  */
 import type { ParsedEvalScript } from "../../frontend/eval/script.js";
+import { unlabelled } from "../../shared/function-labels.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { ts } from "../../ts-api.js";
@@ -68,9 +69,7 @@ function recordCompletion(node: ts.Node, sourceFile: ts.SourceFile, edits: TextE
     edits.push({ pos: expression.end, end: node.end, text: "\n);" });
     return;
   }
-  let labelled = node;
-  while (ts.isLabeledStatement(labelled)) labelled = labelled.statement;
-  const stored = !ts.isLabeledStatement(node.parent) && neverEmpty(labelled as ts.Statement);
+  const stored = !ts.isLabeledStatement(node.parent) && neverEmpty(unlabelled(node as ts.Statement));
   if (stored) edits.push(insertion(node.getStart(sourceFile), `{ ${COMPLETION} = void 0; `));
   // A `catch` starts anew: the value its `try` had when it threw is gone.
   if (ts.isCatchClause(node)) edits.push(insertion(node.block.getStart(sourceFile) + 1, ` ${COMPLETION} = void 0; `));

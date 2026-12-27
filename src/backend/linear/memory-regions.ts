@@ -30,7 +30,7 @@
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
-import type { Collector, Variable as CollectedVariable } from "./collector.js";
+import type { Collector, CollectsAtEnd, Variable as CollectedVariable } from "./collector.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { FreeRecords } from "./free-records.js";
@@ -300,28 +300,34 @@ export class MemoryRegions {
     return [get(start), this.#leaveAll(), ...collect, ...this.#free.clear()];
   }
   /**
-   * (#10017) The `code` of a recursive function with results of these types. When it has allocated enough, all of that is
-   * collected. The local `start` is for its beginning. The rest is in a helper, because each local makes the stack of a
-   * recursive function run out earlier.
+   * (#10017, #10157) The `code` of a function with results of these types. When it has allocated enough, all of that is
+   * collected. The local `start` is for its beginning. Most calls end without a call of the helper, which has the rest,
+   * because each local makes the stack of a recursive function run out earlier.
    */
-  collectingAtEnd(code: readonly Instr[], start: number, types: readonly ValType[]): Instr[] {
-    return [this.#allocator.top, set(start), ...code, get(start), this.#endOfRecursion(types)];
+  collectingAtEnd(code: readonly Instr[], start: number, types: readonly ValType[], atEnd: CollectsAtEnd): Instr[] {
+    const results = types.map((type) => this.#types.carrier(type));
+    const typeIdx = this.#sink.signature({ kind: "func", params: results, results });
+    const collect = [get(start), this.#endOfFunction(types, results, atEnd)];
+    return [
+      ...[this.#allocator.top, set(start), ...code, ...this.#collector.isMuchAtEnd(start, atEnd)],
+      { op: "if", blockType: { kind: "type", typeIdx }, then: collect },
+    ];
   }
   /** `[results, start] -> [results]` */
-  #endOfRecursion(types: readonly ValType[]): Instr {
+  #endOfFunction(types: readonly ValType[], carriers: ValType[], atEnd: CollectsAtEnd): Instr {
     const results = types.map((type, index) => ({ type, read: get(index), write: set(index) }));
     const references = results.filter(({ type }) => this.#types.isReference(type));
     const start = types.length;
     const kinds = types.map(
-      (type) => (this.#types.isReference(type) ? "reference_" : "") + this.#types.carrier(type).kind,
+      (type, index) => (this.#types.isReference(type) ? "reference_" : "") + carriers[index]!.kind,
     );
-    const carriers = types.map((type) => this.#types.carrier(type));
     const body = (): Instr[] => [
-      ...this.#collector.isDueAtEnd(start),
-      when(this.#endingAll(start, this.#collector.atEnd(start, references))),
+      ...this.#collector.isDueAtEnd(start, this.newest(references), atEnd),
+      when(this.#endingAll(start, this.#collector.atEnd(start, references, atEnd))),
       ...results.map(({ read }) => read),
     ];
-    return call(this.#sink.helper(["__end_of_recursion", ...kinds].join("_"), [...carriers, I32], carriers, [], body));
+    const name = ["__end", atEnd.replaceAll(" ", "_"), ...kinds].join("_");
+    return call(this.#sink.helper(name, [...carriers, I32], carriers, [], body));
   }
   /**
    * `[patience] -> [limit, patience]`: the loop tries a region sooner than before. A collection comes in the place of one

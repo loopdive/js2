@@ -5,6 +5,7 @@
 // string literals. The selector and the builder read the same pair here.
 
 import { ts } from "../ts-api.js";
+import { hostRegExpPattern } from "./contracts/regexp-host-pattern.js";
 import { isUnshadowedLibBinding } from "./ambient-intrinsics.js";
 
 /** Split a RegExp literal's text (`/\d+/gi`) at its last `/` into pattern and flags. */
@@ -20,7 +21,7 @@ export function parseRegExpLiteralText(text: string): { pattern: string; flags: 
 export function isValidRegExpLiteral(text: string): boolean {
   const { pattern, flags } = parseRegExpLiteralText(text);
   try {
-    new RegExp(pattern, flags);
+    new RegExp(hostRegExpPattern(pattern, flags), flags);
     return true;
   } catch {
     return false;
@@ -30,8 +31,7 @@ export function isValidRegExpLiteral(text: string): boolean {
 /**
  * The (pattern, flags) of a static construction, or undefined. `new RegExp()`
  * is the empty pattern. The `RegExp` it names must be the built-in
- * (`isUnshadowedLibBinding`); the selector and the builder pass the same
- * module-binding resolver's `isLibOnlyBinding`.
+ * (`isUnshadowedLibBinding`), as the lane answers it (`regExpPairOf`).
  */
 export function staticRegExpPair(
   expr: ts.Expression,
