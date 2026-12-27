@@ -239,7 +239,7 @@ function valTypeName(type: ValType): string {
 }
 
 function importSignature(
-  mod: WasmModule,
+  mod: WasmModule<unknown>,
   importIndex: number,
 ): Pick<CapabilityImportRequirement, "params" | "results"> {
   const desc = mod.imports[importIndex]?.desc;
@@ -306,7 +306,7 @@ function importContractMatches(
  * never interpret missing registry evidence as permission.
  */
 export function isValidatedPlatformCapabilityImport(
-  mod: WasmModule,
+  mod: WasmModule<unknown>,
   importIndex: number,
   capabilityId: string,
   providerId: CapabilityProviderId,
@@ -348,7 +348,7 @@ export function isValidatedPlatformCapabilityImport(
  * authority: user source may declare an ambient function named `__date_now`.
  */
 export function hasCertifiedStandaloneClockCapabilityProvider(
-  mod: WasmModule,
+  mod: WasmModule<unknown>,
   compilerCertifiedDemand: boolean,
   environment: CompileEnvironment,
 ): boolean {
@@ -506,7 +506,7 @@ const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
 
 /** Build the explicit platform-capability requirement set for one module. */
 export function buildCapabilityRequirements(
-  mod: WasmModule,
+  mod: WasmModule<unknown>,
   inventory: readonly HostImportInventoryEntry[],
   environment?: CompileEnvironment,
 ): PlatformCapabilityRequirement[] {

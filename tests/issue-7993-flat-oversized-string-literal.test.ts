@@ -17,6 +17,7 @@ import type { Instr } from "../src/wasm/model/instructions.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, preparedOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const unit = (seed: number, i: number) => String.fromCharCode(32 + ((i * 7 + seed) % 90));
 const pattern = (seed: number, length: number) => Array.from({ length }, (_, i) => unit(seed, i)).join("");
@@ -90,7 +91,7 @@ it("builds each oversized literal once, however often it is evaluated", async ()
       deferTopLevelInit: true,
     });
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(emission.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(emission)!);
     const materializers = mod.functions.filter((fn) => fn.name.startsWith("__strlit_materialize_"));
     expect(materializers).toHaveLength(OVERSIZED);
     const hashes: number[] = [];

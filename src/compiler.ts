@@ -1350,7 +1350,7 @@ function finalizePipelineModule(
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
   let regExpModule: Uint8Array | undefined;
-  let encodingModule = mod;
+  let encodingModule: Parameters<typeof emitBinary>[0] = mod;
   let startedWhileCompiling = false;
   let emitOnLibrary: (() => Uint8Array) | undefined;
   try {

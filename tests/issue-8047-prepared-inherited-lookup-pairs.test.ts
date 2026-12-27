@@ -8,6 +8,7 @@ import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // Each mutation follows two successful scans of the same receiver. The word
 // method leaves pos unchanged, so all three calls can take the same route.
@@ -120,7 +121,7 @@ async function compileScanner() {
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     const binary = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(binary)).toEqual([]);
-    const mod = spy.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(spy);
     if (!mod) throw new Error("Missing Wasm emission");
     return { binary, mod };
   } finally {

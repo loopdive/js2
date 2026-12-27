@@ -11,6 +11,7 @@ import { walkChildren } from "../src/wasm/model/instruction-walk.js";
 import { STABLE_FUNC_BASE } from "../src/wasm/physical/function-handles.js";
 import { neutralModule } from "./helpers/neutral-programs.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const carrier: ValType = { kind: "anyref" };
 const double: ValType = { kind: "f64" };
@@ -122,7 +123,7 @@ it("preserves numeric carriers through aliases, loop backedges, calls and signed
     }
   }
   const result = await compileFixture(source, driver).finally(() => {
-    const mod = spy.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(spy);
     spy.mockRestore();
     const choose = mod?.functions.find((fn) => fn.name === "choose");
     if (choose) inspect(choose.body);

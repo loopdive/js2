@@ -18,6 +18,7 @@ import {
   reserveNativeStringFlattenResources,
   fillNativeStringFlattenResources,
 } from "../src/backend/wasmgc/resources/native-string-flatten.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 function resources(symbols: boolean, cached: boolean, nativeFirst: boolean) {
   return {
     anyStrTypeIdx: 10,
@@ -260,7 +261,7 @@ it("observes actual hash collisions and lookup crossing a deleted production tab
     nativeStrings: true,
   });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  const module = emission.mock.calls.at(-1)?.[0];
+  const module = lastEmitted(emission);
   if (!module) throw Error("missing actual compiler emission");
   emission.mockRestore();
   // The original artifact runs first. Diagnostic exports below only expose its

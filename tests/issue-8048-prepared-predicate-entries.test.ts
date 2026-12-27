@@ -10,6 +10,7 @@ import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const cases = [
   "private inputs and branch results",
@@ -165,7 +166,7 @@ it("keeps Boolean method bits private and resumes with the evaluated callee and 
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     const binary = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(binary)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing Wasm emission");
     const observed = observe(captured);
     for (const [i, name] of cases.entries()) {
@@ -257,7 +258,7 @@ it("keeps undefined exact in value calls while projecting a bit for mixed-return
     const { exports } = new WebAssembly.Instance(mod);
     (exports.__module_init as () => void)();
     expect((exports.test as () => number)()).toBe(42);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing Wasm emission");
     assertMixedProjection(captured);
   } finally {
@@ -300,7 +301,7 @@ it("forwards truth through guarded return wrappers and preserves arbitrary repla
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = emit.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(emit);
     if (!mod) throw new Error("Missing Wasm emission");
     const privateReturns = mod.functions.filter(({ name }) => name.endsWith("__truth_bits"));
     expect(privateReturns.length).toBeGreaterThanOrEqual(2);

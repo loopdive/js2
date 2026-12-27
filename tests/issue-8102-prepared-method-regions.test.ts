@@ -11,6 +11,7 @@ import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const skip = `methods.skip = function() {
   done: while (this.pos < this.input.length) {
@@ -113,7 +114,7 @@ async function compileScanner(program = subject) {
     const mod = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     for (const [i] of cases.entries()) run(mod, i);
-    return structuredClone(spy.mock.calls.at(-1)![0]);
+    return structuredClone(lastEmitted(spy)!);
   } finally {
     spy.mockRestore();
   }

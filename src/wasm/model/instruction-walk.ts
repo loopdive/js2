@@ -7,10 +7,10 @@
  * so callers don't each duplicate the recursion logic.
  */
 import type { CatchClause, Instr } from "./instructions.js";
-import type { NeutralInstr } from "./neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "./neutral-instructions.js";
 
-/** What a body is written in. Both have the same nesting. */
-export type AnyInstr = Instr | NeutralInstr;
+/** What a body is written in. All have the same nesting. */
+export type AnyInstr = Instr | NeutralInstr | LoweredInstr;
 
 /** The arrays a walk has seen. A `Set` where the walk ends with the call: a `WeakSet` costs the garbage collector more. */
 type VisitedArrays<I> = { has(instrs: readonly I[]): boolean; add(instrs: readonly I[]): unknown };
@@ -149,9 +149,26 @@ export function withBody<F extends { body: AnyInstr[] }>(fn: F, next: F["body"])
   return body === fn.body ? fn : { ...fn, body };
 }
 
+/** Whether instructions of this kind hold nested lists. Most do not, and a pass asks for each of them. */
+export function nests({ op }: AnyInstr): boolean {
+  switch (op) {
+    case "block":
+    case "loop":
+    case "if":
+    case "try":
+    case "try_table":
+    case "sequence.scan":
+      return true;
+    default:
+      op satisfies LeafInstr["op"];
+      return false;
+  }
+}
+
 /** Map the immediate instruction buffers without changing the producer. An instruction whose buffers stay is itself.
  * `rewrite` must give back finished buffers: a pass that fills them later needs `replaceChildren`. */
 export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instructions: I[]) => I[]): I {
+  if (!nests(op)) return op;
   let kept = true;
   const next = replaceChildren(op, (body) => {
     const mapped = keptList(body, rewrite(body));

@@ -8,6 +8,7 @@ import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -69,7 +70,7 @@ it("compares signed i31 properties directly and preserves coercions and exceptio
     expect(WebAssembly.Module.imports(wasm)).toEqual([]);
     (new WebAssembly.Instance(wasm).exports.__module_init as () => void)();
 
-    const mod = structuredClone(emission.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(emission)!);
     const guard = conversion(mod, "atLeast");
     expect(guard.then.slice(-3)).toMatchObject([
       { op: "i31.get_s" },

@@ -15,6 +15,7 @@ import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // 576 distinct terminal rows in a 512-entry table. Computed keys would exercise
 // the dynamic fallback instead of putting any pressure on the transition cache.
@@ -218,7 +219,7 @@ it("shares ordered literal keys without conflating values, colliding spellings o
     expect(WebAssembly.Module.imports(wasm)).toEqual([]);
     const instance = new WebAssembly.Instance(wasm);
     (instance.exports.__module_init as () => void)();
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     checkSharing(structuredClone(captured));
   } finally {

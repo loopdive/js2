@@ -20,6 +20,7 @@ import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integratio
 import { forEachInstrDeep, irVal, type IrInstr } from "../src/ir/nodes.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const vectorLayout = planLinearVectorLayout(irVal({ kind: "f64" }));
 const B = vectorLayout.elementsOffset;
@@ -373,7 +374,7 @@ describe("#6896 actual source-IR normal allocation control", () => {
     const emission = vi.spyOn(binaryEmitter, "emitBinary");
     const result = await compile(parentSource, sourceOptions);
     const report = getLastLinearIrReport();
-    const mod = emission.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(emission);
     const emitted = emission.mock.results.at(-1);
     const emittedSha256 = emitted?.type === "return" ? sha256(emitted.value) : null;
     emission.mockRestore();

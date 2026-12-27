@@ -24,11 +24,11 @@ interface Reference {
 export class ConstantObjects {
   readonly globals: GlobalDef[] = [];
   readonly #heap: StartedHeap;
-  readonly #program: readonly GlobalDef[];
+  readonly #program: readonly GlobalDef<unknown>[];
   readonly #types: ObjectTypes;
   readonly #references = new Map<number, Reference>();
 
-  constructor(heap: StartedHeap, program: readonly GlobalDef[], types: ObjectTypes) {
+  constructor(heap: StartedHeap, program: readonly GlobalDef<unknown>[], types: ObjectTypes) {
     this.#heap = heap;
     this.#program = program;
     this.#types = types;

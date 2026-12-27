@@ -7,6 +7,7 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/obj
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const mutations = [
   "",
@@ -83,7 +84,7 @@ it("combines the own copy and pair only across a benign false field, preserving 
   try {
     const result = await compileFixture(program + checks.join("\n"), driver);
     if (!result.success) throw new Error(JSON.stringify(result.errors));
-    const mod = structuredClone(spy.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(spy)!);
     const fn = mod.functions.find((fn) => fn.locals.some((local) => local.name === "storeCursor"));
     if (!fn) throw new Error("Missing guarded store region");
     const descriptor = fn.locals.find((local) => local.name === "storeCell")?.type;

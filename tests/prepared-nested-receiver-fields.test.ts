@@ -9,6 +9,7 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -91,7 +92,7 @@ it("retains live nested own data across rehash and resumes at the leaf on mutati
     expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(emission.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(emission)!);
     const hits = counter(mod, "hits"),
       misses = counter(mod, "misses");
     const readers = mod.functions.filter(
