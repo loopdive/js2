@@ -118,6 +118,15 @@ t(() => [a.sort(), a.name, a.concat([5]).length, JSON.stringify(a), String(a), a
 t(() => { var s = ""; for (var x of a) s += x; for (var k in a) s += k; var [p, q] = a; return s + p + q; });
 t(() => [Array.isArray(a), Array.from(a).length, a.call === Function.prototype.call, a.hasOwnProperty(0)]);`));
 
+  it("the methods of other objects with internal slots compile beside such a change", () =>
+    holds(`
+var bytes = new Uint8Array(3), o = {};
+Object.setPrototypeOf(o, new Proxy({}, {}));
+var read = bytes.setFromBase64("AQID").read;
+if (read !== 4 || bytes.join() !== "1,2,3") throw bytes.join();
+try { bytes.setFromBase64.call(o, "AQID"); } catch (e) { if (e instanceof TypeError) o = null; }
+if (o) throw "accepted";`));
+
   it("a var of a block is the global object's property", () =>
     agrees(`
 var o = this, write = function (v) { o.result = v; };

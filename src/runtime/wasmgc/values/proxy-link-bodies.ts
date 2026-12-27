@@ -11,7 +11,7 @@
  */
 import type { BlockType, FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { BRAND_NUMBER_BITS, REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
+import { BRAND_NUMBER_BITS, BRANDS_BELOW_PROXY, REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
@@ -167,9 +167,6 @@ export interface SlottedTypes {
   readonly promises: readonly number[];
 }
 
-/** The numbered brands that a value of the proxy kind may have: only `requireBrand`, which finds them on it, reads their slots. */
-const COLLECTIONS = [REALM_BRAND.Map, REALM_BRAND.Set, REALM_BRAND.WeakMap, REALM_BRAND.WeakSet];
-
 /**
  * An i32: whether the ordinary object that `object` pushes has internal slots: a brand but the array's, the arguments
  * object's and the keyed collections', one of the types `slotted`, or a mark of the realm's own objects. The sites that
@@ -187,7 +184,7 @@ const hasSlots = (
   return [
     ...brandNumber(flags),
     { op: "i32.eqz" },
-    ...COLLECTIONS.flatMap((brand): NeutralInstr[] => [...testBrand(flags, brand), { op: "i32.or" }]),
+    ...BRANDS_BELOW_PROXY.flatMap((brand): NeutralInstr[] => [...testBrand(flags, brand), { op: "i32.or" }]),
     { op: "i32.eqz" },
     ...flags,
     { op: "i32.const", value: ~(bits | BRAND_NUMBER_BITS) },

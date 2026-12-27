@@ -72,6 +72,10 @@ double branches of `proxyTag` go away.
   this change is built on.
 - 202 files of test262 outside of staging name `setPrototypeOf` or `__proto__`: 195 pass, 1 is skipped as negative, 6
   fail: 4 of ShadowRealm and 2 with a proxy above a TypedArray (issue 9757), which fail on main too.
+- The merge queue found one fault of the first version (2026-12-27): `requireBrand` asked a value of the proxy kind for every
+  brand and so wrote each method's body twice, which `Uint8Array.prototype.setFromBase64` does not allow; the library of
+  Temporal and Intl did not compile. It asks only for the brands that such a value can have (`BRANDS_BELOW_PROXY`, which
+  the runtime reads too), so the other methods are as small as before.
 - What still stops: a Date, Error, RegExp, Promise, buffer or TypedArray below a proxy; a
   function below a proxy in a map of property descriptors; `new` of a class whose collection parent was reached through
   a proxy; a collection below a proxy that gets an ordinary prototype back; the global object of another realm below a proxy; a

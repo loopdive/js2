@@ -10,7 +10,7 @@
  * then answers ToString of that primitive. A call tests them in turn ({@link builtinMethodChain}), so an override of
  * any of them is a source function the dispatcher calls.
  */
-import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
+import { BRANDS_BELOW_PROXY, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
@@ -234,7 +234,8 @@ export function requireBrand(
     result,
     (kind, r) => {
       if (isOrdinaryObject(kind)) return branded(b, value, brand, whole, mismatch)(r);
-      return (kind === "proxy" ? brandedRecord(b, value, brand, whole, mismatch) : mismatch)(r);
+      const mayBrand = kind === "proxy" && BRANDS_BELOW_PROXY.includes(brand);
+      return (mayBrand ? brandedRecord(b, value, brand, whole, mismatch) : mismatch)(r);
     },
     kinds,
     CARRIER,
