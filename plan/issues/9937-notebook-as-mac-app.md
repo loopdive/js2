@@ -33,5 +33,6 @@ Acceptance: the app trains on the graphics processor of a Mac, draws while it do
   60 kB of them the program, and trains the 1,251 parameters on WebGPU. Up to step 500 it prints the losses of PyTorch.
 - That run finished with a loss of 0.0013 and 100 % of the points right. It stood still for most of an hour after step
   500 while the screen was locked; WebKit probably pauses the page of a window that nobody sees, which is not proven.
-- Open: the time of a training in a visible window. The 3,314.7 s of that run include the pause.
+- A second run on the same Mac, in a visible window, took 2.0 s for all 600 steps, drawing included, with the same
+  final loss. The 3,314.7 s that the first run showed include the pause.
 - The app's page in Chromium trains to the end: 27.4 s on a software driver of WebGPU, 8.3 to 9.4 s on the processor.
