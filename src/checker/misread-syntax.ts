@@ -118,7 +118,7 @@ function misread(source: ts.SourceFile): StandIn | undefined {
   return name === undefined ? undefined : nameAt(name, "let");
 }
 
-const parseDiagnosticsOf = (source: ts.SourceFile): readonly ts.Diagnostic[] =>
+export const parseDiagnosticsOf = (source: ts.SourceFile): readonly ts.Diagnostic[] =>
   (source as { readonly parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
 
 /** Where the first misread `in` starts. */

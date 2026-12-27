@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Follows the directives of a C program: the tokens that are left are those that the parser reads. */
-import { constantOf } from "./constants.js";
+import { constantOf, nonzero } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { parseExpression } from "./expression-parser.js";
 import { Macros, macroOf } from "./macros.js";
@@ -158,7 +158,7 @@ class Preprocessor {
     const numbers = this.macros.replaced(asked).map((token) => (token.kind === "name" ? number(token, false) : token));
     const value = constantOf(WIDENED.expression(parseExpression(numbers, directive)));
     if (!value) refuse(`#${directive.text} needs a constant`, directive);
-    return Boolean(value.value);
+    return nonzero(value.value);
   }
 }
 

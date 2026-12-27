@@ -35,6 +35,27 @@ export function printedText(exports: Exports | undefined, from = 0): string {
   return textOf(unitAt, length, from);
 }
 
+/**
+ * Ends the output of a program that an exception ended and whose host cannot read thrown values. Before it stands the
+ * text of what was raised, behind it the length of that text.
+ */
+export const RAISED_MARK = "\0";
+
+export interface ReportedText {
+  readonly output: string;
+  /** What ended the program, as the last line of Python's own report. */
+  readonly error: string;
+}
+
+/** What a printed text says of the exception that ended the program, if it says anything. */
+export function reportedText(text: string): ReportedText | undefined {
+  const end = text.lastIndexOf(RAISED_MARK);
+  const length = text.slice(end + RAISED_MARK.length);
+  if (end < 0 || !/^\d+$/.test(length)) return undefined;
+  const start = end - Number(length);
+  return { output: text.slice(0, start), error: text.slice(start, end) };
+}
+
 /** The thrown value as the module's own `String(x)` spells it; null: the module cannot, or the text is empty. */
 export function thrownText(exports: Exports | undefined, payload: unknown): string | null {
   const prepare = numberFunction(exports, "__exn_render_prepare");

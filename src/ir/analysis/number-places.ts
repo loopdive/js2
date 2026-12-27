@@ -15,7 +15,7 @@ import { functionsWithKnownCallers, ofCallee } from "./known-callers.js";
 export type PlaceKey = string;
 
 /** The functions whose callers are all known. */
-export type KnownFunctions = ReadonlyMap<IrUnitId, IrFunction>;
+export type KnownFunctions = ReadonlyMap<IrUnitId, Pick<IrFunction, "unitId">>;
 
 export const parameterPlace = (unitId: IrUnitId, index: number): PlaceKey => `parameter|${unitId}|${index}`;
 export const resultPlace = (unitId: IrUnitId): PlaceKey => `result|${unitId}`;

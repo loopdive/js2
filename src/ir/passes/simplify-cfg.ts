@@ -22,7 +22,7 @@
 import { edgesInto } from "../analysis/dominance.js";
 import type { IrFunction } from "../nodes.js";
 import { join, keepBlocks } from "../packed/edits.js";
-import { onPacked } from "../packed/on-packed.js";
+import { onPacked } from "../packed/reading.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 
 /** `fn` with two trivially linked blocks as one. The same reference when there are none. */
@@ -49,20 +49,22 @@ export const simplifyCFG = (fn: IrFunction): IrFunction => onPacked(fn, joinBloc
  * allocation registry nothing (#1586).
  */
 export function joinBlocks(packed: PackedFunction): boolean {
-  const { blocks } = packed;
-  const predecessors = edgesInto(blocks.map(({ targets }) => targets));
-  for (const [place, block] of blocks.entries()) {
-    const [targetPlace] = block.targets;
-    if (block.terminator.kind !== "br" || targetPlace === undefined || targetPlace === place || targetPlace === 0)
-      continue;
-    const target = blocks[targetPlace];
-    if (!target || predecessors[targetPlace] !== 1) continue;
-    if (target.source.blockArgs.length > 0 || block.useCount > 0) continue;
-    block.first = join(packed, block.first, target.first);
-    const { terminator, uses, useCount, targets } = target;
-    Object.assign(block, { terminator, uses, useCount, targets });
+  const predecessors = edgesInto(packed.successors());
+  for (let block = 0; block < packed.blockCount; block++) {
+    const target = packed.targetsOf(block)[0];
+    if (packed.terminators[block]!.kind !== "br" || !target || target === block || predecessors[target] !== 1) continue;
+    if (packed.blockSources[target]!.blockArgs.length > 0 || packed.blockUseCount[block]! > 0) continue;
+    packed.blockFirst[block] = join(packed, packed.blockFirst[block]!, packed.blockFirst[target]!);
+    endAs(packed, block, target);
     keepBlocks(packed, (other) => other !== target);
     return true;
   }
   return false;
+}
+
+/** `block` goes on as `other` does. */
+function endAs(packed: PackedFunction, block: number, other: number): void {
+  for (const column of [packed.blockUses, packed.blockUseCount, packed.blockTargets, packed.blockTargetCount])
+    column[block] = column[other]!;
+  packed.terminators[block] = packed.terminators[other]!;
 }

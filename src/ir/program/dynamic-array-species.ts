@@ -11,7 +11,7 @@ import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructShared, constructSpecies, liveProxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readProxySpecies, readsSpecies } from "./dynamic-symbol.js";
+import { mayDefineUnder, readProxySpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
 import { crossesRealms, objectKinds, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
@@ -139,8 +139,8 @@ export function arraySpeciesCreate(
     const bySpecies = readProxySpecies(b, instr, ctor, ordinary, (species) =>
       whereArrayElse(species, ordinary, bySpeciesConstructor(species)),
     );
-    // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
-    const own = b.admitted.includes("symbol") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
+    // (#8108, #9842) %Array%'s getter answers %Array% unless the program, which then reaches its key, redefined it.
+    const own = mayDefineUnder(b, "species") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
     // (#8781) Step 5.c: another realm's %Array% is no species constructor.
     return crossesRealms(b.program) ? whereArrayElse(ctor, own, whereRealmArray(b, instr, ctor, ordinary, own)) : own;
   };

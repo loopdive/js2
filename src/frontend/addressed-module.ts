@@ -8,11 +8,13 @@ import { AllocSiteRegistry } from "../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../ir/builder.js";
 import { irUnitFuncRef } from "../ir/core/callable-bindings.js";
 import type { NumberKind } from "../ir/core/machine-operators.js";
+import type { IrValueId } from "../ir/core/nodes.js";
 import type { IrFuncRef, IrGlobalRef } from "../ir/core/value-references.js";
 import type { TypedIrProgramGlobal } from "../ir/program/input-contracts.js";
+import type { HostStub } from "../shared/contracts/host-stub.js";
 import { createIrSourceId } from "../shared/contracts/identity-values.js";
 import type { IrSourceId, IrUnitId } from "../shared/contracts/ir-identity.js";
-import { I32, irTypeOf } from "./machine-code.js";
+import { I32, irTypeOf, isFloat, MachineCode } from "./machine-code.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "./program-input.js";
 
 /** The stack lies below the data and grows down, so that one that is too deep leaves the memory. */
@@ -28,12 +30,6 @@ export interface DataSegment {
 export interface Signature {
   readonly parameters: readonly NumberKind[];
   readonly result: NumberKind | undefined;
-}
-
-export interface HostStub {
-  /** The name of the function in the module, and that of the host's. */
-  readonly name: string;
-  readonly host: string;
 }
 
 interface NewFunction {
@@ -145,18 +141,26 @@ export abstract class AddressedModule {
    * anything from: raw instructions are not looked at, and the result is read from a variable.
    */
   protected placeHost(
-    host: string,
-    name: string,
+    { host, name, from }: HostStub,
     { parameters, result }: Signature,
     position: ProgramFunction["position"],
   ): IrFuncRef {
-    this.hosts.push({ name, host });
+    this.hosts.push({ name, host, from });
     return this.placeFunction({ name, position, result }, (builder) => {
       parameters.forEach((kind, index) => builder.addParam(`arg${index}`, irTypeOf(kind)));
       builder.openBlock();
       builder.emitRawWasm([{ op: "nop" }], 0);
-      const values = result ? [builder.emitGlobalGet(this.stackPointer, I32)] : [];
+      const values = result
+        ? [anyNumber(new MachineCode(builder), builder.emitGlobalGet(this.stackPointer, I32), result)]
+        : [];
       builder.terminate({ kind: "return", values });
     });
   }
+}
+
+/** The bits of `word` as a number of that kind: about a float converted from it, one could learn that it is whole. */
+function anyNumber(code: MachineCode, word: IrValueId, kind: NumberKind): IrValueId {
+  if (!isFloat(kind)) return code.changedKind(word, "i32", kind, true);
+  const bits = code.changedKind(word, "i32", "i64", true);
+  return code.changedKind(code.unary("f64.reinterpret_i64", bits, "f64"), "f64", kind, true);
 }

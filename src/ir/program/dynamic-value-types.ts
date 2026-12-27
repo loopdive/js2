@@ -5,7 +5,7 @@
  * them (`dynamic-value-chains.ts` re-exports the carrier, its coercion and the Boolean).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { irBoolean, irString, type IrType } from "../core/types.js";
 
 export { statementIf } from "../core/statements.js";
 
@@ -35,10 +35,10 @@ export const nullConst = (result: IrValueId): IrInstr => ({
 });
 
 /** The native string. */
-export const STRING: IrType = Object.freeze({ kind: "string" });
+export const STRING = irString;
 
 /** The Boolean the realm's tests and `delete` answer (the chains' `TEST_RESULT` is unbranded). */
-export const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+export const BOOLEAN = irBoolean;
 
 /** The constant Boolean `value` into `result`. */
 export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
@@ -50,10 +50,10 @@ export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
 
 /**
  * (#7732) A Boolean of two f64s (`f64.eq`, `f64.ne`, `f64.ge`, `f64.le`, `f64.lt`), two Booleans (`i32.and`, `i32.or`)
- * or (#8109) two i32 codes (`i32.eq`) into `result`.
+ * or (#8109) two i32s (`i32.eq`, `i32.ge_s`) into `result`.
  */
 export const booleanOf = (
-  op: "f64.eq" | "f64.ne" | "f64.ge" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq",
+  op: "f64.eq" | "f64.ne" | "f64.ge" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq" | "i32.ge_s",
   lhs: IrValueId,
   rhs: IrValueId,
   result: IrValueId,

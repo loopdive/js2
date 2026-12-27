@@ -158,22 +158,34 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 
 ## Architecture Principles
 
-- **One native semantic core (#6708)** — every environment compiles with the same Wasm-native semantic core (`semanticProviders: "native-first"`, the default since S6). A JS environment adds only the value adapter (boundary wrappers), explicit platform capabilities, and named opt-in accelerators (`wasm:js-string`, host RegExp/Date/Intl — #6978). No new feature may depend on a host semantic import. The S6 `host-assisted` rollback is gone (#6979 S7-a): `semanticProviders: "host-assisted"`/`"auto"` and `nativeStrings: false` on the JS target are compile errors.
-- There is **no JS-host mode** any more, only environments: standalone/WASI (pure Wasm) and a JavaScript environment (same core + value adapter + capabilities + accelerators). The separate JS-host test262 lane was retired on 2026-10-12; its frozen snapshot is published by `scripts/preserve-frozen-host-baseline.mjs` and drawn as a background series on the conformance trend graph (#6979 S7-e). The accelerators are what remains of the old dual backends (#679 strings, #682 RegExp).
-- **Two orthogonal axes in codegen** (see #1527):
-  - **Backend lowering**: `src/codegen/` (WasmGC) vs `src/codegen-linear/` (linear memory). These are **alternatives, not one superseding the other** — the choice depends on target (browser/WasmGC vs WASI/linear) and tradeoffs. Both stay.
-  - **Front-end**: direct AST→Wasm (legacy, accumulated hacks) vs IR (`src/ir/`, typed representation). IR **replaces the hacks**; it does **not** compete with the backend choice. IR adopts AST node kinds step by step, only for parts that do not yet need to decide between linear and WasmGC lowering. IR-path failures currently demote to a warning channel (#2855 phases this fallback out).
-  - Full discussion: [docs/architecture/codegen-axes.md](docs/architecture/codegen-axes.md). Per-AST-kind adoption status: [plan/log/ir-adoption.md](plan/log/ir-adoption.md).
+- **One native semantic core (#6708).** No new feature may depend on a host
+  semantic import. The former JS environment and its host accelerators live
+  on the `js-host-mode` branch. A JavaScript caller of a current standalone
+  module can still use a generated value bridge and supply explicit capabilities.
+- **Compiler path and backend are separate choices.** The default compiler
+  prepares a typed IR program. Both WasmGC and linear memory consume it.
+  `--target wasi` selects WasmGC with WASI Preview 1. See the [compiler
+  tour](compiler.md#output-and-execution) and [codegen axes](architecture/codegen-axes.md).
+- **New language work belongs in IR or the shared runtime.** The [direct
+  path is frozen](../plan/method/ir-only-development-freeze.md). Its
+  [per-kind adoption log](../plan/log/ir-adoption.md) describes the historical
+  path. A failure on the default IR path does not automatically retry with
+  the direct compiler.
 
 ## Project Structure
 
-- Codegen: `src/codegen/expressions.ts`, `src/codegen/index.ts`, `src/codegen/statements.ts`, `src/codegen/type-coercion.ts`, `src/codegen/peephole.ts`
+- Follow [one compile](compiler.md#follow-one-compile) from
+  `src/ir-option/compile.ts` through `src/compiler/ir-program-driver.ts`
+  to `src/compiler/prepared-lowering.ts`. The legacy driver uses `src/codegen/index.ts`.
 - WIT generator: `src/wit-generator.ts` (TypeScript → WIT interface generation)
 - Optimizer: `src/optimize.ts` (Binaryen wasm-opt integration), `src/wasm-opt-path.ts` (which executable)
 - Tests: `tests/equivalence/` (main suite, a directory — gated by `scripts/equivalence-gate.mjs`), `tests/test262.test.ts` (conformance dashboard, non-failing)
 - Test262 runner: `tests/test262-runner.ts` — TEST_CATEGORIES list
-- Test262 runner (preferred): `pnpm run test:262` — vitest-based, auto-worktree, disk cache, default 3 forks. Use `TEST262_WORKERS=5` for solo runs (no dev agents).
-- Test262 runner history: `runs/index.json` is appended by the vitest runner after each run. `website/public/benchmarks/results/report.html` reads this for the trend graph.
+- To exercise the standalone IR path, set `TEST262_COMPILER_PATH=ir`
+  and `TEST262_TARGET=standalone` for `pnpm run test:262`. Check the
+  [runner](../scripts/run-test262-vitest.sh) log for the source tree used.
+  A dirty checkout or failed worktree creation can select the current tree.
+  See [Test262](../CONTRIBUTING.md#test262) and [result provenance](../STATUS.md#how-to-read-the-results).
 - Backlog: `plan/issues/backlog/backlog.md`
 - Sprints (rolling budget-window model, #2751): live work is tagged `sprint: current` and forms one long, priority-ordered, over-provisioned TaskList (auto-synced by `scripts/sync-current-tasklist.mjs`). A numbered `plan/issues/sprints/{N}.md` is the **frozen retrospective record** written by `scripts/freeze-sprint.mjs` at token-budget rollover (≥99% spent or ≤1h left): done `current` issues are re-tagged `sprint: {N}`, not-done ones roll forward as `current`. See `plan/issues/SCHEMA.md` and #2751.
 - Issues: **flat** at `plan/issues/<id>-<slug>.md` (#1616). The on-disk
@@ -621,7 +633,7 @@ the implementation itself is done by an Opus subagent working from that plan.**
 Fable writes plans (measurements, exact functions/files, order-preservation
 constraints, acceptance criteria); Opus implements and validates against them.
 
-See [plan/method/team-setup.md](plan/method/team-setup.md) for full team config, roles, memory budget, communication protocol, and merge lessons. Agent preferences and rules are in `.claude/memory/` (MEMORY.md index).
+See [plan/method/team-setup.md](../plan/method/team-setup.md) for full team config, roles, memory budget, communication protocol, and merge lessons. Agent preferences and rules are in `.claude/memory/` (MEMORY.md index).
 
 **Checklists** (read at the right moment, not at spawn time):
 
@@ -783,7 +795,7 @@ Sprint planning is a collaborative process, not a solo tech lead activity:
 
 ### Agent work dispatch
 
-- **Two lanes run concurrently — partition the queue + gate every dispatch ([plan/method/lane-partition.md](plan/method/lane-partition.md)).** The queue is split by goal (Lane A = lead/opus: runtime-eval, error-model, dogfood, core-semantics, **all CI/infra/pipeline**; Lane B = fable/porffor: backend-agnostic-ir, ir-full-coverage, Porffor #3288, value-rep, standalone-gap #2860; broad goals = claim-first-wins). **Before dispatching ANY agent on #N, run `node scripts/pre-dispatch-gate.mjs <N>`** (exit 0 clear / 1 STOP / 2 caution). It checks merged-ness from the issue FILE on main, open PRs, the `origin/issue-assignments` claim ref, issues that CITE #N, and — the check the hand-run version lacked — **issues that share #N's distinctive title terms**, plus those issues' own claims. Any BLOCKER ⇒ adopt/close/route, do NOT start a parallel impl.
+- **Two lanes run concurrently — partition the queue + gate every dispatch ([plan/method/lane-partition.md](../plan/method/lane-partition.md)).** The queue is split by goal (Lane A = lead/opus: runtime-eval, error-model, dogfood, core-semantics, **all CI/infra/pipeline**; Lane B = fable/porffor: backend-agnostic-ir, ir-full-coverage, Porffor #3288, value-rep, standalone-gap #2860; broad goals = claim-first-wins). **Before dispatching ANY agent on #N, run `node scripts/pre-dispatch-gate.mjs <N>`** (exit 0 clear / 1 STOP / 2 caution). It checks merged-ness from the issue FILE on main, open PRs, the `origin/issue-assignments` claim ref, issues that CITE #N, and — the check the hand-run version lacked — **issues that share #N's distinctive title terms**, plus those issues' own claims. Any BLOCKER ⇒ adopt/close/route, do NOT start a parallel impl.
   - **Do NOT rely on `git log --grep="#N"` alone.** PR numbers and issue ids share ONE sequence, so it matches `Merge pull request #N` and reads as "already merged" when it is not (hit 2026-07-25 on #3571).
   - **It caught nothing that day because the old gate could not.** All three hand checks PASSED for #3571 while #3603's S1 slice was the same work, actively claimed by another lane — overlap by _idiom_, not by id, with neither issue citing the other.
   - **REMAINING BLIND SPOT the script cannot close:** a lane that has started but not yet claimed or pushed leaves no trace in main, open PRs, or the claim ref. **Claim at DISPATCH time** (`claim-issue.mjs <id> <agent> --branch <b>`), not at first push, or the next dispatcher is unprotected. `claim-issue.mjs` exit 0 is advisory (shared slug). Where the environment pushes to a personal fork, push there so GitHub rejects dup PRs. This is the fix for the 2026-07-17 duplication (#3310/#3311/#3341/#3308 re-implemented by both lanes).
@@ -929,7 +941,7 @@ instead of opening another**. Only open a new docs PR when none is open.
   or scan open PR titles for a docs prefix. If you cannot reach `gh`, ask the
   tech lead rather than opening a speculative second PR.
 
-**Authoritative ruleset**: see [`docs/ci-policy.md`](docs/ci-policy.md) for
+**Authoritative ruleset**: see [`docs/ci-policy.md`](ci-policy.md) for
 the required-checks list, reviewer rules, force-push policy, linear-history
 mode, and the admin script (`scripts/enable-branch-protection.sh`) that
 applies them. Required checks today are **six** (`docs/ci-policy.md` §7):

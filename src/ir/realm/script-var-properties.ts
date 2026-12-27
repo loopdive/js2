@@ -4,6 +4,7 @@ import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
+import { isDeclaredGlobally } from "../../shared/script-global-names.js";
 import {
   directlyWrittenIdentifier,
   identifierValueSymbol,
@@ -240,6 +241,7 @@ export function scriptVarProperties({
       for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {
         if (!("name" in entry)) continue;
         const { name, declaration } = entry;
+        if (!isDeclaredGlobally(script, name.text)) continue;
         const symbol = identifierValueSymbol(checker, name);
         if (
           libraryNames.includes(name.text) &&

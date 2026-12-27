@@ -16,6 +16,7 @@ import {
 } from "../../../shared/binding-writes.js";
 import { sourceRunsDynamicCode } from "../../../shared/intrinsic-prototype-writes.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
+import { isDeclaredGlobally } from "../../../shared/script-global-names.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
@@ -168,8 +169,10 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
     hasDynamicScope(source) || (isScript && !isAudit && sourceRunsDynamicCode(source)) || index.readsCaller;
 
   /** (#9045) Whether it is a `var` or a function at the top of a script, which the global object has as a property. */
-  const isGlobalProperty = (declaration: ts.Declaration): boolean =>
-    isScript && varScopeOf(declaration, isScript) === source;
+  const isGlobalProperty = (declaration: ts.NamedDeclaration): boolean =>
+    isScript &&
+    varScopeOf(declaration, isScript) === source &&
+    isDeclaredGlobally(source, (declaration.name as ts.Identifier).text);
 
   /** Why code that does not spell the name may read or write it, if it may. */
   const hiddenName = (declaration: ts.NamedDeclaration): string | undefined => {
