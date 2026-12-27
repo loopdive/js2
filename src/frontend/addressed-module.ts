@@ -20,6 +20,8 @@ import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } f
 export const STACK_SIZE = 8 << 20;
 /** The stack pointer is a multiple of it. */
 export const STACK_ALIGNMENT = 16;
+/** The variable that holds it. A program without a frame in the memory has none. */
+export const STACK_POINTER = "stack pointer";
 
 export interface DataSegment {
   readonly offset: number;
@@ -72,7 +74,7 @@ export abstract class AddressedModule {
 
   constructor(private readonly home: ModuleHome) {
     const { sourceId, start } = home;
-    this.stackPointer = irModuleGlobalRef(sourceId, 0, "stack pointer");
+    this.stackPointer = irModuleGlobalRef(sourceId, 0, STACK_POINTER);
     this.globals = [
       {
         binding: { globalRef: this.stackPointer, tdzGlobalRef: null, type: I32 },

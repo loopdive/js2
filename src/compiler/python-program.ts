@@ -4,10 +4,12 @@
  * programs. The module exports the program's functions of numbers. `src/runtime/python-run.ts` starts one as its host.
  */
 import { emitBinary } from "../emit/binary.js";
+import { STACK_POINTER, STACK_SIZE } from "../frontend/addressed-module.js";
 import type { FindModule, SourceFile } from "../frontend/python/staged/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
 import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
+import { joinFunctions, withCode } from "../runtime/platform/compiled-functions.js";
 import { connectHosts, openModule } from "../runtime/platform/host-functions.js";
 export { outcomeOf, type PythonOutcome, type PythonRun, runPython } from "../runtime/python-run.js";
 import { compileSourceProgram, type SourceBackend } from "./source-program.js";
@@ -28,12 +30,14 @@ export function compilePython(source: string, { backend, fileName = "main.py" }:
  * it finds one at `torch.accelerator`, and if it uses that, it runs on a host with one only.
  */
 export function compileEvaluatedPython(main: SourceFile, find: FindModule, accelerator?: Accelerator): Uint8Array {
-  const { input, hosts, segments, memorySize } = evaluatedProgram(main, find, accelerator);
+  const { input, hosts, compiled, compiledStubs, segments, memorySize } = evaluatedProgram(main, find, accelerator);
   const module = openModule(compileSourceProgram(input, main.name, "wasmgc", memorySize));
   module.dataSegments = [...module.dataSegments, ...segments];
   if (hosts.length) {
     connectHosts(module, hosts);
     module.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
   }
-  return emitBinary(module);
+  if (!compiledStubs.length) return emitBinary(module);
+  const codes = joinFunctions(module, compiled, compiledStubs, { pointer: STACK_POINTER, size: STACK_SIZE });
+  return withCode(emitBinary(module), codes);
 }

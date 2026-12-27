@@ -63,53 +63,22 @@ void kernel_lower_triangle(float *at, int rows, int columns) {
     for (int column = row + 1; column < columns; column++) at[row * columns + column] = 0;
 }
 
-/*
- * The rows of b are the columns of the usual matrix product. Four sums at a time, because the processor can add to
- * others while it waits for the first.
- */
-static void rows_by_rows(float *to, const float *a, const float *b, int rows, int inner, int columns) {
-  for (int row = 0; row < rows; row++, a += inner, to += columns) {
-    const float *right = b;
-    int column = 0;
-    for (; column + 4 <= columns; column += 4, right += 4 * inner) {
-      const float *second = right + inner, *third = second + inner, *fourth = third + inner;
-      float w = 0, x = 0, y = 0, z = 0;
-      for (int i = 0; i < inner; i++) {
-        float left = a[i];
-        w += left * right[i];
-        x += left * second[i];
-        y += left * third[i];
-        z += left * fourth[i];
-      }
-      to[column] = w;
-      to[column + 1] = x;
-      to[column + 2] = y;
-      to[column + 3] = z;
-    }
-    for (; column < columns; column++, right += inner) {
-      float sum = 0;
-      for (int i = 0; i < inner; i++) sum += a[i] * right[i];
-      to[column] = sum;
-    }
-  }
-}
+/* PyTorch's own kernels, which clang has compiled (generated/pytorch-kernels.ts). */
+void __pytorch_multiply(float *to, const float *a, const float *b, int rows, int inner, int columns, int by_rows);
+void __pytorch_softmax(float *to, const float *x, int rows, int n);
+void __pytorch_gelu(float *to, const float *x, int count);
+void __pytorch_gelu_tanh(float *to, const float *x, int count);
+void __pytorch_layer_norm(float *to, const float *x, const float *scale, const float *offset, int rows, int n, float epsilon);
+
 void kernel_matmul(float *to, const float *a, const float *b, int rows, int inner, int columns) {
-  memset(to, 0, rows * columns * 4);
-  for (int row = 0; row < rows; row++) {
-    float *line = to + row * columns;
-    for (int i = 0; i < inner; i++) {
-      float factor = a[row * inner + i];
-      const float *right = b + i * columns;
-      for (int column = 0; column < columns; column++) line[column] += factor * right[column];
-    }
-  }
+  __pytorch_multiply(to, a, b, rows, inner, columns, 0);
 }
 void kernel_matmul_batch(float *to, const float *a, const float *b, int count, int rows, int inner, int columns) {
   for (int i = 0; i < count; i++)
     kernel_matmul(to + i * rows * columns, a + i * rows * inner, b + i * inner * columns, rows, inner, columns);
 }
 void kernel_linear(float *to, const float *x, const float *weight, const float *bias, int rows, int inner, int columns) {
-  rows_by_rows(to, x, weight, rows, inner, columns);
+  __pytorch_multiply(to, x, weight, rows, inner, columns, 1);
   if (bias)
     for (int row = 0; row < rows; row++)
       for (int column = 0; column < columns; column++) to[row * columns + column] += bias[column];
@@ -123,18 +92,7 @@ int kernel_embedding(float *to, const int *indices, const float *weight, int cou
   return 1;
 }
 void kernel_layer_norm(float *to, const float *x, const float *scale, const float *offset, int rows, int n, double epsilon) {
-  for (int row = 0; row < rows; row++, to += n, x += n) {
-    double sum = 0, squares = 0;
-    for (int i = 0; i < n; i++) sum += x[i];
-    double mean = sum / n;
-    for (int i = 0; i < n; i++) squares += (x[i] - mean) * (x[i] - mean);
-    double factor = 1 / sqrt(squares / n + epsilon);
-    for (int i = 0; i < n; i++) {
-      double value = (x[i] - mean) * factor;
-      if (scale) value *= scale[i];
-      to[i] = offset ? value + offset[i] : value;
-    }
-  }
+  __pytorch_layer_norm(to, x, scale, offset, rows, n, epsilon);
 }
 
 static float largest(const float *x, int n) {
@@ -142,13 +100,7 @@ static float largest(const float *x, int n) {
   for (int i = 1; i < n; i++) if (x[i] > most) most = x[i];
   return most;
 }
-void kernel_softmax(float *to, const float *x, int rows, int n) {
-  for (int row = 0; row < rows; row++, to += n, x += n) {
-    float most = largest(x, n), sum = 0;
-    for (int i = 0; i < n; i++) sum += to[i] = expf(x[i] - most);
-    for (int i = 0; i < n; i++) to[i] /= sum;
-  }
-}
+void kernel_softmax(float *to, const float *x, int rows, int n) { __pytorch_softmax(to, x, rows, n); }
 /* The mean of the rows whose target is not ignored; 0 for a target that is no class. */
 int kernel_cross_entropy(float *to, const float *logits, const int *targets, int rows, int classes, int ignored) {
   double loss = 0;
@@ -165,31 +117,8 @@ int kernel_cross_entropy(float *to, const float *logits, const int *targets, int
   return 1;
 }
 
-/* A power series near zero, and the continued fraction of 1 - erf(x) for large numbers. */
-static double error_function(double x) {
-  double size = fabs(x), sum;
-  if (size > 6) return x < 0 ? -1 : 1;
-  if (size < 2.5) {
-    double term = size;
-    sum = size;
-    for (int n = 1; term > sum * 1e-10; n++) sum += term *= 2 * size * size / (2 * n + 1);
-    sum *= exp(-size * size) * 1.12837916709551257390;
-  } else {
-    double tail = size;
-    for (int n = 24; n > 0; n--) tail = size + n * 0.5 / tail;
-    sum = 1 - exp(-size * size) * 0.56418958354775628695 / tail;
-  }
-  return x < 0 ? -sum : sum;
-}
-void kernel_gelu(float *to, const float *x, int count) {
-  for (int i = 0; i < count; i++) to[i] = 0.5 * x[i] * (1 + error_function(x[i] * 0.70710678118654752440));
-}
-void kernel_gelu_tanh(float *to, const float *x, int count) {
-  for (int i = 0; i < count; i++) {
-    double value = x[i];
-    to[i] = 0.5 * value * (1 + tanh(0.79788456080286535588 * (value + 0.044715 * value * value * value)));
-  }
-}
+void kernel_gelu(float *to, const float *x, int count) { __pytorch_gelu(to, x, count); }
+void kernel_gelu_tanh(float *to, const float *x, int count) { __pytorch_gelu_tanh(to, x, count); }
 void kernel_relu(float *to, const float *x, int count) {
   for (int i = 0; i < count; i++) to[i] = x[i] > 0 ? x[i] : 0;
 }
@@ -206,7 +135,7 @@ void kernel_attention(float *to, const float *queries, const float *keys, const 
   for (int head = 0; head < batch; head++) {
     for (int row = 0; row < rows; row++) {
       int seen = causal && row + 1 < columns ? row + 1 : columns;
-      rows_by_rows(weights, queries + row * size, keys, 1, size, seen);
+      __pytorch_multiply(weights, queries + row * size, keys, 1, size, seen, 1);
       for (int i = 0; i < seen; i++) weights[i] *= scale;
       kernel_softmax(weights, weights, 1, seen);
       kernel_matmul(to + row * width, weights, values, 1, seen, width);
