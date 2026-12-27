@@ -24,12 +24,12 @@ import { emitWat } from "./wat.js";
  * Design: the checks live INLINE at the encoder sites that serialize each
  * index, not in a separate pre-walk. That gives (a) coverage by construction
  * — every ValType funnels through `encodeValType`, every instruction
- * immediate through `encodeInstr`, so a new emission site cannot dodge the
+ * immediate through `CodeWriter`, so a new emission site cannot dodge the
  * guard — and (b) near-zero cost: the encoder already dispatches per-op, so
  * each index pays only a null-check plus a range compare (a separate full
  * walk measured ~15% of emit time on the playground-examples corpus; inline
  * is <1%). `valCtx` is set only inside the complete-module emit entry points
- * (cleared in a finally); direct `encodeInstr` callers run unchecked.
+ * (cleared in a finally); direct `CodeWriter` users run unchecked.
  *
  * Spaces covered: functions (call/return_call/ref.func, element segments,
  * declaredFuncRefs, start, exports), types (function/import/tag signatures,

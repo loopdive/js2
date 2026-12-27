@@ -92,12 +92,6 @@ export class CodeWriter {
   }
 }
 
-/** Encode one instruction: its opcode, then its immediates. */
-export function encodeInstr(instr: LoweredInstr, enc: WasmEncoder): void {
-  const code = new PackedCode(false, "gc", 1);
-  new CodeWriter(code, enc).write(code.pack([instr]));
-}
-
 /** The lists of an instruction, in the order of `walkChildren`. */
 interface NestedLists {
   write(at: number): void;
