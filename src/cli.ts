@@ -49,6 +49,7 @@ const { buildDefaultDefines } = await import("./compiler/define-substitution.js"
 const { cliPerformanceReport } = await import("./cli-performance-report.js");
 const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
 const { jsHostModeRemovedError } = await import("./target-profile.js");
+const { useBuildStore } = await import("./ir-option/build-store.js");
 const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
 
 /** (#8896) What only the compiler before the IR path had. */
@@ -168,8 +169,9 @@ Options:
                     -Oz in place of the -O level, 'quick-build' leaves the
                     optimizers out, for a program that runs once.
                     Default: a balance.
-  --cache-dir <dir> Keep the optimized functions of this build here, so that
-                    later builds link them instead of making them again. The
+  --cache-dir <dir> Keep this build and its optimized functions here. A later
+                    build of the same program takes the whole of it, another
+                    one links the functions that did not change. The
                     output is the same with and without it. The exception is
                     -O0 or --prefer quick-build: a program that prints objects
                     or uses timers, web classes such as URL and Response or
@@ -533,7 +535,10 @@ if (cacheDirectory) {
   useFunctionStore(openFunctionStore(cacheDirectory));
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
   const isDevelopmentBuild = optimize === false || prefer === "quick-build";
-  if (isDevelopmentBuild && target !== "linear" && !compileOptions.emitWat && !explainMode) {
+  const usesLibraries = isDevelopmentBuild && target !== "linear" && !compileOptions.emitWat && !explainMode;
+  const { openBuildStore } = await import("./cli-build-store.js");
+  useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
+  if (usesLibraries) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
     useLibraryStore(openLibraryStore(cacheDirectory));
   }
