@@ -21,6 +21,7 @@ place and the reason.** `--no-interpreter` refuses such a program as before. Wha
 | Where its files are | In its memory: Python's library, and each package that the program can import |
 | How it starts | The compiler starts it, runs the program's first imports and stores the memory as the module's data (`src/link/stored-memory.ts`). The program goes on from there |
 | What is not loaded beforehand | An import that asks for the time or for random bits, one that raises, and the program's own files. They run when the program does |
+| Parts of packages in C | Built beforehand as shared libraries ([#10120](../../plan/issues/10120-python-extensions.md)). The compiler loads them into the interpreter that it runs, and puts their code into the module (`src/link/shared-libraries.ts`) |
 | How packages are kept | The module with loaded packages, before the program's own files, under a hash of all that it is made of |
 
 The unit is the whole program. A later step can put compiled functions into it: they would work on the same objects.
@@ -39,7 +40,8 @@ Measured 2026-12-27, Node 22, 4 cores at 2.1 GHz.
 - A program in the interpreter is about 2.5 times slower than CPython, and far larger than a compiled one. So the report
   matters: it names what to change or what js2 lacks.
 - The order of a set of texts is the same in each run, as with `PYTHONHASHSEED=0`.
-- Parts of packages in machine code are left out, and the report names them. Many packages do without.
+- Parts of packages that are built for this computer are left out, and the report names them. Many packages do without.
+- The interpreter exports what parts in C can call, 0.6 MB of code more (0.3 MB with gzip) that each program holds.
 - `print` shows nothing before the program ends, as in js2's other Python programs.
 
 ## Alternatives

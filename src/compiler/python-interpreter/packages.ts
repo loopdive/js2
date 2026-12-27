@@ -7,12 +7,20 @@ export type InstalledFiles = ReadonlyMap<string, () => Uint8Array>;
 export interface UsedPackages {
   readonly names: readonly string[];
   readonly files: InstalledFiles;
-  /** Parts in machine code, which the interpreter cannot load. */
-  readonly machineCode: readonly string[];
+  /** Parts in C that are built for the interpreter, by the name of their module. */
+  readonly extensions: ReadonlyMap<string, Uint8Array>;
+  /** Parts that are built for another Python or another machine. */
+  readonly foreign: readonly string[];
 }
 
 const IMPORTS = /(?:^|[:;])[ \t]*(?:from[ \t]+(\w+)|import[ \t]+([\w., \t]+))/gm;
-const MACHINE_CODE = /\.(?:so|pyd|dylib)$/;
+const COMPILED = /\.(?:so|pyd|dylib)$/;
+/**
+ * As CPython names what is built for it (`scripts/cpython-interpreter/extension.sh`). The second name is for any version, and
+ * the same on each machine.
+ */
+const EXTENSION = /\.(?:cpython-314-wasm32-wasi|abi3)\.so$/;
+const WASM = [0x00, 0x61, 0x73, 0x6d];
 const INFORMATION = /^[^/]+\.dist-info\//;
 
 const decoder = new TextDecoder();
@@ -54,13 +62,24 @@ export function usedPackages(sources: readonly string[], installed: InstalledFil
     .map(({ folder }) => folder);
   const information = paths.filter((path) => folders.some((folder) => path.startsWith(folder)));
   const files = [...used].flatMap((name) => filesOf.get(name)!);
-  const included = [...files.filter((path) => !MACHINE_CODE.test(path)), ...information].sort();
+  const included = [...files.filter((path) => !COMPILED.test(path)), ...information].sort();
+  const compiled = files.filter((path) => COMPILED.test(path)).sort();
+  const extensions = new Map(
+    compiled
+      .filter((path) => EXTENSION.test(path))
+      .map((path) => [path, installed.get(path)!()] as const)
+      .filter(([, data]) => WASM.every((byte, index) => data[index] === byte)),
+  );
   return {
     names: [...used].sort(),
     files: new Map(included.map((path) => [path, installed.get(path)!])),
-    machineCode: files.filter((path) => MACHINE_CODE.test(path)).sort(),
+    extensions: new Map([...extensions].map(([path, data]) => [moduleNameOf(path), data])),
+    foreign: compiled.filter((path) => !extensions.has(path)),
   };
 }
+
+/** `regex._regex` for `regex/_regex.cpython-314-wasm32-wasi.so`. */
+const moduleNameOf = (path: string): string => path.replace(EXTENSION, "").replaceAll("/", ".");
 
 interface Distribution {
   readonly id: string;

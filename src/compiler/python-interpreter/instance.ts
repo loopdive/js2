@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** CPython running inside of the compiler (`scripts/cpython-interpreter/`), up to the point where a program goes on. */
+import { SharedLibraries } from "../../link/shared-libraries.js";
 import { withStoredMemory } from "../../link/stored-memory.js";
 import { EMBEDDER_RANDOM } from "../../shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../../shared/contracts/host-time.js";
@@ -7,9 +8,14 @@ import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../../shared/contracts
 /** `--stack-first` in `build.sh`: below lies the stack, which is empty between two calls. */
 const STACK_SIZE = 16 * 1024 * 1024;
 
+/** The other exports are for the parts of packages in C. */
+const EXPORTS_OF_A_PROGRAM = /^(?:memory$|_initialize$|js2_|__module_init$|__std(?:out|err)_)/;
+
 interface InterpreterExports {
   readonly memory: WebAssembly.Memory;
   _initialize(): void;
+  readonly __indirect_function_table: WebAssembly.Table;
+  js2_add_extension(name: number, initialize: number): void;
   js2_start(): void;
   js2_allocate(size: number): number;
   js2_add_file(name: number, nameLength: number, data: number, size: number): void;
@@ -20,6 +26,8 @@ interface InterpreterExports {
 const utf8 = new TextEncoder();
 
 export class RunningInterpreter {
+  private libraries?: SharedLibraries;
+
   private constructor(
     private readonly module: Uint8Array,
     private readonly exports: InterpreterExports,
@@ -40,9 +48,23 @@ export class RunningInterpreter {
     return new RunningInterpreter(module, instance.exports as unknown as InterpreterExports, asked);
   }
 
-  /** Only for the interpreter as it was built, whose files are there by then. */
-  start(): void {
+  /**
+   * Only for the interpreter as it was built, whose files are there by then. `extensions`: the parts of packages in C, by
+   * the name of their module.
+   */
+  start(extensions: ReadonlyMap<string, Uint8Array>): void {
+    const { memory, __indirect_function_table: table, js2_allocate: allocate } = this.exports;
     this.exports._initialize();
+    this.libraries = new SharedLibraries({
+      exports: this.exports as unknown as WebAssembly.Exports,
+      memory,
+      table,
+      allocate,
+    });
+    for (const [name, library] of extensions) {
+      const place = this.libraries.load(name, library, `PyInit_${name.slice(name.lastIndexOf(".") + 1)}`);
+      this.exports.js2_add_extension(this.bytes(utf8.encode(name)), place);
+    }
     this.exports.js2_start();
   }
 
@@ -72,7 +94,12 @@ export class RunningInterpreter {
 
   /** A module that goes on from here. */
   stored(): Uint8Array {
-    return withStoredMemory(this.module, new Uint8Array(this.exports.memory.buffer), STACK_SIZE);
+    return withStoredMemory(
+      this.libraries?.joinedTo(this.module) ?? this.module,
+      new Uint8Array(this.exports.memory.buffer),
+      STACK_SIZE,
+      (name) => EXPORTS_OF_A_PROGRAM.test(name),
+    );
   }
 
   /** The address of a copy in the interpreter's memory, with a zero behind it as C's texts have. */

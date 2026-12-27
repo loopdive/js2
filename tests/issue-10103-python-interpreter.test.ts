@@ -110,7 +110,7 @@ try: import other
 except ImportError as error: print(error)
 `;
     const beside = { "own/__init__.py": "print('own')\n", "own/part.py": "VALUE = 3\n", "stray.py": "" };
-    const { binary, packages, machineCode } = await compile(program, {
+    const { binary, packages, foreign } = await compile(program, {
       beside,
       installed: { ...greeter, "other.py": "" },
     });
@@ -119,7 +119,7 @@ except ImportError as error: print(error)
       errorOutput: "",
     });
     expect(packages).toEqual(["by_name", "greeter", "helper", "other"]);
-    expect(machineCode).toEqual(["greeter/_fast.cpython-314-x86_64-linux-gnu.so"]);
+    expect(foreign).toEqual(["greeter/_fast.cpython-314-x86_64-linux-gnu.so"]);
   });
 
   it("takes only what a program can import", () => {
@@ -178,7 +178,7 @@ print(random.random())
     expect(interpreterReport("main.py", refusal, program)).toBe(
       "main.py runs in Python's interpreter. js2 cannot compile it yet: main.py:2:1: decorators are not supported\n" +
         "These packages run there too: by_name, greeter, helper\n" +
-        "Missing in the program, because it is machine code: greeter/_fast.cpython-314-x86_64-linux-gnu.so",
+        "Missing in the program, because it is built for another machine: greeter/_fast.cpython-314-x86_64-linux-gnu.so",
     );
   });
 });

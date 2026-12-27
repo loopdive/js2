@@ -5,6 +5,7 @@
 import { WasmEncoder } from "../emit/encoder.js";
 import { SECTION } from "../emit/opcodes.js";
 import { MODULE_HEADER_LENGTH, readSections } from "../emit/wasm-sections.js";
+import { ByteReader } from "./byte-reader.js";
 
 const PAGE = 65536;
 /** So many zeros cost more bytes than a new segment does. */
@@ -12,14 +13,21 @@ const WORTH_A_GAP = 16;
 
 /**
  * `module` starts with the contents of `memory` from address `start`; below it lies the free stack. The module must have
- * one memory of its own and keep no state outside of it: its variables have the values that they start with.
+ * one memory of its own and keep no state outside of it: its variables have the values that they start with. Only the
+ * exports that `exported` accepts stay.
  */
-export function withStoredMemory(module: Uint8Array, memory: Uint8Array, start: number): Uint8Array {
+export function withStoredMemory(
+  module: Uint8Array,
+  memory: Uint8Array,
+  start: number,
+  exported: (name: string) => boolean,
+): Uint8Array {
   const enc = new WasmEncoder();
   enc.bytes(module.subarray(0, MODULE_HEADER_LENGTH));
   for (const { id, content } of readSections(module, "the module")) {
-    if (id === SECTION.data) continue;
+    if (id === SECTION.data || id === SECTION.dataCount) continue;
     enc.section(id, (section) => {
+      if (id === SECTION.export) return copyExports(content, section, exported);
       if (id !== SECTION.memory) return section.bytes(content);
       section.u32(1);
       section.byte(0);
@@ -39,6 +47,23 @@ export function withStoredMemory(module: Uint8Array, memory: Uint8Array, start: 
     }
   });
   return enc.finish();
+}
+
+function copyExports(content: Uint8Array, section: WasmEncoder, exported: (name: string) => boolean): void {
+  const reader = new ByteReader(content);
+  const entries = Array.from({ length: reader.u32() }, () => ({
+    name: reader.name(),
+    kind: reader.byte(),
+    index: reader.u32(),
+  }));
+  section.vector(
+    entries.filter(({ name }) => exported(name)),
+    ({ name, kind, index }) => {
+      section.name(name);
+      section.byte(kind);
+      section.u32(index);
+    },
+  );
 }
 
 /** The parts of the memory that are not zero, whole words at a time. */
