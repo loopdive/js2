@@ -33,7 +33,7 @@ export function arithmetic(
   inPlace = false,
 ): PythonValue {
   if (operator === "@") return refuse(`'${operator}' between objects is not supported yet`, at);
-  const objects = body.objects!;
+  const objects = body.runtime!;
   const symbol = `PyNumber_${inPlace ? "InPlace" : ""}${ARITHMETIC[operator]}`;
   const modulus = operator === "**" ? [objects.none(body).id] : [];
   return objects.object(body, symbol, left.id, right.id, ...modulus);
@@ -41,7 +41,7 @@ export function arithmetic(
 
 /** `-operand`, `+operand` or `~operand` */
 export const signed = (body: PythonBody, sign: "Negative" | "Positive" | "Invert", operand: PythonValue): PythonValue =>
-  body.objects!.object(body, `PyNumber_${sign}`, operand.id);
+  body.runtime!.object(body, `PyNumber_${sign}`, operand.id);
 
 /** The numbers of `Py_LT` and those behind it. */
 const COMPARISONS: Readonly<Record<NumberComparison, number>> = { "<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5 };
@@ -52,7 +52,7 @@ export function comparison(
   left: PythonValue,
   right: PythonValue,
 ): PythonValue {
-  const objects = body.objects!;
+  const objects = body.runtime!;
   switch (operator) {
     case "is":
     case "is not":
@@ -75,40 +75,40 @@ export function comparison(
 const asBool = (body: PythonBody, value: PythonValue): PythonValue => ({ type: "bool", id: truth(body, value) });
 
 export function truth(body: PythonBody, value: PythonValue): IrValueId {
-  const answer = body.objects!.checked(body, "PyObject_IsTrue", value.id);
+  const answer = body.runtime!.checked(body, "PyObject_IsTrue", value.id);
   return body.builder.emitBinary("i32.ne", answer, i32(body, 0), irBool());
 }
 
 export const size = (body: PythonBody, value: PythonValue): PythonValue => ({
   type: "int",
-  id: body.builder.emitUnary("f64.convert_i32_s", body.objects!.checked(body, "PyObject_Size", value.id), F64),
+  id: body.builder.emitUnary("f64.convert_i32_s", body.runtime!.checked(body, "PyObject_Size", value.id), F64),
   range: { min: 0, max: 2 ** 31 - 1 },
 });
 
 export const text = (body: PythonBody, value: PythonValue, isRepr: boolean): PythonValue =>
-  body.objects!.object(body, isRepr ? "PyObject_Repr" : "PyObject_Str", value.id);
+  body.runtime!.object(body, isRepr ? "PyObject_Repr" : "PyObject_Str", value.id);
 
 export const formatted = (body: PythonBody, value: PythonValue, spec: PythonValue): PythonValue =>
-  body.objects!.object(body, "PyObject_Format", value.id, spec.id);
+  body.runtime!.object(body, "PyObject_Format", value.id, spec.id);
 
 export const item = (body: PythonBody, container: PythonValue, key: PythonValue): PythonValue =>
-  body.objects!.object(body, "PyObject_GetItem", container.id, key.id);
+  body.runtime!.object(body, "PyObject_GetItem", container.id, key.id);
 
 export function setItem(body: PythonBody, container: PythonValue, key: PythonValue, value: PythonValue): void {
-  body.objects!.checked(body, "PyObject_SetItem", container.id, key.id, value.id);
+  body.runtime!.checked(body, "PyObject_SetItem", container.id, key.id, value.id);
 }
 
 export function deleteItem(body: PythonBody, container: PythonValue, key: PythonValue): void {
-  body.objects!.checked(body, "PyObject_DelItem", container.id, key.id);
+  body.runtime!.checked(body, "PyObject_DelItem", container.id, key.id);
 }
 
 export const attribute = (body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue =>
-  body.objects!.object(body, "PyObject_GetAttr", object.id, attributeName(body, name, at));
+  body.runtime!.object(body, "PyObject_GetAttr", object.id, attributeName(body, name, at));
 
 /** The text of a name that is no part of Python's own protocols, whose methods the library leaves out. */
 function attributeName(body: PythonBody, name: string, at: Node): IrValueId {
   if (name.startsWith("__")) refuse(`the attribute '${name}' is not supported`, at);
-  const objects = body.objects!;
+  const objects = body.runtime!;
   objects.mention(name);
   return objects.text(body, name).id;
 }
@@ -122,7 +122,7 @@ export function tuple(body: PythonBody, values: readonly PythonValue[]): PythonV
 }
 
 function filled(body: PythonBody, create: string, set: string, values: readonly PythonValue[]): PythonValue {
-  const objects = body.objects!;
+  const objects = body.runtime!;
   const made = objects.object(body, create, i32(body, values.length));
   values.forEach((value, index) => objects.checked(body, set, made.id, i32(body, index), body.ownership.claim(value)));
   return made;
@@ -132,7 +132,7 @@ export function dict(
   body: PythonBody,
   entries: readonly (() => { readonly key: PythonValue; readonly value: PythonValue })[],
 ): PythonValue {
-  const objects = body.objects!;
+  const objects = body.runtime!;
   const made = objects.object(body, "js2_dict");
   for (const entry of entries) {
     const { key, value } = entry();
@@ -142,7 +142,7 @@ export function dict(
 }
 
 export const slice = (body: PythonBody, bounds: readonly PythonValue[]): PythonValue =>
-  body.objects!.object(body, "PySlice_New", ...bounds.map(({ id }) => id));
+  body.runtime!.object(body, "PySlice_New", ...bounds.map(({ id }) => id));
 
 export interface CallArguments {
   readonly values: readonly PythonValue[];
@@ -151,7 +151,7 @@ export interface CallArguments {
 
 /** Call a built-in function or type. */
 export function callBuiltin(body: PythonBody, name: string, args: CallArguments): PythonValue {
-  const { id } = body.objects!.builtin(body, name);
+  const { id } = body.runtime!.builtin(body, name);
   return call(body, "js2_call", id, [], args);
 }
 
@@ -170,7 +170,7 @@ function call(
   first: readonly PythonValue[],
   { values, named }: CallArguments,
 ): PythonValue {
-  const objects = body.objects!;
+  const objects = body.runtime!;
   const positional = [...first, ...values];
   const names = named.length
     ? objects.texts(
@@ -186,14 +186,14 @@ function call(
 
 /** Refuse more `values` than the library takes at once, one of which can be the object of a method. */
 export function requireRoom(body: PythonBody, values: readonly Node[], what: string): void {
-  const most = body.objects!.library.maxArguments - 1;
+  const most = body.runtime!.library.maxArguments - 1;
   if (values.length > most) refuse(`more than ${most} ${what} are not supported here`, values[most]!);
 }
 
 /** The `count` values that `iterable` has to give. */
 export function unpacked(body: PythonBody, iterable: PythonValue, count: number, at: Node): PythonValue[] {
   requireRoom(body, new Array<Node>(count).fill(at), "targets");
-  const objects = body.objects!;
+  const objects = body.runtime!;
   objects.checked(body, "js2_unpack", iterable.id, i32(body, count));
   return Array.from({ length: count }, (_, index) =>
     body.ownership.own(objects.call(body, "js2_unpacked", i32(body, index))),
@@ -201,8 +201,8 @@ export function unpacked(body: PythonBody, iterable: PythonValue, count: number,
 }
 
 export const iterator = (body: PythonBody, iterable: PythonValue): PythonValue =>
-  body.objects!.object(body, "PyObject_GetIter", iterable.id);
+  body.runtime!.object(body, "PyObject_GetIter", iterable.id);
 
 /** The next value with a reference, or null at the end and after an exception. */
 export const next = (body: PythonBody, iterator: IrValueId): IrValueId =>
-  body.objects!.call(body, "js2_next", iterator);
+  body.runtime!.call(body, "js2_next", iterator);

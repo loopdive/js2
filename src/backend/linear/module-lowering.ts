@@ -117,6 +117,9 @@ function hasNumericInterface(program: PhysicalModuleStorage<NeutralInstr>): bool
   });
 }
 
+/** What the objects of a program get that addresses its memory itself: only its own code makes that grow. */
+const OBJECT_ROOM = 1 << 28;
+
 class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly types: DeclaredTypes;
@@ -168,7 +171,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
     if (!this.#waiting) this.#output.globals.push(...this.#ownGlobals);
-    this.#allocator = new BumpAllocator(this, this.#image.end);
+    this.#allocator = new BumpAllocator(this, this.#image.end, program.memories.length ? OBJECT_ROOM : undefined);
     const roots = this.#globals.filter(({ mutable }) => mutable);
     const free = new FreeRecords(this, this.types, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
@@ -205,14 +208,13 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#places.placeRest(this.#rest, helpers);
     this.#completeLibraryPart();
     lowered.push(...this.#added.slice(0, helpers), ...this.#rest.map((index) => this.#lowerFunction(index)));
-    if (this.#program.memories.length && this.#allocator.used)
-      throw new Error("linear backend: a program that addresses memory itself cannot make objects");
     const { startFuncIdx } = this.#program;
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     const functions = () => [...lowered, ...this.#added.slice(helpers)];
     const all = () => ({ types: this.#output.types, functions: functions() });
     const shares = handOutPasses(lowered, all, this);
-    const memory: MemoryDef = { min: pagesOf(this.#image.end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
+    const end = this.#allocator.used ? this.#allocator.firstEnd : this.#image.end;
+    const memory: MemoryDef = { min: pagesOf(end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
     if (shares.length) exports.push({ name: HELPERS_MEMORY, desc: { kind: "memory", index: 0 } });
     return {
       ...this.#output,

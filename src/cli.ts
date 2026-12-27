@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
+import { sourceFilePath } from "./cli/source-file.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";
@@ -46,14 +47,7 @@ if (args.includes("--ts7")) {
   process.env.JS2WASM_TS7 = "1";
 }
 
-const {
-  compile,
-  compileProject,
-  entryHasRelativeImports,
-  formatCompileExplanation,
-  packageReach,
-  validateEmittedBinary,
-} = await import("./index.js");
+const { compileProject, formatCompileExplanation, packageReach, validateEmittedBinary } = await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
 const { cliPerformanceReport } = await import("./cli-performance-report.js");
 const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
@@ -587,7 +581,7 @@ const compileOptions = {
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
-  ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(emitPerformanceReport ? explainMode && { performanceReport: "unknowns" as const } : { performanceReport: false }),
   ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
@@ -614,10 +608,7 @@ if (cacheDirectory) {
   useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
 }
 
-// (#2771) An entry that imports a relative file is a project, whose files are read from disk.
-const result = entryHasRelativeImports(source)
-  ? await compileProject(absInput, compileOptions)
-  : await compile(source, compileOptions);
+const result = await compileProject(absInput, compileOptions);
 
 /** Waits until a pipe has taken the whole text: `process.exit` drops the rest. A reader such as `head` may close it early. */
 async function print(text: string): Promise<void> {
@@ -632,7 +623,7 @@ const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const severity = e.severity === "warning" ? "warning" : "error";
   // #1929 — prefer the diagnostic's own source file when present (multi-file
   // compiles report errors from imported files, not just the entry).
-  const where = e.file ?? absInput;
+  const where = e.file === undefined ? absInput : sourceFilePath(e.file, absInput);
   console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
 };
 
@@ -694,7 +685,7 @@ if (!cliValidation.valid) {
 
 let performance: PerformanceReport | undefined;
 try {
-  performance = cliPerformanceReport(result, cpuProfile);
+  performance = cliPerformanceReport(result, absInput, cpuProfile);
 } catch (error) {
   console.error(`Error: ${(error as Error).message}`);
   process.exit(1);

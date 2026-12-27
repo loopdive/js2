@@ -27,7 +27,16 @@ import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.
 import { allocated, copyElements, ofSameType } from "./dynamic-typed-array-elements.js";
 import { type Arm, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  booleanConst,
+  booleanOf,
+  carried,
+  numberConst,
+  statementIf,
+} from "./dynamic-value-types.js";
 
 /** What tells the two sorts apart. */
 interface SortOrder {
@@ -125,9 +134,9 @@ function sortedElements(
   return { zero, count, sorted, instrs };
 }
 
-/** sort's answer: `object`, with the sorted values Set back (steps 5-9). */
+/** sort's answer: `object`, with the sorted values Set back. One value alone is neither read nor written (step 4). */
 const inPlace: Placing = (b, instr, order, object, length, after) => (r) => {
-  const list = b.fresh();
+  const [list, one, several] = [b.fresh(), b.fresh(), b.fresh()];
   const { zero, count, sorted, instrs } = sortedElements(b, instr, order, object, length, after, list);
   const writeBack = (index: IrValueId): IrInstr[] => {
     const value = b.fresh();
@@ -135,10 +144,14 @@ const inPlace: Placing = (b, instr, order, object, length, after) => (r) => {
   };
   const removeHole = (index: IrValueId): IrInstr[] => deleteOrThrow(b, "sort", object, index);
   return [
-    ...emptyArray(b, list),
-    ...instrs,
-    ...indexLoop(b, "sort write index", zero, count, writeBack),
-    ...(order.skipsHoles ? indexLoop(b, "sort hole index", count, length, removeHole) : []),
+    numberConst(1, one),
+    booleanOf("f64.lt", one, length, several),
+    statementIf(several, [
+      ...emptyArray(b, list),
+      ...instrs,
+      ...indexLoop(b, "sort write index", zero, count, writeBack),
+      ...(order.skipsHoles ? indexLoop(b, "sort hole index", count, length, removeHole) : []),
+    ]),
     carried(object, r),
   ];
 };

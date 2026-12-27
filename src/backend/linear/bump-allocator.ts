@@ -16,16 +16,22 @@ const SPARE_PAGES = 16;
 export class BumpAllocator {
   readonly #sink: ModuleSink;
   readonly #firstFree: number;
+  readonly #room: number | undefined;
 
-  /** Static data ends at `firstFree`. */
-  constructor(sink: ModuleSink, firstFree: number) {
+  /** Static data ends at `firstFree`. Memory grows for the blocks, unless they have a fixed `room` behind that. */
+  constructor(sink: ModuleSink, firstFree: number, room?: number) {
     this.#sink = sink;
     this.#firstFree = firstFree;
+    this.#room = room;
   }
 
   /** Whether the program allocates at all; one that does not gets no allocator. */
   get used(): boolean {
     return this.#sink.hasVariable(TOP);
+  }
+  /** Where the memory has to end at least when the program starts. */
+  get firstEnd(): number {
+    return this.#firstFree + (this.#room ?? 0);
   }
   /** The global that holds the pointer, where `used`. */
   get pointer(): number | undefined {
@@ -50,13 +56,21 @@ export class BumpAllocator {
     const size = 0;
     return this.#sink.helper("__alloc", [I32], [I32], [], () => [
       ...[get(size), i32(BLOCK_HEADER.size + 7), op("i32.add"), i32(-8), op("i32.and"), set(size)],
-      ...[...free(this.top), get(size), op("i32.lt_u")],
-      when([...grow(this.top, [get(size)]), i32(-1), op("i32.eq"), trapIf()]),
+      ...this.#need(get(size)),
       ...[...this.claim(get(size)), i32(BLOCK_HEADER.size), op("i32.add")],
     ]);
   }
-  /** `[] -> [i32]`: whether there is room for as many bytes as `size` pushes. Memory grows for it. */
+  /** `[] -> []`: traps where there is no room for as many bytes as `size` pushes. */
+  #need(size: Instr): Instr[] {
+    if (this.#room !== undefined) return [...this.reserve([size]), op("i32.eqz"), trapIf()];
+    return [
+      ...[...free(this.top), size, op("i32.lt_u")],
+      when([...grow(this.top, [size]), i32(-1), op("i32.eq"), trapIf()]),
+    ];
+  }
+  /** `[] -> [i32]`: whether there is room for as many bytes as `size` pushes. Memory grows for it where it can. */
   reserve(size: readonly Instr[]): Instr[] {
+    if (this.#room !== undefined) return [i32(this.firstEnd), this.top, op("i32.sub"), ...size, op("i32.ge_u")];
     const isEnough = [...free(this.top), ...size, op("i32.ge_u")];
     return [...isEnough, when([i32(1)], [...grow(this.top, size), i32(-1), op("i32.ne")], I32)];
   }
