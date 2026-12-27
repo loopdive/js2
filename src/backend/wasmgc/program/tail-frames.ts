@@ -71,8 +71,6 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
   };
   const replacement = (fn: Pick<PackedFunction, "typeIdx">, call: TailCall): NeutralInstr | undefined => {
     const own = results(fn.typeIdx);
-    // An open module keeps its extern carrier, which Wasmtime 47 lost across `return_call` (codegen/ir-tail-call.ts).
-    if (own.some((type) => type.kind === "externref")) return undefined;
     const fits = (typeIdx: number) => sameValTypes(results(typeIdx), own);
     if (call.op === "function.call") return fits(call.type) ? { op: "function.tail_call", type: call.type } : undefined;
     const callee = physicalFunctionIndex(mod, call.funcIdx);

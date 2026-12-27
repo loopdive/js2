@@ -4,7 +4,7 @@
 // own, and what the compiler has to know about it is in a custom section of that module.
 
 import { appendModule } from "../emit/append-module.js";
-import { emitBinary } from "../emit/binary.js";
+import { emitBinary, type ModuleStart } from "../emit/binary.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { WasmModule } from "../ir/types.js";
 import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
@@ -116,12 +116,27 @@ export function putOnLibrary(program: WasmModule, library: CompiledLibrary, asks
   return { module, library, reached };
 }
 
+/** How many of its functions stand for the host's. */
+const slotFunctions = ({ slots }: CompiledLibrary): number => (slots === undefined ? 0 : HOST_SLOTS);
+
+/** Where the entries of a program begin that is on `library`, its functions counted with its imports. */
+export function startBehindLibrary(library: CompiledLibrary): ModuleStart {
+  const { prefix } = library;
+  return {
+    types: prefix.types.length,
+    functions: slotFunctions(library) + countOf(prefix, "function"),
+    tags: countOf(prefix, "tag"),
+    globals: countOf(prefix, "global"),
+    declaredFuncRefs: prefix.declaredFuncRefs.length,
+  };
+}
+
 /** The module of a program on `library`: the library's entries, and after them the program's. */
 export function emitOnLibrary({ module: program, library, reached }: ProgramOnLibrary): Uint8Array {
-  const { prefix, module, slots } = library;
-  const first = slots === undefined ? 0 : HOST_SLOTS;
+  const first = slotFunctions(library);
   const imported = program.imports.length;
-  const end = first + countOf(prefix, "function");
+  const start = startBehindLibrary(library);
+  const end = start.functions;
   const kept = reached && new Set([...Array(first).keys(), ...[...reached].map((position) => first + position)]);
   // A function that is left out has no body in the module and no name.
   const functions = kept
@@ -129,17 +144,8 @@ export function emitOnLibrary({ module: program, library, reached }: ProgramOnLi
         imported + position >= end || kept.has(imported + position) ? fn : { ...fn, name: "" },
       )
     : program.functions;
-  const rest = emitBinary(
-    { ...program, functions },
-    {
-      types: prefix.types.length,
-      functions: end - imported,
-      tags: countOf(prefix, "tag"),
-      globals: countOf(prefix, "global"),
-      declaredFuncRefs: prefix.declaredFuncRefs.length,
-    },
-  );
-  return appendModule(module, rest, { kept, imported });
+  const rest = emitBinary({ ...program, functions }, { ...start, functions: end - imported });
+  return appendModule(library.module, rest, { kept, imported });
 }
 
 /** The custom section: a line with the format and the digest of all the rest, one with the prefix, then the bodies. */

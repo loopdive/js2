@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9558) A Number that is a small integer stays one: positions and code units are moved by a constant, read from a text
-// and used as an index without becoming an f64 in between. Every other value takes the code that was there before.
+// and used as an index, and (#10054) two of them are added, subtracted and compared, without an f64 in between. Every
+// other value takes the code that was there before.
 import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -21,51 +22,127 @@ const COMPARISONS: Partial<Record<NeutralInstr["op"], NeutralInstr>> = {
   "f64.ge": { op: "i32.ge_s" },
 };
 
+const SUMS: Partial<Record<NeutralInstr["op"], NeutralInstr>> = {
+  "f64.add": { op: "i32.add" },
+  "f64.sub": { op: "i32.sub" },
+};
+
+const F64_OPERATIONS = new Set(["i32.trunc_sat_f64_s", ...Object.keys(COMPARISONS), ...Object.keys(SUMS)]);
+
+/** What the f64 of `undefined` is made of. */
+const HOLE = new Set<string>(["i64.const", "f64.reinterpret_i64", "f64.const"]);
+
 interface Use {
   /** The last row of the use. */
   readonly last: number;
   /** What a small integer takes instead, which starts with it as an i32. */
-  readonly small: () => readonly NeutralInstr[];
+  readonly small: () => readonly CodeEntry[];
   readonly result: "i32" | "anyref";
+  /** The row that loads the second operand, which must be a small integer, too: it is the i32 after the first. */
+  readonly second?: number;
 }
 
-/** What the code at `row` does with an f64: an index, a comparison with a constant, or a sum with one as a value. */
-function useOf(code: PackedCode, row: number, end: number, native: NumericProjection): Use | undefined {
-  if (row >= end) return;
-  if (code.is(row, "i32.trunc_sat_f64_s")) return { last: row, small: () => [], result: "i32" };
-  if (!code.is(row, "f64.const") || row + 1 >= end) return;
-  const value = code.operand(row, 0) as number;
-  if (!Number.isInteger(value) || Math.abs(value) > MAX_CONSTANT) return;
-  const constant = n(value | 0);
-  const op = code.name(row + 1);
-  const compare = COMPARISONS[op as NeutralInstr["op"]];
-  if (compare) return { last: row + 1, small: () => [constant, compare], result: "i32" };
-  if ((op !== "f64.add" && op !== "f64.sub") || !native.isBox(row + 2, end)) return;
-  const small = () => [constant, { op: op === "f64.add" ? "i32.add" : "i32.sub" } as const, native.boxSignedI32()];
-  return { last: row + 2, small, result: "anyref" };
-}
+/** `number` is a row that loads a small integer. */
+const integerOf = (number: number): CodeEntry[] => [
+  number,
+  { op: "object.as", type: SMALL_INTEGER },
+  { op: "integer.unbox" },
+];
+const isSmall = (number: number): CodeEntry[] => [number, { op: "object.is", type: SMALL_INTEGER }];
 
-/** The use of the Number in the local that `row` loads. */
-function useOfLocal(code: PackedCode, row: number, end: number, native: NumericProjection): Use | undefined {
-  if (row >= end || !code.is(row, "local.get")) return;
-  const local = code.word(row, 0);
-  // `local + 1` and `local === 1` of any value come to the f64 only where `local` is a Number.
-  if (native.isNumber(row + 1, end) && row + 2 < end && code.is(row + 2, "if")) {
-    const then = code.nestedIn(row + 2)[0]!;
-    const first = code.start(then);
-    const use =
-      !code.isEmpty(then) && code.is(first, "local.get", local) && useOfLocal(code, first, code.end(then), native);
-    if (use && use.last === code.end(then) - 1) return { ...use, last: row + 2 };
+/** What a list does with f64s. The searches end in front of the row `end`, where the list does. */
+function usesOf(code: PackedCode, native: NumericProjection) {
+  const isAt = (
+    row: number,
+    end: number,
+    ...what: Parameters<PackedCode["is"]> extends [number, ...infer R] ? R : never
+  ) => row < end && code.is(row, ...what);
+
+  /** The comparison or boxed sum at `row` whose second f64 is, as an i32, what `operand` loads. */
+  function operationAt(row: number, end: number, operand: readonly CodeEntry[]): Use | undefined {
+    if (row >= end) return;
+    const name = code.name(row) as NeutralInstr["op"];
+    const compare = COMPARISONS[name];
+    if (compare) return { last: row, small: () => [...operand, compare], result: "i32" };
+    const sum = SUMS[name];
+    if (sum && native.isBox(row + 1, end))
+      return { last: row + 1, small: () => [...operand, sum, native.boxSignedI32()], result: "anyref" };
   }
-  const read = native.isUnbox(row + 1, end) ? row + 1 : native.conversion(row, end, local)?.row;
-  return read === undefined ? undefined : useOf(code, read + 1, end, native);
+
+  /** What the code at `row` does with an f64: an index, or a comparison or boxed sum with a constant or a Number. */
+  function useOf(row: number, end: number): Use | undefined {
+    if (isAt(row, end, "i32.trunc_sat_f64_s")) return { last: row, small: () => [], result: "i32" };
+    if (isAt(row, end, "f64.const")) {
+      const value = code.operand(row, 0) as number;
+      const isSmallConstant = Number.isInteger(value) && Math.abs(value) <= MAX_CONSTANT;
+      return isSmallConstant ? operationAt(row + 1, end, [n(value | 0)]) : undefined;
+    }
+    if (!isAt(row, end, "local.get")) return;
+    const read = lastOfRead(row, end);
+    const use = read === undefined ? undefined : operationAt(read + 1, end, integerOf(row));
+    return use && { ...use, second: row };
+  }
+
+  /** The row where the f64 of the Number, or (#9115) of `undefined`, in the local that `row` loads is complete. */
+  function lastOfRead(row: number, end: number): number | undefined {
+    if (native.isUnbox(row + 1, end)) return row + 1;
+    const isTested = row + 1 < end && native.isPrimitiveTest(row + 1) && !native.isNumber(row + 1, end);
+    if (isTested && isAt(row + 2, end, "if") && readsUndefined(row + 2, code.word(row, 0))) return row + 2;
+    return native.conversion(row, end, code.word(row, 0))?.row;
+  }
+
+  /**
+   * Whether the `if` at `row` is a constant or else the f64 of `local`. A small integer is no other primitive. Only
+   * constants can move under the test for one without a look at labels.
+   */
+  function readsUndefined(row: number, local: number): boolean {
+    const [then, otherwise] = code.nestedIn(row) as Iterable<number>;
+    if (otherwise === undefined || !code.rowsOf(then!).every((at) => HOLE.has(code.name(at)))) return false;
+    const [first, last] = [code.start(otherwise), code.end(otherwise)];
+    if (!isAt(first, last, "local.get", local) || !native.isUnbox(first + 1, last)) return false;
+    const quiets =
+      isAt(first + 2, last, "f64.const") &&
+      Object.is(code.operand(first + 2, 0), -0) &&
+      isAt(first + 3, last, "f64.add");
+    return last === first + (quiets ? 4 : 2);
+  }
+
+  /** The use under a test of the Number that `row` loads, or of it and a second one. */
+  function guardedUse(row: number, end: number): Use | undefined {
+    if (!native.isNumber(row + 1, end)) return;
+    const testsSecond = native.isNumber(row + 3, end) && isAt(row + 4, end, "i32.and");
+    const branch = testsSecond ? row + 5 : row + 2;
+    if (!isAt(branch, end, "if")) return;
+    const then = code.nestedIn(branch)[0]!;
+    const [first, last] = [code.start(then), code.end(then)];
+    if (!isAt(first, last, "local.get", code.word(row, 0))) return;
+    const use = useOfLocal(first, last);
+    const guards = !testsSecond || (use?.second !== undefined && code.sameLocal(row + 2, use.second));
+    return guards && use?.last === last - 1 ? { ...use, last: branch } : undefined;
+  }
+
+  /** The use of the Number in the local that `row` loads. */
+  function useOfLocal(row: number, end: number): Use | undefined {
+    if (!isAt(row, end, "local.get")) return;
+    // `local + 1`, `local === 1` and `local + other` of any values come to the f64s only where they are Numbers.
+    const guarded = guardedUse(row, end);
+    if (guarded) return guarded;
+    const read = lastOfRead(row, end);
+    if (read === undefined) return;
+    const kept = read + 1;
+    if (!isAt(kept, end, "local.set") || !isAt(kept + 1, end, "local.get", code.word(kept, 0))) return useOf(kept, end);
+    // The f64 waits in a local while the second operand, which may be an object, becomes a Number.
+    const use = useOf(kept + 2, end);
+    return use && { ...use, small: () => [{ op: "f64.convert_i32_s" }, kept, ...integerOf(row), ...use.small()] };
+  }
+  return useOfLocal;
 }
 
-/** Gives a list a shorter way for small integers wherever {@link useOf} or a code unit allows it. */
+/** Gives a list a shorter way for small integers wherever {@link usesOf} or a code unit allows it. */
 function smallIntegerRewriter(code: PackedCode, native: NumericProjection) {
-  // An f64 becomes an index, meets a constant, or comes from a code unit.
-  const sought = (row: number) =>
-    code.is(row, "i32.trunc_sat_f64_s") || code.is(row, "f64.const") || native.isCodeUnitAt(row);
+  const useOfLocal = usesOf(code, native);
+  // An f64 becomes an index, meets a constant or another in a sum or comparison, or comes from a code unit.
+  const sought = (row: number) => F64_OPERATIONS.has(code.name(row)) || native.isCodeUnitAt(row);
   return listRewriter(code, sought, (list, child) => {
     const out: CodeEntry[] = [];
     const end = code.end(list);
@@ -80,27 +157,21 @@ function smallIntegerRewriter(code: PackedCode, native: NumericProjection) {
         row++;
         continue;
       }
-      const use = useOfLocal(code, row, end, native);
+      const use = useOfLocal(row, end);
       if (!use) {
         out.push(code.withNested(row, child));
         continue;
       }
-      const small = [
-        row,
-        { op: "object.as", type: SMALL_INTEGER },
-        { op: "integer.unbox" },
-        ...use.small(),
-      ] satisfies CodeEntry[];
       // The matched code itself stays as it is: a second test in it would never find a small integer.
       const general = rowsBetween(row, use.last + 1).map((at) =>
         code.withNested(at, (inner, arm) => (arm === 0 ? inner : child(inner))),
       );
       out.push(
-        row,
-        { op: "object.is", type: SMALL_INTEGER },
+        ...isSmall(row),
+        ...(use.second === undefined ? [] : [...isSmall(use.second), { op: "i32.and" } as const]),
         {
           of: { op: "if", blockType: { kind: "val", type: { kind: use.result } }, then: [], else: [] },
-          nested: [code.add(small), code.add(general)],
+          nested: [code.add([...integerOf(row), ...use.small()]), code.add(general)],
         },
       );
       row = use.last;

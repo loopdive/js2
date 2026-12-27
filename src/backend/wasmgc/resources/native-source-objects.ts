@@ -27,6 +27,7 @@ import {
 } from "./native-regexp-own-protocol.js";
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
+import { RAISED_ERROR_ROW } from "./native-raised-error-row.js";
 import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import {
@@ -176,8 +177,7 @@ import {
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
 import { FLAT_TEXT_ROWS } from "./native-flat-text-rows.js";
-import { nativeBuiltinFunctionRequestDependencies, stringLayout } from "./native-builtin-function-requests.js";
-import { nativeStringLiteralInstrs } from "./native-string-literals.js";
+import { literalKey, stringLayout } from "./native-builtin-function-requests.js";
 import { EXACT_DECIMAL } from "../../../stdlib/number/exact-decimal.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
@@ -193,6 +193,7 @@ import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./nativ
 import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
 import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { SUM_PRECISE_ROWS, type SumPreciseDependencies } from "./native-realm-sum-precise.js";
+import { ARRAY_ITERATION_ROWS, type ArrayIterationDependencies } from "./native-realm-array-iteration.js";
 import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join-stack.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PAGE_ROWS } from "./native-page.js";
@@ -231,6 +232,7 @@ export interface NativeSourceObjectDependencies
     ProxyDependencies,
     PromiseDependencies,
     SumPreciseDependencies,
+    ArrayIterationDependencies,
     JoinStackDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
@@ -282,14 +284,6 @@ function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependen
     objectPrototype: kernel.functions.objectPrototype.handle,
     createWithPrototype: storage.createWithPrototype.handle,
   };
-}
-/** The externref of a realm string literal. */
-function literalKey(tx: PhysicalModuleReservations, { kernel }: NativeSourceObjectDependencies) {
-  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  return (text: string): NeutralInstr[] => [
-    ...nativeStringLiteralInstrs(tx, strings, text),
-    { op: "value.from_object" },
-  ];
 }
 /**
  * The held realm object `id`, once the realm is initialized: (#7574) the root, (#7561) a family's ordinary object, or a
@@ -790,6 +784,7 @@ const ROWS = {
   ...PROMISE_ROWS,
   ...SUM_PRECISE_ROWS,
   ...JOIN_STACK_ROWS,
+  ...ARRAY_ITERATION_ROWS,
   "js.object.try-ascii-token-region": asciiRow(
     "dispatch",
     ASCII_TOKEN_REGION_BITMAP,
@@ -997,6 +992,7 @@ const ROWS = {
   ...BUFFER_ROWS,
   // (#7354 G1) Only a realm that holds the Error family has its error creation, and only it serves the contract.
   "js.object.create-error": { binds: ({ kernel }) => kernel.errorCreate! },
+  "js.object.create-raised-error": RAISED_ERROR_ROW,
   "js.object.error-to-string": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     literals: [": "],
@@ -1344,6 +1340,15 @@ export function reserveNativeSourceObjectResources(
     filled: false,
   });
   return pack;
+}
+
+/** The function of an own helper, where a served adapter lists it. */
+export function nativeSourceObjectHelper(
+  tx: PhysicalModuleReservations,
+  pack: NativeSourceObjectReservations,
+  helper: OwnHelper,
+): FunctionReservation | undefined {
+  return requireOwner(tx, pack).helpers.get(helper);
 }
 
 /**

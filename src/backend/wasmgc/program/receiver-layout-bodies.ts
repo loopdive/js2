@@ -37,6 +37,9 @@ export interface ReceiverReadTargets {
   readonly fused?: number;
 }
 
+/** What the list of a compact record's fields can hold. */
+export type RecordField = "keys" | "values";
+
 export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
@@ -59,6 +62,8 @@ export interface NativeReceiverSlots {
     readonly copyFour?: number;
     readonly replace?: number;
     readonly fieldRead?: number;
+    /** What answers the elements of a list of keys or values (`plain-own-lists.ts`). */
+    readonly ownElements: Readonly<Partial<Record<RecordField, number>>>;
     readonly set: number;
     /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
     readonly define?: number;

@@ -20,12 +20,20 @@ export interface StartedModule {
 /** Instantiates a module. Answers nothing when it does not start. */
 export type StartModule = (module: PackedStorage) => StartedModule | undefined;
 
-/** Instructions a start may take: about a second, at most a few. */
-const MAX_STEPS = 400_000_000n;
-/** What the engine does for a new object, in instructions. */
-const OBJECT_STEPS = 64;
+/** Simple instructions a start may take: a few tenths of a second, at most a few seconds. */
+const MAX_STEPS = 3_200_000_000n;
+/** What the engine does for a new object, which can stay in use, in instructions. */
+const OBJECT_STEPS = 512;
+/** What instructions take that are much slower than the rest. */
+const SLOW_STEPS: ReadonlyMap<number, number> = new Map([
+  [opNumber("struct.new"), OBJECT_STEPS],
+  [opNumber("array.new_fixed"), OBJECT_STEPS],
+  [opNumber("f64.div"), 16],
+  [opNumber("f64.sqrt"), 16],
+]);
+const THROW_STEPS = 2048n;
 /** So much may a start that is done already add to a module: a third of its size, within these bounds. */
-const ROOM = { least: 1 << 16, most: 1 << 20 };
+const ROOM = { least: 3 << 16, most: 1 << 20 };
 export const roomIn = (size: number): number => Math.min(ROOM.most, Math.max(ROOM.least, size / 3));
 
 /** Instructions whose operand on top is a number of elements or bytes, and the steps for that many. */
@@ -33,15 +41,12 @@ const COUNTED: readonly { readonly ops: ReadonlySet<number>; readonly steps: rea
   // An element can take eight bytes that stay in use.
   {
     ops: new Set([opNumber("array.new"), opNumber("array.new_default")]),
-    steps: [{ op: "i64.const", value: 2n }, { op: "i64.shl" }],
+    steps: [{ op: "i64.const", value: 5n }, { op: "i64.shl" }],
   },
-  {
-    ops: new Set([opNumber("array.copy"), opNumber("array.fill")]),
-    steps: [{ op: "i64.const", value: 3n }, { op: "i64.shr_u" }],
-  },
+  { ops: new Set([opNumber("array.copy"), opNumber("array.fill")]), steps: [] },
   {
     ops: new Set([opNumber("memory.copy"), opNumber("memory.fill")]),
-    steps: [{ op: "i64.const", value: 6n }, { op: "i64.shr_u" }],
+    steps: [{ op: "i64.const", value: 3n }, { op: "i64.shr_u" }],
   },
 ];
 const STOP: Instr = { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] };
@@ -70,6 +75,8 @@ export function withStepLimit(module: PackedStorage): PackedStorage {
     }
   for (let list = 0; list < steps.length; list++)
     code.replaceRows(list, (row) => {
+      // Paid where it happens: most code that can throw does not.
+      if (code.op[row] === THROW) return [...spend([{ op: "i64.const", value: THROW_STEPS }]), code.instruction(row)];
       const charge = COUNTED.findIndex(({ ops }) => ops.has(code.op[row]!));
       return charge < 0
         ? undefined
@@ -126,8 +133,6 @@ export function withEmptiedArray<M extends PackedStorage>(module: M, name: strin
   return { ...module, functions: module.functions.map((fn, at) => (at === start ? { ...fn, list } : fn)) };
 }
 
-const MAKES_OBJECT = new Set([opNumber("struct.new"), opNumber("array.new_fixed")]);
-
 /** Per list, the steps of one run of it, without those of its loops. */
 function stepsOf(code: PackedCode): readonly number[] {
   const steps: number[] = [];
@@ -135,7 +140,7 @@ function stepsOf(code: PackedCode): readonly number[] {
     if (steps[list] !== undefined) return steps[list];
     let sum = code.end(list) - code.start(list);
     for (let row = code.start(list); row < code.end(list); row++) {
-      if (MAKES_OBJECT.has(code.op[row]!)) sum += OBJECT_STEPS;
+      sum += SLOW_STEPS.get(code.op[row]!) ?? 0;
       const kept = code.kept(row);
       if (kept && kept.instr.op !== "loop") for (const inner of kept.nested) sum += stepsIn(inner);
     }
@@ -156,7 +161,7 @@ const [CALL, RETURN_CALL, FUNCTION, THROW] = [
   opNumber("throw"),
 ];
 const INDIRECT = [opNumber("call_indirect"), opNumber("return_call_indirect")];
-const GLOBAL = [opNumber("global.get"), opNumber("global.set")];
+const [GLOBAL_GET, GLOBAL_SET] = [opNumber("global.get"), opNumber("global.set")];
 
 /** The functions that can still run, found from the ones that something outside the code names. */
 export class LiveCode {
@@ -168,6 +173,7 @@ export class LiveCode {
   readonly #types: readonly number[];
   /** The functions in tables, by the number of their type. */
   readonly #tables = new Map<number, FuncHandle[]>();
+  readonly #written = new Set<number>();
   #throws = false;
 
   /** `useGlobal` hears of the globals that this code names, each as often as it does. */
@@ -186,6 +192,11 @@ export class LiveCode {
     return this.#throws;
   }
 
+  /** The globals that code that was looked at writes. */
+  get written(): ReadonlySet<number> {
+    return this.#written;
+  }
+
   reach(handle: FuncHandle): void {
     const index = physicalFunctionIndex(this.#module, handle);
     if (this.#functions.has(index)) return;
@@ -200,8 +211,10 @@ export class LiveCode {
       const [op, operand] = [code.op[row]!, code.first[row]!];
       if (op === THROW) this.#throws = true;
       else if (op === CALL || op === RETURN_CALL || op === FUNCTION) this.reach(operand);
-      else if (GLOBAL.includes(op)) this.#useGlobal(operand);
-      else if (INDIRECT.includes(op))
+      else if (op === GLOBAL_GET || op === GLOBAL_SET) {
+        if (op === GLOBAL_SET) this.#written.add(operand);
+        this.#useGlobal(operand);
+      } else if (INDIRECT.includes(op))
         for (const target of this.#tables.get(this.#types[operand]!) ?? []) this.reach(target);
     });
   }

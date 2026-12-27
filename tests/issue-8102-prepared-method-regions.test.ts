@@ -378,12 +378,14 @@ methods.check${i} = function(x){
   return x;
 };`,
   ).join("\n");
+  // Only a method that something calls gets code.
+  const calls = Array.from({ length: 10 }, (_, i) => `scan.check${i}(${i});`).join(" ");
   const program = subject
     .replace("function witness", options + "\nfunction witness")
     .replace("locations: false", "locations: false, extra: false")
     .replace(
       'scan.input = "   a";',
-      'scan.input = "   a"; scan.check0(5); scan.check1(6); scan.trace = 0; for(var i=0;i<3;i++){scan.next();scan.pos=0;scan.trace=0;}',
+      `scan.input = "   a"; ${calls} scan.trace = 0; for(var i=0;i<3;i++){scan.next();scan.pos=0;scan.trace=0;}`,
     );
   const mod = await compileScanner(program);
   const bits = mod.globals.findIndex((g) => g.name === "checkedMethods");

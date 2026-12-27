@@ -102,8 +102,8 @@ describe("canonical export identities and complete catalogs", () => {
   it.each(Object.keys(bindings) as (keyof typeof bindings)[])("forwards callable %s without a wrapper", (name) => {
     expect(oldBindings[name]).toBe(bindings[name]);
   });
-  // (#8117) The facades export three functions and one table more than this counts.
-  it.fails("forwards all five effect functions and every intrinsic signature/catalog object", () => {
+  // (#8117) The facade exports one table more than this counts.
+  it.fails("forwards every intrinsic signature/catalog object", () => {
     for (const name of Object.keys(catalog) as (keyof typeof catalog)[])
       expect(oldIntrinsics[name]).toBe(catalog[name]);
     expect(oldIntrinsics.IntrinsicEffectEvidence).toBe(intrinsic.IntrinsicEffectEvidence);
@@ -389,6 +389,7 @@ it("actually compiles legacy/core types, wider runtime features and located nega
       'import * as Legacy from "../src/ir/intrinsics.js";',
       'import * as Catalog from "../src/ir/core/intrinsics.js";',
       'import * as Intrinsic from "../src/ir/analysis/intrinsics.js";',
+      'import * as Effects from "../src/ir/analysis/effects.js";',
       'import * as Bindings from "../src/ir/core/callable-bindings.js";',
       'import * as OldBindings from "../src/ir/callable-bindings.js";',
     ].join("\n") + "\n";

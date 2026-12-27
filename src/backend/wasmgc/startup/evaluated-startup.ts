@@ -13,10 +13,8 @@ import { creationOrder } from "./creation-order.js";
 import { ObjectLoader } from "./object-loader.js";
 import { isPacked, stateReader, withStateReaders } from "./object-readers.js";
 import { objectTypes, type ObjectTypes } from "./object-types.js";
-import { readStartedHeap, type StartedHeap } from "./started-heap.js";
+import { readStartedHeap, type StartedHeap, VALUE_BYTES } from "./started-heap.js";
 
-/** What one value of an object takes in the module, about. */
-const VALUE_BYTES = 3;
 const GLOBAL_GET = opNumber("global.get");
 const GLOBAL_SET = opNumber("global.set");
 
@@ -33,7 +31,7 @@ export function evaluateStartup<M extends PackedStorage>(module: M, start: Start
   const started = start(withStateReaders(withStepLimit(module), types));
   if (!started) return module;
   const alreadyThere = module.globals.reduce((total, { init }) => total + init.length, 0);
-  const room = alreadyThere + roomIn(started.size) / VALUE_BYTES;
+  const room = alreadyThere * VALUE_BYTES + roomIn(started.size);
   const reader = stateReader(started.exports, types);
   const goesOn = withoutFinishedSetups(module, reader.global);
   const heap = readStartedHeap(reader, types, goesOn, room);
@@ -72,7 +70,7 @@ function withObjects<M extends PackedStorage>(module: M, heap: StartedHeap, type
       ? [{ index: positions.get(index)!, type: module.globals[index]!.type, object: value.object }]
       : [],
   );
-  if (!order.others.length && !order.late.length) return evaluated;
+  if (!order.others.length && !order.late.length && !constants.unfilled.size) return evaluated;
   const {
     module: added,
     segments,

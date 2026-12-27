@@ -21,6 +21,11 @@ export class RowEffects {
     return effects;
   }
 
+  /** To be told when something inside of `row` changes. */
+  forget(row: number): void {
+    this.#known.delete(row);
+  }
+
   #withBuffers(row: number): IrEffects {
     const effects = ownEffectsOf(this.packed.sources[row]!);
     this.packed.forEachBuffer(row, (first) => {

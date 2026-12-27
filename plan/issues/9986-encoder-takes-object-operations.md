@@ -53,3 +53,5 @@ known of the old ones, such as their columns, reaches the encoder. The start ahe
   7983, 7993 and 8030 are repaired. Four files whose only test fails on main stay as they are: 8047,
   `prepared-bound-store-regions`, `prepared-nested-cursor` and `prepared-nested-receiver-fields`. They look for fast paths
   that main no longer takes. Whoever repairs them reads the module with `lastEmitted` (`tests/helpers/emitted-module.ts`).
+- Programs with kernels (`completeModule`, `src/compiler/kernel-image.ts`) come after the lowering and add plain GC
+  instructions to the module, so they get the module from `gcProgram`.

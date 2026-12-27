@@ -7,7 +7,7 @@ import type { PackedFunction, PackedStorage } from "../../../wasm/physical/packe
 import { LiveCode } from "../../../wasm/physical/started-module.js";
 import { readsThrownValue } from "../../../shared/contracts/thrown-value-abi.js";
 import type { StateReader } from "./object-readers.js";
-import { nullOf, type ObjectTypes, slotAt } from "./object-types.js";
+import { nullOf, numberBytes, type ObjectTypes, slotAt } from "./object-types.js";
 
 /** What a slot holds. */
 export type StartedValue =
@@ -31,9 +31,14 @@ export interface StartedHeap {
   readonly objects: readonly StartedObject[];
   /** All functions of the program. The ones that were only for its start have no code. */
   readonly functions: readonly PackedFunction[];
+  /** The globals that they write. */
+  readonly written: ReadonlySet<number>;
 }
 
-/** Nothing when a slot holds what no code can make, or when there are more than `room` values. */
+/** What a value takes in the module, about, except in an array of numbers. */
+export const VALUE_BYTES = 3;
+
+/** Nothing when a slot holds what no code can make, or when the values take more than `room` bytes. */
 export function readStartedHeap(
   reader: StateReader,
   types: ObjectTypes,
@@ -85,7 +90,8 @@ export function readStartedHeap(
     const type = reader.typeOf(object);
     const definition = types.get(type)!;
     const length = reader.lengthOf(type, object);
-    left -= 1 + length;
+    const inArray = definition.kind === "array" ? numberBytes(slotAt(definition, 0).type) : undefined;
+    left -= VALUE_BYTES + length * (inArray ?? VALUE_BYTES);
     if (left < 0) return false;
     const values: StartedValue[] = [];
     for (let position = 0; position < length; position++) {
@@ -109,6 +115,6 @@ export function readStartedHeap(
     } else if (code.throws && exports.length < module.exports.length) {
       publish(module.exports.filter(({ name }) => readsThrownValue(name)));
       exports = module.exports;
-    } else return { exports, globals, objects, functions: code.withoutOthers() };
+    } else return { exports, globals, objects, functions: code.withoutOthers(), written: code.written };
   }
 }

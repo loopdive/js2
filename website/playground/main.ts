@@ -21,7 +21,8 @@ import { WasmTreemap, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-t
 import type { WasmData, WasmSection, WasmFunctionBody, ByteSpan } from "./wasm-treemap.js";
 import { LayoutManager, clearSavedLayout, getDefaultLayout, getMobileDefaultLayout } from "./layout.js";
 import { AstExplorer } from "./ast-explorer.js";
-import { deviceFor, graphicsDevice, runNote } from "./graphics-device.js";
+import { graphicsDevice } from "./browser-device.js";
+import { deviceFor, runNote } from "./graphics-device.js";
 import {
   benchmarkExample,
   type Example,
@@ -4551,7 +4552,8 @@ mobileLayoutMedia.addEventListener("change", (event) => {
 async function loadDeepLinkFromUrl(): Promise<boolean> {
   const linked = linkedProgram(location.hash);
   if (linked) {
-    setInputSourceModel(`input/${linked.fileName}`, linked.text);
+    const files = Object.entries(linked).map(([name, text]) => [`input/${name}`, text] as const);
+    openProgram(Object.fromEntries(files), files[0]![0]);
     return !document.referrer || new URL(document.referrer).origin !== location.origin;
   }
   const params = new URLSearchParams(location.search);

@@ -36,7 +36,8 @@ const source = `
   function Row(n) { this.label = "new"; this.amount = n; this.done = false; }
   function makeRow(n) { return new Row(n); }
   function expose(o) {
-    var names = Object.keys(o);
+    // Unlike Object.keys, this makes a property table of a compact record.
+    var names = Object.getOwnPropertyNames(o);
     note(names.length);
     for (var k = 0; k < names.length; k++) note(names[k]);
   }

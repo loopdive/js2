@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forgetCode, seek } from "../../../wasm/physical/code-columns.js";
+import { forgettingCode, seek } from "../../../wasm/physical/code-columns.js";
 import { stepsInColumns, type Packed, packModule, unpackModule } from "../../../wasm/physical/packed-code.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
@@ -50,12 +50,12 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   profiling?: PropertyReadTrainingRequest<Packed<M>>,
   compactRecordParentCache = false,
 ): Packed<M> {
-  try {
-    return runPasses(program, keepsPositions, profiling, compactRecordParentCache);
-  } finally {
-    forgetCode();
-  }
+  return forgettingCode(() => runPasses(program, keepsPositions, profiling, compactRecordParentCache));
 }
+
+/** (#10013) For a program that gets no other pass, what its results depend on: its realms, and proper tail calls. */
+export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M, keepsPositions: boolean): Packed<M> =>
+  forgettingCode(() => replaceTailFrames(packModule(copyRealms(program), keepsPositions, "neutral")));
 
 function runPasses<M extends ClosedProjection>(
   program: M,
@@ -151,7 +151,7 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   const tests = booleanTests(mod);
   const literals = literalEqualities(mod, flat);
   const replaced = seek([...TYPED_BLOCKS, "value.from_object", "value.to_object", "value.null"], mod, {
-    calls: [tests?.check, literals?.strict],
+    calls: [tests?.check, ...(literals?.equalities ?? [])],
   });
   const code = retypeCode(mod, value, replaced, (op, out) => {
     if (op.op === "value.from_object" || op.op === "value.to_object") conversions++;

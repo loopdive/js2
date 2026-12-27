@@ -4,6 +4,7 @@
 // does at run time instead, and in which functions. Data only: the command line prints it and the website shows it.
 
 import type { SlowSpot, SourceFunction } from "./slow-spots.js";
+import type { UnknownsReport } from "./unknowns.js";
 import { proofCounts, type ProvenOperation, type TypeProof } from "./type-proofs.js";
 
 export const PERFORMANCE_REPORT_SCHEMA_VERSION = 1 as const;
@@ -50,6 +51,8 @@ export interface PerformanceReport {
   readonly work: readonly ReportedTotal[];
   /** What has no proven type, the most costly first. */
   readonly unproven: readonly ReportedTotal[];
+  /** (#9864) Where the program stops being known, for a compile that asks for it. */
+  readonly unknowns?: UnknownsReport;
 }
 
 const LISTED_PLACES = 20;
@@ -58,7 +61,7 @@ const LISTED_UNPROVEN = 50;
 /** `part` of `whole`, to a hundredth of a percent. */
 export const roundedShare = (part: number, whole: number): Share =>
   whole === 0 ? 0 : Math.round((part / whole) * 1e4) / 1e4;
-const costOf = (spots: readonly SlowSpot[]): number => spots.reduce((sum, { cost }) => sum + cost, 0);
+export const costOf = (spots: readonly SlowSpot[]): number => spots.reduce((sum, { cost }) => sum + cost, 0);
 
 function totals(
   functions: readonly SourceFunction[],

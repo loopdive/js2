@@ -204,6 +204,7 @@ export type { JavaScriptAdapterManifestInput, JavaScriptAdapterManifestV1 } from
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { BuildPreference, LaneWidth } from "./shared/contracts/build-preference.js";
+import type { LibraryLink, LibraryModule } from "./shared/contracts/library-link.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
@@ -212,10 +213,14 @@ import type { BuildPreference, LaneWidth } from "./shared/contracts/build-prefer
 export interface CompileResult {
   /** Optional Wasm companion. Pass it to linkRegExpModule() with the instance, before anything else runs. */
   regExpModule?: Uint8Array;
+  /** (#9862) The library that a program compiled with `libraryLink: "dynamic"` imports, the same for many programs. */
+  libraryModule?: LibraryModule;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
   /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
   linear?: CompileResult;
+  /** The module that a native program is made of, where `besideNative` asked for it: `buildExecutable` takes it. */
+  native?: CompileResult;
   /** WAT text representation (debug) */
   wat: string;
   /** TypeScript declaration file for exports and imports */
@@ -324,7 +329,7 @@ export interface CompileError {
   /** Whether the diagnostic is fatal (`"error"`) or advisory (`"warning"`). */
   severity: "error" | "warning";
   /** TS diagnostic code (number), or a compiler-owned string code: `"invalid-module"` /
-   *  `"validation-skipped"` (see {@link CompileOptions.validate}). */
+   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"optimizer-warning"`. */
   code?: number | string;
   /**
    * Source file the diagnostic originated in (#1929). Populated from
@@ -406,8 +411,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
-  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
-  performanceReport?: boolean;
+  /** `false` leaves out {@link CompileResult.performanceReport}; `"unknowns"` adds the causes of slow code (#9864). */
+  performanceReport?: boolean | "unknowns";
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
@@ -420,10 +425,15 @@ export interface CompileOptions extends PreparedProfileOptions {
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * (#9824) Compile for linear memory as well: {@link CompileResult.linear}. The two share all work up to the target's
-   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript. Only with
-   * target "standalone".
+   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript or if linear
+   * memory has a faster form of its loops. Only with target "standalone" or, for a command, "wasi".
    */
   besideLinear?: boolean;
+  /**
+   * (#9915) The same for a command as a native program, {@link CompileResult.native}: what a compile with target "linear",
+   * environment "wasi" and laneWidth "open" gives. Only with target "wasi".
+   */
+  besideNative?: boolean;
   /**
    * (#8980) What to do with a program that needs something js2 lacks, such as the page's `document`. Left out, that is an
    * error that names it. With `true` the program compiles without it, with a warning, and that code throws an Error with
@@ -625,6 +635,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   prefer?: BuildPreference;
   /**
+   * (#9862) How the program gets js2's own libraries, such as `console` and `URL` (default: `"whole-program"`, compiled
+   * and optimized with it). `"static"` puts a library that was compiled before into the module, which builds faster and
+   * gives a larger, slower program. `"dynamic"` leaves it beside the program, as {@link CompileResult.libraryModule}: one
+   * file for all programs. A program that needs no such library, or more than one has, is compiled whole.
+   */
+  libraryLink?: LibraryLink;
+  /**
    * (#8495) How wide the vectors are in which independent iterations of a loop run side by side (default: 128 bits, as
    * Wasm has them, where the target is linear memory). `"open"` leaves the loops as they are for a compiler behind this
    * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
@@ -720,9 +737,9 @@ export interface CompileOptions extends PreparedProfileOptions {
    *                       #2698 slice; here `deno` routes through the same
    *                       node-emulation/no-DOM ambient surface as `node`.)
    *
-   * `undefined` (unset): the DOM ambient surface is loaded and `emulateNode` is
-   * driven solely by its own option / `node:`-import auto-detection. Type-level
-   * only, but `"node"` on the IR path brings Node's `Buffer` and `process` (#9816).
+   * `undefined` (unset): the DOM ambient surface is loaded and `emulateNode` is driven by its own option / `node:`-import
+   * auto-detection. Type-level only, but `"node"` on the IR path brings Node's `Buffer` and `process` (#9816), also by
+   * itself where a program needs nothing else that is missing (#10057).
    *
    * Precedence vs the backend `target` (e.g. `--target wasi`): the host surface
    * and the backend are independent. When this is unset, a `wasi`/`standalone`
@@ -738,7 +755,9 @@ import { failResult } from "./compiler/output.js";
 import { resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
+import { keptBuild } from "./ir-option/build-store.js";
 import { compileOnIrPath, type IrPathProgram } from "./ir-option/compile.js";
+import { linkLibrary } from "./runtime/library-link.js";
 
 /**
  * Compile TypeScript source to Wasm GC binary.
@@ -762,7 +781,7 @@ export async function compile(source: string, options?: CompileOptions): Promise
 }
 
 const compileProgram = async (program: IrPathProgram, options: CompileOptions = {}): Promise<CompileResult> => {
-  const result = await compileOnIrPath(program, options);
+  const result = await keptBuild({ program, options }, () => compileOnIrPath(program, options));
   if (result.linear) withImportObject(result.linear);
   return withImportObject(result);
 };
@@ -824,8 +843,10 @@ function withImportObject(result: CompileResult): CompileResult {
     enumerable: true,
     configurable: true,
     get() {
-      if (cached) return cached;
+      // A library that a program shares only as code (#9862) keeps the program's changes to built-ins: a new one each time.
+      if (cached && !result.libraryModule) return cached;
       cached = buildHostImportObject(result);
+      if (result.libraryModule) linkLibrary(result.libraryModule, cached, result.imports);
       return cached;
     },
   });
@@ -920,6 +941,8 @@ export type { WitGeneratorOptions } from "./wit-generator.js";
 // (dogfood harnesses, npm-compat, self-host probes) can ask "is this a module
 // the engine accepts?" without growing another private copy of the idiom.
 export { validateEmittedBinary } from "./optimize.js";
+export { type PackageReach, packageReach, type UnknownReach } from "./reach/package-reach.js";
+export { type ReachGrowth, reachGrowth } from "./reach/reach-growth.js";
 export type { EmittedBinaryValidation } from "./optimize.js";
 
 // #2527 / #2514 — canonical runtime-type rec-group identity primitive for

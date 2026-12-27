@@ -173,6 +173,7 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     canBox,
     isNumber,
     isUnbox,
+    isPrimitiveTest,
     /** Whether a body can test a value for being a Number or box one. */
     testsOrBoxes: code.holding((row) => names(row, slots.isNumber, boxNumber)),
     /** Whether a body can turn a value or a code unit into an f64, or an integer into one and back. */
