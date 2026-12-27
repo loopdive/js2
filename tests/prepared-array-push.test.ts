@@ -6,13 +6,8 @@ import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  runnerOptions,
-  throwsAsNode,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -117,14 +112,12 @@ it("keeps the elements Set before a failing Set or a read-only length", () =>
 it("throws out of an uncaught push without arguments onto a String", () =>
   throwsAsNode(`Array.prototype.push.call("ab");`));
 
-it("aborts push with arguments on a String object: it would define an index property first", () =>
-  abortsAtRunTime(
-    `var s = new String("ab");
-    try { [].push.call(s, 1); } catch (e) {}
-    var out = s[2];`,
-    runnerOptions(),
-    "Array.prototype.push on a String: it would define an index on its String object, then fail to set its length",
-  ));
+it("throws for push with arguments on a String object, after it defined the index", () =>
+  agrees(`
+    var s = new String("ab"), out = "";
+    try { [].push.call(s, 1); } catch (e) { out = String(e instanceof TypeError); }
+    out += ":" + s[2];
+  `));
 
 it("keeps live lengths across table growth and observes inherited index descriptors", () =>
   agrees(`
@@ -220,7 +213,7 @@ it("makes an array with its length and stores a pushed element without a propert
     expect(result.errors.map(({ message }) => message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = spy.mock.calls.at(-1)![0];
+    const mod = lastEmitted(spy)!;
     const callsOf = (name: string) => {
       const calls = new Set<string>();
       walkInstructionDag(mod.functions.find((fn) => fn.name.endsWith(name))!.body, (op) => {

@@ -12,8 +12,10 @@ import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
+import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { packModule, unpackModule } from "../wasm/physical/packed-code.js";
+import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
-import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
 import { COMMAND_SLOTS, onCommandSlots, withCommandSlots } from "../runtime/platform/wasi/command-module.js";
@@ -68,8 +70,10 @@ export function presentLibrary(
   if (host !== "none" && besideLinear) throw new Error("a library for linear memory cannot ask its host");
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
-  const program = shareLocals(neutralProgram(output));
-  const finished = gcProgram(encodableProgram(program));
+  const program = shareLocals(packModule(neutralProgram(output), false, "neutral"));
+  // The next step changes the code.
+  const bodies = besideLinear ? LibraryBodies.of(unpackModule(program)) : undefined;
+  const finished = gcProgram(unpackModule(toGcModule(program)));
   const links = linksOf(prefix, finished);
   if (host === "none")
     return {
@@ -77,7 +81,7 @@ export function presentLibrary(
       module: emitBinary(finished),
       links,
       host,
-      bodies: besideLinear ? LibraryBodies.of(program) : undefined,
+      bodies,
     };
   const { module: slotted, slots } =
     host === "system"

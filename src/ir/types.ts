@@ -183,6 +183,9 @@ export type {
   GlobalDef,
 } from "../wasm/model/module-records.js";
 
+/** What a module says beside its code. It does not depend on how the bodies are kept. */
+export type ModuleHeader = Omit<WasmModule, "functions" | "globals" | "elements">;
+
 export function createEmptyModule(): WasmModule {
   return {
     types: [],

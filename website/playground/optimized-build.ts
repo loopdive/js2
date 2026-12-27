@@ -8,7 +8,6 @@ import type { CompileOptions } from "../../src/index.js";
 import { OPTIMIZER_WARNING } from "../../src/shared/contracts/optimizer-warning.js";
 import { compileProgram } from "./compile-program.js";
 import { gzipSize } from "./gzip-size.js";
-import "./ts-lib-files.js";
 
 export interface SizeRequest {
   readonly sources: Readonly<Record<string, string>>;

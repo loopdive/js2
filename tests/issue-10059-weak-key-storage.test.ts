@@ -5,9 +5,25 @@
 import { expect, it, vi } from "vitest";
 import * as roots from "../src/backend/wasmgc/startup/weak-roots.js";
 import type { StartedHeap } from "../src/backend/wasmgc/startup/started-heap.js";
+import { createEmptyModule } from "../src/ir/types.js";
+import type { Instr } from "../src/wasm/model/instructions.js";
+import { packModule } from "../src/wasm/physical/packed-code.js";
+import { LiveCode } from "../src/wasm/physical/started-module.js";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 
 it("requires a permanent private alias, including writes inside control flow", () => {
+  const body: Instr[] = [
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [{ op: "global.set", index: 15 }],
+      else: [{ op: "global.set", index: 16 }],
+    },
+  ];
+  const replace = { name: "replace", typeIdx: 0, exported: false, locals: [], body };
+  const code = new LiveCode(packModule({ ...createEmptyModule(), functions: [replace] }, false));
+  code.reach(0);
+  while (code.next());
   const heap: StartedHeap = {
     globals: new Map([
       [14, { kind: "object", object: 0 }],
@@ -18,22 +34,8 @@ it("requires a permanent private alias, including writes inside control flow", (
     ]),
     exports: [{ name: "replaceable", desc: { kind: "global", index: 14 } }],
     objects: [],
-    functions: [
-      {
-        name: "replace",
-        typeIdx: 0,
-        exported: false,
-        locals: [],
-        body: [
-          {
-            op: "if",
-            blockType: { kind: "empty" },
-            then: [{ op: "global.set", index: 15 }],
-            else: [{ op: "global.set", index: 16 }],
-          },
-        ],
-      },
-    ],
+    functions: code.withoutOthers(),
+    written: code.written,
   };
   expect(roots.permanentObjects(heap, new Set([0, 1, 2]))).toEqual(new Set([2]));
 });

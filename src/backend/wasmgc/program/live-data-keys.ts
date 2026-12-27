@@ -6,75 +6,110 @@ import {
   PROP_ENTRY_FIELD as field,
 } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { closedScalarInterface, projectionRewriter } from "./closed-projection.js";
+import {
+  type CodeEntry,
+  innerFirstLists,
+  type Packed,
+  type PackedCode,
+  packFunction,
+} from "../../../wasm/physical/packed-code.js";
+import { closedScalarInterface } from "./closed-projection.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import { keepsTypeIdentities } from "./type-identities.js";
-import { codeRows, rowsOf, seek, type Code } from "../../../wasm/physical/code-columns.js";
-
-const ALLOCATIONS = seek(["record.new"]);
-/** A descriptor guard reads fields of the entry. */
-const ENTRY_ACCESSES = seek(["record.new", "record.set", "record.get"]);
+import { keepsTypeIdentities, packedFunctionValues } from "./type-identities.js";
 
 const mask = flags.accessor | flags.tombstone;
 const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
 const eq: ValType = { kind: "eqref" };
 const i32: ValType = { kind: "i32" };
-const local = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? op.index : undefined);
 const literal = (op: NeutralInstr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
+/** Whether `row` casts to `type`, and traps for null. */
+const castsTo = (code: PackedCode, row: number, type: number) =>
+  code.is(row, "object.as", type) && !code.isMarked(row, "nullable");
 
 // A prior hash load on this straight-line path proves its operand is a
 // non-null struct. Only then can a key cast move before a flags rejection.
-function knownKey(ops: NeutralInstr[], at: number, key: number, stringType: number) {
-  for (let i = at - 1; i >= 0; i--) {
-    const op = ops[i]!;
-    if ("body" in op || op.op === "if") return false;
-    if ((op.op === "local.tee" || op.op === "local.set") && op.index === key) {
-      const def = ops[i - 1];
-      return def?.op === "object.as" && !def.nullable && def.type === stringType;
-    }
-    if (op.op === "object.as" && !op.nullable && op.type === stringType && local(ops[i - 1]) === key) return true;
-    if (op.op === "record.get" && op.type === stringType && local(ops[i - 1]) === key) return true;
+function knownKey(code: PackedCode, start: number, at: number, key: number, stringType: number): boolean {
+  for (let row = at - 1; row >= start; row--) {
+    if (code.nestedIn(row).length) return false;
+    if (code.is(row, "local.tee", key) || code.is(row, "local.set", key))
+      return row > start && castsTo(code, row - 1, stringType);
+    if (row > start && code.is(row - 1, "local.get", key))
+      if (castsTo(code, row, stringType) || code.is(row, "record.get", stringType)) return true;
   }
   return false;
 }
-function descriptorGuard(ops: NeutralInstr[], at: number, entry: number) {
-  const cell = local(ops[at]);
-  if (cell === undefined) return;
-  let p = at + 1;
-  if (ops[p]?.op === "object.non_null") p++;
-  const read = ops[p++];
-  if (read?.op !== "record.get" || read.type !== entry) return;
+
+/** The test of an entry's key or flags that begins at `at`, and leaves the block if the entry is another one. */
+function descriptorGuard(code: PackedCode, at: number, end: number, entry: number) {
+  const is = (row: number, op: NeutralInstr["op"], word?: number) => row < end && code.is(row, op, word);
+  if (!is(at, "local.get")) return;
+  let row = at + 1;
+  if (is(row, "object.non_null")) row++;
+  const read = row++;
+  if (!is(read, "record.get", entry)) return;
   let key: number | undefined,
     cast = false;
-  if (read.field === field.key) {
-    key = local(ops[p++]);
-    if (key === undefined) return;
-    const c = ops[p];
-    if (c?.op === "object.as" && !c.nullable && c.type === COMPARABLE_OBJECT) {
-      p++;
+  if (code.word(read, 1) === field.key) {
+    if (!is(row, "local.get")) return;
+    key = code.word(row++, 0);
+    if (row < end && castsTo(code, row, COMPARABLE_OBJECT)) {
+      row++;
       cast = true;
     }
-    if (ops[p++]?.op !== "object.same" || ops[p++]?.op !== "i32.eqz") return;
-  } else if (read.field === field.flags) {
-    if (literal(ops[p++]) !== mask || ops[p++]?.op !== "i32.and") return;
-    if (literal(ops[p]) === 0 && ops[p + 1]?.op === "i32.ne") p += 2;
+    if (!is(row++, "object.same") || !is(row++, "i32.eqz")) return;
+  } else if (code.word(read, 1) === field.flags) {
+    if (!is(row++, "i32.const", mask) || !is(row++, "i32.and")) return;
+    if (is(row, "i32.const", 0) && is(row + 1, "i32.ne")) row += 2;
   } else return;
-  const branch = ops[p++];
-  if (branch?.op === "br_if") return { key, cast, cell, depth: branch.depth, read, at, end: p };
+  if (!is(row, "br_if")) return;
+  return { key, cast, cell: code.word(at, 0), depth: code.word(row, 0), read, at, end: row + 1 };
 }
 
-function guardPair(ops: NeutralInstr[], at: number, entry: number, stringType: number) {
-  const first = descriptorGuard(ops, at, entry);
-  const second = first && descriptorGuard(ops, first.end, entry);
+/** Both tests of one entry, in either order, that begin at `at`: the one of the key is enough for a live key. */
+function guardPair(code: PackedCode, start: number, at: number, end: number, entry: number, stringType: number) {
+  const first = descriptorGuard(code, at, end, entry);
+  const second = first && descriptorGuard(code, first.end, end, entry);
   if (!first || !second || first.cell !== second.cell || first.depth !== second.depth) return;
   if ((first.key === undefined) === (second.key === undefined)) return;
   const key = first.key === undefined ? second : first;
-  if ((key === first && key.cast) || knownKey(ops, at, key.key!, stringType)) return { key, end: second.end };
+  if ((key === first && key.cast) || knownKey(code, start, at, key.key!, stringType)) return { key, end: second.end };
+}
+
+/** What becomes of a list whose allocations and flag writes go through the helpers, and whose guards ask for a live key. */
+function changedList(code: PackedCode, list: number, entry: number, stringType: number, helpers: Helpers) {
+  const [start, end] = [code.start(list), code.end(list)];
+  const entries: CodeEntry[] = [];
+  let hits = 0;
+  let isChanged = false;
+  for (let row = start; row < end; row++) {
+    const makes = code.is(row, "record.new", entry);
+    if (makes || (code.is(row, "record.set", entry) && code.word(row, 1) === field.flags)) {
+      entries.push({ op: "call", funcIdx: makes ? helpers.create : helpers.change });
+      isChanged = true;
+      continue;
+    }
+    const pair = guardPair(code, start, row, end, entry, stringType);
+    if (!pair) {
+      entries.push(row);
+      continue;
+    }
+    const { key } = pair;
+    for (let at = key.at; at < key.end; at++) entries.push(at === key.read ? recordGet(entry, helpers.live) : at);
+    row = pair.end - 1;
+    hits++;
+  }
+  return hits || isChanged ? { list, entries, hits } : undefined;
+}
+
+/** The numbers of the functions that {@link fieldHelpers} makes, and of the field that they keep. */
+interface Helpers {
+  readonly create: number;
+  readonly change: number;
+  readonly live: number;
 }
 
 function fieldHelpers(entry: number, def: StructTypeDef, types: TypeDef[], typeIdx: number) {
@@ -125,10 +160,10 @@ function fieldHelpers(entry: number, def: StructTypeDef, types: TypeDef[], typeI
  * Runs after internalGcCarriers has rejected indexed abstract heap types.
  * Refuse open modules and structural aliases before publishing any change. */
 export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
-  m: M,
+  m: Packed<M>,
   entry: number,
   stringType: number,
-): M {
+): Packed<M> {
   const boundary = closedScalarInterface(m);
   if (!boundary) return m;
   const { publicTypes: exposed, flat } = boundary;
@@ -150,37 +185,12 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
   const live = def.fields.length;
   const types: TypeDef[] = [...m.types];
   types[flat[entry]!.recordIndex] = { ...def, fields: [...def.fields, { name: "liveKey", type: eq, mutable: true }] };
-  const make = m.functions.length,
-    update = make + 1;
-  let hits = 0;
-  const makesEntry = (code: Code) => rowsOf(code, ALLOCATIONS).some((row) => codeRows().operand[row] === entry);
+  const makesEntry = (ops: readonly NeutralInstr[]) => ops.some((op) => op.op === "record.new" && op.type === entry);
   let unsafe = m.elements.some((element) => makesEntry(element.offset));
-  const rewrite = projectionRewriter(ENTRY_ACCESSES, (a, child) => {
-    const out: NeutralInstr[] = [];
-    for (let i = 0; i < a.length; i++) {
-      const op = a[i]!;
-      if (op.op === "record.new" && op.type === entry) {
-        out.push({ op: "call", funcIdx: make });
-        continue;
-      }
-      if (op.op === "record.set" && op.type === entry && op.field === field.flags) {
-        out.push({ op: "call", funcIdx: update });
-        continue;
-      }
-      const match = op.op === "local.get" && guardPair(a, i, entry, stringType);
-      if (match) {
-        const { key, end } = match;
-        for (const x of a.slice(key.at, key.end)) out.push(x === key.read ? recordGet(entry, live) : x);
-        i = end - 1;
-        hits++;
-        continue;
-      }
-      out.push(rewriteChildren(op, child));
-    }
-    return out;
-  });
-  const functions = m.functions.map((f) => withBody(f, rewrite(f.body)));
-  if (!hits) return m;
+  const { code } = m;
+  const helpers = { create: m.functions.length, change: m.functions.length + 1, live };
+  const changed = [...innerFirstLists(m)].flatMap((list) => changedList(code, list, entry, stringType, helpers) ?? []);
+  if (!changed.some(({ hits }) => hits)) return m;
   const globals = m.globals.map((g) => {
     const a = g.init;
     const nullRef = (x: NeutralInstr | undefined) =>
@@ -204,9 +214,14 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
     return { ...g, init: [...a.slice(0, -1), nil, end] };
   });
   const ids = canonicalTypes(m.types, new Map(), { id: 0 });
-  if (unsafe || ids.indexOf(ids[entry]!) !== ids.lastIndexOf(ids[entry]!) || !keepsTypeIdentities(m, types, exposed))
+  if (
+    unsafe ||
+    ids.indexOf(ids[entry]!) !== ids.lastIndexOf(ids[entry]!) ||
+    !keepsTypeIdentities(m, packedFunctionValues(m), types, exposed)
+  )
     return m;
 
-  const helpers = fieldHelpers(entry, def, types, flat.length);
-  return { ...m, types, globals, functions: [...functions, ...helpers] };
+  for (const { list, entries } of changed) code.rewrite(list, entries);
+  const added = fieldHelpers(entry, def, types, flat.length).map((fn) => packFunction(code, fn));
+  return { ...m, types, globals, functions: [...m.functions, ...added] };
 }

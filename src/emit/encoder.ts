@@ -9,12 +9,6 @@ import type { BranchHint } from "./branch-hint-section.js";
  */
 const NAME_ENCODER = new TextEncoder();
 
-/** Finished code, to be copied to one or more places. */
-export interface EncodedCode {
-  readonly bytes: Uint8Array;
-  readonly branchHints: readonly BranchHint[];
-}
-
 export class WasmEncoder {
   /** What the compiler knows of the branches in the code written so far. */
   readonly branchHints: BranchHint[] = [];
@@ -61,9 +55,14 @@ export class WasmEncoder {
     for (const b of bs) this.buf[this.len++] = b & 0xff;
   }
 
-  code({ bytes, branchHints }: EncodedCode): void {
-    for (const { offset, usually } of branchHints) this.branchHints.push({ offset: this.len + offset, usually });
-    this.bytes(bytes);
+  /** Writes the bytes between two places, and the hints that belong to them, once more. */
+  repeat({ from, to, firstHint, endHint }: { from: number; to: number; firstHint: number; endHint: number }): void {
+    const moved = this.len - from;
+    this.ensure(to - from);
+    this.buf.copyWithin(this.len, from, to);
+    this.len += to - from;
+    for (const { offset, usually } of this.branchHints.slice(firstHint, endHint))
+      this.branchHints.push({ offset: offset + moved, usually });
   }
 
   /** Unsigned LEB128 */
