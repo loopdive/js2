@@ -47,6 +47,9 @@ import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
 import type { IrPreparationControls } from "../program/controls.js";
 export type { IrPreparationControls } from "../program/controls.js";
 
+/** (#10016) Measured in V8: an instruction for many elements calls a function of the engine, which takes its time. */
+const BULK_ELEMENTS = { wasmgc: { fill: 96, copy: 32 }, linear: { fill: 64, copy: 32 } } as const;
+
 export interface IrProgramOptimizationResult {
   readonly ir: IrModule;
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
@@ -96,6 +99,7 @@ export function optimizePreparedIrProgramIr(
       groupsIterations: limits.groupsIterations,
       widensLoops: limits.groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
       searchesInRuns: backend === "linear",
+      bulkElements: limits.groupsIterations ? BULK_ELEMENTS[backend] : undefined,
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
       verifyIntermediateAllocations,

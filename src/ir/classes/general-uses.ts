@@ -121,8 +121,9 @@ class Uses {
       this.#addAt(node.expression);
       const { awaitModifier, initializer } = node;
       this.areAll ||= awaitModifier !== undefined || isPatternLiteral(initializer);
-    } else if (api.isSpreadElement(node) || api.isAwaitExpression(node) || api.isWithStatement(node))
-      this.#addAt(node.expression);
+    } else if (api.isSpreadElement(node) || api.isAwaitExpression(node)) this.#addAt(node.expression);
+    // (#9759) A name in the body may be a property of the object, and the lookup reads its @@unscopables object.
+    else if (api.isWithStatement(node)) this.areAll = true;
     else if (api.isYieldExpression(node) && node.asteriskToken) this.#addAt(node.expression);
     else if (api.isObjectBindingPattern(node) || api.isArrayBindingPattern(node)) this.#pattern(node);
     api.forEachChild(node, this.visit);

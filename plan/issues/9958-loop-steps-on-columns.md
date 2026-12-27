@@ -1,7 +1,8 @@
 ---
 id: 9958
 title: "Moving work out of loops and reading flat strings change a function in its columns"
-status: in-progress
+status: done
+completed: 2026-12-27
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27

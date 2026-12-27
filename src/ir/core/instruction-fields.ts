@@ -108,6 +108,8 @@ const IR_INSTR_FIELDS = {
   "buffer.value": { operands: [] },
   "buffer.get": { operands: ["index"] },
   "buffer.set": { operands: ["index", "newValue"] },
+  "buffer.fill": { operands: ["index", "value", "count"] },
+  "buffer.copy": { operands: ["index", "sourceIndex", "count"] },
   "buffer.matches": { operands: ["index", "value"] },
   "memory.load": { operands: ["address"] },
   "memory.store": { operands: ["address", "newValue"] },

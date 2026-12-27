@@ -207,6 +207,11 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       fx.reads = memoryOf(bufferMemory(instr.buffer));
       break;
     case "buffer.set":
+    case "buffer.fill":
+      fx.writes = memoryOf(bufferMemory(instr.buffer));
+      break;
+    case "buffer.copy":
+      fx.reads = memoryOf(bufferMemory(instr.source));
       fx.writes = memoryOf(bufferMemory(instr.buffer));
       break;
     case "memory.load":
