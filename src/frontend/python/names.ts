@@ -87,6 +87,15 @@ export function raisesStop(code: unknown): boolean {
   return Object.values(code).some(raisesStop);
 }
 
+/** Whether a function with this body can return more than None. */
+export function returnsValue(body: readonly Statement[]): boolean {
+  let found = false;
+  eachStatement(body, (statement) => {
+    found ||= statement.kind === "return" && statement.value !== undefined && statement.value.kind !== "none";
+  });
+  return found;
+}
+
 /** The names that an assignment to `target` binds. */
 export function namesIn(target: Expression): readonly string[] {
   if (target.kind === "name") return [target.name];

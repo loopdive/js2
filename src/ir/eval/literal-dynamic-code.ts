@@ -278,6 +278,7 @@ function functionSitesBeside(
   const files = [...others].sort((a, b) => (a.fileName < b.fileName ? -1 : 1));
   return functionTextsOf(files, first).map((row, index) => ({
     ...row,
+    ...(row.pieces && { isComposed: true as const }),
     kind: "function",
     name: literalDynamicCodeFileName("function", first + index, row.site.getSourceFile().fileName),
   }));
