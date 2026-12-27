@@ -66,6 +66,8 @@ Node 24, WasmGC, best of 5, 2026-12-27, all programs without annotations:
 908 programs compared with CPython: 694 print the same (672 before), and none that did before stopped doing so. Programs
 with types are up to 1.7 KB smaller.
 
+Tests: `tests/issue-9882-python-objects.test.ts` with the fixtures `objects/versions.py` and `objects/integers.py`.
+
 ## Left for later
 
 - A list or dictionary that starts empty has no type until later, so quicksort and the word count still use objects.
