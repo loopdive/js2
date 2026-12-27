@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { NONE } from "../packed/packed-function.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import {
@@ -70,9 +71,9 @@ function definitionsOfOwner(
   view: NativeStringValueView,
   representation: NativeValueRepresentation,
 ): OwnerDefinitions {
-  /** For each value the occurrence that produces it. */
-  const producers = new Map<IrValueId, number>();
-  let isAmbiguous = false;
+  const values: IrValueId[] = [];
+  const occurrences: number[] = [];
+  let highest = -1;
   // Neighbouring instructions share their buffer, so the buffer is asked once per run of them.
   let buffer: NativeStringValueBuffer | undefined,
     selected = false;
@@ -85,12 +86,21 @@ function definitionsOfOwner(
     if (!selected) continue;
     const { result } = buffer.instructions[demands.occurrences.instructionIndices[occurrence]!]!;
     if (result === null) continue;
-    isAmbiguous ||= producers.has(result);
-    producers.set(result, occurrence);
+    values.push(result);
+    occurrences.push(occurrence);
+    if (result > highest) highest = result;
+  }
+  /** For each value the occurrence that produces it; numbers, since they stay for all owners of a large program. */
+  const producers = new Int32Array(highest + 1).fill(NONE);
+  let isAmbiguous = false;
+  for (let row = 0; row < values.length; row++) {
+    const value = values[row]!;
+    isAmbiguous ||= producers[value] !== NONE;
+    producers[value] = occurrences[row]!;
   }
   const get = (value: IrValueId): NativeValueOccurrence | undefined => {
-    const occurrence = producers.get(value);
-    return occurrence === undefined ? undefined : occurrenceAt(demands, occurrence);
+    const occurrence = producers[value];
+    return occurrence === undefined || occurrence === NONE ? undefined : occurrenceAt(demands, occurrence);
   };
   return { isAmbiguous, get };
 }

@@ -11,6 +11,7 @@
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { identifierIndex } from "../../shared/callee-name-index.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import { copyTarget } from "../arrays/typed-array-uses.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "../program/builtin-prototype-keys.js";
 import type { CallsInSight } from "./calls-in-sight.js";
 import { type FunctionPlace, functionPlaces } from "./function-places.js";
@@ -49,11 +50,14 @@ export interface TypedArrayProgram {
 
 const CONSTRUCTORS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
-/** The object of an element, of `length` or of `fill`. */
+const MEMBERS: ReadonlySet<string> = new Set(["length", "fill", "set"]);
+
+/** The object of an element or of such a member, or (#9978) what a `set` statement copies. */
 function isReadAsMemory(value: ts.Expression): boolean {
   const { parent: member } = value;
-  if (ts.isPropertyAccessExpression(member)) return member.name.text === "length" || member.name.text === "fill";
-  return ts.isElementAccessExpression(member) && member.expression === value;
+  if (ts.isPropertyAccessExpression(member)) return MEMBERS.has(member.name.text);
+  if (ts.isElementAccessExpression(member)) return member.expression === value;
+  return copyTarget(value) !== undefined;
 }
 
 export function typedArrayFlow(program: TypedArrayProgram): TypedArrayFlow {

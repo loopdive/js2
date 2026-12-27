@@ -1,4 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** A tensor of up to four dimensions: a to d are its sizes, ta to td the steps between its elements. */
+export const SHAPES = String.raw`
+#define SHAPE int a, int b, int c, int d
+#define STEPS(x) int x##a, int x##b, int x##c, int x##d
+`;
+
 /**
  * What `torch` asks of `_kernels`, besides the memory (`../memory-kernels.ts`). Every element of a tensor has four bytes.
  * The random numbers are PyTorch's for the same seed.
@@ -7,11 +13,7 @@ export const TORCH_KERNELS = String.raw`
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
-
-/* A tensor of up to four dimensions: a to d are its sizes, ta to td the steps between its elements. */
-#define SHAPE int a, int b, int c, int d
-#define STEPS(x) int x##a, int x##b, int x##c, int x##d
-#define EACH for (int i = 0; i < a; i++) for (int j = 0; j < b; j++) for (int k = 0; k < c; k++) for (int l = 0; l < d; l++)
+${SHAPES}#define EACH for (int i = 0; i < a; i++) for (int j = 0; j < b; j++) for (int k = 0; k < c; k++) for (int l = 0; l < d; l++)
 #define AT(x) x[i * x##a + j * x##b + k * x##c + l * x##d]
 
 void kernel_copy(int *to, const int *from, SHAPE, STEPS(to), STEPS(from)) { EACH AT(to) = AT(from); }

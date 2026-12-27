@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { bindRequireResultsAsVariables } from "../checker/ordinary-require.js";
+import { hideNamesFromGlobals } from "../checker/private-script-names.js";
 import { ts } from "../ts-api.js";
 import { boundNames } from "../checker/binder-names.js";
 import type { AnalyzeOptions } from "../checker/index.js";
@@ -8,6 +10,7 @@ import { declaredFlow, foundTypes } from "../ir/functions/found-types.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
 import { type ProgramGoal, provenTypes } from "../ir/functions/proven-types.js";
 import { isLibrarySource, ownSources } from "../ir/realm-library/program-parts.js";
+import { declareOnly } from "../shared/script-global-names.js";
 
 /**
  * How the standalone lane of the Prepared path analyzes the sources of a program. (#8948) With `isScript`, the entry is a
@@ -29,14 +32,20 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
       const isScript = goal.isScript ?? !ts.isExternalModule(entry);
       const exports = createModuleExports(checker, sourceFiles);
       const whole = programTypes({ sourceFiles, entry, isScript, guardsKeys }, checker, exports);
-      if (whole?.handsOutVariable(source) === false) return whole.types;
+      if (whole?.hasLayouts && !whole.handsOutVariable(source)) return whole.types;
     }
     return declaredFlow(source, checker, { isScript: source === entry ? goal.isScript : undefined, guardsKeys });
   };
   return {
     // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
     jsDocIsComment: true,
-    requireIsOrdinary: true,
+    prepareSource: (source, isEntry) => {
+      // (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
+      bindRequireResultsAsVariables(source);
+      if (!isEntry || !goal.globalNames) return;
+      declareOnly(source, goal.globalNames);
+      hideNamesFromGlobals(source);
+    },
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (program, sources, entry) => {
       sourceFiles = sources;
@@ -44,7 +53,7 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
     },
     // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference. Like that, the flow takes
     // the built-ins for unchanged, also where another module could change them.
-    findTypes: (source, checker, entry) => foundTypes(flowOver(source, checker, entry)),
+    findTypes: (source, checker, entry) => foundTypes(flowOver(source, checker, entry), checker),
     // (#9018) So a program with a wrong type does what its JavaScript does.
     typesAreHints: true,
     // (#8467) A standalone realm has no host's globals, so its program's checker sees none.

@@ -4,13 +4,16 @@
  * compiler asked TypeScript's inference before (`checker/flow-checker.ts`).
  */
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { handedOnOperands } from "../analysis/carrier-expression.js";
 import { onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
 import { isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
+import { isToNumericOperation } from "../analysis/operand-admissibility.js";
+import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { isDeclaredNumber } from "./number-parameters.js";
 
@@ -27,9 +30,13 @@ const NOTHING_FOUND: FoundTypes = {
   ofResult: () => undefined,
 };
 
-export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
+/**
+ * `checker` finds the stores into a variable. An undefined that stands for a missing element is not the value's own, and
+ * (#9946) neither is a BigInt of a numeric operator that may give a number as well: who uses the value asks for the one,
+ * and who builds the operator (`mayAnswerBigInt`) for the other. What a function answers is a value of any type then.
+ */
+export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker): FoundTypes {
   if (!flow) return NOTHING_FOUND;
-  // An undefined that stands for a missing element is not its own: who uses the value asks for that itself.
   const solved = leastFixpointOfQuestions();
   const startsUndefined = solved((declaration: ts.Declaration): boolean => {
     if (!ts.isVariableDeclaration(declaration)) return true;
@@ -54,10 +61,30 @@ export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
     const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
     return !declaration || startsUndefined(declaration);
   };
+  const holdsOwnBigInt = solved((declaration: ts.Declaration): boolean => {
+    if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return true;
+    if (!flow.declared(declaration).types.has("bigint")) return false;
+    if (!declaration.initializer || givesOwnBigInt(declaration.initializer)) return true;
+    return preparedOtherWrites(checker, declaration.name)?.some(storesOwnBigInt) !== false;
+  });
+  const storesOwnBigInt = (write: IdentifierWrite): boolean =>
+    write.kind === "value" ? givesOwnBigInt(write.expr) : write.kind !== "numeric" && write.kind !== "key";
+  /** Whether the expression may give a BigInt of its own. Remembered, since each part of a long sum is asked for too. */
+  const givesOwnBigInt = solved((expression: ts.Expression): boolean => {
+    const node = skipOuterExpressions(expression);
+    const { types } = flow.expression(node);
+    if (!types.has("bigint")) return false;
+    if (isToNumericOperation(node)) return types.size === 1;
+    const operands = handedOnOperands(node);
+    if (operands.length > 0) return operands.some(givesOwnBigInt);
+    const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
+    return !declaration || holdsOwnBigInt(declaration);
+  });
   return {
-    ofValue: (node) => oneType(flow.expression(node), givesUndefined(node)),
-    ofDeclaration: (declaration) => oneType(flow.declared(declaration), startsUndefined(declaration)),
-    ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), answersUndefined(fn)) : undefined),
+    ofValue: (node) => oneType(flow.expression(node), givesUndefined(node), givesOwnBigInt(node)),
+    ofDeclaration: (declaration) =>
+      oneType(flow.declared(declaration), startsUndefined(declaration), holdsOwnBigInt(declaration)),
+    ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), answersUndefined(fn), true) : undefined),
   };
 }
 
@@ -66,11 +93,12 @@ const takesElement = (node: ts.Expression, flow: KnownTypes): boolean =>
   ts.isCallExpression(node) &&
   ["Array.prototype.pop", "Array.prototype.shift"].includes(onlyBuiltIn(flow.expression(node.expression)) ?? "");
 
-/** The one type of the value, apart from an `undefined` that is not its own. */
-function oneType({ types, open }: Known, ownUndefined: boolean): FoundType | undefined {
+/** The one type of the value, apart from an `undefined` and a BigInt that are not its own. */
+function oneType({ types, open }: Known, ownUndefined: boolean, ownBigInt: boolean): FoundType | undefined {
   if (open) return undefined;
   const found = new Set([...types].map(foundType));
   if (!ownUndefined) found.delete("undefined");
+  if (!ownBigInt) found.delete("bigint");
   const [type, ...others] = found;
   return others.length === 0 ? type : undefined;
 }

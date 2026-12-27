@@ -12,12 +12,15 @@ import { I31_DIFFERENCE_MISS } from "../../../shared/contracts/dynamic-operator-
 import { atPosition, SOURCE_POS, type SourcePos, type ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf, containsAny } from "../../../wasm/physical/body-contents.js";
+import { callersOf, contains, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
 import { projectionRewriter } from "./closed-projection.js";
+
+const BRANCHES = seek(["if"]);
+const THROWS = seek(["throw"]);
 
 type Choice = Extract<NeutralInstr, { op: "if" }>;
 interface Arm {
@@ -127,7 +130,7 @@ function replaceArms(
   sites: Map<Choice, NeutralInstr[]>,
   side: "then" | "else",
 ): WasmFunction<NeutralInstr> {
-  const rewrite = projectionRewriter((ops, child) =>
+  const rewrite = projectionRewriter(BRANCHES, (ops, child) =>
     ops.map((op) => {
       const replacement = op.op === "if" && sites.get(op);
       if (op.op !== "if" || !replacement) return rewriteChildren(op, child);
@@ -144,7 +147,7 @@ function collect(mod: PhysicalModuleStorage<NeutralInstr>, entries: ReturnType<t
   for (const [index, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
     // An arm is only moved if it throws.
-    if (sig?.kind !== "func" || !containsAny(fn.body, "throw")) continue;
+    if (sig?.kind !== "func" || !contains(fn.body, THROWS)) continue;
     const choices = new Set<Choice>();
     const uses = new Map<number, number>();
     walkInstructionDag(fn.body, (op) => {
@@ -650,7 +653,7 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
   if (!edits.size) return mod;
   for (const [index, changes] of edits) {
     const fn = functions[index]!;
-    const rewrite = projectionRewriter((ops, child) => {
+    const rewrite = projectionRewriter(THROWS, (ops, child) => {
       const out: NeutralInstr[] = [];
       const offsets = changes.get(ops);
       for (let i = 0; i < ops.length; ) {

@@ -155,7 +155,8 @@ export function buildRegExpFrameType(i32ArrayTypeIdx: TypeHandle): StructTypeDef
 }
 
 export function declareRegExpFrameType(i32ArrayTypeKey: string) {
-  return regExpFrameShape({ kind: "ref" as const, typeKey: i32ArrayTypeKey });
+  const shape = regExpFrameShape({ kind: "ref" as const, typeKey: i32ArrayTypeKey });
+  return { ...shape, fields: [...shape.fields, { name: "first", type: { kind: "i32" as const }, mutable: true }] };
 }
 
 /** The backtrack stack is nullable so a grown stack's tail can stay unallocated. */
