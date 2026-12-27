@@ -43,7 +43,8 @@
         "src/shared/contracts/method-candidates.ts",
         "src/shared/contracts/provided-global-name.ts",
         "src/shared/contracts/descriptor-word.ts",
-        "src/shared/contracts/function-constructor-kind.ts"
+        "src/shared/contracts/function-constructor-kind.ts",
+        "src/shared/contracts/word-memory.ts"
       ],
       "minModules": 12
     },
@@ -169,12 +170,14 @@
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/function-answers.ts",
         "src/ir/analysis/by-value.ts",
+        "src/ir/packed/buffer-writer.ts",
         "src/ir/packed/edits.ts",
         "src/ir/packed/fixed-parts.ts",
         "src/ir/packed/growing-words.ts",
         "src/ir/packed/packed-function.ts",
         "src/ir/packed/read-function.ts",
         "src/ir/packed/reading.ts",
+        "src/ir/packed/unpack-function.ts",
         "src/ir/packed/value-numbers.ts",
         "src/ir/analysis/function-contents.ts",
         "src/ir/analysis/number-homes.ts",
@@ -7702,6 +7705,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/whole-file-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Edits of a JavaScript source's text; it moves with javascript-program.ts."
+    },
+    {
       "path": "src/node-library/lean-http.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -10067,6 +10078,22 @@
       "nextBoundary": "The libraries compiled as one for quick builds (#9482); moves with realm-library-supply.ts."
     },
     {
+      "path": "src/compiler/node-image.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9294",
+      "nextBoundary": "Node's modules compiled as one for quick builds (#9294); moves with library-image.ts."
+    },
+    {
+      "path": "src/compiler/node-image-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9294",
+      "nextBoundary": "The text of node-image.ts (#9294), apart because only the build of the library needs it; moves with it."
+    },
+    {
       "path": "src/compiler/timer-libraries.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -10284,6 +10311,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-own-protocol.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
