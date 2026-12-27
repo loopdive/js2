@@ -11,16 +11,15 @@
  * that reads the variable, since it could be called before the variable's
  * initializer runs) must keep TDZ tracking.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
 
 async function run(src: string): Promise<number> {
   const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) throw new Error(`CE: ${r.errors[0]?.message}`);
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance).test as () => number)();
 }
 
 async function compileWat(src: string): Promise<string> {

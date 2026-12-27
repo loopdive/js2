@@ -34,7 +34,7 @@ describe.sequential("CompilerPool actual-close shutdown", () => {
       const pool = c.pool(),
         proc = c.first(pool);
       await finite(pool.ready(), "ready");
-      expect(await pool.compile("ok")).toMatchObject({ ok: true, id: 0 });
+      expect(await pool.runTest("ok", {})).toMatchObject({ status: "pass", id: 0 });
       let externalClose = 0;
       proc.once("close", () => {
         externalClose++;
@@ -61,12 +61,12 @@ describe.sequential("CompilerPool actual-close shutdown", () => {
         const pool = c.pool(),
           retired = c.first(pool);
         await finite(pool.ready(), "initial ready");
-        expect(await pool.compile("recycle")).toMatchObject({ ok: true, recycle: true });
+        expect(await pool.runTest("recycle", {})).toMatchObject({ status: "pass", recycle: true });
         c.observe(pool);
         const replacement = c.first(pool);
         expect(replacement).not.toBe(retired);
         await c.message(replacement, "ready");
-        expect(await pool.compile("ok")).toMatchObject({ ok: true, id: 1 });
+        expect(await pool.runTest("ok", {})).toMatchObject({ status: "pass", id: 1 });
         const drain = pool.shutdown(),
           state = pending(drain);
         await c.message(retired, "signal");
@@ -119,7 +119,7 @@ describe.sequential("CompilerPool actual-close shutdown", () => {
         return originalKill.call(this, signal);
       };
       try {
-        expect(await pool.compile("recycle")).toMatchObject({ ok: true });
+        expect(await pool.runTest("recycle", {})).toMatchObject({ status: "pass" });
       } finally {
         retired.kill = originalKill;
       }

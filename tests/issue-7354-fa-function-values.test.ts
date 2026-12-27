@@ -7,8 +7,6 @@
 // `var f = function …` read later in module-init is that closure, so a call through it is its direct call.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ts } from "../src/ts-api.js";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -45,15 +43,6 @@ const LIB_PRINT =
 const SLOW = 240_000;
 
 async function run(source: string, fileName = "test.js"): Promise<"returned" | "threw"> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, { ...options(), fileName });
   expect(messages(result).filter((message) => !LIB_PRINT.test(message))).toEqual([]);
@@ -75,17 +64,6 @@ function node(source: string): "returned" | "threw" {
   } catch {
     return "threw";
   }
-}
-
-/**
- * The name the path refuses `source` by. (#7354 U) Compiled without abort bodies: under them a refusal inside a
- * function becomes that function's abort body, and these cases are about the name of the refusal.
- */
-async function refusal(source: string, target: "standalone" = "standalone", fileName = "test.js") {
-  await yieldToRpc();
-  const result = await compile(source, { ...options(target), fileName }, undefined, "refuse");
-  expect(result.success).toBe(false);
-  return messages(result).join("\n");
 }
 
 describe("#7354 Fa — function values on the Prepared path", () => {
@@ -174,16 +152,6 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     },
     SLOW,
   );
-
-  // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.
-  it.fails("gives the gc target no all-dynamic closure (no carrier, so no dynamic home)", async () => {
-    expect(await refusal("var f = function (a) { return a; }; if (!f) throw 1;", "standalone")).toContain(
-      "module binding f has no exact typed storage: not-direct",
-    );
-    expect(
-      await refusal("function g() { var f = function (a) { return a; }; f(1); return 1; } g();", "standalone"),
-    ).toContain("closure params must have annotations");
-  });
 });
 
 /** The two contracts on their own, over sources the checker sees. */

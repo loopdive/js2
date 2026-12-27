@@ -1,10 +1,4 @@
-// #1472 — `Buffer.isBuffer(x)` (combined-stream's `isStreamLike`, reached from
-// axios's form-data) refused the whole standalone compile: `Buffer` is in
-// BUILTIN_CLASS_NAMES for the JS-host lane (#1793), whose generic
-// static-method arm resolves the receiver through `__get_builtin("Buffer")` —
-// a host import `--target standalone` refuses. A standalone module has no
-// `Buffer`, so the receiver is an ordinary reference to an unresolvable name:
-// `ReferenceError: Buffer is not defined`, thrown before any argument runs.
+// #1472: a module without a host has no `Buffer`.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,50 +25,15 @@ async function run(module: WebAssembly.Module) {
 }
 
 describe("#1472 — `Buffer.m(...)` receiver under --target standalone", () => {
-  it("combined-stream's isStreamLike compiles host-free; Buffer is not defined", async () => {
-    const module = await compileProjectFiles({
-      "combined.js": `
-export function isStreamLike(stream) {
-  return (typeof stream !== 'function')
-    && (typeof stream !== 'string')
-    && (typeof stream !== 'boolean')
-    && (typeof stream !== 'number')
-    && (!Buffer.isBuffer(stream));
-}
-`,
-      "main.js": `
-import { isStreamLike } from "./combined.js";
-export function shortCircuit() { return isStreamLike("x") ? 1 : 0; }
-export function reached() {
-  var n = 0;
-  try { Buffer.isBuffer(n++); return 10; }
-  catch (e) { return (e instanceof ReferenceError ? 1 : 2) + (n === 0 ? 0 : 20) + (e.message === "Buffer is not defined" ? 0 : 40); }
-}
-export function reachedViaModule() { try { isStreamLike({}); return 10; } catch (e) { return e instanceof ReferenceError ? 1 : 2; } }
-export function noArgs() { try { Buffer.alloc(); return 10; } catch (e) { return e instanceof ReferenceError ? 1 : 2; } }
-export function typeofBuffer() { return typeof Buffer === "undefined" ? 1 : 0; }
-`,
-    });
-    const exports = await run(module);
-    expect(exports.shortCircuit()).toBe(0);
-    expect(exports.reached()).toBe(1);
-    expect(exports.reachedViaModule()).toBe(1);
-    expect(exports.noArgs()).toBe(1);
-    expect(exports.typeofBuffer()).toBe(1);
-  });
-
-  it("an ambient `Buffer` (--emulate node) is still unavailable in a host-free module", async () => {
-    const result = await compile(
-      `export function call(): number { try { return Buffer.isBuffer(3) ? 10 : 20; } catch (e) { return e instanceof ReferenceError ? 1 : 2; } }
-export function from(): number { try { return Buffer.from("x").length + 10; } catch (e) { return e instanceof ReferenceError ? 1 : 2; } }
-export function typeofBuffer(): number { return typeof Buffer === "undefined" ? 1 : 0; }`,
-      { target: "standalone", emulateNode: true } as Parameters<typeof compile>[1],
+  it("combined-stream's isStreamLike: a program that needs Node's Buffer is refused by name", async () => {
+    const { success, errors } = await compile(
+      `export function isStreamLike(stream) {
+  return typeof stream !== "function" && typeof stream !== "string" && !Buffer.isBuffer(stream);
+}`,
+      { fileName: "combined.js" },
     );
-    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const exports = await run(await WebAssembly.compile(result.binary));
-    expect(exports.call()).toBe(1);
-    expect(exports.from()).toBe(1);
-    expect(exports.typeofBuffer()).toBe(1);
+    expect(success).toBe(false);
+    expect(errors.map(({ message }) => message).join("\n")).toContain("js2 does not support 'Buffer' yet");
   });
 
   it("control: a user-declared `Buffer` keeps its own binding", async () => {

@@ -43,7 +43,6 @@ import type { IrBackendTargetCapability } from "../backend/legality.js";
 import type { IrPrimitiveExpressionFamily } from "../modules/module-bindings.js";
 import type { OwnPropertyTest } from "../nodes.js";
 import {
-  definesLiteralsOnly,
   descriptorMapDefinitions,
   isPrimitiveLiteral,
   keyedDescriptorDefinition,
@@ -106,11 +105,6 @@ export function isOwnPropertyTest(name: string): name is OwnPropertyTest {
   return (OWN_PROPERTY_TESTS as ReadonlySet<string>).has(name);
 }
 
-/** `name` names a row: `Object.<name>(…)`, or a test's `R.<name>(k)`. */
-export function isTableCallName(name: string): boolean {
-  return isObjectStaticName(name) || isOwnPropertyTest(name);
-}
-
 /** The row a stored alias of `name` lowers as: its helper and its arity. */
 export function storedObjectStaticRow(name: "getOwnPropertyDescriptor" | "getOwnPropertyNames") {
   const { values, provider } = OBJECT_STATICS[name];
@@ -158,25 +152,6 @@ export interface OwnPropertyTestCall {
   readonly receiver: ts.Expression;
   readonly key: ts.Expression;
   readonly answer: "boolean" | "dynamic";
-}
-
-/** Every expression an admitted call evaluates, in source order (each crosses as a carrier); undefined for any other plan. */
-export function admittedValues(plan: ObjectStaticPlan | undefined): readonly ts.Expression[] | undefined {
-  if (plan?.kind === "test") return [plan.test.receiver, plan.test.key];
-  if (plan?.kind !== "call") return undefined;
-  const { operands, definitions } = plan.call;
-  return [
-    ...operands.flatMap((operand) => (operand.kind === "value" ? [operand.expr] : [])),
-    ...definitions.flatMap(({ key, fields }) => [
-      ...(typeof key === "string" ? [] : [key]),
-      ...fields.map((field) => field.initializer),
-    ]),
-  ];
-}
-
-/** #7128's U1 define: an admitted call that only defines, literal keys and literal descriptors. */
-export function isLiteralDefine(plan: ObjectStaticPlan | undefined): boolean {
-  return plan?.kind === "call" && plan.call.provider === undefined && definesLiteralsOnly(plan.call);
 }
 
 /** Why a call of a table static keeps legacy; the selector reports it as `expr-object-static-<refusal>`. */

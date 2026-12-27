@@ -62,7 +62,6 @@ async function run(body: string, target: "host" | "standalone"): Promise<void> {
     {
       fileName: "issue-6878-delete-result-boolean.ts",
       skipSemanticDiagnostics: true,
-      inferModuleStrictArguments: false,
       deferTopLevelInit: true,
       ...(target === "standalone" ? { target: "standalone" as const } : {}),
     },

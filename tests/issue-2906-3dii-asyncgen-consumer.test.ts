@@ -21,18 +21,17 @@
 // host-free (no imports); gc/host + standalone stay byte-identical (legacy path).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Compile a host-free async program and instantiate it (imports must be empty). */
-async function instantiateWasi(
-  src: string,
-): Promise<Record<string, () => number> & { __drain_microtasks: () => void }> {
+async function instantiateWasi(src: string): Promise<Record<string, () => number>> {
   const r = await compile(src, { fileName: "test.ts", target: "wasi" });
   expect(r.success, r.success ? "" : JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
   // The drive layer is host-free: the module must request no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return instance.exports as Record<string, () => number> & { __drain_microtasks: () => void };
+  const { instance } = await instantiateOnWasi(r.binary);
+  return instance.exports as Record<string, () => number>;
 }
 
 describe("#2906 slice 3d-ii — for-await over an async generator (consumer)", () => {
@@ -53,7 +52,8 @@ describe("#2906 slice 3d-ii — for-await over an async generator (consumer)", (
     `);
     // Plain (await-free) yields settle synchronously inside each next() call, so
     // the whole loop runs on the fast-path advance within the first kick.
-    expect(ex.kick()).toBe(3); // 1 + 2
+    ex.kick();
+    expect(ex.getCap()).toBe(3); // 1 + 2
   });
 
   it("GENUINE suspension: a genuinely-pending awaited yield suspends the consumer; drain resumes it", async () => {
@@ -72,7 +72,6 @@ describe("#2906 slice 3d-ii — for-await over an async generator (consumer)", (
       export function getCap(): number { return cap; }
     `);
     expect(ex.kick()).toBe(0); // suspended on the first pending next()-promise
-    ex.__drain_microtasks(); // resumes each iteration across the producer↔consumer chain
     expect(ex.getCap()).toBe(23); // 11 + 12 — the accumulator survived every suspension (frame spill)
   });
 
@@ -94,7 +93,8 @@ describe("#2906 slice 3d-ii — for-await over an async generator (consumer)", (
     `);
     // await Promise.resolve(k) is statically settled → each next() fulfils
     // synchronously → the loop completes on the fast path within kick.
-    expect(ex.kick()).toBe(21); // 5 + 7 + 9
+    ex.kick();
+    expect(ex.getCap()).toBe(21); // 5 + 7 + 9
   });
 
   it("pre-loop and post-loop statements run in order around the driven loop", async () => {
@@ -113,7 +113,8 @@ describe("#2906 slice 3d-ii — for-await over an async generator (consumer)", (
       export function kick(): number { consume() as any; return cap; }
       export function getCap(): number { return cap; }
     `);
-    expect(ex.kick()).toBe(1103); // 100 + 1 + 2 + 1000
+    ex.kick();
+    expect(ex.getCap()).toBe(1103); // 100 + 1 + 2 + 1000
   });
 
   it("counts the iterations (done terminates the loop, no over-run)", async () => {
@@ -132,7 +133,8 @@ describe("#2906 slice 3d-ii — for-await over an async generator (consumer)", (
       export function kick(): number { consume() as any; return cap; }
       export function getCap(): number { return cap; }
     `);
-    expect(ex.kick()).toBe(3); // exactly three yields, then settleDone breaks
+    ex.kick();
+    expect(ex.getCap()).toBe(3); // exactly three yields, then settleDone breaks
   });
 
   it("legacy parity: for await over a plain-number array is unaffected (stays on legacy path)", async () => {
@@ -149,6 +151,7 @@ describe("#2906 slice 3d-ii — for-await over an async generator (consumer)", (
       export function kick(): number { consume() as any; return cap; }
       export function getCap(): number { return cap; }
     `);
-    expect(ex.kick()).toBe(6);
+    ex.kick();
+    expect(ex.getCap()).toBe(6);
   });
 });

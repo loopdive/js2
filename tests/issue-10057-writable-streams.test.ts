@@ -2,7 +2,7 @@
 //
 // #10057 — `WritableStream` on the IR path. Each program also runs in Node, whose answers are the reference.
 import { it, vi } from "vitest";
-import { answersAsNode } from "./helpers/answers-as-node.js";
+import { answersAsNode } from "./helpers/cases-as-node.js";
 
 vi.setConfig({ testTimeout: 400_000 });
 

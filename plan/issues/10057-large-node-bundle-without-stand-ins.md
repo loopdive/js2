@@ -37,7 +37,7 @@ related: [9351, 9353, 9816, 9899]
 - The names that tests used as examples of missing globals become Deno's and Bun's.
 
 Quality: one queue for both kinds of stream; no second way to supply `process`; the check against Node that the tests of
-#9351 had becomes a helper (`tests/helpers/answers-as-node.ts`).
+#9351 had becomes a helper (`tests/helpers/cases-as-node.ts`).
 
 Acceptance criteria: `tests/issue-10057-writable-streams.test.ts` answers as Node does, and
 `tests/issue-10057-made-for-node.test.ts`; same bytes for the 805 programs and Acorn; the bundle compiles, starts and
