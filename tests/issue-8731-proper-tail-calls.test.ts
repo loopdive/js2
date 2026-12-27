@@ -164,13 +164,8 @@ describe("#8731 a numeric module", () => {
     const result = await compileAfterRpc(source, { ...preparedOptions(), target, fileName: "entry.ts" });
     return instantiatePreparedArtifact(result).instance.exports.f as (n: number) => number;
   };
-  it("gives up its frames for the standalone target", async () => {
-    expect((await compiled("standalone"))(10 * DEPTH)).toBe(1);
-  });
-  it("keeps them for WASI, whose engines are not tested with tail calls yet", async () => {
-    const f = await compiled("wasi");
-    expect(f(3)).toBe(1);
-    expect(() => f(10 * DEPTH)).toThrow(RangeError);
+  it.each(["standalone", "wasi"] as const)("gives up its frames for the target %s", async (target) => {
+    expect((await compiled(target))(10 * DEPTH)).toBe(1);
   });
 });
 

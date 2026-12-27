@@ -10,15 +10,15 @@ Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory
 
 ## What is shared, and what is not
 
-| Part | Python | JavaScript |
-| --- | --- | --- |
-| Tokens, syntax tree, types, scopes | this folder | TypeScript, `src/ir/from-ast.ts` |
-| Instructions of the core (`src/ir/core/nodes.ts`) | the same | the same |
-| Instructions of `src/ir/core/dialect/js.ts` | none | yes |
-| Verifier, optimizer, WasmGC and linear backends, emitter | the same | the same |
-| Structs of instances (`IrClassShape`, `class.new`, `class.get`, `class.set`) | the same | the same, for sealed classes |
-| Strings, number vectors, shortest number text, output, `fmod` | the same | the same |
-| Meaning of `//`, `%`, `/`, `str(float)`, indexes, truth | `numbers.ts`, `containers.ts`, `prelude.ts` | the JavaScript dialect and runtime |
+| Part                                                                         | Python                                      | JavaScript                         |
+| ---------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------- |
+| Tokens, syntax tree, types, scopes                                           | this folder                                 | TypeScript, `src/ir/from-ast.ts`   |
+| Instructions of the core (`src/ir/core/nodes.ts`)                            | the same                                    | the same                           |
+| Instructions of `src/ir/core/dialect/js.ts`                                  | none                                        | yes                                |
+| Verifier, optimizer, WasmGC and linear backends, emitter                     | the same                                    | the same                           |
+| Structs of instances (`IrClassShape`, `class.new`, `class.get`, `class.set`) | the same                                    | the same, for sealed classes       |
+| Strings, number vectors, shortest number text, output, `fmod`                | the same                                    | the same                           |
+| Meaning of `//`, `%`, `/`, `str(float)`, indexes, truth                      | `numbers.ts`, `containers.ts`, `prelude.ts` | the JavaScript dialect and runtime |
 
 Python's own rules are built from core instructions, and those that need a
 function of their own are written in Python (`prelude.ts`). No instruction kind
@@ -30,9 +30,10 @@ A program does what CPython 3.13 does, or the compiler refuses it with the
 line and the reason. Known differences:
 
 - An `int` is exact up to ±(2^53 − 1). Beyond that it raises `OverflowError`,
-  where Python goes on with a longer integer.
+  where Python goes on with a longer integer. This one ends the program at once: neither `except`
+  nor `finally` sees it, since the program would do something else than in Python.
 - Recursion that is too deep is a host error, not `RecursionError`.
-- A list literal has at most 10,000 elements. A chain of many hundred `elif`
+- A list or tuple literal has at most 10,000 elements. A chain of many hundred `elif`
   can end the compiler with a stack overflow.
 - The host has to start the module before it calls a function. A function it
   calls reads a module variable that was never assigned as zero or a trap, not
@@ -44,7 +45,21 @@ line and the reason. Known differences:
 - An `AttributeError` comes without Python's hint "Did you mean".
 - On linear memory nothing is freed yet, so a program that makes instances
   without end runs out of memory.
+- Two tuples or lists with the same `nan` object are equal in Python, which looks at the object first. Here a `nan` equals
+  nothing, also in a tuple.
+- `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
+  which for an empty heap says "index out of range" instead of "pop from empty list".
 - The code has to be valid Python; not every syntax error is reported.
+
+Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
+classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
+`raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`; from `math`
+`sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan` (the angle functions are those of js2's own math
+library, so their last digit can differ from CPython's, which takes them from the operating system);
+generators, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
+Not supported: inheritance, other special methods, class variables, properties,
+decorators, empty tuples, closures, and everything else.
 
 Types come from the annotations of parameters and results and from the first
 assignment of a variable or field, and do not change after that.
@@ -65,17 +80,110 @@ Bit operators (`&`, `|`, `^`, `~`, `<<`, `>>`) take integers and booleans, inclu
 values known only at run time. Two booleans give a boolean for `&`, `|` and `^`.
 Negative shift counts raise `ValueError`. The usual integer limit applies to results.
 
-Supported: `int`, `float`, `bool`, `str`, lists of numbers,
-strings, lists and instances; functions with constant defaults, module variables;
-classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`, `for` over `range`, lists and strings;
-`raise` of a built-in exception; f-strings without a format; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`; from `math`
-`sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan`.
-The angle functions are those of js2's own math library, so their last digit can
-differ from CPython's, which takes them from the operating system.
-Not supported: inheritance, other special methods, class variables, properties,
-decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
-generators, slices, and everything else.
+## Values that can be None
+
+`int | None` ([#9642](../../../plan/issues/9642-python-optionals.md)) is a reference to a box with the value, or null (`optionals.ts`). Where the code
+has asked (`is None`, `is not None`, `if x`, with `and`, `or`, `not`), the value is used like an `int`; anywhere else an operation on it is refused, as a
+type checker does. What is stored where such a value belongs, in a variable, a field, a list or a dictionary, becomes one there (`adapted` in `unions.ts`). That holds for a variable that no other code can change, so not for a field or a variable that a function changes through
+`global`: put it into a variable first.
+
+## Values of several types
+
+`int | str` ([#9651](../../../plan/issues/9651-python-unions.md)) is a struct with the number of the type and the value (`unions.ts`). `print`, `str`,
+`==`, `bool` and `isinstance` take it as it is; for the rest, `isinstance` has to have told the type, as above for None (`narrowing.ts`). A test
+whose answer is known from the types decides at compile time, and the code that cannot run is not looked at. Known difference: an instance that is None
+where the annotation says `C | int` without `None` ends the program at once.
+
+The values that a list or a dictionary is written with can be of several types: `[1, "a", None]` is a `list[int | str | None]`, and lists in a list have one
+type for all of them (`literals.ts`). None or an empty literal without another value beside it counts as `Any`.
+
+## Texts
+
+The methods of `str` ([#9678](../../../plan/issues/9678-python-texts.md)) are Python code (`text-code.ts`): all but `casefold`, `encode`, `format_map`, `isidentifier`,
+`maketrans` and `translate`. `str.lower` and the others can be a `key` or the function of `map`. `title` and `capitalize` end the program for `ŉ`, `ǆ` and the Greek letters
+from U+1F80 on, whose title case is no capital letter. An argument whose type only the run knows gets Python's `TypeError` if the type is wrong
+(`text-arguments.ts`); one of a type that is known and wrong is refused. `int` and `float` of a text with digits other than 0 to 9, such as `"١٢"`, end the program.
+
+`textwrap` is our own code (`textwrap-code.ts`), since CPython's needs regular expressions: `wrap`, `fill`, `shorten`, `dedent` and `indent` with all their
+options, but not the class `TextWrapper`. An `Any` of a wrong type raises `TypeError` or `AttributeError` with another text than in Python.
+
+## Formats
+
+`f"{x:>8.2f}"`, `format`, `"{} {name}".format(…)`, `"%5.1f" % x` and `round` ([#9688](../../../plan/issues/9688-python-formats.md)) write a number from the digits of its exact value (`format-code.ts`), so
+they round as CPython does. The text in front of `.format` and `%` has to be a literal. Fields such as `{0.x}` and `{0[1]}`, `!a`, `%(name)s`, `%*d` and `%.3d` are not supported. `round` of a
+number beyond 2**53 - 1 without a second argument ends the program. `{}` beside `{0}`, a format inside of the format of a format, and `%` with a value that can be a tuple
+or another one are refused.
+
+## Any and json
+
+`Any` ([#9669](../../../plan/issues/9669-python-json.md)) from `typing` is None or a `bool`, `int`, `float`, `str`, `list[Any]` or `dict[str, Any]`: a union that
+contains itself. What a program does with such a value without having asked for its type is Python code (`any-code.ts`), which asks while the program runs and raises
+what CPython raises. A method that lists and dictionaries both have, such as `pop`, needs `isinstance` in front. Known differences, all of which end the program with a report
+that no `except` takes: a value of another type where the program declares one (`name: str = data["name"]`), which Python lets pass; a slice of a
+dictionary, a key that is no `str`, a place or key in a list or dictionary with declared types, a slice from or to an `Any` that is no `int`, `sum` of an `Any` with other
+values than `int`, `*=` for a list, and `%` behind a text. The text of a list that contains itself has no end here.
+
+`json` is our own Python code (`json-code.ts`), since CPython's uses closures and regular expressions: `dumps` with `ensure_ascii`, `allow_nan`, `indent`, `separators` and `sort_keys`,
+`loads`, and `JSONDecodeError` with the messages of CPython 3.13. An `int` beyond 2**53 - 1, a character beyond U+FFFF and more than 1000 levels
+end the program. `load`, `dump`, `cls`, `default`, `skipkeys` and the hooks are not supported.
+
+## Dictionaries
+
+`dict[str, int]` ([#9657](../../../plan/issues/9657-python-dictionaries.md)) is a struct of lists: keys and values in their order, and a table of hashes.
+What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, `frozenset`, tuples and unions of these.
+Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary of the same type, `copy`,
+`clear`, `keys`, `values` and `items` are supported. Known differences: a loop over a dictionary that the program changes without changing its size can give
+other keys than in Python; a `__repr__` that adds to the dictionary while it is printed raises `RuntimeError`; an empty literal needs a type.
+
+## Sets
+
+`set[int]` and `frozenset[int]` ([#9708](../../../plan/issues/9708-python-sets.md)) are a struct of lists too: the elements, their hashes and an open table. What they do is
+written in Python (`set-code.ts`), step by step as in CPython 3.13, since a program can see the order of the table: elements that are numbers without a fraction come in the
+same order as there, also after `pop` and a set literal that CPython builds before the program runs. The elements are what the keys of a dictionary can be, and `frozenset`
+is one of these. Literals, comprehensions, `set(…)`, `frozenset(…)`, all methods, the operators, `|=` and its siblings, `in`, comparisons and loops are supported. An empty set needs a type:
+`seen: set[int] = set()`. Two sets in `|`, `&` and `^` have to have elements of one type. Known differences: strings have another order in each run of CPython, and one that does not
+change here; tuples, `frozenset` as an element and numbers with a fraction or beyond 2**53 - 1 have an order of our own; a `nan` is in no set, where Python finds the same object.
+
+## Generators and iterators
+
+A generator ([#9634](../../../plan/issues/9634-python-generators.md)) declares what it gives: `def f() -> Iterator[int]`, with the name from
+`typing` or `collections.abc`. An iterator is a struct with the variables of the generator and the place where its code
+goes on. Each generator has a struct and a type of its own, so a call of the next step is a direct one. `generators.ts`
+leaves the statements as they are: a call that goes on runs through those around the last `yield` and skips what has run.
+
+`iterables.ts` has the functions of Python for iterators, written in Python as generators without types: `enumerate`,
+`zip` (up to three), `map` (up to two), `filter`, `reversed`, `any`, `all`, `sum`, `min`, `max`, `list`, `sorted`.
+`iter` and `next` are in `iteration.ts`. A generator expression is supported where a call takes it as its argument:
+`sum(…)`, `list(…)`, `sorted(…)`, `min(…)`, `max(…)`, `any(…)`, `all(…)`.
+
+Refused: `yield` as a value or under `finally`, `except` or `else`; `Iterator[…]` as the type of a parameter, a variable
+or the result of another function; the text of an iterator. Known differences:
+
+- `StopIteration` out of a generator expression stays one, where Python raises `RuntimeError`.
+- `sum` of no `float` is `0.0`, where Python gives the `int` 0.
+- The order that `sorted` gives to values without a consistent order, such as `nan`, is another one.
+- `sorted` and `sort` ask `__lt__` for other pairs than CPython, and after an exception in `__lt__` the list is as before,
+  where CPython leaves it partly sorted. A `key` that changes the list and takes that back is not noticed.
+- `close`, `send` and `throw` do not exist, so nothing ends a generator that the program does not run to its end.
+
+## Exceptions
+
+An exception is an instance of a class of the prelude with a name and a text ([#9607](../../../plan/issues/9607-python-exceptions.md)).
+In a program with `try` it is thrown as such, and the start of the program and the functions that the host calls write
+the report of one that nothing handles. A program without `try` writes the report where it raises, which needs no
+handler. `except` asks for the names of the built-in exceptions below the one it names. A value of an exception has its
+text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, and its `repr` are refused. After
+`except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
+
+A class of the program can extend one ([#9705](../../../plan/issues/9705-python-own-exceptions.md)): `class ParseError(ValueError): pass`. It is one more name, not another struct, so it has no
+code and no fields of its own, no second base, and is no type for an annotation. `StopIteration`, `SystemExit` and those that Python makes with more than a text cannot be extended.
+`type(error).__name__` is its name.
+
+A file that TypeScript imports can handle exceptions too ([#9892](../../../plan/issues/9892-python-standard-modules-in-the-playground.md)); one that
+nothing in Python handles becomes an `Error`. Only a file that imports from another one cannot use `try` yet: what the
+other language throws is no object of ours. In a file with `try`, a limit of this frontend, such as an `int` beyond
+2**53 - 1, ends the program, and TypeScript cannot catch it; without `try` it is an `Error` like others. What takes, returns or holds a tuple, an iterator or a value
+like `int | None` or `int | str`, a dictionary, a set or a list of `bool` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## A Python file as a program
 
@@ -96,14 +204,14 @@ Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-pyth
 file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
 TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
 
-| Python | TypeScript | At the border |
-| --- | --- | --- |
-| `int`, `float` | `number` | an `int` has to be a whole number up to ±(2^53 − 1) |
-| `bool`, `str` | `boolean`, `string` | a string with characters beyond U+FFFF is refused |
-| `list[T]` | `T[]` | copied: a change on one side does not reach the other |
-| a class | a class | the same object on both sides; fields are accessors |
-| `None` | `null` | `undefined` means None too |
-| an exception | an `Error` | with Python's name and message |
+| Python         | TypeScript          | At the border                                         |
+| -------------- | ------------------- | ----------------------------------------------------- |
+| `int`, `float` | `number`            | an `int` has to be a whole number up to ±(2^53 − 1)   |
+| `bool`, `str`  | `boolean`, `string` | a string with characters beyond U+FFFF is refused     |
+| `list[T]`      | `T[]`               | copied: a change on one side does not reach the other |
+| a class        | a class             | the same object on both sides; fields are accessors   |
+| `None`         | `null`              | `undefined` means None too                            |
+| an exception   | an `Error`          | with Python's name and message                        |
 
 A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started.
 Not exported are names with `_` in front, variables that a function changes (`global`), and those that may have no value
@@ -142,7 +250,7 @@ one Python file from another.
 
 `staged/` ([#9550](../../../plan/issues/9550-nanogpt-evaluated-python.md)) runs a Python program at compile
 time: classes, dictionaries, strings, closures and every number that is known then. What depends on a value that
-only the run knows, such as a random number or an element of a tensor, becomes a *residual program*: a small typed
+only the run knows, such as a random number or an element of a tensor, becomes a _residual program_: a small typed
 Python program without classes, which goes through the frontend above. Example: Karpathy's nanoGPT with its
 unchanged `model.py` ends as one loop over the letters that calls kernels.
 
@@ -188,13 +296,31 @@ language. A Python file that TypeScript imports needs types: its callers are not
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
 that only the run knows.
 
+## Python's library
+
+`import heapq`, `from bisect import insort`: a module of `third_party/cpython/Lib/`, CPython's own file without a change
+([#9621](../../../plan/issues/9621-python-library-from-its-source.md)). Its functions have no types, so `generic.ts` makes one function of the
+program for each combination of argument types that is called, as a C++ template does. What it returns comes from a first translation of its
+code that is thrown away (`inference.ts`). An argument that is None or the name of a function belongs to the combination:
+`key is None` is decided by the compiler, and `key(x)` is a direct call. An `object()` that stands for a missing value is None under
+another name. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
+
+A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
+refusal inside of a function stands at the call. These names win over a file of the program with the same name.
+
+| Module   | Supported                                                                             | Refused                                          |
+| -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `bisect` | all                                                                                   |                                                  |
+| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+
 ## Modules
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
-`lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`, `bits.ts`,
-`containers.ts`, `instances.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
-`builtins.ts`, `runtime-calls.ts`; state: `body.ts`, `initialization.ts`,
-`module.ts`; types: `types.ts`,
+`lower-statement.ts`, `lower-expression.ts` (with `arguments.ts`, `constants.ts`, `numbers.ts`, `bits.ts`,
+`containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
+`annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
+`exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `variables.ts`, `known.ts` with `narrowing.ts`, `initialization.ts`, `names.ts`,
+`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).

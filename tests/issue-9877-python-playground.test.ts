@@ -25,6 +25,11 @@ Primes below 10,000
 grace      10.25  1 coffee, 1 cake
 linus       4.50  1 tea
 Largest: Order(customer='ada', item='cake', price=3.0, count=4)`,
+  "programs/python/queue.py": `line 3: report has no urgency
+line 4: Expecting ',' delimiter: line 1 column 31 (char 30)
+0 alarm
+1 mail
+5 backup`,
   "programs/python/readings/main.ts": `8 readings from 18.9 to 25.3
 Spread 6.4, mean 22.19
 Standard deviation 1.98

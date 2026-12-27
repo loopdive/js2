@@ -56,13 +56,13 @@ export const definitionsOf = rememberedByFunction((fn): IrDefinitions => {
   const packed = readingOf(fn);
   const defs = new ByValue<IrInstr>(packed.valueRange);
   const walk = (first: number): void => {
-    for (let place = first; place !== NONE; place = packed.next.at[place]!) {
-      if (packed.bufferCount.at[place]) packed.forEachBuffer(place, walk);
-      const instr = packed.sourceOf(place);
+    for (let place = first; place !== NONE; place = packed.next[place]!) {
+      if (packed.bufferCount[place]) packed.forEachBuffer(place, walk);
+      const instr = packed.sources[place]!;
       if (instr.result !== null) defs.set(instr.result, instr);
     }
   };
-  for (const { first } of packed.blocks) walk(first);
+  for (let block = 0; block < packed.blockCount; block++) walk(packed.blockFirst[block]!);
   return defs;
 });
 

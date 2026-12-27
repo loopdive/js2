@@ -440,7 +440,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
     anchor: getApproxSourceLocation(ast.entryFile),
     lone: isLoneText(program),
     globalNames: opened?.globalNames,
-    joinSources: python.joinSources,
+    joinSources: python.joinSources?.(plain.nameOf),
     hasBridgeEntry,
     exportsJobs,
     library,
