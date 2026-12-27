@@ -100,8 +100,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       return several(step.kind === "int" && step.value === 1 ? [start, stop] : [start, stop, step], "range(", ")");
     }
     case "dynamic":
-      if (value.type === "int" || value.type === "float" || value.type === "bool" || value.type === "list[int]")
-        return laterText(run, value);
+      if (/^(?:int|float|bool|list\[(?:int|float|bool)\])$/.test(value.type)) return laterText(run, value);
       break;
     case "instance": {
       const own = run.special(value, "__repr__", [], at);

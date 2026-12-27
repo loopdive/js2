@@ -13,6 +13,7 @@ import { isListValue, itemAt, setItemAt } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
+import { clampedInteger, shortInteger } from "./objects/integers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { adapted, eachArm, isAny, isUnionValue } from "./unions.js";
 import { truth as truthOfObject, unpacked as partsOfObject } from "./objects/operations.js";
@@ -45,7 +46,7 @@ export function lengthOf(body: PythonBody, value: PythonValue, at: Node): Python
 
 /** The place `index` stands for, counted from the end if it is negative, after a check against the length. */
 function position(body: PythonBody, of: PythonValue, given: PythonValue, failure: string, at: Node): IrValueId {
-  const index = adapted(body, given, "int");
+  const index = shortInteger(body, adapted(body, given, "int"), "_index_too_long");
   if (index.type !== "int") refuse(`an index has to be an int, not ${index.type}`, at);
   const { builder } = body;
   const size = length(body, of)!;
@@ -105,7 +106,8 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
   }
   if (!isListValue(value) && value.type !== "str") refuse(`a value of type ${value.type} has no elements`, at);
   const size = lengthOf(body, value, at);
-  body.runPrelude("_require_count", size, intConstant(body, count));
+  // Only of a list does Python's message say how long it is.
+  body.runPrelude(isListValue(value) ? "_require_count" : "_require_length", size, intConstant(body, count));
   return places.map((place) => elementAt(body, value, i32(body, place)));
 }
 
@@ -116,7 +118,9 @@ export function sliced(
   bounds: readonly (PythonValue | undefined)[],
   at: Node,
 ): PythonValue {
-  const [start = intConstant(body, 0), given] = bounds.map((bound) => bound && adapted(body, bound, "int"));
+  const [start = intConstant(body, 0), given] = bounds.map(
+    (bound) => bound && clampedInteger(body, adapted(body, bound, "int"), at),
+  );
   if (hasAny(of)) return askAny(body, "_part", [of, start, given ?? intConstant(body, MAX_INT)], at);
   if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);
   const stop = given ?? lengthOf(body, of, at);
@@ -183,6 +187,7 @@ export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonVal
 export function truth(body: PythonBody, value: PythonValue): IrValueId {
   if (value.type === "bool") return value.id;
   if (value.type === OBJECT) return truthOfObject(body, value);
+  // The NaN of a long integer is not 0 either.
   const { builder } = body;
   if (isInstanceValue(value)) return isNotNone(body, value);
   if (isOptionalValue(value)) {

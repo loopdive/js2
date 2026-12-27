@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildNumberProgram,
-  expectedNumber,
+  expectSameNumber,
   numberProgramSource,
   type NumberProgram,
 } from "./helpers/number-programs.js";
@@ -159,10 +159,7 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
 };
 
 describe.each(["wasmgc", "linear"] as const)("closures with known calls on %s", (backend) => {
-  it.each(Object.entries(PROGRAMS))("%s", async (_name, program) => {
-    const source = numberProgramSource(program);
-    expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
-  });
+  it.each(Object.entries(PROGRAMS))("%s", (_name, program) => expectSameNumber(program, backend));
 
   // The dispatcher is what a call through a dynamic value needs. Its own name keeps the second function's calls unknown.
   it("needs no dispatcher for them", async () => {

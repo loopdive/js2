@@ -3,8 +3,9 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { isNullish, isPrimitive, type Known } from "./known.js";
-import { INDEX, type Key } from "./objects.js";
+import type { Evaluation } from "./evaluation.js";
+import { isNothing, isNullish, isPrimitive, type Known } from "./known.js";
+import { INDEX, isIndex, type Key } from "./objects.js";
 
 /** Every key that `for … in` can give, or undefined where the file does not spell them all; `INDEX` for the indexes. */
 export function enumerated(value: Known): Set<Key> | undefined {
@@ -45,4 +46,16 @@ export function listedNames(
   if (!callees!.every((type) => typeof type === "object" && LISTS_NAMES.has(type.origin.at))) return undefined;
   const lists = types!.map((type) => (typeof type === "string" ? undefined : type.ownKeys()));
   return lists.includes(undefined) ? undefined : new Set(lists.flatMap((names) => [...names!]));
+}
+
+/** (#9943) The names that `Object.keys(o)[i]` can be, where an array has nothing under an index past its end. */
+export function nameInList(node: ts.Expression, evaluation: Evaluation): ReadonlySet<Key> | undefined {
+  if (!api.isElementAccessExpression(node)) return undefined;
+  const { flow, valueHere } = evaluation;
+  const names = listedNames(node.expression, valueHere);
+  const isInList =
+    names !== undefined &&
+    evaluation.keysOf(node.argumentExpression).every(isIndex) &&
+    isNothing(flow.elements(flow.builtIns.prototype("Array"), node));
+  return isInList ? names : undefined;
 }

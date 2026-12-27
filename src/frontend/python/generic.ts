@@ -15,6 +15,7 @@ import { isOwnCode, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
+import { shortInteger } from "./objects/integers.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
 import { holdsObjects } from "./type-parts.js";
 import { keyOf, ReferenceType, type ValueType } from "./types.js";
@@ -62,7 +63,8 @@ export function callGeneric(
   if (parameters.some(({ rest, standard }) => rest || standard?.kind === "name"))
     refuse(`${module.name}.${name}() is not supported`, at);
   const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower)).map((arg, index) =>
-    "id" in arg ? given(arg, index) : arg,
+    // The library calculates with the bound of `int`.
+    "id" in arg ? given(shortInteger(body, arg), index) : arg,
   );
   return callInstance(body, { module, definition }, args, at);
 }
@@ -185,6 +187,7 @@ function hasDefault(body: PythonBody, name: string): boolean {
 /** The questions about the values of an iterable that the code in `iterables.ts` can ask. */
 const QUESTIONS: Readonly<Record<string, (element: ValueType | undefined) => boolean>> = {
   _gives_float: (element) => element === "float",
+  _gives_int: (element) => element === "int" || element === "bool",
   /** Whether their comparison can run code of the program. */
   _have_code: (element) => element !== undefined && typeof element !== "string",
 };

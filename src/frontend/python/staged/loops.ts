@@ -25,6 +25,7 @@ import {
   type ScalarType,
   tuple,
   typeName,
+  type Unclear,
   type Value,
 } from "./values.js";
 
@@ -255,7 +256,8 @@ type LoopStatement = Parameters<Evaluator["residual"]["emit"]>[0];
 interface Head {
   readonly cells: Cells;
   readonly name: string;
-  value: Value;
+  /** Unclear where the first pass finds None and the next one an object: the program has to set it before it reads it. */
+  value: Value | Unclear;
 }
 
 /**
@@ -277,7 +279,8 @@ function loop(run: Evaluator, at: Node, statement: (body: Statement[]) => LoopSt
       const { newest } = residual;
       if (!reachesEnd(run, at, pass)) return;
       const changes = heap.changesSince(inner);
-      first = changes.filter(({ before }) => !before);
+      // A module that the pass imported runs again for the next one who asks for it.
+      first = changes.filter(({ before, after }) => !before && after?.kind !== "module");
       requireSameKeys(heap, inner, changes, at);
       isStable = joinEnds(run, joiner, heads, changes, start && { start, newest }, at);
       if (isStable) assignNext(run, joiner);
@@ -326,10 +329,20 @@ function joinEnds(
   for (const { cells, name, before } of changes)
     if (before && before.kind !== "unclear" && !heads.some((each) => each.cells === cells && each.name === name))
       heads.push({ cells, name, value: before });
-  const ends = heads.map(({ cells, name }) => cells.get(name) ?? refuse(`'${name}' has no value in the next pass`, at));
-  const settled = memory ? settle(run, memory, heads, ends, at) : ends;
   let isStable = true;
-  heads.forEach((head, index) => {
+  const endOf = ({ cells, name }: Head): Value =>
+    cells.get(name) ?? refuse(`'${name}' has no value in the next pass`, at);
+  for (const head of heads) {
+    const { name, value } = head;
+    if (value.kind === "unclear" || (value.kind === "none") === (endOf(head).kind === "none")) continue;
+    const detail = `'${name}' is None in some passes of this loop: give it a value before it is used`;
+    head.value = { kind: "unclear", detail, at };
+    isStable = false;
+  }
+  const clear = heads.filter((head): head is Head & { value: Value } => head.value.kind !== "unclear");
+  const ends = clear.map(endOf);
+  const settled = memory ? settle(run, memory, clear, ends, at) : ends;
+  clear.forEach((head, index) => {
     const joined = joiner.join(head.value, settled[index]!, `'${head.name}'`, at);
     isStable &&= isSame(joined, head.value);
     head.value = joined;
@@ -348,7 +361,7 @@ interface PassMemory {
 function settle(
   run: Evaluator,
   { start, newest }: PassMemory,
-  heads: readonly Head[],
+  heads: readonly { readonly value: Value }[],
   ends: readonly Value[],
   at: Node,
 ): readonly Value[] {
