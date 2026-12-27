@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
+import { foldedBody } from "../src/backend/wasmgc/program/foldable-code.js";
 import { inlineGuardedMethods, type InlinedGuardSites } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
 import type { ValType } from "../src/ir/types.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { unpackModule } from "../src/wasm/physical/packed-code.js";
+import { PackedCode, unpackModule } from "../src/wasm/physical/packed-code.js";
 import { inColumns } from "./helpers/gc-module.js";
 import { declines, emitGc, neutralModule, type NeutralModule, onColumns } from "./helpers/neutral-programs.js";
 
@@ -266,4 +267,30 @@ it("keeps typed expansion bounded when ordinary guard capacity is saturated and 
   const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(after)));
   const e = new WebAssembly.Instance(wasm).exports;
   expect((e.caller as (tag: number) => number)(1)).toBe(9);
+});
+
+it("asks about each nested instruction once, and keeps a shared list of a copied body shared", () => {
+  const code = new PackedCode(false, "neutral");
+  let nest: NeutralInstr[] = [{ op: "local.get", index: 1 }];
+  for (let depth = 0; depth < 12; depth++) nest = [{ op: "block", blockType: { kind: "empty" }, body: nest }];
+  let visits = 0;
+  code.someBelow(code.rowsOf(code.pack(nest)), () => ++visits < 0);
+  expect(visits).toBe(13);
+
+  const copyOfTwice = (arm: NeutralInstr[]) => {
+    // The second use stands one block deeper.
+    const inner: NeutralInstr = { op: "block", blockType: { kind: "empty" }, body: arm };
+    const list = code.pack([{ op: "if", blockType: { kind: "empty" }, then: arm, else: [inner] }]);
+    const copy = foldedBody(code, list, 5, () => false);
+    return code.instruction(code.start(copy)) as Extract<NeutralInstr, { op: "if" }>;
+  };
+  const armsOf = ({ then, else: other }: ReturnType<typeof copyOfTwice>) => {
+    const block = other![0]!;
+    if (block.op !== "block") throw new Error("Missing block");
+    return [then, block.body] as const;
+  };
+  const [first, second] = armsOf(copyOfTwice([{ op: "local.get", index: 1 }, { op: "drop" }]));
+  expect(first).toEqual([{ op: "local.get", index: 6 }, { op: "drop" }]);
+  expect(second).toBe(first);
+  expect(armsOf(copyOfTwice([{ op: "return" }]))).toEqual([[{ op: "br", depth: 1 }], [{ op: "br", depth: 2 }]]);
 });

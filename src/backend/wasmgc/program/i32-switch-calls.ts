@@ -97,10 +97,8 @@ function switchEntry(code: PackedCode, fn: PackedFunction, sig: FuncTypeDef, isP
     kinds.some(([local, kind]) => fn.locals[local - count]?.type.kind !== kind)
   )
     return;
-  const isLive = (row: number): boolean =>
-    (code.isLocalAccess(row) && scratch.has(code.word(row, 0))) ||
-    Array.from(code.nestedIn(row)).some((list) => code.some(list, isLive));
-  if (suffix.some(isLive)) return;
+  const isScratch = (row: number) => code.isLocalAccess(row) && scratch.has(code.word(row, 0));
+  if (code.someBelow(suffix, isScratch)) return;
   return { argument: arg.index, key: key.index, prefix, suffix, scratch };
 }
 

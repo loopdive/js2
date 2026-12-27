@@ -5,7 +5,13 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { type CodeEntry, openingBlock, type Packed, withReplacedRows } from "../../../wasm/physical/packed-code.js";
+import {
+  type CodeEntry,
+  openingBlock,
+  type Packed,
+  type PackedCode,
+  withReplacedRows,
+} from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex, rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import type { InlinedGuardSites } from "./inline-guarded-methods.js";
@@ -29,6 +35,31 @@ const MAX_TYPED_EXPANSION = 6000;
 const MAX_COMPOSED_PER_CALLER = 1000;
 const MAX_COMPOSED_EXPANSION = 1600;
 const MAX_TREE_EXPANSION = 3200;
+
+/** Counts how often `root` has each site, a shared list as often as it is used, and stops where a site has too many. */
+function countUses(
+  code: PackedCode,
+  root: number,
+  sites: ReadonlyMap<number, { uses: number; insideLoop: boolean }>,
+): void {
+  const visits = [new Map<number, number>(), new Map<number, number>()] as const;
+  const pending = [{ list: root, insideLoop: false }];
+  while (pending.length) {
+    const { list, insideLoop } = pending.pop()!;
+    const counts = visits[Number(insideLoop)]!;
+    const count = counts.get(list) ?? 0;
+    if (count > MAX_SHARED_USES) continue;
+    counts.set(list, count + 1);
+    for (let row = code.start(list); row < code.end(list); row++) {
+      for (const inner of code.nestedIn(row))
+        pending.push({ list: inner, insideLoop: insideLoop || code.is(row, "loop") });
+      const site = sites.get(row);
+      if (!site) continue;
+      site.uses++;
+      site.insideLoop ||= insideLoop;
+    }
+  }
+}
 
 function selectProfiledMethods<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
@@ -69,7 +100,6 @@ function selectProfiledMethods<
       entry,
       abi,
       list: method.list,
-      init,
       initializations,
       locals: method.locals,
       cost: maximum - budget.left,
@@ -233,25 +263,7 @@ function selectProfiledMethods<
       candidates.set(row, { owner, row, plan, cost, priority, growth, uses: 0, insideLoop: false });
     });
     if (!candidates.size) continue;
-    // Count physical copies, even when the input uses a DAG. Saturate to reject high-fanout sites.
-    const visits = [new Map<number, number>(), new Map<number, number>()] as const;
-    const pending = [{ list: fn.list, insideLoop: false }];
-    while (pending.length) {
-      const { list, insideLoop } = pending.pop()!;
-      const counts = visits[Number(insideLoop)]!;
-      const count = counts.get(list) ?? 0;
-      if (count > MAX_SHARED_USES) continue;
-      counts.set(list, count + 1);
-      for (let row = code.start(list); row < code.end(list); row++) {
-        for (const inner of code.nestedIn(row))
-          pending.push({ list: inner, insideLoop: insideLoop || code.is(row, "loop") });
-        const site = candidates.get(row);
-        if (site) {
-          site.uses++;
-          site.insideLoop ||= insideLoop;
-        }
-      }
-    }
+    countUses(code, fn.list, candidates);
     for (const site of candidates.values()) {
       if (site.plan.typed && (site.uses > 1 || site.insideLoop)) {
         const cost = site.cost + site.plan.method.initializations;
@@ -329,12 +341,10 @@ export function inlineProfiledMethods<
     of: { op: "block", blockType: resultType(abi), body: [] },
     nested: [list],
   });
-  const shortened = new Map<number, Pick<Selected["method"], "list" | "locals" | "init" | "initializations">>();
+  const shortened = new Map<number, Pick<Selected["method"], "list" | "locals">>();
   for (const entry of copied) {
     const { list, locals } = functions[entry]!;
-    if (list === mod.functions[entry]!.list) continue;
-    const init = locals.map(({ type }) => zero(type));
-    shortened.set(entry, { list, locals, init, initializations: 2 * init.filter(Boolean).length });
+    if (list !== mod.functions[entry]!.list) shortened.set(entry, { list, locals });
   }
   /** Gives `helper` a function of its own, which can be inlined where it is called. */
   function clone(helper: Helper): number {

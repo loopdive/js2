@@ -6,6 +6,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { CodeEntry, PackedCode } from "../../../wasm/physical/packed-code.js";
 
+/** The first value of a local of `type`, if it has one that an instruction can write. */
 export function zero(type: ValType): NeutralInstr | undefined {
   switch (type.kind) {
     case "i32":
@@ -49,23 +50,31 @@ export function isFoldable(code: PackedCode, list: number, budget: { left: numbe
 
 /**
  * A copy of a foldable body for a block in another function: `base` is added to its locals, and its returns leave the
- * block. Where `replace` answers true, it has written what comes in the place of a row.
+ * block. Where `replace` answers true, it has written what comes in the place of a row. A list that is used twice stays
+ * one list, unless a `return` in it needs another depth at each place.
  */
 export function foldedBody(
   code: PackedCode,
-  list: number,
+  root: number,
   base: number,
   replace: (row: number, out: CodeEntry[]) => boolean,
-  depth = 0,
 ): number {
-  const out: CodeEntry[] = [];
-  for (const row of code.rowsOf(list)) {
-    if (code.is(row, "return")) out.push({ ...code.instruction(row), op: "br", depth } as NeutralInstr);
-    else if (code.isLocalAccess(row)) out.push(withLocalFrom(code, row, base));
-    else if (!replace(row, out))
-      out.push(code.withNested(row, (inner) => foldedBody(code, inner, base, replace, depth + 1)));
-  }
-  return code.add(out);
+  const returns = code.holding((row) => code.is(row, "return"));
+  const copies = new Map<number, number>();
+  const copyAt = (list: number, depth: number): number => {
+    const known = copies.get(list);
+    if (known !== undefined) return known;
+    const out: CodeEntry[] = [];
+    for (const row of code.rowsOf(list)) {
+      if (code.is(row, "return")) out.push({ ...code.instruction(row), op: "br", depth } as NeutralInstr);
+      else if (code.isLocalAccess(row)) out.push(withLocalFrom(code, row, base));
+      else if (!replace(row, out)) out.push(code.withNested(row, (inner) => copyAt(inner, depth + 1)));
+    }
+    const copy = code.add(out);
+    if (!returns(list)) copies.set(list, copy);
+    return copy;
+  };
+  return copyAt(root, 0);
 }
 
 /** The access of a local in `row`, with `base` added to the number of the local. */

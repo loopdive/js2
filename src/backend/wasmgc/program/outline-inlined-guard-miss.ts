@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { localGet, localSet } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { leaves } from "../../../wasm/model/branch-targets.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { openingBlock, type Packed, type PackedCode, withLocals } from "../../../wasm/physical/packed-code.js";
+import { escapes } from "../../../wasm/physical/packed-escapes.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
 const MAX_OUTLINED = 4;
@@ -39,25 +39,6 @@ function readsIncoming(code: PackedCode, list: number, local: number): boolean {
       }
       for (const nested of code.nestedIn(row)) pending.add(nested);
     }
-  return false;
-}
-
-/** Whether control can leave `list` other than behind its last instruction, or by an exception. */
-function escapes(code: PackedCode, list: number): boolean {
-  /** Per list, the fewest blocks it stands in: a branch leaves from there first. */
-  const depths = new Map([[list, 0]]);
-  for (const pending = [list]; pending.length; ) {
-    const inner = pending.pop()!;
-    const depth = depths.get(inner)!;
-    for (let row = code.start(inner); row < code.end(inner); row++) {
-      if (leaves(code.shallow(row), depth)) return true;
-      for (const nested of code.nestedIn(row)) {
-        if ((depths.get(nested) ?? Infinity) <= depth + 1) continue;
-        depths.set(nested, depth + 1);
-        pending.push(nested);
-      }
-    }
-  }
   return false;
 }
 
@@ -114,10 +95,8 @@ export function outlineInlinedGuardMisses<M extends PhysicalModuleStorage<Neutra
       const [guard, ...missRows] = code.rowsOf(region) as [number, ...number[]];
       const miss = code.add(missRows);
       const { used, written, size } = accesses(code, miss);
-      if (size < MIN_MISS || size > MAX_MISS || escapes(code, miss)) continue;
-      const isRetained = (row: number) => retain(index, row);
-      if (missRows.some((row) => isRetained(row) || code.nestedIn(row).some((inner) => code.some(inner, isRetained))))
-        continue;
+      if (size < MIN_MISS || size > MAX_MISS || escapes(code, code.start(miss), code.end(miss))) continue;
+      if (code.someBelow(missRows, (row) => retain(index, row))) continue;
       // A failure leaves a top-level region, so no enclosing handler can
       // observe local assignments before the original function unwinds.
       // On normal completion, restore every written value that can escape.

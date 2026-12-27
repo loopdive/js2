@@ -219,6 +219,11 @@ export class PackedCode {
     return false;
   }
 
+  /** Whether `test` holds for one of `rows` or for a row nested in one. */
+  someBelow(rows: readonly number[], test: (row: number) => boolean): boolean {
+    return rows.some((row) => test(row) || this.nestedIn(row).some((list) => this.some(list, test)));
+  }
+
   /** `root` and the lists nested in it, each once and behind those nested in it, from the last row to the first. */
   innerFirst(root: number, found: Set<number> = new Set()): Set<number> {
     if (found.has(root)) return found;

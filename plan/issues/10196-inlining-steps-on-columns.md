@@ -44,6 +44,13 @@ last one asks for. They take instruction objects and know a call by its object.
 
 Same bytes for Acorn, the 805 programs and 28 builds for linear memory and with host services.
 
-139,000 random modules, half of them through `inlineGuardedMethods` first, give the same result in the old and the new
-steps. One difference stays: where the list of an `else` is also nested in the `then` of the same instruction, the new
-locals get other numbers. The code stays right, and none of the programs above has it.
+180,000 random modules give the same result in the old and the new steps; for `forwardI32SwitchCalls`, which no program
+above uses, 23,000 more. A review found one check that took exponential time in the number of `switch` cases and a list
+that a copied body no longer shared (both repaired, with a test). Two differences stay. None occurs in the programs
+above, and the code stays right in both:
+
+- Where the list of an `else` is also nested in the `then` of the same instruction, the new locals get other numbers.
+- One call object that stands in two lists was one place to inline, used twice. Now it is two.
+
+`accesses` and `readsIncoming` exist for objects (`outline-cursor-slice-miss.ts`) and for columns until the steps before
+`lowerReads` read columns too.

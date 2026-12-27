@@ -14,7 +14,7 @@ import { contains, LOCAL_WRITES } from "../src/wasm/physical/code-columns.js";
 import { asciiClassTables } from "../src/backend/wasmgc/program/ascii-class-table.js";
 import { forwardI32SwitchCalls } from "../src/backend/wasmgc/program/i32-switch-calls.js";
 import { inlineProfiledMethods } from "../src/backend/wasmgc/program/profiled-method-inlining.js";
-import { inlineGuardedMethods, type InlinedGuardSite } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
+import { inlineGuardedMethods, type InlinedGuardSites } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
 import { buildAdvanceAsciiPrefixDefinition } from "../src/runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
@@ -64,6 +64,7 @@ const increment = (index: number): NeutralInstr[] => [
   { op: "global.set", index },
 ];
 
+type InlinedGuardSite = InlinedGuardSites extends Map<number, infer Site> ? Site : never;
 type Heat = Parameters<typeof inlineProfiledMethods>[2];
 type Direct = Parameters<typeof inlineProfiledMethods>[1];
 /** `mod` behind `inlineProfiledMethods`, or `mod` itself where that changes nothing. `proof` is by instruction. */
@@ -1079,7 +1080,7 @@ it("uses the trained method body without changing the existing guard or its argu
     ["callee", { hits: 800, inline: { irCost: 16, arity: 1, escapingParameters: 0, reusableEdgeDescriptors: 0 } }],
   ]);
   const heat = new Map([["caller", new Map([[17, rows]])]]);
-  const verified = new Map<number, InlinedGuardSite>();
+  const verified: InlinedGuardSites = new Map();
   const guarded = inlineGuardedMethods(inColumns(mod), direct, verified);
   const small = unpackModule<NeutralModule>(guarded);
   const large = inlineProfiled(mod, direct, heat);

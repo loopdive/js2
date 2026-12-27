@@ -30,7 +30,6 @@ const PASSES_ON: ReadonlySet<LoweredInstr["op"]> = new Set<LoweredInstr["op"]>([
 
 /** A private function that a copied method brings along: as part of the copy where it is `inline`, or as its own copy. */
 export type Helper = {
-  readonly entry: number;
   readonly fn: PackedFunction;
   readonly abi: FuncTypeDef;
   readonly inline: boolean;
@@ -229,7 +228,7 @@ export function singleUseRisk(
           ? new Map<number, Helper>()
           : gather(edge.entry, depth + 1, repeats && inline, inline);
         if (!children) return;
-        result.set(edge.row, { entry: edge.entry, fn, abi, inline, repeat: repeats, children });
+        result.set(edge.row, { fn, abi, inline, repeat: repeats, children });
       }
       return result;
     }

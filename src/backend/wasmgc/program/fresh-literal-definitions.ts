@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Finds the definitions that fill a new object literal, also where code computes their values in between. */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import { leaves } from "../../../wasm/model/branch-targets.js";
+import { escapes } from "../../../wasm/physical/packed-escapes.js";
 import type { PackedCode } from "../../../wasm/physical/packed-code.js";
 import type { StackEffect } from "./operand-start.js";
 
@@ -46,19 +46,6 @@ export const MAX_DEFINITIONS = 32;
 /** Whether `row` is the descriptor word of an ordinary data property. */
 export const isFullDescriptor = (code: PackedCode, row: number): boolean =>
   code.is(row, "f64.const") && code.operand(row, 0) === FULL_DATA_DESCRIPTOR;
-
-/** Whether control can leave the rows from `from` to `to` other than behind the last one, or by an exception. */
-function escapes(code: PackedCode, from: number, to: number, depth = 0, seen = new Map<number, number>()): boolean {
-  for (let row = from; row < to; row++) {
-    if (leaves(code.shallow(row), depth)) return true;
-    for (const list of code.nestedIn(row)) {
-      if ((seen.get(list) ?? Infinity) <= depth) continue;
-      seen.set(list, depth);
-      if (escapes(code, code.start(list), code.end(list), depth + 1, seen)) return true;
-    }
-  }
-  return false;
-}
 
 /** The definition whose object is pushed at `receiver`; no code of its value can reach the object. */
 function definitionAt(
