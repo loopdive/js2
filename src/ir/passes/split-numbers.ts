@@ -1,25 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { numberBoxes, numberJoins, numberSlots, slotOf, THEN, type NumberJoin } from "../analysis/number-homes.js";
-import {
-  isNeedlessShortcut,
-  NUMBER_TEST,
-  NUMBER_UNBOX,
-  testedAsNumbers,
-  type NumberTests,
-} from "../analysis/tested-numbers.js";
+import { numberBoxes, numberJoins, numberSlots, THEN, type NumberJoin } from "../analysis/number-homes.js";
+import { isNeedlessShortcut, NUMBER_TEST, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
 import type { IrFunction, IrInstr, IrInstrIntrinsic, IrSlotDef, IrType } from "../core/nodes.js";
 import { I31_DIFFERENCE_MISS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { BufferWriter, readInstruction } from "../packed/buffer-writer.js";
+import { Kind } from "../packed/codes.js";
 import { copyInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { operation } from "../packed/operations.js";
+import { NUMBER_UNBOX } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { type Arm, BOOLEAN, CARRIER, F64, justValue, type Parts, PartsCode } from "./number-parts.js";
-
-const SLOT_READ = operation("slot.read");
-const SLOT_WRITE = operation("slot.write");
 
 /** The slots beside that of a split variable, which holds what is no number. */
 interface NumberSlots {
@@ -139,7 +131,7 @@ class NumberSplitter {
     const [test, raw, rest] = this.#apart(packed.operandOf(write, 0), source, out);
     out.push({ ...source, slotIndex: isNumber, value: test } as IrInstr);
     out.push({ ...source, slotIndex: number, value: raw } as IrInstr);
-    packed.operands[packed.uses[write]!] = rest;
+    packed.setOperand(write, 0, rest);
     out.add(write);
   }
 
@@ -222,9 +214,9 @@ class NumberSplitter {
       this.#boxArmValue(branch, 1, then);
       this.#boxArmValue(branch, 2, otherwise);
     }
-    packed.operands[packed.uses[branch]!] = name;
-    packed.firsts[packed.buffers[branch]!] = then.first;
-    packed.firsts[packed.buffers[branch]! + 1] = otherwise.first;
+    packed.setOperand(branch, 0, name);
+    packed.setBuffer(branch, 0, then.first);
+    packed.setBuffer(branch, 1, otherwise.first);
     const join = hasValue ? this.homes.joins.get(packed.result[branch]!) : undefined;
     if (join) this.#splitJoin(join, branch, out);
     else out.add(branch);
@@ -235,7 +227,7 @@ class NumberSplitter {
     const { packed } = this;
     const value = packed.operandOf(branch, place);
     const boxed = this.#boxed(packed.uses[branch]! + place, 1, packed.sources[branch]!, arm);
-    packed.operands[packed.uses[branch]! + place] = boxed.get(value) ?? this.#nameOf(value);
+    packed.setOperand(branch, place, boxed.get(value) ?? this.#nameOf(value));
   }
 
   #rewrite(first: number): BufferWriter {
@@ -264,10 +256,10 @@ class NumberSplitter {
         return;
       }
     }
-    if (operation === SLOT_READ || operation === SLOT_WRITE) {
-      const slots = this.#numberSlots.get(slotOf(packed, instr));
+    if (operation === Kind["slot.read"] || operation === Kind["slot.write"]) {
+      const slots = this.#numberSlots.get(packed.slotOf(instr));
       if (slots) {
-        if (operation === SLOT_READ) this.#readSlot(instr, slots, out);
+        if (operation === Kind["slot.read"]) this.#readSlot(instr, slots, out);
         else this.#writeSlot(instr, slots, out);
         return;
       }
@@ -287,10 +279,7 @@ class NumberSplitter {
     const { packed } = this;
     const [start, count] = [packed.uses[instr]!, packed.useCount[instr]!];
     const boxed = this.#boxed(start, count, packed.sources[instr]!, out);
-    for (let place = 0; place < packed.bufferCount[instr]!; place++) {
-      const { first } = this.#rewrite(packed.bufferOf(instr, place));
-      packed.firsts[packed.buffers[instr]! + place] = first;
-    }
+    packed.mapBuffers(instr, (first) => this.#rewrite(first).first);
     renameOperands(packed, start, count, boxed);
     // The value a loop tests gets its name in the loop.
     renameOperands(packed, start, count, this.#names);

@@ -335,8 +335,8 @@ describe("bounded source inventory, unchanged full async family", () => {
         demands: { ...input.demands, buffers },
       }),
     ).toThrow(/detached/);
-    const { bufferIndices, instructionIndices } = input.demands.occurrences;
-    const occurrences = { bufferIndices, instructionIndices: instructionIndices.with(0, 1) };
+    const { instructionIndices } = input.demands.occurrences;
+    const occurrences = { ...input.demands.occurrences, instructionIndices: instructionIndices.with(0, 1) };
     expect(() =>
       observeNativeStringValueProducer(collectNativePromiseSourceCensus(program, projection, options), {
         ...input,

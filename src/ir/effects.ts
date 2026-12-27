@@ -7,7 +7,6 @@ export {
   effectsArePure,
   effectsConflict,
   canRunInside,
-  verifyEmissionSchedule,
   isSideEffecting,
 } from "./analysis/effects.js";
-export type { IrEffects, EmissionScheduleViolation } from "./analysis/effects.js";
+export type { IrEffects } from "./analysis/effects.js";
