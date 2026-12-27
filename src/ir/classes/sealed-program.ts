@@ -96,8 +96,8 @@ export interface ProgramObjectFacts {
 }
 
 /**
- * What is known of the objects that the program's constructors make; empty where it has none. `sourceFiles` stand in
- * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
+ * What is known of the objects that the program's constructors make and of its arrays; empty where it has neither.
+ * `sourceFiles` stand in the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
  * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
  */
 export function programObjectFacts(
@@ -119,11 +119,7 @@ export function programObjectFacts(
   const own = new Set(ownSources(sourceFiles));
   const text = { becomesText: (fn: ts.Node) => !own.has(fn.getSourceFile()) || becomesText(fn) };
   if (!known.hasLayouts) return text;
-  // `provenTypes` asked the same with an older checker. Where the two disagree, `source-number-buffers.ts` takes the struct.
-  let isVectorOf: ReturnType<typeof typedArrayVectors> | undefined;
-  const isVector = (allocation: ts.NewExpression): boolean =>
-    (isVectorOf ??= typedArrayVectors(checker, sourceFiles, entry))(allocation);
-  const facts = sealedFacts(known.types, isVector);
+  const facts = sealedFacts(known.types, typedArrayVectors(checker, sourceFiles, entry));
   return {
     ...text,
     sealedFacts: facts.areWorthStructs ? facts : undefined,

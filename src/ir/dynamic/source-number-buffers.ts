@@ -25,7 +25,6 @@ import {
 import { referencesTo } from "../../shared/callee-name-index.js";
 import { ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import {
@@ -43,7 +42,6 @@ import {
   type NumberBufferElement,
 } from "../core/number-buffers.js";
 import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop-proof.js";
-import { enclosingFunction } from "../functions/function-declaration-values.js";
 import type { SealedMemory } from "../classes/sealed-facts.js";
 import type { TypedArrayFlow, TypedArrayGroup, TypedArrayPlace } from "../functions/typed-array-flow.js";
 import { constantInteger, type ModuleNumberBuffers } from "./module-number-buffers.js";
@@ -58,8 +56,8 @@ import {
   TYPED_ARRAYS,
   type View,
 } from "./number-memory-allocations.js";
-import { isThereInTime } from "./typed-array-vectors.js";
 import { propertyBuffer, undefinedProperties } from "./undefined-property.js";
+import { vectorReads } from "./vector-reads.js";
 
 /** Memory of numbers: a buffer, or (#9091) what a typed array that is a value holds. */
 export interface NumberMemory {
@@ -245,20 +243,15 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   };
 
   const property = undefinedProperties({ solved, memoryOf: knownMemory, mayBeMissing, mayBeNaN });
-  const isThere = isThereInTime(oracle, bufferIn);
+  const isVectorRead = vectorReads(oracle, bufferIn);
   const isUsedOtherwise = solved((memory: KnownMemory): boolean => memory.isUsedOtherwise());
   /** (#9091) The value goes on to what holds it too, or is used where it is held as a buffer is. */
   const isProvenValue = (value: ts.Expression): boolean => {
-    if (!isThere(value)) return false;
-    return (typedArrays.isPassedOn(value) && !isInSuspension(value)) || isProvenUse(value, knownMemory(value)!);
-  };
-  const isInSuspension = (node: ts.Node): boolean => {
-    const fn = enclosingFunction(node);
-    return fn !== undefined && !ts.isClassStaticBlockDeclaration(fn) && suspends(fn);
+    return typedArrays.isPassedOn(value) ? isVectorRead(value) : isProvenUse(value, knownMemory(value)!);
   };
   const isProvenUse = (name: ts.Expression, { allocator, buffer }: KnownMemory): boolean => {
     const access = name.parent;
-    if (isInSuspension(name)) return false;
+    if (!isVectorRead(name)) return false;
     if (ts.isOptionalChain(access) || (ts.isExpression(access) && isDeleteOperand(access))) return false;
     if (ts.isPropertyAccessExpression(access)) return isProvenMember(access, allocator);
     const target = copyTarget(name);

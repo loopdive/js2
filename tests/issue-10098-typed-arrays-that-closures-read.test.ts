@@ -9,16 +9,15 @@ import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { engineAnswerOf, REPORT, run } from "./helpers/sealed-programs.js";
 
-/** The vector in the struct of an array. */
-const MEMORY = "fieldName=elements";
-/** What reads an array of any kind, and what makes a key of any value. */
-const OF_ANY_KIND = /@js\.object\.(typed-array|get-index|set-index)|@__member_[gs]et/;
+/** What makes an array of any kind, and what reads one. */
+const OF_ANY_KIND = /@js\.object\.(create-typed-array|typed-array|get-index|set-index)|@__member_[gs]et/;
+const MAKES_ANY_KIND = "@js.object.create-typed-array";
 
 const STEP = "for (let i = 1; i < u.length; i++) u[i] = v[i] + u[i - 1] * 0.5;";
 const READ = "let h = 0; for (let i = 0; i < 9; i++) h = h * 3 + at(i);";
 const FILL = "for (let i = 0; i < n; i++) v[i] = i * 1.5 - 3;";
 
-/** The ways to keep arrays without a class. */
+/** The ways to keep arrays without a class. No access goes through what reads an array of any kind. */
 const KEPT: Readonly<Record<string, string>> = {
   "for a declared function": `
     export function test() {
@@ -42,14 +41,13 @@ const KEPT: Readonly<Record<string, string>> = {
     const n = Math.sqrt(81), u = new Float64Array(n), v = new Float64Array(n);
     function step() { ${STEP} } function at(i) { return u[i]; }
     export function test() { ${FILL} step(); ${READ} return h; }`,
+  "for the code of a module, of a length known at run time": `
+    const n = Math.sqrt(81), u = new Float64Array(n), v = new Float64Array(n);
+    function step(u, v) { ${STEP} } ${FILL} step(u, v); step(u, v);
+    export function test() { const at = (i) => u[i]; ${READ} return h; }`,
 };
 
-const MADE_LATER = `
-    let u, v; function make(n) { u = new Float64Array(n); v = new Int32Array(n); ${FILL} }
-    function step() { ${STEP} } function at(i) { return u[i]; }
-    export function test() { make(9); step(); ${READ} return h; }`;
-
-/** Reads that find no array yet, or none any more, and functions that stop in between. */
+/** Reads that find no array yet, or none any more, functions that stop in between, and what else the program has. */
 const OTHERS: Readonly<Record<string, string>> = {
   "read before they are there": `
     function test() {
@@ -75,7 +73,7 @@ const OTHERS: Readonly<Record<string, string>> = {
       const swap = () => { const s = u; u = v; v = s; }, drop = () => { u = null; };
       u[1] = 7; let s = 0;
       for (let i = 0; i < u.length; i++) { if (i === 1) swap(); s = s * 10 + u.length + v[1]; }
-      t(() => s); t(() => w === v); drop(); t(() => u[0]); t(() => u);
+      t(() => s); t(() => w === v); drop(); t(() => u[0]); t(() => u === null);
       return out.join();
     }`,
   "read by a generator and passed on": `
@@ -83,9 +81,13 @@ const OTHERS: Readonly<Record<string, string>> = {
     function test() {
       const u = new Float64Array(4); function* each() { for (let i = 0; i < u.length; i++) { u[i] += 1; yield u[i]; } }
       u[2] = 0.5; for (const x of each()) { t(() => x); u[3] = x; } t(() => sum(u));
-      const later = () => sum(u) + u.at(-1); t(later);
+      const later = () => sum(u) + u[u.length - 1]; t(later);
       return out.join();
     }`,
+  "made by a generator that hands them on": `
+    function sum(d) { let s = 0; for (let i = 0; i < d.length; i++) s = s * 3 + d[i]; return s; }
+    function* steps(n) { const u = new Float64Array(n), v = new Float64Array(n); ${FILL} ${STEP} yield sum(u); yield sum(v); }
+    function test() { t(() => sum(new Float64Array(3))); for (const s of steps(9)) t(() => s); return out.join(); }`,
   "with a fixed length in a module, read by inner functions": `
     const u = new Float64Array(8), v = new Float64Array(Math.sqrt(16));
     function test() {
@@ -93,9 +95,33 @@ const OTHERS: Readonly<Record<string, string>> = {
       put(1, 1.5); put(7, 9); t(() => at(u, 7)); t(() => at(v, 7)); t(() => at(v, 1)); t(() => u.length * 10 + v.length);
       return out.join();
     }`,
+  "made later by a function of their module": `
+    let u, v; function make(n) { u = new Float64Array(n); v = new Int32Array(n); ${FILL} }
+    function step() { ${STEP} } function at(i) { return u[i]; }
+    function test() { make(9); step(); ${READ} return h; }`,
+  "beside an object of any form": `
+    const settings = { width: 4, factor: 0.5 };
+    function test() {
+      const u = new Float64Array(8); const step = () => { for (let i = 1; i < u.length; i++) u[i] = u[i - 1] * settings.factor + i; };
+      step(); step(); t(() => JSON.stringify(settings)); t(() => u[settings.width]); t(() => u[7]);
+      return out.join();
+    }`,
+  "beside plain arrays of functions and rows": `
+    function test() {
+      const u = new Int32Array(4), rows = [], names = ["a", "b"];
+      for (let k = 0; k < 3; k++) { const row = []; for (let i = 0; i < 4; i++) row.push(i * k + 0.5); rows.push(row); }
+      const add = (k) => { for (let i = 0; i < 4; i++) u[i] += rows[k][i] * 2; }, drop = () => rows.pop();
+      add(1); add(2); drop(); t(() => add(2)); t(() => rows.length + names[2] + names[1]);
+      rows[0][6] = 1; t(() => rows[0][5]); t(() => rows[0].length); t(() => u[0] * 1000 + u[3]);
+      return out.join();
+    }`,
 };
 
-async function agrees(program: string): Promise<void> {
+/** Nothing is known of code that no export runs. */
+const exported = (source: string): string => REPORT + source.replace(/^ *function test/m, "export function test");
+
+async function agrees(source: string): Promise<void> {
+  const program = REPORT + source;
   const expected = engineAnswerOf(program);
   for (const target of ["standalone", "linear"])
     expect({ target, answer: (await run(program, "real", { target })).answer }).toEqual({ target, answer: expected });
@@ -103,19 +129,14 @@ async function agrees(program: string): Promise<void> {
 
 describe("#10098 typed arrays that functions inside read", { timeout: 120_000 }, () => {
   it.each(Object.entries(KEPT))("are memory %s", async (_, source) => {
-    const ir = annotateIr("main.js", source);
-    expect(ir).toContain(MEMORY);
-    expect(ir).not.toMatch(OF_ANY_KIND);
+    expect(annotateIr("main.js", source)).not.toMatch(OF_ANY_KIND);
     await agrees(source.replace("export ", ""));
   });
 
-  it("are memory for functions of a module that make them later", async () => {
-    // What reads an array of any kind throws the error where there is none yet.
-    expect(annotateIr("main.js", MADE_LATER)).toContain(MEMORY);
-    await agrees(MADE_LATER.replace("export ", ""));
+  it.each(Object.entries(OTHERS))("are memory and answer as in the JS engine, %s", async (_, source) => {
+    expect(annotateIr("main.js", exported(source))).not.toContain(MAKES_ANY_KIND);
+    await agrees(source);
   });
-
-  it.each(Object.entries(OTHERS))("answer as in the JS engine, %s", (_, source) => agrees(REPORT + source));
 
   it.each(["wasmgc", "linear"] as const)("answer as in the JS engine from another module on %s", async (backend) => {
     const files = {

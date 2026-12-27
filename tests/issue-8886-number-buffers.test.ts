@@ -148,16 +148,9 @@ const MISSING: Record<string, Program> = {
   ],
 };
 
-const REALM: Record<string, Program> = {
-  "it is passed on": [
-    `const X = new Int32Array(4); function sum(a) { let s = 0; for (const v of a) s += v; return s; }`,
-    `X[1] = 5; return sum(X);`,
-  ],
+/** (#10098) A struct holds their memory: they are values, but nothing reads more of them than the numbers. */
+const STRUCTS: Record<string, Program> = {
   "it has another name": [`const X = new Int32Array(4); const Y = X;`, `Y[1] = 5; return X[1] * 1;`],
-  "a `var` read before its declaration": [
-    `function early() { return X === undefined ? 7 : X[0]; } var r = early(); var X = new Int32Array([4]);`,
-    `return r * 10 + early();`,
-  ],
   "a `var` declared again": [
     `var X = new Int32Array([4]); X[0]++; var X = new Int32Array([6]);`,
     `return X[0] + X.length;`,
@@ -170,6 +163,21 @@ const REALM: Record<string, Program> = {
     `let X = new Int32Array([4]);`,
     `X = new Int32Array([5, 6]); return X[1] * X.length;`,
   ],
+  "a length only known at run time": [
+    `let n = 3; n++; const X = new Int32Array(n);`,
+    `X[3] = 5; return X[3] + X.length;`,
+  ],
+};
+
+const REALM: Record<string, Program> = {
+  "it is passed on": [
+    `const X = new Int32Array(4); function sum(a) { let s = 0; for (const v of a) s += v; return s; }`,
+    `X[1] = 5; return sum(X);`,
+  ],
+  "a `var` read before its declaration": [
+    `function early() { return X === undefined ? 7 : X[0]; } var r = early(); var X = new Int32Array([4]);`,
+    `return r * 10 + early();`,
+  ],
   "a method": [`const X = new Int32Array(4);`, `X[0] = 3; X.reverse(); return X[3] * 1;`],
   "a key that may be a string": [`const X = new Int32Array(4); const k = ["length"];`, `return X[k[0]];`],
   "a stored table": [`const T = [1, 2];`, `T[5] = 3; return T.length;`],
@@ -177,10 +185,6 @@ const REALM: Record<string, Program> = {
   "a changed typed array prototype": [
     `const X = new Int32Array(4); Object.defineProperty(Int32Array.prototype, "length", { value: 77 });`,
     `return X.length;`,
-  ],
-  "a length only known at run time": [
-    `let n = 3; n++; const X = new Int32Array(n);`,
-    `X[3] = 5; return X[3] + X.length;`,
   ],
   "a delete in parentheses": [`const T = [1, 2];`, `delete (T[1]); return T.length + (T[1] === undefined ? 5 : 6);`],
   "a table behind a shared iterator": [
@@ -246,6 +250,10 @@ describe.each<Backend>(["wasmgc", "linear"])("#8886 on %s", (backend) => {
   it.each(Object.entries(REALM))("a realm array: %s", async (_, program) => {
     const source = sourceOf(program);
     expect(await build(source, backend)).toMatchObject({ value: expected(source), realm: true });
+  });
+  it.each(Object.entries(STRUCTS))("a struct: %s", async (_, program) => {
+    const source = sourceOf(program);
+    expect(await build(source, backend)).toMatchObject({ value: expected(source), realm: false });
   });
   it.each(Object.entries(PARAMETERS))("parameters: %s", async (_, program) => {
     const source = sourceOf(program);

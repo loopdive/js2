@@ -59,14 +59,14 @@ A variable of a module had the same fault where its length is only known at run 
 
 | Change | Where |
 |---|---|
-| One question, "is the array there when this reads it", for the choice of the form and for the later check | `dynamic/typed-array-vectors.ts` (new) with `isThereInTime`, which leaves `source-number-buffers.ts` |
-| An allocation that some read may miss is the object flow's, which makes a struct of it | `typedArrayVectors` in the same file, asked by `programObjectFacts` in `classes/sealed-program.ts` |
-| A program with typed arrays is worth the analysis, and one with proven arrays is worth the structs | `mayHaveLayouts` in `object-flow/whole-program.ts`, `areWorthStructs` in `classes/sealed-facts.ts` |
+| One question, "can a vector answer this read", for the choice of the form and for the later check | `dynamic/vector-reads.ts` (new); two checks leave `source-number-buffers.ts` |
+| An allocation with a read that a vector can't answer is the object flow's, which makes a struct of it | `dynamic/typed-array-vectors.ts` (new), asked by `programObjectFacts` in `classes/sealed-program.ts` |
+| A program with typed arrays is worth the analysis, and one with proven arrays is worth the structs: without a struct of its own, the accesses of its arrays stand against those of general objects | `mayHaveLayouts` in `object-flow/whole-program.ts`, `areWorthStructs` in `classes/sealed-facts.ts` |
 | The classes that belong to no constructor derive from the program's first unit | `sealedShapes` in `classes/sealed-shapes.ts` |
 
 The types that `proven-types.ts` declares for parameters stay as they are: they help where the object flow gives up.
 
-Quality criterion: no new form of array, no second list of what a typed array is, and one rule for "there in time".
+Quality criterion: no new form of array, no second list of what a typed array is, and one rule for "a vector can answer this read".
 
 ### Acceptance
 
@@ -87,7 +87,22 @@ Same machine and programs, medians in ms, 2026-12-27:
 | a module's variable, length known at run time | 3.16 | 3.26 (33.25) | 3.38 (31.99) |
 | a module's variable that a function makes later | 3.33 | 8.77 (33.40) | 4.84 (32.25) |
 
+A module's array of a length known at run time that only the module's code reads: 694 ms before, 23 now (V8 20). An array
+that a generator makes and hands on is a struct too.
+
+Checks:
+
+- 17 new tests on both backends. The old test of #8886 moves five programs from "a realm array" to "a struct".
+- The 198 programs, Octane and Acorn keep their bytes on both backends.
+- Random programs with arrays in closures, on both backends against Node: no wrong answer.
+- A reader with fresh context found no wrong answer, but five things to improve, all done: a value import that closed a
+  cycle with `src/checker`, two cases that stayed slow (code of a module, generators), one object of unknown form that
+  switched the gain off, tests that passed without a struct, wrong comments.
+
 Left for issues of their own:
+
+- A loop in a generator runs one step of the generator's machine per pass, also where it holds no `yield`: 920 ms for
+  sweeps that take 37 in V8.
 
 - `for (const x of u)` over a typed array makes all arrays of its type dynamic values again.
 - A variable that is undefined at first holds a dynamic value, so each access checks what it is (last row).
