@@ -399,8 +399,9 @@ export class Evaluation {
     const builtIn = this.flow.builtIns.global(node.text);
     if (isGlobalObjectName(node.text)) this.#reachGlobals(node);
     const declaration = symbol?.valueDeclaration;
-    // `Object.extend = f` declares `Object` too where the checker has no library.
-    const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
+    // For the checker, `Object.extend = f` declares `Object` too where it has no library, and `{ g }` a property `g`.
+    const isOther = declaration && (api.isIdentifier(declaration) || api.isShorthandPropertyAssignment(declaration));
+    const isDeclared = declaration !== undefined && this.#isHere(declaration) && !isOther;
     if (!builtIn && !isDeclared) return this.names.undeclared(symbol, node);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     return isWritten ? join(builtIn ?? NONE, open("global name that the file writes", node)) : builtIn!;

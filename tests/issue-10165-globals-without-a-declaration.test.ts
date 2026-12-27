@@ -23,6 +23,7 @@ const LEAVES: Record<string, readonly [top: string, use: string]> = {
   ],
   "a counter": [``, `for (count = 0; count < 3; count++) p = p.next(); out.push(count);`],
   "before its first store": [``, `out.push(typeof late); late = p; out.push(late.x);`],
+  "a shorthand": [``, `value = p; var o = { value }; o.value.x = "s"; out.push(typeof p.x);`],
   "the global object in a variable": [`var last = new P(1); var ALL = this;`, `last = p; out.push(last.next().x);`],
 };
 
@@ -31,6 +32,11 @@ const REACHED: Record<string, readonly [top: string, use: string]> = {
   "by `this`": [`var all = this;`, `value = p; all.value = 5; out.push(value);`],
   "by a text": [`var all = this; var last = 1;`, `last = p; globalThis["all"].last = 5; out.push(last);`],
   "by a key": [``, `value = p; var k = ["val", "ue"].join(""); globalThis[k] = 5; out.push(value);`],
+  "by a setter": [
+    ``,
+    `globalThis.__defineSetter__("value", function (v) { v.x = "s"; }); value = p; out.push(typeof p.x);`,
+  ],
+  "by a prototype": [``, `globalThis.__proto__ = { set value(v) { v.x = "s"; } }; value = p; out.push(typeof p.x);`],
   "by a sloppy function": [`function set() { this.value = 5; }`, `value = p; set(); out.push(value);`],
 };
 
@@ -52,10 +58,10 @@ const RUNS: readonly string[] = [
   `[g]=[()=>ran()];g()`,
   `({g}={g:()=>ran()});g()`,
   `for(g of [()=>ran()])g()`,
-  `for(g in {a:1})if(g==="a")ran()`,
-  `if(typeof g==="undefined")ran();g=1`,
+  `for(g in {a:1})if(g==="a")(()=>ran())()`,
+  `if(typeof g==="undefined")(()=>ran())();g=1`,
   `g=null;g??=()=>ran();g()`,
-  `g=1;g+="";if(g==="1")ran()`,
+  `g=1;g+="";if(g==="1")(()=>ran())()`,
   `g=()=>1;delete globalThis.g;try{g()}catch{ran()}`,
   `function f(){"use strict";try{g=1}catch{ran()}};f()`,
   `g=()=>ran();new Function("g()")()`,
@@ -63,6 +69,9 @@ const RUNS: readonly string[] = [
   `g=()=>ran();var G=globalThis;eval("G.g()")`,
   `g=()=>ran();function f(g){g()};f(g)`,
   `escape=()=>ran();escape()`,
+  `g=()=>ran();({g}).g()`,
+  `g=()=>ran();(({g})=>g())({g})`,
+  `globalThis.__proto__={go(){ran()}};go()`,
 ];
 
 describe("#10165 globals without a declaration", () => {

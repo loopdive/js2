@@ -25,13 +25,19 @@ const isConstant = ({ parent }: ts.VariableDeclaration): boolean =>
 const isTopLevelLexical = (node: ts.Declaration): boolean =>
   isTopLevelClass(node) || (isTopLevelStatementDeclaration(node) && !isVar(node as ts.VariableDeclaration));
 
+/** A symbol of the checker, or a global name that has none. */
+type Name = Pick<ts.Symbol, "name" | "valueDeclaration">;
+
+/** With these, code can change what other names of the global object mean. */
+const CHANGE_GLOBALS = ["__proto__", "__defineGetter__", "__defineSetter__"];
+
 export class Names {
   readonly #cells = new Map<object, Cell>();
   /** What a name holds before anything is stored in it. */
-  readonly #first = new Map<ts.Symbol, Known>();
+  readonly #first = new Map<Name, Known>();
   readonly #globalWrites = new Set<string>();
   /** Names whose value code can take without spelling them, and since when. */
-  readonly #hidden = new Map<ts.Symbol, number>();
+  readonly #hidden = new Map<Name, number>();
   /** The first `var` at the top of the file that stores in the name, and undefined once code reads it before. */
   readonly #vars = new Map<ts.Symbol, { readonly declaration: ts.VariableDeclaration; readonly before: Cell }>();
   /** The `let`, `const` and classes at the top of the file. */
@@ -41,9 +47,9 @@ export class Names {
   readonly #atTop = new Map<string, ts.Symbol>();
   readonly #declared = new Set<string>();
   /** Those of them that are properties of the global object. */
-  readonly #properties = new Map<string, ts.Symbol>();
+  readonly #properties = new Map<string, Name>();
   /** (#10165) The same for names that a program creates by a store alone, as `result = 1` does. */
-  readonly #created = new Map<string, ts.Symbol>();
+  readonly #created = new Map<string, Name>();
   /** That `#hidden` has changed, `#globalWrites`, or which names have a cell. */
   readonly #hiding: Fact;
   readonly #writing: Fact;
@@ -85,17 +91,12 @@ export class Names {
       else if (isStoredByTopStatement(variable) && !this.#vars.has(symbol) && isVar(variable))
         this.#vars.set(symbol, { declaration: variable, before: flow.cell() });
     }
-    if (isCompiled && !index.isDynamic)
-      for (const name of index.undeclared)
-        if (!this.#hasOtherMeaning(name)) this.#created.set(name, { name } as ts.Symbol);
-  }
-
-  /** The name of a global that is there already, or of the function of a block, which the checker does not find from outside. */
-  #hasOtherMeaning(name: string): boolean {
-    const isOfFunction = this.index.declarations.some(
-      (each) => api.isFunctionDeclaration(each) && each.name?.text === name,
-    );
-    return isOfFunction || this.suppliedGlobals.has(name) || this.flow.builtIns.global(name) !== undefined;
+    if (!isCompiled || index.isDynamic || CHANGE_GLOBALS.some((name) => index.isMentioned(name))) return;
+    // The checker does not find the function of a block from outside it.
+    const functions = new Set(index.declarations.filter(api.isFunctionDeclaration).map(({ name }) => name?.text));
+    const isThere = (name: string): boolean =>
+      functions.has(name) || suppliedGlobals.has(name) || flow.builtIns.global(name) !== undefined;
+    for (const name of index.undeclared) if (!isThere(name)) this.#created.set(name, { name });
   }
 
   /** (#10165) `node` declares a variable that no code reads, or not by its name. */
@@ -115,7 +116,7 @@ export class Names {
   }
 
   /** `at`: the identifier that the store is made through, if it is one of a variable. */
-  bind(symbol: ts.Symbol | undefined, value: Known, at?: ts.Identifier): void {
+  bind(symbol: Name | undefined, value: Known, at?: ts.Identifier): void {
     if (!symbol) return;
     this.#cell(symbol, at).add(value);
     this.#hiding.read();
@@ -258,16 +259,17 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
+    this.changeGlobal(name);
     const { builtIns, outside, at } = this.flow;
     const created = this.#created.get(name);
     // A setter in `Object.prototype` can run instead.
-    const isStored = created && !objectsOf(builtIns.prototype("Object")).some((object) => object.runsCode(name));
-    this.bind(created, isStored ? value : open("global name that the file writes", at));
-    if (!isStored) {
-      this.flow.store(builtIns.globalObject(at), name, value);
-      outside.handOut(value);
+    if (created && !objectsOf(builtIns.prototype("Object")).some((object) => object.runsCode(name))) {
+      this.bind(created, value);
+      return;
     }
-    this.changeGlobal(name);
+    this.bind(created, open("global name that the file writes", at));
+    this.flow.store(builtIns.globalObject(at), name, value);
+    outside.handOut(value);
   }
 
   /** The file stores in the global `name`, or deletes it. */
@@ -301,7 +303,7 @@ export class Names {
   }
 
   /** What `at` reads or stores in. Without it, or where the uses have no parts, what `symbol` holds at first. */
-  #cell(symbol: ts.Symbol, at?: ts.Identifier): Cell {
+  #cell(symbol: Name, at?: ts.Identifier): Cell {
     const [first] = this.#partsOf(symbol);
     const part = (at && this.index.parts.of.get(at)) ?? first;
     const key = this.#key(symbol, part);
@@ -313,15 +315,15 @@ export class Names {
     return this.#cells.get(key)!;
   }
 
-  #partsOf(symbol: ts.Symbol): readonly [object, ...object[]] {
+  #partsOf(symbol: Name): readonly [object, ...object[]] {
     return this.index.parts.all.get(symbol) ?? [symbol];
   }
 
-  #key({ valueDeclaration }: ts.Symbol, part: object): object {
+  #key({ valueDeclaration }: Name, part: object): object {
     return valueDeclaration ? this.flow.contexts.copyOfVariable(part, valueDeclaration) : part;
   }
 
-  #start(symbol: ts.Symbol, value: Known): void {
+  #start(symbol: Name, value: Known): void {
     this.#first.set(symbol, join(this.#first.get(symbol) ?? NONE, value));
     this.#cell(symbol).add(value);
   }

@@ -40,7 +40,8 @@ EarleyBoyer from getting a layout.
   use them so (#9045). A name that a store alone creates is one more of these: `Names.#created`, for each name that the
   index finds in a store and that has no declaration. It has a cell as the others do.
 - A setter of `Object.prototype` can run instead of the store: then the old way stays. A supplied global, one of the
-  language, the name of a block function and a program with `eval` stay as they were too.
+  language, the name of a block function and a program with `eval` stay as they were too. So does each name where the program spells
+  `__proto__`, `__defineSetter__` or `__defineGetter__`, which can give the global object a setter.
 - `Names.isNeverRead`: `var g = this` reaches nothing where the name stands nowhere else, as a name or as a text.
 - Clean-up on the way: the index keeps the texts of a file, from which `readsCaller` follows.
 
@@ -51,6 +52,6 @@ index.
 
 Acceptance:
 
-1. `tests/issue-10165-globals-without-a-declaration.test.ts`: four programs whose objects keep their layouts, four in which
-   code changes a name through the global object, all with Node's answers, and 27 whose calls Node confirms.
+1. `tests/issue-10165-globals-without-a-declaration.test.ts`: five programs whose objects keep their layouts, six in which
+   code changes a name through the global object, all with Node's answers, and 30 whose calls Node confirms.
 2. The speed guard's programs keep their speed.

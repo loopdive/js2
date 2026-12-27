@@ -244,7 +244,7 @@ export function indexSources(
     undeclared: new Set(all.flatMap(({ undeclared }) => [...undeclared])),
     parts: {
       of: new Map(all.flatMap(({ parts }) => [...parts.of])),
-      all: new Map(all.flatMap(({ parts }) => [...parts.all])),
+      all: new Map<object, readonly [object, ...object[]]>(all.flatMap(({ parts }) => [...parts.all])),
     },
     aliased: new Set(all.flatMap(({ aliased }) => [...aliased])),
     hasExports: all.some(({ hasExports }) => hasExports),
@@ -252,6 +252,8 @@ export function indexSources(
     isAtTop: (declaration: ts.Declaration): boolean => indexOf(declaration).isAtTop(declaration),
     isGlobalProperty: (declaration: ts.Declaration): boolean => indexOf(declaration).isGlobalProperty(declaration),
     hiddenName: (declaration: ts.Declaration): string | undefined => indexOf(declaration).hiddenName(declaration),
+    /** Code spells it, as a name or as a text. */
+    isMentioned: (name: string): boolean => all.some(({ mentions, texts }) => mentions.has(name) || texts.has(name)),
     /** (#10165) No code spells the name but the declaration itself. */
     isMentionedOnce: (name: ts.Identifier): boolean =>
       all.every(
