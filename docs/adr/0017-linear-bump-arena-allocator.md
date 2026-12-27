@@ -110,3 +110,11 @@ values before that, so their variables need no description. An inner loop leaves
 allocated at least half of the heap. This place also exists in modules whose host holds references: those objects are
 older, and stay where they are. So a module whose calls keep no object, or whose host holds references, also has the
 collector when one of its loops allocates.
+
+## Amendment 2026-12-27 (#10017): and where a recursive function ends
+
+Recursion can allocate as much as a loop, and without a loop around it nothing was freed before the outermost call ended.
+The collector therefore also runs where a function ends that leads back to itself by calls that name their function, for
+what it has allocated since it began. Only its results, globals and older objects can refer to that. It collects when it
+has allocated 1 MB, and twice as much as the work costs: to read what is older, and to copy twice what the last such
+function kept. Recursion through function values is not covered, because such a call may reach every function.

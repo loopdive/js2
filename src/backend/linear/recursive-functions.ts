@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#10017) The functions of the program that lead back to themselves by the calls their code names. Such calls can
+// (#10017) The functions that lead back to themselves by the calls their code names, if they were lowered from source: those
+// of the program, and those that the runtime has in JavaScript, such as the one behind `JSON.stringify`. Such calls can
 // allocate as much as the passes of a loop, so each looks at the memory when it ends (`memory-regions.ts`). A call of a
 // function value does not count: it may reach every function, and all of them would look then.
 

@@ -5,7 +5,7 @@
 // - puts a reference anywhere but into a new object, and the function returns none;
 // - is left by an exception or a tail call, which would not come past its end;
 // - has a loop of the program: that gives its own memory back, and its regions and collections must not lose any of it
-//   without being told (`memory-regions.ts`). A recursive function (#10017) that returns a reference is the same;
+//   without being told (`memory-regions.ts`);
 // - makes a record that may be in an older block (#9205, #9568), which would go on referring to what goes here.
 
 import { someInstruction } from "../../wasm/model/instruction-walk.js";
@@ -21,21 +21,19 @@ export function tidyFunctions(
   types: DeclaredTypes,
   calls: CallGraph,
   free: FreeRecords,
-  recursive: ReadonlySet<number>,
 ): ReadonlySet<number> {
   const indices = program.functions.map((_, index) => index);
-  const returnsReference = (index: number): boolean =>
-    types.signature(program.functions[index]!.typeIdx).results.some((type) => types.isReference(type));
   const untidy = calls.reaching(
     indices.filter((index) => {
       const { body } = program.functions[index]!;
       return (
-        (recursive.has(index) && returnsReference(index)) ||
         someInstruction(body, (instr) => isUntidy(instr, free)) ||
         storesIn(body, program, types).some(({ creates }) => !creates)
       );
     }),
   );
+  const returnsReference = (index: number): boolean =>
+    types.signature(program.functions[index]!.typeIdx).results.some((type) => types.isReference(type));
   return new Set(indices.filter((index) => !untidy.has(index) && !returnsReference(index)));
 }
 

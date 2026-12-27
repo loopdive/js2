@@ -219,38 +219,28 @@ export class Collector {
   }
 
   /**
-   * `[] -> []`, where a recursive function ends that began to run when the heap ended at `start`: collects what it has
-   * allocated, if that is enough to pay for the work. `results` are its variables that are read again, and `collecting`
-   * turns the code that collects into what is done with it.
+   * `[] -> [i32]`: whether a recursive function that ends should collect, when it began to run where the heap ended at
+   * `start`. What it has allocated has to pay for the work, or a function around it may collect more at once. The work is
+   * to copy what is in use, perhaps as much as the last such function kept, and to read what lies in front of `start`. The
+   * latter does not count when there would soon be no room for the copies.
    */
-  atEnd(start: number, results: readonly Variable[], collecting: (code: Instr[]) => Instr[]): Instr[] {
-    const { top } = this.#allocator;
-    const allocated = [top, get(start), op("i32.sub")];
-    const collect = [
-      ...this.#move([get(start)], results),
-      ...[...allocated, this.#write("kept")],
-      this.lowerLoopLimit(),
-    ];
+  isDueAtEnd(start: number, allocated: number): Instr[] {
+    const reading = [i32(0), get(start), this.#read("base"), op("i32.sub")];
+    const hasLittleRoom = [get(allocated), ...this.#rest(2), op("i32.ge_u")];
+    const copying = [this.#read("kept"), i32(1), op("i32.shl")];
     return [
-      ...[...allocated, i32(LEAST_GROWTH.loop), op("i32.ge_u")],
-      when([...allocated, get(start), this.#paysOff(), when(collecting(collect))]),
+      ...[this.#allocator.top, get(start), op("i32.sub"), tee(allocated)],
+      ...[i32(1), op("i32.shr_u"), ...reading, ...hasLittleRoom, op("select"), ...copying, op("i32.add")],
+      ...[op("i32.ge_u"), get(allocated), i32(LEAST_GROWTH.loop), op("i32.ge_u"), op("i32.and")],
     ];
   }
-  /**
-   * `[bytes a function has allocated, start] -> [i32]`: whether they pay for the work, which is to read what lies in front
-   * of them and to copy what is in use. They must be twice as many as the former, and four times as many again as the
-   * last such function kept. Otherwise a function around this one may collect them, unless there would soon be no room
-   * for the copies.
-   */
-  #paysOff(): Instr {
-    const [allocated, start] = [0, 1];
-    const inFront = [get(start), this.#read("base"), op("i32.sub")];
-    const work = [...inFront, this.#read("kept"), i32(1), op("i32.shl"), op("i32.add")];
-    const body = (): Instr[] => [
-      ...[get(allocated), i32(1), op("i32.shr_u"), ...work, op("i32.ge_u")],
-      ...[get(allocated), ...this.#rest(2), op("i32.ge_u"), op("i32.or")],
+  /** `[] -> []`: collects what such a function has allocated. `results` are its variables that are read again. */
+  atEnd(start: number, results: readonly Variable[]): Instr[] {
+    return [
+      ...this.#move([get(start)], results),
+      ...[this.#allocator.top, get(start), op("i32.sub"), this.#write("kept")],
+      this.lowerLoopLimit(),
     ];
-    return call(this.#sink.helper("__collect_pays_off", [I32, I32], [I32], [], body));
   }
 
   #collect(from: Instr[], live: readonly Variable[], limit: HeapVariable): Instr[] {

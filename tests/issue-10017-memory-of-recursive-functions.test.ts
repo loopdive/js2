@@ -141,29 +141,33 @@ describe("#10017 what a recursive call leaves behind", () => {
     expect(await agree(source, [5, 100_000, 100_000])).toBeLessThan(12 * MEGABYTE);
   });
 
-  /** Thrown out of the loop, the exception leaves its region open. */
-  it("agrees after an exception that left a loop with a region", { timeout: 60_000 }, async () => {
+  /**
+   * Thrown out of the loop, the exception leaves its region open. The list moves over the block of that region, which holds
+   * three addresses. The numbers are such that a write into an older object would then take one of them for its own.
+   */
+  it("ends the region of a loop that an exception left", async () => {
     const source = `
-      const kept = [];
-      function build(n) {
-        const all = [];
-        for (let i = 0; ; i++) { if (i === 600 + ((n * 37) % 2400)) throw { n: n, all: all }; all[i % 500] = { i: i, n: n }; }
+      const state = { last: null };
+      function fail(n) {
+        let size = n;
+        for (let i = 0; ; i++) { if (i === 5000) throw size; size += [i, "w" + i].length; }
       }
-      function refresh(all, n) {
-        for (let i = 0; i < 2000; i++) all[i % 50] = { i: i, n: n + all[(i + 1) % 50].n % 10 };
-        return all[n % 50].n;
+      function waste(n) { return n === 0 ? 0 : [n, "w" + n].length + waste(n - 1); }
+      function wasteMuch(times) { return times === 0 ? 0 : waste(1000) + wasteMuch(times - 1); }
+      function numbers(depth, value) {
+        if (depth > 0) return numbers(depth - 1, value);
+        try { fail(1); } catch (error) { wasteMuch(60); }
+        return new Array(200000).fill(value);
       }
-      function work(from, to) {
-        const own = { from: from, last: null };
-        if (to - from === 1) {
-          try { build(from); } catch (error) { own.last = error; kept[from % 7] = [{ i: from, all: error.all }]; }
-          return own.last.n + own.last.all[9].i + refresh(own.last.all, from);
-        }
-        const middle = (from + to) >> 1;
-        return (work(from, middle) * 3 + work(middle, to) + own.from + refresh(kept[to % kept.length][0].all, to) + kept[to % kept.length][0].i) % 1000003;
-      }
-      function run(n) { return work(0, n); }`;
-    expect(await agree(source, [3, 300, 300])).toBeLessThan(110 * MEGABYTE);
+      function run(n) {
+        const older = { newer: null }, value = n % 2 ? 5e-315 : 1.5, list = numbers(2, value);
+        older.newer = { n: n };
+        state.last = older;
+        let count = 0;
+        for (let i = 0; i < list.length; i++) if (list[i] === value) count++;
+        return count;
+      }`;
+    await agree(source, [1, 2]);
   });
 
   it("stays when the page calls the program in between", { timeout: 60_000 }, async () => {

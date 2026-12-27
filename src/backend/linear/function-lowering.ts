@@ -126,7 +126,7 @@ class FunctionLowering implements FunctionLocals {
     return this.#fn.memoryAtEnd !== undefined || this.#temporaries.length > 0;
   }
   /** Every way out that is no exception and no tail call leads behind the block. */
-  #givingBack(body: Instr[]): Instr[] {
+  #withEnd(body: Instr[]): Instr[] {
     const { memoryAtEnd, signature } = this.#fn;
     const { heap, regions } = this.#module;
     const typeIdx = this.#module.signature({ kind: "func", params: [], results: signature.results });
@@ -134,12 +134,7 @@ class FunctionLowering implements FunctionLocals {
     if (memoryAtEnd === "gives back") return heap.leavingNothing(block, this.fresh("i32"));
     const code = [block, ...this.#temporaries.flat()];
     if (memoryAtEnd === undefined) return code;
-    const results = signature.results.map((type) => {
-      const local = this.#locals.push(type) - 1;
-      return { type, read: get(local), write: set(local) };
-    });
-    const kept = [...code, ...results.map(({ write }) => write).reverse()];
-    return [...regions.collectingAtEnd(kept, this.fresh("i32"), results), ...results.map(({ read }) => read)];
+    return regions.collectingAtEnd(code, this.fresh("i32"), signature.results);
   }
 
   lower(): { locals: ValType[]; body: Instr[] } {
@@ -147,7 +142,7 @@ class FunctionLowering implements FunctionLocals {
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const code = this.#sequence(this.#fn.body, signature.results);
-    const body = this.#hasEnd ? this.#givingBack(code) : code;
+    const body = this.#hasEnd ? this.#withEnd(code) : code;
     // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
     const nulls =
       types.encoding.nil === 0n

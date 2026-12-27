@@ -300,13 +300,30 @@ export class MemoryRegions {
     return [get(start), this.#leaveAll(), ...collect, ...this.#free.clear()];
   }
   /**
-   * (#10017) The `code` of a recursive function, which leaves its results in the variables `results`. When the call has
-   * allocated enough, all of that is collected. The local `start` is for its beginning.
+   * (#10017) The `code` of a recursive function with results of these types. When it has allocated enough, all of that is
+   * collected. The local `start` is for its beginning. The rest is in a helper, because each local makes the stack of a
+   * recursive function run out earlier.
    */
-  collectingAtEnd(code: readonly Instr[], start: number, results: readonly CollectedVariable[]): Instr[] {
+  collectingAtEnd(code: readonly Instr[], start: number, types: readonly ValType[]): Instr[] {
+    return [this.#allocator.top, set(start), ...code, get(start), this.#endOfRecursion(types)];
+  }
+  /** `[results, start] -> [results]` */
+  #endOfRecursion(types: readonly ValType[]): Instr {
+    const results = types.map((type, index) => ({ type, read: get(index), write: set(index) }));
     const references = results.filter(({ type }) => this.#types.isReference(type));
-    const collect = this.#collector.atEnd(start, references, (code) => this.#endingAll(start, code));
-    return [this.#allocator.top, set(start), ...code, ...collect];
+    const [start, allocated] = [types.length, types.length + 1];
+    const kinds = types.map(
+      (type) => (this.#types.isReference(type) ? "reference_" : "") + this.#types.carrier(type).kind,
+    );
+    const carriers = types.map((type) => this.#types.carrier(type));
+    const body = (): Instr[] => [
+      ...this.#collector.isDueAtEnd(start, allocated),
+      when(this.#endingAll(start, this.#collector.atEnd(start, references))),
+      ...results.map(({ read }) => read),
+    ];
+    return call(
+      this.#sink.helper(["__end_of_recursion", ...kinds].join("_"), [...carriers, I32], carriers, [I32], body),
+    );
   }
   /**
    * `[patience] -> [limit, patience]`: the loop tries a region sooner than before. A collection comes in the place of one

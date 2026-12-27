@@ -38,10 +38,10 @@ import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
+import { recursiveFunctions } from "./recursive-functions.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { jobEnd } from "./shared-job.js";
 import { StaticImage } from "./static-image.js";
-import { recursiveFunctions } from "./recursive-functions.js";
 import { tidyFunctions } from "./tidy-functions.js";
 import { TypeTests } from "./type-tests.js";
 import { WeakRecords } from "./weak-records.js";
@@ -161,7 +161,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       program,
       this.types,
       // What the host calls while a function runs may keep objects behind those of the function.
-      nested ? new Set() : tidyFunctions(program, this.types, calls, free, recursive),
+      nested ? new Set() : tidyFunctions(program, this.types, calls, free),
       recursive,
     );
     this.loopFields = new LoopFields(program, this.types, calls);
