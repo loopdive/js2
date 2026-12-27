@@ -4,6 +4,7 @@
  * buffer has an empty byte array, and its [[ByteOffset]] slot holds the address of its block, which is never 0. So a view
  * with an element is on such a buffer where its byte array is empty ({@link inSharedMemory}).
  */
+import { THREAD_HOST_CONTRACT } from "../../../shared/contracts/thread-host.js";
 import type { SharedBytesFunction } from "../../../shared/contracts/shared-bytes.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -348,4 +349,6 @@ export const SHARED_MEMORY_BODIES: Readonly<
     locals: [],
     body: [get(0), { op: "i32.trunc_sat_f64_u" }, get(1), call(d.host.sleep)],
   }),
+  // The finished program calls its import here (`connectSharedBytes`).
+  [THREAD_HOST_CONTRACT]: () => ({ locals: [], body: [{ op: "unreachable" }] }),
 };

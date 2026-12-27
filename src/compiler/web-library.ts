@@ -31,16 +31,16 @@ const VALUES = part("values", WEB_VALUES, [], []);
 const UTF8 = part("utf8", WEB_UTF8, [], []);
 const URLS = part("urls", WEB_URLS, ["URL", "URLSearchParams"], [VALUES, UTF8]);
 const HEADERS = part("headers", WEB_HEADERS, ["Headers"], [VALUES]);
-const EXCEPTION = part("exception", WEB_EXCEPTION, ["DOMException"], [VALUES]);
-const BASE64 = part("base64", WEB_BASE64, ["btoa", "atob"], [EXCEPTION]);
-const CLONE = part("clone", WEB_CLONE, ["structuredClone"], [EXCEPTION]);
+export const EXCEPTION_LIBRARY = part("exception", WEB_EXCEPTION, ["DOMException"], [VALUES]);
+const BASE64 = part("base64", WEB_BASE64, ["btoa", "atob"], [EXCEPTION_LIBRARY]);
+const CLONE = part("clone", WEB_CLONE, ["structuredClone"], [EXCEPTION_LIBRARY]);
 const EVENTS = part(
   "events",
   WEB_EVENTS,
   ["Event", "CustomEvent", "EventTarget"],
   [VALUES, MICROTASK_LIBRARY, PERFORMANCE_LIBRARY],
 );
-const ABORT = part("abort", WEB_ABORT, ["AbortController", "AbortSignal"], [EXCEPTION, EVENTS, TIMER_LIBRARY]);
+const ABORT = part("abort", WEB_ABORT, ["AbortController", "AbortSignal"], [EXCEPTION_LIBRARY, EVENTS, TIMER_LIBRARY]);
 const STREAM_QUEUE = part("stream-queue", WEB_STREAM_QUEUE, [], []);
 const STREAMS = part(
   "streams",
@@ -63,7 +63,7 @@ export const CRYPTO_LIBRARY = part(
   "crypto",
   WEB_CRYPTO,
   ["crypto", "Crypto", "CryptoKey", "SubtleCrypto"],
-  [EXCEPTION],
+  [EXCEPTION_LIBRARY],
 );
 
 /** A part after those it uses. */
@@ -72,7 +72,7 @@ export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
   UTF8,
   URLS,
   HEADERS,
-  EXCEPTION,
+  EXCEPTION_LIBRARY,
   BASE64,
   CLONE,
   EVENTS,

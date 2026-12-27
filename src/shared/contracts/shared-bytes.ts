@@ -25,6 +25,8 @@ interface Signature {
 export const SHARED_BYTES = {
   /** `(byteLength, maxByteLength) -> block`: zeroes; 0 where there is no room. */
   allocate: { params: ["i32", "i32"], results: ["i32"] },
+  /** `(block)`: nobody uses it any more, so a later one may lie there. */
+  release: { params: ["i32"], results: [] },
   /** `(block) -> byteLength`, which another program may just have changed. */
   byteLength: { params: ["i32"], results: ["i32"] },
   maxByteLength: { params: ["i32"], results: ["i32"] },
@@ -49,6 +51,10 @@ export const SHARED_BYTES = {
   isWoken: { params: ["i32"], results: ["i32"] },
   /** `(waiter) -> woken`: takes it out of the list if it still is there, and forgets it. */
   leave: { params: ["i32"], results: ["i32"] },
+  /** `(thread)`: this instance is that of the thread with that record, a block of zeroes. Before any other call. */
+  begin: { params: ["i32"], results: [] },
+  /** `(thread)`: takes its waiters out of the list. The thread stops at its next call of a function that changes a list. */
+  stop: { params: ["i32"], results: [] },
   /** `() -> mail`: a number that changes whenever one of the waiters of this instance is woken. */
   mail: { params: [], results: ["i32"] },
   /** `(mail, milliseconds)`: sleeps until there is other mail, or for that time at most. */

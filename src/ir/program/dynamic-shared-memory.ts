@@ -5,6 +5,7 @@
  * nobody came between. All waiters of all programs are in one list there. A promise's waiter is in the program's own list
  * too (`dynamic-waiter-list.ts`), and is looked at while the program has nothing to run.
  */
+import { THREAD_HOST_CONTRACT } from "../../shared/contracts/thread-host.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { agentHead } from "./dynamic-agent-head.js";
 import { carriedText, type AtomicContent } from "./dynamic-atomic-content.js";
@@ -251,5 +252,16 @@ export function sharedBufferNamed(b: ObjectStaticBuilders, instr: Call): IrInstr
   return [
     ...b.toNumber(instr, instr.args[0]!, name),
     realmCall("js.object.shared-buffer-named", [name], instr.result!),
+  ];
+}
+
+/** `__js2wasm_ask_threads(question, thread, value)`: the Number that the host of the threads answers (`thread-host.ts`). */
+export function askThreads(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [question, thread, value, answer] = Array.from({ length: 4 }, b.fresh);
+  const numbers = [question!, thread!, value!];
+  return [
+    ...numbers.flatMap((number, index) => b.toNumber(instr, instr.args[index]!, number)),
+    realmCall(THREAD_HOST_CONTRACT, numbers, answer!),
+    b.intrinsic(instr, "js.number.box", [answer!], instr.result!),
   ];
 }

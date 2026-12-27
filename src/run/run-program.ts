@@ -5,6 +5,7 @@
  */
 import type { LibraryImage } from "../compiler/library-image.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
+import { threadedSource, withPrograms } from "../compiler/worker-programs.js";
 import type { CompileResult } from "../index.js";
 import type { BuildPreference } from "../shared/contracts/build-preference.js";
 import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
@@ -17,6 +18,7 @@ import {
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { type ProgramFiles, readProgramFiles } from "./program-files.js";
+import { threadsOf } from "./thread-cluster.js";
 
 /** What to build, as plain data. */
 export interface BuildRequest {
@@ -64,6 +66,7 @@ const UNSUPPORTED = "js2: not supported yet: ";
 export function compileProgram(
   files: ProgramFiles,
   { module, libraries, images, prefer }: Omit<RunRequest, "file">,
+  { asksHost = false } = {},
 ): Promise<CompileResult> {
   const options: Test262CompileOptions = {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -74,6 +77,7 @@ export function compileProgram(
     enforceJsEarlyErrors: true,
     deferTopLevelInit: true,
     exceptionKindExport: true,
+    hostServices: asksHost,
     emitWat: false,
     moduleGoal: module,
     inferModuleStrictArguments: module,
@@ -123,16 +127,40 @@ function uncaught(error: unknown, program: BuiltProgram, exports: Exports): stri
   return text.includes(kind) ? `Uncaught ${text}` : `Uncaught ${kind}: ${text}`;
 }
 
-export async function buildProgram(request: RunRequest): Promise<Build> {
-  const result = await compileProgram(readProgramFiles(request.file), request);
+export const buildProgram = (request: RunRequest): Promise<Build> =>
+  buildFiles(readProgramFiles(request.file), request);
+
+/** Builds the program of `files` with those that it starts on other threads. */
+async function buildFiles(files: ProgramFiles, request: RunRequest): Promise<Build> {
+  const threaded = threadedSource(files.linked);
+  const programs: Uint8Array[] = [];
+  for (const text of threaded?.texts ?? []) {
+    const build = await buildFiles(loneScript(text), { ...request, module: false });
+    if ("failure" in build) return build;
+    programs.push(build.binary);
+  }
+  const result = threaded
+    ? await compileProgram(
+        { ...files, linked: threaded.files },
+        { ...request, libraries: [...request.libraries, threaded.library] },
+        { asksHost: true },
+      )
+    : await compileProgram(files, request);
   const failure = compileFailure(result);
   if (failure !== undefined) return { failure };
   return {
-    binary: result.binary,
+    binary: threaded ? withPrograms(result.binary, programs) : result.binary,
     abortSites: (requiredPreparedAbortSites(result) ?? []).map(({ detail }) => ({ detail })),
     abortBodies: (requiredPreparedAbortBodies(result) ?? []).map(({ name, detail }) => ({ name, detail })),
   };
 }
+
+const loneScript = (text: string): ProgramFiles => ({
+  entry: "./worker.js",
+  linked: { "./worker.js": text },
+  importable: {},
+  linksModules: false,
+});
 
 /** Runs the program and answers the exit code. `build` may leave the compiling to another process. */
 export async function runProgram(
@@ -148,7 +176,8 @@ export async function runProgram(
   }
   const module = new WebAssembly.Module(program.binary as BufferSource);
   const compiled = performance.now();
-  const { exports } = new WebAssembly.Instance(module, {});
+  const threads = threadsOf(module);
+  const { exports } = new WebAssembly.Instance(module, threads?.imports ?? {});
   let exitCode = 0;
   const step = (name: string): void => {
     try {
@@ -161,6 +190,7 @@ export async function runProgram(
   step("__module_init");
   step("__drain_microtasks");
   out(printedText(exports));
+  threads?.end(exitCode);
   if (request.times) {
     const [compiling, running] = [compiled - start, performance.now() - compiled].map((ms) => ms.toFixed(1));
     err(`js2: compiled in ${compiling} ms, ran in ${running} ms\n`);

@@ -17,7 +17,7 @@ import { AGENT_NOW, AGENT_REST, AGENT_WAIT } from "../../shared/contracts/host-t
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import { HEAD, agentHead } from "./dynamic-agent-head.js";
-import { drainSharedJobs, leaving, sharedBufferName, sharedBufferNamed } from "./dynamic-shared-memory.js";
+import { drainSharedJobs, leaving, sharedBufferName, sharedBufferNamed, askThreads } from "./dynamic-shared-memory.js";
 import {
   earliestDeadline,
   headAndNow,
@@ -287,6 +287,7 @@ export const AGENT_ENTRY_ALGORITHMS: readonly EntryAlgorithm[] = [
   [AGENT_ENTRIES.cannotBlock, agentCannotBlock],
   [AGENT_ENTRIES.sharedBufferName, sharedBufferName],
   [AGENT_ENTRIES.sharedBufferNamed, sharedBufferNamed],
+  [AGENT_ENTRIES.askThreads, askThreads],
 ];
 
 /**

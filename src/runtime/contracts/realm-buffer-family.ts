@@ -4,6 +4,7 @@
  * the catalog (`native-realm-catalog.ts`), the IR and the backend share. Semantic data only.
  */
 
+import { THREAD_HOST_CONTRACT } from "../../shared/contracts/thread-host.js";
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 
 /** The buffers, `ArrayBuffer` and `DataView`. */
@@ -292,6 +293,7 @@ export const SHARED_MEMORY_CONTRACTS = Object.freeze([
   "js.object.shared-waiter-leave",
   "js.object.shared-mail",
   "js.object.shared-mail-wait",
+  THREAD_HOST_CONTRACT,
 ] as const);
 export type SharedMemoryContract = (typeof SHARED_MEMORY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([

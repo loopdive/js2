@@ -326,6 +326,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.shared-waiter-leave": declaration("js.object.shared-waiter-leave", [FLAGS], [BOOLEAN]),
   "js.object.shared-mail": declaration("js.object.shared-mail", [], [FLAGS]),
   "js.object.shared-mail-wait": declaration("js.object.shared-mail-wait", [FLAGS, FLAGS], []),
+  // (#10123) A question to the host of the threads (`thread-host.ts`).
+  "js.object.ask-threads": declaration("js.object.ask-threads", [FLAGS, FLAGS, FLAGS], [FLAGS]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (negative for none), the next live index at or after one (-1
   // at the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry where the

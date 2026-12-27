@@ -4,6 +4,7 @@
  * each address (§25.4.1); a waiter here names its own. A free record is in a second list, through `next`.
  */
 import type { SharedBytesFunction } from "../../../shared/contracts/shared-bytes.js";
+import { THREAD_PLACES, THREAD_RECORD_SIZE } from "../../../shared/contracts/thread-host.js";
 import { get, i32, I32, op, set, when } from "../../../wasm/model/instruction-builders.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import {
@@ -17,6 +18,7 @@ import {
   load,
   type Place,
   store,
+  THREAD,
   WORD,
 } from "./shared-words.js";
 
@@ -60,18 +62,19 @@ const nanoseconds = (milliseconds: Instr[]): Instr[] => [
   op("i64.trunc_sat_f64_s"),
 ];
 
-/** The word that the waiters of this instance are woken through, which the first who asks for it takes. */
-const MAILBOX: { readonly get: Instr; readonly set: Instr } = {
-  get: { op: "global.get", index: 0 },
-  set: { op: "global.set", index: 0 },
-};
-/** `fresh` is a local for it. */
+/** Gives the thread a record where its host has not; `fresh` is a local for it. */
 const openMailbox = (fresh: number): Instr[] => [
-  MAILBOX.get,
+  THREAD.get,
   op("i32.eqz"),
-  when([...guarded(allocateWords([i32(8)], fresh)), ...orStop(fresh), get(fresh), MAILBOX.set]),
+  when([...guarded(allocateWords([i32(THREAD_RECORD_SIZE)], fresh)), ...orStop(fresh), get(fresh), THREAD.set]),
 ];
-const mailbox: Place = { base: [MAILBOX.get], offset: 0 };
+const mailbox: Place = { base: [THREAD.get], offset: THREAD_PLACES.mail };
+
+/** Puts the record in `waiter`, which is not in the list, to the free ones. */
+const forget = (waiter: number): Instr[] => [
+  ...setLink(waiter, "next", load(at(WORD.free))),
+  ...store(at(WORD.free), [get(waiter)]),
+];
 
 /** `own` calls another function of the module. */
 export function listBodies(own: (name: SharedBytesFunction) => Instr) {
@@ -97,7 +100,7 @@ export function listBodies(own: (name: SharedBytesFunction) => Instr) {
               ...setLink(waiter, "next", [i32(0)]),
               ...setLink(waiter, "previous", [get(last)]),
               ...setLink(waiter, "address", [get(address)]),
-              ...setLink(waiter, "mailbox", [MAILBOX.get]),
+              ...setLink(waiter, "mailbox", [THREAD.get]),
               ...setLink(waiter, "woken", [i32(0)]),
               get(last),
               when(setLink(last, "next", [get(waiter)]), store(at(WORD.first), [get(waiter)])),
@@ -151,14 +154,31 @@ export function listBodies(own: (name: SharedBytesFunction) => Instr) {
           get(woken),
           op("i32.eqz"),
           when(unlink(waiter, next, previous)),
-          ...setLink(waiter, "next", load(at(WORD.free))),
-          ...store(at(WORD.free), [get(waiter)]),
+          ...forget(waiter),
         ]),
         get(woken),
       ],
     };
   };
+  const stop = (): Body => {
+    const [thread, waiter, following, next, previous] = [0, 1, 2, 3, 4];
+    return {
+      locals: Array<typeof I32>(4).fill(I32),
+      body: guarded([
+        ...store(field(thread, THREAD_PLACES.stopped), [i32(1)]),
+        ...assign(waiter, load(at(WORD.first))),
+        whileSet(waiter, [
+          ...assign(following, link(waiter, "next")),
+          ...[...link(waiter, "mailbox"), get(thread), op("i32.eq")],
+          when([...unlink(waiter, next, previous), ...forget(waiter)]),
+          ...assign(waiter, [get(following)]),
+        ]),
+      ]),
+    };
+  };
   return {
+    begin: { body: [get(0), THREAD.set] },
+    stop: stop(),
     enlist: enlist(),
     notify: notify(),
     leave: leave(),

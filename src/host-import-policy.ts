@@ -2,6 +2,7 @@
 
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
 import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts/shared-bytes.js";
+import { THREAD_HOST_IMPORT } from "./shared/contracts/thread-host.js";
 import { JS_STRING_COPIES, JS_STRING_MODULE } from "./shared/contracts/text-copy-abi.js";
 import type { ImportDescriptor, ImportIntent } from "./index.js";
 import type { WasmModule } from "./ir/types.js";
@@ -405,7 +406,7 @@ function classifyNonEnvImport(module: string, name: string, linkedNamespaces: Re
   if (module === "wasi_snapshot_preview1" || module.startsWith("node:")) {
     return policy("platform-capability", module, 4398, false, "declared platform/provider ABI");
   }
-  if (module === SHARED_BYTES_IMPORT)
+  if (module === SHARED_BYTES_IMPORT || module === THREAD_HOST_IMPORT)
     return policy(
       "platform-capability",
       SHARED_BYTES_CAPABILITY,

@@ -4,7 +4,19 @@ import type { SharedBytesFunction } from "../../../shared/contracts/shared-bytes
 import { get, i32, I32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
 import type { AtomicOp, Instr, ValType } from "../../../wasm/model/instructions.js";
 import { listBodies } from "./waiter-list.js";
-import { allocateWords, atomic, type Body, guarded, HEADER, type Place } from "./shared-words.js";
+import {
+  allocateWords,
+  assign,
+  atomic,
+  type Body,
+  field,
+  guarded,
+  HEADER,
+  load,
+  type Place,
+  store,
+  WORD,
+} from "./shared-words.js";
 
 /** How the elements of each size are read, written and exchanged. */
 const ELEMENTS: readonly (readonly [size: number, load: AtomicOp, store: AtomicOp, exchange: AtomicOp])[] = [
@@ -36,18 +48,43 @@ function bySize(which: 1 | 2 | 3, operands: readonly number[], result?: ValType)
 const lengthOf: Place = { base: [get(0)], offset: -HEADER.size + HEADER.byteLength };
 const maximumOf: Place = { base: [get(0)], offset: -HEADER.size + HEADER.maxByteLength };
 
+const withHeader = (length: Instr[]): Instr[] => [...length, i32(HEADER.size), op("i32.add")];
+/** The word of the released blocks with room for 2 ** `power`. */
+const releasedOf = (power: Instr[]): Place => ({ base: [...power, i32(2), op("i32.shl")], offset: WORD.released });
+const LAST_BIT = 31;
+
 const BLOCKS = {
   allocate: {
-    locals: [I32],
+    locals: [I32, I32],
     body: [
-      ...guarded(allocateWords([get(1), i32(HEADER.size), op("i32.add")], 2)),
+      // The first power of 2 that is not less than the size.
+      ...assign(3, [i32(LAST_BIT + 1), ...withHeader([get(1)]), i32(1), op("i32.sub"), op("i32.clz"), op("i32.sub")]),
+      ...guarded([
+        // Of a size without such a power no block has room.
+        ...assign(2, [get(3), i32(LAST_BIT), op("i32.gt_u"), when([i32(0)], load(releasedOf([get(3)])), I32)]),
+        get(2),
+        when(store(releasedOf([get(3)]), load(field(2, 0))), [
+          ...assign(3, [i32(0)]),
+          ...allocateWords(withHeader([get(1)]), 2),
+        ]),
+      ]),
       get(2),
       op("i32.eqz"),
       when([i32(0), op("return")]),
+      get(3),
+      when([get(2), i32(0), ...withHeader([get(1)]), op("memory.fill")]),
       ...[get(2), i32(HEADER.size), op("i32.add"), set(2)],
       ...atomic("i32.atomic.store", { base: [get(2)], offset: lengthOf.offset }, [get(0)]),
       ...atomic("i32.atomic.store", { base: [get(2)], offset: maximumOf.offset }, [get(1)]),
       get(2),
+    ],
+  },
+  release: {
+    locals: [I32, I32],
+    body: [
+      ...assign(1, [get(0), i32(HEADER.size), op("i32.sub")]),
+      ...assign(2, [i32(LAST_BIT), ...withHeader(load(maximumOf)), op("i32.clz"), op("i32.sub")]),
+      ...guarded([...store(field(1, 0), load(releasedOf([get(2)]))), ...store(releasedOf([get(2)]), [get(1)])]),
     ],
   },
   byteLength: { body: atomic("i32.atomic.load", lengthOf) },

@@ -12,9 +12,13 @@ import { nullConst, numberConst } from "./dynamic-value-types.js";
  */
 export const HEAD = Object.freeze({ next: 0, now: 1, scheduler: 2, rejection: 3 } as const);
 
-/** Whether the head holds the rejected promises. */
-export const holdsRejections = ({ isCommand, yieldsToHost }: ObjectStaticBuilders["program"]["objects"]): boolean =>
-  isCommand === true || yieldsToHost === true;
+/** Whether the head holds the rejected promises. (#10123) One that nobody handles ends a program on a thread of its own. */
+export const holdsRejections = ({
+  isCommand,
+  yieldsToHost,
+  sharesBytes,
+}: ObjectStaticBuilders["program"]["objects"]): boolean =>
+  isCommand === true || yieldsToHost === true || sharesBytes === true;
 
 /** The agent's head into `head`; it has the last elements only in a program that needs them. */
 export function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {

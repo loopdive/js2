@@ -3501,6 +3501,14 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/cloneable.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/crypto.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8389,6 +8397,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/thread-host.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/runtime/platform/embedder/host-services.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -9530,6 +9543,14 @@
     },
     {
       "path": "src/run/program-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/run-program.ts; the module graph it reads is the frontend's."
+    },
+    {
+      "path": "src/run/thread-cluster.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

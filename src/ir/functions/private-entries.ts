@@ -54,6 +54,10 @@ const hostEntry =
   ({ arguments: args }, builder, operand) =>
     builder.emitCall(irRuntimeFuncRef(name), [firstOperand(args, builder, operand)], irDynamic())!;
 
+/** (#10123) The question for the host of the threads: three numbers (`dynamic-shared-memory.ts`). */
+const askThreads: Entry = ({ arguments: args }, builder, operand) =>
+  builder.emitCall(irRuntimeFuncRef(AGENT_ENTRIES.askThreads), args.map(operand), irDynamic())!;
+
 /** (#8987) An internal slot of the first argument, which the second, a literal, names (`dynamic-internal-slots.ts`). */
 const internalSlot =
   (entry: typeof HAS_SLOT_ENTRY | typeof SLOT_ENTRY): Entry =>
@@ -86,6 +90,7 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   ...[...Object.values(AGENT_ENTRIES), TRACK_REJECTIONS_ENTRY, ASYNC_CONTEXT_ENTRY, EMULATES_UNDEFINED_ENTRY].map(
     (name) => [name, hostEntry(name)] as const,
   ),
+  [AGENT_ENTRIES.askThreads, askThreads],
 ]);
 
 /**
