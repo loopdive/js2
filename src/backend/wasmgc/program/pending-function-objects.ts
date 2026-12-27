@@ -9,7 +9,7 @@
  * the next read. The pass comes after every pass that knows an initializer by its body or a bag by its read.
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -30,7 +30,7 @@ import {
 import { projectionRewriter } from "./closed-projection.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { freeName } from "./function-names.js";
-import { rowsOf, seek, codeRows } from "../../../wasm/physical/code-columns.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 
 const READS = seek(["record.get"]);
 
@@ -105,12 +105,7 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
   const closures = subtypesOf(table, canonicalTypes(mod.types, new Map(), { id: 0 }), closureRoot);
   const isBagRead = (op: NeutralInstr) =>
     op.op === "record.get" && op.field === CLOSURE_BAG_FIELD_IDX && closures.has(op.type) && !builtinTypes.has(op.type);
-  const readsBag = (body: NeutralInstr[]) =>
-    rowsOf(body, READS).some((row) => {
-      const { operand, detail } = codeRows();
-      const type = operand[row]!;
-      return detail[row] === CLOSURE_BAG_FIELD_IDX && closures.has(type) && !builtinTypes.has(type);
-    });
+  const readsBag = (body: NeutralInstr[]) => rowsOf(body, READS).some((row) => isBagRead(siteAt(row).op));
   const replaced = new Set(initializers);
   for (const [index, fn] of mod.functions.entries()) {
     if (replaced.has(index)) continue;

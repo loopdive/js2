@@ -5,7 +5,7 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { contains, mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+import { mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -77,10 +77,11 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
   const extra: WasmFunction<NeutralInstr>[] = [];
   const writes = seek([], mod, { calls: [setter] });
   const functions = mod.functions.map((fn, index) => {
-    if (index === setter || !contains(fn.body, writes)) return fn;
+    const rows = index === setter ? [] : rowsOf(fn.body, writes);
+    if (!rows.length) return fn;
     const literalOf = literalOperands(fn);
     const sites = new Map<NeutralInstr[], Map<number, number>>();
-    for (const row of rowsOf(fn.body, writes)) {
+    for (const row of rows) {
       const { ops, i, op } = siteAt(row);
       if (!matches(op, setter)) continue;
       const literal = literalOf(keyOf(ops, i));

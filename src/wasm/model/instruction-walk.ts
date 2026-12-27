@@ -149,7 +149,7 @@ export function withBody<F extends { body: AnyInstr[] }>(fn: F, next: F["body"])
 }
 
 /** Whether instructions of this kind hold nested lists. Most do not, and a pass asks for each of them. */
-function nests({ op }: AnyInstr): boolean {
+export function nests({ op }: AnyInstr): boolean {
   switch (op) {
     case "block":
     case "loop":

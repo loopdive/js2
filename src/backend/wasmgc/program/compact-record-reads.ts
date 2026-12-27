@@ -10,7 +10,7 @@ import {
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import { walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf, contains, mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+import { contains, mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
@@ -121,9 +121,10 @@ export function compactReadPositions(
   const matches = directCallMatcher(mod);
   const initializing = seek([], mod, { calls: d.initializers });
   for (const fn of mod.functions) {
-    if (!contains(fn.body, initializing)) continue;
+    const rows = rowsOf(fn.body, initializing);
+    if (!rows.length) continue;
     const literalOf = literalOperands(fn);
-    for (const row of rowsOf(fn.body, initializing)) {
+    for (const row of rows) {
       const { ops, i, op } = siteAt(row);
       const mode = d.initializers.find((target) => matches(op, target));
       if (mode === undefined) continue;
@@ -138,12 +139,12 @@ export function compactReadPositions(
           .every((arg) => arg.op === "local.get" || arg.op === "global.get" || arg.op === "object.null")
       )
         continue;
-      const keys: number[] = [];
-      for (let position = 0; position < width; position++) {
-        const key = literalOf(ops[first + position]);
-        if (key === undefined || !literalPropertyKey(mod.globals[key], d.hashedString)) continue;
-        keys.push(key);
-      }
+      const keys = ops.slice(first, first + width).map(literalOf);
+      // One unknown key leaves the positions of the others without evidence.
+      if (
+        !keys.every((key): key is number => key !== undefined && literalPropertyKey(mod.globals[key], d.hashedString))
+      )
+        continue;
       const evidence = layouts.some((layout) => keys.every((key, position) => layout[position] === key))
         ? confirmed
         : initializers;

@@ -10,7 +10,6 @@
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { replaceTailCalls, type TailCall as TailCallOf } from "../../../wasm/model/tail-calls.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";

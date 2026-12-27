@@ -3,7 +3,6 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardedEntrySites } from "./guarded-prototype-methods.js";

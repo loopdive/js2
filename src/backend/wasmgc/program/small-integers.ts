@@ -2,7 +2,7 @@
 //
 // (#9558) A Number that is a small integer stays one: positions and code units are moved by a constant, read from a text
 // and used as an index without becoming an f64 in between. Every other value takes the code that was there before.
-import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";

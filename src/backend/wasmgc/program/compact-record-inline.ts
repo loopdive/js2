@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localSet as set, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, type LocalDef, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { callersOf, sharedIn } from "../../../wasm/physical/code-columns.js";

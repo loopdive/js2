@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { compactReadPositions } from "../src/backend/wasmgc/program/compact-record-reads.js";
+import type { RecordLayout } from "../src/backend/wasmgc/program/compact-record-storage.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import {
@@ -105,5 +107,26 @@ describe("#9923 Wasm code as columns", () => {
     body.push({ op: "return" });
     setPreparedValidation(true);
     expect(() => constantsIn(body)).toThrow("changed in place");
+  });
+
+  it("takes no position from an initializer with an unknown key", () => {
+    const [hashedString, initializer] = [7, 0];
+    const literal = { type: { kind: "anyref" }, mutable: false, init: [{ op: "record.new", type: hashedString }] };
+    const key = (index: number): NeutralInstr => ({ op: "global.get", index });
+    const value: NeutralInstr = { op: "local.get", index: 0 };
+    const positions = (...keys: NeutralInstr[]) => {
+      const body = [value, ...keys, value, value, value, n(0), call(initializer)];
+      const functions = [{ locals: [], body }];
+      const mod = { imports: [], functions, funcOrdinalToPosition: [0], globals: [literal, literal, literal] };
+      const layout = { initializers: [initializer], records: { fresh: initializer }, hashedString };
+      const reads = compactReadPositions(
+        mod as unknown as PhysicalModuleStorage<NeutralInstr>,
+        layout as unknown as RecordLayout,
+        [],
+      );
+      return [0, 1, 2].map((global) => reads.initialPosition(global));
+    };
+    expect(positions(key(0), key(1), key(2))).toEqual([0, 1, 2]);
+    expect(positions(value, key(1), key(2))).toEqual([undefined, undefined, undefined]);
   });
 });

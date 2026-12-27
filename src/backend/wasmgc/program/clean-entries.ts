@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { codeRows, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";

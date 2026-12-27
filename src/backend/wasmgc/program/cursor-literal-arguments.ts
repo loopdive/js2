@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { isLocalAccess, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { callersOf, codeRows, holdersOf, LOCAL_WRITES, rowsOf, valuesIn } from "../../../wasm/physical/code-columns.js";
+import { callersOf, holdersOf, localsWritten, valuesIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -58,11 +58,10 @@ export function cursorLiteralArguments(
       !adapter.body.slice(0, arity).every((op, i) => op.op === "local.get" && op.index === i)
     )
       continue;
-    const { operand } = codeRows();
-    const mutable = new Set(rowsOf(helper.body, LOCAL_WRITES).map((row) => operand[row]!));
+    const mutable = localsWritten(helper.body);
     const constants = new Map<number, Constant | undefined>();
     for (const [i, param] of from.params.entries()) {
-      if ((param.kind === "anyref" || param.kind === "i32") && !mutable.has(i)) constants.set(i, undefined);
+      if ((param.kind === "anyref" || param.kind === "i32") && !mutable.includes(i)) constants.set(i, undefined);
     }
     const family = { original, projected, constants, calls: 0 };
     owners.set(original, family);

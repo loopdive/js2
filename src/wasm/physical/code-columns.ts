@@ -11,7 +11,7 @@
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { claimWords, withRows } from "../../shared/contracts/word-memory.js";
-import { walkChildren } from "../model/instruction-walk.js";
+import { nests, walkChildren } from "../model/instruction-walk.js";
 import type { NeutralInstr } from "../model/neutral-instructions.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
@@ -194,39 +194,47 @@ export function forgetCode(): void {
   columns = new CodeColumns();
 }
 
-/** Per operation number, whether instructions of it have nested lists. */
-const NESTING: readonly boolean[] = (() => {
-  const nesting: boolean[] = [];
-  for (const op of ["block", "loop", "if", "try_table", "sequence.scan"] as const) nesting[opNumber(op)] = true;
-  return nesting;
-})();
-
-/** The numbers of the inner lists of the instructions that {@link describe} is at, those of the innermost last. */
-const innerLists: number[] = [];
-const noteInner = (buffer: NeutralInstr[]): void => {
-  innerLists.push(columns.listOf.get(buffer) ?? describe(buffer));
+/** The lists {@link describe} is at, the innermost last. */
+const unwritten: NeutralInstr[][] = [];
+const noteUnwritten = (buffer: NeutralInstr[]): void => {
+  if (!columns.listOf.has(buffer)) unwritten.push(buffer);
 };
+const innerLists: number[] = [];
+const noteInner = (buffer: NeutralInstr[]): void => void innerLists.push(columns.listOf.get(buffer)!);
 
-/** Writes down `buffer` and what is nested in it. The inner lists of an instruction are complete before its own is. */
-function describe(buffer: NeutralInstr[]): number {
+/** Writes down `root` and all that is nested in it, the inner lists first. It takes no JavaScript stack: code can be nested deeply. */
+function describe(root: NeutralInstr[]): number {
+  noteUnwritten(root);
+  while (unwritten.length) {
+    const depth = unwritten.length;
+    const buffer = unwritten[depth - 1]!;
+    for (let at = 0; at < buffer.length; at++) walkChildren(buffer[at]!, noteUnwritten);
+    if (unwritten.length > depth) continue;
+    unwritten.length--;
+    // Two instructions can wait for the same list.
+    if (!columns.listOf.has(buffer)) writeList(buffer);
+  }
+  return columns.listOf.get(root)!;
+}
+
+/** Writes down `buffer`, whose inner lists are complete. */
+function writeList(buffer: NeutralInstr[]): void {
   const list = columns.addList(buffer);
   const first = columns.lists.first[list]!;
-  const outer = innerLists.length;
   for (let at = 0; at < buffer.length; at++) {
-    if (!NESTING[columns.rows.op[first + at]!]) continue;
-    walkChildren(buffer[at]!, noteInner);
-    const count = innerLists.length - outer;
-    const start = columns.addNested(first + at, count);
+    const instr = buffer[at]!;
+    if (!nests(instr)) continue;
+    innerLists.length = 0;
+    walkChildren(instr, noteInner);
+    const start = columns.addNested(first + at, innerLists.length);
     const { below, nested } = columns;
-    for (let i = 0; i < count; i++) {
-      const child = innerLists[outer + i]!;
+    for (let i = 0; i < innerLists.length; i++) {
+      const child = innerLists[i]!;
       nested[start + i] = child;
       for (let word = 0; word < BELOW_WORDS; word++)
         below[list * BELOW_WORDS + word] = below[list * BELOW_WORDS + word]! | below[child * BELOW_WORDS + word]!;
     }
-    innerLists.length = outer;
   }
-  return list;
 }
 
 function nestedBuffers(instr: NeutralInstr): NeutralInstr[][] {
@@ -235,8 +243,8 @@ function nestedBuffers(instr: NeutralInstr): NeutralInstr[][] {
   return found;
 }
 
-/** With the self-checks on: what is written down is what `root` still holds. */
-function assertUnchanged(root: Code): void {
+/** With the self-checks on: what is written down is what `root` still holds, unless `alone` also in nested lists. */
+function assertUnchanged(root: Code, alone = false): void {
   const { rows, lists, listOf, nested } = columns;
   const pending = [root];
   const seen = new Set<Code>();
@@ -260,7 +268,7 @@ function assertUnchanged(root: Code): void {
         inner.some((child, i) => nested[rows.firstNested[row]! + i] !== listOf.get(child))
       )
         changed();
-      pending.push(...inner);
+      if (!alone) pending.push(...inner);
     }
   }
 }
@@ -301,6 +309,12 @@ function handlesOf(mod: PhysicalModuleStorage<unknown>, targets: Targets): Set<n
   return handles;
 }
 
+export function seek(ops: readonly OpName[]): Sought;
+export function seek(
+  ops: readonly OpName[],
+  mod: PhysicalModuleStorage<unknown>,
+  targets: { calls?: Targets; values?: Targets },
+): Sought;
 export function seek(
   ops: readonly OpName[],
   mod?: PhysicalModuleStorage<unknown>,
@@ -326,11 +340,18 @@ const mayHold = (list: number, { mask }: Sought): boolean => {
 };
 
 /** False only for code that holds nothing of what is `sought`, at any depth. */
-export const mayContain = (body: Code, sought: Sought): boolean => mayHold(listFor(body), sought);
+export function mayContain(body: Code, sought: Sought): boolean {
+  const known = columns.listOf.get(body);
+  const found = mayHold(known ?? describe(body as NeutralInstr[]), sought);
+  // After a yes the caller goes on and asks about the nested lists itself.
+  if (known !== undefined && preparedValidationEnabled()) assertUnchanged(body, found);
+  return found;
+}
 
 /**
  * The rows of `body` that are `sought`, at any depth and in the order of the code: an instruction, then what is nested
  * in it, then the next one. A list that several instructions share is looked at where the first of them is.
+ * `walkInstructionDag` can take such a list later: there an instruction claims all its lists before the first is walked.
  */
 export function rowsOf(body: Code, sought: Sought): number[] {
   return search(body, sought, false);

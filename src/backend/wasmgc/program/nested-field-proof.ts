@@ -12,7 +12,7 @@ import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { isTailCall, rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
+import { isTailCall, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { holding, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";

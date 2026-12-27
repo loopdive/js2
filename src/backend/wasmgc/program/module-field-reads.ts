@@ -141,7 +141,17 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
     if (reads || writes) functions[index] = { ...fn, body, locals };
   }
   const complete = { ...mod, globals: [...mod.globals, fields.vector], functions: [...functions, fields.bind] };
-  publishStorage?.({ vector, length, sentinel: bodies.sentinel, binder: bind });
+  publishStorage?.({
+    vector,
+    length,
+    sentinel: bodies.sentinel,
+    binder: bind,
+    object: slots.object,
+    propMap: slots.propMap,
+    propEntry: slots.propEntry,
+    hashedString: slots.hashedString,
+    fields: [...roots.values()].flatMap((root) => [...root.keys.keys()].map((key) => ({ key }))),
+  });
   return identity === undefined
     ? complete
     : specializeModuleSwitches(complete, slots, vector, length, bind, identity, affected, children);

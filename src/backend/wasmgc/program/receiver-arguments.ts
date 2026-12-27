@@ -24,6 +24,7 @@ import { asciiClassTables } from "./ascii-class-table.js";
 import {
   codeRows,
   LOCAL_WRITES,
+  localsWritten,
   rowsOf,
   seek,
   sharedIn,
@@ -176,10 +177,7 @@ function receiverPairCensus(
     if (sig?.kind !== "func" || !layoutType(sig.params[pair.view], layout)) continue;
     const unknownEntry =
       roots.has(id) ||
-      rowsOf(mod.functions[id]!.body, LOCAL_WRITES).some((row) => {
-        const local = codeRows().operand[row];
-        return local === pair.receiver || local === pair.view;
-      });
+      localsWritten(mod.functions[id]!.body).some((local) => local === pair.receiver || local === pair.view);
     entries[id] = { pair, arity: sig.params.length, layoutId: layout.receiverType, unknownEntry, incoming: [] };
   }
   for (const caller of live)
@@ -512,7 +510,7 @@ function findBridges(
       !guardedBridge(block, types)
     )
       continue;
-    if (rowsOf(fn.body, LOCAL_WRITES).some((row) => codeRows().operand[row] === 0)) continue;
+    if (localsWritten(fn.body).includes(0)) continue;
     for (const [call, op] of block.body.entries()) {
       if (call < 10) continue;
       const callee = target(op);

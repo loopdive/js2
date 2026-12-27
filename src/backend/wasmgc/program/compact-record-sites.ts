@@ -11,7 +11,7 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { constructorsPassedTo } from "./shared-constructions.js";
 import { localOrigins, resolve, type LocalOrigins, type Site } from "./local-origins.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+import { rowsOf, seek, siteAt, type Sought } from "../../../wasm/physical/code-columns.js";
 
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
 export type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -40,6 +40,8 @@ interface ConstructorReader {
   readonly source: RecordSlots;
   readonly prologue: ReturnType<typeof receiverPrologue>;
   readonly slots: NativeReceiverSlots;
+  /** The calls that write a key on an object. */
+  readonly writes: Sought;
   /** The entry of the constructor that the closure of `entry` holds in a field. */
   readonly captured: (entry: number, field: number) => number | null | undefined;
 }
@@ -112,13 +114,13 @@ function constructorParts(reader: ConstructorReader, entry: number): Constructio
 }
 
 /** The globals of the literal keys that `part` writes on the new object, `undefined` where one is not known. */
-function writtenKeys({ mod, calls, slots }: ConstructorReader, part: ConstructorPart): number[] | undefined {
+function writtenKeys({ mod, calls, slots, writes }: ConstructorReader, part: ConstructorPart): number[] | undefined {
   const fn = mod.functions[part.index]!;
   const { origin } = localOrigins(fn);
   const keys: number[] = [];
-  for (const row of rowsOf(fn.body, seek([], mod, { calls: [part.write] }))) {
+  for (const row of rowsOf(fn.body, writes)) {
     const { ops, i: at, op } = siteAt(row);
-    if (op.op !== "call") continue;
+    if (calls.target(op) !== part.write) continue;
     const object = calls.operand(ops, at, 4);
     if (object !== undefined && !part.isReceiver(origin(ops, object))) continue;
     const key = origin(ops, calls.operand(ops, at, 3));
@@ -273,6 +275,7 @@ export function specializeRecordAllocations(
   const isWorthRecords = () => mostlyRecords([...candidates.values()].flat(), sealedAllocations, entryOf);
   if (recordsOnly && sealedAllocations > 0 && !isWorthRecords()) return;
   const reader: ConstructorReader = {
+    writes: seek([], mod, { calls: [source.set, source.define] }),
     mod,
     calls,
     source,

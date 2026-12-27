@@ -1,10 +1,11 @@
 ---
 id: 9923
 title: "Final steps search the finished Wasm code in columns of numbers"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 horizon: m
 feasibility: hard
@@ -44,3 +45,20 @@ exist in all versions of the code. Each visit follows pointers through separate 
 
 Acceptance: the same bytes for the 805 programs of `scripts/prepared-byte-identity.mts` and for Acorn; the final steps on
 Acorn are measurably faster; no second traversal with the same job as an existing one.
+
+## Result
+
+Measured on 2026-12-27 against main at 69bdfd201, Node 24, a bundled compiler, one process per build, in turn:
+
+| Acorn, whole build | main | this change |
+| --- | --- | --- |
+| three processes | 22.38, 22.34, 22.30 s | 21.82, 21.75, 21.39 s |
+| highest live heap after a full collection | 230 to 273 MB | 256 MB |
+
+- Acorn and all 805 programs give the same bytes, the programs also with the self-checks on
+  (`JS2WASM_VALIDATE_PREPARED=1`), where a pass that changes code in place after it was written down is an error.
+- About 0.7 s of a build is less than the 4 s of the final steps suggest. What is left is not the search: passes make new
+  instruction objects, and every new list is written down again. Both go away once the emitter writes columns itself.
+- `rowsOf` takes a shared list where the code first reaches it, `walkInstructionDag` where an instruction first holds it.
+  The order differs only for a list that is an arm and also nested in the arm before it. `cleanEntries` lists its resets
+  in that order; they are independent of each other.

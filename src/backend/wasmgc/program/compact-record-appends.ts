@@ -18,7 +18,7 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+import { callersOf, rowsOf, seek, siteAt, type Sought } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -184,12 +184,13 @@ function appendSites(
   fn: WasmFunction<NeutralInstr>,
   d: RecordLayout,
   setter: number,
+  sought: Sought,
 ) {
   const match = directCallMatcher(mod);
   const defs = new Map<number, NeutralInstr | undefined>();
   const literalKeys = new Map<number, number | undefined>();
   const possible: (Site & { base: number })[] = [];
-  for (const row of rowsOf(fn.body, seek(["local.set", "local.tee"], mod, { calls: [setter] }))) {
+  for (const row of rowsOf(fn.body, sought)) {
     const { ops, i, op } = siteAt(row);
     if (op.op === "local.set" || op.op === "local.tee") {
       const operand = ops[i - 1];
@@ -270,12 +271,13 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<N
   const functions = [...mod.functions];
   const prologue = receiverPrologue(mod, d, types);
   const appends = callersOf(mod, [setter]);
+  const appendsAndLocals = seek(["local.set", "local.tee"], mod, { calls: [setter] });
   const predicted = mod.functions.map((fn, index) => {
     const sites: (Site & { ordinal: number; grouped: boolean })[] = [];
     if (!appends(fn.body)) return sites;
     const constructorLayout = constructorLayouts.get(index);
     const receiver = constructorLayout && prologue?.(fn)?.index;
-    for (const [origin, members] of appendSites(mod, fn, d, setter)) {
+    for (const [origin, members] of appendSites(mod, fn, d, setter, appendsAndLocals)) {
       // The selected constructor starts with an empty compact receiver when
       // allocation succeeds. Keep the live count and shape checks at each write.
       const own = origin === receiver ? constructorLayout : undefined;

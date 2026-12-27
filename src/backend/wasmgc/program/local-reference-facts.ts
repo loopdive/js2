@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { isTailCall, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import {
   ANY_OBJECT,
