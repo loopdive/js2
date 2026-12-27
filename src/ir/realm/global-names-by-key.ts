@@ -118,13 +118,19 @@ function spelledNames(sources: readonly ts.SourceFile[]): readonly string[] {
   return [...names];
 }
 
-/** (#9345) The keys of a pattern that takes an object apart: `const { Map } = globalThis`. */
+/**
+ * (#9345) The keys of a pattern that takes an object apart: `const { Map } = globalThis`, or (#10040) a member of one:
+ * `const { globalThis: { Map } } = primordials`.
+ */
 export function patternKeys(node: ts.Node): SpelledKeys | undefined {
-  if (!ts.isVariableDeclaration(node) || !ts.isObjectBindingPattern(node.name) || !node.initializer) return undefined;
+  const isMember = ts.isBindingElement(node);
+  if (!(isMember || ts.isVariableDeclaration(node)) || !ts.isObjectBindingPattern(node.name)) return undefined;
+  const object = isMember ? node.propertyName : node.initializer;
+  if (!object || ts.isComputedPropertyName(object)) return undefined;
   const keys = node.name.elements.map(({ propertyName, name }) => propertyName ?? name);
   return {
     keys: keys.flatMap((key) => (ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? [key.text] : [])),
-    objects: [node.initializer],
+    objects: [object],
   };
 }
 
@@ -158,8 +164,8 @@ const callsReturnThis = (node: ts.Expression): boolean => {
 /**
  * (#9132) Whether an expression may be the global object: one that spells it, or a name `sources` give it
  * (`var root = freeSelf || Function("return this")()`, and from there `context = context == null ? root : …`), (#9730)
- * the parameter of a function called with it, or (#9575) the call of a function declaration that returns one. A name
- * is found by its binding, or by its text where the checker resolves none.
+ * the parameter of a function called with it, (#9575) the call of a function declaration that returns one, or (#10040) a
+ * member of that name, whatever object it is of. A name is found by its binding, or by its text where the checker resolves none.
  */
 function globalObjectTest(
   checker: ts.TypeChecker,
@@ -180,7 +186,8 @@ function globalObjectTest(
         (ts.isCallExpression(node) && isNamed(makers, skipOuterExpressions(node.expression))) ||
         isNamed(holders, node) ||
         spellsGlobalObject(node) ||
-        callsReturnThis(node),
+        callsReturnThis(node) ||
+        memberKey(node)?.keys[0] === "globalThis",
     );
   const calledFunction = (call: ts.CallExpression): ts.SignatureDeclaration | undefined => {
     const callee = skipOuterExpressions(call.expression);
