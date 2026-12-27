@@ -44,7 +44,7 @@ export class Scope {
   }
 
   private isLocal(name: string): boolean {
-    return typeof this.running === "object" && this.running.callee.locals.has(name);
+    return typeof this.running === "object" && this.running.callee.facts.locals.has(name);
   }
 
   /** The name of a function or class that is defined here, as Python reports it. */

@@ -274,18 +274,29 @@ class StatementParser extends ExpressionParser {
     };
   }
 
-  /** A method's first parameter, which has no annotation. */
+  /** A method's first parameter, which mostly has no annotation. */
   private instance(className: string): Parameter {
     const { position } = this.token;
     const name = this.name();
     const type: Annotation = { kind: "name", name: className, position };
+    if (this.accept(":")) return { name, annotation: this.annotation(), standard: undefined, position };
     if (!this.at(",") && !this.at(")")) refuse(`the parameter '${name}' stands for the instance alone`, { position });
     return { name, annotation: { kind: "quoted", type, position }, standard: undefined, position };
   }
 
   private classDefinition(at: Node): ClassDefinition {
     const name = this.name();
-    const bases = this.accept("(") ? this.listUntil(")", () => this.expression()) : [];
+    let metaclass: Expression | undefined;
+    const bases = !this.accept("(")
+      ? []
+      : this.listUntil(")", () => {
+          const base = this.expression();
+          if (!this.accept("=")) return [base];
+          if (base.kind !== "name" || base.name !== "metaclass")
+            refuse("only the keyword 'metaclass' is supported here", base);
+          metaclass = this.expression();
+          return [];
+        }).flat();
     const body = this.block(() => {
       const { position } = this.token;
       return this.accept("def") ? this.definition({ position }, name) : this.statement();
@@ -296,7 +307,7 @@ class StatementParser extends ExpressionParser {
         : [],
     );
     const methods = body.filter((statement): statement is FunctionDefinition => statement.kind === "function");
-    return { kind: "class", name, bases, fields, methods, body, ...at };
+    return { kind: "class", name, bases, ...(metaclass && { metaclass }), fields, methods, body, ...at };
   }
 
   protected override annotation(): Annotation {

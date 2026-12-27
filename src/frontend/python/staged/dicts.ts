@@ -8,8 +8,16 @@ import type { Evaluator } from "./evaluator.js";
 import { reprOf } from "./text.js";
 import { DictObject, str, typeName, type Value } from "./values.js";
 
-/** The name of a key among the cells of a dict: equal keys have the same. */
+/** In front of the names that are no texts of the program. */
+const MARK = "\0";
+
+/** The name of a key among the cells of a dict: equal keys have the same. That of a text is the text, as for attributes. */
 export function keyName(key: Value, at: Node): string {
+  if (key.kind === "str" && !key.value.startsWith(MARK)) return key.value;
+  return MARK + markedName(key, at);
+}
+
+function markedName(key: Value, at: Node): string {
   switch (key.kind) {
     case "int":
     case "float":
@@ -53,13 +61,22 @@ function identityOf(object: object): string {
 /** `dict[key] = value`: an equal key that is there already stays. With `heap` for a dict that others can hold. */
 export function enter(dict: DictObject, key: Value, value: Value, at: Node, heap?: Heap): void {
   const name = keyName(key, at);
-  if (!dict.cells.has(name)) dict.keys.set(name, key);
+  if (name.startsWith(MARK) && !dict.cells.has(name)) dict.keys.set(name, key);
   if (heap) heap.set(dict.cells, name, value);
   else dict.cells.set(name, value);
 }
 
 export const missingKey = (run: Evaluator, key: Value, at: Node): never =>
   run.raiseText("KeyError", reprOf(run, key, at), at, { args: [key] });
+
+/** Enter everything that `dict()` and `dict.update()` can take: another dict or pairs. */
+export function enterAll(run: Evaluator, dict: DictObject, values: Value, at: Node): void {
+  const entries =
+    values.kind === "dict"
+      ? entriesOf(values)
+      : run.iterate(values, at).map((entry) => run.iterate(entry, at) as unknown as readonly [Value, Value]);
+  for (const [key, value] of entries) enter(dict, key, value, at, run.heap);
+}
 
 /** A dict that nothing else can hold yet. */
 export function dictOf(entries: Iterable<readonly [string, Value]>): DictObject {
@@ -68,7 +85,9 @@ export function dictOf(entries: Iterable<readonly [string, Value]>): DictObject 
   return dict;
 }
 
-export const keysOf = ({ cells, keys }: DictObject): readonly Value[] => [...cells.keys()].map((key) => keys.get(key)!);
+const keyWith = ({ keys }: DictObject, name: string): Value => keys.get(name) ?? str(name);
 
-export const entriesOf = ({ cells, keys }: DictObject): readonly (readonly [Value, Value])[] =>
-  [...cells].map(([key, value]) => [keys.get(key)!, value]);
+export const keysOf = (dict: DictObject): readonly Value[] => [...dict.cells.keys()].map((name) => keyWith(dict, name));
+
+export const entriesOf = (dict: DictObject): readonly (readonly [Value, Value])[] =>
+  [...dict.cells].map(([name, value]) => [keyWith(dict, name), value]);

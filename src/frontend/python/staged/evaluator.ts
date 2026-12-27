@@ -12,6 +12,7 @@ import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
 import { keysOf } from "./dicts.js";
 import { iteratorOf, valuesOf } from "./iteration.js";
+import { hasClass, objectClass, typeClass } from "./objects.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
@@ -45,11 +46,15 @@ export interface LoopMemory {
 export class Evaluator {
   readonly heap = new Heap();
   readonly residual = new Residual();
+  readonly object = objectClass(this);
+  readonly type = typeClass(this);
   /** The library's, once the program has loaded it. */
   memory: LoopMemory | undefined;
   /** The exceptions whose handlers run, the innermost last. */
   readonly handled: Raised[] = [];
   private depth = 0;
+  /** Whether the code that runs belongs to a library. */
+  isInLibrary = false;
 
   constructor(
     readonly builtins: ReadonlyMap<string, Value>,
@@ -94,13 +99,19 @@ export class Evaluator {
   }
 
   construct(type: ClassObject, args: Arguments, at: Node): Value {
-    const made = new Instance(type);
+    const maker = type.find("__new__");
+    const made = maker
+      ? this.call(maker, { ...args, values: [type, ...args.values] }, at)
+      : type === this.object
+        ? refuse("object() is not supported", at)
+        : new Instance(type);
+    if (made.kind !== "instance" || !hasClass(made, type)) return made;
     if (isException(type)) made.cells.set("args", tuple(args.values));
     const initializer = type.find("__init__");
     if (initializer) {
       const result = this.call(initializer, { ...args, values: [made, ...args.values] }, at);
       if (result.kind !== "none") raise("TypeError", `__init__() should return None, not '${typeName(result)}'`, at);
-    } else if (args.values.length || args.keywords.size) refuse(`${type.name}() takes no arguments`, at);
+    } else if (!maker && (args.values.length || args.keywords.size)) refuse(`${type.name}() takes no arguments`, at);
     return made;
   }
 
@@ -109,7 +120,8 @@ export class Evaluator {
     return this.within(callee, at, () => {
       const running = { callee, self: args.values[0] };
       const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
-      if (callee.isGenerator) return generatorOf(this, scope, body, (node, step) => this.within(callee, node, step));
+      if (callee.facts.isGenerator)
+        return generatorOf(this, scope, body, (node, step) => this.within(callee, node, step));
       const end = runStatements(this, scope, body);
       return typeof end === "object" ? end.value : NONE;
     });
@@ -185,6 +197,8 @@ export class Evaluator {
 
   /** `run`, with messages that name a line of the program, and its file if that is another one than the caller's. */
   inFile<T>(file: FileScope, at: Node, run: () => T): T {
+    const caller = this.isInLibrary;
+    this.isInLibrary = file.isLibrary;
     try {
       return run();
     } catch (error) {
@@ -192,6 +206,8 @@ export class Evaluator {
       if (error instanceof Raised && file.isLibrary && !error.value) refuse(error.text, at);
       if (!(error instanceof PythonCompileError) || error.file) throw error;
       throw file.isLibrary ? new PythonCompileError(error.detail, at.position) : error.in(file.fileName);
+    } finally {
+      this.isInLibrary = caller;
     }
   }
 }
