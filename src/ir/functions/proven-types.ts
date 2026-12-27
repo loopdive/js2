@@ -7,7 +7,7 @@
  * follows calls from module to module. The object flow (`object-flow/known-types.ts`) follows values through properties,
  * closures and results of one file. Each answer is declared as if the source said it (`checker/declared-types.ts`), so
  * the lowering has no special case. Only functions all of whose calls are in sight count: another caller would hand over
- * a dynamic value. (#9173) So do function literals (`known-closures.ts`), whose form `shared/known-closures.ts` keeps for
+ * a dynamic value. (#9173) So do closures (`known-closures.ts`), whose form `shared/known-closures.ts` keeps for
  * the lowering of their calls.
  */
 import type { ProvenDeclaration, ProvenType } from "../../shared/proven-types.js";
@@ -104,27 +104,27 @@ export function provenTypes(
   return withTailCalls(source, types, proven, knownClosures(source, types));
 }
 
-/** `proven` and the forms of `closures`, but for the results that strict tail calls keep from having a type (#9799). */
+/** `proven` and the forms of `groups`, but for the results that strict tail calls keep from having a type (#9799). */
 function withTailCalls(
   source: ts.SourceFile,
   types: KnownTypes,
   proven: readonly ProvenDeclaration[],
-  closures: readonly KnownClosureGroup[],
+  groups: readonly KnownClosureGroup[],
 ): readonly ProvenDeclaration[] {
   const mixed = mixedTailCalls(
     [
       ...proven
         .filter(({ declaration }) => !ts.isParameter(declaration) && declaration.getSourceFile() === source)
         .map(({ declaration, type }) => ({ functions: new Set([declaration]), type })),
-      ...closures.map(({ literals, closure }) => ({ functions: literals, type: closure.result })),
+      ...groups.map(({ closures, form }) => ({ functions: closures, type: form.result })),
     ],
     types,
   );
-  const isMixed = ({ literals }: KnownClosureGroup): boolean => [...literals].some((literal) => mixed.has(literal));
+  const isMixed = ({ closures }: KnownClosureGroup): boolean => [...closures].some((closure) => mixed.has(closure));
   return [
     ...proven.filter(({ declaration }) => !mixed.has(declaration)),
-    ...closures.flatMap((group) =>
-      declaredByCalls(isMixed(group) ? { ...group, closure: { ...group.closure, result: "any" } } : group),
+    ...groups.flatMap((group) =>
+      declaredByCalls(isMixed(group) ? { ...group, form: { ...group.form, result: "any" } } : group),
     ),
   ];
 }
@@ -133,11 +133,11 @@ function withTailCalls(
  * The whole form is declared, also where it says `any`: else the checker gives a variable of several functions the type
  * of the first one's body.
  */
-function declaredByCalls({ literals, calls, closure }: KnownClosureGroup): readonly ProvenDeclaration[] {
-  [...literals, ...calls].forEach((node) => recordKnownClosure(node, closure));
-  return [...literals].flatMap((literal) => [
-    { declaration: literal, type: closure.result },
-    ...literal.parameters.map((declaration, index) => ({ declaration, type: closure.parameters[index]! })),
+function declaredByCalls({ closures, calls, form }: KnownClosureGroup): readonly ProvenDeclaration[] {
+  [...closures, ...calls].forEach((node) => recordKnownClosure(node, form));
+  return [...closures].flatMap((closure) => [
+    { declaration: closure, type: form.result },
+    ...closure.parameters.map((declaration, index) => ({ declaration, type: form.parameters[index]! })),
   ]);
 }
 
