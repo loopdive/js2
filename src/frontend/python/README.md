@@ -400,6 +400,7 @@ Where it differs from CPython:
   thousands of digits raise `NotImplementedError`.
 - Endless recursion and lists nested thousands deep end with the engine's own stack error.
 - An index beyond ±(2^53 − 1) raises `IndexError` with the text that CPython has for one beyond 2^63.
+- `print` writes nothing if the text of one of its arguments raises an exception, where CPython has written those before it.
 - Some messages are worded differently, and none ends with "Did you mean".
 - An exception that is caught leaves objects in the memory: those of the statement that it came from, and the variables of
   every function that it ends.

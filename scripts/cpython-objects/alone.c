@@ -38,7 +38,7 @@ void JS2_API(Py_DecRef)(PyObject *object) { Py_XDECREF(object); }
 static PyObject none = {.ob_refcnt = _Py_IMMORTAL_INITIAL_REFCNT};
 PyObject *JS2_API(js2_none)(void) { return &none; }
 
-/* A new object of `size` bytes. No program can go on without memory. */
+/* A new str or float of `size` bytes, without which not even an exception can be told. */
 static PyObject *
 allocated(size_t size, PyTypeObject *type)
 {
@@ -78,7 +78,7 @@ text_of(const char *characters)
     return text;
 }
 
-/* A text crosses as UTF-16. None is longer than the digits that Python writes. */
+/* A text crosses as UTF-16. The longest one is a minus with as many digits as Python writes. */
 static uint16_t units[_PY_LONG_DEFAULT_MAX_STR_DIGITS + 1];
 
 uint16_t *JS2_API(js2_units)(Py_ssize_t length) { return units; }
@@ -110,15 +110,24 @@ int PyErr_ExceptionMatches(PyObject *exception) { return failed == exception; }
 void PyErr_Clear(void) { failed = NULL; }
 int PyErr_CheckSignals(void) { return 0; }
 
-#define TEXT_OF(number) #number
-#define TOO_MANY_DIGITS(most) \
-    "Exceeds the limit (" TEXT_OF(most) " digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit"
-
-/* The one message with a number in it is about the digits that Python writes. */
+/* Every message is a text with at most one number in it, a `%d`. */
 PyObject *
 PyErr_Format(PyObject *exception, const char *format, ...)
 {
-    PyErr_SetString(exception, TOO_MANY_DIGITS(_PY_LONG_DEFAULT_MAX_STR_DIGITS));
+    static char text[160];
+    const char *place = strchr(format, '%');
+    if (place == NULL || place[1] != 'd' || strlen(format) + 10 > sizeof(text)) __builtin_trap();
+    size_t length = place - format;
+    memcpy(text, format, length);
+    va_list arguments;
+    va_start(arguments, format);
+    char digits[10];
+    int count = 0;
+    for (unsigned rest = va_arg(arguments, int); rest || !count; rest /= 10) digits[count++] = '0' + rest % 10;
+    va_end(arguments);
+    while (count) text[length++] = digits[--count];
+    strcpy(text + length, place + 2);
+    PyErr_SetString(exception, text);
     return NULL;
 }
 
@@ -126,7 +135,7 @@ PyErr_Format(PyObject *exception, const char *format, ...)
 PyObject *
 PyImport_ImportModule(const char *name)
 {
-    PyErr_SetString(PyExc_NotImplementedError, "an import is not supported in a compiled program");
+    PyErr_SetString(PyExc_NotImplementedError, UNSUPPORTED("an import"));
     return NULL;
 }
 

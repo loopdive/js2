@@ -91,13 +91,14 @@ describe("Python values without a known type", () => {
   it("takes integers of any length from a small library if the program has no other objects", async () => {
     const source = fixture("objects/integers-alone.py");
     const whole = compilePython(source, { backend: "wasmgc", objects: new ObjectLibrary(library) });
-    expect(compile(source).length).toBeLessThan(whole.length / 5);
+    expect(compile(source).length).toBeLessThan(130_000);
+    expect(whole.length).toBeGreaterThan(600_000);
     // Both have the same code for integers.
     expect((await runPython(whole)).output).toBe(fixture("objects/integers-alone.txt"));
   });
 
   it("have a smaller library than the program that uses more of it", () => {
-    const small = compile("def add(a, b):\n    return a + b\nprint(add(1, 2))").length;
+    const small = compile("def same(a):\n    a = 'a' if a else a\n    return a\nprint(same(1), same(None))").length;
     expect(small).toBeLessThan(710_000);
     expect(compile(fixture("objects/values.py")).length).toBeGreaterThan(small);
   });

@@ -13,6 +13,7 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 | `functions.c` | the built-in functions, without those that need the interpreter |
 | `replacements.c` | functions that take the place of CPython's, because theirs would bring in the interpreter, files or threads |
 | `exports.txt` | the functions that a program can call |
+| `undefined.txt` | what `longobject.c` mentions and no integer comes to: they are not in `integers.wasm` |
 | `absent.txt` | parts that no program needs: a reference to them is null |
 
 The file keeps its symbols and relocations, so that the compiler can take only what a program uses (`src/link/library.ts`).

@@ -3,3 +3,5 @@
 
 /* A number of the program is exact up to there. */
 #define MAX_INT 9007199254740991
+
+#define UNSUPPORTED(what) what " is not supported in a compiled program"

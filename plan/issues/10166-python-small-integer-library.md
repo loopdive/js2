@@ -31,7 +31,7 @@ come to one. It then took all of CPython's start, its types and its exceptions a
 1. `scripts/cpython-objects/integers.c` has CPython's `longobject.c` and the functions for integers that programs call. It
    is part of `objects.wasm` as before, and with `alone.c` it is `integers.wasm`. `alone.c` has the few things that
    integers need of the rest: memory, a pending exception with a class and a text, a str of digits.
-2. Comparison, `/`, `float()` and the text of an integer have functions of their own (`js2_compare`, `js2_divide`,
+2. Comparison with another integer, `/`, `float()` and the text of an integer have functions of their own (`js2_compare`, `js2_divide`,
    `js2_float_of_integer`, `js2_text_of_integer`). They went through CPython's calls for any object, which would tie an
    integer to all types. So the names that a finished program calls say whether it has other objects.
 3. `ObjectLibrary.useOf` takes `integers.wasm` if that defines all of these names. The frontend and the joining do not
@@ -51,6 +51,8 @@ Node 24, 2026-12-27, bytes of the module:
 | quicksort | 688,284 (228,196) | 63,707 (32,300) |
 | primes | 687,933 (228,064) | 61,137 (31,167) |
 
-Programs with other objects, such as the word count (`None` or a word in one variable), keep the large library. All
+Programs with other objects keep the large library: the word count, which has `None` or a word in one variable, and a
+program that compares an integer with a float (`x > 2.5`), which CPython does exactly. All
 908 programs of earlier reviews have the same verdict as before. Test: `tests/issue-9882-python-objects.test.ts`,
-fixture `integers-alone`.
+fixture `integers-alone`. An independent review compared 380 more programs, found no wrong result, no growing memory, and faults of
+style, which are fixed.

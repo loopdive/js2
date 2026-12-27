@@ -72,9 +72,9 @@ applied(binaryfunc operation, double left, double right)
     return result;
 }
 
-#define INTEGER_OPERATION(name, operation)          \
-    double JS2_API(name)(double left, double right) \
-    {                                               \
+#define INTEGER_OPERATION(name, operation)                  \
+    double JS2_API(name)(double left, double right)         \
+    {                                                       \
         return integer_of(applied(operation, left, right)); \
     }
 
@@ -89,6 +89,15 @@ INTEGER_OPERATION(js2_xor, long_xor)
 INTEGER_OPERATION(js2_shift_left, long_lshift_method)
 INTEGER_OPERATION(js2_shift_right, long_rshift)
 
+static PyObject *
+difference(PyObject *left, PyObject *right)
+{
+    return PyLong_FromSsize_t(long_compare((PyLongObject *)left, (PyLongObject *)right));
+}
+
+/* Below zero, zero or above, as `left - right`. */
+INTEGER_OPERATION(js2_compare, difference)
+
 /* `left / right` */
 double
 JS2_API(js2_divide)(double left, double right)
@@ -98,18 +107,6 @@ JS2_API(js2_divide)(double left, double right)
     double number = PyFloat_AS_DOUBLE(quotient);
     Py_DECREF(quotient);
     return number;
-}
-
-/* Below zero, zero or above, as `left - right`. */
-double
-JS2_API(js2_compare)(double left, double right)
-{
-    PyObject *a = js2_object_of_integer(left);
-    PyObject *b = js2_object_of_integer(right);
-    Py_ssize_t difference = long_compare((PyLongObject *)a, (PyLongObject *)b);
-    Py_DECREF(a);
-    Py_DECREF(b);
-    return difference;
 }
 
 /* The nearest number to a long integer. */

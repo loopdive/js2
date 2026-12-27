@@ -263,7 +263,7 @@ export function sizeOfInteger(body: PythonBody, value: PythonValue, at: Expressi
   );
 }
 
-export const textOfInteger = (body: PythonBody, value: PythonValue, at: Node): IrValueId =>
+export const textOfInteger = (body: PythonBody, value: PythonValue): IrValueId =>
   split(
     body,
     [value],
@@ -273,7 +273,7 @@ export const textOfInteger = (body: PythonBody, value: PythonValue, at: Node): I
   ).id;
 
 /** `value` as a `float` if it is an integer. */
-export const floatOfInteger = (body: PythonBody, value: PythonValue, at: Expression): PythonValue =>
+export const floatOfInteger = (body: PythonBody, value: PythonValue): PythonValue =>
   isInteger(value)
     ? split(
         body,

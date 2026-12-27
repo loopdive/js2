@@ -76,8 +76,8 @@ mapfile -t exports < <(sed 's/^/-Wl,--export=/' "$here/exports.txt")
   -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=1048576,--strip-debug,--emit-relocs \
   "${exports[@]}" -o "$out/objects.wasm" 2> >(grep -v "Wno-\|warning: function signature" >&2)
-# No integer comes to what is undefined here. The compiler makes such a call stop the program.
+# No integer comes to the functions in the list, which stay undefined: a call of one stops the program.
 "$sdk/bin/clang" --target=wasm32-wasip1 -mexec-model=reactor "$compiled"/{integers,alone}.o \
-  -Wl,--gc-sections,--allow-undefined,--stack-first,-z,stack-size=65536,--strip-debug,--emit-relocs -o "$out/integers.wasm"
+  -Wl,--gc-sections,--allow-undefined-file="$here/undefined.txt",--stack-first,-z,stack-size=65536,--strip-debug,--emit-relocs -o "$out/integers.wasm"
 cp "$source/LICENSE" "$out/objects.LICENSE"
 ls -l "$out"/*.wasm

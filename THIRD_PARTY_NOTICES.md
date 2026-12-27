@@ -289,9 +289,9 @@ with values whose types are not known contains the parts that it uses. Copyright
 license is in `third_party/cpython/objects.LICENSE`. The changes are in `scripts/cpython-objects/`: functions that take the place of CPython's, and calls
 for compiled programs.
 
-The files also contain parts of [wasi-libc](https://github.com/WebAssembly/wasi-libc) (Apache License 2.0 with LLVM exceptions, Apache License 2.0
-and MIT License; its parts of musl: MIT License, Copyright (c) 2005-2020 Rich Felker, et al.; its allocator dlmalloc: public domain, CC0) and the
-number formatting in `Python/dtoa.c`:
+Both files also contain parts of [wasi-libc](https://github.com/WebAssembly/wasi-libc) (Apache License 2.0 with LLVM exceptions, Apache License 2.0
+and MIT License; its parts of musl: MIT License, Copyright (c) 2005-2020 Rich Felker, et al.; its allocator dlmalloc: public domain, CC0) and
+`objects.wasm` the number formatting in `Python/dtoa.c`:
 
 ```
 The author of this software is David M. Gay.
