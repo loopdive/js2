@@ -6,6 +6,7 @@
 import { buildCapabilityRequirements } from "../capability-registry.js";
 import { emitBinary } from "../emit/binary.js";
 import { emitWat } from "../emit/wat.js";
+import { STACK_POINTER, STACK_SIZE } from "../frontend/addressed-module.js";
 import {
   type FindModule,
   type ResidualProgram,
@@ -18,6 +19,7 @@ import type { Accelerator } from "../frontend/python/staged/support.js";
 import { buildHostImportInventory } from "../host-import-policy.js";
 import type { CompileOptions, CompileResult } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
+import { joinFunctions, withCode } from "../link/compiled-functions.js";
 import { connectHosts, openModule } from "../runtime/platform/host-functions.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
@@ -44,11 +46,17 @@ export function compilePython(source: string, { backend, fileName = "main.py" }:
  * it finds one at `torch.accelerator`, and if it uses that, it runs on a host with one only.
  */
 export function compileEvaluatedPython(main: SourceFile, find: FindModule, accelerator?: Accelerator): Uint8Array {
-  return emitBinary(moduleWithKernels(main.name, residualProgram(main, find, accelerator)));
+  return binaryOf(moduleWithKernels(main.name, residualProgram(main, find, accelerator)));
 }
 
-function moduleWithKernels(fileName: string, residual: ResidualProgram): WasmModule {
-  const { input, hosts, segments, memorySize } = evaluatedProgram(fileName, residual);
+interface ModuleWithKernels {
+  readonly module: WasmModule;
+  /** The code of the functions that were compiled beforehand, by their place in the module. */
+  readonly codes: ReadonlyMap<number, Uint8Array> | undefined;
+}
+
+function moduleWithKernels(fileName: string, residual: ResidualProgram): ModuleWithKernels {
+  const { input, hosts, compiled, compiledStubs, segments, memorySize } = evaluatedProgram(fileName, residual);
   const module = openModule(compileSourceProgram(input, fileName, "wasmgc", memorySize));
   module.dataSegments = [...module.dataSegments, ...segments];
   if (hosts.length) {
@@ -56,7 +64,13 @@ function moduleWithKernels(fileName: string, residual: ResidualProgram): WasmMod
     // A program that only asks for the time has none.
     if (module.memories.length) module.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
   }
-  return module;
+  const stack = { pointer: STACK_POINTER, size: STACK_SIZE };
+  return { module, codes: compiledStubs.length ? joinFunctions(module, compiled, compiledStubs, stack) : undefined };
+}
+
+function binaryOf({ module, codes }: ModuleWithKernels): Uint8Array {
+  const binary = emitBinary(module);
+  return codes ? withCode(binary, codes) : binary;
 }
 
 /** What `compile` answers for a program that calls the kernels of a library: these are C and address the memory. */
@@ -71,7 +85,8 @@ export function compileWithKernels(
     const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
     return failResult([{ message, file: fileName, line: 1, column: 1, severity: "error" }]);
   }
-  const module = moduleWithKernels(fileName, residual);
+  const program = moduleWithKernels(fileName, residual);
+  const { module } = program;
   const requests = hostRequests(module);
   // No engine waits in a start that it calls itself.
   const waits = module.imports.some(({ module: from }) => from === WEBGPU_KERNEL_HOST);
@@ -83,7 +98,7 @@ export function compileWithKernels(
     ...requests,
     targetProfile: resolveCompileTargetProfile(options),
     success: true,
-    binary: emitBinary(module),
+    binary: binaryOf(program),
     wat: wantsWat ? emitWat(module) : "",
     hasTopLevelStatements: true,
   };
