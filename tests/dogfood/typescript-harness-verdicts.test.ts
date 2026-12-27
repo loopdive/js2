@@ -26,7 +26,7 @@ import {
   typescriptInvocationMatches,
 } from "./typescript-upstream-build-probe.mjs";
 // @ts-expect-error — .mjs dogfood helpers have no declaration files
-import { typescriptUpstreamReportSucceeded } from "./typescript-upstream-suite.mjs";
+import { checkedTypescriptRun, typescriptUpstreamReportSucceeded } from "./typescript-upstream-suite.mjs";
 // @ts-expect-error — .mjs dogfood helpers have no declaration files
 import { generatePinnedTypescriptDiagnostics } from "./setup-typescript-upstream-suite.mjs";
 // @ts-expect-error — .mjs dogfood helpers have no declaration files
@@ -37,13 +37,27 @@ function sha256(value: string) {
 }
 
 function passingSuiteReport() {
+  const selectedFiles = [
+    "base64.ts",
+    "comments.ts",
+    "compilerCore.ts",
+    "convertToBase64.ts",
+    "parsePseudoBigInt.ts",
+    "paths.ts",
+    "semver.ts",
+  ];
+  const details = selectedFiles.map((file) => ({
+    file,
+    success: true,
+    validates: true,
+    nativeError: null as string | null,
+    runtimeError: null as string | null,
+  }));
   return {
-    upstreamSuite: {
-      selectedFiles: ["base64.ts", "comments.ts", "convertToBase64.ts", "parsePseudoBigInt.ts"],
-    },
-    extraction: { testsRegistered: 14, nativePassed: 14, nativeFailed: 0 },
-    compile: { modules: 4, succeeded: 4, validated: 4 },
-    results: { scored: 14, passed: 14, failed: 0, runtimeFailed: 0 },
+    upstreamSuite: { selectedFiles },
+    extraction: { testsRegistered: 731, nativePassed: 731, nativeFailed: 0, filesWithoutResult: 0 },
+    compile: { modules: 7, succeeded: 7, validated: 7, details },
+    results: { scored: 731, passed: 731, failed: 0, runtimeFailed: 0 },
   };
 }
 
@@ -426,20 +440,20 @@ describe("TypeScript dogfood acceptance verdicts", () => {
     expect(typescriptUpstreamReportSucceeded(passingSuiteReport())).toBe(true);
 
     const admittedFailure = passingSuiteReport();
-    admittedFailure.results.passed = 13;
+    admittedFailure.results.passed = 730;
     admittedFailure.results.failed = 1;
     expect(typescriptUpstreamReportSucceeded(admittedFailure)).toBe(false);
 
     const runtimeFailure = passingSuiteReport();
-    runtimeFailure.results.passed = 13;
+    runtimeFailure.results.passed = 730;
     runtimeFailure.results.runtimeFailed = 1;
     expect(typescriptUpstreamReportSucceeded(runtimeFailure)).toBe(false);
 
     const silentlyReduced = passingSuiteReport();
-    silentlyReduced.extraction.testsRegistered = 13;
-    silentlyReduced.extraction.nativePassed = 13;
-    silentlyReduced.results.scored = 13;
-    silentlyReduced.results.passed = 13;
+    silentlyReduced.extraction.testsRegistered = 730;
+    silentlyReduced.extraction.nativePassed = 730;
+    silentlyReduced.results.scored = 730;
+    silentlyReduced.results.passed = 730;
     expect(typescriptUpstreamReportSucceeded(silentlyReduced)).toBe(false);
 
     const empty = passingSuiteReport();
@@ -450,8 +464,50 @@ describe("TypeScript dogfood acceptance verdicts", () => {
     expect(typescriptUpstreamReportSucceeded(empty)).toBe(false);
 
     const invalidModule = passingSuiteReport();
-    invalidModule.compile.validated = 3;
+    invalidModule.compile.validated = 6;
     expect(typescriptUpstreamReportSucceeded(invalidModule)).toBe(false);
+  });
+
+  it("rejects unmeasured files and module errors even when every total is green", () => {
+    const unmeasured = passingSuiteReport();
+    unmeasured.extraction.filesWithoutResult = 1;
+    expect(typescriptUpstreamReportSucceeded(unmeasured)).toBe(false);
+    for (const field of ["nativeError", "runtimeError"] as const) {
+      const rejected = passingSuiteReport();
+      rejected.compile.details[0]![field] = "Unhandled rejection";
+      expect(typescriptUpstreamReportSucceeded(rejected)).toBe(false);
+    }
+    const duplicate = passingSuiteReport();
+    duplicate.compile.details[1]!.file = duplicate.compile.details[0]!.file;
+    expect(typescriptUpstreamReportSucceeded(duplicate)).toBe(false);
+  });
+
+  it("cannot lose an additional failing semver callback after the native tests", () => {
+    const native = {
+      count: 692,
+      names: Array.from({ length: 692 }, (_, i) => String(i)),
+      statuses: Array(692).fill(true),
+    };
+    const wasm = { count: 693, names: [...native.names, "extra"], statuses: [...native.statuses, false] };
+    const checked = checkedTypescriptRun({ native, wasm });
+    expect(checked.wasm.fatal).toContain("693");
+    expect(checked.wasm.statuses[692]).toBe(false);
+  });
+
+  it("requires complete, ordered test names and status vectors in both lanes", () => {
+    const good = { count: 2, names: ["a", "b"], statuses: [true, true] };
+    const paired = { native: good, wasm: good };
+    expect(checkedTypescriptRun(paired)).toBe(paired);
+    for (const lane of ["native", "wasm"]) {
+      for (const change of [
+        { names: ["b", "a"] },
+        { names: ["a"] },
+        { statuses: [true] },
+        { statuses: [true, true, false] },
+      ]) {
+        expect(checkedTypescriptRun({ ...paired, [lane]: { ...good, ...change } }).wasm.fatal).toBeTruthy();
+      }
+    }
   });
 
   it("turns a rejected strict report verdict into a nonzero CLI status", async () => {

@@ -9,7 +9,7 @@ import { holdsDisposableStacks, type ProgramObjects } from "../program/dynamic-v
 import type { MemberAccess } from "./inherited-member-reads.js";
 
 /** The name a member access spells: the `m` of `x.m` or `x["m"]`. */
-const memberName = (access: MemberAccess): string | undefined => {
+export const memberName = (access: MemberAccess): string | undefined => {
   if (ts.isPropertyAccessExpression(access)) return access.name.text;
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
 };

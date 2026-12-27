@@ -5,7 +5,6 @@
 
 import { functionStage, type StageState } from "../function-objects/function-stage.js";
 import type { IrFunction } from "../nodes.js";
-import { FixedParts } from "../packed/fixed-parts.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
@@ -57,7 +56,6 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     decidedBranches: "take-arm",
     ...(gvnMode === "off" ? {} : { reuseValues: reuse }),
     finished,
-    parts: new FixedParts(),
   };
   const hygiene = (fn: IrFunction): IrFunction => cleanUp(fn, cleaning);
   const validate = (fn: IrFunction): IrFunction => {

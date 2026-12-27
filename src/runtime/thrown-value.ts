@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Values a compiled program throws, as JavaScript sees them. */
+import { unshownText } from "./console-output.js";
 import { ES5_ERROR_CONSTRUCTORS } from "./contracts/realm-error-family.js";
-import { printedText, reportedText } from "../shared/contracts/native-output.js";
+import { reportedText } from "../shared/contracts/native-output.js";
 import { THROWN_SLOT, THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 
 type Exports = Record<string, any>;
@@ -45,9 +46,13 @@ export function readThrownValue(payload: unknown, exports: Exports): unknown {
   return new Error("The program threw a value that JavaScript cannot read");
 }
 
+/** What the module reports of the trap `error`, which its code ran into on purpose. */
+export const trapReason = (error: unknown, exports: Exports): Error | undefined =>
+  error instanceof WebAssembly.RuntimeError ? reportedError(exports) : undefined;
+
 /** `ValueError: what is wrong` as an error with that name and message. */
 function reportedError(exports: Exports): Error | undefined {
-  const report = reportedText(printedText(exports))?.error;
+  const report = reportedText(unshownText(exports))?.error;
   if (report === undefined) return undefined;
   const [name, ...message] = report.split(": ");
   return hostError(name!, message.join(": "));
