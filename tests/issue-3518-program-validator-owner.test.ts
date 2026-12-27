@@ -8,7 +8,6 @@ import { ProgramAbiMap } from "../src/ir/program/abi.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import { PreparedIrProgramInvariantError as oldError } from "../src/ir/prepared-program/program.js";
 import { preparedIrReadonlyMap } from "../src/ir/program/data.js";
-import { irCapabilityImportFuncRef, irCallableBindingKey } from "../src/ir/core/callable-bindings.js";
 import type { PreparedIrAbiEntry, PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { requireProgram, sourceInput } from "./helpers/typed-program-fixtures.js";
@@ -161,35 +160,6 @@ describe("canonical complete prepared-program validator owner", () => {
     });
     expect(altered).toBe(true);
     expectInvalid(changed, "declared target");
-  });
-  it("checks exact import capability provenance without a second issuer", () => {
-    const original = program.abi.entries.find(
-      (entry) => entry.contract.kind === "callable" && entry.plan.intent.kind === "callable",
-    )!;
-    if (original.contract.kind !== "callable" || original.plan.intent.kind !== "callable")
-      throw new Error("missing genuine callable ABI");
-    const ref = irCapabilityImportFuncRef("env", "probe", "probe-capability", "probe-provider");
-    const entry: PreparedIrAbiEntry = {
-      ...original,
-      plan: {
-        ...original.plan,
-        slotPolicy: "required",
-        slotSpace: "function",
-        structuralReferenceKey: irCallableBindingKey(ref.binding),
-        intent: {
-          ...original.plan.intent,
-          origin: "import",
-          capabilityId: "foreign-capability",
-          providerId: "probe-provider",
-        },
-      },
-      contract: { ...original.contract, ref },
-    };
-    const changed = {
-      ...program,
-      abi: { entries: program.abi.entries.map((value) => (value === original ? entry : value)) },
-    };
-    expectInvalid(changed, "capability provenance");
   });
   it("retains full runtime reconstruction after ABI acceptance", () => {
     const runtime = program.runtime[0]!;

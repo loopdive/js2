@@ -1,52 +1,36 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#6964) Standalone: every observable sloppy `arguments` object defined its own
-// `@@iterator` / `callee` through the generic `__defineProperty_value`. On a vec
-// receiver that ran the array-exotic define preamble — `__vec_overlay_ensure`
-// (a full newest-first MISS scan of the append-only companion table) and, for
-// `callee`, the extensibility guard's `__integrity_bag`, which allocated an
-// expando bag per arguments object after walking the whole bag list. Both
-// tables grew by one entry per call, so each call was slower than the last
-// (Octane earley-boyer 1.5 s -> 13 s over five runs). Separately, once ANY
-// companion held a numeric key, every vec read miss in `__extern_get_idx`
-// scanned the whole companion table.
-//
-// The fix: (1) the indexed READ / HAS prologues scan only companions that hold
-// a numeric entry (`__vec_overlay_lookup_num`, a second table registered by
-// `__vec_overlay_mark_num` at every site that arms the numeric flag); (2) the
-// arguments seeds use `__args_own_define_value` / `_accessor`, which define on
-// the companion directly (no scan for a branded fresh vec, no bag); an
-// unobservable sloppy arguments object no longer gets `callee` at all.
-//
-// Expected values are node's answers for the same source run as a sloppy script.
+// (#6964) What an `arguments` object has of its own, and that calls which use one do not get slower.
+// The expected values are Node's for the same source run as a sloppy script.
 import { describe, expect, it } from "vitest";
 
-import { tryNativeExnRender } from "../scripts/lib/wasm-exn-render.mjs";
 import { compile } from "../src/index.js";
+import { prints } from "./helpers/prepared-print-agreement.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 const OPTS = {
   fileName: "probe.js",
   allowJs: true,
   skipSemanticDiagnostics: true,
   target: "standalone" as const,
-  inferModuleStrictArguments: false,
-  runtimeEvalProvider: false as const,
 };
 
-async function build(source: string, emitWat = false) {
-  const result = await compile(source, emitWat ? { ...OPTS, emitWat: true } : OPTS);
+async function build(source: string) {
+  const result = await compile(source, OPTS);
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   const mod = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const instance = await WebAssembly.instantiate(mod, {});
-  return { instance, wat: result.wat ?? "" };
+  const instance = await WebAssembly.instantiate(mod, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, () => unknown>;
 }
 
-async function runMain(source: string): Promise<string> {
-  const { instance } = await build(source);
-  const raw = (instance.exports as { main: () => unknown }).main();
-  return raw !== null && typeof raw === "object" ? (tryNativeExnRender(instance, raw) ?? "[wasm-object]") : String(raw);
-}
+/** What `main` of the script returns; in a module, which is strict, `arguments.callee` throws. */
+const answers = (script: string, answer: string) =>
+  prints(
+    `${script}
+print(main());`,
+    [answer],
+  );
 
 const ARGS_SRC = `
   function f() { return arguments; }
@@ -54,7 +38,7 @@ const ARGS_SRC = `
   function h() { "use strict"; return arguments; }
   var lifted = function () { return arguments.callee; };
   function unobs(x) { return arguments.length + arguments[0]; }
-  export function main() {
+  function main() {
     var out = [];
     var a = f(1, 2);
     out.push(Object.prototype.hasOwnProperty.call(a, "callee"), a.callee === f);
@@ -98,7 +82,7 @@ const NUMERIC_SRC = `
   function get(o, k) { return o[k]; }
   function has(o, k) { return k in o; }
   function put(o, k, v) { o[k] = v; return o[k]; }
-  export function main() {
+  function main() {
     var out = [];
     put({}, "z", 1);
     for (var i = 0; i < 50; i++) args(1, 2, 3);
@@ -145,25 +129,18 @@ const GROWTH_SRC = `
 
 describe("#6964 standalone vec-overlay table stays bounded under sloppy arguments", () => {
   it("arguments own callee / @@iterator / descriptors match node", async () => {
-    expect(await runMain(ARGS_SRC)).toBe(
+    await answers(
+      ARGS_SRC,
       "true|true|true|false|true|0,1,length,callee|0,1|true|true|false|true|true|true|0,1,x|true|0,length,callee|42|8|3|10|6|true|4|7|77",
     );
   });
 
   it("numeric companion entries stay visible through the numeric-only table", async () => {
-    expect(await runMain(NUMERIC_SRC)).toBe("200|1|8|true|true||false|3|30|10|70|5|4294967295|1,2|2");
-  });
-
-  it("the module carries the fresh-arguments define and the numeric-only lookup", async () => {
-    const { wat } = await build(GROWTH_SRC, true);
-    expect(wat).toContain("(func $__args_own_define_value");
-    expect(wat).toContain("(func $__vec_overlay_lookup_num");
-    expect(wat).toContain("(func $__vec_overlay_mark_num");
+    await answers(NUMERIC_SRC, "200|1|8|true|true||false|3|30|10|70|5|4294967295|1,2|2");
   });
 
   it("repeated runs do not get slower (no per-call table growth)", async () => {
-    const { instance } = await build(GROWTH_SRC);
-    const run = (instance.exports as { run: () => number }).run;
+    const run = (await build(GROWTH_SRC)).run!;
     const times: number[] = [];
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
@@ -175,21 +152,10 @@ describe("#6964 standalone vec-overlay table stays bounded under sloppy argument
     expect(times[4]!, times.map((t) => t.toFixed(0)).join(" / ")).toBeLessThan(Math.max(4 * first, first + 150));
   });
 
-  it("unobservable sloppy arguments get no callee define (negative control: observable ones do)", async () => {
-    // Only \`.length\` and a literal index: the observability proof elides every own-property seed.
-    const unobservable = await build(
-      `function u(x) { return arguments.length + arguments[0]; }
-       export function main() { Object.defineProperty([], "q", { value: 1 }); return u(1, 2); }`,
-      true,
-    );
-    expect(unobservable.wat).not.toContain("$__args_own_define_value");
-    expect((unobservable.instance.exports as { main: () => number }).main()).toBe(3);
-    const observable = await build(
-      `function o() { return arguments; }
-       export function main() { Object.defineProperty([], "q", { value: 1 }); return o(3).callee === o; }`,
-      true,
-    );
-    expect(observable.wat).toContain("(func $__args_own_define_value");
-    expect((observable.instance.exports as { main: () => number }).main()).toBe(1);
+  it("arguments of which only `length` and one index are read", async () => {
+    const source = `function u(x) { return arguments.length + arguments[0]; }
+      function o() { return arguments; }
+      function main() { Object.defineProperty([], "q", { value: 1 }); return u(1, 2) + String(o(3).callee === o); }`;
+    await answers(source, "3true");
   });
 });

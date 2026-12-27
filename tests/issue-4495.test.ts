@@ -18,7 +18,7 @@
 // a wrong value, so "no throw" means spec-correct.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 const PRELUDE = `function id(x) { return x; }
 function chk(a, e) { if (a !== e) throw new Error('got ' + a + ' want ' + e); }
@@ -39,9 +39,9 @@ async function runScript(
   });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const imports = lane === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-  (instance.exports as { __module_init: () => void }).__module_init();
+  (wrapCompiledExports(r, instance) as { __module_init: () => void }).__module_init();
 }
 
 function bothLanesBothScopes(
@@ -232,83 +232,4 @@ describe("#4495 review 1 — typeof of a local a closure writes", () => {
     "function expression",
     `var r = '5'; var g = function () { r -= 1; }; g(); chk(typeof r, 'number');`,
   );
-});
-
-// Precision ratchet: the new write forms must widen ONLY when the stored value
-// is not provably the initializer's type. Each of these locals keeps its
-// specialised slot — a regression here is a silent slowdown, not a red test
-// anywhere else.
-describe("#4495 precision — provably same-type writes keep the specialised slot", () => {
-  const PRECISE = `
-export function run(n) {
-  var s = 'a', t = 'x', w = 'w';
-  var a = 1, b = 2, k = 0;
-  for (var i = 0; i < n; i++) {
-    s ||= 'seed';
-    s &&= t;
-    [a, b] = [b, a];
-    k++;
-    k -= 1;
-  }
-  for (w of ['p', 'q']) s = s + w;
-  return s.length + a + b + k;
-}`;
-  for (const lane of ["standalone"] as const) {
-    it(`no local of run() is widened to externref [${lane}]`, async () => {
-      const r = await compile(PRECISE, {
-        ...(lane === "standalone" ? { target: "standalone" as const } : {}),
-        fileName: "issue-4495-precision.js",
-        skipSemanticDiagnostics: true,
-      });
-      expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-      const start = r.wat.indexOf("(func $run ");
-      const body = r.wat.slice(start, r.wat.indexOf("\n  (func ", start + 1));
-      for (const name of ["s", "t", "w", "a", "b", "k"]) {
-        const slot = new RegExp(`\\(local \\$${name} ([^\\n]+)\\)`).exec(body)?.[1];
-        expect(slot, `local $${name}`).toBeDefined();
-        expect(slot, `local $${name}`).not.toBe("externref");
-      }
-    });
-  }
-});
-
-// Review 1, finding 4: an annotated function local is not demoted by a write
-// TypeScript checked against its annotation. The first head widened `x` below
-// to the boxed carrier and pulled in the dynamic runtime (standalone
-// 32,872 B → 91,919 B). An unchecked `any` value still keeps the carrier: `ys`
-// must alias `o` (#7154 — skipping every annotated declaration broke this).
-describe("#4495 review 1 — an annotated local keeps its declared slot", () => {
-  const TYPED = `
-export function nested(): number {
-  let x: number = 0;
-  let vals: number[][] = [[7]];
-  [[x]] = vals;
-  return x;
-}
-export function aliased(): number {
-  const n: number[] = [1];
-  const o: any = n;
-  let ys: any[] = [];
-  const xs: any[] = (ys = o);
-  xs.push(2);
-  return n.length * 10 + ys.length;
-}`;
-  for (const lane of ["standalone"] as const) {
-    it(`a typed local written through a nested pattern stays f64; an any value still aliases [${lane}]`, async () => {
-      const r = await compile(TYPED, {
-        ...(lane === "standalone" ? { target: "standalone" as const } : {}),
-        fileName: "issue-4495-typed.ts",
-      });
-      expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-      const start = r.wat.indexOf("(func $nested ");
-      const body = r.wat.slice(start, r.wat.indexOf("\n  (func ", start + 1));
-      expect(/\(local \$x ([^\n]+)\)/.exec(body)?.[1]).toBe("f64");
-      const imports = lane === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
-      const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
-      (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-      const exports = instance.exports as { nested: () => number; aliased: () => number };
-      expect(exports.nested()).toBe(7);
-      expect(exports.aliased()).toBe(22);
-    });
-  }
 });

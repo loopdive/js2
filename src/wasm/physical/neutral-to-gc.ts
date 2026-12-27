@@ -33,9 +33,6 @@ export const gcProgram = <M extends PhysicalModuleStorage<NeutralInstr>>(program
   elements: program.elements.map((element) => ({ ...element, offset: neutralToGc(element.offset) })),
 });
 
-/** GC instructions that GC code hands into a neutral body. They pass `neutralToGc` as they are. */
-export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as NeutralInstr[];
-
 const isWrittenBack = (read: Instr | undefined, write: Instr | undefined): boolean =>
   read?.op === "local.get" && write?.op === "local.set" && read.index === write.index;
 

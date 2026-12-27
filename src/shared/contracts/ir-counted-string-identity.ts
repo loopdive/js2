@@ -16,8 +16,3 @@ export interface IrCountedStringAppendSiteIdentity {
   readonly loopStart: number;
   readonly loopEnd: number;
 }
-
-/** Untrusted site claim paired with the exact identity it is expected to represent. */
-export interface IrCountedStringAppendSiteClaim extends IrCountedStringAppendSiteIdentity {
-  readonly siteId: string;
-}

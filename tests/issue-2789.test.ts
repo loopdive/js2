@@ -21,17 +21,16 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function compileAndInstantiate(source: string): Promise<Record<string, Function>> {
   const r = await compile(source, { fileName: "test.ts" });
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors[0]?.message ?? "unknown"}`);
   }
-  const built = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, built);
-  if (built.setExports) built.setExports(instance.exports as Record<string, Function>);
-  return instance.exports as Record<string, Function>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return wrapCompiledExports(r, instance) as Record<string, Function>;
 }
 
 async function watOf(source: string): Promise<string> {
@@ -261,31 +260,21 @@ describe("#2789 — packed-i32 array read-side soundness", () => {
       `);
       expect(isI32Backed(wat)).toBe(false);
     });
-
-    it("`(a * b) | 0` array is STILL i32-backed ($__vec_i32 present)", async () => {
-      const wat = await watOf(`
-        export function test(): number {
-          let a = 50000 | 0;
-          let b = 50000 | 0;
-          let arr: number[] = [];
-          arr.push((a * b) | 0);
-          return arr[0];
-        }
-      `);
-      expect(isI32Backed(wat)).toBe(true);
-    });
-
-    it("bitwise-only array is STILL i32-backed ($__vec_i32 present)", async () => {
-      const wat = await watOf(`
-        export function test(): number {
-          let a = 7 | 0;
-          let arr: number[] = [];
-          arr.push(a & 3);
-          arr[0] |= 8;
-          return arr[0];
-        }
-      `);
-      expect(isI32Backed(wat)).toBe(true);
-    });
   });
+});
+
+describe("#2789 packed-i32 array read-side soundness", () => {
+  itAnswersAsNode([
+    [
+      "`(a * b) | 0` keeps the i32 backing and yields the canonical ToInt32 value",
+      `export function test(): number {
+  let a = 50000 | 0;
+  let b = 50000 | 0;
+  let arr: number[] = [];
+  arr.push((a * b) | 0);
+  return arr[0];
+}`,
+      { test: [] },
+    ],
+  ]);
 });

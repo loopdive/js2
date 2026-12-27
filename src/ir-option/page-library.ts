@@ -394,7 +394,7 @@ ${hasPrototypes ? `    case ${TAG.object}: return prototypes[value.content] ?? o
     case ${TAG.error}: return errorOf(value.content);
 ${when("promises", PROMISES)}${when("iterators", ITERATORS.fromPage)}${when("bigints", BIGINTS.fromPage)}    case ${TAG.record}: return recordOf(value.content);
   }
-  throw new TypeError("The IR path does not take this value from the page yet");
+  throw new TypeError("js2 does not take this value from the page yet");
 }
 
 /** How many requests of the program are being answered. */

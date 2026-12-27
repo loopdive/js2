@@ -34,6 +34,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { restoreHostBuiltins } from "./test262-restore-builtins.js";
 import { runTest262File } from "./test262-runner.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST262_ROOT = join(REPO_ROOT, "test262");
@@ -714,7 +715,7 @@ async function runProbe(probe: Probe, target: "standalone" | "wasi"): Promise<nu
   if (target === "standalone") {
     expect(result.imports, `${probe.name}: a standalone probe must emit zero imports`).toEqual([]);
   }
-  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
+  const { instance } = await instantiateOnWasi(result.binary);
   return (instance.exports as { test: () => number }).test();
 }
 

@@ -62,7 +62,8 @@ Not supported: inheritance, other special methods, class variables, properties,
 decorators, empty tuples, closures, and everything else.
 
 Types come from the annotations of parameters and results and from the first
-assignment of a variable or field, and do not change after that.
+assignment of a variable or field, and do not change after that. A file that TypeScript imports can
+[leave the annotations out](#an-imported-file-without-annotations).
 
 ## Classes
 
@@ -202,7 +203,7 @@ import { mean, Point } from "./stats.py";
 
 Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-python-import.md)). `imported/` turns the
 file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
-TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
+TypeScript checks the calls. js2 then compiles it like any other module.
 
 | Python         | TypeScript          | At the border                                         |
 | -------------- | ------------------- | ----------------------------------------------------- |
@@ -223,6 +224,21 @@ accessors of the class, `JSON.stringify`, `Object.keys` and spread see none of t
 or class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method.
 Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments and
 callbacks.
+
+### An imported file without annotations
+
+`annotating/` ([#10063](../../../plan/issues/10063-python-without-annotations.md)) gives the parameters, results and
+empty lists of an imported file the annotations that it leaves out, before the translation. The code tells them: a
+default, an operand, an index, an argument of another function of the file, a field or method that only one class has.
+
+- A number that no code asks to be whole is a `float`, as every number of TypeScript is one. An index, an `int` as default
+  or beside a `return 1` makes it an `int`, which refuses 2.5 with a `TypeError`.
+- What the code leaves open is refused with the line and needs an annotation: `a + b` can add numbers or texts, and what
+  only a loop over texts uses can be a list of texts or one text.
+- One function has one type. Calls with an `int` here and a `float` there are refused.
+
+A wrong guess cannot give a wrong answer: the translation checks every annotation against the code, and the border checks
+every value of TypeScript.
 
 ## Using TypeScript from an imported Python file
 
@@ -318,7 +334,7 @@ A program that starts with a Python file and has no other files than Python take
 frontend refuses it ([#9886](../../../plan/issues/9886-python-without-types-in-the-playground.md)), as in the
 playground. Without kernels, `imported/` takes the residual program like any typed one, for both backends; with them,
 `compileWithKernels` does. If both ways refuse a program, the message is that of the evaluation, which knows more of the
-language. A Python file that TypeScript imports needs types: its callers are not known to it.
+language. A Python file that TypeScript imports is not evaluated: its callers are not known to it.
 
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
 that only the run knows.
@@ -409,7 +425,7 @@ packages. A file can parse while its dependencies, initialization or function ca
 `containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
 `annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
 `exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `variables.ts`, `known.ts` with `narrowing.ts`, `initialization.ts`, `names.ts`,
-`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
+`module.ts`; missing annotations: `annotating/`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).
