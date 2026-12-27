@@ -35,6 +35,11 @@ export const EXAMPLE_GROUPS: readonly ExampleGroup[] = [
     examples: [
       { entry: "programs/python/primes.py" },
       { entry: "programs/python/orders.py" },
+      {
+        entry: "programs/python/torch-webgpu/generate.py",
+        files: ["programs/python/torch-webgpu/model.py"],
+      },
+      { entry: "programs/python/queue.py" },
       { entry: "programs/python/readings/main.ts", files: ["programs/python/readings/readings.py"] },
     ],
   },

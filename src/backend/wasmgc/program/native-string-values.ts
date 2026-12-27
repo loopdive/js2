@@ -14,6 +14,7 @@ import type { IrBindingId, IrUnitId } from "../../../shared/contracts/ir-identit
 import type { NativeNumberFormatStringLayoutPlan } from "./native-number-format.js";
 import { declareNativeDecimalResources } from "../resources/native-decimal-binary64.js";
 import { preparedStringLenProvider } from "../../../ir/runtime/intrinsic-preparation.js";
+import { invocationFailureMessage } from "../resources/native-invocation.js";
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "../../../ir/program/native-realm-requirements.js";
 import {
@@ -398,7 +399,7 @@ export function planNativeStringValuePhysical(
     : undefined;
   // Flattening needs the canonical empty literal.
   if (numbers || realmLiterals || output || equality) literals.push({ value: "", encoding: "wtf16" });
-  if (calls) literals.push({ value: "TypeError" }, { value: "Value is not callable" });
+  if (calls) literals.push({ value: "TypeError" }, { value: invocationFailureMessage(invocationRequirements) });
   if (generatorFrames) literals.push({ value: GENERATOR_RUNNING_MESSAGE });
   if (outputRequirements.batchArities.length) literals.push({ value: "undefined" });
   if (realmLiterals) literals.push(...realmLiterals.literals);

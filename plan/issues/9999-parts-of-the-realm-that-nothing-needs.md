@@ -62,14 +62,25 @@ ask it. The answers are in a module of their own.
 
 | Bundle | Before | After |
 | --- | --- | --- |
-| semver | 993 | 418 |
-| minimatch | 928 | 874 |
-| marked | 896 | 888 |
-| js-yaml | 492 | 491 |
-| eventemitter3 | 211 | 210 |
-| Acorn | 1,070 | 1,070 |
+| semver | 1,013 | 441 |
+| minimatch | 922 | 874 |
+| marked | 888 | 880 |
+| js-yaml | 489 | 488 |
+| eventemitter3 | 210 | 210 |
+| Acorn | 1,069 | 1,069 |
+
+Both on main of 2026-12-27 07:00Z with #9943. Five of them (all but Acorn) also run 6 to 57 more calls each, whose hash is
+the one that Node gives. Left out is minimatch's `[[:alpha:]]`, which stops the program on main too.
 
 eventemitter3 keeps the proxies: its module exports a function, whose prototype `__toESM` really copies.
+
+## What the review and the checks corrected
+
+- `Iterator.from` and the statics of a subclass, `it[Symbol.asyncIterator] ? a : b`, `typeof` of a function that a block
+  declares, `Object.create` out of an object that other code has or under a computed key, and `[1].take(1)` where the
+  prototype of arrays inherits from `Iterator.prototype`.
+- Older, and hidden so far by unused code: the rest of a pattern (`[...[a]]`) makes an array, but only a rest parameter
+  counted as one. A program without any other array ended there.
 
 Not done: the tables of Unicode's properties (18 KB in each program that builds a pattern at run time). A name of a group
 may need them without the flag `u`.
