@@ -7,6 +7,7 @@
  */
 import type { ts } from "../../ts-api.js";
 import { markRunsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
+import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
 import type { RealmLibrary } from "./demand.js";
 
 const librarySources = new WeakMap<ts.SourceFile, RealmLibrary>();
@@ -50,12 +51,22 @@ export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boole
 type Sources = readonly ts.SourceFile[];
 let partsOf = new WeakMap<Sources, readonly Sources[]>();
 
-/** `sources` by who analyses them together: the program's own first, then each library's. One list per part. */
+/**
+ * (#10175) Whether `source` is the Script beside a program's modules with the code for other realms. It is sloppy code,
+ * runs before the modules to give their realm its libraries, and sees none of their names: a part of its own.
+ */
+export const isRealmCodeFile = ({ fileName }: ts.SourceFile): boolean => fileName === REALM_CODE_FILE;
+
+/**
+ * `sources` by who analyses them together: the program's own first, then each library's and the code for other realms.
+ * One list per part.
+ */
 export function programParts(sources: Sources): readonly [Sources, ...Sources[]] {
   let parts = partsOf.get(sources);
   if (parts === undefined) {
-    const libraries = sources.filter(isLibrarySource);
-    const own = libraries.length ? sources.filter((source) => !isLibrarySource(source)) : sources;
+    const standsApart = (source: ts.SourceFile) => isLibrarySource(source) || isRealmCodeFile(source);
+    const libraries = sources.filter(standsApart);
+    const own = libraries.length ? sources.filter((source) => !standsApart(source)) : sources;
     partsOf.set(sources, (parts = [own, ...libraries.map((library) => [library])]));
   }
   return parts as readonly [Sources, ...Sources[]];

@@ -7427,6 +7427,14 @@
       "nextBoundary": "Separate benchmark entry generation and TypeScript source analysis from Prepared compilation, binary optimization and host import validation before compiler-layer activation."
     },
     {
+      "path": "src/test262/realm-texts-in-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10175",
+      "nextBoundary": "The code for other realms in the files of a program (#10175); moves with test262-prepared-entry.ts, its one caller."
+    },
+    {
       "path": "src/test262/test262-prepared-entry.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8646,6 +8654,14 @@
       "nextBoundary": "Syntax rule for the keys that are numbers by the names a program binds (#9092), asked by realm-member-writes.ts; moves with it under frontend/ts."
     },
     {
+      "path": "src/ir/realm/realm-module-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10175",
+      "nextBoundary": "The code of a module that a ShadowRealm imports (#10175), asked by realm-code-text.ts; moves with it under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/realm-library-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8894,6 +8910,11 @@
     },
     {
       "path": "src/shared/contracts/reflect-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/realm-code-file.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -9258,6 +9279,30 @@
       "destination": "compiler",
       "owner": "9729",
       "nextBoundary": "Generated text of src/stdlib/temporal (#9729), written by scripts/build-realm-libraries.mjs; a source join of compiler/temporal-library.ts."
+    },
+    {
+      "path": "src/compiler/shadow-realm-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10175",
+      "nextBoundary": "The library of the proposal ShadowRealm for a program (#10175); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/stdlib/generated/shadow-realm-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10175",
+      "nextBoundary": "Generated text of src/stdlib/shadow-realm (#10175), written by scripts/build-realm-libraries.mjs; a source join of compiler/shadow-realm-library.ts."
+    },
+    {
+      "path": "src/stdlib/shadow-realm/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10175",
+      "nextBoundary": "ShadowRealm library source (#10175), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory."
     },
     {
       "path": "src/compiler/temporal-library.ts",

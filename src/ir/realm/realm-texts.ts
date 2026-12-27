@@ -9,7 +9,7 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { classHeritage } from "../../shared/class-syntax.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { convertedArguments, fitsNoFile } from "../eval/reached-texts.js";
-import { OTHER_REALM } from "../eval/trial/built-ins.js";
+import { OTHER_REALM, SHADOW_REALM } from "../eval/trial/built-ins.js";
 import { tryOut } from "../eval/trial/trial-run.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { REALM_CODE_ARGUMENTS } from "../program/dynamic-realm-code.js";
@@ -24,13 +24,15 @@ export const FUNCTION_HEADS = {
   "%AsyncGeneratorFunction%": "async function*",
 } as const satisfies Readonly<Record<string, FunctionKeyword>>;
 export type FunctionKind = keyof typeof FUNCTION_HEADS;
-/** `evalScript` is `$262`'s of a realm: it gives the text to that realm's `eval`, where a Script is due. */
-type TextKind = FunctionKind | "%eval%" | "evalScript";
+/** `evaluate` is a ShadowRealm's, whose realm's `eval` runs the text; its `importValue` takes the specifier of a module. `evalScript` is `$262`'s of a realm: it gives the text to that realm's `eval`, where a Script is due. */
+type TextKind = FunctionKind | "%eval%" | "evalScript" | "evaluate" | "importValue";
 
 /** The built-ins a member of this name may be. Only a function's `constructor` reaches the last three. */
 const KINDS_OF_MEMBER: ReadonlyMap<string | undefined, readonly TextKind[]> = new Map([
   ["eval", ["%eval%"]],
   ["evalScript", ["evalScript"]],
+  ["evaluate", ["evaluate"]],
+  ["importValue", ["importValue"]],
   ["Function", ["%Function%"]],
   ["constructor", ["%GeneratorFunction%", "%AsyncFunction%", "%AsyncGeneratorFunction%"]],
 ]);
@@ -89,7 +91,12 @@ function triedTexts(script: ts.SourceFile): readonly RealmText[] {
   let characters = 0;
   tryOut(script, (_, { path }, args, caller) => {
     const [realm, member, inner] = path.split(".");
-    if (realm !== OTHER_REALM || inner !== undefined || args.length > REALM_CODE_ARGUMENTS.length) return;
+    if (
+      (realm !== OTHER_REALM && realm !== SHADOW_REALM) ||
+      inner !== undefined ||
+      args.length > REALM_CODE_ARGUMENTS.length
+    )
+      return;
     const kinds = KINDS_OF_MEMBER.get(member) ?? [];
     const pieces = kinds.length === 0 ? undefined : convertedArguments(args, caller);
     if (!pieces || fitsNoFile(texts.size, (characters += pieces.join("").length))) return;
@@ -128,6 +135,8 @@ function builtinNames(script: ts.SourceFile, globals: BuiltinNames) {
   const kindsOf = (value: ts.Expression): readonly TextKind[] => {
     const node = skipOuterExpressions(value);
     if (ts.isIdentifier(node)) return names.get(node.text) ?? [];
+    // The function that a text for a ShadowRealm makes may pass its argument on to another one.
+    if (ts.isCallExpression(node)) return kindsOf(node.expression).filter((kind) => kind === "evaluate");
     const member = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
     return (member && KINDS_OF_MEMBER.get(literalFieldName(node))) || [];
   };
