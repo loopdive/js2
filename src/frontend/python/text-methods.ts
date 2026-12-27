@@ -9,6 +9,7 @@ import { lowerOnce } from "./iteration.js";
 import { TEXTS_MODULE } from "./library.js";
 import { isEmpty } from "./literals.js";
 import { iterableOf } from "./loops.js";
+import { required } from "./operands.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { textArgument } from "./text-arguments.js";
 import { listOf } from "./types.js";
@@ -44,6 +45,6 @@ export function callTextMethod(
 function textsToJoin(body: PythonBody, texts: Expression): PythonValue {
   if (isGenerator(texts)) return comprehension(body, texts);
   if (isEmpty(texts)) return body.valueAs(texts, listOf("str"), "the texts");
-  const value = lowerOnce(body, texts);
+  const value = required(body, lowerOnce(body, texts), "_none_not_joinable");
   return hasAny(value) ? askAny(body, "_iterate_to_join", [value], texts) : iterableOf(body, value, texts);
 }

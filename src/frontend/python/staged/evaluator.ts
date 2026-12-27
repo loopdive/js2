@@ -2,16 +2,16 @@
 /** The state of an evaluation, and the calls of what the program defines. */
 import { PythonCompileError, type PythonPosition, refuse } from "../diagnostics.js";
 import { RAISED } from "../exceptions.js";
-import type { Node } from "../syntax.js";
+import type { Node, StatementOf } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
 import { branched, Joiner } from "./branches.js";
-import { returned } from "./completions.js";
+import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
-import { iteratorOf, valuesOf } from "./iteration.js";
+import { elementsOfView, iteratorOf, valuesOf } from "./iteration.js";
 import { itemsOf } from "./lists.js";
 import { hasClass, objectClass, typeClass } from "./objects.js";
 import { Residual } from "./residual.js";
@@ -20,10 +20,12 @@ import { Scope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import {
   type Arguments,
+  type Cells,
   type Dynamic,
   type ClassObject,
   type FunctionObject,
   Instance,
+  type ListObject,
   type ModuleObject,
   type Scalar,
   str,
@@ -33,6 +35,7 @@ import {
 } from "./values.js";
 
 const MAX_DEPTH = 200;
+const TOO_DEEP = "maximum recursion depth exceeded";
 
 /** What the library does around a loop, so that its body can use the same memory again. */
 export interface LoopMemory {
@@ -43,13 +46,58 @@ export interface LoopMemory {
   settle(start: Value, kept: readonly Instance[], at: Node): readonly Instance[];
 }
 
+/** What a loop goes over that compiled code can take over; neither for a `while`. */
+export interface LoopSource {
+  readonly items?: ListObject;
+  readonly range?: { readonly start: number; readonly step: number; readonly length: number };
+}
+
+/** The passes up to `index` have run; `over`: the loop has ended, with `end`. */
+export interface Skipped {
+  readonly index: number;
+  readonly over?: { readonly end: Completion };
+}
+
+export interface LoopWatch {
+  /** Asked in front of the pass `index`, which the interpreter runs if this answers nothing. */
+  skip(index: number): Skipped | undefined;
+}
+
+/** Runs parts of a session with compiled code, with the same results. `depth`: how many calls can still be nested. */
+export interface Tier {
+  watch(at: StatementOf<"for" | "while">, scope: Scope, source: LoopSource, depth: number): LoopWatch | undefined;
+  /** A call of `callee`, whose arguments are in `scope`. */
+  call(callee: FunctionObject, scope: Scope, depth: number, at: Node, interpret: () => Value): Value;
+}
+
+/** Somebody waits for what the code does: every value is known, and no program is left. */
+export interface Live {
+  readonly heap: Heap;
+  readonly maxDepth: number;
+  print(text: string): void;
+  /** What Python writes for an object without a text of its own, if that is known. */
+  describe(value: Value): string | undefined;
+  /** `value` is what a statement that is only an expression gives. */
+  show(scope: Scope, value: Value, at: Node): void;
+  /** What a function of the host gives, which a compiled program would call. */
+  kernel(name: string, at: Node): Value;
+  readonly tier?: Tier;
+  /** Called again and again while code runs; raises if it has to stop. */
+  proceed(at: Node): void;
+}
+
+export const isStackOverflow = (error: unknown): boolean =>
+  error instanceof RangeError && error.message.includes("call stack");
+
 export class Evaluator {
-  readonly heap = new Heap();
+  readonly heap: Heap;
   readonly residual = new Residual();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
   /** The library's, once the program has loaded it. */
   memory: LoopMemory | undefined;
+  /** The methods of `str` that are written in Python. */
+  textMethods!: () => Cells;
   /** The exceptions whose handlers run, the innermost last. */
   readonly handled: Raised[] = [];
   private depth = 0;
@@ -60,11 +108,19 @@ export class Evaluator {
     /** Whether a list whose length only the run knows can become one of the residual program. */
     readonly hasLaterLists: boolean,
     readonly builtins: ReadonlyMap<string, Value>,
-    /** The module `name`, which runs when it is first asked for. */
-    readonly importModule: (name: string, at: Node) => ModuleObject,
+    /** The module `name`, which runs when it is first asked for; undefined: there is none. */
+    readonly findModule: (name: string, at: Node) => ModuleObject | undefined,
     /** The module `name` in a library, which the library imports itself. */
     readonly partOf: (library: ModuleObject, name: string, at: Node) => ModuleObject | undefined,
-  ) {}
+    readonly live?: Live,
+  ) {
+    this.heap = live?.heap ?? new Heap();
+  }
+
+  /** The module `name` and, before it, the packages that it is in. */
+  importModule(name: string, at: Node): ModuleObject {
+    return this.findModule(name, at) ?? raise("ModuleNotFoundError", `No module named '${name}'`, at);
+  }
 
   call(callee: Value, args: Arguments, at: Node): Value {
     switch (callee.kind) {
@@ -128,17 +184,31 @@ export class Evaluator {
       const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
       if (callee.facts.isGenerator)
         return generatorOf(this, scope, body, (node, step) => this.within(callee, node, step));
-      return returned(new Joiner(this), runStatements(this, scope, body), at);
+      const interpret = (): Value => returned(new Joiner(this), runStatements(this, scope, body), at);
+      const tier = this.live?.tier;
+      return tier ? tier.call(callee, scope, this.callsLeft, at, interpret) : interpret();
     });
+  }
+
+  /** How many calls can still be nested in a session. */
+  get callsLeft(): number {
+    return (this.live?.maxDepth ?? MAX_DEPTH) - this.depth;
   }
 
   /** Run code of `callee`, which `at` asks for. */
   private within<T>(callee: FunctionObject, at: Node, code: () => T): T {
-    if (this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
+    const { live } = this;
+    live?.proceed(at);
+    if (live && this.depth >= live.maxDepth) raise("RecursionError", TOO_DEEP, at);
+    if (!live && this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
     const { position } = this.residual;
     this.depth++;
     try {
       return this.inFile(callee.scope.module, at, code);
+    } catch (error) {
+      // JavaScript's own stack can end first.
+      if (live && isStackOverflow(error)) raise("RecursionError", TOO_DEEP, at);
+      throw error;
     } finally {
       this.depth--;
       this.residual.position = position;
@@ -149,14 +219,16 @@ export class Evaluator {
   iterate(value: Value, at: Node): readonly Value[] {
     switch (value.kind) {
       case "tuple":
+        return value.items;
       case "list":
-        return itemsOf(value, at);
+        // A session changes the items in place.
+        return this.live ? [...itemsOf(value, at)] : itemsOf(value, at);
       case "str":
         return [...value.value].map(str);
       case "dict":
         return value.inOrder();
       case "view":
-        return value.read();
+        return elementsOfView(value);
       default:
         return [...valuesOf(iteratorOf(this, value, at), at)];
     }

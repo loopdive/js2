@@ -203,7 +203,7 @@ export type { JavaScriptAdapterManifestInput, JavaScriptAdapterManifestV1 } from
 // internal IR seam until later R1 commits wire it into compiler ownership.
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
-import type { BuildPreference, LaneWidth } from "./shared/contracts/build-preference.js";
+import type { BuildPreference, LaneWidth, ModuleOptimizer } from "./shared/contracts/build-preference.js";
 import type { LibraryLink, LibraryModule } from "./shared/contracts/library-link.js";
 
 /**
@@ -563,6 +563,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  still have its own `toString`. A program that extends a built-in (a polyfill) stops working. New globals can be
    *  added. IR path only. Default false. */
   freezeBuiltIns?: boolean;
+  /** (#10162) The decorators of the TypeScript files are TypeScript's older ones, as with the setting of this name in a
+   *  `tsconfig.json`: they get the prototype or the class, the key and the property descriptor, and parameters can have
+   *  some. Default false: decorators are the ones of the ECMAScript proposal. IR path only. */
+  experimentalDecorators?: boolean;
   /** Enable safe mode — reject unsafe TypeScript patterns at compile time */
   safe?: boolean;
   /** Globals allowed in safe mode (e.g. ["document"]) */
@@ -634,6 +638,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    * once. Both turn `optimize` on, unless that is `false`. (#9354) `"quick-build"` runs no optimizer. None changes a result.
    */
   prefer?: BuildPreference;
+  /**
+   * (#10170) What optimizes the finished module before `wasm-opt` does (default: nothing). `"llvm"` gives its functions to
+   * the `clang` of this machine, 18 or newer: often a faster and a larger program, for a longer build. Only for linear
+   * memory; the compile fails where no such clang is found. It turns `optimize` on and fails where that is `false`.
+   */
+  optimizer?: ModuleOptimizer;
   /**
    * (#9862) How the program gets js2's own libraries, such as `console` and `URL` (default: `"whole-program"`, compiled
    * and optimized with it). `"static"` puts a library that was compiled before into the module, which builds faster and

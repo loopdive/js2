@@ -159,7 +159,7 @@ describe("#4518 residuals — measured, deliberately not fixed here", () => {
   // literal "undefined" BEFORE the shared helper runs (CreateHTML step 4.b
   // coerces an absent value regardless), so an explicit `null` name is caught
   // by that arm and never reaches the §7.1.17 step-3 rendering.
-  it.fails('anchor(null) renders the name as "null"', async () => {
+  it('anchor(null) renders the name as "null"', async () => {
     expect(
       await runStandalone(prog(`return String.prototype.anchor.call("R", null) === '<a name="null">R</a>' ? 1 : 0;`)),
     ).toBe(1);
@@ -168,7 +168,7 @@ describe("#4518 residuals — measured, deliberately not fixed here", () => {
   // R2. `split` short-circuits a nullish separator to "no separator" before the
   // shared ToString, so the subject comes back as one part. The DIRECT
   // `"anullb".split(null)` correctly yields two.
-  it.fails('split(null) splits on "null"', async () => {
+  it('split(null) splits on "null"', async () => {
     expect(await runStandalone(prog(`return String.prototype.split.call("anullb", null).length === 2 ? 1 : 0;`))).toBe(
       1,
     );
@@ -198,7 +198,7 @@ describe("#4518 residuals — measured, deliberately not fixed here", () => {
   // (`expressions/calls.ts`; the TS lane already pads that way, which is why
   // the TS-lane spelling of this case passes). That dispatch is #4619's
   // territory and carries every `ref.is_null`-means-absent member body with it.
-  it.fails('an omitted trailing argument renders "undefined", not "null"', async () => {
+  it('an omitted trailing argument renders "undefined", not "null"', async () => {
     expect(
       await runStandalone(prog(`return String.prototype.replace.call("axb", "x") === "aundefinedb" ? 1 : 0;`)),
     ).toBe(1);

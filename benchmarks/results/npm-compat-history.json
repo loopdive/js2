@@ -66893,6 +66893,73 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-27T19:27:12.742Z",
+      "sourceRevision": "a80bc43468768133d92f2d6042bcd6a25be51d48",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "eslint": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.17975235167943102,
+            "dynamic": 0.20448841733576784
+          }
+        },
+        "prettier": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.106215643738236,
+            "dynamic": 0.22047369116277876
+          }
+        },
+        "tailwindcss": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5894759488101603,
+            "dynamic": 0.5387367323849245
+          }
+        },
+        "axios": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.036734612390967314,
+            "dynamic": 0.05921607243316965
+          }
+        },
+        "moment": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2908726707130509,
+            "dynamic": 0.2796220157604726
+          }
+        },
+        "three": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.010704190737577772,
+            "dynamic": 0.10344973197495265
+          }
+        },
+        "styled-components": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5635512372105757,
+            "dynamic": 0.5038490032794151
+          },
+          "workloadId": "styled-css-v1"
+        },
+        "lit": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.6504524086743184,
+            "dynamic": 1.8008628491800598
+          }
+        }
+      }
     }
   ]
 }

@@ -14,9 +14,8 @@
 //     arms may consult effect facets; neither imports this file's consumers
 //     (this imports only the IR core and its own two tables).
 //
-// One table (`ownEffectsOf`) answers all of them (#9052): a new instruction kind is a compile error there (`never`),
-// and a full barrier that is always kept until it is classified. What a `call` does is what it carries (#9857,
-// `call-effects.ts`); the runtime operations that run no code of the program are in `runtime-operations.ts`.
+// `ownEffectsOf` answers all of them (#9052) from the row of the kind in `core/operations/` (#10152). What a `call` does is
+// what it carries (#9857, `call-effects.ts`); the runtime operations that run no code of the program are in `runtime-operations.ts`.
 //
 // Slots are Wasm locals of the current function: nothing but `slot.write`
 // (and the loop headers that own dedicated slot indices) can modify them —
@@ -25,16 +24,17 @@
 // matters because `slot.read` is by far the most common deferred read.
 
 import {
-  DESCRIBED_KINDS,
   fieldOf,
-  isDescribed,
+  INSTRUCTION_KINDS,
   rowOf,
   runsCode,
-  type DescribedInstr,
-  type DescribedKind,
+  unknownKind,
+  type IrInstrKind,
+  type OperationRow,
 } from "../core/instruction-fields.js";
-import { forEachNestedBuffer, type IrInstr, type IrInstrIf, type IrValueId } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrInstr, type IrInstrCall } from "../core/nodes.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
+import type { IrGlobalRef } from "../core/value-references.js";
 import type { MemoryRule } from "../core/operations/operation.js";
 import { hasNestedBuffers } from "../core/node-questions.js";
 import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
@@ -101,197 +101,46 @@ export function addEffects(fx: IrEffects, more: IrEffects): void {
   for (const slot of more.writeSlots) fx.writeSlots.add(slot);
 }
 
-/**
- * What an instruction does itself, without what its nested buffers do.
- *
- * Classification groups:
- *  - pure: constants, arithmetic, fresh allocation, immutable string ops;
- *  - reads and writes of one kind of memory (`memory-kinds.ts`);
- *  - call-like, all memory: calls, extern ops, iterator protocol, await/async;
- *  - control: throw, jumps, await/async;
- *  - slot-precise: slot.read / slot.write by index; loop headers write their
- *    pre-allocated state slots; gen.* / raw.wasm touch unknown slots.
- *
- * A NEW instruction kind is a TS compile error here (`never` check) and a
- * runtime full barrier until classified — it can never silently become
- * re-orderable (#2134's founding requirement).
- */
+/** What an instruction does itself, without what its nested buffers do. */
 export function ownEffectsOf(instr: IrInstr): IrEffects {
+  const { row, reads, writes } = ROW_READERS.get(instr.kind) ?? unknownKind(instr.kind);
+  const isAnyCode = runsCode(instr, row);
   const fx: IrEffects = {
-    reads: NO_MEMORY,
-    writes: NO_MEMORY,
-    control: false,
-    throws: false,
-    creates: false,
-    allSlots: false,
+    reads: isAnyCode ? "any" : reads(instr),
+    writes: isAnyCode ? "any" : writes(instr),
+    control: row.control === true,
+    throws: row.throws === true,
+    creates: row.creates === true,
+    allSlots: row.anySlots === true,
     readSlots: new Set(),
-    writeSlots: new Set(stateSlotsOf(instr)),
+    writeSlots: new Set(),
   };
-  if (isDescribed(instr)) {
-    const row = rowOf(instr.kind);
-    const { reads, writes } = MEMORY_OF_ROW[instr.kind];
-    const isAnyCode = runsCode(instr, row);
-    fx.reads = isAnyCode ? "any" : reads(instr);
-    fx.writes = isAnyCode ? "any" : writes(instr);
-    fx.throws = row.throws === true;
-    fx.creates = row.creates === true;
-    return fx;
-  }
-  switch (instr.kind) {
-    // Pure: constants, arithmetic, allocation of fresh objects, immutable
-    // string content ops. Re-ordering these is unobservable.
-    case "const":
-    case "binary":
-    case "unary":
-    case "select":
-      break;
-    case "intrinsic":
-      fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
-      break;
-    case "object.temporary": // (#9568) It never does, but only an instruction with an effect stays without a result.
-      fx.throws = true;
-      break;
-    case "object.new":
-    case "refcell.new":
-    case "closure.new":
-      fx.creates = true;
-      break;
-    case "extern.regex": // `RegExp_new` throws for a bad pattern
-      fx.creates = fx.throws = true;
-      break;
-    case "global.get":
-      fx.reads = memoryOf(globalMemory(instr.target));
-      break;
-    case "global.set":
-      fx.writes = memoryOf(globalMemory(instr.target));
-      break;
-    case "object.get":
-      fx.reads = memoryOf(fieldMemory(instr.name));
-      break;
-    case "object.set":
-      fx.writes = memoryOf(fieldMemory(instr.name));
-      break;
-    case "class.get":
-    case "fnctor.get":
-      fx.reads = memoryOf(fieldMemory(instr.fieldName));
-      break;
-    case "class.set":
-      fx.writes = memoryOf(fieldMemory(instr.fieldName));
-      break;
-    case "class.instanceof": // (#3144) reads the receiver's __tag struct field
-      fx.reads = memoryOf(fieldMemory("__tag"));
-      break;
-    case "refcell.get":
-      fx.reads = memoryOf("cell");
-      break;
-    case "refcell.set":
-      fx.writes = memoryOf("cell");
-      break;
-    case "closure.cap":
-      fx.reads = memoryOf("capture");
-      break;
-    // Call-like: may read AND write arbitrary heap state. `extern.prop` can
-    // trigger a host getter; iterator ops advance host iterator state.
-    case "call": {
-      const { effects } = instr;
-      const operation = effects ? undefined : closedOperation(instr);
-      if (effects) {
-        fx.reads = memoryOf(...effects.reads);
-        fx.writes = memoryOf(...effects.writes);
-        fx.throws = effects.throws;
-        fx.creates = effects.creates;
-      } else if (operation) {
-        fx.reads = operation.reads;
-        fx.writes = operation.writes;
-        fx.throws = operation.throws;
-        fx.creates = operation.creates;
-      } else fx.reads = fx.writes = "any";
-      break;
-    }
-    case "class.call":
-    case "class.super_init": // #3000-E — runs parent `_init` (writes parent fields on self)
-    case "class.super_call": // #3000-E — static-dispatched parent method (arbitrary heap effect)
-    case "class.static_call": // (#3144) — static method body, arbitrary heap effect
-    case "closure.call":
-    case "extern.call":
-    case "class.new":
-    case "fnctor.new":
-    case "extern.new":
-    case "extern.prop":
-    case "extern.propSet":
-    case "iter.new":
-    case "iter.next":
-    case "iter.return":
-      fx.reads = fx.writes = "any";
-      break;
-    // Reads of memory without a name, which run no user code: the result record of an iterator step.
-    case "iter.done":
-    case "iter.value":
-      fx.reads = "any";
-      break;
-    // Control that touches no memory: never re-ordered with an access to memory, never dropped.
-    case "throw":
-    case "br.label":
-    case "early.return":
-      fx.control = true;
-      break;
-    // A suspension, or the completion of an async function: other code runs.
-    case "await":
-    case "gen.start":
-    case "gen.yield":
-    case "async.return":
-    case "async.throw":
-      fx.reads = fx.writes = "any";
-      fx.control = true;
-      break;
-    // Generator ops read/write the function-level buffer/pendingThrow slots
-    // (slot indices live on IrFunction, not on the instr) plus the heap.
-    // Raw embedded Wasm may contain arbitrary ops including local.set.
-    case "gen.push":
-    case "gen.epilogue":
-    case "gen.yieldStar":
-    case "gen.setReturn":
-    case "raw.wasm":
-      fx.reads = fx.writes = "any";
-      fx.allSlots = true;
-      break;
-    case "slot.read":
-      fx.readSlots.add(instr.slotIndex);
-      break;
-    case "slot.write":
-      fx.writeSlots.add(instr.slotIndex);
-      break;
-    // A loop gives its parameters their values, so none can leave it or stand for another one of the same type.
-    case "loop.param":
-      fx.control = true;
-      break;
-    case "forof.iter": // iterator protocol host calls
-      fx.reads = fx.writes = "any";
-      break;
-    // These do nothing but run their buffers and write their state slots.
-    case "while.loop":
-    case "for.loop":
-    case "try":
-    case "if":
-    case "if.stmt":
-    case "labeled.block":
-    case "switch":
-      break;
-    default: {
-      // Future instruction kinds default to a full barrier so a new kind can
-      // never silently become re-orderable.
-      const _exhaustive: never = instr;
-      void _exhaustive;
-      fx.reads = fx.writes = "any";
-      fx.control = true;
-      fx.allSlots = true;
-      break;
-    }
-  }
+  if (row.slots.length > 0 || instr.kind === "try" || instr.kind === "gen.yield")
+    for (const slot of stateSlotsOf(instr)) fx.writeSlots.add(slot);
+  if (row.slotRead) fx.readSlots.add(fieldOf<number>(instr, row.slotRead));
+  if (row.slotWritten) fx.writeSlots.add(fieldOf<number>(instr, row.slotWritten));
+  if (instr.kind === "call") narrowToCallee(fx, instr);
+  else if (instr.kind === "intrinsic") fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
   return fx;
 }
 
-type MemoryReader = (instr: DescribedInstr) => IrMemory;
+/** Leaves of `fx` what is known about the callee: a pass has described it, or it is a function of the runtime. */
+function narrowToCallee(fx: IrEffects, call: IrInstrCall): void {
+  const { effects } = call;
+  const operation = effects ? undefined : closedOperation(call);
+  if (effects) {
+    fx.reads = memoryOf(...effects.reads);
+    fx.writes = memoryOf(...effects.writes);
+  } else if (operation) {
+    fx.reads = operation.reads;
+    fx.writes = operation.writes;
+  }
+  const { throws, creates } = effects ?? operation ?? fx;
+  fx.throws = throws;
+  fx.creates = creates;
+}
+
+type MemoryReader = (instr: IrInstr) => IrMemory;
 
 function memoryReader(rule: MemoryRule = []): MemoryReader {
   if (rule === "any") return () => rule;
@@ -299,17 +148,24 @@ function memoryReader(rule: MemoryRule = []): MemoryReader {
   if (rule === "copied")
     return (instr) => ("operation" in instr && instr.operation === "copy" ? addressedMemory() : NO_MEMORY);
   if ("buffer" in rule) return (instr) => memoryOf(bufferMemory(fieldOf<IrNumberBuffer>(instr, rule.buffer)));
+  if ("global" in rule) return (instr) => memoryOf(globalMemory(fieldOf<IrGlobalRef>(instr, rule.global)));
+  if ("field" in rule) return (instr) => memoryOf(fieldMemory(fieldOf<string>(instr, rule.field)));
   const named = memoryOf(...rule);
   return () => named;
 }
 
-const MEMORY_OF_ROW = Object.fromEntries(
-  DESCRIBED_KINDS.map((kind) => {
-    const { reads, writes } = rowOf(kind);
-    return [kind, { reads: memoryReader(reads), writes: memoryReader(writes) }];
+interface RowReaders {
+  readonly row: OperationRow;
+  readonly reads: MemoryReader;
+  readonly writes: MemoryReader;
+}
+/** A row with the readers of its memory: this is asked for every instruction, so one lookup has it all. */
+const ROW_READERS: ReadonlyMap<IrInstrKind, RowReaders> = new Map(
+  INSTRUCTION_KINDS.map((kind) => {
+    const row = rowOf(kind);
+    return [kind, { row, reads: memoryReader(row.reads), writes: memoryReader(row.writes) }];
   }),
-) as Readonly<Record<DescribedKind, { readonly reads: MemoryReader; readonly writes: MemoryReader }>>;
-
+);
 /** Whether it stores into memory, or runs code that could: user code, a getter, a `valueOf`, a call nothing describes. */
 export function writesMemory(fx: IrEffects): boolean {
   return touchesMemory(fx.writes);
@@ -397,17 +253,11 @@ export const changesAnything = (fx: IrEffects): boolean =>
  * (#8139) how a `yield*` was resumed.
  */
 export function stateSlotsOf(instr: IrInstr): readonly number[] {
-  if (isDescribed(instr)) return rowOf(instr.kind).slots.map((name) => fieldOf<number>(instr, name));
-  switch (instr.kind) {
-    case "forof.iter":
-      return [instr.iterSlot, instr.resultSlot, instr.elementSlot];
-    case "try":
-      return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : [];
-    case "switch":
-      return [instr.discSlot];
-    case "gen.yield":
-      return instr.delegation ? [instr.delegation.receivedSlot, instr.delegation.modeSlot] : [];
-    default:
-      return [];
-  }
+  if (instr.kind === "try")
+    return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : NO_SLOTS;
+  if (instr.kind === "gen.yield")
+    return instr.delegation ? [instr.delegation.receivedSlot, instr.delegation.modeSlot] : NO_SLOTS;
+  const { slots } = rowOf(instr.kind);
+  return slots.length === 0 ? NO_SLOTS : slots.map((name) => fieldOf<number>(instr, name));
 }
+const NO_SLOTS: readonly number[] = [];

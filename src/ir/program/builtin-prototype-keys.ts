@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/legacy/ir-bridge/selection/realm-keys.ts` re-exports them).
  */
+import { builtinMethodName } from "../../runtime/contracts/method-aliases.js";
 import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import { PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
@@ -210,9 +211,11 @@ export const isObjectPrototypeName = (name: string): boolean =>
 
 export { realmMethodId };
 export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
-/** (#8624) `name` as the name of a String.prototype method the realm runs, if it is one. */
-export const nativeStringMethod = (name: string | undefined): NativeStringPrototypeAlgorithm | undefined =>
-  name !== undefined && NATIVE_STRING_METHOD_NAMES.has(name) ? (name as NativeStringPrototypeAlgorithm) : undefined;
+/** (#8624) The String.prototype method that the realm has under `name`, which may be an older one, if it runs it. */
+export const nativeStringMethod = (name: string | undefined): NativeStringPrototypeAlgorithm | undefined => {
+  const method = name && builtinMethodName(name);
+  return method && NATIVE_STRING_METHOD_NAMES.has(method) ? (method as NativeStringPrototypeAlgorithm) : undefined;
+};
 
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
@@ -769,7 +772,7 @@ export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
  * (#8004) A provided global the native realm does not hold: a host's name (`HOST_ONLY_GLOBAL_NAMES`,
  * `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such property, whatever the lib declares.
  */
-const isUnheldGlobalName = (name: string): boolean =>
+export const isUnheldGlobalName = (name: string): boolean =>
   HOST_ONLY_GLOBAL_NAMES.has(name) || STANDALONE_ABSENT_GLOBAL_NAMES.has(name);
 
 /**

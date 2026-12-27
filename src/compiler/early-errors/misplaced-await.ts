@@ -4,6 +4,7 @@ import type { EarlyErrorContext } from "./context.js";
 import {
   isInsideAsyncFunction,
   isInsideClassStaticBlock,
+  isInsideFieldInitializer,
   isInsideFunction,
   isInsideNestedFunction,
   outsideElementNames,
@@ -29,7 +30,7 @@ export function refuseMisplacedAwait(ctx: EarlyErrorContext, node: ts.Node, what
     return;
   }
   const insideFunction = ctx.moduleGoal ? isInsideFunction(site) : isInsideNestedFunction(site);
-  if (insideFunction && !isInsideAsyncFunction(site)) {
+  if ((insideFunction || isInsideFieldInitializer(site)) && !isInsideAsyncFunction(site)) {
     ctx.addError(node, `${what} is only allowed in async functions`);
   }
 }

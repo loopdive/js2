@@ -306,7 +306,7 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       const text = builtinMethodName(node.text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
-      // A call by an older name (`text.trimLeft()`) takes the method as a value: only the newer name has a direct call.
+      // A call by an older name (`date.toGMTString()`) may take the method as a value: only the newer name is a method of its own.
       const isOlderName = text !== node.text;
       if (!named || (!crossRealm && !isOlderName && isCalledOrDefinedMember(node))) return;
       // `{ at = () => 1 }` names the function and takes the member.

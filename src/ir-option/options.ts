@@ -63,6 +63,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   allowJs: "read",
   checkTypes: "read",
   skipSemanticDiagnostics: "forwarded",
+  experimentalDecorators: "read",
   enforceJsEarlyErrors: "forwarded",
   strictJsSyntax: refused("Use 'enforceJsEarlyErrors', which stops on every early error.", false),
   safe: refused(undefined, false),
@@ -75,6 +76,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // The output's form.
   prefer: "forwarded",
+  optimizer: "read",
   laneWidth: "forwarded",
   threads: "forwarded",
   optimize: "read",
