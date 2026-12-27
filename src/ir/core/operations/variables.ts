@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { CARRIED, OPAQUE, type Operations } from "./operation.js";
+
+export const GLOBAL_OPERATIONS: Operations<"global.get" | "global.set"> = {
+  "global.get": { operands: {}, reads: { global: "target" }, backends: ["linear"] },
+  "global.set": {
+    operands: { value: OPAQUE },
+    result: "none",
+    writes: { global: "target" },
+    backends: ["linear"],
+  },
+};
+
+/** The variables of one function. A slot carries a value to its reads. */
+export const SLOT_OPERATIONS: Operations<"slot.read" | "slot.write"> = {
+  "slot.read": { operands: {}, slotRead: "slotIndex", backends: ["linear"] },
+  "slot.write": {
+    operands: { value: CARRIED },
+    result: "none",
+    slotWritten: "slotIndex",
+    backends: ["linear"],
+  },
+};

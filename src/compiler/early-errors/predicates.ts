@@ -744,12 +744,27 @@ export function isInsideAsyncParams(node: ts.Node): boolean {
   return false;
 }
 
+/** Whether `node` is the value of a class field, which is parsed without [Await] and [Yield] (§15.7 FieldDefinition). */
+export const isFieldInitializer = (node: ts.Node): boolean =>
+  node.parent && ts.isPropertyDeclaration(node.parent) && node.parent.initializer === node;
+
+/** Whether `node` is code of the value of a class field, and of no function in it. */
+export function isInsideFieldInitializer(node: ts.Node): boolean {
+  let current = node;
+  while (!isFieldInitializer(current)) {
+    if (!current.parent || ts.isFunctionLike(current)) return false;
+    current = current.parent;
+  }
+  return true;
+}
+
 /** Check if a node is inside an async function (including async generators). */
 export function isInsideAsyncFunction(node: ts.Node): boolean {
   const chain: ts.Node[] = [];
   let result: boolean | undefined;
+  let child = node;
   let current: ts.Node | undefined = node.parent;
-  while (current) {
+  while (current && !isFieldInitializer(child)) {
     const cached = insideAsyncFunctionCache.get(current);
     if (cached !== undefined) {
       result = cached;
@@ -761,14 +776,16 @@ export function isInsideAsyncFunction(node: ts.Node): boolean {
       result = false;
       break;
     }
-    if (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current) || ts.isMethodDeclaration(current)) {
+    if (
+      ts.isFunctionDeclaration(current) ||
+      ts.isFunctionExpression(current) ||
+      ts.isMethodDeclaration(current) ||
+      ts.isArrowFunction(current)
+    ) {
       result = current.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
       break;
     }
-    if (ts.isArrowFunction(current)) {
-      result = current.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
-      break;
-    }
+    child = current;
     current = current.parent;
   }
   const final = result ?? false;

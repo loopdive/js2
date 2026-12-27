@@ -42,6 +42,10 @@ describe("Python values without a known type", () => {
     "long-integers-in-containers",
     "long-literals",
     "steps",
+    "classes-without-types",
+    "values-that-can-be-none",
+    "integers-at-the-top-level",
+    "values-for-the-library",
     "loop-else",
   ])("print what CPython prints: %s", async (name) => {
     const { output, error } = await run(fixture(`objects/${name}.py`));
@@ -72,7 +76,7 @@ describe("Python values without a known type", () => {
     expect({ output, error }).toEqual({ output: "before\n", error: expected });
   });
 
-  it.each(["references", "returning", "integers-in-lists"])(
+  it.each(["references", "returning", "integers-in-lists", "fields"])(
     "releases what a program no longer holds: %s",
     async (name) => {
       const pagesAfter = async (times: number): Promise<number> => {
@@ -116,7 +120,10 @@ describe("Python values without a known type", () => {
   });
 
   it.each([
-    ["class C:\n    def __init__(self, x):\n        self.x = x", "a field cannot hold any object yet"],
+    [
+      "class C:\n    def __init__(self, x):\n        self.x = x\ndef f(x):\n    return x + 1\nf(C(1))",
+      "a value of type C cannot be used as an object yet",
+    ],
     ["def f(x):\n    return x\nf([1, 2, *[3]])", "'*' in front of a value is not supported"],
     ["def f(x):\n    return x.__class__\nf([1, 'a'][0])", "the attribute '__class__' is not supported"],
     ["def f(x):\n    return x.__len__()\nf([1, 'a'][0])", "the attribute '__len__' is not supported"],

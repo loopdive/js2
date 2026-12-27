@@ -3,7 +3,7 @@
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { escapes } from "../../../wasm/physical/packed-escapes.js";
 import type { PackedCode } from "../../../wasm/physical/packed-code.js";
-import type { StackEffect } from "./operand-start.js";
+import type { StackEffect } from "../../../wasm/physical/stack-effect.js";
 
 /** What the code of a module tells the search about its rows. */
 export interface LiteralReader {

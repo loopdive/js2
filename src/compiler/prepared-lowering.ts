@@ -25,6 +25,7 @@ import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
+import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { type Packed, packModule, type PackedStorage, unpackModule } from "../wasm/physical/packed-code.js";
@@ -137,13 +138,21 @@ export function lowerPreparedProgram(
     // Another module that is joined with this one has data of its own, or none.
     return separate ? lowered : withStoredTexts(lowered, lowered !== code);
   };
+  // (#10080) The passes know functions by the shape of their code, and a frame is as large as its locals.
+  const overflow = library ? undefined : program.stackOverflow;
+  const counted = (ready: NeutralProgram): NeutralProgram =>
+    overflow === undefined ? ready : countStackDepth(ready, overflow);
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
     const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
     const shared = optimizes ? shareLocals(whole) : whole;
-    return backend === "linear" ? lowerToLinear(unpackModule(shared), start) : lowerToGc(shared, start);
+    if (backend === "linear") return lowerToLinear(counted(unpackModule(shared)), start);
+    return lowerToGc(
+      overflow !== undefined ? packModule(counted(unpackModule(shared)), keepsPositions, "neutral") : shared,
+      start,
+    );
   };
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {

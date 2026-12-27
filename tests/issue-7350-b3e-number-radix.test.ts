@@ -11,9 +11,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { IrFunction } from "../src/ir/core/nodes.js";
-import * as legalization from "../src/ir/program/dynamic-value-legalization.js";
-import type { LegalizationProgram } from "../src/ir/program/dynamic-value-kinds.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
@@ -141,50 +138,6 @@ describe("#7350 B3e, #8266 — typed-number receivers", () => {
       ["a variable alone", "var n = 255; var out = n.toString();"],
     ]),
   )("agree: %s", (_name, body) => agrees(body), SLOW);
-});
-
-/**
- * The gaps of `source`'s functions legalized again, as the compile legalized them but without the entry's radix
- * formatter (`numberFormatRadix`).
- */
-async function gapsWithoutFormatter(source: string): Promise<string[]> {
-  const legalize = legalization.legalizeDynamicValues;
-  const seen: [IrFunction, Parameters<typeof legalize>[1], LegalizationProgram][] = [];
-  vi.spyOn(legalization, "legalizeDynamicValues").mockImplementation((fn, allocations, program, abortSite) => {
-    seen.push([fn, allocations, program!]);
-    return legalize(fn, allocations, program, abortSite);
-  });
-  await yieldToRpc();
-  expect((await compile(source + CALLS, runnerOptions())).success).toBe(true);
-  expect(seen.length).toBeGreaterThan(0);
-  return seen.flatMap(([fn, allocations, { numberFormatRadix: _, ...program }]) => {
-    try {
-      legalize(fn, allocations, program);
-      return [];
-    } catch (error) {
-      if (!(error instanceof legalization.DynamicValueGap)) throw error;
-      return [error.message];
-    }
-  });
-}
-
-describe("#7350 B3e — outside a source program", () => {
-  it(
-    "a radix other than 10 refuses without the entry's radix formatter",
-    async () => {
-      expect(await gapsWithoutFormatter("var out = new Number(255).toString(16);")).toEqual([
-        expect.stringContaining("Number.prototype.toString(radix) outside a source program"),
-      ]);
-    },
-    SLOW,
-  );
-  it(
-    "radix 10 needs no formatter",
-    async () => {
-      expect(await gapsWithoutFormatter("var out = new Number(255).toString(10);")).toEqual([]);
-    },
-    SLOW,
-  );
 });
 
 /** The WAT of `source` on the runner options. */

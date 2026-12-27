@@ -15,6 +15,7 @@ import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutra
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import { stackEffects } from "../../../wasm/physical/stack-effect.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalName } from "./literal-property-key.js";
@@ -25,7 +26,6 @@ import {
   type LiteralReader,
   MAX_DEFINITIONS,
 } from "./fresh-literal-definitions.js";
-import { stackEffect } from "./operand-start.js";
 
 export interface LiteralTableSlots {
   readonly literal?: number;
@@ -192,14 +192,10 @@ function guardedLists(code: PackedCode, root: number): ReadonlySet<number> {
   return guarded;
 }
 
-function literalReader(
-  mod: PackedStorage,
-  d: LiteralTableSlots,
-  types: ReturnType<typeof indexPhysicalTypes>["entries"],
-  calls: LiteralPass["calls"],
-): LiteralReader {
+function literalReader(mod: PackedStorage, d: LiteralTableSlots, calls: LiteralPass["calls"]): LiteralReader {
   const { code } = mod;
-  const effect = (row: number) => stackEffect(mod, types, code.shallow(row));
+  const effectOf = stackEffects(mod);
+  const effect = (row: number) => effectOf(code.shallow(row));
   return {
     code,
     effect,
@@ -304,7 +300,7 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
   const pass: LiteralPass = {
     d,
     calls,
-    reader: literalReader(mod, d, types, calls),
+    reader: literalReader(mod, d, calls),
     allocates: (row) => calls(row, literal),
     isSought: code.holding((row) => calls(row, d.element) || calls(row, literal)),
     prototype: maker.slice(0, 2),

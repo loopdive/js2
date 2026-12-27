@@ -5,11 +5,11 @@ import { verifyIrBackendLegality } from "../../src/ir/analysis/backend-legality.
 import { ownEffectsOf, stateSlotsOf } from "../../src/ir/analysis/effects.js";
 import type { IrMemory } from "../../src/ir/analysis/memory-kinds.js";
 import { operandUses } from "../../src/ir/analysis/operand-fates.js";
-import { rowOf, type DescribedInstr, type DescribedKind } from "../../src/ir/core/instruction-fields.js";
-import type { IrFunction, IrValueId } from "../../src/ir/core/nodes.js";
+import { rowOf, type IrInstrKind } from "../../src/ir/core/instruction-fields.js";
+import type { IrFunction, IrInstr, IrValueId } from "../../src/ir/core/nodes.js";
 import { type IrNumberBuffer, typedArrayType } from "../../src/ir/core/number-buffers.js";
 import { irVal, type IrType } from "../../src/ir/core/types.js";
-import { checkDescribed } from "../../src/ir/runtime/operation-verification.js";
+import { checkOperation } from "../../src/ir/runtime/operation-verification.js";
 import { JS_TAG_DOMAIN, JS_TAG_IDS } from "../../src/ir/runtime/js-tag-domain.js";
 
 const f64 = irVal({ kind: "f64" });
@@ -21,8 +21,10 @@ export const OF_KIND: Readonly<Record<string, IrType>> = {
 };
 const buffer = { id: 1, name: "b", element: "int32" } as unknown as IrNumberBuffer;
 
+const LISTS: ReadonlySet<string> = new Set(["elements", "args", "values", "captures", "captureArgs", "inits", "nexts"]);
+
 /** An instruction of the kind whose operands are the values 0, 1, 2, … and whose result is value 9. */
-export function sample(kind: DescribedInstr["kind"], resultType: IrType | null): DescribedInstr {
+export function sample(kind: IrInstrKind, resultType: IrType | null, fields: object = {}): IrInstr {
   const { operands, slots } = rowOf(kind);
   return {
     kind,
@@ -40,27 +42,26 @@ export function sample(kind: DescribedInstr["kind"], resultType: IrType | null):
     target: { name: "F", binding: { kind: "unit" } },
     ...(/load|store/.test(kind) && { access: "int32", alias: "same", offset: 0 }),
     ...Object.fromEntries(slots.map((name) => [name, 0])),
-    ...Object.fromEntries(
-      operands.map(({ name }, value) => [name, name === "elements" || name === "args" ? [value] : value]),
-    ),
+    ...Object.fromEntries(operands.map(({ name }, value) => [name, LISTS.has(name) ? [value] : value])),
     result: resultType && 9,
     resultType,
-  } as unknown as DescribedInstr;
+    ...fields,
+  } as unknown as IrInstr;
 }
 
-export function problems(instr: DescribedInstr, types: readonly (IrType | undefined)[]): string[] {
+export function problems(instr: IrInstr, types: readonly (IrType | undefined)[]): string[] {
   const typeOf = new Map(
     types.flatMap((type, value) => (type ? [[value as unknown as IrValueId, type] as const] : [])),
   );
   const found: string[] = [];
-  checkDescribed(instr, { typeOf, definitions: new Map(), numSlots: 1, domain: JS_TAG_DOMAIN }, (problem) =>
+  checkOperation(instr, { typeOf, definitions: new Map(), numSlots: 1, domain: JS_TAG_DOMAIN }, (problem) =>
     found.push(problem),
   );
   return found;
 }
 
 /** Whether linear memory has the instruction: every other type of the function is one that it has. */
-function isLegal(instr: DescribedInstr): boolean {
+function isLegal(instr: IrInstr): boolean {
   const block = {
     id: 0,
     blockArgs: [],
@@ -76,16 +77,16 @@ function isLegal(instr: DescribedInstr): boolean {
 type Facts = string;
 /** The types of its operands and of its result. A dash stands for one that depends on the instruction, or is not checked. */
 type Types = string;
+export type RowTable<Kind extends IrInstrKind> = Readonly<
+  Record<Kind, readonly [Facts, Types, fields?: Readonly<Record<string, unknown>>]>
+>;
 
 /** Compares the rows with tables that do not come from them, and what the readers make of a row with the row. */
-export function describeRows<Kind extends DescribedKind>(
-  issue: string,
-  table: Readonly<Record<Kind, readonly [Facts, Types]>>,
-): void {
+export function describeRows<Kind extends IrInstrKind>(issue: string, table: RowTable<Kind>): void {
   describe.each(Object.keys(table) as Kind[])(`${issue} the row of %s`, (kind) => checkRow(kind, ...table[kind]));
 }
 
-function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
+function checkRow(kind: IrInstrKind, facts: Facts, types: Types, fields?: object): void {
   const { operands, result } = rowOf(kind);
   const right = operands.map(({ type }) => (type ? OF_KIND[type] : undefined));
   const made = kind === "buffer.value" ? typedArrayType(buffer) : null;
@@ -94,18 +95,25 @@ function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
   it("is plain data", () => expect(structuredClone(rowOf(kind))).toEqual(rowOf(kind)));
 
   it("touches, keeps and runs on what the table says", () => {
-    const instr = sample(kind, produced);
-    const { reads, writes, throws, creates } = ownEffectsOf(instr);
+    const instr = sample(kind, produced, fields);
+    const { reads, writes, throws, creates, control, allSlots, readSlots, writeSlots } = ownEffectsOf(instr);
     const named = (memory: IrMemory): string => (memory === "any" ? memory : [...memory].join());
+    const state = stateSlotsOf(instr);
     const legal = isLegal(instr) ? "linear" : "";
     const row = [
       operandUses(instr)
         .map(({ fate }) => fate)
         .join(),
       ...[`reads ${named(reads)}`, `writes ${named(writes)}`, throws && "throws", creates && "creates"],
-      ...[`slots ${stateSlotsOf(instr).length}`, legal],
+      ...[control && "control", allSlots && "any slot"],
+      ...[
+        `slots ${state.length}`,
+        `reads slot ${[...readSlots]}`,
+        `writes slot ${[...writeSlots].filter((slot) => !state.includes(slot))}`,
+      ],
+      legal,
     ];
-    expect(row.filter((fact) => fact && !/^(reads|writes) $|^slots 0$/.test(fact)).join("; ")).toBe(facts);
+    expect(row.filter((fact) => fact && !/^(reads|writes) (slot )?$|^slots 0$/.test(fact)).join("; ")).toBe(facts);
   });
 
   it("names the types in the table", () => {
@@ -113,21 +121,21 @@ function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
   });
 
   it("accepts the types it names, and what it does not know", () => {
-    expect(problems(sample(kind, produced), [])).toEqual([]);
-    expect(problems(sample(kind, produced), right)).toEqual([]);
+    expect(problems(sample(kind, produced, fields), [])).toEqual([]);
+    expect(problems(sample(kind, produced, fields), right)).toEqual([]);
   });
 
   it("finds each operand and the result of another type", () => {
     for (const [place, { name, type }] of operands.entries()) {
       if (!type) continue;
       for (const other of Object.keys(OF_KIND).filter((candidate) => candidate !== type))
-        expect(problems(sample(kind, produced), right.with(place, OF_KIND[other]))).toContain(
+        expect(problems(sample(kind, produced, fields), right.with(place, OF_KIND[other]))).toContain(
           `${kind} ${name} must be ${type}, got ${other}`,
         );
     }
     if (!result) return;
     const other = result === "dynamic" ? "f64" : "dynamic";
-    expect(problems(sample(kind, OF_KIND[other]!), right)).toContain(
+    expect(problems(sample(kind, OF_KIND[other]!, fields), right)).toContain(
       result === "none" ? `${kind} must not produce a value` : `${kind} resultType must be ${result}, got ${other}`,
     );
   });

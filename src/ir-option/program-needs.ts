@@ -77,10 +77,24 @@ function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
   return global?.declarations?.some(isDomDeclaration) === true;
 }
 
+/** (#10188) Whether `node` hands on the imported `name`, which is a value or of a module that is not there: `export { name }`. */
+function handsOnValue(node: ts.Node, name: string, checker: ts.TypeChecker): boolean {
+  if (
+    !ts.isExportSpecifier(node) ||
+    node.isTypeOnly ||
+    node.parent.parent.moduleSpecifier ||
+    (node.propertyName ?? node.name).text !== name
+  )
+    return false;
+  const local = checker.getExportSpecifierLocalTargetSymbol(node);
+  return local !== undefined && (checker.getAliasedSymbol(local).flags & ts.SymbolFlags.Value) !== 0;
+}
+
 /** Whether `file` reads the imported `name` as a value: in TypeScript an import that only names types leaves no trace. */
 function readsValue(file: ts.SourceFile, name: string, checker: ts.TypeChecker): boolean {
   const reads = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && node.text === name && valueSymbol(node, checker) !== "none") ||
+    handsOnValue(node, name, checker) ||
     (!ts.isImportDeclaration(node) && ts.forEachChild(node, reads) === true);
   return reads(file);
 }

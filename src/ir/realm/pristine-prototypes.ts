@@ -15,11 +15,13 @@
  *
  * The value bridge does not count (#9216). It reads any key and stores under any key, but its driver names only the own
  * keys of a value and a few members that lead to no prototype (`length`, `message`), and it stores only in objects it has
- * just made. So it changes no prototype and hands none out that the program does not.
+ * just made. So it changes no prototype and hands none out that the program does not. Nor does a library with a stored
+ * proof of that count (#10137): its text defines globals, which the questions below take for more.
  */
 import {
   mayReadGlobalBindingWriter,
   sourceConstructorMembers,
+  sourceNamesIterationRoute,
   sourceOnlyReadsMember,
   sourcePrototypeRoutes,
   sourceRunsDynamicCode,
@@ -34,10 +36,11 @@ import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { localVarStores } from "../analysis/ast-scope.js";
-import { asksOnlyTruth } from "../analysis/condition-position.js";
+import { asksOnlyTruth, isStrictEqualityOperand } from "../analysis/condition-position.js";
 import { keyValues } from "../objects/key-values.js";
+import { isCompiledAhead, leavesBuiltIns } from "../realm-library/program-parts.js";
+import { makesRealms } from "./realm-entry.js";
 import { computedReadKey } from "./realm-member-writes.js";
-import { isStrictEqualityOperand } from "../analysis/condition-position.js";
 
 /** The constructors whose prototypes matter, with their statics. A method of `Function.prototype` sees each as `this`. */
 const REALM_STATICS: Readonly<Record<"Array" | "Function" | "Object" | "String", readonly string[]>> = {
@@ -86,7 +89,7 @@ export function prototypeRoutes(
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
 ): readonly ts.Node[] {
-  const programFiles = sourceFiles.filter((file) => !isValueBridgeFile(file.fileName));
+  const programFiles = sourceFiles.filter((file) => !isValueBridgeFile(file.fileName) && !leavesBuiltIns(file));
   const readsPrototype = (key: ts.Expression): boolean => {
     if (onlyTestsMember(key)) return false;
     const values = keyValues(key);
@@ -121,6 +124,19 @@ export function prototypeRoutes(
     return places;
   });
 }
+
+/**
+ * (#9598) Whether every array is iterated as the realm iterates it: by index, with no `return` to call at the end. All
+ * code that runs in the program must be in `sourceFiles`. The program on a library compiled ahead is not, nor is the
+ * code of another realm, whose arrays may come here.
+ */
+export const arrayIterationIsRealms = (
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+): boolean =>
+  !makesRealms(sourceFiles) &&
+  !sourceFiles.some((file) => isCompiledAhead(file) || sourceNamesIterationRoute(file)) &&
+  prototypesArePristine("Array", sourceFiles, isNumber);
 
 /**
  * (#8624) Whether no object of the program has a member named `name` but the ones the realm made: whatever `x` is, `x.m`

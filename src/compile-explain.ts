@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { ExportBoundaryPolicy } from "./boundary-policy.js";
 import type { CapabilityProviderDiagnostic, PlatformCapabilityRequirement } from "./capability-registry.js";
 import type { HostImportInventorySummary } from "./host-import-policy.js";
 import type { CompileTargetProfile } from "./target-profile.js";
@@ -16,7 +15,6 @@ export interface CompileExplanationV1 {
   readonly hostImports: HostImportInventorySummary;
   readonly capabilities: readonly PlatformCapabilityRequirement[];
   readonly capabilityDiagnostics: readonly CapabilityProviderDiagnostic[];
-  readonly exportBoundaries: Readonly<Record<string, ExportBoundaryPolicy>>;
 }
 
 export interface CompileExplanationInput {
@@ -24,17 +22,13 @@ export interface CompileExplanationInput {
   readonly hostImports: HostImportInventorySummary;
   readonly capabilities: readonly PlatformCapabilityRequirement[];
   readonly capabilityDiagnostics: readonly CapabilityProviderDiagnostic[];
-  readonly exportBoundaries: Readonly<Record<string, ExportBoundaryPolicy>>;
 }
 
 function explanationStatus(input: CompileExplanationInput): CompileExplanationStatus {
   if (input.hostImports.byClassification.unknown > 0 || input.capabilityDiagnostics.length > 0) return "unknown";
   if (input.capabilities.length > 0) return "declared-host-capability";
   const providerImports =
-    input.hostImports.byClassification["value-adapter"] +
-    input.hostImports.byClassification["instance-lifecycle"] +
-    input.hostImports.byClassification["host-accelerator"] +
-    input.hostImports.byClassification["regime-gap"];
+    input.hostImports.byClassification["value-adapter"] + input.hostImports.byClassification["instance-lifecycle"];
   return providerImports > 0 ? "runtime-provider" : "host-free-wasm";
 }
 
@@ -47,7 +41,6 @@ export function buildCompileExplanation(input: CompileExplanationInput): Compile
     hostImports: input.hostImports,
     capabilities: Object.freeze([...input.capabilities]),
     capabilityDiagnostics: Object.freeze([...input.capabilityDiagnostics]),
-    exportBoundaries: input.exportBoundaries,
   });
 }
 
@@ -59,7 +52,6 @@ export function formatCompileExplanation(explanation: CompileExplanationV1): str
     `backend: ${explanation.target.backend}`,
     `environment: ${explanation.target.environment}`,
     `semantic provider: ${explanation.target.semanticProviders}`,
-    `host value interop: ${explanation.target.hostValueInterop}`,
     `host imports: ${explanation.hostImports.total}`,
   ];
   for (const [classification, count] of Object.entries(explanation.hostImports.byClassification)) {
@@ -81,6 +73,5 @@ export function formatCompileExplanation(explanation: CompileExplanationV1): str
     for (const diagnostic of explanation.capabilityDiagnostics)
       lines.push(`  ${diagnostic.code}: ${diagnostic.message}`);
   }
-  lines.push(`export boundaries: ${Object.keys(explanation.exportBoundaries).length}`);
   return `${lines.join("\n")}\n`;
 }

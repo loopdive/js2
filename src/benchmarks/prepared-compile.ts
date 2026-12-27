@@ -203,6 +203,8 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   const { target, prefer, laneWidth, forcedMisses, performanceReport } = options;
   const common = {
     allowJs: true,
+    // No benchmark reads the text, which takes gigabytes for a program the size of TypeScript.
+    emitWat: false,
     target,
     prefer,
     laneWidth,

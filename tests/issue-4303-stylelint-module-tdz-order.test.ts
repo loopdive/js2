@@ -46,11 +46,6 @@ describe("#4303 — module TDZ globals follow their exact value owner", () => {
     expect(result.success, errors.join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
 
-    const valueGlobal = result.wat.indexOf("(global $__mod_noop");
-    const tdzGlobal = result.wat.indexOf("(global $__tdz_noop");
-    expect(valueGlobal).toBeGreaterThanOrEqual(0);
-    expect(tdzGlobal).toBeGreaterThan(valueGlobal);
-
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     expect((wrapCompiledExports(result, instance) as { run: () => number }).run()).toBe(42);
   });

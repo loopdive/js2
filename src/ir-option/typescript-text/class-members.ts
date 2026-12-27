@@ -1,15 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9854) `constructor(private x: number)`: a field `x` of the class and a store into it. */
 import { isSuperCall } from "../../ir/objects/super-syntax.js";
+import { findConstructorImplementation } from "../../shared/class-syntax.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { ts } from "../../ts-api.js";
 import type { TextEdits } from "./text-edits.js";
 
 /** Writes out the fields that the parameters of the constructor of `node` declare. */
 export function parameterFields(node: ts.ClassLikeDeclaration, edits: TextEdits): void {
-  const written = node.members.find(
-    (member): member is ts.ConstructorDeclaration => ts.isConstructorDeclaration(member) && member.body !== undefined,
-  );
+  const written = findConstructorImplementation(node);
   const names = (written?.parameters ?? [])
     .filter((parameter) => ts.isParameterPropertyDeclaration(parameter, parameter.parent))
     .flatMap(({ name }) => (ts.isIdentifier(name) ? [name.text] : []));
