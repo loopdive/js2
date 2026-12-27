@@ -123,6 +123,20 @@ describe("#9936 an instance whose every use is known", () => {
       },
     ],
     [
+      "a field that it does not have itself holds it",
+      (b, p, value) => {
+        const holder: IrClassShape = {
+          ...OTHER,
+          fields: [{ name: "held", type: EXTERNREF }],
+          constructorParams: [EXTERNREF],
+        };
+        const other = b.emitClassNew(holder, [carried(b, b.emitStringConst(""))]);
+        b.emitClassSet(other, "held", carried(b, p));
+        b.emitCall(irIntrinsicFuncRef("js.object.has"), [carried(b, other), carried(b, other)], I32);
+        return value;
+      },
+    ],
+    [
       "a read has another type than the value",
       (b, p) => b.emitUnary("i32.trunc_sat_f64_s", b.emitClassGet(p, "a", F64), I32),
     ],

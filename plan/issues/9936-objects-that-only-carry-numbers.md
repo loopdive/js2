@@ -78,8 +78,14 @@ All of it is in the shared middle end, so both backends get it.
   the tests, the two loops above, and ten programs on both backends.
 - About 1,000 random programs with literals, classes, aliases, stores, loops, `try` and helpers that the host calls, too,
   answer like Node on both backends. In 476 of them the pass removed instances from 513 functions, from 74 of them with stores.
-- Speed guard, 2026-12-27, against 69bdfd2016: both Acorn builds and deltablue are byte-identical, crypto, richards,
-  raytrace and navier-stokes are within 1 %. Splay varies between runs on this machine (1.48 times as long, 1.73 times as
-  fast, 1.05 times as long). Ten alternating runs of the two builds in processes of their own: 0.96 and 0.97 ms.
+- Speed guard, 2026-12-27, final code against main of that hour: both Acorn builds and deltablue are byte-identical;
+  crypto, richards, raytrace and navier-stokes are within 1 %. Splay takes 0.79 ms (before: 0.86 ms), but it varies
+  between runs on this machine, from 1.48 times as long to 1.73 times as fast. Ten alternating runs of an earlier state
+  and its base in processes of their own took the same time within 2 %.
 - `tests/helpers/temporary-objects.ts`: its objects that would show a wrong reuse of memory were no longer made, so they
   are compared now, which keeps them.
+- Adversarial review by an agent with fresh context, 2026-12-27: no wrong result in about 50 written and 1,881 random
+  programs. It found two copies of one predicate (`isA`), versions that were not tried where the whole body exists but
+  has too many calls, seven guards without a test, and a second `slot.write` helper. All are fixed, and each guard has a
+  test that fails without it. While working that in, the speed guard caught a wrong order of two checks in `isFieldUse`
+  that made four Octane programs fail to compile. It has a test now, too.

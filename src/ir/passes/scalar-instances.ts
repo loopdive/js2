@@ -87,9 +87,11 @@ function isFieldUse(
   fn: IrFunction,
 ): boolean {
   if (use.kind !== "class.get" && use.kind !== "class.set") return isKindQuestion(use);
+  // Then another object keeps it.
+  if (use.kind === "class.set" && holders.has(use.newValue)) return false;
   const index = shape.fields.findIndex(({ name }) => name === use.fieldName);
   // A slot has a `val` type, so a store to a string or an array keeps the instance.
-  if (use.kind === "class.set") return shape.fields[index]!.type.kind === "val" && !holders.has(use.newValue);
+  if (use.kind === "class.set") return shape.fields[index]!.type.kind === "val";
   const given = irValueTypes(fn).get(args[index]!);
   return given !== undefined && irTypeEquals(given, use.resultType!);
 }
