@@ -5,7 +5,7 @@
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
 import { join, type Known, NONE, objectsOf } from "./known.js";
-import { type AbstractObject, type Arguments, argumentsFrom, Cell, type Key, SYMBOL } from "./objects.js";
+import { type AbstractObject, argument, type Arguments, argumentsFrom, Cell, type Key, SYMBOL } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
 
@@ -52,6 +52,8 @@ const FIRST_INDEX: Readonly<Record<string, number>> = {
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
+  // The function that it gets only names the calls to leave out.
+  if (path === "Error.captureStackTrace") return argument(args, 0);
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];

@@ -99,6 +99,7 @@ export interface SourceUnitLowering {
   /** (#9568) For a backend that manages memory itself. */
   readonly temporaryConstructions?: ReadonlySet<ts.Node>;
   readonly becomesText?: (fn: ts.Node) => boolean;
+  readonly neverRuns?: (fn: ts.Node) => boolean;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The unit that makes a source's function objects and namespace object (`instantiatingUnit`). */
@@ -230,6 +231,7 @@ function lowerUnitOnce(
   abortBodies: AbortBodies | undefined,
 ): LoweredSourceUnit {
   const { input, identity, dynamicContracts } = lowering;
+  const isAborted = (fn: ts.Node): boolean => hasAbortBody(lowering, abortBodies, fn);
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
   // A home as this unit reads it; `initialized`: the read comes after the binding's initialization.
   const unitBinding = (global: PreparedSourceGlobal, initialized = false): ModuleBindingGlobal => ({
@@ -403,10 +405,8 @@ function lowerUnitOnce(
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
       (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
-    ...(abortBodies && {
-      abortedBody: (fn) => abortBodies.has(fn),
-      refusedCode: (node) => abortBodies.messageOf(node),
-    }),
+    abortedBody: isAborted,
+    ...(abortBodies && { refusedCode: (node) => abortBodies.messageOf(node) }),
   };
   const moduleInit = unit.kind === "module-init";
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
@@ -420,7 +420,7 @@ function lowerUnitOnce(
       : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
-  if (lowering.receiverless.has(declaration) && !abortBodies?.has(declaration))
+  if (lowering.receiverless.has(declaration) && !isAborted(declaration))
     demoteToLegacy(
       "type-resolution-unsupported",
       `a direct call of ${unit.displayName} installs no receiver for its 'this'`,
@@ -451,7 +451,7 @@ function lowerUnitOnce(
     numericThrow: "number-boundary",
     unselected: true,
     // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
-    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
+    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !isAborted(declaration)),
     // (#8038) A generator's call and (#8151) an arguments object read its own function object, held by an unwritten home.
     ...(home && !home.identity.mutable ? { ownFunctionObject: unitBinding(home) } : {}),
     ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
@@ -499,17 +499,25 @@ const sourceFunctionOf = (
   lifted: readonly IrDerivedUnitProvenance[],
 ): ((unit: IrUnitId) => ts.Node | undefined) => nearestKnownUnit(lifted, identity.declarationByUnitId);
 
+/** Whether `node` gets the abort body: its own was refused, or nothing runs it. */
+const hasAbortBody = (
+  { neverRuns }: SourceUnitLowering,
+  abortBodies: AbortBodies | undefined,
+  node: ts.Node,
+): boolean => abortBodies?.has(node) === true || neverRuns?.(ts.getOriginalNode(node)) === true;
+
 const refusalOwners = (
-  { identity }: SourceUnitLowering,
+  lowering: SourceUnitLowering,
   abortBodies: AbortBodies | undefined,
   lifted: readonly IrDerivedUnitProvenance[],
   source?: ts.SourceFile,
 ): RefusalOwners => {
+  const { identity } = lowering;
   const sourceOf = sourceFunctionOf(identity, lifted);
   return {
     declarationOf: (id) => identity.declarationByUnitId.get(id),
     sourceOf,
-    aborted: (node) => abortBodies?.has(node) === true,
+    aborted: (node) => hasAbortBody(lowering, abortBodies, node),
     abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared, sourceOf(fn.unitId) ?? source),
   };
 };

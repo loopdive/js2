@@ -131,6 +131,11 @@ export class Functions {
     return this.#activations.get(this.flow.contexts.run(fn))?.isReached === true;
   }
 
+  /** The same for `fn` in any context. */
+  isEverReached(fn: ts.Node): boolean {
+    return this.flow.contexts.each(fn, () => this.isReached(fn)).some(Boolean);
+  }
+
   /** (#9173) The code that calls `fn`, itself or as a built-in does with a callback. */
   callersOf(fn: ts.Node): ReadonlySet<ts.Node> {
     return this.#callers.get(fn) ?? new Set();
@@ -280,6 +285,7 @@ export class Functions {
       name: "Function",
       prototype: this.flow.builtIns.prototype("Function"),
       inherent: (name) => (name === "name" ? STRING : name === "length" ? NUMBER : undefined),
+      inherentNames: ["name", "length"],
     };
   }
 

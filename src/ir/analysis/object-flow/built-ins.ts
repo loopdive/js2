@@ -44,6 +44,7 @@ import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
 import { holdsNumbers, isBuffer } from "./built-ins/buffers-and-views.js";
 import { COLLECTIONS } from "./built-ins/collections.js";
 import { type Constructor, constructorAt } from "./built-ins/constructors.js";
+import { ERRORS } from "./built-ins/errors.js";
 import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
@@ -132,7 +133,7 @@ export class BuiltIns {
   /** The iterators, with the generator behind each that has one. */
   readonly #iterators = new Map<AbstractObject, Generator | undefined>();
   readonly #rows = new Map<string, Row>(
-    [ARRAYS, TYPED_ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) =>
+    [ARRAYS, TYPED_ARRAYS, STRINGS, COLLECTIONS, PROMISES, ERRORS, OBJECTS_AND_FUNCTIONS].flatMap((table) =>
       Object.entries(table),
     ),
   );

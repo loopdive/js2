@@ -32,6 +32,7 @@ import {
   open,
   ownObjects,
   STRING,
+  type Type,
   UNDEFINED,
 } from "./known.js";
 import { type AbstractObject, ANY, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
@@ -40,6 +41,7 @@ import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
 import { keysOfType, spelledKeys } from "./keys.js";
+import { listedNames } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Audit } from "./audit.js";
@@ -199,7 +201,11 @@ export class Evaluation {
     if (constant !== undefined) return [constant];
     const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (texts.length > 0) return texts;
-    return unknown ? [ANY] : [...new Set([...types].flatMap(keysOfType))];
+    // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
+    const names =
+      !unknown && node && api.isElementAccessExpression(node) && listedNames(node.expression, this.valueHere);
+    const ofType = (type: Type): readonly Key[] => (names && type === "string" ? [...names] : keysOfType(type));
+    return unknown ? [ANY] : [...new Set([...types].flatMap(ofType))];
   }
 
   nameKeys(name: ts.PropertyName): readonly Key[] {
