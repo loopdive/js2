@@ -247,4 +247,32 @@ describe("#10007 code in columns", () => {
     ]);
     expect([0, 1, 2].map((row) => code.position(code.start(list) + row)?.line)).toEqual([3, undefined, 1]);
   });
+
+  it("adds a list from a row with other lists nested in it, and leaves the list of that row alone", () => {
+    const block: LoweredInstr = { op: "block", blockType: { kind: "empty" }, body: [{ op: "nop" }] };
+    const { code, list, read } = packedOnce([block]);
+    const inner = code.add([{ op: "unreachable" }]);
+    const added = code.add([{ row: code.start(list), nested: [inner] }, { op: "drop" }]);
+    expect(code.unpack(added, new Map())).toEqual([{ ...block, body: [{ op: "unreachable" }] }, { op: "drop" }]);
+    expect(read()).toEqual([block]);
+  });
+
+  it("drops the factory of an allocation in GC form", () => {
+    const factory = { state: 0, initialize: 0, object: 0, record: 1, createWithPrototype: 0 };
+    const code = new PackedCode(false, "neutral");
+    const list = code.pack([{ op: "record.new", type: 1, factory }]);
+    code.toGcForm();
+    expect(code.part(code.start(list))).toBeUndefined();
+    expect(code.unpack(list, new Map())).toEqual([{ op: "struct.new", typeIdx: 1 }]);
+  });
+
+  it("finds what a list holds at any depth", () => {
+    const { code, list } = packedOnce([
+      { op: "block", blockType: { kind: "empty" }, body: [{ op: "nop" }] },
+      { op: "block", blockType: { kind: "empty" }, body: [{ op: "unreachable" }] },
+    ]);
+    const traps = code.holding((row) => code.name(row) === "unreachable");
+    const [first, second] = [code.start(list), code.start(list) + 1].map((row) => code.nestedIn(row)[0]!);
+    expect([list, first!, second!].map(traps)).toEqual([true, false, true]);
+  });
 });

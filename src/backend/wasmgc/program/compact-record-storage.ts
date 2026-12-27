@@ -14,7 +14,7 @@ import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
-import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, type NeutralInstr, type RecordFactory } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { objectHeader } from "./record-allocation.js";
@@ -154,6 +154,7 @@ export function allocateRecord(
   d: RecordLayout,
   prototype: number,
   initial?: { readonly shape: number; readonly values: readonly NeutralInstr[][] },
+  factory?: RecordFactory,
 ): NeutralInstr[] {
   return [
     ...objectHeader(d, prototype, d.offset, initial?.values.length),
@@ -161,7 +162,7 @@ export function allocateRecord(
       ? [get(initial.shape), { op: "object.non_null" } as const]
       : [{ op: "global.get", index: d.emptyShape } as const]),
     ...inlineSlots.flatMap((i) => initial?.values[i] ?? [objectNull(ANY_OBJECT)]),
-    { op: "record.new", type: d.record },
+    { op: "record.new", type: d.record, ...(factory && { factory }) },
   ];
 }
 

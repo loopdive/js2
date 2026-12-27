@@ -80,7 +80,7 @@ function runPasses<M extends ClosedProjection>(
   };
   const finish = (literals: M) => {
     const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
-    const facts = carryLocalReferenceFacts(pack(realm ? carryRealmState(physical, realm) : physical));
+    const facts = carryLocalReferenceFacts(realm ? carryRealmState(pack(physical), realm) : pack(physical));
     const module = hasTruthinessProfile(mod.types) ? pack(applyTruthinessProfile(mod, unpackModule<M>(facts))) : facts;
     return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   };

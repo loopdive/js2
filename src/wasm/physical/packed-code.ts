@@ -29,7 +29,10 @@ const KEPT = -1;
 /** Whether rows name object operations as such, or as the GC instructions that they are for WasmGC. */
 export type CodeForm = "neutral" | "gc";
 
-type ListNumbers = ArrayLike<number> & Iterable<number>;
+type ListNumbers = Pick<Int32Array, "length" | "some" | "every" | typeof Symbol.iterator> & ArrayLike<number>;
+
+/** What a list can be made of: a row that there is, such a row with other lists nested in it, or a new instruction. */
+export type CodeEntry = number | { readonly row: number; readonly nested: readonly number[] } | LoweredInstr;
 
 /** What the row of an operation holds. */
 interface Shape {
@@ -356,15 +359,42 @@ export class PackedCode {
     this.rewrite(list, [...before, ...rows, ...after]);
   }
 
-  /** Makes `list` consist of `entries`: rows that there are, and new instructions. */
-  rewrite(list: number, entries: readonly (number | LoweredInstr)[]): void {
+  /** Makes `list` consist of `entries`. */
+  rewrite(list: number, entries: readonly CodeEntry[]): void {
     const start = this.#claimRows(entries.length);
     let next = start;
     for (const entry of entries) {
-      if (typeof entry === "number") this.#copyRow(entry, next++);
-      else this.#write(next++, entry);
+      const row = next++;
+      if (typeof entry === "number") this.#copyRow(entry, row);
+      else if ("op" in entry) this.#write(row, entry);
+      else {
+        this.#copyRow(entry.row, row);
+        this.#setNested(row, entry.nested);
+      }
     }
     [this.#start[list], this.#end[list]] = [start, next];
+  }
+
+  /** A new list of `entries`. */
+  add(entries: readonly CodeEntry[]): number {
+    const list = this.#addList(0, 0);
+    this.rewrite(list, entries);
+    return list;
+  }
+
+  /** Whether `test` holds for a row at or below a list. It answers for the code as it is when it is first asked. */
+  holding(test: (row: number) => boolean): (list: number) => boolean {
+    const known = new Map<number, boolean>();
+    const holds = (list: number): boolean => {
+      let answer = known.get(list);
+      if (answer !== undefined) return answer;
+      answer = false;
+      for (let row = this.start(list); row < this.end(list) && !answer; row++)
+        answer = test(row) || this.nestedIn(row).some(holds);
+      known.set(list, answer);
+      return answer;
+    };
+    return holds;
   }
 
   /** Puts `replacement(row)`, which gets its position, in the place of each row of `list` for which it answers something. */

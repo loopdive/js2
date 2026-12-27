@@ -17,7 +17,11 @@ export type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & {
  * takes nothing in: a binding of a module is read-only for its importers. The functions and tags only JavaScript uses
  * (#8773) do take values, but JavaScript can only pass on what the module gave it, and it sees all references alike.
  */
-export function closedScalarInterface(mod: JavaScriptReadModule) {
+export function closedScalarInterface(
+  mod: Omit<JavaScriptReadModule, "functions" | "globals" | "elements"> & {
+    readonly functions: readonly { readonly typeIdx: number }[];
+  },
+) {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref")) return;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
