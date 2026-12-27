@@ -122,11 +122,9 @@ export function dynamicObjectConstruction(
 export const dynamicWithObject = (b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] =>
   toObjectOrThrow(b, instr, instr.args[0]!, instr.result!);
 
-/** The primitives whose object a for-in walks. */
-const WALKED_AS_OBJECT: ReadonlySet<CarrierKind> = new Set<CarrierKind>(["string", "number", "boolean"]);
 /**
- * (#9343) The object a for-in walks: a string's String object, (#9741) a number's or a Boolean's own, an empty object
- * where the program cannot reach its prototype. The realm's key list answers any other value.
+ * (#9343) The object a for-in walks: a string's String object, (#9741, #10181) any other primitive's own, an empty object
+ * where the program cannot reach its prototype. The realm's key list answers an object, `undefined` and `null`.
  */
 export function dynamicForInObject(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const receiver = instr.args[0]!;
@@ -134,7 +132,13 @@ export function dynamicForInObject(b: ObjectStaticBuilders, instr: Extract<IrIns
     instr,
     receiver,
     instr.result!,
-    (kind, r) => (WALKED_AS_OBJECT.has(kind) ? objectOrEmpty(b, receiver, kind, r) : [carried(receiver, r)]),
+    (kind, r) => {
+      if (!(kind in OBJECT_OF_PRIMITIVE)) return [carried(receiver, r)];
+      // Only a program that names their constructor can make a Symbol's or a BigInt's object.
+      return isFamilyPrimitive(kind) && !canMakeWrapper(b.program.objects, OBJECT_OF_PRIMITIVE[kind])
+        ? [realmCall("js.object.create-default", [], r)]
+        : objectOrEmpty(b, receiver, kind, r);
+    },
     b.kinds.kindsOf(receiver),
     CARRIER,
   );

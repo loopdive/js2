@@ -31,7 +31,7 @@ import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
-import { mayBePrimitive, stringLane } from "./string-lane.js";
+import { mayWalkPrimitive, stringLane } from "./string-lane.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import { arrayTypes } from "./source-number-vectors.js";
@@ -1126,7 +1126,7 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: forInPlanOf(
       // The checker types no expression inside a with statement.
-      (node) => isInWithBody(node, true) || mayBePrimitive(checker.getTypeAtLocation(node)),
+      (node) => isInWithBody(node, true) || mayWalkPrimitive(checker.getTypeAtLocation(node)),
       objects.realmFamilies.has("proxy"),
     ),
   }) satisfies ProgramDynamicContracts["resolver"];
