@@ -34,24 +34,12 @@ import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { collectTerminatorUses, directUses, entryUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import { asVal, irTypeEquals } from "../core/types.js";
-import { isFrameViewed, isInstanceViewed } from "../core/frame-forms.js";
-import { irSupportRef, closureSignatureEquals } from "../core/types.js";
+import { irSupportRef } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
 // `verifyIrFunction` stays standalone: the tables arrive as an optional
 // parameter, and their absence is always a conservative skip.
 import { declaredCallProblems, declaredGlobalProblem, irBindingKey } from "../core/declared-types.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-// #2949 slice 1 / #3954 phase 1 — the dynamic-operand rules (payload-kind
-// consistency of unbox/tag.test) are DOMAIN questions, not ECMAScript ones:
-// "does this partition have a payload, and what shape is it?". The verifier
-// therefore asks a `TagDomain` rather than reading `jsTagUnboxKind`/`JsTag[…]`
-// directly.
-// #3954 phase 3 (W3) — WHICH domain is now a PARAMETER, threaded from
-// `verifyIrFunction` down to the per-instruction rules, defaulting to
-// `defaultTagDomain()` so every existing caller is unchanged. Before this slice
-// the domain was reached as a global at the point of use, so there was no
-// channel at all by which the verifier could be told that the IR in front of it
-// belongs to another producer.
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain } from "../core/tag-domain.js";
 import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
@@ -493,7 +481,7 @@ export function verifyIrFunction(
   verifyLoopParameters(func, operandTypes, errors);
 
   for (const block of func.blocks) {
-    verifyBlock(func, block, defs, errors, defBlock, dominance, domain, operandTypes);
+    verifyBlock(func, block, defs, errors, defBlock, dominance, operandTypes);
   }
 
   // Check branch-arg arity AND types against target block signatures (#1924).
@@ -511,7 +499,7 @@ export function verifyIrFunction(
   }
 
   // #1924 — per-instruction operand / result / slot type rules.
-  verifyInstrTypeRules(func, typeOf, errors, declarations);
+  verifyInstrTypeRules(func, typeOf, errors, domain, declarations);
   verifyCountedStringAppendProvenance(func, errors);
 
   // #1798 — defense-in-depth: every `return` terminator's value types must be
@@ -658,8 +646,7 @@ function returnTypeAssignable(actual: IrType, declared: IrType, stringIsExternre
 
 /**
  * Per-instruction structural (type-system) rules: loop/if condValue i32
- * contracts, switch shape rules, and the tagged-union box/unbox/dyn.*
- * operand checks. Extracted from the `walkBuffer` scope walk (#2952
+ * contracts, switch shape rules and the fnctor rules. Extracted from the `walkBuffer` scope walk (#2952
  * slice 4) — these need only the instruction and its operand types
  * (including block arguments), none of the walk state
  * (label envs, buffer position), so the walk calls this once per
@@ -671,8 +658,6 @@ function verifyInstrStructure(
   block: IrBlock,
   operandTypes: ReadonlyMap<IrValueId, IrType>,
   errors: IrVerifyError[],
-  // #3954 phase 3 (W3) — see `verifyIrFunction`.
-  domain: TagDomain,
 ): void {
   // The lowerer emits an unconditional `i32.eqz` on a loop `condValue`, so
   // a non-i32 cond produces invalid Wasm that bricks the whole module.
@@ -828,430 +813,6 @@ function verifyInstrStructure(
       });
     }
   }
-
-  // Structural checks for the tagged-union instructions. These are
-  // type-system-level, not SSA-scope — misuse should surface here rather
-  // than silently lowering to a trap.
-  if (instr.kind === "box") {
-    if (instr.toType.kind === "dynamic") {
-      // #2949 R1 — box-to-dynamic erases any concrete value into the
-      // boxed-any carrier. Re-boxing an already-dynamic value is
-      // provably redundant (the intended node is a move or an unbox) —
-      // reject it so a producer bug surfaces here, not as a double-boxed
-      // runtime value.
-      const operandIr = operandIrType(operandTypes, block, instr.value);
-      if (operandIr && operandIr.kind === "dynamic") {
-        errors.push({
-          message: `box operand is already dynamic — re-boxing a dynamic value is invalid (#2949)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    } else if (instr.toType.kind !== "union") {
-      errors.push({
-        message: `box target must be a union or dynamic IrType, got ${instr.toType.kind}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    } else {
-      // box requires the operand's ValType to be a member of the union.
-      const operandT = operandValType(operandTypes, block, instr.value);
-      if (operandT && !unionContains(instr.toType.members, operandT)) {
-        errors.push({
-          // #1926 — members are IrTypes; describe each member's ValType kind.
-          message: `box operand type ${operandT.kind} is not a member of union<${instr.toType.members.map((m) => asVal(m)?.kind ?? m.kind).join(",")}>`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-  }
-  if (instr.kind === "unbox" || instr.kind === "tag.test") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind === "dynamic") {
-      // #2949 R2/R3 — dynamic operands discriminate on the domain partition,
-      // so `tagId` is REQUIRED (the ValType `tag` cannot distinguish
-      // e.g. String from Object — both are reference-shaped).
-      if (instr.tagId === undefined) {
-        errors.push({
-          message: `${instr.kind} on a dynamic operand requires tagId (#2949)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      } else {
-        // #3954 phase 3 (W3) — `domain` is the caller's, not a global. Note it
-        // is still an ERROR (thrown by `nameOf`) to hand a partition from one
-        // domain to a verifier holding another: that is a producer bug, and
-        // the loud failure is the point.
-        const tagId = instr.tagId;
-        const tagName = domain.nameOf(tagId);
-        const payload = domain.carrierKindOf(tagId);
-        // R2 — a payload-less SINGLETON partition (ECMAScript: Null /
-        // Undefined) cannot be unboxed; identity is observed via tag.test.
-        // Which partitions those are is the domain's answer, not ours.
-        if (instr.kind === "unbox" && payload === null) {
-          errors.push({
-            message: `unbox with payload-less partition ${tagName} is invalid — use tag.test (#2949)`,
-            func: func.name,
-            block: block.id as number,
-          });
-        }
-        // When the producer also wrote a ValType `tag`, it must be
-        // consistent with the partition's payload kind: exact for the
-        // scalar partitions, ref-shaped for String/Object/Function.
-        if (instr.tag && payload !== null) {
-          const k = instr.tag.kind;
-          const refShaped =
-            k === "ref" ||
-            k === "ref_null" ||
-            k === "externref" ||
-            k === "ref_extern" ||
-            k === "eqref" ||
-            k === "anyref" ||
-            k === "funcref";
-          const consistent = payload === "ref" ? refShaped : k === payload;
-          if (!consistent) {
-            errors.push({
-              message: `${instr.kind} tag ${k} is inconsistent with partition ${tagName} (payload kind ${payload}) (#2949)`,
-              func: func.name,
-              block: block.id as number,
-            });
-          }
-        }
-      }
-    } else if (operandIr && operandIr.kind !== "union") {
-      errors.push({
-        message: `${instr.kind} operand must be a union or dynamic IrType, got ${operandIr.kind}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    } else if (operandIr) {
-      // Union operand (V1) — the ValType `tag` is REQUIRED (#2949 made
-      // the field optional on the node because dynamic operands use
-      // `tagId` instead) and must name a member of the union.
-      if (!instr.tag) {
-        errors.push({
-          message: `${instr.kind} on a union operand requires a ValType tag`,
-          func: func.name,
-          block: block.id as number,
-        });
-      } else if (!unionContains(operandIr.members, instr.tag)) {
-        errors.push({
-          // #1926 — members are IrTypes; describe each member's ValType kind.
-          message: `${instr.kind} tag ${instr.tag.kind} is not a member of union<${operandIr.members.map((m) => asVal(m)?.kind ?? m.kind).join(",")}>`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-  }
-  // #2949 S5.1 — dyn.truthy is ToBoolean on the boxed-any carrier: the
-  // operand MUST be dynamic (a concrete scalar has an inline ToBoolean
-  // and must not route through the carrier helper). Result is i32,
-  // already enforced structurally by the loop/if condValue rules.
-  // #7104 — dyn.undefined is the carrier's `undefined` value: no operands,
-  // and its result MUST be dynamic (a concrete slot has no undefined).
-  if (instr.kind === "dyn.undefined" && instr.resultType?.kind !== "dynamic") {
-    errors.push({
-      message: `dyn.undefined result must be a dynamic IrType, got ${instr.resultType?.kind ?? "none"} (#7104)`,
-      func: func.name,
-      block: block.id as number,
-    });
-  }
-  // #7104 — dyn.typeof is typeof over the boxed-any carrier: operand dynamic.
-  if (instr.kind === "dyn.typeof") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.typeof operand must be a dynamic IrType, got ${operandIr.kind} (#7104)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1c — dyn.object_tag classifies the boxed-any carrier: operand dynamic.
-  if (instr.kind === "dyn.object_tag") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.object_tag operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1g — dyn.own_property: receiver and key dynamic, result bool.
-  if (instr.kind === "dyn.own_property") {
-    for (const [label, operand] of [
-      ["receiver", instr.receiver],
-      ["key", instr.key],
-    ] as const) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.own_property ${label} must be a dynamic IrType, got ${operandIr.kind} (#7106 S1g)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.resultType === null || asVal(instr.resultType)?.kind !== "i32") {
-      errors.push({
-        message: `dyn.own_property result must be an i32 (bool) IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S1g)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1i — dyn.publish_argc: no operands, no result, count ≥ 0.
-  if (instr.kind === "dyn.publish_argc") {
-    if (!Number.isInteger(instr.count) || instr.count < 0) {
-      errors.push({
-        message: `dyn.publish_argc count must be a non-negative integer, got ${instr.count} (#7106 S1i)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.result !== null || instr.resultType !== null) {
-      errors.push({
-        message: `dyn.publish_argc must not produce a value (#7106 S1i)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1e — dyn.arguments_length: no operands, result f64, formals ≥ 0.
-  if (instr.kind === "dyn.arguments_length") {
-    if (!Number.isInteger(instr.formals) || instr.formals < 0) {
-      errors.push({
-        message: `dyn.arguments_length formals must be a non-negative integer, got ${instr.formals} (#7106 S1e)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.resultType === null || asVal(instr.resultType)?.kind !== "f64") {
-      errors.push({
-        message: `dyn.arguments_length result must be an f64 IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S1e)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S3c — dyn.current_this / dyn.global_object: no operands, result dynamic.
-  if (
-    (instr.kind === "dyn.current_this" || instr.kind === "dyn.global_object") &&
-    (instr.resultType === null || instr.resultType.kind !== "dynamic")
-  ) {
-    errors.push({
-      message: `${instr.kind} result must be a dynamic IrType, got ${instr.resultType?.kind ?? "null"} (#7106)`,
-      func: func.name,
-      block: block.id as number,
-    });
-  }
-  // #7106 S3c — dyn.instanceof_fn: operand dynamic, unit-bound target, result i32.
-  if (instr.kind === "dyn.instanceof_fn") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.instanceof_fn operand must be a dynamic IrType, got ${operandIr.kind} (#7106 S3c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.target.binding.kind !== "unit") {
-      errors.push({
-        message: `dyn.instanceof_fn target must be an exact source unit, got ${instr.target.binding.kind} (#7106 S3c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.resultType === null || asVal(instr.resultType)?.kind !== "i32") {
-      errors.push({
-        message: `dyn.instanceof_fn result must be an i32 IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S3c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 — dyn.instanceof: both operands dynamic, result i32.
-  if (instr.kind === "dyn.instanceof") {
-    for (const operand of [instr.value, instr.target]) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.instanceof operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.resultType === null || asVal(instr.resultType)?.kind !== "i32") {
-      errors.push({
-        message: `dyn.instanceof result must be an i32 IrType, got ${instr.resultType?.kind ?? "null"} (#7106)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1c — dyn.string_carrier: operand dynamic, result string.
-  if (instr.kind === "dyn.string_carrier") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.string_carrier operand must be a dynamic IrType, got ${operandIr.kind} (#7106 S1c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.resultType === null || instr.resultType.kind !== "string") {
-      errors.push({
-        message: `dyn.string_carrier result must be a string IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S1c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S3a — dyn.construct: callee and every argument dynamic, result dynamic.
-  if (instr.kind === "dyn.construct") {
-    for (const [label, operand] of [
-      ["callee", instr.callee] as const,
-      ...instr.args.map((a, i) => [`arg${i}`, a] as const),
-    ]) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.construct ${label} must be a dynamic IrType, got ${operandIr.kind} (#7106 S3a)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.resultType === null || instr.resultType.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.construct result must be a dynamic IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S3a)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1b — dyn.json_stringify serialises the boxed-any carrier: operand dynamic.
-  if (instr.kind === "dyn.json_stringify") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.json_stringify operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1 — dyn.to_string is ToString over the boxed-any carrier: operand dynamic.
-  if (instr.kind === "dyn.to_string") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.to_string operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  if (instr.kind === "dyn.truthy") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.truthy operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #2949 S5.3 — dyn.to_number is ToNumber on the boxed-any carrier → f64:
-  // the operand MUST be dynamic (a concrete numeric operand converts to f64
-  // inline and must not route through the carrier ToNumber helper). Result
-  // is f64, consumed by the numeric-abstract relational compare.
-  if (instr.kind === "dyn.to_number") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.to_number operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #2949 S5.2 — dyn.eq compares TWO boxed-any carriers via the canonical
-  // `__any_strict_eq`/`__any_eq` helpers (which take `(ref null $AnyValue,
-  // ref null $AnyValue)`). BOTH operands MUST be dynamic — the producer
-  // boxes any concrete operand into the carrier before this node, so a
-  // non-dynamic operand here is a producer bug (a concrete-vs-concrete
-  // `===` has an inline `i32.eq`/`f64.eq` and must never route through the
-  // carrier helper). Result is i32, satisfying downstream condValue rules.
-  if (instr.kind === "dyn.eq") {
-    for (const operand of [instr.lhs, instr.rhs]) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.eq operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-  }
-  // #3053 U1 / #2949 S5.4 — dyn.member_get reads a member off a boxed-any
-  // receiver via `__dyn_member_get(recv, key)`, which takes and returns the
-  // carrier. BOTH operands MUST be dynamic (the producer boxes the receiver
-  // and the property key into the carrier first) and the RESULT must be
-  // dynamic (the honest-boxed read value) — anything else is a producer bug
-  // that would mis-shape the reader ABI.
-  if (instr.kind === "dyn.member_get") {
-    for (const [label, operand] of [
-      ["recv", instr.recv],
-      ["key", instr.key],
-    ] as const) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.member_get ${label} must be a dynamic IrType, got ${operandIr.kind} (#3053 U1)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.resultType === null || instr.resultType.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.member_get result must be a dynamic IrType, got ${instr.resultType?.kind ?? "null"} (#3053 U1)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #3795 — the statement-position write dual consumes three canonical
-  // dynamic carriers and produces no SSA result.
-  if (instr.kind === "dyn.member_set") {
-    for (const [label, operand] of [
-      ["recv", instr.recv],
-      ["key", instr.key],
-      ["value", instr.value],
-    ] as const) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.member_set ${label} must be a dynamic IrType, got ${operandIr.kind} (#3795)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.result !== null || instr.resultType !== null) {
-      errors.push({
-        message: "dyn.member_set must be void (#3795)",
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
 }
 
 function verifyBlock(
@@ -1261,9 +822,6 @@ function verifyBlock(
   errors: IrVerifyError[],
   defBlock: ReadonlyMap<IrValueId, number> | null,
   dominance: DominanceInfo | null,
-  // #3954 phase 3 (W3) — the tag domain this IR belongs to, threaded from
-  // `verifyIrFunction` rather than reached as a global at the point of use.
-  domain: TagDomain,
   operandTypes: ReadonlyMap<IrValueId, IrType>,
 ): void {
   const here = block.id as number;
@@ -1305,7 +863,7 @@ function verifyBlock(
   // accumulator so (a) their SSA single-def invariant is enforced against the
   // global `defs` set, (b) use-before-def inside a nested body sees params,
   // the enclosing block args, and outer values defined before the nesting
-  // instr, and (c) box/unbox/tag.test structural checks fire inside them too.
+  // instr, and (c) the structural checks fire inside them too.
   const localDefs = new Set<IrValueId>();
   const checkUse = (u: IrValueId): void => {
     const isParam = func.params.some((p) => p.value === u);
@@ -1400,7 +958,7 @@ function verifyBlock(
       // Per-instruction structural (type-system) rules — extracted so the
       // scope walk stays readable (#2952 slice 4; the checks need only the
       // instr + operand types, none of the walk state).
-      verifyInstrStructure(instr, func, block, operandTypes, errors, domain);
+      verifyInstrStructure(instr, func, block, operandTypes, errors);
 
       define(instr);
 
@@ -1467,29 +1025,6 @@ function operandIrType(operandTypes: ReadonlyMap<IrValueId, IrType>, block: IrBl
   if (type !== undefined) return type;
   const index = block.blockArgs.indexOf(v);
   return index < 0 ? null : (block.blockArgTypes[index] ?? null);
-}
-
-function operandValType(operandTypes: ReadonlyMap<IrValueId, IrType>, block: IrBlock, v: IrValueId): ValType | null {
-  const t = operandIrType(operandTypes, block, v);
-  if (!t) return null;
-  if (t.kind === "val") return t.val;
-  return null;
-}
-
-// #1926 — `members` are IrTypes now; unwrap each `val`-kind member to its
-// ValType and compare against the (scalar) `target` ValType. A non-`val`
-// member can never match a scalar target, so it's skipped.
-function unionContains(members: readonly IrType[], target: ValType): boolean {
-  for (const irMember of members) {
-    const m = asVal(irMember);
-    if (!m) continue;
-    if (m.kind !== target.kind) continue;
-    if (m.kind === "ref" || m.kind === "ref_null") {
-      if ((m as { typeIdx: number }).typeIdx !== (target as { typeIdx: number }).typeIdx) continue;
-    }
-    return true;
-  }
-  return false;
 }
 
 function checkBranchArity(
@@ -1637,8 +1172,8 @@ const bindingKey = irBindingKey;
  *   - DELETING an existing `checkInstr` case makes the instr fall through to
  *     the `default:` arm, which sees `"checked"` and pushes a verifier error
  *     (loud failure for rule removal), and
- *   - the 62 non-`"checked"` kinds stay an explicit, reasoned baseline rather
- *     than 62 empty `case` arms (opt-in stays for the legacy set).
+ *   - the non-`"checked"` kinds stay an explicit, reasoned baseline rather
+ *     than empty `case` arms (opt-in stays for the legacy set).
  *
  * `rule-worth-adding:` IS the roadmap denominator — those are the kinds with
  * NO type rule anywhere in this file today and a real, derivable one available
@@ -1657,54 +1192,10 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "slot.write": "checked",
   unary: "checked",
 
-  // --- checked-elsewhere (13) --------------------------------------------
+  // --- checked-elsewhere -------------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
   // index and the current block, which `checkInstr`
   // does not have. Re-implementing them here would duplicate, not add.
-  box: { skip: "checked-elsewhere: union-membership + no-re-box rules in verifyInstrStructure (#2949 R1)" },
-  unbox: {
-    skip: "checked-elsewhere: dynamic-operand tagId + payload-kind rules in verifyInstrStructure (#2949 R2/R3)",
-  },
-  "tag.test": { skip: "checked-elsewhere: shares unbox's dynamic-operand tagId rules in verifyInstrStructure (#2949)" },
-  "dyn.truthy": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#2949 S5.1)" },
-  "dyn.undefined": { skip: "checked-elsewhere: result-must-be-dynamic rule in verifyInstrStructure (#7104)" },
-  "dyn.typeof": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#7104)" },
-  "dyn.to_string": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#7106)" },
-  "dyn.json_stringify": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#7106 S1b)" },
-  "dyn.object_tag": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#7106 S1c)" },
-  "dyn.string_carrier": {
-    skip: "checked-elsewhere: operand-dynamic + result-string rules in verifyInstrStructure (#7106 S1c)",
-  },
-  "dyn.arguments_length": {
-    skip: "checked-elsewhere: no-operand + result-f64 rules in verifyInstrStructure (#7106 S1e)",
-  },
-  "dyn.current_this": {
-    skip: "checked-elsewhere: no-operand + result-dynamic rules in verifyInstrStructure (#7106 S3c)",
-  },
-  "dyn.global_object": {
-    skip: "checked-elsewhere: no-operand + result-dynamic rules in verifyInstrStructure (#7106)",
-  },
-  "dyn.instanceof_fn": {
-    skip: "checked-elsewhere: operand-dynamic + unit-target + result-i32 rules in verifyInstrStructure (#7106 S3c)",
-  },
-  "dyn.instanceof": {
-    skip: "checked-elsewhere: both-operands-dynamic + result-i32 rules in verifyInstrStructure (#7106)",
-  },
-  "dyn.publish_argc": {
-    skip: "checked-elsewhere: no-operand + no-result rules in verifyInstrStructure (#7106 S1i)",
-  },
-  "dyn.own_property": {
-    skip: "checked-elsewhere: receiver/key-dynamic + result-bool rules in verifyInstrStructure (#7106 S1g)",
-  },
-  "dyn.construct": {
-    skip: "checked-elsewhere: callee/args/result all-dynamic rules in verifyInstrStructure (#7106 S3a)",
-  },
-  "dyn.to_number": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#2949 S5.3)" },
-  "dyn.eq": { skip: "checked-elsewhere: both-operands-dynamic rule in verifyInstrStructure (#2949 S5.2)" },
-  "dyn.member_get": { skip: "checked-elsewhere: recv/key/result all-dynamic rules in verifyInstrStructure (#3053 U1)" },
-  "dyn.member_set": {
-    skip: "checked-elsewhere: recv/key/value dynamic + void-result rules in verifyInstrStructure (#3795)",
-  },
   "fnctor.new": {
     skip: "checked-elsewhere: nominal shape, capture/user arity, and fnctor result type in verifyInstrStructure (#3521)",
   },
@@ -1789,8 +1280,6 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "class.new": "checked",
   "class.super_init": "checked",
   "class.instanceof": "checked",
-  "coerce.to_externref": "checked",
-  "coerce.from_externref": "checked",
   "iter.done": "checked",
   "forof.iter": "checked",
   // (#4603) NOT a rule-worth-adding gap — a MISCLASSIFICATION in #4523's
@@ -1843,6 +1332,7 @@ interface RoadmapRuleCtx {
   readonly typeOf: ReadonlyMap<IrValueId, IrType>;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly errors: IrVerifyError[];
+  readonly domain: TagDomain;
   /** `func.slots.length` — the bound every `forof.*` slot index must respect. */
   readonly numSlots: number;
   readonly callSignatures: Map<string, { arity: number; resultKind: ValType["kind"] | null }>;
@@ -1860,14 +1350,7 @@ interface RoadmapRuleCtx {
 type RoadmapCarrierInstr = Extract<
   IrInstr,
   {
-    kind:
-      | "const"
-      | "select"
-      | "if"
-      | "class.instanceof"
-      | "iter.done"
-      | "coerce.to_externref"
-      | "coerce.from_externref";
+    kind: "const" | "select" | "if" | "class.instanceof" | "iter.done";
   }
 >;
 
@@ -1904,8 +1387,6 @@ function checkRoadmapRule(instr: IrInstr, blockId: number, ctx: RoadmapRuleCtx):
     case "if":
     case "class.instanceof":
     case "iter.done":
-    case "coerce.to_externref":
-    case "coerce.from_externref":
       checkRoadmapCarrierRule(instr, blockId, ctx);
       return true;
     case "object.new":
@@ -2020,65 +1501,7 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
       }
       return;
     }
-    case "coerce.from_externref": {
-      // (#8348) The externref view a native frame holds, back to the reference: nothing else has this view.
-      // (#9045) A reference to a sealed instance is one already, and this only proves it more exactly.
-      const from = valKindOf(typeOf, instr.value);
-      const operand = typeOf.get(instr.value);
-      if (from !== null && from !== "externref" && !(operand && isInstanceViewed(operand)))
-        roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
-      if (instr.resultType && !isFrameViewed(instr.resultType))
-        roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);
-      return;
-    }
-    default: {
-      // `coerce.to_externref` — normally externref. The explicit
-      // closure-boundary pack reuses this representation op with a `callable`
-      // resultType, which also lowers to externref, so both spellings are
-      // valid and nothing else is.
-      const rt = instr.resultType;
-      if (instr.result === null || rt === null) return;
-      if (rt.kind === "callable") {
-        checkCallableProjection(instr, rt, blockId, ctx);
-        return;
-      }
-      const got = asVal(rt)?.kind ?? null;
-      if (got !== null && got !== "externref") {
-        roadmapError(ctx, blockId, `coerce.to_externref resultType must be externref or a callable, got ${got}`);
-      }
-    }
   }
-}
-
-/** Structural precondition only; ordinary Get additionally needs the issued keyed-result proof. */
-function checkCallableProjection(
-  instr: Extract<IrInstr, { kind: "coerce.to_externref" }>,
-  result: Extract<IrType, { kind: "callable" }>,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-): void {
-  const input = ctx.typeOf.get(instr.value),
-    definition = ctx.definitions.get(instr.value);
-  if (
-    (input?.kind === "closure" || input?.kind === "callable") &&
-    closureSignatureEquals(input.signature, result.signature)
-  )
-    return;
-  const isExternal = input?.kind === "val" && !input.typeRef && input.val.kind === "externref";
-  if (isExternal && instr.isKnownCallable) return;
-  if (
-    isExternal &&
-    definition?.kind === "call" &&
-    definition.args.length === 3 &&
-    definition.target.binding.kind === "intrinsic" &&
-    definition.target.binding.symbol === "js.object.get"
-  )
-    return;
-  roadmapError(
-    ctx,
-    blockId,
-    "callable projection requires an exact closure/callable signature or ordinary Get result proof",
-  );
 }
 
 /** Shared by `select` / `if`: each arm carrier must match `resultType`. */
@@ -2376,6 +1799,7 @@ function verifyInstrTypeRules(
   func: IrFunction,
   typeOf: ReadonlyMap<IrValueId, IrType>,
   errors: IrVerifyError[],
+  domain: TagDomain,
   declarations?: IrModuleDeclarations,
 ): void {
   const numSlots = func.slots?.length ?? 0;
@@ -2400,6 +1824,7 @@ function verifyInstrTypeRules(
     typeOf,
     definitions: collectIrDefinitions(func),
     errors,
+    domain,
     numSlots,
     callSignatures: new Map(),
     globalKinds: new Map(),

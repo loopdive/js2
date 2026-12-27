@@ -40,6 +40,7 @@ import { failResult, generateDts } from "../compiler/output.js";
 import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
+import { exportTypes } from "./export-types.js";
 import { type CommandLibraries, isMetInNode, programNeeds } from "./program-needs.js";
 import {
   forwardedOptions,
@@ -53,7 +54,6 @@ import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
 import { getApproxSourceLocation } from "../compiler/validation.js";
 import { compileOnStoredImage, imageFor, type OnImage } from "./on-stored-image.js";
-import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
@@ -189,33 +189,16 @@ function sourceErrors(
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
-/**
- * Errors that say nothing about the type of a value: an unknown name or module, a value used where it may be missing,
- * a case that cannot match, a type used as a value.
- */
-const NO_WRONG_TYPE = new Set([2304, 2307, 2531, 2532, 2533, 2571, 2580, 2678, 2693, 18046, 18047, 18048, 18049]);
-const isNoWrongType = ({ code }: ts.Diagnostic): boolean => NO_WRONG_TYPE.has(code) || (code >= 7000 && code < 8000);
-
-/** (#9870) Whether TypeScript finds a value of another type than a source declares: then a declared result is a guess. */
-const wrongTypes = ({ diagnostics }: MultiTypedAST): boolean =>
-  diagnostics.some(
-    (found) =>
-      found.category === ts.DiagnosticCategory.Error &&
-      found.file !== undefined &&
-      isTypeScriptSource(found.file) &&
-      !isNoWrongType(found),
-  );
-
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
 function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
-  const { entryFile, checker, sourceFiles } = ast;
-  const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
-    ...target,
-    localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
-  }));
-  if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
-  const mayAnswerOther = wrongTypes(ast) ? () => true : otherResults(checker, sourceFiles);
-  return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
+  const { entryFile, checker } = ast;
+  const isJavaScript = !isTypeScriptName(entryFile.fileName);
+  const targets = callableExports(entryFile, checker, isJavaScript, undefined, exportTypes(ast)).map(
+    (target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }),
+  );
+  if (hasBridge(options)) return targets;
+  // Nothing carries another value to JavaScript there, nor says that a number is missing.
+  return targets.filter(takesOnlyNumbers).map((target) => ({ ...target, mayAnswerOther: false, mayBeAbsent: false }));
 }
 
 const declarationOf = (symbol: ts.Symbol, { entryFile }: MultiTypedAST): ts.Node =>
@@ -463,7 +446,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
     undefined,
     {
       allowJs: true,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics || (options.checkTypes ? "of-javascript" : true),
       platform: options.platform,
       emulateNode: options.emulateNode,
     },

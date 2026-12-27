@@ -3,6 +3,7 @@
 // (#8573) TypeScript's binder reads `const { x } = require("id")` in a JavaScript file as an import, by the spelling
 // alone: `x` gets an alias symbol even where `require` is a function of the program. An alias has no value declaration,
 // so nothing finds the variable. Where no CommonJS loader exists, `require` is a name like any other.
+import { isJavaScriptSyntax } from "../shared/js-source-file.js";
 import { ts } from "../ts-api.js";
 
 /** The initializers the binder reads as an import: `require("id")`, or a member of it. */
@@ -45,8 +46,7 @@ function typeAsAny(declaration: ts.VariableDeclaration): void {
  * member dynamically, and gives the binding a storage that cannot hold it (#8508).
  */
 export function bindRequireResultsAsVariables(source: ts.SourceFile): void {
-  const isJavaScript = (source.flags & ts.NodeFlags.JavaScriptFile) !== 0;
-  if (!isJavaScript || !/\brequire\b/.test(source.text)) return;
+  if (!isJavaScriptSyntax(source) || !/\brequire\b/.test(source.text)) return;
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && node.initializer && isRequireResult(node.initializer)) {
       clearJavaScriptMark(node);

@@ -10,6 +10,7 @@
  * export that declares its numbers is callable from JavaScript.
  */
 import {
+  ABSENT_PREFIX,
   PLAIN_NUMBERS_PREFIX,
   RESUME,
   RESUME_REALM,
@@ -268,14 +269,20 @@ export const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimp
 
 function addNumberFunction(
   sources: BridgeSources,
-  { exportName, localName, scalars }: BridgedExport,
+  { exportName, localName, scalars, mayAnswerOther, mayBeAbsent }: BridgedExport,
   asTask: (call: string) => string,
 ): void {
   const { params, result } = scalars!;
   const names = params.map((_, index) => `a${index}`);
   const args = params.map((type, index) => (type === "boolean" ? `a${index} !== 0` : `a${index}`));
   const call = `${localName}(${args.join(", ")});`;
-  if (result === "void") sources.number(exportName, names, "void", asTask(call));
+  if (mayBeAbsent && !mayAnswerOther) {
+    const absent = `${ABSENT_PREFIX}${exportName}`;
+    sources.add(`let ${absent} = 0;\n`);
+    const body = `const r = ${call} ${absent} = typeof r === "undefined" ? 1 : 0; return r;`;
+    sources.number(exportName, names, "number", asTask(body));
+    sources.number(absent, [], "number", `return ${absent};`);
+  } else if (result === "void") sources.number(exportName, names, "void", asTask(call));
   else sources.number(exportName, names, "number", asTask(`return ${call}`));
 }
 
