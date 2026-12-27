@@ -43,6 +43,7 @@ import {
   isJsDefaultInferredParamFalsePositive,
 } from "./compiler/argument-diagnostics.js";
 import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-manifest.js";
+import { throughLlvm, usesLlvm } from "./compiler/llvm-optimizer.js";
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
 import { gateEmittedModule, pushSourceAnchoredDiagnostic } from "./compiler/validation.js";
@@ -572,6 +573,10 @@ export async function applyOptimize(
     else result.errors.push({ message, line: 0, column: 0, severity: "warning", code: OPTIMIZER_WARNING });
   };
   const requested = requestedOptimization(options);
+  if (requested && usesLlvm(options)) {
+    result = await throughLlvm(result, requested);
+    if (!result.success) return result;
+  }
   if (!requested) {
     if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
     return result;

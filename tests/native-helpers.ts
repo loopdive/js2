@@ -66,6 +66,10 @@ export function writtenInV8(binary: Uint8Array): Buffer {
         view.setUint32(done, length, true);
         return 0;
       },
+      // A program without timers waits for nothing.
+      poll_oneoff: () => 0,
+      clock_time_get: () => 0,
+      proc_exit: () => 0,
     },
   });
   (instance.exports._start as () => void)();

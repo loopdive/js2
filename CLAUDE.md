@@ -386,6 +386,7 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - `--target wasi` — emit WASI Preview 1 imports (fd_write, proc_exit) instead of JS host
 - `--standalone` — shorthand for `--target standalone` (the default): pure WasmGC, no JS host, no WASI
 - `--optimize` / `-O` — run Binaryen wasm-opt on compiled binary
+- `--optimizer llvm` — with `--target linear`: LLVM (clang 18 or newer) optimizes the module before wasm-opt (#10170)
 - `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in (#9190)
 - `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs (#9262)
 - `--omit-function-source` — leave the source texts of functions out; `toString` then answers `function () { [native code] }` (#9894)

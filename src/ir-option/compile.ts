@@ -100,6 +100,9 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
   if (options.besideLinear && target !== "standalone" && target !== "wasi")
     reasons.push(`'besideLinear' with target "${target}"`);
   if (options.besideNative && target !== "wasi") reasons.push(`'besideNative' with target "${target}"`);
+  if (options.optimizer && target !== "linear" && !options.besideLinear)
+    reasons.push(`'optimizer' with target "${target}", only with linear memory`);
+  if (options.optimizer && options.sourceMap) reasons.push("'optimizer' with a source map");
   if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
     reasons.push("'webgpu' for anything but a WASI command or a Python program");
   }

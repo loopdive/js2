@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildExecutable, NativeBuildError } from "../src/native/build-executable.js";
+import { buildExecutable } from "../src/native/build-executable.js";
+import { NativeBuildError } from "../src/native/clang.js";
 import { NativeUnsupportedError } from "../src/native/decode-module.js";
 import { moduleToLlvm } from "../src/native/module-to-llvm.js";
 import { assemble, type Finished, nativeProgram, writtenInV8 } from "./native-helpers.js";
