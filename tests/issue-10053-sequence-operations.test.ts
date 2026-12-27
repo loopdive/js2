@@ -66,18 +66,18 @@ function isLegal(instr: DescribedInstr, backend: IrPartialBackend): boolean {
 const ALL_ADDRESSED = [...(addressedMemory() as ReadonlySet<string>)].join();
 /** What happens to each operand, the memory it touches, its slots, and the backends beside WasmGC. */
 const EXPECTED: Readonly<Record<DescribedKind, string>> = {
-  "string.const": "linear,porffor",
-  "string.concat": "carried,carried; linear,porffor",
+  "string.const": "linear",
+  "string.concat": "carried,carried; linear",
   "string.repeat": "read,read; throws; linear",
   "string.eq": "read,read; linear",
-  "string.len": "read; linear,porffor",
-  "string.char_at": "carried,read; linear,porffor",
-  "string.char_code_at": "read,read; linear,porffor",
-  "vec.len": "read; reads vector length; linear,porffor",
-  "vec.get": "read,read; reads vector elements; linear,porffor",
-  "vec.set": "write,read,stored; writes vector elements; linear,porffor",
-  "vec.set_length": "write,read; writes vector length; linear,porffor",
-  "vec.new_fixed": "stored; creates; linear,porffor",
+  "string.len": "read; linear",
+  "string.char_at": "carried,read; linear",
+  "string.char_code_at": "read,read; linear",
+  "vec.len": "read; reads vector length; linear",
+  "vec.get": "read,read; reads vector elements; linear",
+  "vec.set": "write,read,stored; writes vector elements; linear",
+  "vec.set_length": "write,read; writes vector length; linear",
+  "vec.new_fixed": "stored; creates; linear",
   "buffer.value": "",
   "buffer.get": "read; reads buffer 1",
   "buffer.set": "read,read; writes buffer 1",
@@ -132,7 +132,7 @@ describe.each(DESCRIBED_KINDS)("#10053 the row of %s", (kind) => {
     const instr = sample(kind, produced);
     const { reads, writes, throws, creates } = ownEffectsOf(instr);
     const named = (memory: IrMemory): string => (memory === "any" ? memory : [...memory].join());
-    const legal = (["linear", "bytecode", "porffor"] as const).filter((backend) => isLegal(instr, backend));
+    const legal = (["linear"] as const).filter((backend) => isLegal(instr, backend));
     const row = [
       operandUses(instr)
         .map(({ fate }) => fate)

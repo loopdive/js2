@@ -52,8 +52,8 @@ export interface IrBodyLoweringContext<S> {
 
   // --- scratch locals, allocated on first use and shared by the body --------
   readonly dynamicScratch: IrDynamicScratchLocals;
-  readonly ensureJsBitwiseTmp: () => number;
-  readonly ensureJsBitwiseScratch: (rhsIsI32: boolean) => { rhs: number; tmp: number };
+  /** Where the right operand of a bitwise operator waits. */
+  readonly ensureJsBitwiseRhs: (rhsIsI32: boolean) => number;
   readonly ensureJsBitwiseRhsI32: () => number;
   readonly ensureJsBitwiseI64Scratch: () => WasmInt32CoercionScratch;
   readonly ensureMathMinMaxScratch: () => WasmMathMinMaxScratch;
