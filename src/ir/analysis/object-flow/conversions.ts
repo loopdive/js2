@@ -151,16 +151,21 @@ export class Conversions {
     return new Set([...this.#becomeText(isApart), ...given]);
   }
 
-  /** What each of them holds and what its functions give is among them too. */
+  /**
+   * What each of them holds and what its functions give is among them too. Of what the file stores in a built-in object,
+   * `Outside.mayRead` leaves only the elements to find here.
+   */
   #withHeld(found: Set<AbstractObject>): ReadonlySet<AbstractObject> {
-    return closure(found, (object) => join(object.held(), this.#targets.get(object) ?? this.#resultsOf(object)));
+    return closure(found, (object) =>
+      object.isBuiltIn ? object.indexed() : join(object.held(), this.#targets.get(object) ?? this.#resultsOf(object)),
+    );
   }
 
   /** (#9902) The objects that become text, with those that others among them hold and take theirs from. */
   #becomeText(isApart?: (object: AbstractObject) => boolean): ReadonlySet<AbstractObject> {
     const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));
     for (const object of this.addends) if (!isApart?.(object)) found.add(object);
-    return closure(found, (object) => (convertsHeld(object) ? heldByChain(object) : NONE));
+    return closure(found, (object) => (!object.isBuiltIn && convertsHeld(object) ? heldByChain(object) : NONE));
   }
 
   /** Those of them whose getters a conversion can run, which no read in the file tells. */
@@ -209,8 +214,8 @@ function convertsHeld(object: AbstractObject): boolean {
 const heldByChain = (object: AbstractObject): Known =>
   join(...[...object.chain()].filter(({ isBuiltIn }) => !isBuiltIn).map((each) => each.held()));
 
-/** `found`, and all that `taken` gives for one of them that the file makes. */
+/** `found`, and all that `taken` gives for one of them. */
 function closure(found: Set<AbstractObject>, taken: (object: AbstractObject) => Known): ReadonlySet<AbstractObject> {
-  for (const object of found) if (!object.isBuiltIn) for (const each of objectsOf(taken(object))) found.add(each);
+  for (const object of found) for (const each of objectsOf(taken(object))) found.add(each);
   return found;
 }

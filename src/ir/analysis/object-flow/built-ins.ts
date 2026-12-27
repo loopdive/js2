@@ -333,6 +333,7 @@ export class BuiltIns {
       prototype: parent === undefined ? NONE : only(this.#object(parent)),
       code: isFunction ? this.#code(path) : undefined,
       isBuiltIn: true,
+      isOneOfMany: path.endsWith(ANY_FUNCTION) && !this.machine.audit,
       inherent: (name) => this.#property(path, name),
       unspelled: (key) => {
         this.#findUnspelled(path);

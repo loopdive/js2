@@ -32,7 +32,9 @@ the program reads it by index and by name.
 - A name that ends in a digit (#10154) finds only the properties whose names do, such as `Math.log2`.
 - `caller` and `arguments` of a function are null in js2, so the compiler takes them for null or undefined. The check of
   npm packages is about other engines and still takes them for unknown.
-- `onlyBuiltIn` must not take the stand-in for a function of its own.
+- The stand-in is one of several objects (`isOneOfMany`). What code stores in it can be in each function of the language,
+  and it can have what code stores in any: `Outside.changed` keeps both apart, and `Outside.alsoIn` says where they show.
+  `onlyBuiltIn` must not take it for a function of its own.
 
 ## Result (2026-12-27, on the branch of #10154)
 
@@ -41,6 +43,6 @@ and its `eval` are taken out: code reads vectors that hold pairs by index.
 
 Acceptance:
 
-1. `tests/issue-10161-unknown-keys-of-built-ins.test.ts`: four programs whose objects keep their layouts and that answer as
-   Node does, and 44 whose calls Node confirms.
+1. `tests/issue-10161-unknown-keys-of-built-ins.test.ts`: six programs whose objects keep their layouts and that answer as
+   Node does, and 48 whose calls Node confirms.
 2. The speed guard's programs keep their speed.
