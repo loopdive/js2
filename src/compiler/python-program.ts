@@ -50,7 +50,12 @@ export function compilePython(
   );
 }
 
-export interface EvaluationOptions extends KernelOptions {
+interface ModuleOptions extends KernelOptions {
+  /** WasmGC if there is none. */
+  readonly backend?: SourceBackend;
+}
+
+export interface EvaluationOptions extends ModuleOptions {
   /** The program finds it at `torch.accelerator`, and if it uses that, it runs on a host with one only. */
   readonly accelerator?: Accelerator;
 }
@@ -64,9 +69,13 @@ export function compileEvaluatedPython(
   return binaryOf(moduleWithKernels(main.name, residualProgram(main, find, accelerator), options));
 }
 
-function moduleWithKernels(fileName: string, residual: ResidualProgram, options?: KernelOptions): CompletedModule {
+function moduleWithKernels(
+  fileName: string,
+  residual: ResidualProgram,
+  { backend = "wasmgc", ...options }: ModuleOptions = {},
+): CompletedModule {
   const { input, ...image } = evaluatedProgram(fileName, residual, options);
-  return withKernelImage(compileSourceProgram(input, fileName, "wasmgc"), image);
+  return withKernelImage(compileSourceProgram(input, fileName, backend), image);
 }
 
 /** What `compile` answers for a program that calls the kernels of a library: these are C and address the memory. */
