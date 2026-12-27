@@ -25,7 +25,7 @@ import {
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
@@ -147,6 +147,8 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       n(0),
       objectNull(d.shape),
       objectNull(d.shape),
+      objectNull(COMPARABLE_OBJECT),
+      objectNull(d.propEntry),
       { op: "record.new", type: d.place },
     ];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;
