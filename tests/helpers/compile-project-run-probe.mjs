@@ -8,6 +8,7 @@
 // returned.
 
 import "../../scripts/lib/direct-path.mjs";
+import { dirname } from "node:path";
 import { compileProject } from "../../src/index.ts";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 
@@ -18,8 +19,19 @@ if (!entry || !rawOptions) {
   throw new Error("usage: compile-project-run-probe.mjs <entry> <compile-options-json> [export-name]");
 }
 
-const options = JSON.parse(rawOptions);
-const result = await compileProject(entry, options);
+// The numeric Prepared boundary has no host imports and a separate initializer.
+async function compileObserved() {
+  const { profiledDriverProgram } = await import("../../scripts/lib/npm-compat-driver-program.mjs");
+  const { compilePreparedBenchmark } = await import("../../src/benchmarks/prepared-compile.ts");
+  const program = await profiledDriverProgram(dirname(entry), entry, exportName, []);
+  const build = await compilePreparedBenchmark(program, { target: "standalone" });
+  return build.ok
+    ? { success: true, binary: build.binary, errors: [] }
+    : { success: false, errors: [{ message: build.error }] };
+}
+
+const observed = process.argv[5] === "--observe-functions";
+const result = observed ? await compileObserved() : await compileProject(entry, JSON.parse(rawOptions));
 let valid = false;
 let validationError = null;
 let ran = false;
@@ -35,6 +47,7 @@ if (result.success) {
     const imports = result.importObject ?? {};
     instance = await WebAssembly.instantiate(module, imports);
     imports.__setInstance?.(instance);
+    if (observed) instance.exports.__module_init?.();
     const workload = instance.exports[exportName];
     if (typeof workload !== "function") {
       runtimeError = `compiled module does not export ${JSON.stringify(exportName)}`;

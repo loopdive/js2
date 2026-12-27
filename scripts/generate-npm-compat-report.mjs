@@ -866,15 +866,14 @@ function perfLaneInChild(name, lane) {
 async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const spec = getNpmCompatPerfSpec(name);
 
-  let setup;
+  let entry;
   try {
-    setup = setupFactory();
+    entry = packagePerfEntry(setupFactory(), spec);
   } catch (error) {
     return packagePerfFailure(spec, errorText(error));
   }
   // (#6660) Without the native module there is no checksum oracle. Each lane still runs its own compile so the
   // record shows ITS compile status, and only the unmeasurable checksum is attributed to the missing oracle.
-  const entry = packagePerfEntry(setup, spec);
   let nativeModule;
   let oracleFailure;
   try {
@@ -888,7 +887,12 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     const dynamic = inputMode === "runtime-dynamic";
     let program;
     try {
-      program = await resolvedDriverProgram(setup.root, lane, buildNpmCompatPerfDriver(spec, entry.specifier, lane));
+      program = await resolvedDriverProgram(
+        entry.driverRoot,
+        lane,
+        buildNpmCompatPerfDriver(spec, entry.specifier, lane),
+        spec.observeFunctions && !reuseStandaloneBinaryPath && !oracleFailure,
+      );
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }

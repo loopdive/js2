@@ -67,6 +67,8 @@ export type LiteralDynamicCodeKind = "eval" | "completion-eval" | "global-var-ev
 
 /** A qualifying site, its kind, and the program script that holds its text. */
 export interface LiteralDynamicCodeSource {
+  /** Arguments of a candidate found in a module, checked again against the site and script. */
+  readonly observedArguments?: readonly string[];
   readonly site: FunctionSite;
   readonly kind: LiteralDynamicCodeKind;
   readonly source: ts.SourceFile;
@@ -132,6 +134,8 @@ export interface LiteralDynamicCodeText {
   readonly text: string;
   /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
   readonly pieces?: readonly string[];
+  /** Only imported observations participate in reconstruction. Inferred entry texts stay local. */
+  readonly observedArguments?: readonly string[];
   /** (#9264) The program makes the text at run time: its source spells the parts at most. */
   readonly isComposed?: true;
 }
@@ -250,12 +254,13 @@ export function literalDynamicCodeTexts(
   text: string,
   allowPublication = false,
   others: readonly ts.SourceFile[] = [],
+  observed?: readonly (readonly string[])[],
 ): readonly LiteralDynamicCodeText[] {
   const entrySites =
     text.includes("eval") || text.includes("Function")
       ? qualifyingSites(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true), allowPublication)
       : [];
-  return [...entrySites, ...functionSitesBeside(entrySites, others)].map(({ site: _site, ...text }) => text);
+  return [...entrySites, ...functionSitesBeside(entrySites, others, observed)].map(({ site: _site, ...text }) => text);
 }
 
 /** The literal `Function` texts of `file`, parsed, with the reference that each of their sites calls. */
@@ -269,14 +274,20 @@ export function literalFunctionTexts(file: ts.SourceFile): readonly { callee: ts
     }));
 }
 
+/** Replay module candidates in discovery order, once even if two sites matched. */
+function observedTexts(rows: readonly { readonly observedArguments?: readonly string[] }[]) {
+  return [...new Set(rows.flatMap((row) => (row.observedArguments ? [row.observedArguments] : [])))];
+}
+
 /** (#9132) The `Function` sites of the `others`, numbered on from the entry's; by file name, so every asker counts alike. */
 function functionSitesBeside(
   entrySites: readonly QualifyingSite[],
   others: readonly ts.SourceFile[],
+  observed?: readonly (readonly string[])[],
 ): readonly QualifyingSite[] {
   const first = entrySites.filter(({ kind }) => kind === "function").length;
   const files = [...others].sort((a, b) => (a.fileName < b.fileName ? -1 : 1));
-  return functionTextsOf(files, first).map((row, index) => ({
+  return functionTextsOf(files, first, observed).map((row, index) => ({
     ...row,
     ...(row.pieces && { isComposed: true as const }),
     kind: "function",
@@ -320,11 +331,19 @@ export function pairLiteralDynamicCodeSources(
   const names = new Set(added.map(({ name }) => name));
   const entrySites = qualifyingSites(entry, allowPublication);
   const others = sourcesBesideEntry(sourceFiles, entry, ({ fileName }) => names.has(fileName));
-  const sites = new Map([...entrySites, ...functionSitesBeside(entrySites, others)].map((site) => [site.name, site]));
+  const sites = new Map(
+    [...entrySites, ...functionSitesBeside(entrySites, others, observedTexts(added))].map((site) => [site.name, site]),
+  );
   const byName = new Map(sourceFiles.map((source) => [source.fileName, source]));
   return added.map(({ name }) => {
-    const { site, kind } = sites.get(name) ?? invalid(`the analyzed program has no site for ${name}`);
-    return { site, kind, source: byName.get(name) ?? invalid(`${name} is not a script of the analyzed program`) };
+    const { site, kind, observedArguments } =
+      sites.get(name) ?? invalid(`the analyzed program has no site for ${name}`);
+    return {
+      site,
+      kind,
+      ...(observedArguments && { observedArguments }),
+      source: byName.get(name) ?? invalid(`${name} is not a script of the analyzed program`),
+    };
   });
 }
 
@@ -363,7 +382,10 @@ export function verifyLiteralDynamicCodeSources(
   const entrySites = qualifyingSites(entry, allowPublication, standaloneGlobalEval, allowStringBindings);
   const texts = new Set(rows?.map(({ source }) => source));
   const others = sourcesBesideEntry(sourceFiles, entry, (source) => texts.has(source));
-  const qualifying = [...entrySites, ...(rows?.length ? functionSitesBeside(entrySites, others) : [])];
+  const qualifying = [
+    ...entrySites,
+    ...(rows?.length ? functionSitesBeside(entrySites, others, observedTexts(rows)) : []),
+  ];
   const sites = new Set<ts.Node>();
   const evalCalls = new Map<ts.CallExpression, ts.SourceFile>();
   const functionSites = new Map<FunctionSite, ts.SourceFile>();
