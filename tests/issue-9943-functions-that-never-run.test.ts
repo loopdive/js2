@@ -219,7 +219,6 @@ const CARRIED: readonly string[] = [
   `var it={[Symbol.iterator](){return {next(){return {done:false}},return(v){v();return {done:true}}}}};function*g(){yield* it};var x=g();x.next();x.return(()=>ran())`,
   `var o={__proto__(){ran()}};for(const k of Object.keys(o))o[k]()`,
   `({get __proto__(){ran()}}).__proto__`,
-  `function f(){};var o={arguments(){ran()}};for(const n of Object.getOwnPropertyNames(f))if(o[n])o[n]()`,
   `Array.prototype.foo="m";var o={m(){ran()}};o[Object.keys({a:1})["foo"]]()`,
   `var s=Symbol(),o={[s](){ran()}};o[Object.getOwnPropertySymbols(o)[0]]()`,
   `var s=Symbol(),o={[s](){ran()}};Object.getOwnPropertyDescriptors(o)[s].value()`,

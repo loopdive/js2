@@ -179,7 +179,7 @@ export class BuiltIns {
       name: "Function",
       prototype: this.prototype("Function"),
       inherent: (name) => (name === "name" ? STRING : name === "length" ? NUMBER : undefined),
-      // V8 gives a sloppy function the first two itself.
+      // Before Node 25, V8 gives a sloppy function the first two itself.
       inherentNames: ["arguments", "caller", "name", "length"],
     };
   }
