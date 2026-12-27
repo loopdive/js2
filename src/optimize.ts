@@ -123,6 +123,8 @@ export interface OptimizeOptions {
   /** (#8977) Without a profile that fits, rules about the code itself give the branch hints. {@link prefer} may leave
    * them out. Use true for the linear rules and "wasmgc" for reference checks. */
   staticBranchHints?: boolean | "wasmgc";
+  /** (#9938) For Wasmtime, to which a WASI command goes: ask for the exact type of an object before the general one. */
+  exactTypeTests?: boolean;
   /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
@@ -151,12 +153,14 @@ export function requestedOptimization({
   readonly optimize?: boolean | 1 | 2 | 3 | 4;
   readonly prefer?: BuildPreference;
   readonly target?: string;
-}): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints"> | undefined {
-  return optimize && buildLimits(prefer).optimizes
+}): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints" | "exactTypeTests"> | undefined {
+  const { optimizes, shrinks } = buildLimits(prefer);
+  return optimize && optimizes
     ? {
         level: optimize === true ? 3 : optimize,
         prefer,
         staticBranchHints: target === "standalone" ? "wasmgc" : target === "linear",
+        exactTypeTests: target === "wasi" && !shrinks,
       }
     : undefined;
 }
@@ -319,10 +323,26 @@ function invalidCliBinaryWarning(validation: EmittedBinaryValidation): string {
 export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeOptions = {}): Promise<OptimizeResult> {
   if (options.wasmBranchProfile !== undefined && options.wasmBranchContexts !== undefined)
     throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
-  const result = await withBranchHints(await optimizeRounds(binary, options), options);
+  const result = await withBranchHints(
+    await withExactTypeTests(await optimizeRounds(binary, options), options),
+    options,
+  );
   if (!result.optimized || !buildLimits(options.prefer).fillsInliningBudget) return result;
   const enlarged = withFullInliningBudget(result.binary);
   return withMovedCode(result, enlarged.binary, enlarged.moved);
+}
+
+/** The places of a source map would move, so a build with one stays as it is. */
+async function withExactTypeTests(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
+  if (!options.exactTypeTests || !result.optimized || options.sourceMap) return result;
+  try {
+    const { askExactTypes } = await import("./emit/exact-type-tests.js");
+    const binary = askExactTypes(result.binary);
+    return validateEmittedBinary(binary).valid ? { ...result, binary } : result;
+  } catch {
+    // Nobody asked for this, and a module that the decoder does not know is right without it.
+    return result;
+  }
 }
 
 async function withBranchHints(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
