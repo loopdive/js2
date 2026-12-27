@@ -4,12 +4,18 @@
  * (`__realm_regexp_exec`, whose Array `realm-regexp-result.ts` builds) and (#7700) `replace`
  * (`realm-regexp-replace.ts`), despite the module's name.
  */
-import { RE_FLAG_G, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
+import { RE_FLAG_G, RE_FLAG_U, RE_FLAG_V, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
 import type { TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { RE_FIELD_FLAGS, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
-import { i32Const as int, i32If, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
-import { regExpFlagSet, regExpSearchCall, regExpSlotCount, type RegExpSearchOperands } from "./regexp-shared-instrs.js";
+import { i32Const as int, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
+import {
+  codePointStartInstrs,
+  regExpFlagSet,
+  regExpSearchCall,
+  regExpSlotCount,
+  type RegExpSearchOperands,
+} from "./regexp-shared-instrs.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
 import { andThen, eqz, sel } from "./regexp-pattern-compiler/dsl.js";
 
@@ -29,6 +35,8 @@ interface RegExpLastIndexAccess {
 
 export interface RegExpBuiltinExecOperands extends RegExpSearchOperands {
   readonly words: TypeHandle;
+  /** The UTF-16 code unit array of a flat string. */
+  readonly units: TypeHandle;
 }
 
 /** Only the built-in Boolean matcher can discard the capture result of an authenticated indexed program. */
@@ -85,11 +93,22 @@ export function emitRegExpBuiltinExec(
   // The conversion happens even when the regexp is neither global nor sticky.
   const index = local("lastindex", f64);
   emit(...lastIndex.read(), set(index));
-  const start = (): NeutralInstr[] => [get(stateful), i32If([get(index), { op: "i32.trunc_sat_f64_s" }], [int(0)])];
-  emit(...regExpSearchCall(operands, slots, start(), [get(sticky)], [get(captures)]));
+  const start = local("start", i32);
+  const layout = { nativeStr: operands.flatString, dataTypeIdx: operands.units };
+  emit(
+    get(stateful),
+    ifEmpty([
+      get(index),
+      { op: "i32.trunc_sat_f64_s" },
+      set(start),
+      ...regExpFlagSet(regexp, carrier, RE_FLAG_U | RE_FLAG_V),
+      ifEmpty([...codePointStartInstrs(layout, operands.subject, start), set(start)]),
+    ]),
+  );
+  emit(...regExpSearchCall(operands, slots, [get(start)], [get(sticky)], [get(captures)]));
   const matched = local("matched", i32);
   emit(set(matched));
-  if (matchedFrom) emit(get(matched), ifEmpty([...matchedFrom(start())]));
+  if (matchedFrom) emit(get(matched), ifEmpty([...matchedFrom([get(start)])]));
   emit(get(stateful));
   emit({
     op: "if",

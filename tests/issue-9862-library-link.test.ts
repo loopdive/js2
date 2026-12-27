@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyOptimize } from "../src/compiler.js";
 import { WEB_IMAGE } from "../src/compiler/library-image.js";
 import { compile, type CompileOptions, type CompileResult } from "../src/index.js";
 import { optimizedLibrary, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
@@ -63,6 +64,15 @@ describe("libraryLink", { timeout: 240_000 }, () => {
     await vi.waitFor(() => expect(stdoutOf(instance.exports)).toBe(PRINTED), 5_000);
     const { greet } = wrapCompiledExports(result, instance) as { greet(name: string): unknown };
     expect(greet("you")).toEqual({ text: "hello you", at: ["x.example"] });
+  });
+
+  // (#10178) The optimizer changes no type that the two modules share. Optimizing the library too takes two minutes.
+  it("links an optimized program", async () => {
+    const options = { libraryLink: "dynamic", target: "standalone", optimize: 3 } as const;
+    const result = await applyOptimize(await build(PROGRAM, { ...options, optimize: false }), options);
+    expect(result.errors).toEqual([]);
+    const { instance } = await instantiateProject(result, importsOf(result));
+    await vi.waitFor(() => expect(stdoutOf(instance.exports)).toBe(PRINTED), 5_000);
   });
 
   it("shares one library between programs, and none of its state", async () => {
