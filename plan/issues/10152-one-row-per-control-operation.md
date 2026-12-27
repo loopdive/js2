@@ -52,7 +52,7 @@ kinds outside the table, except the one that says which kinds have no rule beyon
   is no Wasm type, and a `discSlot` that the function does not have.
 - One wording changed: `iter.done resultType must be i32, got <type>` (was `i32 (bool)`).
 - 552 lines less in `src/` (539 added, 1,091 removed), comments included.
-- The test has tables of its own. Of 27 rows made wrong on purpose it finds 26. The last one changes nothing: what
+- The test has tables of its own. Of 26 rows made wrong on purpose it finds 25. The last one changes nothing: what
   becomes of the operands of an operator depends on the operator.
 - A text that the builder refuses for want of a scope no longer uses up a value number; `issue-3525-source-map-builder-scopes`
   expects that now.
