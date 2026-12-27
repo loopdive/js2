@@ -12,8 +12,8 @@ import { isNullish, isPrimitive, type Known, type Type } from "./known.js";
 
 const { SyntaxKind } = api;
 
-/** Undefined for an object that is only known by a name. */
-function typeofOf(type: Type): string | undefined {
+/** `typeof` of a value of the type. Undefined for an object that is only known by a name. */
+export function typeofOf(type: Type): string | undefined {
   if (typeof type !== "string") return type.code ? "function" : "object";
   if (type === "null") return "object";
   if (!isPrimitive(type)) return undefined;

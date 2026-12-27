@@ -53,6 +53,7 @@ import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
 import { isBinding, isFunction } from "./source-index.js";
+import { TestedValues } from "./tested-values.js";
 
 /** The code being walked. */
 export interface Place {
@@ -86,6 +87,10 @@ export class Evaluation {
   readonly #walks = new Map<ts.Statement, Walk>();
   /** What the checker answers for a name does not change from round to round. */
   readonly #symbols = new Map<ts.Identifier, ts.Symbol | undefined>();
+  readonly #tested = new TestedValues(
+    (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name),
+    (name) => name.text === "undefined" && !this.names.isDeclaredSomewhere(name.text),
+  );
   place: Place = {};
 
   constructor(
@@ -379,7 +384,7 @@ export class Evaluation {
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const value = this.names.read(symbol, node);
+      const value = this.#tested.at(node, this.names.read(symbol, node));
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }

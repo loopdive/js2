@@ -16,7 +16,7 @@ import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
-import { runsApart } from "./start-up.js";
+import { codeAround, runsApart } from "./start-up.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
@@ -165,6 +165,19 @@ export class Names {
     return isVar(declaration)
       ? this.onlyTarget(symbol) === declaration.name
       : this.isInitialized(name) && !this.index.stores.has(symbol);
+  }
+
+  /** The parameter or variable of a function that `name` means, where its declaration alone gives it a value. */
+  onlyDeclarationOf(symbol: ts.Symbol | undefined, name: ts.Identifier): ts.Declaration | undefined {
+    const [declaration, ...others] = symbol?.declarations ?? [];
+    if (!declaration || others.length > 0 || !(isBinding(declaration) && api.isIdentifier(declaration.name)))
+      return undefined;
+    const isParameter = api.isParameter(declaration);
+    const code = codeAround(declaration);
+    // An inner function can wait while a generator around it declares the variable again.
+    if (!code || !(isParameter || codeAround(name) === code) || !this.index.isPrivate(declaration)) return undefined;
+    const isStored = (this.index.stores.get(symbol!) ?? []).some(({ target }) => target !== declaration.name);
+    return !isStored && (isParameter || declaration.initializer) ? declaration : undefined;
   }
 
   /** (#9165) Every read of the name that does not throw finds one value. */

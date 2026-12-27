@@ -216,7 +216,7 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration, isScript) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined, parts };
+  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, isPrivate, startsUndefined, parts };
 }
 
 /** (#9165) The same for all files of a program. With `isAudit`, code that a text gives is reported by itself, and does not count. */
@@ -246,6 +246,7 @@ export function indexSources(
     isAtTop: (declaration: ts.Declaration): boolean => indexOf(declaration).isAtTop(declaration),
     isGlobalProperty: (declaration: ts.Declaration): boolean => indexOf(declaration).isGlobalProperty(declaration),
     hiddenName: (declaration: ts.Declaration): string | undefined => indexOf(declaration).hiddenName(declaration),
+    isPrivate: (declaration: ts.Declaration): boolean => indexOf(declaration).isPrivate(declaration),
     startsUndefined: (variable: ts.VariableDeclaration): boolean => indexOf(variable).startsUndefined(variable),
     /** Code gets it that does not import it by its name. */
     isExported: (declaration: ts.Declaration): boolean =>
