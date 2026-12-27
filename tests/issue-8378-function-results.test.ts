@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8378 — a local that starts as a Number or Boolean takes the result of the function it calls: it stays typed where
-// that function's own contract is typed (an annotated nested function, an imported one that computes a number), and
-// widens to the dynamic value where it is not.
+// that function is proven to answer a number (an imported one that computes one), and widens to the dynamic value where
+// it is not: what an annotation of a nested function says proves nothing (#9018).
 import { expect, it } from "vitest";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -27,7 +27,7 @@ const ROWS: readonly (readonly [
     "",
     `function f(n: number): number { function g(x: number): number { return x * 2; } let r = 0; r = g(n); r += g(1); return r; }
     if (f(5) !== 12) throw 1;`,
-    [],
+    ["eqref"],
   ],
   [
     "an annotated nested function in a loop and as an argument",
@@ -36,7 +36,7 @@ const ROWS: readonly (readonly [
     `function f(n: number): number { function g(x: number): number { return x * x; }
       let r = 0; for (let i = 0; i < n; i++) r = r + g(i); r = g(r); return r; }
     if (f(4) !== 196) throw 1;`,
-    [],
+    ["eqref"],
   ],
   [
     "an annotated nested function that answers a Boolean",
@@ -44,7 +44,7 @@ const ROWS: readonly (readonly [
     "",
     `function f(n: number): boolean { function odd(x: number): boolean { return x % 2 === 1; } let r = false; r = odd(n); return r; }
     if (f(5) !== true || f(4) !== false) throw 1;`,
-    [],
+    ["eqref"],
   ],
   [
     "an imported JavaScript function that computes a number",

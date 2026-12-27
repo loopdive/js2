@@ -29,7 +29,7 @@ async function runTest(src: string): Promise<unknown> {
 
 describe("#1313 — await unwraps async-call return values", () => {
   // (#8081) standalone gap: a Promise<string> result settles with an unreadable object at the JS boundary.
-  it.fails("await asyncIdentifier() produces the raw value (acceptance #1)", async () => {
+  it("await asyncIdentifier() produces the raw value (acceptance #1)", async () => {
     expect(
       await runTest(`
         async function inner(): Promise<string> { return "x"; }
@@ -41,7 +41,7 @@ describe("#1313 — await unwraps async-call return values", () => {
   });
 
   // (#8081) standalone gap: a Promise<string> result settles with an unreadable object at the JS boundary.
-  it.fails("await asyncMethodCall() produces the raw value", async () => {
+  it("await asyncMethodCall() produces the raw value", async () => {
     expect(
       await runTest(`
         class Box {
@@ -56,7 +56,7 @@ describe("#1313 — await unwraps async-call return values", () => {
   });
 
   // (#8081) standalone gap: a Promise<string> result settles with an unreadable object at the JS boundary.
-  it.fails("two awaits in one expression — both unwrap independently", async () => {
+  it("two awaits in one expression — both unwrap independently", async () => {
     expect(
       await runTest(`
         async function a(): Promise<string> { return "A"; }
@@ -69,7 +69,7 @@ describe("#1313 — await unwraps async-call return values", () => {
   });
 
   // (#8081) standalone gap: a Promise<string> result settles with an unreadable object at the JS boundary.
-  it.fails("await with Paren / AsExpression wrapping the call still unwraps", async () => {
+  it("await with Paren / AsExpression wrapping the call still unwraps", async () => {
     expect(
       await runTest(`
         async function inner(): Promise<string> { return "z"; }
@@ -81,7 +81,7 @@ describe("#1313 — await unwraps async-call return values", () => {
   });
 
   // (#8081) standalone gap: a Promise<string> result settles with an unreadable object at the JS boundary.
-  it.fails("non-await consumer (.then()) still gets a real Promise", async () => {
+  it("non-await consumer (.then()) still gets a real Promise", async () => {
     // Make sure the asymmetric wrap doesn't break the every-other consumer.
     expect(
       await runTest(`
@@ -95,7 +95,7 @@ describe("#1313 — await unwraps async-call return values", () => {
   });
 
   // (#8081) standalone gap: a Promise<string> result settles with an unreadable object at the JS boundary.
-  it.fails("returning the call directly still works (async fn auto-unwraps)", async () => {
+  it("returning the call directly still works (async fn auto-unwraps)", async () => {
     expect(
       await runTest(`
         async function inner(): Promise<string> { return "raw"; }
@@ -118,7 +118,7 @@ describe("#1313 — await unwraps async-call return values", () => {
   });
 
   // (#8081) standalone gap: a Promise<string> result settles with an unreadable object at the JS boundary.
-  it.fails("await of a boolean-returning async call coerces correctly", async () => {
+  it("await of a boolean-returning async call coerces correctly", async () => {
     expect(
       await runTest(`
         async function getOk(): Promise<boolean> { return true; }

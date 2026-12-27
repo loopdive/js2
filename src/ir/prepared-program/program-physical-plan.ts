@@ -32,12 +32,7 @@ import {
 import { numberBoxDemandGap } from "../program/host-number-boundary-setup.js";
 import { planHostAsyncDynamicUnits, preparedHostAsyncDynamicCarrier } from "../program/host-async-dynamic.js";
 import { irGlobalBindingKey, irTypeBindingKey, irSupportGlobalRef, irSourceTypeRef } from "../abi-bindings.js";
-import {
-  irCallableBindingKey,
-  irUnitCallableBindingId,
-  irSupportFuncRef,
-  irRuntimeFuncRef,
-} from "../callable-bindings.js";
+import { irCallableBindingKey, irUnitCallableBindingId, irSupportFuncRef } from "../callable-bindings.js";
 import type { IrFuncRef, IrGlobalRef } from "../core/value-references.js";
 import type { IrTypeRef } from "../core/types.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
@@ -94,13 +89,7 @@ import type { ValType } from "../types.js";
 import { planF64Leaves, type PhysicalF64Leaf } from "./program-f64-leaves.js";
 import { isVectorCallableElement } from "../runtime/vector-callables.js";
 import { deriveNativeVectorResourcePlan, type NativeVectorResourcePlan } from "../program/native-vector-resources.js";
-import { assertPreparedIrProgram } from "../program-validation.js";
-import {
-  deriveNativeValueResourcePlan,
-  assertNativeValueResourcePlanFor,
-  type NativeValueResourcePlan,
-  type NativeValueStringRepresentation,
-} from "../program/native-value-resources.js";
+import { assertNativeValueResourcePlanFor } from "../program/native-value-resources.js";
 
 import { holdsFrames, planAsyncFrameSetup, type AsyncFrameSetup } from "../program/async-frame-setup.js";
 import { nativeRefCellScalarInner } from "../program/native-ref-cell-requirements.js";
@@ -274,34 +263,7 @@ export function planNativeVectorResources(
   });
 }
 
-export {
-  planNativePromiseResources,
-  planPreparedNativeDelayCombinatorResources,
-  reservePreparedNativeDelayCombinatorResources,
-  preparedNativeDelayCombinatorReservationInventory,
-} from "./program-native-async-resources.js";
-
-/** Authenticate the complete program and current projection before deriving value requirements. */
-export function planNativeValueResources(
-  program: PreparedIrProgram,
-  options: PreparedIrBackendOptions,
-  projection: PreparedIrProgramRuntimeProjection,
-  strings: NativeValueStringRepresentation,
-): NativeValueResourcePlan {
-  // No compile path calls this entry; its callers hand it programs built in tests, so it validates them itself.
-  assertPreparedIrProgram(program);
-  if (
-    !program.runtime.includes(projection) ||
-    projection.backend !== options.backend ||
-    projection.target !== options.target
-  ) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native value resources: selected projection does not belong to the requested program/backend/target",
-    );
-  }
-  return deriveNativeValueResourcePlan(program, projection, strings);
-}
+export { planNativePromiseResources } from "./program-native-async-resources.js";
 
 function scalar(type: IrType): ValType | undefined {
   return type.kind === "val" ? type.val : undefined;

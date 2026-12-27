@@ -3,7 +3,7 @@
 //
 // #5336 — pre-merge floor on `compile.validated` for the dogfood packages.
 //
-// WHY. PR #5390 (`82be803ac7`, src/codegen/statements/nested-declarations.ts)
+// WHY. PR #5390 (`82be803ac7`)
 // made the compiler emit, for moment, a module that CODEGENS FINE and then
 // fails `WebAssembly.compile`:
 //

@@ -2,7 +2,8 @@
 /**
  * (#9491) Compile a Python file and run it: `pnpm run python <file.py> [--backend linear] [--out <file.wasm>]`.
  * With `--evaluate` it needs no types and can import `torch`, files beside it (#9550) and the Python packages that
- * `--packages <folder>` holds, such as `.venv/lib/python3.13/site-packages` (#10094).
+ * `--packages <folder>` holds, such as `.venv/lib/python3.13/site-packages` (#10094). `--host-kernels` leaves the heavy
+ * calculations to a host such as `examples/python-wasmtime-host/` (#9920): it writes the program and does not run it.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -16,15 +17,18 @@ const { values, positionals } = parseArgs({
   options: {
     backend: { type: "string", default: "wasmgc" },
     evaluate: { type: "boolean" },
+    "host-kernels": { type: "boolean" },
     out: { type: "string" },
     packages: { type: "string", multiple: true, default: [] },
   },
 });
-const { backend, evaluate, out, packages } = values;
+const { backend, evaluate, out, packages, "host-kernels": hostKernels } = values;
 const [file] = positionals;
-if (!file || (backend !== "wasmgc" && (backend !== "linear" || evaluate))) {
+const isBackend = backend === "wasmgc" || (backend === "linear" && !evaluate);
+if (!file || !isBackend || (hostKernels && !(evaluate && out))) {
   console.error(
-    "usage: run-python.mts <file.py> [--evaluate [--packages <folder>] | --backend wasmgc|linear] [--out <file.wasm>]",
+    "usage: run-python.mts <file.py> [--evaluate [--packages <folder>] | --backend wasmgc|linear] [--out <file.wasm>]\n" +
+      "       run-python.mts <file.py> --evaluate --host-kernels [--packages <folder>] --out <file.wasm>",
   );
   process.exit(2);
 }
@@ -39,14 +43,16 @@ const moduleOf = moduleFinder(
 try {
   const text = readFileSync(file, "utf8");
   const module = evaluate
-    ? compileEvaluatedPython({ name: file, text }, moduleOf)
+    ? compileEvaluatedPython({ name: file, text }, moduleOf, { hostKernels })
     : compilePython(text, { backend, fileName: file });
   if (out) writeFileSync(out, module);
-  const { output, error } = await runPython(module);
-  process.stdout.write(output);
-  if (error !== undefined) {
-    console.error(error);
-    process.exitCode = 1;
+  if (!hostKernels) {
+    const { output, error } = await runPython(module);
+    process.stdout.write(output);
+    if (error !== undefined) {
+      console.error(error);
+      process.exitCode = 1;
+    }
   }
 } catch (error) {
   if (!(error instanceof PythonCompileError)) throw error;

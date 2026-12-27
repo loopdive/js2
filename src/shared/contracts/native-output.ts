@@ -100,5 +100,6 @@ export function irThrownText(exports: Exports | undefined, payload: unknown): st
   if (exports?.__exn_render_prepare) return null;
   const [text, ownName, message, constructorName] = thrownSlots(exports, payload, [3, 0, 2, 1]) ?? [];
   const name = ownName ?? constructorName;
-  return text ?? (name === undefined && message === undefined ? null : `${name ?? "Error"}: ${message ?? ""}`);
+  if (text !== undefined || (name === undefined && message === undefined)) return text ?? null;
+  return `${name ?? "Error"}${message ? `: ${message}` : ""}`;
 }

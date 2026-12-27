@@ -41,7 +41,6 @@ async function runStandaloneProgram(source: string, label: string): Promise<stri
     skipSemanticDiagnostics: true,
     target: "standalone" as const,
     nativeStrings: true,
-    hostBridge: "always" as const,
     deferTopLevelInit: true,
   });
   expect(

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 // #2616 — a present-but-non-callable Proxy trap must throw a TypeError at
 // operation time (§10.5 / §7.3.10 GetMethod), not be silently dropped. Two

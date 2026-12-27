@@ -33,7 +33,6 @@ export const PREPARED_JS_OPTIONS = {
   target: "standalone",
   deferTopLevelInit: true,
   hostBridge: "always",
-  trackIrOutcomes: true,
 } as const;
 /** The options scripts/test262-worker.mjs passes for an original-harness row under `TEST262_COMPILER_PATH=ir`. */
 export const options = (meta: Meta) =>

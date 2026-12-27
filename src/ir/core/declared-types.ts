@@ -20,11 +20,10 @@
 // preparation to cross-check against.
 //
 // Everything here is CONSERVATIVE by construction: a binding with no
-// declaration is skipped, not flagged. A verify error demotes the function to
-// the legacy compiler, so a rule that guesses costs conformance.
+// declaration is skipped, not flagged. A verify error refuses the
+// function, so a rule that guesses costs conformance.
 
-import type { IrDeclaredSignature, IrFunction, IrModuleDeclarations } from "./nodes.js";
-import type { IrType } from "./types.js";
+import type { IrDeclaredSignature } from "./nodes.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -50,59 +49,6 @@ export function irBindingKey(binding: unknown): string | null {
     return `import:${binding.module}:${binding.field}`;
   }
   return null;
-}
-
-/**
- * The result type a function DECLARES to its callers, or `null` when no single
- * carrier is declarable.
- *
- * `async` and `generator` bodies are the `null` case, and this is a measured
- * constraint rather than caution (#4605): `async function fetchUser(): Promise<number>`
- * lowers to an `IrFunction` whose `resultTypes` is the UNWRAPPED `f64` (#1373b
- * unwraps `Promise<T>` for the awaiting caller), while a call site that does
- * not await legitimately receives the Promise object as `externref`. Both
- * carriers are correct for the same callee, so a declared-result rule over
- * them reports contradictions that are not contradictions — it demoted three
- * functions in `website/playground/examples/js/async.ts` before this guard.
- * Generators divide the same way: the lowerer picks `externref` for the
- * Generator object regardless of the source-level annotation `resultTypes`
- * records. Arity is unaffected and still checked for both.
- */
-function declarableResultType(fn: IrFunction): IrType | null {
-  if (fn.funcKind === "async" || fn.funcKind === "generator") return null;
-  return fn.resultTypes.length > 0 ? fn.resultTypes[0]! : null;
-}
-
-/**
- * Derive the declared-signature table a module implies for its own functions,
- * merged with whatever declarations the module already carries.
- *
- * Every `IrFunction` in the module IS the declaration for its own unit
- * binding — `params` and `resultTypes` are the signature the lowerer will
- * emit — so the common case needs no new bookkeeping at the producer. Explicit
- * tables already on the module WIN over the derived entries: a producer that
- * knows better (an import's declared ABI, say) states it, and this helper never
- * overwrites it.
- *
- * Globals are pass-through — nothing in `functions` declares a global's type.
- */
-export function irModuleDeclarations(
-  module: { readonly functions: readonly IrFunction[] } & IrModuleDeclarations,
-): IrModuleDeclarations {
-  const declaredSignatures = new Map<string, IrDeclaredSignature>();
-  for (const fn of module.functions) {
-    const key = irBindingKey({ kind: "unit", unitId: fn.unitId });
-    // A duplicate unit id would make "the" declaration ambiguous; first wins,
-    // and `integration.ts`'s module-level identity checks own the real
-    // complaint about it.
-    if (key === null || declaredSignatures.has(key)) continue;
-    declaredSignatures.set(key, {
-      params: fn.params.map((p) => p.type),
-      result: declarableResultType(fn),
-    });
-  }
-  for (const [key, signature] of module.declaredSignatures ?? []) declaredSignatures.set(key, signature);
-  return { declaredSignatures, declaredGlobals: module.declaredGlobals };
 }
 
 /**
