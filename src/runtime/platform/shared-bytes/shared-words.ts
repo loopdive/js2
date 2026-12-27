@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10122) What the shared memory begins with, and how a thread takes a part of it that nobody else has. */
 import { get, i32, op, set, when } from "../../../wasm/model/instruction-builders.js";
-import type { AtomicOp, Instr } from "../../../wasm/model/instructions.js";
+import type { AtomicOp, Instr, ValType } from "../../../wasm/model/instructions.js";
 
 /** The words of the memory's first bytes. A fresh memory, all zeroes, is a valid one. */
 export const WORD = {
@@ -19,6 +19,12 @@ const FIRST = 64;
 
 /** In front of the bytes of a block. */
 export const HEADER = { byteLength: 0, maxByteLength: 4, size: 8 } as const;
+
+/** A function: its locals behind the parameters, and its code. */
+export interface Body {
+  readonly locals?: readonly ValType[];
+  readonly body: Instr[];
+}
 
 export interface Place {
   readonly base: readonly Instr[];

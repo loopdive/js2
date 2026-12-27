@@ -1,18 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#10122) The module behind `shared-bytes.ts`. */
-import { emitBinary } from "../../../emit/binary.js";
-import {
-  SHARED_BYTES,
-  SHARED_BYTES_IMPORT,
-  SHARED_BYTES_MEMORY,
-  SHARED_BYTES_PAGES,
-  type SharedBytesFunction,
-} from "../../../shared/contracts/shared-bytes.js";
-import { call, get, i32, I32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
+/** (#10122) The functions of `shared-bytes.ts`, with blocks here and waiters in `waiter-list.ts`. */
+import type { SharedBytesFunction } from "../../../shared/contracts/shared-bytes.js";
+import { get, i32, I32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
 import type { AtomicOp, Instr, ValType } from "../../../wasm/model/instructions.js";
-import { createEmptyModule } from "../../../ir/types.js";
 import { listBodies } from "./waiter-list.js";
-import { allocateWords, atomic, guarded, HEADER, type Place } from "./shared-words.js";
+import { allocateWords, atomic, type Body, guarded, HEADER, type Place } from "./shared-words.js";
 
 /** How the elements of each size are read, written and exchanged. */
 const ELEMENTS: readonly (readonly [size: number, load: AtomicOp, store: AtomicOp, exchange: AtomicOp])[] = [
@@ -44,9 +36,7 @@ function bySize(which: 1 | 2 | 3, operands: readonly number[], result?: ValType)
 const lengthOf: Place = { base: [get(0)], offset: -HEADER.size + HEADER.byteLength };
 const maximumOf: Place = { base: [get(0)], offset: -HEADER.size + HEADER.maxByteLength };
 
-export type Body = { readonly locals?: readonly ValType[]; readonly body: Instr[] };
-
-const BLOCKS: Readonly<Partial<Record<SharedBytesFunction, Body>>> = {
+const BLOCKS = {
   allocate: {
     locals: [I32],
     body: [
@@ -73,33 +63,12 @@ const BLOCKS: Readonly<Partial<Record<SharedBytesFunction, Body>>> = {
   read: { body: bySize(1, [], { kind: "i64" }) },
   write: { body: bySize(2, [2]) },
   exchange: { body: bySize(3, [2, 3], { kind: "i64" }) },
-};
+} satisfies Partial<Record<SharedBytesFunction, Body>>;
 
-const typeOf = (kind: "i32" | "i64" | "f64"): ValType => ({ kind });
-
-/** The bytes of the module. They are the same for all programs. */
-export function sharedBytesModule(): Uint8Array {
-  const module = createEmptyModule();
-  module.imports.push({
-    module: SHARED_BYTES_IMPORT,
-    name: SHARED_BYTES_MEMORY,
-    desc: { kind: "memory", min: 1, max: SHARED_BYTES_PAGES, shared: true },
-  });
-  const names = Object.keys(SHARED_BYTES) as SharedBytesFunction[];
-  const own = (name: SharedBytesFunction): Instr => call(names.indexOf(name));
-  const bodies = { ...BLOCKS, ...listBodies(own) } as Readonly<Record<SharedBytesFunction, Body>>;
-  names.forEach((name, index) => {
-    const { params, results } = SHARED_BYTES[name];
-    const { locals = [], body } = bodies[name];
-    module.types.push({ kind: "func", name, params: params.map(typeOf), results: results.map(typeOf) });
-    module.functions.push({
-      name,
-      typeIdx: index,
-      locals: locals.map((type, at) => ({ name: `local${at}`, type })),
-      body,
-      exported: true,
-    });
-    module.exports.push({ name, desc: { kind: "func", index } });
-  });
-  return emitBinary(module);
-}
+/** All of them; `own` calls one of them. */
+export const sharedBytesBodies = (
+  own: (name: SharedBytesFunction) => Instr,
+): Readonly<Record<SharedBytesFunction, Body>> => ({
+  ...BLOCKS,
+  ...listBodies(own),
+});

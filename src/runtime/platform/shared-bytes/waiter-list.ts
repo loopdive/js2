@@ -6,8 +6,7 @@
 import type { SharedBytesFunction } from "../../../shared/contracts/shared-bytes.js";
 import { get, i32, I32, op, set, when } from "../../../wasm/model/instruction-builders.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import type { Body } from "./shared-bytes-module.js";
-import { allocateWords, assign, at, atomic, field, guarded, load, store, WORD } from "./shared-words.js";
+import { allocateWords, assign, at, atomic, type Body, field, guarded, load, store, WORD } from "./shared-words.js";
 
 const RECORD = { next: 0, previous: 4, address: 8, mailbox: 12, woken: 16, size: 24 } as const;
 
